@@ -300,7 +300,26 @@ single ownership. They use library types, so the cost is visible in the type:
   Reads and changes go through `read` and `update`. See
   [concurrency](concurrency.md).
 - `Weak<T>`: a handle that does not keep the object alive, for back links.
-- Indices into an array: the cheapest way to build graphs.
+- `Pool<T>` and `Handle<T>`: the cheap way to build trees with parent links
+  and graphs. A pool owns the objects; a handle is a small copyable value
+  that can be stored anywhere.
+
+```ts
+type Node = { name: string; parent: Handle<Node>?; children: Handle<Node>[] };
+
+const nodes = new Pool<Node>();
+const root = nodes.add({ name: "root", children: [] });
+const leaf = nodes.add({ name: "leaf", parent: root, children: [] });
+nodes.get(root)!.children.push(leaf);
+
+nodes.remove(leaf);
+nodes.get(leaf);            // null: the handle is out of date, never dangling
+```
+
+A handle carries a slot number and a generation count. `get` checks both, so
+a handle to a removed object gives `null` even after the slot is reused.
+This is the technique used by game engines and by the Vale language. It
+costs one comparison per lookup, with no reference counting and no lock.
 
 ## A complete example
 

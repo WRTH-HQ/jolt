@@ -103,6 +103,38 @@ principle it follows.
 | Tests | `test("name", () => { expect(x).toEqual(y); })`, run by the built-in tool. | The shape every JS test runner uses (1). |
 | Compiler | Written in TypeScript first, emitting C. Rewritten in Jolt later. | Contributors are TypeScript developers, and TypeScript source ports to Jolt almost line for line. See [roadmap](roadmap.md). |
 
+## Adopted from other languages
+
+Each was checked against the principles. None adds new syntax.
+
+| Idea | From | In Jolt | Why |
+| ---- | ---- | ------- | --- |
+| Permissions for dependencies | Deno | `"allow": ["net"]` per dependency, checked at compile time | Memory safety does not stop a library from misusing files or the network (3) |
+| Generational handles | Vale, game engines | `Pool<T>` and `Handle<T>` | Trees with parent links and graphs, without `Shared`'s counting and locking |
+| Containing a crash | Erlang | `isolate(fn)` turns a bug in one task into an error for its caller | A server must survive one bad request |
+| Compile-time evaluation | Zig | A module-level `const` may call functions; they run during the build | Lookup tables and parsed data at no run-time cost |
+| Embedded files | Go | `import x from "./file" with { type: "text" }` | One self-contained executable; the syntax already exists in TypeScript (1) |
+| Single executable, cross-compiling | Go, Zig | `jolt build --target ...` | Deploying is copying one file |
+| Editions | Rust | `"edition"` in `jolt.json` | The language can improve without breaking existing packages |
+| Fused chains | Rust iterators | `items.filter(f).map(g)` builds no intermediate array when the middle result is not kept | TypeScript-style code at loop speed (4) |
+
+The last one is a goal for the optimizer, not a language rule.
+
+### Looked at and left out
+
+| Idea | From | Why not |
+| ---- | ---- | ------- |
+| `defer` | Go, Zig, Swift | Automatic dispose at end of scope already does this, and cannot be forgotten |
+| Macros | Rust | A second language inside the language (5) |
+| `match` expressions | Rust, Swift | `switch` with exhaustive checking covers it, and is already TypeScript (1) |
+| Actors | Swift, Erlang | A second way to share state next to `Shared` and `Channel` (5) |
+| Extension methods | Kotlin, C# | Makes it unclear where a method comes from |
+| Operator overloading | Rust, C++ | TypeScript has none (1). May be revisited for vector and matrix maths |
+| Stored references with lifetimes | Rust | The annotation burden Jolt exists to avoid |
+| Class inheritance | Java, C++ | Interfaces and composition are enough; still listed as an open question |
+| Optional garbage collector | Nim, D | Two memory models split every library in two |
+| Full compile-time generics | Zig | Powerful, but errors appear far from their cause |
+
 ## Still unproven
 
 These rules are designed but can only be validated by building the checker.

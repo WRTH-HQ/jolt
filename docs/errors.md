@@ -186,9 +186,28 @@ function copy(from: string, to: string): Result<void, IoError> {
 | **Error** | File missing, bad input, network down                | Returned as `Err`; the caller decides |
 | **Bug**   | Index out of range, integer overflow, `!` on `null`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
 
-Bugs cannot be caught. A program that has hit one is in a state its author
-did not plan for, and carrying on is how memory-safe programs still corrupt
-data.
+Bugs cannot be caught with `catch`. A task that has hit one is in a state its
+author did not plan for, and carrying on inside it is how memory-safe
+programs still corrupt data.
+
+### Containing a bug to one task
+
+A server should not go down because one request hit a bug. `isolate` runs a
+function as its own task and, if that task hits a bug, reports it to the
+caller as an ordinary error. This follows Erlang's "let it crash".
+
+```ts
+for await (const conn of listener) {
+  const r = await isolate(() => handle(conn));
+  if (!r.ok) console.error(`request failed: ${r.error.message}`);
+}
+```
+
+- The failed task is stopped and everything it owned is freed and disposed.
+- A `Shared` value the task was in the middle of updating is marked damaged,
+  and later access to it is itself a bug, so half-finished changes are never
+  read.
+- Without `isolate`, a bug stops the whole program.
 
 ## `T?` or `Result`
 
@@ -212,7 +231,5 @@ if (r.ok) uploaded += 1;
 
 - **`try` on `T?`.** Whether `try find(id)` may return `null` early from a
   function that returns an optional.
-- **Bug isolation.** Whether a server may confine a bug to one task and keep
-  serving, instead of stopping the whole program.
 - **Adding context.** A standard way to wrap an error with "while doing X"
   as it passes up.

@@ -121,7 +121,8 @@ or a binding to a C library needs operations the compiler cannot check. These
 are allowed only:
 
 - inside an `unsafe` expression or block, and
-- in a package whose `jolt.json` says `"unsafe": true`.
+- in a package the application has granted the `unsafe` permission. See
+  [projects](projects.md).
 
 The build tool lists every package in a program that opts in, so the code
 that needs auditing is always known.

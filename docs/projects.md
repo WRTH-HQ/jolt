@@ -20,17 +20,24 @@ my-app/
 {
   "name": "my-app",
   "version": "0.1.0",
+  "edition": 1,
   "entry": "src/main.jolt",
   "dependencies": {
-    "http": { "git": "https://example.com/acme/http.git", "version": "1.2.0" }
+    "http": { "git": "https://example.com/acme/http.git", "version": "1.2.0", "allow": ["net"] },
+    "yaml": { "git": "https://example.com/acme/yaml.git", "version": "0.4.0" }
   }
 }
 ```
 
-`jolt.json` is the only configuration file. Two optional fields change what
-the package is allowed to do, and both are described in
-[low-level programming](low-level.md): `"unsafe": true` and
-`"runtime": "none"`.
+`jolt.json` is the only configuration file.
+
+- **`edition`** names the version of the language the package is written
+  in. A later edition can change the language without breaking packages
+  written for an earlier one, and the two can be used together. This is
+  taken from Rust.
+- **`allow`** is explained under "What a dependency is allowed to do".
+- **`"runtime": "none"`** is described in
+  [low-level programming](low-level.md).
 
 ## Commands
 
@@ -38,7 +45,7 @@ the package is allowed to do, and both are described in
 | ------------------ | ------------------------------------------------------- |
 | `jolt new <name>`  | Create a project                                        |
 | `jolt run`         | Build and run                                           |
-| `jolt build`       | Build a native executable (`--release` to optimize)     |
+| `jolt build`       | Build one native executable (`--release` to optimize, `--target linux-arm64` to build for another system) |
 | `jolt check`       | Type-check and ownership-check without building         |
 | `jolt test`        | Run every `*.test.jolt` file                            |
 | `jolt fmt`         | Format the code; there are no style options             |
@@ -69,6 +76,15 @@ import { Server } from "http";
 - **Nothing runs on import.** A module's top level holds only declarations:
   `function`, `class`, `type`, `interface`, `enum`, and `const` with a value
   known at compile time. There is no module-level `let`.
+- **Constants can be computed.** A module-level `const` may call functions,
+  as long as they do no input or output. The compiler runs them during the
+  build and stores the result in the executable. This is taken from Zig.
+
+```ts
+function buildCrcTable(): u32[256] { ... }
+
+const CRC_TABLE = buildCrcTable();      // computed while compiling, free at run time
+```
 
 The last rule means a program has no hidden global state and no start-up
 order to get wrong. State is created in `main` and passed to what needs it,
@@ -121,7 +137,7 @@ test("gives up after the time limit", async () => {
 
 | Module         | Contains                                                   |
 | -------------- | ---------------------------------------------------------- |
-| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `process`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn` |
+| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `process`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `Pool`, `Handle`, `isolate` |
 | `std/fs`       | Files and directories                                      |
 | `std/net`      | TCP and UDP sockets                                        |
 | `std/time`     | Clocks, durations, `sleep`, `timeout`                      |
@@ -134,6 +150,61 @@ Method names follow JavaScript where a JavaScript equivalent exists: `push`,
 `map`, `filter`, `includes`, `startsWith`, `padStart`, `Map.get`, `Set.has`.
 HTTP, regular expressions, compression and cryptography are packages, not
 part of the standard library.
+
+## Embedding files
+
+A file can be built into the executable with an import, using TypeScript's
+import-attribute syntax. Go does the same with `go:embed`.
+
+```ts
+import schema from "./schema.sql" with { type: "text" };     // string
+import logo from "./logo.png" with { type: "bytes" };        // u8[N]
+```
+
+The program then ships as one file with nothing to install beside it.
+
+## One executable, any target
+
+`jolt build` produces a single self-contained executable with no runtime to
+install, as Go does. `--target` builds for a different operating system or
+CPU from the same machine.
+
+## What a dependency is allowed to do
+
+Memory safety stops a dependency from corrupting your program. It does not
+stop a YAML parser from opening a network connection. Jolt closes that gap
+with permissions, an idea taken from Deno and applied at compile time.
+
+A dependency can compute, and nothing else, unless the application grants
+more:
+
+| Permission | Allows importing            |
+| ---------- | --------------------------- |
+| `fs`       | `std/fs`                    |
+| `net`      | `std/net`                   |
+| `os`       | `std/os`, `process.env`     |
+| `unsafe`   | `unsafe` code and `std/mem` |
+
+```json
+"dependencies": {
+  "http": { "git": "...", "version": "1.2.0", "allow": ["net"] },
+  "yaml": { "git": "...", "version": "0.4.0" }
+}
+```
+
+Here `yaml` cannot touch files, the network, the environment or raw memory,
+and neither can anything it depends on. If a later version starts importing
+`std/net`, the build fails and says so:
+
+```
+error: package `yaml` 0.5.0 imports `std/net`, which it is not allowed to use
+  add "allow": ["net"] to its entry in jolt.json if you trust it with the network
+```
+
+This works because a package has no other way to reach the outside world:
+nothing runs on import, there are no globals to reach through, and without
+the `unsafe` permission it cannot call C. The application's own code may use
+everything.
 
 ## Publishing a library
 

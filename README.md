@@ -112,10 +112,11 @@ larger: no garbage collector runs, the file's memory is released the moment
 | Data races                    | possible  | prevented                   | prevented                      |
 | Leaked tasks and connections  | possible  | possible                    | prevented: a task dies with its owner |
 | Integer overflow              | undefined for signed | checked in debug, wraps in release | always checked    |
-| Escape hatch in app code      | everything | `unsafe` blocks            | none unless the package opts in |
+| A dependency using files or the network unasked | possible | possible        | prevented: permissions per dependency |
+| Escape hatch in app code      | everything | `unsafe` blocks            | none unless the package is granted it |
 
 Jolt aims for the same core guarantees as safe Rust and is stricter in the
-last three rows. It does not claim to be safer than Rust in the first five:
+last four rows. It does not claim to be safer than Rust in the first five:
 those are already fully prevented there.
 
 Deadlocks and reference cycles between `Shared` objects are not prevented,
