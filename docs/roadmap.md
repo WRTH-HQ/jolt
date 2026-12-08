@@ -95,7 +95,7 @@ Each milestone has its own range of version numbers; see
 | **4. Library** | `0.4.x` | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
 | **5. Concurrency** | `0.5.x` | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
 | **6. Low level** | `0.6.x` | `unsafe`, `Ptr`, `declare function`, layout attributes, `"runtime": "none"` | The standard library can be written in Jolt |
-| **7. Self-hosting** | `0.7.x` | The compiler rewritten in Jolt, built once by the Rust compiler and then by itself | The language is ready for others |
+| **7. Self-hosting** | `0.7.x` | The compiler rewritten in Jolt, built once by the Rust compiler and then by itself | Jolt can build a large real program: its own compiler |
 
 Compile-time constants need the compiler to run Jolt code itself, which is a
 small interpreter beside the LLVM output. It is listed in step 3 and is more
@@ -125,7 +125,9 @@ owner.
 0.1.1
 ...
 0.7.x   self-hosting
-1.0.0   the compiler compiles itself and the language is ready for others
+0.8.x   whatever comes next: fixing bugs, missing features, stabilising
+...
+1.0.0   only when the project owner decides the language is ready
 ```
 
 - The middle number always says how far the project has got. `0.2.5` means
@@ -133,6 +135,11 @@ owner.
 - A milestone counts as finished when what its "Proves" column says is true
   and its tests pass. Fixes to an earlier milestone are released under the
   current number; the middle number never goes back.
+- **Finishing self-hosting does not make `1.0.0`.** There will still be bugs
+  to fix and things to add. That work gets further milestones and further
+  middle numbers (`0.8.x`, `0.9.x`, `0.10.x`, and so on). `1.0.0` is a
+  separate decision, made by the project owner when the language is stable
+  enough to promise that code written for it will keep working.
 - Before `1.0.0` anything may change between releases.
 - Each release is a git tag, `v0.0.3`, and `jolt --version` prints the same
   number.
