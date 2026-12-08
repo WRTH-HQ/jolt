@@ -22,6 +22,10 @@ early as possible.
   executable. This is the backend Rust, Swift and Zig are built on. It was
   chosen by the project owner over starting with C output and switching
   later. See [why LLVM](#why-llvm-from-the-start).
+- **Deep modules, connected by queries.** Each part of the compiler owns one
+  responsibility behind a small interface, and the parts ask each other for
+  what they need. See
+  [the section below](#deep-modules-connected-by-queries).
 - **Rewritten in Jolt later.** When Jolt can compile a program of that size,
   the compiler is rewritten in Jolt and compiles itself. The Rust version is
   then kept only to build the first Jolt one. This is also the largest test
@@ -83,6 +87,46 @@ because LLVM's interface changes between versions.
 
 None of this affects steps 0 and 2. The parser and the ownership checker
 produce no code at all.
+
+## Deep modules, connected by queries
+
+This structure was set by the project owner.
+
+The compiler splits along the lines of its phases: lexer, parser, names,
+types, ownership, code generation. Each piece is a deep module. It owns one
+responsibility, shows a small interface, and hides a lot of work behind it.
+
+The lexer and parser run straight through: one file in, one syntax tree out.
+After that the pieces do not run one after another in a fixed order. Each
+asks for what it needs through a **query**, a function from a key to an
+answer: the type of this expression, the modes of that function. Answers
+are cached, so nothing is computed twice.
+
+Three of Jolt's own rules need answers on demand, which is why this is
+chosen now and not left for when the compiler is large:
+
+| Rule | What it asks for |
+| ---- | ---------------- |
+| Modes are inferred | To check a call, the checker needs the modes of the function being called, which may not have been looked at yet |
+| A function that takes a callback is checked together with the closure it is given | The same function is checked once per kind of closure, and each answer is kept |
+| Compile-time constants | Some functions must be type-checked and run before the rest of the program is finished |
+
+- **Each piece of logic has one implementation.** A query is the only way to
+  get its answer, so a second copy of the logic has nowhere to live. This is
+  the main guard against the same thing being built twice.
+- **Queries start as plain cached functions**, each with a table in the
+  module that owns it. A query framework, and keeping answers from one run
+  of the compiler to the next, can be added later without changing the
+  modules, because keys are already indexes into arrays.
+- **Recursion is handled on purpose.** Two functions that call each other
+  each need the other's modes first. The ownership module solves such a
+  group together, by repeating until nothing changes, as
+  [ownership](ownership.md#what-the-checker-has-to-do) describes.
+- **Errors travel with answers.** A query returns the errors it found along
+  with its result, so a cached answer still reports them.
+
+The working rules for anyone adding code are in
+[`.agents/skills/design`](../.agents/skills/design/SKILL.md).
 
 ## Compiler messages
 

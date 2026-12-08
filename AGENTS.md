@@ -6,6 +6,13 @@ Before writing, changing or reviewing any Rust code, read
 [`.agents/skills/rust-guide/SKILL.md`](.agents/skills/rust-guide/SKILL.md)
 and follow it. It holds the Rust style rules for this repository.
 
+## Design
+
+Before adding a module, function or type to the compiler, and when reviewing
+one, read [`.agents/skills/design/SKILL.md`](.agents/skills/design/SKILL.md)
+and follow it. It says where code belongs and how to find what already
+exists, so nothing is implemented twice.
+
 ## Comments
 
 Before writing or reviewing code in any language, tests included, read
