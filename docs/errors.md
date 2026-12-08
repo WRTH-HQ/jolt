@@ -8,7 +8,7 @@ with `Result<T, E>`, and the caller deals with it using one of two words:
 - **`try`**: it failed? Pass the error up to my caller.
 - **`catch`**: it failed? Do this instead.
 
-That is the whole error system.
+Those two words are the whole error syntax.
 
 ## Returning a result
 
@@ -41,6 +41,10 @@ function readConfig(path: string): Result<Config, IoError | ParseError> {
 
 - **Only in functions that return `Result`.** The error being passed up must
   fit the function's error type.
+- **`try` reads like `await`.** It covers the call to its right with
+  everything chained onto it, and stops at the next operator:
+  `try f().g()` checks the result of `g()`, and `try a() + b()` is
+  `(try a()) + b()`.
 - **Errors combine as unions.** `IoError` and `ParseError` both fit
   `IoError | ParseError`, so there is nothing to convert.
 - **With `await`**: `const res = try await client.get(url);`
@@ -94,8 +98,12 @@ Four rules decide how `catch` is read, so no line has two meanings:
   write `catch ({})`.
 - **`catch (e) =>` is always the handler.** For a fallback that is itself a
   function, wrap it: `catch ((x) => x)`.
-- **The fallback is one value, not a longer expression.** `f() catch 0 + 1`
-  is `(f() catch 0) + 1`. Use brackets for anything else.
+- **The fallback is one value, not a longer expression.** A literal, a name,
+  `a.b`, a call, `-1` or `await x` all work. Anything joined with an
+  operator needs brackets: `f() catch 0 + 1` is `(f() catch 0) + 1`.
+- **`catch (e) { ... }` and `catch (e) => { ... }` differ in what `return`
+  does.** In the block it returns from the function around it. In the arrow
+  it gives the fallback value.
 
 `try` and `catch` on the same call is a compile error, since `catch` already
 handled it.
@@ -198,7 +206,7 @@ function copy(from: string, to: string): Result<void, IoError> {
 | Kind      | Examples                                             | What happens                        |
 | --------- | ---------------------------------------------------- | ----------------------------------- |
 | **Error** | File missing, bad input, network down                | Returned as `Err`; the caller decides |
-| **Bug**   | Index out of range, integer overflow, `!` on `null`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
+| **Bug**   | Index out of range, integer overflow, `!` on `null`, running out of stack, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
 
 Bugs cannot be caught with `catch`. A task that has hit one is in a state its
 author did not plan for, and carrying on inside it is how memory-safe
@@ -207,8 +215,9 @@ programs still corrupt data.
 ### Containing a bug to one task
 
 A server should not go down because one request hit a bug. `isolate` runs a
-function as its own task and, if that task hits a bug, reports it to the
-caller as an ordinary error. This follows Erlang's "let it crash".
+function, plain or `async`, as its own task and, if that task hits a bug,
+reports it to the caller as an ordinary error. This follows Erlang's "let it
+crash".
 
 ```ts
 async function serveOne(conn: Connection): Promise<void> {
@@ -223,7 +232,9 @@ async function serve(listener: Listener): Promise<void> {
 ```
 
 Each connection gets its own task, so a slow request does not hold up the
-others. `TaskGroup` is described in [concurrency](concurrency.md).
+others. `TaskGroup` is described in [concurrency](concurrency.md). The
+closure gives `conn` to `handle`, so `conn` moves into the isolated task;
+`isolate` calls its function once, which is what allows that.
 
 - The failed task is stopped and everything it owned is freed and disposed.
 - **The function given to `isolate` may own values and read borrowed ones. It

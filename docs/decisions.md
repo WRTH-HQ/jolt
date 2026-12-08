@@ -92,25 +92,34 @@ principle it follows.
 | Division | `/` always gives a `number`. Whole-number division is `a.div(b)`. | `items.length / 2` gives `2.5` in TypeScript and must not quietly give `2` here (2). |
 | `as` | Checked: a value that does not fit, or is not a whole number, stops the program. | No silent truncation (3). |
 | Number literals | `let i = 0` takes its type from how `i` is used, and is a `number` if nothing decides. | The ordinary `for (let i = 0; i < arr.length; i++)` loop must compile (1). |
+| Lengths and indices | Signed (`isize`), as in Go and Swift. | `arr.length - 1` on an empty array, counting down to `i >= 0` and `a.length - b.length` must behave as in TypeScript, not stop the program (2). |
+| Division by zero | `/` gives `Infinity` or `NaN`, as in TypeScript. `.div` and `%` on integers stop the program. | `/` is the TypeScript operator and keeps its behaviour (2). |
 | Searches | `indexOf` and similar return `null` when nothing is found, not `-1`. | `-1` does not fit an unsigned index, and comparing with it becomes a compile error (2). |
 | Truthiness | A condition must be a `boolean` or an optional object. `if (count)` and `if (name)` are errors. | `0` and `""` being false is a known bug source, and an error is better than a guess (2). |
 | `arr[i]` and `arr.at(i)` | `arr[i]` out of range is a bug and stops the program. `arr.at(i)` returns `T?`. | TypeScript returns `undefined`, which Jolt does not have (2). `at` already exists in JavaScript. |
-| Strings | UTF-8. `s.length` and `s[i]` are errors. A position in a string is a `StringPos` that comes from a search, never a plain number. | JavaScript counts UTF-16 units, so any numeric position would differ silently (2). |
-| `slice`, `filter`, spread on arrays | The result is a separate array. Numbers and strings are copied. Objects are never copied: a result that is only read borrows them, and a result that is kept takes them and uses up the source. | Same visible behaviour as TypeScript where it can be (2), and no hidden object copies (4). |
+| Strings | UTF-8. A character is one Unicode code point. `s.length` and `s[i]` are errors. A position in a string is a `StringPos` that comes from a search or a step, never a plain number. | JavaScript counts UTF-16 units, so any numeric position would differ silently (2). |
+| `slice`, `filter`, spread on arrays | The result is a separate array. Numbers and strings are copied. Objects are never copied: a call used on the spot (looped over, or followed by another method) borrows them, and a call whose result becomes a value takes them and uses up the source. | Decided by where the call is written, so the rule can be read off the code. No hidden object copies (4). |
+| Absent and `null` | A left-out `T?` field is `null`. A spread that would put a `null` over an earlier value is an error. | TypeScript skips absent fields in a spread; Jolt cannot tell them from `null` (2). |
+| Unions | The field that tells the cases apart cannot be assigned. | Assigning it would relabel the data without changing it (3). |
 | Views | `view(a, b)` gives a `View<T>`, a window that can change the original and cannot grow. | Zero-copy access to part of a buffer without confusing it with an array. |
 | `Map` and `Set` | Keep insertion order, as in JavaScript. Keys match by contents. | Iteration order is something programs come to depend on (2). Content keys follow from `===`. |
 | `sort()` | Needs a comparison function, except on strings. | JavaScript sorts numbers as text by default: `[10, 9].sort()` gives `[10, 9]`. An error is better than either answer (2). |
-| Closures | A borrow handed to a callback cannot leave it. A closure that is kept takes the variables it uses. Calling a stored function counts as changing it. | Closes three holes found in review; see [ownership](ownership.md). |
-| Module-level `const` | Read-only all the way down. | Every task can see it, so changing it would be a data race (3). |
-| Cleanup | `[Symbol.dispose]()` is called only by the compiler, cannot give `this` away, and cannot fail. | Cleanup must run exactly once (3). |
-| Layout attributes | A type with `@layout`, `@packed` or `@align` is its own type, not interchangeable with a plain object of the same shape. Packed fields are copied, never borrowed. | The same bytes must not be read under two layouts (3). |
+| Closures | Six rules, all inferred: a borrow handed to a callback cannot leave it; a kept closure takes its variables; calling a stored function counts as changing it; a closure that gives a variable away runs once; a closure that changes a variable runs in one task at a time; what a closure returns borrows from the closure. | Each closes a hole found in review; see [ownership](ownership.md), rule 6. |
+| Values that hold a borrow | Views, iterators and borrowing closures may be locals, arguments and results; never fields, collection elements or type arguments. | One rule instead of three (5). |
+| Taking things out | A field moves out only of an owned object, and uses it up. `take()` empties an optional; `drain()` empties an array. | Moving out of a borrowed object would leave a hole in it (3). |
+| Module-level `const` and `static` fields | Compile-time values, read-only all the way down. | Every task can see them, so changing them would be a data race (3). |
+| Classes | A class is its own type, not interchangeable with a plain object of the same shape. | Otherwise a class's cleanup and private fields could be lost by retyping it (3). |
+| Cleanup | `[Symbol.dispose]()` is called only by the compiler, cannot give `this` away, and cannot fail. A class that has it gets no automatic `.clone()`, and its fields cannot be moved out. | Cleanup must run exactly once, on a whole object (3). |
+| Cancelling | Always waits until the task has really stopped. A plain function run with `spawn` runs to its end. | No task is ever left running behind its owner (3). |
+| Layout attributes | A type with `@layout`, `@packed` or `@align` is its own type, built only from a literal. Packed fields are copied, never borrowed. | The same bytes must not be read under two layouts (3). |
+| Prefix words | `try` and `unsafe` cover what `await` covers: the call to their right and everything chained onto it. | One precedence rule to learn (5). |
 | Heap allocation | Always named in the type: `T[]`, `string`, `Map`, `Set`, `Box<T>`, `Shared<T>`, `Promise<T>`, stored functions. Mixed interface values and recursive fields need `Box<T>`. | Costs are visible (4). Replaces the earlier automatic boxing. |
 | `catch` | A third form, `catch (e) => { ...; return fallback; }`, computes a fallback. | Logging and carrying on was impossible with the two original forms. |
 | Module level | Only declarations and compile-time constants. No module-level `let`, no code that runs on import. | Removes global mutable state and import-order bugs (3). |
 | Exports | Named exports only. | One way (5). |
 | C declarations | `declare function`, as TypeScript already uses for code defined elsewhere. | Familiar syntax (1). |
 | `unsafe` | A prefix word like `try` and `await`: `unsafe write(fd, p, n)`. Also a block form. | Consistent with the other prefix words (5). |
-| Attributes | TypeScript decorator syntax: `@extern("C")`, `@layout("C")`, `@inline`. | Familiar syntax (1). |
+| Attributes | TypeScript decorator syntax, also allowed on `type` and `declare function`: `@extern("C")`, `@layout("C")`, `@packed`. | Familiar syntax (1). |
 | Tests | `test("name", () => { expect(x).toEqual(y); })`, run by the built-in tool. | The shape every JS test runner uses (1). |
 | Compiler | Written in TypeScript first, emitting C. Rewritten in Jolt later. | Contributors are TypeScript developers. The later port is real work, since a compiler's trees and graphs must move to `Pool` and `Handle`. See [roadmap](roadmap.md). |
 
@@ -149,29 +158,47 @@ The last one is a goal for the optimizer, not a language rule.
 ## Where the same code still differs
 
 Principle 2 holds everywhere it can be enforced by a compile error. These are
-the places where TypeScript code compiles in Jolt and behaves differently.
-They are few, and each is a deliberate choice.
+the known places where TypeScript code compiles in Jolt and behaves
+differently. Each is a deliberate choice. The list has grown with each
+review and is probably not complete.
 
 | Code | TypeScript | Jolt | Why it is not an error |
 | ---- | ---------- | ---- | ---------------------- |
 | `a === b` on objects | Same object | Same contents | Agreed design: there is no object identity without `Shared` |
 | `map.get({ x: 1 })` | Never found | Found if a key has those contents | Follows from `===` |
-| `"a" < "b"`, `names.sort()` | Compares UTF-16 units | Compares Unicode characters | Differs only for emoji and rare scripts, where Jolt's order is the correct one |
+| `"a" < "b"`, `names.sort()`, `padStart`, `split("")` | Count and compare UTF-16 units | Count and compare characters | Differs only for emoji and rare scripts, where Jolt's answer is the correct one |
 | `arr[i]` out of range | `undefined` | Stops the program | There is no `undefined`; `arr.at(i)` gives `T?` |
-| `250 + 10` in a `u8` | No such type | Stops the program | Only reachable by choosing an integer type |
+| `x!` on `null` | Carries on with `null` | Stops the program | Agreed design: `!` is checked |
+| `n % 0`, `n.div(0)` on integers | `NaN` | Stops the program | An integer has no `NaN` |
+| `250 + 10` in a `u8` | No such type | Stops the program | Only reachable by choosing a sized integer type |
+| `const { retries = 3 } = opts` | Default used only when absent | Default used when `null` | Absent and `null` are the same thing |
 | A promise nobody awaits | Keeps running | Compile error, or cancelled when dropped | A task must not outlive its owner |
+| Losers of `Promise.race`, the rest of a failed `Promise.all` | Keep running | Cancelled | Same reason |
+| An object with `[Symbol.dispose]` in a `const` | Cleaned up only with `using` | Always cleaned up at end of scope | Cleanup that can be forgotten is the bug being prevented |
+| Output order of concurrent tasks | One thread, fixed order | Several cores, any order | Tasks run in parallel |
 
 ## Review history
 
-The design was read once by an independent reviewer whose only job was to
-break it. It found seven places where the rules as written accepted unsafe
-code, and nine where TypeScript code would have compiled and given a
-different answer. All were fixed in the rules; none needed new syntax. The
-largest changes were to closures, to borrowing tasks and cancellation, to
-integer division, and to string positions.
+The design has been read twice by independent reviewers whose only job was
+to break it.
 
-A design on paper cannot be proven sound by reading. The next review should
-be of a working checker.
+- **First review:** seven places where the rules accepted unsafe code and
+  nine where TypeScript code would have compiled and given a different
+  answer. Fixed by tightening closures, borrowing tasks, cancellation,
+  integer division and string positions.
+- **Second review:** it could not break the core (one owner, borrows in
+  locals, parameters and results, no borrows in fields). It found seven more
+  unsafe programs, six of them in rules added after the first review:
+  closures called twice or from several tasks, results borrowed from a
+  closure, assigning a union's label, `static` fields, cloning a class with
+  cleanup, and moving a field out of one. It also found that unsigned
+  lengths made ordinary index arithmetic stop the program. Fixed with the
+  rules recorded above; none needed new syntax.
+
+The lesson from two rounds is that every fix made on paper has so far
+contained a new hole. A design cannot be proven sound by reading. The next
+review should be of a working checker, and the closure rules should be the
+first thing it tests.
 
 ## Still unproven
 
@@ -186,7 +213,18 @@ These rules are designed but can only be validated by building the checker.
   one expression, and may turn out too narrow for real programs.
 - **How much ordinary TypeScript survives.** Each fix above rejects some code
   a TypeScript developer would write. Whether the remainder still feels like
-  home can only be judged by porting real programs.
+  home can only be judged by porting real programs. The patterns known to be
+  painful today:
+  - `users.map((u) => u.address)` and `reduce` that picks an element: a
+    callback cannot hand back part of what it was lent.
+  - Two closures over one variable, and `emitter.on("x", () => this.handle())`:
+    a kept closure cannot share with the code around it.
+  - `for (const x of this.items) this.count(x)`: the loop borrows `this.items`
+    while the method wants all of `this`.
+  - Keeping both `users` and `users.filter(...)`: needs a `.clone()`.
+  - Read-only data used by many tasks: needs a module-level `const` or a
+    `Shared`, which locks.
+  - Hand-written lexers: string positions are stepped, not added to.
 - **Speed.** "Close to Rust" is the target the design allows, not a
   measurement. Four costs are known in advance and Rust pays none of them by
   default:
@@ -194,7 +232,11 @@ These rules are designed but can only be validated by building the checker.
     from being vectorised;
   - a thread-safe counter touched on every string copy;
   - a task for every `async` call that is not awaited on the spot;
-  - a lock on every `Shared` access.
+  - a lock on every `Shared` access;
+  - `===` and `Map` lookups on objects compare and hash every field.
+
+  `isolate` also needs a way to unwind a failed task through C code, which
+  has a cost of its own.
 
   "Faster than Go" is plausible because there is no garbage collector.
   "Equal to Rust" should not be promised.

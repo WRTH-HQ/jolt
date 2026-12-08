@@ -2,10 +2,12 @@
 
 Status: plan. Nothing is implemented yet.
 
-The design is complete enough to start building. The rules that remain
-uncertain, listed at the end of [decisions](decisions.md), can only be
-settled by implementing them, so the plan reaches the ownership checker as
-early as possible.
+The design is complete enough to start building steps 0 to 2. It has been
+reviewed twice on paper, and each review found holes that reading alone had
+missed, most of them in closures and tasks. The rules that remain uncertain,
+listed at the end of [decisions](decisions.md), can only be settled by
+implementing them, so the plan reaches the ownership checker as early as
+possible.
 
 ## How the compiler is built
 
@@ -28,7 +30,7 @@ early as possible.
 | ---- | -------- | ------ |
 | **0. Syntax** | Parser and formatter for the whole grammar; syntax highlighting | Every rule in the docs about how a line is read has a test (`T?`, `x as T ? a : b`, `try f()`, `f() catch ...`, `u8[16]`) |
 | **1. Core** | Numbers, strings, functions, objects, unions, `T?`, type checking, C output. `jolt run` works | A program compiles and runs |
-| **2. Ownership** | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, error messages | The central design: plain TypeScript-looking code is checked with no annotations |
+| **2. Ownership** | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, the closure rules, error messages | The central design: plain TypeScript-looking code is checked with no annotations |
 | **3. Abstraction** | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose, compile-time constants | Real programs can be structured |
 | **4. Library** | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
 | **5. Concurrency** | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |

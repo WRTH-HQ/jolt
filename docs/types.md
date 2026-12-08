@@ -12,7 +12,8 @@ Status: design sketch. Nothing here is implemented yet.
 | `i8` `i16` `i32` `i64`        | Signed integers                                    |
 | `u8` `u16` `u32` `u64`        | Unsigned integers                                  |
 | `f32` `f64`                   | Floats                                             |
-| `usize` `isize`               | Sizes, lengths and indices                         |
+| `isize`                       | Lengths and indices. Signed, as wide as a pointer  |
+| `usize`                       | Sizes and addresses in low-level code              |
 | `null`                        | The only "no value"                                |
 | `void`, `never`               | As in TypeScript                                   |
 
@@ -27,28 +28,36 @@ const big: u64 = 18_000_000_000;
 
 - **`number` is `f64`.** The two names are interchangeable.
 - **`/` always gives a `number`,** as in TypeScript, whatever the types of
-  its operands. Whole-number division is a method:
+  its operands, and never stops the program: dividing by zero gives
+  `Infinity` or `NaN`. Whole-number division is a method:
 
 ```ts
 const ratio = done.length / all.length;     // 0.5: a number, as in TypeScript
-const mid = (lo + hi).div(2);               // integer division: usize
+const mid = (lo + hi).div(2);               // integer division: isize
 const rest = count % 10;                    // remainder stays an integer
 ```
 
+  `.div` and `%` on integers stop the program when the divisor is zero.
+
+- **Lengths and indices are signed.** `items.length` is an `isize`, so
+  `items.length - 1` on an empty array is `-1`, a loop can count down to
+  `i >= 0`, and `a.length - b.length` can be negative, all as in TypeScript.
+  A negative index is out of range like any other.
 - **An integer becomes a `number` automatically** when mixed with one, and a
   smaller integer becomes a larger one of the same kind (`u8` to `u32`,
-  `i16` to `i64`). Both are exact. Every other conversion is written with
-  `as`.
+  `i16` to `i64`). Integer to `number` is exact up to 2^53, the limit every
+  TypeScript number has. Every other conversion is written with `as`.
 - **`as` is checked.** Converting to an integer type stops the program if
   the value is out of range or is not a whole number. Round first when that
   is what you mean: `Math.floor(x) as i32`.
 - **A number literal takes the type the code needs.** `const n: i32 = 5`
-  makes it an `i32`. A `let` variable started with a whole-number literal
-  takes its type from how the variable is used, and is a `number` if nothing
-  decides otherwise. This is what makes the ordinary counting loop work:
+  makes it an `i32`. A variable started with a whole-number literal and no
+  type takes its type from how the variable is used, and is a `number` if
+  nothing decides otherwise. This is what makes the ordinary counting loop
+  work:
 
 ```ts
-for (let i = 0; i < items.length; i++) {    // `i` is a usize: compared with a length,
+for (let i = 0; i < items.length; i++) {    // `i` is an isize: compared with a length,
   sum += items[i];                          // and used as an index
 }
 
@@ -57,7 +66,7 @@ let total = 0;                              // a number: nothing asks for an int
 
 - **Integer overflow is always checked.** See
   [low-level programming](low-level.md) for arithmetic that wraps on purpose.
-- **Searches return `null`, not `-1`.** `items.indexOf(x)` is a `usize?`.
+- **Searches return `null`, not `-1`.** `items.indexOf(x)` is an `isize?`.
   Comparing it with `-1` is a compile error that suggests `=== null`.
 - **Negative positions count from the end** in `at(-1)` and `slice(-2)`, as
   in JavaScript.
@@ -78,9 +87,9 @@ Under the hood a copy shares the same text buffer and bumps a thread-safe
 counter. String literals cost nothing to copy. The buffer is freed when the
 last copy goes away. Strings cannot form cycles, so this never leaks.
 
-Strings are UTF-8, where JavaScript's are UTF-16. A position in a string is
-therefore not a plain number. It has its own type, `StringPos`, which comes
-from searching or stepping and can only be used on the string it came from.
+Strings are UTF-8, where JavaScript's are UTF-16. A **character** in Jolt
+is one Unicode code point. A position in a string is not a plain number. It
+has its own type, `StringPos`, which comes from searching or stepping.
 
 ```ts
 const s = "héllo";
@@ -89,6 +98,8 @@ const at = s.indexOf("l");        // StringPos?
 if (at !== null) {
   s.slice(s.start, at);           // "hé"
   s.slice(at);                    // "llo"
+  s.slice(s.next(at));            // "lo": everything after the match
+  s.charAt(at);                   // "l"
 }
 
 for (const ch of s) { ... }       // "h", "é", "l", "l", "o": characters, as in JavaScript
@@ -97,18 +108,26 @@ s.byteLength;                     // 6
 
 s.length;                         // error: use `byteLength`, or count characters
 s[1];                             // error: strings are not indexed
-s.slice(0, 3);                    // error: a position must come from the string
+s.slice(0, 3);                    // error: a position is not a number
 s.first(3);                       // "hél": the first three characters
 ```
 
+- `s.start` and `s.end` are the two ends. `s.next(pos)` and `s.prev(pos)`
+  step by one character. Positions compare with `<` and `===`.
+- A position belongs to the string it came from. Using it on a different
+  string where it does not land on a character is a bug and stops the
+  program, like an index out of range.
+
 The methods that take no positions behave as in JavaScript: `includes`,
 `startsWith`, `endsWith`, `split`, `trim`, `replace`, `toUpperCase`,
-`padStart` (its width counts characters), template literals.
+`padStart`, template literals. Where one of them counts, it counts
+characters: `padStart(3)` pads to three characters and `split("")` gives
+characters. JavaScript counts UTF-16 units, so the two differ for emoji and
+other characters outside the basic plane.
 
-This is stricter than Rust and Go, which accept byte offsets and stop the
-program on a bad one. It follows from the principle that a difference from
-TypeScript must be a compile error: `"héllo".slice(0, 3)` would otherwise
-compile and return something different.
+A number is never accepted as a position. So TypeScript code that slices by
+number fails to compile and is rewritten, instead of compiling and cutting
+the string in a different place.
 
 ## Removed: `any`, `unknown`, `undefined`
 
@@ -139,7 +158,10 @@ const ids: u64?[] = [1, null, 3];     // an array of optional numbers
 const maybe: u64[]? = null;           // an optional array
 ```
 
-`?` and `[]` apply left to right, like `[]` in TypeScript.
+`?` and `[]` apply left to right, like `[]` in TypeScript. `?` binds tighter
+than `|` and `=>`: `A | B?` is `A | (B?)`, and an optional function is
+written `(() => void)?`. A tuple `[string, number?]` always has two elements;
+the second may be `null`.
 
 The TypeScript form `x?: string` is a compile error with a fix-it that
 rewrites it to `x: string?`.
@@ -147,6 +169,15 @@ rewrites it to `x: string?`.
 - **Omitting.** A `T?` field may be left out of an object literal, and a
   trailing `T?` parameter may be left out of a call. Both become `null`.
   `greet("ada")` and `{ name: "ada" }` work as they do in TypeScript.
+- **A left-out field is a `null` field.** TypeScript tells "absent" from
+  "null"; Jolt does not. The one place this shows is a spread that would put
+  a `null` over an earlier value, which is a compile error:
+
+```ts
+const opts = { ...defaults, ...user };
+// error: `user.retries` may be null and would replace `defaults.retries`
+// help: write it out: `retries: user.retries ?? defaults.retries`
+```
 - **Using.** A `T?` value must be narrowed before use. The TypeScript tools
   all work:
 
@@ -161,8 +192,8 @@ user?.nickname ?? "anonymous";    // string
 user!.name;                       // checked at run time; stops if null
 ```
 
-- **Cost.** `T?` of a heap type (object, array, string) is the same size as
-  `T`. For numbers it adds a one-byte tag.
+- **Cost.** `T?` of an array, string, `Box` or handle is the same size as
+  `T`. For numbers and plain objects it adds a one-byte tag.
 
 Where TypeScript returns `undefined` for something missing, Jolt returns
 `null` through a method whose type says so:
@@ -217,6 +248,9 @@ function area(s: Shape): number {
 
 - Narrowing lasts until the value might have changed. See
   [ownership](ownership.md), rule 5.
+- **The field that tells the cases apart cannot be assigned.** `s.kind =
+  "square"` would leave a circle's data under a square's label. Assign a
+  whole new value instead: `s = { kind: "square", side: 2 }`.
 - A `switch` over a union must cover every case, or the code does not
   compile. Adding a case to `Shape` points out every `switch` that needs
   updating.
@@ -233,28 +267,45 @@ function area(s: Shape): number {
   fields are the same key, where JavaScript would treat them as two.
 - `sort()` needs a comparator unless the elements are strings. JavaScript
   sorts numbers as text by default (`[10, 9, 1].sort()` gives `[1, 10, 9]`),
-  so Jolt asks for `sort((a, b) => a - b)`.
+  so Jolt asks for `sort((a, b) => a - b)`. For unsigned integers write
+  `(a, b) => a < b ? -1 : 1`, since `a - b` cannot go below zero. `sort` is
+  stable, as in JavaScript.
+- `map.getOrInsert(key, value)` gives the entry for `key`, adding `value`
+  first if there is none. It is the JavaScript method of the same name, and
+  it is how grouping is written: `groups.getOrInsert(k, []).push(x)`.
 
 ### Methods that build a new array
 
 In TypeScript `filter`, `slice`, `concat` and spread build a new array whose
 elements are the same objects as the old one. Jolt objects have one owner,
 so that cannot work the same way for arrays of objects. What happens depends
-on the element type and on what is done with the result:
+on the element type and on where the call is written:
 
-| Elements | Result is only read, in the same expression or loop | Result is kept |
-| -------- | ---------------------------------------------------- | -------------- |
+| Elements | Used on the spot | Becomes a value |
+| -------- | ---------------- | --------------- |
 | Numbers, strings, other copied types | Nothing is copied | Copied, as in TypeScript |
-| Objects | Nothing is copied or moved | The chosen elements are moved out and the original array is consumed |
+| Objects | Nothing is copied or moved | The chosen elements are moved out and the original array is used up |
+
+- **Used on the spot** means the call is looped over with `for...of`, or is
+  followed directly by another method (`.map(...)`, `.length`, `.forEach(...)`).
+- **Becomes a value** means anything else: given a name, passed to a
+  function, returned or stored.
+
+The difference is where the call is written, not what happens to the result
+later. A `User[]` holds the users themselves, side by side, so a second
+array cannot hold the same users.
 
 ```ts
-for (const u of users.filter((u) => u.age >= 18)) { ... }   // reads: `users` untouched
-const names = users.filter((u) => u.active).map((u) => u.name);   // reads: builds only `names`
+for (const u of users.filter((u) => u.age >= 18)) { ... }         // on the spot: `users` untouched
+const names = users.filter((u) => u.active).map((u) => u.name);   // on the spot: builds only `names`
 
-const adults = users.filter((u) => u.age >= 18);   // kept: takes the adults, `users` is consumed
-console.log(users.length);                         // error: `users` was consumed by `filter`
+const adults = users.filter((u) => u.age >= 18);   // a value: takes the adults, `users` is used up
+console.log(users.length);                         // error: `users` was used up by `filter`
                                                    // help: `users.clone().filter(...)` to keep both
 ```
+
+To hand part of an array to a function without copying or moving, pass a
+view: `render(users.view(0, 10))`. See [low-level programming](low-level.md).
 
 A program that compiles never sees two arrays that both contain the same
 object, so there is no difference from TypeScript to observe. `map` always
@@ -274,6 +325,8 @@ These TypeScript features depend on a dynamic runtime:
 - adding or deleting properties on an object after it is created
 - index signatures on plain objects (`{ [key: string]: T }`); use `Map<string, T>`
 - `as` between unrelated types
+- indexed access types such as `Config["port"]`; `T[4]` with a number is a
+  fixed-size array
 - `eval`, prototypes, `Proxy`, decorators that rewrite classes at run time
 
 ## Open questions

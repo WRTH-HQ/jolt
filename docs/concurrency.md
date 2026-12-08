@@ -126,7 +126,7 @@ The same type lets a stored callback change state:
 
 ```ts
 const state = new Shared({ clicks: 0 });
-button.onClick(() => { state.update((s) => { s.clicks += 1; }); });
+button.onClick = () => { state.update((s) => { s.clicks += 1; }); };
 ```
 
 ### Which one
@@ -149,11 +149,19 @@ These are checked at compile time. They are what Rust contributes.
 **Rule A: a task borrows only inside the `await` that creates it.**
 
 A promise whose task borrows from the caller may exist only as a temporary
-inside one `await` expression. Inside that expression it may be written
-directly, placed in an array literal, or produced by a callback, and handed
-to `Promise.all`, `Promise.allSettled`, `Promise.race` or `timeout`. The
-caller is paused until the whole expression finishes, so the borrows cannot
-be misused.
+inside one `await` expression. The caller is paused until the whole
+expression finishes, so the borrows cannot be misused. Inside that
+expression the promise may be:
+
+- written directly: `await save(user)`;
+- placed in an array literal handed to `Promise.all`, `Promise.allSettled`
+  or `Promise.race`, or handed to `timeout`;
+- produced by a `map` callback, when the `map` call is itself the argument:
+  `await Promise.all(users.map((u) => save(u)))`. This is the one place a
+  callback may return something that holds a borrow.
+
+A closure written inside the `await` expression borrows too, like any
+closure passed as an argument.
 
 A promise that is given a name, stored, returned or passed anywhere else
 must own what its task uses, so those values are moved into it.
@@ -169,9 +177,10 @@ const other = await fetchPrice(client, "nut");    // error: `client` was moved i
 ```
 
 **Rule B: tasks running at the same time may read the same value, but not
-change it.** Calling a stored function counts as changing it (see
-[ownership](ownership.md), rule 6), so two tasks may not call the same kept
-closure.
+change it.** Calling a stored function counts as changing it, so two tasks
+may not call the same kept closure. A callback that changes a captured
+variable cannot be passed to a function that calls it from several tasks.
+Both rules are in [ownership](ownership.md), rule 6.
 
 ```ts
 let done = 0;
@@ -201,7 +210,17 @@ this.metrics = sendMetrics();     // or keep it: it runs as long as its owner li
 
 const logged = audit(req.id);     // error: `logged` is never awaited or kept,
 return respond(req);              //        so `audit` would be cancelled here
+
+items.forEach(async (x) => { await save(x); });
+// error: `forEach` throws away what its callback returns, so these tasks
+//        would be cancelled as soon as they start
+// help: `for (const x of items) await save(x);`
+//       or `await Promise.all(items.map((x) => save(x)));`
 ```
+
+- **`await` uses up the promise.** A result is delivered once. A promise
+  kept in a field is there to keep its task alive; to wait for it, make the
+  field optional and write `await this.job.take()!`.
 
 ```ts
 // If the timer wins, the download is cancelled and its socket is closed.
@@ -220,23 +239,24 @@ A task can only stop at an `await`. This matters for safety: a task that
 borrows from its caller must be completely finished before the caller moves
 on and frees what was borrowed.
 
-- **`Promise.all`, `Promise.race`, `timeout` and the end of a scope do not
-  continue until every cancelled task has really stopped.**
+- **Cancelling always waits.** `Promise.all`, `Promise.race`, `timeout`, and
+  dropping a promise do not continue until every cancelled task has really
+  stopped. No task is ever left running behind its owner.
 - **An `async` task** stops at its next `await`, which is normally at once.
-- **A plain function run with `spawn` has no `await` and cannot be stopped
-  early.** If it borrows from the caller, the caller waits for it to finish,
-  so `timeout` around it does not cut it short. If it owns its data, the
-  caller moves on immediately and the work is abandoned to finish and clean
-  up by itself.
+- **A plain function run with `spawn` has no `await`, so it runs to its
+  end.** A `timeout` around it answers only when the function has finished.
 
 ```ts
-// Borrows `image`: safe, but the caller waits for `resize` however long it takes.
-const small = await timeout(1000, spawn(() => resize(image)));
+// Gives `Err(TimeoutError)` after one second: `download` stops at its next `await`.
+const page = await timeout(1000, download(url));
 
-// Owns its copy: the caller gets `Err(TimeoutError)` after one second.
-const copy = image.clone();
-const small = await timeout(1000, spawn(() => resize(copy)));
+// `resize` is a plain function. The answer comes when it finishes, however long that is.
+const small = await timeout(1000, spawn(() => resize(image)));
 ```
+
+Go and Rust have the same limit: neither can stop a running function from
+outside. They let the caller walk away and leave it running; Jolt waits, so
+that nothing a task uses is ever freed under it.
 
 ### Keeping a changing set of tasks
 
@@ -252,6 +272,10 @@ async function serve(listener: Listener): Promise<void> {
   }
 }                                     // leaving `serve` stops every connection
 ```
+
+- `add` accepts tasks that return nothing, so a task that can fail has to
+  deal with its own error. A `Result` cannot be dropped here either.
+- `await tasks.join()` waits for every task still in the group.
 
 ## Waiting on several things
 
@@ -307,18 +331,24 @@ Neither of these is a memory bug, and Go and Rust do not prevent them either.
   `update` on a handle from inside its own `update` is detected and stops the
   program.
 - **Leaks through cycles.** Two shared objects holding handles to each other
-  are never freed. The same happens when a task is stored inside a `Shared`
-  that the task itself holds a handle to: neither is ever dropped, so the
-  task never stops. Break the loop with `Weak<T>`, from `handle.weak()`.
+  are never freed. The same happens with any loop of ownership that passes
+  through a handle: a task stored inside a `Shared` that the task itself
+  holds, or a promise sent into a channel that its own task holds. Neither
+  is ever dropped, so the task never stops. Break the loop with `Weak<T>`,
+  from `handle.weak()`.
 
 ## Differences from TypeScript
 
 - Tasks run on several cores.
 - A promise that is dropped cancels its task; a promise must be awaited,
   returned or stored.
-- A cancelled task that borrows is waited for before the caller continues.
+- The losers of `Promise.race`, and the rest of a failed `Promise.all`, are
+  cancelled. In TypeScript they keep running.
+- A cancelled task is waited for before the caller continues.
+- A promise can be awaited once.
 - There are no `.then()` chains. Use `await`.
-- Tasks cannot change captured variables. Use `Shared`.
+- Tasks running at the same time cannot change the same captured variable.
+  Use `Shared`.
 
 ## Differences from Go
 
@@ -333,11 +363,12 @@ Neither of these is a memory bug, and Go and Rust do not prevent them either.
   run until the program exits. It is convenient and it is how tasks leak.
 - **Borrowing promises through helpers.** In
   `await Promise.all(files.map((f) => upload(client, f)))` the promises
-  borrow `client` and pass through `map` before being awaited. The compiler
-  must prove that `map` does not keep them. This is the hardest part of the
-  checker for this design and needs a precise rule before implementation.
+  borrow `client` and pass through `map` before being awaited. Rule A allows
+  exactly this shape and no other helper. Whether that is enough for real
+  programs is not known.
 - **Cancellation points.** A task stops only at an `await`. Whether code can
-  mark a section as "finish this before stopping".
+  mark a section as "finish this before stopping", and whether a long plain
+  function can ask "have I been cancelled?" so that it can stop early.
 - **Blocking calls.** Go parks a goroutine that blocks. Jolt needs a rule for
   a task that blocks in a system call without yielding.
 - **Closing channels automatically** when the last sending handle is gone.

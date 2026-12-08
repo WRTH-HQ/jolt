@@ -53,13 +53,16 @@ header[0] = 0x7f;                             // writes into `buffer`
   has no `push`, `pop` or any other method that changes the length, because
   it does not own the memory.
 - A view is a borrow, so it follows the borrow rules: `buffer` cannot be
-  resized, moved or read through another name while `header` is in use, and a
-  view cannot be stored in a field or a collection.
+  resized, moved or read through another name while `header` is in use.
+- Like every value that holds a borrow, a view can be a local, an argument
+  or a result. It cannot be a field, an element of a collection or a type
+  argument (`View<u8>[]`, `Stack<View<u8>>`).
 
 ## Integer arithmetic
 
-The ordinary operators are checked. Overflow, and division by zero, stop the
-program.
+The ordinary operators are checked. Overflow stops the program, and so do
+`.div` and `%` with a zero divisor. `/` gives a `number` and never stops; see
+[types](types.md).
 
 ```ts
 const a: u8 = 250;
@@ -82,8 +85,10 @@ for (const byte of data) {
 | `saturatingAdd` `saturatingSub`         | Stays at the limit     |
 | `checkedAdd` `checkedSub` `checkedMul`  | Returns `null`         |
 
-The bit operators `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` work on integers
-as they do in TypeScript, at the width of the type.
+The bit operators `&`, `|`, `^`, `~`, `<<` and `>>` work on integers as they
+do in TypeScript, at the width of the type. `>>>` is for unsigned types
+only; on a signed type it is a compile error, since TypeScript would
+reinterpret the value as unsigned.
 
 ## Controlling layout
 
@@ -107,10 +112,11 @@ compile-time constants.
 Two rules keep these attributes safe:
 
 - **A type with a layout attribute is its own type.** Ordinary object types
-  with the same fields are interchangeable. A `Timespec` is not: a plain
-  `{ seconds: i64; nanos: i64 }` is converted to it field by field where one
-  is expected, and the two never share memory. Otherwise the same bytes could
-  be read under two different layouts.
+  with the same fields are interchangeable. A `Timespec` is not: a variable
+  of type `{ seconds: i64; nanos: i64 }` is not accepted where a `Timespec`
+  is expected, and nothing is converted behind your back. Build one with a
+  literal: `const t: Timespec = { seconds: 1, nanos: 0 }`. Otherwise the same
+  bytes could be read under two different layouts.
 - **Fields of a `@packed` type are copied in and out, never borrowed.** A
   packed field may sit at an address its type cannot be read from directly,
   so `header.length` reads a copy and `header.length = 5` writes one, and
@@ -165,12 +171,14 @@ Calling it is `unsafe`, because the compiler cannot check what C does with
 the pointer:
 
 ```ts
-const n = unsafe write(fd, data.ptr(), data.length);
+const n = unsafe write(fd, data.ptr(), data.length as usize);
 ```
 
-`unsafe` covers the one expression to its right, arguments included, and
-stops at the next operator: in `unsafe f(x) + g(y)` only `f(x)` is covered.
-For more than one statement, write a block: `unsafe { ... }`.
+`unsafe` reads like `await`. It covers the call to its right with everything
+chained onto it (`unsafe p.offset(1).read()` is all covered), and stops at
+the next operator: in `unsafe f(x) + g(y)` only `f(x)` is covered. For more
+than one statement, write a block: `unsafe { ... }`, which is always a block
+and never an object literal. `unsafe` is a reserved word.
 
 ### Raw pointers
 
@@ -192,11 +200,11 @@ stays checked:
 
 ```ts
 export function writeAll(fd: i32, data: Bytes): Result<void, IoError> {
-  let sent: usize = 0;
+  let sent = 0;
   while (sent < data.length) {
-    const n = unsafe write(fd, data.ptr().offset(sent), data.length - sent);
+    const n = unsafe write(fd, data.ptr().offset(sent), (data.length - sent) as usize);
     if (n < 0) return Err(IoError.last());
-    sent += n as usize;
+    sent += n;
   }
   return Ok();
 }

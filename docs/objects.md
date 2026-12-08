@@ -32,10 +32,12 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
 - **Nested objects** are stored inside their parent. A field that refers back
   to its own type must be a `Box`, which puts it on the heap:
   `next: Box<Node>?`. The compiler says so if it is missing.
-- **Destructuring and spread** work as in TypeScript. Destructured names
-  borrow the fields. Spreading an object into a new one moves its fields, so
-  the original is no longer usable; spread a `.clone()` to keep it. See
-  [ownership](ownership.md).
+- **Destructuring** a variable borrows its fields. Destructuring the result
+  of a call owns them, since nothing else holds that object:
+  `const [user, orders] = await Promise.all([...])` gives two owned values.
+- **Spread** into a new object moves the fields, so the original is used up;
+  spread a `.clone()` to keep it. A rest pattern (`const { id, ...rest } =
+  user`) moves in the same way. See [ownership](ownership.md).
 
 ### Passing an object with extra fields
 
@@ -53,10 +55,20 @@ const small: { name: string } = u;          // error: would drop fields
 const fixed: { name: string } = { name: u.name };   // ok
 ```
 
+Such a function may read or change the object. It may not keep it: storing
+or returning it needs the exact type.
+
 ## Interfaces with methods
 
 An interface describes what a value can do. Any class with the right methods
 satisfies it. Writing `implements` is optional and checked, as in TypeScript.
+
+"The right methods" includes how they treat their arguments. An interface
+method says whether it changes `this` (`mut this`), keeps an argument
+(`own`) or returns a borrow (`ref`); see [ownership](ownership.md). A class
+method fits only if it does no more than that: a method that changes `this`
+does not fit an interface method that only reads, and one that returns a
+borrow does not fit one that returns an owned value.
 
 ```ts
 interface Shape {
@@ -105,6 +117,15 @@ Classes keep their TypeScript form: fields, constructors, parameter
 properties, methods, getters and setters, `static`, `private`, `readonly`,
 `implements`.
 
+- **A class is its own type.** Two classes with the same fields are
+  different types, and a class instance is not interchangeable with a plain
+  object of the same shape. It can still be passed to a function that reads
+  some of its fields, as above.
+- **`static` fields are constants.** A static field follows the rule for a
+  module-level `const`: its value is known at compile time and it is
+  read-only all the way down. Static methods are unrestricted. A counter
+  shared by every instance goes in a `Shared` that is passed in.
+
 ```ts
 class Counter {
   private count = 0;
@@ -148,6 +169,13 @@ Three rules make cleanup run exactly once:
   returns, the fields are cleaned up in turn.
 - **It cannot fail.** It returns `void`, so a `Result` inside it has to be
   handled there, as `catch {}` does above.
+
+A class with cleanup stands for one real thing, such as one open file, so
+it cannot be duplicated or taken apart:
+
+- **No automatic `.clone()`.** It has one only if the class defines it.
+- **Its fields cannot be moved out and it cannot be spread.** Otherwise
+  cleanup would run on an object with a piece missing.
 
 ## Equality
 
@@ -195,6 +223,8 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
 - **A `T` is borrowed or moved, never copied**, inside generic code, because
   it might be an object. Declare `T extends Copy` when the code needs to copy
   values freely.
+- **Whether an argument is read, changed or kept is worked out per compiled
+  type**, like everything else about generic code.
 - **You can only use what the constraint promises.** `item === target` needs
   `T extends Equatable`; `a < b` needs `T extends Comparable`.
 
@@ -202,8 +232,8 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
 
 | Interface     | Gives                         | Who has it                               |
 | ------------- | ----------------------------- | ---------------------------------------- |
-| `Copy`        | Copied on assignment          | Numbers, `boolean`, `string`, `null`, `Shared<T>` |
-| `Clone`       | `.clone()`                    | Any type whose fields all have it        |
+| `Copy`        | Copied on assignment          | Numbers, `boolean`, `string`, `null`, and the handle types `Shared<T>`, `Channel<T>`, `Handle<T>`, `StringPos`, `Ptr<T>` |
+| `Clone`       | `.clone()`                    | Any type whose fields all have it, except classes with cleanup |
 | `Equatable`   | `===`                         | Any type whose fields all have it        |
 | `Comparable`  | `<`, `>`, sorting             | Numbers, `string`; classes that define it |
 | `Hashable`    | Use as a `Map` or `Set` key   | Any type whose fields all have it        |

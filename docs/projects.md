@@ -90,6 +90,9 @@ const CRC_TABLE = buildCrcTable();      // computed while compiling, free at run
 A module-level `const` is read-only all the way down. `CRC_TABLE[0] = 1` and
 `CONFIG.tags.push("x")` are compile errors, because every task can see the
 value at once. A local `const` only stops reassignment, as in TypeScript.
+A `Shared`, a `Channel` or anything else that needs the running program
+cannot be made at compile time, so it cannot be a module-level `const`.
+`static` fields of classes follow the same rules.
 
 Together these rules mean a program has no hidden global state and no
 start-up order to get wrong. State is created in `main` and passed to what
@@ -115,6 +118,9 @@ function main(): Result<void, IoError> {
 in the application's own code without an import, as in Node. A dependency
 needs a permission to use them. See
 [what a dependency is allowed to do](#what-a-dependency-is-allowed-to-do).
+
+`process.exit` ends the program at once, as in Node, and runs no cleanup.
+Returning from `main` cleans up everything, so prefer that.
 
 ## Tests
 
@@ -210,6 +216,11 @@ depends on is limited to what `yaml` itself was granted, however those
 packages are declared further down. So the application's `jolt.json` is the
 one place that decides what each part of the program may reach.
 
+- A package reached through two dependencies must be allowed by both.
+- `unsafe` includes every other permission, because C code can do anything.
+- An embedded file must be inside the package that imports it.
+- Clocks and random numbers (`std/time`, `std/random`) need no permission.
+
 If a later version starts importing `std/net`, the build fails and says so:
 
 ```
@@ -220,8 +231,12 @@ error: package `yaml` 0.5.0 imports `std/net`, which it is not allowed to use
 This works because a package has no other way to reach the outside world:
 nothing runs on import, module-level values are read-only so there is no
 shared state to reach through, `console` and `process` are gated like any
-other import, and without the `unsafe` permission it cannot call C. The
-application's own code may use everything.
+other import, and without the `unsafe` permission it cannot call C.
+
+The application's own code may use everything except `unsafe`, which it
+turns on for itself with `"unsafe": true` in `jolt.json`. A program with no
+such line, and no dependency granted `unsafe`, contains no unchecked code
+outside the standard library.
 
 A value the application hands to a dependency is still usable by it: a
 package given an open `File` can write to it without the `fs` permission.
@@ -235,8 +250,9 @@ do.
 
 Jolt works out from a function's body whether it reads, changes or keeps
 each argument. If a library author edits a body so that this changes, code
-that calls it may stop compiling. That is always a compile error with an
-explanation, never a silent change in behaviour.
+that calls it may stop compiling, with an explanation. One change is silent:
+a function that starts keeping an argument its caller never used again still
+compiles, and now cleans the value up itself.
 
 An author who wants to promise a signature writes it out, and the compiler
 then holds the body to it:

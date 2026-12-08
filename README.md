@@ -97,6 +97,8 @@ larger: no garbage collector runs, the file's memory is released the moment
 | `items[99]` gives `undefined`      | Out of range stops the program; `items.at(99)` gives `null` |
 | `s.length`, `s[1]`, `s.slice(0, 3)` | Strings are UTF-8 and are not indexed by number: positions come from searches, `s.first(3)` takes characters |
 | `indexOf` gives `-1`               | Gives `null`                                   |
+| `users.map((u) => u.address)`      | A callback cannot hand back part of what it was lent: `.clone()` it or use a loop |
+| A closure shares variables with the code around it | A closure that is kept takes its variables; share with `Shared` |
 | `[10, 9].sort()` sorts as text     | `sort` needs a comparison function, except on strings |
 | `users.filter(...)` shares objects | A kept result takes the objects and uses up `users`; a result that is only read borrows them |
 | A promise can be left running      | A promise must be awaited, returned or stored  |
@@ -115,10 +117,10 @@ larger: no garbage collector runs, the file's memory is released the moment
 | Out-of-bounds access          | possible  | prevented (checked)         | prevented (checked)            |
 | Uninitialized memory          | possible  | prevented                   | prevented                      |
 | Data races                    | possible  | prevented                   | prevented                      |
-| Leaked tasks and connections  | possible  | possible                    | prevented, except through a cycle of `Shared` objects |
+| Leaked tasks and connections  | possible  | possible                    | prevented, except through a cycle of handles (`Shared`, `Channel`) |
 | Integer overflow              | undefined for signed | checked in debug, wraps in release | always checked    |
 | A dependency using files or the network unasked | possible | possible        | prevented: permissions per dependency |
-| Escape hatch in app code      | everything | `unsafe` blocks            | none unless the package is granted it |
+| Escape hatch in app code      | everything | `unsafe` blocks            | none unless `jolt.json` turns it on for that package |
 
 Jolt aims for the same core guarantees as safe Rust and is stricter in the
 last four rows. It does not claim to be safer than Rust in the first five:
@@ -127,5 +129,5 @@ those are already fully prevented there.
 Deadlocks and reference cycles between `Shared` objects are not prevented,
 as in Rust and Go.
 
-These are goals of a design that has been reviewed on paper once and not yet
-built. See [what is still unproven](docs/decisions.md#still-unproven).
+These are goals of a design that has been reviewed on paper twice and not
+yet built. Both reviews found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
