@@ -37,6 +37,7 @@ comment in a diff you review.
 | A note to the person who asked for the change | Your reply to them. |
 | Code that is no longer used | Delete it. Git keeps it. |
 | A heading for a block of code | A function with that name. |
+| Which milestone, step or release the code belongs to | The roadmap and the commit message. |
 
 ## Shape
 
@@ -44,6 +45,10 @@ comment in a diff you review.
 - One comment per point. A function that needs several is a function to
   split.
 - A `TODO` says what is missing and what would let it be done.
+- No comment names a milestone, a step of the roadmap or a version number:
+  not `// milestone 0`, `// step 2: ownership` or `// added in 0.1.x`. The
+  plan changes and the code stays, so say what the code needs instead.
+  A `TODO` reads "needs the type checker", not "milestone 1".
 
 ```rust
 // Bad: says what the code already says.
