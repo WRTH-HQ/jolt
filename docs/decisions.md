@@ -50,6 +50,7 @@ These are fixed. Later design work builds on them and does not reopen them.
 | References      | Borrows work as in Rust for parameters, locals and results, with no annotations |
 | `unsafe`        | Allowed only in packages that opt in                                      |
 | Backend         | LLVM from the start, not C output first. See [roadmap](roadmap.md)        |
+| Compiler        | Written in Rust first, rewritten in Jolt once Jolt can compile it. See [roadmap](roadmap.md) |
 
 ## The `mut`, `own` and `ref` question
 
@@ -131,7 +132,7 @@ principle it follows.
 | `unsafe` | A prefix word like `try` and `await`: `unsafe write(fd, p, n)`. Also a block form. | Consistent with the other prefix words (5). |
 | Attributes | TypeScript decorator syntax, also allowed on `type` and `declare function`: `@extern("C")`, `@layout("C")`, `@packed`. | Familiar syntax (1). |
 | Tests | `test("name", () => { expect(x).toEqual(y); })`, run by the built-in tool. | The shape every JS test runner uses (1). |
-| Compiler | Written in TypeScript first, emitting LLVM text that LLVM turns into the executable. Rewritten in Jolt later. | Contributors are TypeScript developers, and writing text needs no binding to LLVM's C++ library. The later port is real work, since a compiler's trees and graphs must move to `Pool` and `Handle`. See [roadmap](roadmap.md). |
+| Compiler structure | Syntax trees and graphs live in arrays and refer to each other by index, not by pointer. | Rust asks for this anyway, and it is the shape `Pool` and `Handle` give in Jolt, so the later rewrite keeps the structure. |
 
 ## Adopted from other languages
 

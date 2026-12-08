@@ -4,25 +4,55 @@ Status: plan. Nothing is implemented yet.
 
 The design is complete enough to start building steps 0 to 2. It has been
 reviewed three times on paper, and each review found holes that reading
-alone had missed, most of them in closures and tasks. The rules that remain uncertain,
-listed at the end of [decisions](decisions.md), can only be settled by
-implementing them, so the plan reaches the ownership checker as early as
-possible.
+alone had missed, most of them in closures and tasks. The rules that remain
+uncertain, listed at the end of [decisions](decisions.md), can only be
+settled by implementing them, so the plan reaches the ownership checker as
+early as possible.
 
 ## How the compiler is built
 
-- **Written in TypeScript.** The people who will contribute are TypeScript
-  developers, and the tooling for writing compilers in it is mature.
-- **Emits LLVM from the first day.** The compiler writes LLVM's
-  intermediate code as text and hands it to LLVM, which produces the
+- **Written in Rust.** Chosen by the project owner. The `jolt` tool is one
+  native program with nothing to install beside it, and it is fast from the
+  first version. See [why Rust](#why-rust-for-the-first-compiler).
+- **Emits LLVM from the first day.** The compiler builds LLVM's
+  intermediate code through LLVM's own library, and LLVM produces the
   executable. This is the backend Rust, Swift and Zig are built on. It was
   chosen by the project owner over starting with C output and switching
   later. See [why LLVM](#why-llvm-from-the-start).
-- **Rewritten in Jolt later.** The syntax carries over, but a compiler is
-  built from trees and graphs that point at each other, which TypeScript
-  holds with a garbage collector. In Jolt those become `Pool` and `Handle`,
-  so this is a real port and not a copy. It is also the largest test of
-  whether the ownership rules are pleasant to live with.
+- **Rewritten in Jolt later.** When Jolt can compile a program of that size,
+  the compiler is rewritten in Jolt and compiles itself. The Rust version is
+  then kept only to build the first Jolt one. This is also the largest test
+  of whether the ownership rules are pleasant to live with.
+
+### Why Rust for the first compiler
+
+Any existing language can be used to write a compiler, and the choice has no
+effect on the programs Jolt produces: LLVM generates their machine code
+either way. TypeScript and Rust were the two candidates.
+
+| | Rust | TypeScript |
+| --- | --- | --- |
+| Using LLVM | A maintained library (`inkwell`) calls LLVM directly and type-checks what is built | LLVM code written out as text files, with no checking until LLVM reads them |
+| The `jolt` tool | One native file | Needs Node or Bun, or a bundler |
+| Speed of the compiler | Fast from the start | Slow until self-hosting |
+| Fit for compiler code | `enum` and `match` suit syntax trees | Workable |
+| Shape of the code | Rust's own ownership rules force trees and graphs into arrays with indexes, which is `Pool` and `Handle` in Jolt | A garbage collector allows shapes Jolt would reject |
+| Writing the ownership checker | Next to the compiler that solved the same problem | No such reference |
+| Who can read the compiler | People who know Rust | Every Jolt user |
+| Moving to self-hosting | A rewrite: the structure carries over, the syntax does not | A port: most lines carry over |
+| Trying out changes | Slower: Rust is strict and compiles slowly | Quick |
+
+The last three rows are the price. Jolt exists so that TypeScript developers
+need not learn Rust, and until self-hosting the compiler's own code will be
+Rust. Two things reduce that:
+
+- The tests are Jolt programs, not Rust. Anyone can add a program that must
+  be accepted or rejected without reading the compiler.
+- The standard library is written in Jolt as early as step 6, so that is
+  where Jolt users contribute first.
+
+The small runtime under every program (memory allocation, the task
+scheduler) also starts in Rust and moves to Jolt with the standard library.
 
 ### Why LLVM from the start
 
@@ -36,7 +66,7 @@ possible.
 | Debugging a Jolt program | Line numbers and variables point at Jolt source | They point at generated C |
 | Building for another system | LLVM targets every platform from one install; its linker comes with it | A C cross-compiler per target |
 | Calling C functions | The compiler must follow each platform's rules for passing structs itself | Free: the C compiler does it |
-| Reading the compiler's output | LLVM text is harder to read than C | Easy |
+| Reading the compiler's output | LLVM's intermediate code is harder to read than C | Easy |
 | Time to the first running program | Longer | Shorter |
 
 The last three rows are the price. The one that needs care is calling C:
@@ -44,11 +74,9 @@ passing a struct by value to a C function follows rules that differ per
 platform, and LLVM leaves them to the compiler in front of it. The first
 versions therefore pass structs to C by pointer only.
 
-The compiler is in TypeScript and LLVM is a C++ library, so the two meet
-through a file: the compiler writes LLVM text (`.ll`), and the `jolt` tool
-runs LLVM's own programs on it. No binding between TypeScript and C++ is
-needed. One LLVM version is pinned and shipped with the tool, because the
-text format changes between versions.
+The compiler reaches LLVM through `inkwell`, a Rust library over LLVM's own
+interface. One LLVM version is pinned and built into the `jolt` tool,
+because LLVM's interface changes between versions.
 
 None of this affects steps 0 and 2. The parser and the ownership checker
 produce no code at all.
@@ -57,14 +85,14 @@ produce no code at all.
 
 | Step | Delivers | Proves |
 | ---- | -------- | ------ |
-| **0. Syntax** | Parser and formatter for the whole grammar; syntax highlighting | Every rule in the docs about how a line is read has a test (`T?`, `x as T ? a : b`, `try f()`, `f() catch ...`, `u8[16]`) |
+| **0. Syntax** | A Rust project for the `jolt` tool. Parser and formatter for the whole grammar; syntax highlighting | Every rule in the docs about how a line is read has a test (`T?`, `x as T ? a : b`, `try f()`, `f() catch ...`, `u8[16]`) |
 | **1. Core** | Numbers, strings, functions, objects, unions, `T?`, type checking, LLVM output. `jolt run` works | A program compiles and runs |
 | **2. Ownership** | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, closures, error messages. Includes a checker-only model of `spawn`, `Promise` and `await` with no runtime behind it | The central design: plain TypeScript-looking code is checked with no annotations, and the closure and task rules hold |
 | **3. Abstraction** | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose, compile-time constants | Real programs can be structured |
 | **4. Library** | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
 | **5. Concurrency** | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
 | **6. Low level** | `unsafe`, `Ptr`, `declare function`, layout attributes, `"runtime": "none"` | The standard library can be written in Jolt |
-| **7. Self-hosting** | The compiler ported to Jolt | The language is ready for others |
+| **7. Self-hosting** | The compiler rewritten in Jolt, built once by the Rust compiler and then by itself | The language is ready for others |
 
 Compile-time constants need the compiler to run Jolt code itself, which is a
 small interpreter beside the LLVM output. It is listed in step 3 and is more
@@ -91,6 +119,7 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 | Borrow tracking rejects too much ordinary code | Step 2: common TypeScript patterns fail | Refine the rules; add targeted standard library helpers |
 | Borrowing tasks cannot be proven safe through helpers | Step 5 | Tasks own their data unless awaited directly |
 | Checking a function again for each closure gives errors that point into library code, or slow builds | Step 2 | Require `mut` / `own` on callback parameter types, so a function is checked once |
-| LLVM slows down the early steps, or its text format changes under the compiler | Step 1 takes much longer than planned; an LLVM upgrade breaks the output | Pin one LLVM version; keep step 1 to the few instructions it needs |
+| LLVM slows down the early steps, or its interface changes under the compiler | Step 1 takes much longer than planned; an LLVM upgrade breaks the build | Pin one LLVM version; keep step 1 to the few instructions it needs |
 | Safety checks cost more than expected (overflow checks, string counts, a lock per `Shared` access) | Step 4 and 5 benchmarks | Remove checks the compiler can prove unnecessary; offer unchecked forms inside `unsafe` |
-| Porting the compiler to Jolt is painful | Step 7 | Treat the pain points as design bugs and fix the language before release |
+| Rewriting the compiler in Jolt is painful | Step 7 | Treat the pain points as design bugs and fix the language before release |
+| Few Jolt users can work on a Rust compiler | Slow progress before step 7 | Keep tests and the standard library in Jolt; move self-hosting earlier |
