@@ -11,19 +11,27 @@ to obey it. A change flows down that line and never up it.
 
 ## Every test
 
-- A small Jolt program whose header names its doc rule and its verdict:
+A test is a small Jolt program with two kinds of mark and nothing else:
 
-  ```ts
-  // rule: ownership.md, rule 5
-  // checks: pushing to an array while an element is borrowed
-  // expect: reject
-  // error: borrowed-while-changed, line 4
-  ```
+```ts
+// ownership #5: push while an element is borrowed
+const first = users[0];
+// error: borrowed-while-changed
+users.push(newUser);
+console.log(first.name);
+```
 
+- **The first line** names the rule and says what the test checks. The rule
+  is the doc's file name, then `#` and the rule's number or letter, or its
+  heading where rules are not numbered: `ownership #5`, `concurrency #A`,
+  `types #strings`.
+- **An `// error:` line** sits on its own line above the line the compiler
+  must reject, and names the error.
+- **The verdict follows from the marks.** A test with `// error:` lines must
+  be rejected with exactly those errors. A test with none must be accepted.
+- Every other comment follows the [comments](../comments/SKILL.md) skill, so
+  the program carries no narration.
 - It makes one point, with the smallest program that shows it.
-- Below the header it follows the [comments](../comments/SKILL.md) skill:
-  the `checks:` line says what the test is for, and the program carries no
-  narration.
 - It lives in the folder for its rule. Read that folder first and add only
   the case that is missing.
 
@@ -34,7 +42,7 @@ to obey it. A change flows down that line and never up it.
    | What is true | Do this |
    | ------------ | ------- |
    | The test agrees with the docs | Fix the compiler. Leave the test as it is. |
-   | The test disagrees with the docs, or does not check what its `checks:` line says | Fix the test, following "Changing a test". |
+   | The test disagrees with the docs, or does not check what its first line says | Fix the test, following "Changing a test". |
    | The docs changed on purpose and the test expects the old rule | Update or delete the test, following "Changing a test". |
    | The docs are silent, unclear or contradict themselves | Follow "Disputed". |
 
@@ -47,9 +55,10 @@ to obey it. A change flows down that line and never up it.
   does is evidence about the compiler only.
 - **Test changes get their own commit**, apart from compiler changes. A
   commit that changes the compiler may add tests.
-- **Weakening needs a second opinion.** Flipping `reject` to `accept`,
-  loosening an `error:` line, or deleting a test goes to a fresh agent that
-  is given only the test, the doc rule and the proposed change. Make the
+- **Weakening needs a second opinion.** Removing or loosening an `// error:`
+  line, which turns "must be rejected" into "must be accepted", or deleting
+  a test, goes to a fresh agent that is given only the test, the doc rule
+  and the proposed change. Make the
   change when it agrees. Treat the test as disputed when it disagrees or no
   second agent is available.
 - **The commit message records it**, one line per test:

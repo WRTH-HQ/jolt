@@ -23,7 +23,7 @@ comment in a diff you review.
 - **A warning** about something that will bite the next person to change
   this.
 - **A pointer** to the doc rule or issue the code implements:
-  `// ownership.md, rule 5`.
+  `// ownership #5`.
 - **`// SAFETY:`** above every `unsafe` block, and doc comments on public
   items, as the [rust-guide](../rust-guide/SKILL.md) requires.
 
@@ -77,8 +77,8 @@ for token in tokens {
 Tests follow this skill like all other code, Rust tests and Jolt test
 programs alike.
 
-The header of a Jolt test file (`// rule:`, `// checks:`, `// expect:`,
-`// error:`) is data the test runner reads, so it stays, at one line per
-field. See [test-guard](../test-guard/SKILL.md). Below the header the
-default is no comment: the `checks:` line already says what the test is for,
-and a test small enough to make one point needs no narration.
+A Jolt test program has two marks the test runner reads: its first line,
+which names the rule and what the test checks, and an `// error:` line above
+each line that must be rejected. Both are data and both stay, each on its
+own line. See [test-guard](../test-guard/SKILL.md). Apart from those the
+default is no comment: the first line already says what the test is for.
