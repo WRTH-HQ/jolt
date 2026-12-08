@@ -79,7 +79,7 @@ error:
 ```ts
 fs.remove(path);              // error: this result is not handled
 try fs.remove(path);          // pass the error up
-fs.remove(path).ignore();     // say clearly that failure does not matter
+void fs.remove(path);         // say clearly that failure does not matter
 ```
 
 ## Telling errors apart
@@ -129,63 +129,41 @@ function main(): Result<void, IoError | ParseError> {
 }
 ```
 
-## Helpers
+## The whole toolkit
 
-The names follow Rust, in camelCase.
+There are five things you can do with a result, and no others to learn.
 
-| Method                   | Meaning                                              |
-| ------------------------ | ---------------------------------------------------- |
-| `r.unwrap()`             | The value; an `Err` here is a bug and stops the program |
-| `r.expect("why")`        | Same, with your own message in the report            |
-| `r.unwrapOr(fallback)`   | The value, or `fallback` on error                    |
-| `r.unwrapOrElse(fn)`     | The value, or the result of `fn(error)`              |
-| `r.map(fn)`              | Change the value, keep the error                     |
-| `r.mapErr(fn)`           | Change the error, keep the value                     |
-| `r.andThen(fn)`          | Run another step that can fail, if this one succeeded |
-| `r.ok()`                 | The value as `T?`, dropping the error                |
-| `r.ignore()`             | Discard the result on purpose                        |
-| `Result.all(results)`    | `Ok` with every value, or the first `Err`            |
+| You want to                         | Write                          |
+| ----------------------------------- | ------------------------------ |
+| Handle the error here               | `if (!r.ok) { ... }`           |
+| Pass the error up                   | `try f()`                      |
+| Use a fallback value                | `f() ?? fallback`              |
+| Say "this cannot fail here"         | `f()!` or `f().unwrap("why")`  |
+| Ignore the outcome on purpose       | `void f()`                     |
 
 ```ts
-const port = parsePort(text).unwrapOr(8080);
-const config = readConfig(path).expect("config was validated at startup");
-const user = try lookup(id).mapErr((e) => new HttpError(404, e));
+const port = parsePort(text) ?? 8080;
+const config = readConfig(path).unwrap("config was validated at startup");
 ```
 
-Optional values have three matching methods. Everything else is already
-covered by `??`, `?.` and narrowing.
-
-| Method                   | Meaning                                              |
-| ------------------------ | ---------------------------------------------------- |
-| `x.unwrap()`             | The value; `null` here is a bug. Same as `x!`        |
-| `x.expect("why")`        | Same, with your own message in the report            |
-| `x.okOr(error)`          | Turn `T?` into `Result<T, E>`, so it works with `try` |
-
-```ts
-function loadUser(id: u64): Result<User, LookupError> {
-  const user = try find(id).okOr("not-found");     // find returns User?
-  return Ok(user);
-}
-```
-
-Rust has about forty of these methods. Jolt keeps the list short on purpose:
-narrowing and `try` handle most cases, and a small set is quicker to learn.
+- **`??` and `!` work on both `T?` and `Result`**, with the same meaning:
+  "or this instead" and "I am sure there is a value".
+- **`unwrap()` is the only method.** It is `!` with room for a message, which
+  is printed if the program stops there. It works on `T?` as well.
+- **Everything else is ordinary code.** Rust's `map`, `and_then`, `ok_or` and
+  the rest are not included; `if` and `try` do the same jobs.
 
 ## Callbacks
 
 `try` returns from the function it is written in. Inside a callback that
-means the callback, not the function around it. To stop at the first failure
-use a loop, or collect with `Result.all`:
+means the callback, not the function around it. To stop at the first
+failure, use a loop:
 
 ```ts
 function parseAll(lines: string[]): Result<Line[], ParseError> {
   const out: Line[] = [];
   for (const l of lines) out.push(try parseLine(l));
   return Ok(out);
-}
-
-function parseAll(lines: string[]): Result<Line[], ParseError> {
-  return Result.all(lines.map((l) => parseLine(l)));
 }
 ```
 
@@ -208,7 +186,7 @@ function copy(from: string, to: string): Result<void, IoError> {
 | Kind      | Examples                                             | What happens                        |
 | --------- | ---------------------------------------------------- | ----------------------------------- |
 | **Error** | File missing, bad input, network down                | Returned as `Err`; the caller decides |
-| **Bug**   | Index out of range, integer overflow, `!` or `unwrap()` on `null`, `unwrap()` on `Err`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
+| **Bug**   | Index out of range, integer overflow, `!` or `unwrap()` on `null` or `Err`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
 
 Bugs cannot be caught. A program that has hit one is in a state its author
 did not plan for, and carrying on is how memory-safe programs still corrupt
