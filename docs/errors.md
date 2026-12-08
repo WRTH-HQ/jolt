@@ -3,21 +3,14 @@
 Status: design sketch. Nothing here is implemented yet.
 
 Jolt has no exceptions. A function that can fail says so in its return type
-with `Result<T, E>`, and the caller must deal with it. `throw`, `catch` and
-`finally` do not exist. `try` is kept as a one-word way to pass an error up.
+with `Result<T, E>`, and the caller deals with it using one of two words:
 
-## `Result<T, E>`
+- **`try`**: it failed? Pass the error up to my caller.
+- **`catch`**: it failed? Do this instead.
 
-`Result` is an ordinary union from the standard library, in the shape many
-TypeScript codebases already use:
+That is the whole error system.
 
-```ts
-type Result<T, E> =
-  | { ok: true; value: T }
-  | { ok: false; error: E };
-```
-
-`Ok(value)` and `Err(error)` build the two cases.
+## Returning a result
 
 ```ts
 class ParseError implements Error {
@@ -31,31 +24,17 @@ function parseConfig(text: string): Result<Config, ParseError> {
 }
 ```
 
-## Handling a result
+`Ok(value)` is success and `Err(error)` is failure.
 
-Narrow on `ok`, exactly as with any other union:
+## `try`: pass the error up
 
-```ts
-const r = parseConfig(text);
-if (!r.ok) {
-  console.error(`line ${r.error.line}: ${r.error.message}`);
-  return;
-}
-start(r.value);         // narrowed: `value` exists only on the ok case
-```
-
-`r.value` cannot be read before the check. That is a compile error, not a
-run-time surprise.
-
-## Passing an error up: `try`
-
-`try` in front of an expression means: if this is an `Err`, return it from
-the current function now; otherwise give me the value.
+`try` in front of a call means: if it failed, return that error from the
+current function now; otherwise give me the value.
 
 ```ts
 function readConfig(path: string): Result<Config, IoError | ParseError> {
-  const text = try fs.readFile(path);       // Result<string, IoError>
-  const config = try parseConfig(text);     // Result<Config, ParseError>
+  const text = try fs.readFile(path);
+  const config = try parseConfig(text);
   return Ok(config);
 }
 ```
@@ -64,62 +43,93 @@ function readConfig(path: string): Result<Config, IoError | ParseError> {
   fit the function's error type.
 - **Errors combine as unions.** `IoError` and `ParseError` both fit
   `IoError | ParseError`, so there is nothing to convert.
-- **It applies to the whole expression after it.** `try a.b().c()` checks the
-  final result. Write `(try a.b()).c()` to check the middle.
 - **With `await`**: `const res = try await client.get(url);`
 
-This is Rust's `?` operator. Jolt spells it `try` because `?` already means
-optional (`string?`, `?.`, `??`).
+## `catch`: deal with it here
 
-## A result cannot be ignored
+`catch` goes after a call. What follows it is used only if the call failed.
 
-Calling a function that returns `Result` and dropping the answer is a compile
-error:
+**A fallback value:**
 
 ```ts
-fs.remove(path);              // error: this result is not handled
-try fs.remove(path);          // pass the error up
-void fs.remove(path);         // say clearly that failure does not matter
+const port = parsePort(text) catch 8080;
 ```
 
-## Telling errors apart
-
-The error type can be any type. Classes work with `instanceof`:
+**A block that handles the error and leaves:**
 
 ```ts
 function main(): void {
-  const r = readConfig("app.conf");
-  if (!r.ok) {
-    if (r.error instanceof ParseError) {
-      console.error(`line ${r.error.line}: ${r.error.message}`);
-    } else {
-      console.error(`cannot read config: ${r.error.message}`);
-    }
+  const config = readConfig("app.conf") catch (e) {
+    console.error(`cannot start: ${e.message}`);
     return;
-  }
-  start(r.value);
+  };
+  start(config);
 }
 ```
 
-For simple cases a string union is enough, and `switch` checks that every
-case is covered:
+In both cases the variable holds the plain value afterwards. There is no
+`.ok` to check and no `.value` to read.
+
+- **`e` has the exact error type**, here `IoError | ParseError`.
+- **The block must leave**: `return`, `break`, `continue` or `panic(...)`.
+  Otherwise there would be no value for the variable.
+
+### The same two forms cover the other cases
+
+```ts
+// "This cannot fail here." Stops the program with your message if it does.
+const config = readConfig(path) catch panic("config was validated at startup");
+
+// "I do not care if this fails."
+fs.remove(tempPath) catch {};
+```
+
+### Telling errors apart
+
+Inside the block, narrow `e` the usual way:
+
+```ts
+const config = readConfig("app.conf") catch (e) {
+  if (e instanceof ParseError) {
+    console.error(`line ${e.line}: ${e.message}`);
+  } else {
+    console.error(`cannot read config: ${e.message}`);
+  }
+  return;
+};
+```
+
+The error type can be any type. For simple cases a string union is enough,
+and `switch` checks that every case is covered:
 
 ```ts
 type LookupError = "not-found" | "denied";
 
 function lookup(id: u64): Result<User, LookupError> { ... }
 
-const r = lookup(42);
-if (!r.ok) {
-  switch (r.error) {
+const user = lookup(42) catch (e) {
+  switch (e) {
     case "not-found": return showSignup();
     case "denied":    return showLogin();
   }
-}
+};
 ```
 
-`main` may itself return a `Result`. An `Err` from `main` prints the error
-and exits with a failure code:
+## A result cannot be ignored
+
+Calling a function that returns `Result` and doing nothing with it is a
+compile error. The fix is always `try` or `catch`:
+
+```ts
+fs.remove(path);              // error: this can fail; add `try` or `catch`
+try fs.remove(path);
+fs.remove(path) catch {};
+```
+
+## `main`
+
+`main` may return a `Result`. An `Err` from `main` prints the error and exits
+with a failure code:
 
 ```ts
 function main(): Result<void, IoError | ParseError> {
@@ -128,30 +138,6 @@ function main(): Result<void, IoError | ParseError> {
   return Ok();
 }
 ```
-
-## The whole toolkit
-
-There are five things you can do with a result, and no others to learn.
-
-| You want to                         | Write                          |
-| ----------------------------------- | ------------------------------ |
-| Handle the error here               | `if (!r.ok) { ... }`           |
-| Pass the error up                   | `try f()`                      |
-| Use a fallback value                | `f() ?? fallback`              |
-| Say "this cannot fail here"         | `f()!` or `f().unwrap("why")`  |
-| Ignore the outcome on purpose       | `void f()`                     |
-
-```ts
-const port = parsePort(text) ?? 8080;
-const config = readConfig(path).unwrap("config was validated at startup");
-```
-
-- **`??` and `!` work on both `T?` and `Result`**, with the same meaning:
-  "or this instead" and "I am sure there is a value".
-- **`unwrap()` is the only method.** It is `!` with room for a message, which
-  is printed if the program stops there. It works on `T?` as well.
-- **Everything else is ordinary code.** Rust's `map`, `and_then`, `ok_or` and
-  the rest are not included; `if` and `try` do the same jobs.
 
 ## Callbacks
 
@@ -175,8 +161,8 @@ is left, including the early return that `try` makes.
 ```ts
 function copy(from: string, to: string): Result<void, IoError> {
   const src = try File.open(from);
-  const dst = try File.create(to);     // on Err, `src` is closed
-  try dst.write(try src.readAll());    // on Err, both are closed
+  const dst = try File.create(to);     // on failure, `src` is closed
+  try dst.write(try src.readAll());    // on failure, both are closed
   return Ok();
 }
 ```
@@ -186,7 +172,7 @@ function copy(from: string, to: string): Result<void, IoError> {
 | Kind      | Examples                                             | What happens                        |
 | --------- | ---------------------------------------------------- | ----------------------------------- |
 | **Error** | File missing, bad input, network down                | Returned as `Err`; the caller decides |
-| **Bug**   | Index out of range, integer overflow, `!` or `unwrap()` on `null` or `Err`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
+| **Bug**   | Index out of range, integer overflow, `!` on `null`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
 
 Bugs cannot be caught. A program that has hit one is in a state its author
 did not plan for, and carrying on is how memory-safe programs still corrupt
@@ -195,13 +181,25 @@ data.
 ## `T?` or `Result`
 
 - Return `T?` when "nothing there" is a normal answer: `map.get(key)`,
-  `items.find(...)`.
+  `items.find(...)`. Use `??`, `?.` and `!` on it, as in TypeScript.
 - Return `Result` when the operation failed and the caller needs to know why.
+  Use `try` and `catch` on it.
+
+## Keeping a result for later
+
+`Result` is an ordinary union with an `ok` field, so a result can be stored
+and checked by hand when that is what you need, for example when collecting
+the outcome of many tasks:
+
+```ts
+const r = await upload(path);
+if (r.ok) uploaded += 1;
+```
 
 ## Open questions
 
 - **`try` on `T?`.** Whether `try find(id)` may return `null` early from a
-  function that returns an optional, as Rust's `?` does for `Option`.
+  function that returns an optional.
 - **Bug isolation.** Whether a server may confine a bug to one task and keep
   serving, instead of stopping the whole program.
 - **Adding context.** A standard way to wrap an error with "while doing X"
