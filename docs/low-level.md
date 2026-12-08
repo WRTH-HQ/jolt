@@ -1,0 +1,196 @@
+# Low-level programming in Jolt
+
+Status: design sketch. Nothing here is implemented yet.
+
+System software needs control over memory layout, exact integer behaviour,
+and a way to talk to C and the operating system. This document covers those
+features. Everything in the first half is safe; the second half is `unsafe`.
+
+## Fixed-size arrays
+
+`T[N]` is an array of exactly `N` elements. It is stored inline, on the stack
+or inside its parent object, with no heap allocation.
+
+```ts
+const key: u8[32] = loadKey();
+const grid: number[3][3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+type Packet = {
+  header: u8[4];        // 4 bytes, inside the Packet
+  payload: u8[];        // growable, on the heap
+};
+```
+
+`T[]` is the growable array TypeScript developers know. `T[N]` is for when
+the size is known and allocation matters.
+
+## Bytes and views
+
+`Bytes` is an alias for `u8[]`.
+
+`slice` copies, as in TypeScript. The compiler skips the copy when the result
+is only read, so passing a slice to a function costs nothing:
+
+```ts
+const sum = checksum(packet.slice(4, 20));    // no copy: only read
+```
+
+`view` gives a window onto the original that can change it:
+
+```ts
+const header = buffer.view(0, 4);
+header[0] = 0x7f;                             // writes into `buffer`
+```
+
+A view is a borrow, so it follows the borrow rules: `buffer` cannot be
+resized while `header` is in use.
+
+## Integer arithmetic
+
+The ordinary operators are checked. Overflow, and division by zero, stop the
+program.
+
+```ts
+const a: u8 = 250;
+const b = a + 10;                 // stops: 260 does not fit in u8
+```
+
+Where wrapping is the intended behaviour, as in hashes and checksums, say so:
+
+```ts
+let h: u32 = 2166136261;
+for (const byte of data) {
+  h = (h ^ byte).wrappingMul(16777619);
+}
+```
+
+| Method                                  | On overflow            |
+| --------------------------------------- | ---------------------- |
+| `+` `-` `*`                             | Stops the program      |
+| `wrappingAdd` `wrappingSub` `wrappingMul` | Wraps around         |
+| `saturatingAdd` `saturatingSub`         | Stays at the limit     |
+| `checkedAdd` `checkedSub` `checkedMul`  | Returns `null`         |
+
+The bit operators `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` work on integers
+as they do in TypeScript, at the width of the type.
+
+## Controlling layout
+
+By default the compiler is free to reorder fields to save space. Attributes
+fix the layout when it must match hardware, a file format or C.
+
+```ts
+@layout("C")                      // fields in order, C alignment rules
+type Timespec = { seconds: i64; nanos: i64 };
+
+@packed                           // no padding between fields
+type Header = { kind: u8; length: u32 };
+
+@align(64)                        // start on a cache-line boundary
+type Counter = { value: u64 };
+```
+
+`sizeof<T>()` and `alignof<T>()` give a type's size and alignment as
+compile-time constants.
+
+## `Box<T>`
+
+`Box<T>` is one owned value on the heap. It is needed in two cases, and the
+compiler names it in the error when it is missing:
+
+```ts
+// A type that contains itself has no fixed size without it.
+type Tree = { value: number; left: Box<Tree>?; right: Box<Tree>? };
+
+// A list of different classes behind one interface.
+const shapes: Box<Shape>[] = [new Circle(1), new Square(2)];
+```
+
+Values are boxed automatically when assigned to a `Box<T>` slot and a box is
+used like the value inside it, so `Box` appears only in type declarations:
+
+```ts
+const t: Tree = { value: 1, left: { value: 2 } };
+console.log(t.left?.value);
+```
+
+## `unsafe`
+
+Everything above is checked by the compiler. Writing an allocator, a driver
+or a binding to a C library needs operations the compiler cannot check. These
+are allowed only:
+
+- inside an `unsafe` expression or block, and
+- in a package whose `jolt.json` says `"unsafe": true`.
+
+The build tool lists every package in a program that opts in, so the code
+that needs auditing is always known.
+
+### Calling C
+
+`declare function` states that a function is defined elsewhere, as it does in
+TypeScript. `@extern("C")` says it follows C calling rules.
+
+```ts
+@extern("C")
+declare function write(fd: i32, buf: Ptr<u8>, count: usize): isize;
+```
+
+Calling it is `unsafe`, because the compiler cannot check what C does with
+the pointer:
+
+```ts
+const n = unsafe write(fd, data.ptr(), data.length);
+```
+
+### Raw pointers
+
+`Ptr<T>` is an address with no ownership and no borrow tracking.
+
+| Operation                 | Meaning                               |
+| ------------------------- | ------------------------------------- |
+| `array.ptr()`, `Ptr.of(x)` | Get a pointer (safe; using it is not) |
+| `p.read()`, `p.write(v)`  | Load or store through the pointer     |
+| `p.offset(n)`             | Move by `n` elements                  |
+| `p.cast<U>()`             | Treat as a pointer to another type    |
+| `Ptr<T>?`                 | A pointer that may be null            |
+
+### Wrapping unsafe code in a safe function
+
+The point of `unsafe` is to keep it small. A package wraps each unsafe
+operation in a function whose signature is safe, and everything built on top
+stays checked:
+
+```ts
+export function writeAll(fd: i32, data: Bytes): Result<void, IoError> {
+  let sent: usize = 0;
+  while (sent < data.length) {
+    const n = unsafe write(fd, data.ptr().offset(sent), data.length - sent);
+    if (n < 0) return Err(IoError.last());
+    sent += n as usize;
+  }
+  return Ok();
+}
+```
+
+Callers of `writeAll` need no `unsafe` and cannot misuse it: the borrow of
+`data` guarantees the buffer stays alive and unchanged for the whole call.
+
+## Without an operating system
+
+Kernels, bootloaders and microcontrollers have no heap and no thread pool
+until they build their own. Setting `"runtime": "none"` in `jolt.json`
+selects this mode:
+
+- The heap types (`T[]`, `string` building, `Map`, `Box`, `Shared`) are
+  unavailable until the program registers an allocator.
+- Fixed-size arrays, objects, numbers, borrows, `Result` and generics all
+  work, since none of them allocate.
+- `async` and `spawn` need a scheduler supplied by the program.
+
+## Later
+
+- Inline assembly.
+- Volatile reads and writes for memory-mapped hardware.
+- Custom allocators chosen per collection.
+- Atomics and lock-free building blocks beneath `Shared<T>`.

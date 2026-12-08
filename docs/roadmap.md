@@ -1,0 +1,56 @@
+# Roadmap
+
+Status: plan. Nothing is implemented yet.
+
+The design is complete enough to start building. The rules that remain
+uncertain, listed at the end of [decisions](decisions.md), can only be
+settled by implementing them, so the plan reaches the ownership checker as
+early as possible.
+
+## How the compiler is built
+
+- **Written in TypeScript.** The people who will contribute are TypeScript
+  developers, and the tooling for writing compilers in it is mature.
+- **Emits C.** A C compiler then produces the executable. This gives
+  optimized code on every platform from the first day without writing a
+  backend, and the output can be read when debugging the compiler.
+- **Rewritten in Jolt later.** Jolt is close enough to TypeScript that the
+  compiler's own source can be ported almost line for line. At that point
+  the compiler compiles itself, which is also its largest test.
+- **A direct backend (LLVM) later**, once the language is stable, for faster
+  builds and better debug information.
+
+## Milestones
+
+| Step | Delivers | Proves |
+| ---- | -------- | ------ |
+| **0. Syntax** | Parser and formatter for the whole grammar; syntax highlighting | The grammar has no ambiguities (`T?`, `try f()`, `f() catch ...`, `u8[16]`) |
+| **1. Core** | Numbers, strings, functions, objects, unions, `T?`, type checking, C output. `jolt run` works | A program compiles and runs |
+| **2. Ownership** | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, error messages | The central design: plain TypeScript-looking code is checked with no annotations |
+| **3. Abstraction** | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose | Real programs can be structured |
+| **4. Library** | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
+| **5. Concurrency** | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
+| **6. Low level** | `unsafe`, `Ptr`, `declare function`, layout attributes, `"runtime": "none"` | The standard library can be written in Jolt |
+| **7. Self-hosting** | The compiler ported to Jolt; public API file; direct backend | The language is ready for others |
+
+Step 2 is the one that decides whether the project works. If the ownership
+rules need to change, it is far cheaper to find out there than after the
+library and runtime exist. Steps 0 and 1 are kept small for that reason.
+
+## What each step is tested against
+
+- **A conformance suite**: small programs that must compile, and small
+  programs that must be rejected with a specific error.
+- **The examples in these documents**: every code block in `docs/` becomes a
+  test, so the design and the compiler cannot drift apart.
+- **Benchmarks against Rust and Go** from step 4 onward, so the speed claim
+  is measured as soon as there is something to measure.
+
+## Risks
+
+| Risk | What would show it | Fallback |
+| ---- | ------------------ | -------- |
+| Inferred modes give confusing errors | Step 2: errors that point far from the real cause | Require `mut` / `own` on more signatures |
+| Borrow tracking rejects too much ordinary code | Step 2: common TypeScript patterns fail | Refine the rules; add targeted standard library helpers |
+| Borrowing tasks cannot be proven safe through helpers | Step 5 | Tasks own their data unless awaited directly |
+| Emitting C limits debugging or speed | Step 4 benchmarks | Move the direct backend earlier |

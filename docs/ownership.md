@@ -104,21 +104,45 @@ archive(kept);                    // error: `users[0]` is inside `users` and
 All of this is valid TypeScript, and when it compiles it behaves the way
 TypeScript does: every name for an object sees the same object.
 
-- **Seeing it.** The editor shows the inferred mode on hover.
-- **Writing it.** You may write `mut` or `own` on a parameter to state the
-  mode yourself. The compiler then checks the body against it.
-- **Where you must write it.** Signatures with no body have nothing to infer
-  from: interface methods and function types. There an unmarked parameter is
-  a read borrow.
+### `mut` and `own`
+
+The modes have names, `mut` and `own`, for the places where there is no code
+for the compiler to read. An unmarked parameter there is a read borrow.
 
 ```ts
 interface Sink {
-  write(mut this, own chunk: Bytes): void;
+  write(mut this, own chunk: Bytes): void;     // an interface method
 }
-type Visitor = (mut node: Node) => void;
+
+class Button {
+  onClick: (mut event: ClickEvent) => void;    // a function stored in a field
+}
+
+@extern("C")
+declare function free(own p: Ptr<u8>): void;   // a C function
 ```
 
-- **Methods.** The mode of `this` is inferred the same way.
+Everywhere else they are inferred, and you do not write them:
+
+- **Functions and methods**, including the mode of `this`.
+- **Local variables.**
+- **Callbacks passed as arguments.** The callback's modes come from the
+  closure you pass, so one `forEach` serves closures that read, change or
+  keep each element.
+
+```ts
+users.forEach((u) => console.log(u.name));     // reads each user
+users.forEach((u) => { u.age += 1; });         // changes each user in place
+```
+
+The editor shows the inferred mode on hover and as an inline hint at calls
+that move a value. For libraries, the generated
+[public API file](projects.md) records every exported signature with its
+modes, so a change in behaviour cannot slip out unnoticed. You may still
+write `mut` or `own` on any parameter; the compiler then checks the body
+against it.
+
+Why these words and not others is recorded in [decisions](decisions.md).
 
 ## Rule 3: functions can return a borrow
 
@@ -355,15 +379,12 @@ types.
 - **Modes are not visible in the code.** `process(order)` may read, change or
   consume `order`; the editor shows which.
 - **Changing a function's body can change what callers may do**, because
-  modes are inferred.
+  modes are inferred. Within a project the compiler reports this at once;
+  across packages the public API file catches it.
 
 ## Open questions
 
-- **Pinning exported modes.** Whether exported functions must write `own`
-  and `ref`, so a public API states what it takes and returns.
 - **Borrows inside other values.** A borrowed result may be optional
   (`User?`). Whether it may also sit in a tuple or a `Result`.
-- **Slices.** Whether `items.slice(1, 4)` can be a borrowed view when held
-  in a local, instead of a copy.
-- **Global state.** Mutable globals bypass borrow tracking, so they need to
-  be restricted or wrapped.
+- **Partial borrows across calls.** Whether calling a method that touches
+  one field should leave the object's other fields free to use.

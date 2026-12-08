@@ -30,7 +30,8 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
   types are the same type, whatever they are called and whatever order the
   fields are written in.
 - **Nested objects** are stored inside their parent. A field that refers back
-  to its own type (`next: Node?`) is put on the heap automatically.
+  to its own type must be a `Box`, which puts it on the heap:
+  `next: Box<Node>?`. The compiler says so if it is missing.
 - **Destructuring and spread** work as in TypeScript. Destructured names
   borrow the fields. Spreading an object into a new one moves its fields, so
   the original is no longer usable; spread a `.clone()` to keep it. See
@@ -80,17 +81,19 @@ describe(new Circle(2));     // compiled for Circle: direct call, no allocation
 describe(new Square(3));     // compiled for Square
 ```
 
-An interface type can also hold a mix of classes. Each value is then stored
-on the heap with a method table, and calls go through the table:
+To store a mix of classes behind one interface, put them in a `Box`. Each
+value then lives on the heap with a method table, and calls go through the
+table:
 
 ```ts
-const shapes: Shape[] = [new Circle(1), new Square(2)];
+const shapes: Box<Shape>[] = [new Circle(1), new Square(2)];
 for (const s of shapes) console.log(s.area());
 ```
 
 - **As a parameter type**: free. One compiled version per concrete class.
-- **As a field, variable or element type**: one heap allocation per value and
-  an indirect call per method.
+- **In a `Box`**: one heap allocation per value and an indirect call per
+  method. Writing `Shape[]` for a mixed list is an error that suggests
+  `Box<Shape>[]`, so the allocation is always visible in the type.
 - **For a fixed set of cases**, a union (`Circle | Square`) is cheaper and
   lets `switch` check that every case is handled.
 

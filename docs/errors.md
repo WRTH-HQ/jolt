@@ -67,14 +67,25 @@ function main(): void {
 }
 ```
 
-In both cases the variable holds the plain value afterwards. There is no
+**An arrow that works out a fallback:**
+
+```ts
+const port = parsePort(text) catch (e) => {
+  console.warn(`bad port (${e.message}), using 8080`);
+  return 8080;
+};
+```
+
+In every case the variable holds the plain value afterwards. There is no
 `.ok` to check and no `.value` to read.
 
 - **`e` has the exact error type**, here `IoError | ParseError`.
-- **The block must leave**: `return`, `break`, `continue` or `panic(...)`.
+- **A block must leave**: `return`, `break`, `continue` or `panic(...)`.
   Otherwise there would be no value for the variable.
+- **An arrow gives the value.** As in any arrow function, `return` inside it
+  returns from the arrow, not from the function around it.
 
-### The same two forms cover the other cases
+### The same forms cover the other cases
 
 ```ts
 // "This cannot fail here." Stops the program with your message if it does.

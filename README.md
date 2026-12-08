@@ -2,24 +2,73 @@
 
 Status: design sketch. Nothing is implemented yet.
 
-Jolt is a systems language for TypeScript developers. It keeps TypeScript's
-syntax and habits wherever it can, compiles to native code, and has no garbage
-collector. Memory safety comes from ownership and borrowing as in Rust, which
-the compiler works out from ordinary-looking code with no annotations.
+Jolt is a systems language for JavaScript and TypeScript developers. It keeps
+TypeScript's syntax, compiles to native code, and has no garbage collector.
+Memory safety comes from ownership and borrowing as in Rust, which the
+compiler works out from ordinary-looking code with no annotations.
 
-- [Types](docs/types.md): what stays from TypeScript, what goes, and `T?`.
-- [Objects, interfaces, classes and generics](docs/objects.md)
-- [Ownership](docs/ownership.md): how memory is managed without a GC.
-- [Errors](docs/errors.md): `Result<T, E>` with `try` and `catch`, no exceptions.
-- [Concurrency](docs/concurrency.md): `async`/`await`, `spawn`, channels and `Shared<T>`.
+It is for the software TypeScript cannot reach: command-line tools, servers,
+databases, drivers, runtimes.
 
-## Design goal
+## A first look
 
-A TypeScript developer should be able to read Jolt on day one and write it in
-the first week. The test for every feature is: does this look and behave the
-way TypeScript does? When the answer has to be no, the difference should show
-up as a compile error that explains itself, never as different behaviour at
-run time.
+```ts
+import { readFile, IoError } from "std/fs";
+
+type Entry = { word: string; count: number };
+
+function countWords(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const line of text.split("\n")) {
+    for (const word of line.toLowerCase().split(" ")) {
+      if (word === "") continue;
+      counts.set(word, (counts.get(word) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function main(): Result<void, IoError> {
+  const path = process.argv.at(2) ?? "README.md";
+  const text = try readFile(path);
+
+  const entries: Entry[] = [];
+  for (const [word, count] of countWords(text)) entries.push({ word, count });
+  entries.sort((a, b) => b.count - a.count);
+
+  for (const e of entries.slice(0, 10)) console.log(`${e.count}\t${e.word}`);
+  return Ok();
+}
+```
+
+A TypeScript developer can read all of it. What is new is small: `try` in
+front of a call that can fail, and a `Result` return type. What is absent is
+larger: no garbage collector runs, the file's memory is released the moment
+`main` returns, and the `slice` copies nothing.
+
+## Principles
+
+1. **It looks like TypeScript.**
+2. **Differences are compile errors**, never the same code quietly doing
+   something else.
+3. **Safe by default.** The escape hatch is opt-in per package.
+4. **Costs are visible.** Heap allocation shows in a type name; objects are
+   copied only by `.clone()`.
+5. **One way to do each thing.**
+
+## The documents
+
+| Document | Covers |
+| -------- | ------ |
+| [Decisions](docs/decisions.md) | What is fixed, what was decided and why. Start here |
+| [Types](docs/types.md) | `string`, `number`, sized integers, `T?`, unions, conditions |
+| [Objects](docs/objects.md) | Objects, interfaces, classes, generics, equality |
+| [Ownership](docs/ownership.md) | How memory is managed without a garbage collector |
+| [Errors](docs/errors.md) | `Result<T, E>` with `try` and `catch` |
+| [Concurrency](docs/concurrency.md) | `async`/`await`, `spawn`, `Channel<T>`, `Shared<T>` |
+| [Low-level programming](docs/low-level.md) | Fixed arrays, layout, `unsafe`, calling C |
+| [Projects](docs/projects.md) | Modules, the `jolt` tool, tests, the standard library |
+| [Roadmap](docs/roadmap.md) | How it gets built |
 
 ## What stays the same
 
@@ -27,24 +76,30 @@ run time.
 - `string`, `number`, `boolean`, `null`, `void`, `never`
 - Arrays (`T[]`), tuples, `Map`, `Set`, generics, enums
 - Union types and narrowing (`typeof`, discriminant fields, `!== null`)
-- `?.`, `??`, template literals, destructuring, spread
+- `?.`, `??`, `!`, template literals, destructuring, spread
 - `import` / `export`, `for...of`, `if`, `switch`, `while`
+- `async` / `await`, `Promise.all`, `Promise.race`
+- `console.log`, `process.argv`, `test(...)` and `expect(...)`
 
 ## What is different
 
-| TypeScript                         | Jolt                                         |
-| ---------------------------------- | -------------------------------------------- |
-| Garbage collected                  | Ownership; memory freed at end of scope      |
+| TypeScript                         | Jolt                                           |
+| ---------------------------------- | ---------------------------------------------- |
+| Garbage collected                  | Ownership; memory freed at end of scope        |
 | Any object can be stored anywhere  | A stored object has one owner; the rest borrow |
-| `x?: string`                       | `x: string?`                                 |
-| `any`, `unknown`, `undefined`      | Removed. `null` is the only "no value"       |
-| `number` only                      | `number` (an `f64`) plus `i32`, `u64`, etc.  |
-| Types erased at run time           | Types decide memory layout                   |
-| `===` compares object identity     | `===` compares contents; `==` is removed     |
-| `throw`, `try { } catch { }`       | `Result<T, E>`, `try f()`, `f() catch ...`   |
-| Shared objects by default          | Sharing is opt-in with `Shared<T>`           |
-| Async runs on one thread           | Async runs on a thread pool                  |
-| Class `extends`                    | Interfaces and composition                   |
+| `x?: string`                       | `x: string?`                                   |
+| `any`, `unknown`, `undefined`      | Removed. `null` is the only "no value"         |
+| `number` only                      | `number` (an `f64`) plus `i32`, `u64`, etc.    |
+| `throw`, `try { } catch { }`       | `Result<T, E>`, `try f()`, `f() catch ...`     |
+| `===` compares object identity     | `===` compares contents; `==` is removed       |
+| `if (count)`, `name \|\| "none"`   | Conditions must be boolean or an optional object |
+| `items[99]` gives `undefined`      | Out of range stops the program; `items.at(99)` gives `null` |
+| `s.length` counts UTF-16 units     | Strings are UTF-8: `s.byteLength`, or iterate characters |
+| Shared objects by default          | Sharing is opt-in with `Shared<T>`             |
+| Async runs on one thread           | Tasks run on every core                        |
+| Class `extends`                    | Interfaces and composition                     |
+| `export default`                   | Named exports only                             |
+| Types erased at run time           | Types decide memory layout                     |
 
 ## Safety target
 
@@ -55,17 +110,13 @@ run time.
 | Out-of-bounds access          | possible  | prevented (checked)         | prevented (checked)            |
 | Uninitialized memory          | possible  | prevented                   | prevented                      |
 | Data races                    | possible  | prevented                   | prevented                      |
+| Leaked tasks and connections  | possible  | possible                    | prevented: a task dies with its owner |
 | Integer overflow              | undefined for signed | checked in debug, wraps in release | always checked    |
 | Escape hatch in app code      | everything | `unsafe` blocks            | none unless the package opts in |
 
 Jolt aims for the same core guarantees as safe Rust and is stricter in the
-last two rows. It does not claim to be safer than Rust in the first five:
+last three rows. It does not claim to be safer than Rust in the first five:
 those are already fully prevented there.
 
-### `unsafe`
-
-Raw pointers, manual memory and calls into C are needed to write the standard
-library, allocators and drivers. They are allowed only inside `unsafe` blocks,
-and only in packages whose manifest declares `unsafe: true`. Application code
-that does not opt in cannot contain one, and the build tool lists every
-package in a program that does.
+Deadlocks and reference cycles between `Shared` objects are not prevented,
+as in Rust and Go.
