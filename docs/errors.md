@@ -18,7 +18,7 @@ class ParseError implements Error {
 }
 
 function parseConfig(text: string): Result<Config, ParseError> {
-  if (text.length === 0) return Err(new ParseError("empty file", 1));
+  if (text === "") return Err(new ParseError("empty file", 1));
   ...
   return Ok(config);
 }
@@ -81,7 +81,8 @@ In every case the variable holds the plain value afterwards. There is no
 
 - **`e` has the exact error type**, here `IoError | ParseError`.
 - **A block must leave**: `return`, `break`, `continue` or `panic(...)`.
-  Otherwise there would be no value for the variable.
+  Otherwise there would be no value for the variable. The exception is a
+  call that returns nothing, where there is no value to supply.
 - **An arrow gives the value.** As in any arrow function, `return` inside it
   returns from the arrow, not from the function around it.
 

@@ -129,12 +129,12 @@ c.bump();
 ```ts
 class TempFile {
   constructor(public path: string) {}
-  [Symbol.dispose](): void { fs.remove(this.path); }
+  [Symbol.dispose](): void { fs.remove(this.path) catch {}; }
 }
 
 function work(): void {
   const tmp = new TempFile("/tmp/scratch");
-  process(tmp.path);
+  fill(tmp.path);
 }                          // tmp disposed here, on every exit path
 ```
 
@@ -179,8 +179,9 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
 
 - **Compiled per type.** `Stack<i32>` and `Stack<User>` are separate compiled
   code, each with the exact layout of its element.
-- **`T` is treated as a moved type** inside generic code, unless it is
-  declared `T extends Copy`. So `const b = a` moves when `a: T`.
+- **A `T` is borrowed or moved, never copied**, inside generic code, because
+  it might be an object. Declare `T extends Copy` when the code needs to copy
+  values freely.
 - **You can only use what the constraint promises.** `item === target` needs
   `T extends Equatable`; `a < b` needs `T extends Comparable`.
 

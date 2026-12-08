@@ -25,7 +25,8 @@ Jolt differs from Rust in two ways:
 | Closure held in a local or passed as an argument | Yes    |
 | Field of an object or class             | No: fields own their values |
 | Element of an array, `Map` or `Set`     | No: collections own their values |
-| Closure or task that is kept            | No: it owns what it uses |
+| Closure that is returned or stored in a field | No: it owns what it uses |
+| Task that is not awaited where it is created  | No: it owns what it uses |
 
 ## Rule 1: every object has one owner
 
@@ -232,11 +233,11 @@ transfer(a, a, 50);                        // error: `transfer` changes both
 merge(bank.checking, bank.savings);        // ok: separate fields
 audit(bank, bank.savings);                 // error: `bank.savings` is inside `bank`,
                                            //        which `audit` changes
-transfer(accts[i], accts[j], 50);          // error: cannot prove i != j
+transfer(accts[i], accts[j], 50);          // error: cannot prove i !== j
 ```
 
 For the last case the standard library provides `accts.swap(i, j)` and
-`accts.pair(i, j, (x, y) => ...)`, which check `i != j` at run time.
+`accts.pair(i, j, (x, y) => ...)`, which check `i !== j` at run time.
 
 ## Rule 6: loops and closures
 

@@ -182,8 +182,8 @@ Kernels, bootloaders and microcontrollers have no heap and no thread pool
 until they build their own. Setting `"runtime": "none"` in `jolt.json`
 selects this mode:
 
-- The heap types (`T[]`, `string` building, `Map`, `Box`, `Shared`) are
-  unavailable until the program registers an allocator.
+- The heap types (`T[]`, `Map`, `Set`, `Box`, `Shared`, and building new
+  strings) are unavailable until the program registers an allocator.
 - Fixed-size arrays, objects, numbers, borrows, `Result` and generics all
   work, since none of them allocate.
 - `async` and `spawn` need a scheduler supplied by the program.

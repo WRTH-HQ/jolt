@@ -100,6 +100,7 @@ normal build.
 
 ```ts
 import { test, expect } from "std/test";
+import { sleep, timeout } from "std/time";
 import { parsePort } from "./config";
 
 test("accepts a valid port", () => {
@@ -110,9 +111,9 @@ test("rejects text", () => {
   expect(parsePort("abc").ok).toBe(false);
 });
 
-test("reads the default file", async () => {
-  const text = await readFile("fixtures/a.txt") catch "";
-  expect(text.byteLength).toBeGreaterThan(0);
+test("gives up after the time limit", async () => {
+  const r = await timeout(10, sleep(1000));
+  expect(r.ok).toBe(false);
 });
 ```
 
@@ -120,11 +121,10 @@ test("reads the default file", async () => {
 
 | Module         | Contains                                                   |
 | -------------- | ---------------------------------------------------------- |
-| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `process`, `Result`, `Promise`, `Box` |
+| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `process`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn` |
 | `std/fs`       | Files and directories                                      |
 | `std/net`      | TCP and UDP sockets                                        |
 | `std/time`     | Clocks, durations, `sleep`, `timeout`                      |
-| `std/sync`     | `Shared`, `Weak`, `Channel`, `spawn`                       |
 | `std/os`       | Environment, signals, child processes                      |
 | `std/json`     | Parse into and print from typed values                     |
 | `std/test`     | `test`, `expect`                                           |

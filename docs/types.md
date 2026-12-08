@@ -38,7 +38,7 @@ const ratio = hits / (hits + misses);     // two integers: see the next point
 ```
 
 - **`/` on two integers gives an integer.** `7 / 2` is `3.5` when the values
-  are `number` and `3` when they are `i32`. Write `hits as number / total`
+  are `number` and `3` when they are `i32`. Write `(hits as number) / total`
   for a fraction.
 - **Other conversions are written with `as`, and are checked.** Converting a
   `number` to an integer, or one integer type to a smaller one, stops the
