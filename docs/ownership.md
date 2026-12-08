@@ -136,11 +136,9 @@ users.forEach((u) => { u.age += 1; });         // changes each user in place
 ```
 
 The editor shows the inferred mode on hover and as an inline hint at calls
-that move a value. For libraries, the generated
-[public API file](projects.md) records every exported signature with its
-modes, so a change in behaviour cannot slip out unnoticed. You may still
-write `mut` or `own` on any parameter; the compiler then checks the body
-against it.
+that move a value. You may still write `mut` or `own` on any parameter; the
+compiler then checks the body against it. Library authors do this on the
+functions whose behaviour they want to promise.
 
 Why these words and not others is recorded in [decisions](decisions.md).
 
@@ -379,8 +377,8 @@ types.
 - **Modes are not visible in the code.** `process(order)` may read, change or
   consume `order`; the editor shows which.
 - **Changing a function's body can change what callers may do**, because
-  modes are inferred. Within a project the compiler reports this at once;
-  across packages the public API file catches it.
+  modes are inferred. The result is always a compile error at the caller,
+  never a silent change. Writing the mode on a function pins it.
 
 ## Open questions
 

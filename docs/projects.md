@@ -43,7 +43,6 @@ the package is allowed to do, and both are described in
 | `jolt test`        | Run every `*.test.jolt` file                            |
 | `jolt fmt`         | Format the code; there are no style options             |
 | `jolt add <pkg>`   | Add a dependency                                        |
-| `jolt api`         | Show or accept changes to a library's public API        |
 
 ## Modules
 
@@ -136,36 +135,27 @@ Method names follow JavaScript where a JavaScript equivalent exists: `push`,
 HTTP, regular expressions, compression and cryptography are packages, not
 part of the standard library.
 
-## The public API file
+## Publishing a library
+
+A library is an ordinary package. There is no separate declaration file to
+write or generate: the compiler reads the library's source, as Rust and Go
+do.
 
 Jolt works out from a function's body whether it reads, changes or keeps
-each argument, and whether its result is a borrow. That keeps code clean, but
-it means editing a body could change what callers are allowed to do.
+each argument. If a library author edits a body so that this changes, code
+that calls it may stop compiling. That is always a compile error with an
+explanation, never a silent change in behaviour.
 
-For a library, the compiler writes every exported signature, in full, to a
-generated file that is committed with the code:
+An author who wants to promise a signature writes it out, and the compiler
+then holds the body to it:
 
 ```ts
-// api.d.jolt (generated; do not edit)
-export function parsePort(text: string): Result<u16, ParseError>;
-export function archive(own user: User): void;
-export function find(inv: Inventory, sku: string): ref Item?;
+export function archive(own user: User): void { ... }
+export function find(inv: Inventory, sku: string): ref Item? { ... }
 ```
 
-If a change to the code changes this file, the build fails and shows the
-difference:
-
-```
-error: public API changed
-  - export function archive(user: User): void;
-  + export function archive(own user: User): void;
-  `archive` now keeps its argument. Callers lose `user` after the call.
-  run `jolt api --accept` if this is intended
-```
-
-Library authors therefore never write `mut`, `own` or `ref` on ordinary
-functions, and never break their users by accident. Applications, which
-nobody imports, do not need the file.
+This is optional. It is good practice for the handful of functions that are
+a library's public face.
 
 ## Open questions
 

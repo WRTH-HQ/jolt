@@ -74,10 +74,10 @@ from eight directions.
 - **Callbacks passed as arguments take their modes from the closure.**
   `items.forEach((x) => { x.count += 1; })` works without `forEach`
   declaring anything, because the compiler builds `forEach` for that closure.
-- **Exported functions are protected by the API file**, not by annotations.
-  A library's public signatures, with their modes, are written to a
-  generated file; a change to it fails the build until accepted. See
-  [projects](projects.md).
+- **Exported functions are inferred like any other.** A library author who
+  wants to promise a signature writes the words on it, and the compiler
+  holds the body to them. There is no generated declaration file: the
+  compiler reads library source directly, as Rust and Go do.
 
 ## Designer decisions
 

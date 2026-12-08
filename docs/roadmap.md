@@ -31,7 +31,7 @@ early as possible.
 | **4. Library** | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
 | **5. Concurrency** | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
 | **6. Low level** | `unsafe`, `Ptr`, `declare function`, layout attributes, `"runtime": "none"` | The standard library can be written in Jolt |
-| **7. Self-hosting** | The compiler ported to Jolt; public API file; direct backend | The language is ready for others |
+| **7. Self-hosting** | The compiler ported to Jolt; direct backend | The language is ready for others |
 
 Step 2 is the one that decides whether the project works. If the ownership
 rules need to change, it is far cheaper to find out there than after the
