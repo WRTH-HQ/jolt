@@ -15,7 +15,7 @@ early as possible.
   native program with nothing to install beside it, and it is fast from the
   first version. See [why Rust](#why-rust-for-the-first-compiler).
   All Rust code follows Google's Rust Style Guide, kept in
-  [`.claude/skills/rust-guide`](../.claude/skills/rust-guide/SKILL.md)
+  [`.agents/skills/rust-guide`](../.agents/skills/rust-guide/SKILL.md)
   together with the choices this project makes where the guide leaves one.
 - **Emits LLVM from the first day.** The compiler builds LLVM's
   intermediate code through LLVM's own library, and LLVM produces the
