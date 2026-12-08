@@ -139,7 +139,7 @@ owner.
 
 This is the version of the `jolt` tool. It is separate from `"edition"` in
 `jolt.json`, which names the version of the language a package is written
-in and starts counting at `1.0.0`.
+in.
 
 ## What each step is tested against
 
