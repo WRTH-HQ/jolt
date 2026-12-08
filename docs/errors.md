@@ -177,7 +177,7 @@ function copy(from: string, to: string): Result<void, IoError> {
 | Kind      | Examples                                             | What happens                        |
 | --------- | ---------------------------------------------------- | ----------------------------------- |
 | **Error** | File missing, bad input, network down                | Returned as `Err`; the caller decides |
-| **Bug**   | Index out of range, integer overflow, `unwrap()` on `null` or `Err`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
+| **Bug**   | Index out of range, integer overflow, `!` on `null`, `unwrap()` on `Err`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
 
 Bugs cannot be caught. A program that has hit one is in a state its author
 did not plan for, and carrying on is how memory-safe programs still corrupt

@@ -95,14 +95,8 @@ user.name;                        // error: `user` may be null
 if (user !== null) user.name;     // ok: narrowed to User
 user?.name;                       // string?
 user?.nickname ?? "anonymous";    // string
-user.unwrap().name;               // checked at run time; stops if null
+user!.name;                       // checked at run time; stops if null
 ```
-
-- **No `x!`.** TypeScript's non-null assertion is removed. In TypeScript it
-  is unchecked and lets a `null` through; a checked version would look the
-  same and behave differently. Use `.unwrap()`, which reads as what it does
-  and is the same call used on a `Result`. Also available:
-  `.unwrapOr(fallback)`.
 
 - **Cost.** `T?` of a heap type (object, array, string) is the same size as
   `T`. For numbers it adds a one-byte tag.
