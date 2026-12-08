@@ -72,6 +72,13 @@ for token in tokens {
 - Fix or remove a comment your change made false.
 - Leave lines you did not change as they are.
 
-The headers on Jolt test files (`// rule:`, `// expect:`) are data the test
-runner reads. This skill does not apply to them; see
-[test-guard](../test-guard/SKILL.md).
+## In tests
+
+Tests follow this skill like all other code, Rust tests and Jolt test
+programs alike.
+
+The header of a Jolt test file (`// rule:`, `// checks:`, `// expect:`,
+`// error:`) is data the test runner reads, so it stays, at one line per
+field. See [test-guard](../test-guard/SKILL.md). Below the header the
+default is no comment: the `checks:` line already says what the test is for,
+and a test small enough to make one point needs no narration.

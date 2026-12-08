@@ -8,7 +8,7 @@ and follow it. It holds the Rust style rules for this repository.
 
 ## Comments
 
-Before writing or reviewing code in any language, read
+Before writing or reviewing code in any language, tests included, read
 [`.agents/skills/comments/SKILL.md`](.agents/skills/comments/SKILL.md) and
 follow it. The default is no comment; it says which few earn their place.
 

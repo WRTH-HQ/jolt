@@ -21,6 +21,9 @@ to obey it. A change flows down that line and never up it.
   ```
 
 - It makes one point, with the smallest program that shows it.
+- Below the header it follows the [comments](../comments/SKILL.md) skill:
+  the `checks:` line says what the test is for, and the program carries no
+  narration.
 - It lives in the folder for its rule. Read that folder first and add only
   the case that is missing.
 
