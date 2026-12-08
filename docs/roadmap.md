@@ -84,6 +84,50 @@ because LLVM's interface changes between versions.
 None of this affects steps 0 and 2. The parser and the ownership checker
 produce no code at all.
 
+## Compiler messages
+
+The standard is the Rust compiler's, and it was set by the project owner. It
+matters more here than in Rust: Jolt works out borrows and modes that Rust
+makes the programmer write, so the message is where the programmer learns
+what the compiler decided and why.
+
+A message has four parts:
+
+| Part | Says |
+| ---- | ---- |
+| What | The error's name and one sentence |
+| Where | File, line and column, with the exact code underlined |
+| What else | Every other place involved, each with its own label |
+| Fix | What to write instead, when the compiler knows |
+
+```
+error[borrowed-while-changed]: `users` is changed while `first` still borrows from it
+ --> src/main.jolt:2:1
+  |
+1 | const first = users[0];
+  |               -------- `first` borrows from `users` here
+2 | users.push(newUser);
+  | ^^^^^^^^^^^^^^^^^^^ `push` changes `users`
+3 | console.log(first.name);
+  |             ----- the borrow is still used here
+  |
+help: copy what you need before the change
+  |
+1 | const name = users[0].name;
+```
+
+- **A message speaks only about Jolt.** It names Jolt's rule and never
+  mentions TypeScript or any other language. Jolt is its own language, and
+  its users will not all come from TypeScript. Comparisons belong in the
+  documentation.
+- **Every error has a fixed name.** It is the name a test writes in its
+  `// error:` line, so the tests and the compiler's output cannot drift
+  apart.
+- **Every part of the syntax tree keeps its exact position** in the source
+  file, from step 0 on.
+- **The ownership checker records why each borrow exists**: where it started
+  and where it is last used. Those are the extra places a message shows.
+
 ## Milestones
 
 Each milestone has its own range of version numbers; see
@@ -91,7 +135,7 @@ Each milestone has its own range of version numbers; see
 
 | Step | Versions | Delivers | Proves |
 | ---- | -------- | -------- | ------ |
-| **0. Syntax** | `0.0.x` | A Rust project for the `jolt` tool. Parser and formatter for the whole grammar; syntax highlighting | Every rule in the docs about how a line is read has a test (`T?`, `x as T ? a : b`, `try f()`, `f() catch ...`, `u8[16]`) |
+| **0. Syntax** | `0.0.x` | A Rust project for the `jolt` tool. Parser and formatter for the whole grammar; syntax highlighting. Syntax errors already follow the [message standard](#compiler-messages) | Every rule in the docs about how a line is read has a test (`T?`, `x as T ? a : b`, `try f()`, `f() catch ...`, `u8[16]`) |
 | **1. Core** | `0.1.x` | Numbers, strings, functions, objects, unions, `T?`, type checking, LLVM output. `jolt run` works | A program compiles and runs |
 | **2. Ownership** | `0.2.x` | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, closures, error messages. Includes a checker-only model of `spawn`, `Promise` and `await` with no runtime behind it | The central design: plain TypeScript-looking code is checked with no annotations, and the closure and task rules hold |
 | **3. Abstraction** | `0.3.x` | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose, compile-time constants | Real programs can be structured |
@@ -154,7 +198,7 @@ in.
 ## What each step is tested against
 
 - **A conformance suite**: small programs that must compile, and small
-  programs that must be rejected with a specific error.
+  programs that must be rejected with a specific error, given by name.
 - **The examples in these documents**: every code block in `docs/` becomes a
   test, so the design and the compiler cannot drift apart.
 - **Benchmarks against Rust and Go** from step 4 onward, so the speed claim
