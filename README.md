@@ -11,7 +11,7 @@ compiler works out from ordinary-looking code.
 - [Objects, interfaces, classes and generics](docs/objects.md)
 - [Ownership](docs/ownership.md): how memory is managed without a GC.
 - [Errors](docs/errors.md): `Result<T, E>` with `try` and `catch`, no exceptions.
-- [Shared state, async and threads](docs/concurrency.md)
+- [Concurrency](docs/concurrency.md): `async`/`await`, `spawn`, channels and `Shared<T>`.
 
 ## Design goal
 
@@ -54,7 +54,7 @@ run time.
 | Null dereference              | possible  | prevented                   | prevented (`T?` must be checked) |
 | Out-of-bounds access          | possible  | prevented (checked)         | prevented (checked)            |
 | Uninitialized memory          | possible  | prevented                   | prevented                      |
-| Data races                    | possible  | prevented                   | prevented (thread design open) |
+| Data races                    | possible  | prevented                   | prevented                      |
 | Integer overflow              | undefined for signed | checked in debug, wraps in release | always checked    |
 | Escape hatch in app code      | everything | `unsafe` blocks            | none unless the package opts in |
 

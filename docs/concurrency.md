@@ -1,13 +1,24 @@
-# Shared state, async and threads
+# Concurrency in Jolt
 
 Status: design sketch. Nothing here is implemented yet.
 
-Jolt keeps `async`, `await` and `Promise`. Async code runs on a pool of
-threads that ships with the standard library, so work passed to `Promise.all`
-can run at the same time on different cores. The ownership rules are what
-make that safe: two tasks can never change the same memory at once.
+Jolt's concurrency takes one thing from each of three languages:
 
-## `async` and `await`
+| From           | What                                                    | In Jolt                         |
+| -------------- | ------------------------------------------------------- | ------------------------------- |
+| **TypeScript** | The syntax                                              | `async`, `await`, `Promise.all` |
+| **Go**         | Cheap tasks on every core, and channels between them    | `spawn`, `Channel<T>`           |
+| **Rust**       | The compiler proves there are no data races             | Ownership rules, `Shared<T>`    |
+
+There is one kind of concurrent thing, the **task**. There is no separate
+thread API and no worker API. Tasks are cheap enough to start by the
+thousand, and the runtime in the standard library spreads them over all CPU
+cores.
+
+## Starting tasks
+
+Calling an `async` function starts a task, as in TypeScript. `await` waits
+for it.
 
 ```ts
 type Price = Result<number, HttpError>;
@@ -21,55 +32,55 @@ async function fetchPrice(client: HttpClient, sku: string): Promise<Price> {
 async function quote(client: HttpClient, a: string, b: string): Promise<Price> {
   const [x, y] = try await Promise.tryAll([
     fetchPrice(client, a),          // both run at the same time,
-    fetchPrice(client, b),          // both borrow `client` read-only
+    fetchPrice(client, b),          // possibly on different cores
   ]);
   return Ok(x + y);
 }
 ```
 
-Failures are `Result` values, as described in [errors](errors.md).
-`Promise.all` waits for every task and returns every result.
-`Promise.tryAll` stops at the first `Err`, cancels the rest, and returns
-either all the values or that error.
-
-## Rule A: a promise borrows only while it is being awaited
-
-The whole `await` expression is treated as one call.
-
-- **Awaited where it is created**: the promise may borrow its arguments. The
-  caller is paused until it finishes, so the borrow cannot be misused.
-- **Stored for later**: the promise must own what it uses, so its arguments
-  are moved in. This is the same rule as for stored closures.
+`spawn` starts a task from any function or block of code, async or not. It is
+Jolt's version of Go's `go` statement, and it returns a `Promise`.
 
 ```ts
-const price = await fetchPrice(client, "bolt");   // borrows `client`
+const total = await spawn(() => countWords(hugeText));    // ordinary function, off this task
 
-const pending = fetchPrice(client, "bolt");       // `client` moves into the promise
-const other = await fetchPrice(client, "nut");    // error: `client` was moved into `pending`
+const worker = spawn(async () => {                        // a block of code as its own task
+  for await (const job of jobs) await run(job);
+});
 ```
 
-## Rule B: concurrent work cannot change what it borrows
+- `Promise.all` waits for every task and returns every result.
+- `Promise.tryAll` stops at the first `Err`, cancels the rest, and returns
+  either all the values or that error. See [errors](errors.md).
 
-Everything inside one `await` expression may run at the same time, so rule 4
-of [ownership](ownership.md) applies across all of it:
+## Two ways for tasks to exchange data
 
-- Any number of tasks may **read** the same value.
-- No task may **change** a value another task can see. That includes
-  variables captured by an `async` callback or by `spawn`.
+### Pass it: `Channel<T>`
+
+A channel is a queue between tasks. Sending a value **moves** it: the sender
+gives it up and the receiver becomes its owner, so the two tasks never hold
+the same object.
 
 ```ts
-let done = 0;
-await Promise.all(files.map(async (path) => {
-  const r = await upload(path);
-  if (r.ok) done += 1;    // error: `done` is changed by tasks that run at the same time
-}));                      // help: wrap it in `Shared`
+const jobs = new Channel<Job>(100);     // holds at most 100 waiting jobs
+
+await jobs.send(job);                   // `job` is moved in; waits if the channel is full
+const next = await jobs.receive();      // Job?  (null once closed and empty)
+
+for await (const job of jobs) { ... }   // receive until closed
+jobs.close();
 ```
 
-## Shared state: `Shared<T>`
+- **Always bounded.** A channel has a fixed capacity (1 if not given). A fast
+  sender waits for a slow receiver instead of filling memory.
+- **Handles copy like strings**, so many tasks can send to and receive from
+  the same channel. Each value goes to exactly one receiver.
+- **Sending on a closed channel is a bug** and stops the program.
 
-`Shared<T>` is how you get a TypeScript-style object reference: one object,
-many handles to it. It is the answer to both callbacks that need to change
-state and tasks that need to share it.
+### Share it: `Shared<T>`
+
+`Shared<T>` is one object with many handles, safe to use from any task. Use
+it when tasks must see and change the same data.
 
 ```ts
 const stats = new Shared({ uploaded: 0, failed: 0 });
@@ -86,110 +97,168 @@ console.log(stats.read((s) => s.uploaded));
 ```
 
 - **Handles copy like strings.** `const b = a` gives a second handle to the
-  same object and `a` stays usable. A closure that uses a handle gets its own
-  copy.
+  same object and `a` stays usable. A closure or task that uses a handle gets
+  its own copy.
 - **Access goes through a callback.** `read` allows many readers at once.
   `update` allows one writer and nobody else. The lock is held for exactly
   the length of the callback and released on every exit path.
 - **No `await` inside the callback.** It is not an `async` function, so a
-  lock can never be held across a pause.
-- **Freed with the last handle.** The object is destroyed when no handles
-  remain.
+  lock can never be held while a task is paused.
+- **Freed with the last handle.**
 
-The same type fixes the stored-callback problem:
+The same type lets a stored callback change state:
 
 ```ts
 const state = new Shared({ clicks: 0 });
-
-button.onClick(() => {
-  state.update((s) => { s.clicks += 1; });   // the closure holds its own handle
-});
-
-console.log(state.read((s) => s.clicks));    // still usable here
+button.onClick(() => { state.update((s) => { s.clicks += 1; }); });
 ```
 
-Two things `Shared` does not prevent, neither of which is a memory bug:
+### Which one
 
-- **Cycles leak.** Two shared objects holding handles to each other are never
-  freed. Break the loop with `Weak<T>`, obtained from `handle.weak()`.
-- **Deadlock.** Calling `update` on a handle from inside its own `update`
-  stops the program with an error. Two tasks each waiting on the other's lock
-  will hang.
-
-## Threads: `spawn`
-
-Async functions already run on the thread pool. `spawn` is for ordinary,
-non-async work that would otherwise hold a pool thread for a long time. It
-runs the function on another thread and returns a `Promise`.
+- **Channel** when work flows one way: producers to workers, stages of a
+  pipeline, events to a handler.
+- **Shared** when several tasks need the same live data: counters, caches,
+  configuration, connection pools.
+- **Neither** when each task can just return its answer. That is the simplest
+  and fastest shape:
 
 ```ts
-function countWords(path: string): Result<number, IoError> {
-  const text = try fs.readFileSync(path);
-  return Ok(text.split(/\s+/).length);
-}
-
-async function totalWords(files: string[]): Promise<Result<number, IoError>> {
-  const counts = try await Promise.tryAll(
-    files.map((path) => spawn(() => countWords(path))),
-  );
-  return Ok(counts.reduce((a, b) => a + b, 0));
-}
+const counts = await Promise.all(files.map((f) => spawn(() => countWords(f))));
 ```
 
-Each thread returns its own result and nothing is shared, so no `Shared` is
-needed. Prefer this shape; reach for `Shared` only when tasks must see each
-other's progress.
+## The safety rules
 
-`spawn` follows rules A and B. Awaited where it is created, the thread may
-borrow from the caller. Stored, it owns everything it uses.
+These are checked at compile time. They are what Rust contributes.
+
+**Rule A: a task borrows only while it is being awaited.**
+
+- Awaited where it is created, a task may borrow from the caller. The caller
+  is paused until it finishes, so the borrow cannot be misused.
+- Kept for later, a task must own what it uses, so those values are moved
+  into it.
+
+```ts
+const price = await fetchPrice(client, "bolt");   // borrows `client`
+
+const pending = fetchPrice(client, "bolt");       // `client` moves into the task
+const other = await fetchPrice(client, "nut");    // error: `client` was moved into `pending`
+```
+
+**Rule B: tasks running at the same time may read the same value, but not
+change it.**
+
+```ts
+let done = 0;
+await Promise.all(files.map(async (path) => {
+  const r = await upload(path);
+  if (r.ok) done += 1;    // error: `done` is changed by tasks that run at the same time
+}));                      // help: wrap it in `Shared`
+```
+
+Together with "sending moves", these two rules mean no two tasks can ever
+write the same memory, or read it while another writes.
 
 ## Tasks cannot outlive their owner
 
-A `Promise` owns its task. When a promise is dropped without finishing, its
-task is cancelled at its next `await`, and everything the task owned is
-freed and disposed.
+A `Promise` owns its task. This is what keeps resources from leaking.
+
+- **Dropping a promise cancels its task** at its next `await`. Everything the
+  task owned is freed and disposed: sockets closed, files closed, memory
+  returned.
+- **A promise cannot be ignored.** Calling an async function and doing nothing
+  with the promise is a compile error.
 
 ```ts
-// If the timer wins, the download is cancelled and its socket is closed,
-// and the result is Err(TimeoutError).
+sendMetrics();                    // error: this promise is not used
+await sendMetrics();              // wait for it
+this.metrics = sendMetrics();     // or keep it: it runs as long as its owner lives
+```
+
+```ts
+// If the timer wins, the download is cancelled and its socket is closed.
 const body = try await timeout(5000, download(url));
 
 // If one upload fails, the others are cancelled before the error is returned.
 try await Promise.tryAll(files.map((f) => upload(f)));
 ```
 
-In JavaScript the losing work carries on in the background. In Jolt it stops,
-so no connection, file handle or buffer is left behind.
+In JavaScript and Go the losing work carries on in the background. In Jolt it
+stops.
 
-A long-running background task is kept alive by keeping its promise, usually
-in a field of the object that is responsible for it.
+## Waiting on several things
 
-## Channels
-
-For passing values between tasks without sharing them:
+Go has a `select` statement. Jolt uses `Promise.race`, which TypeScript
+developers already know. The losers are cancelled, and a cancelled `receive`
+takes no message.
 
 ```ts
-const jobs = new Channel<Job>();
+const next = await Promise.race([urgent.receive(), normal.receive()]);
 
-const worker = spawn(async () => {
-  for await (const job of jobs) run(job);    // ends when the channel is closed
-});
-
-jobs.send(makeJob());     // the job is moved to the worker
-jobs.close();
-await worker;
+const reply = await timeout(1000, inbox.receive()) catch null;
 ```
+
+## A complete example: a worker pool
+
+```ts
+async function resizeAll(paths: string[]): Promise<void> {
+  const jobs = new Channel<string>(100);
+  const stats = new Shared({ done: 0, failed: 0 });
+
+  // Four workers pull from the same channel.
+  const workers = [1, 2, 3, 4].map(() => spawn(async () => {
+    for await (const path of jobs) {
+      const r = await resize(path);
+      stats.update((s) => {
+        if (r.ok) s.done += 1;
+        else s.failed += 1;
+      });
+    }
+  }));
+
+  for (const path of paths) await jobs.send(path);
+  jobs.close();
+
+  await Promise.all(workers);
+  console.log(stats.read((s) => `${s.done} done, ${s.failed} failed`));
+}
+```
+
+What the compiler and runtime guarantee here:
+
+- Each path is resized by exactly one worker.
+- The counters are never updated by two workers at once.
+- If `resizeAll` is cancelled, all four workers stop and every open image
+  file is closed.
+- At most 100 paths wait in memory, however long the list is.
+
+## What is not prevented
+
+Neither of these is a memory bug, and Go and Rust do not prevent them either.
+
+- **Deadlock.** Two tasks each waiting on the other will hang. Calling
+  `update` on a handle from inside its own `update` is detected and stops the
+  program.
+- **Leaks through cycles.** Two shared objects holding handles to each other
+  are never freed. Break the loop with `Weak<T>`, from `handle.weak()`.
 
 ## Differences from TypeScript
 
-- Work in `Promise.all` and `Promise.race` can run on several threads.
-- A dropped promise cancels its task.
-- `Promise.tryAll` cancels the remaining tasks at the first `Err`.
+- Tasks run on several cores.
+- A promise that is dropped cancels its task; a promise cannot be ignored.
 - There are no `.then()` chains. Use `await`.
-- `async` callbacks cannot change captured variables. Use `Shared`.
+- Tasks cannot change captured variables. Use `Shared`.
+
+## Differences from Go
+
+- `spawn` returns a promise that must be awaited or kept; there is no
+  fire-and-forget.
+- Channels are always bounded, and sending moves the value.
+- Data races are compile errors, not something a race detector finds later.
 
 ## Open questions
 
+- **Detached tasks.** Whether to allow `task.detach()` for work that should
+  run until the program exits. It is convenient and it is how tasks leak.
 - **Borrowing promises through helpers.** In
   `await Promise.all(files.map((f) => upload(client, f)))` the promises
   borrow `client` and pass through `map` before being awaited. The compiler
@@ -197,7 +266,8 @@ await worker;
   checker for this design and needs a precise rule before implementation.
 - **Cancellation points.** A task stops only at an `await`. Whether code can
   mark a section as "finish this before stopping".
-- **Blocking calls.** How the runtime treats a pool thread that blocks in a
-  system call without `spawn`.
+- **Blocking calls.** Go parks a goroutine that blocks. Jolt needs a rule for
+  a task that blocks in a system call without yielding.
+- **Closing channels automatically** when the last sending handle is gone.
 - **Cost of `Shared`.** Every handle copy is an atomic counter update, and
-  every access takes a lock. A single-threaded variant may be worth having.
+  every access takes a lock.
