@@ -2,114 +2,155 @@
 
 Status: design sketch. Nothing here is implemented yet.
 
-The goal is that a TypeScript developer can read and write Jolt on day one.
-Types keep their TypeScript names and syntax. The changes are a short list of
-removals, one new spelling for optional values, and sized number types for
-when you need them.
+## Primitive types
 
-## Unchanged from TypeScript
-
-- `let` and `const`, with the same meaning: `const` stops reassignment of the
-  name, not changes to the object's fields.
-- `function`, arrow functions, default parameters, rest parameters.
-- `type`, `interface`, `class`, `enum`, generics.
-- Union types and discriminated unions, with the same narrowing.
-- `string`, `number`, `boolean`, `void`, `never`, `null`.
-- `T[]` and `Array<T>`, `Map<K, V>`, `Set<T>`, tuples.
-- Template strings, destructuring, `import` and `export`.
-- `===`, `!==`, `?.`, `??`, `!`, `as`.
-
-## Numbers
-
-`number` is a 64-bit float, exactly as in TypeScript, and is what you get when
-you do not say otherwise. Sized types exist for systems work:
-
-| Kind             | Types                               |
-| ---------------- | ----------------------------------- |
-| Default          | `number` (same as `f64`)            |
-| Signed integer   | `i8` `i16` `i32` `i64` `isize`      |
-| Unsigned integer | `u8` `u16` `u32` `u64` `usize`      |
-| Float            | `f32` `f64`                         |
+| Type                          | Notes                                              |
+| ----------------------------- | -------------------------------------------------- |
+| `string`                      | Immutable UTF-8 text. Behaves as a value, as in TS |
+| `number`                      | An alias for `f64`                                 |
+| `boolean`                     |                                                    |
+| `i8` `i16` `i32` `i64`        | Signed integers                                    |
+| `u8` `u16` `u32` `u64`        | Unsigned integers                                  |
+| `f32` `f64`                   | Floats                                             |
+| `usize`                       | Array lengths and indices                          |
+| `null`                        | The only "no value"                                |
+| `void`, `never`               | As in TypeScript                                   |
 
 ```ts
-const ratio = 0.75;          // number
-const port: u16 = 8080;      // u16
-let i = 0;                   // usize, because it is used as an index below
-while (i < names.length) { print(names[i]); i += 1; }
+const name: string = "ada";
+const price: number = 9.99;     // f64
+const count: i32 = 42;
+const big: u64 = 18_000_000_000;
 ```
 
-- **Literals take their type from how they are used.** A number literal with
-  no other constraint is a `number`.
-- **No silent mixing.** `i32 + number` is a compile error. Convert with `as`:
-  `count as number`.
-- **`as` is checked.** Converting a value that does not fit the target type
-  stops the program instead of silently wrapping. Deliberate wrapping or
-  truncation uses named methods.
-- **Integer overflow stops the program** in every build mode.
+### Numbers
+
+- **`number` is `f64`.** The two names are interchangeable.
+- **Literals take their type from context.** `let x = 5` is a `number`, as in
+  TypeScript. `const n: i32 = 5` or `arr[5]` makes the same literal an
+  integer.
+- **No silent conversion between numeric types.** Mixing `i32` and `number`
+  is a compile error. Convert with `as`: `count as number`.
+- **Integer overflow is always checked.** It stops the program with an error
+  instead of wrapping silently.
+
+### Strings
+
+`string` is immutable, so sharing one can never cause a memory bug. Assigning
+or passing a string copies it as far as the program can tell, and the old name
+stays usable, exactly as in TypeScript:
+
+```ts
+const a = "hello";
+const b = a;
+console.log(a, b);    // fine
+```
+
+Under the hood a copy shares the same text buffer and bumps a counter. String
+literals cost nothing to copy. The buffer is freed when the last copy goes
+away. Strings cannot form cycles, so this never leaks.
 
 ## Removed: `any`, `unknown`, `undefined`
 
-| TypeScript       | Jolt                                                        |
-| ---------------- | ----------------------------------------------------------- |
-| `any`            | Not available. Use a generic or a union.                    |
-| `unknown`        | Not available. Use a generic or a union.                    |
-| `undefined`      | Not available. `null` is the only "no value".               |
-| `arr[99]` missing | Stops the program. `arr.at(99)` returns `T?` instead.      |
-| `map.get(k)` missing | Returns `V?`, which is `null` when the key is absent.   |
-| Uninitialized `let x: T;` | Must be assigned before it is read; checked at compile time. |
+- **`any`** turns off the type checker. The compiler needs every type to know
+  the memory layout, so it cannot exist.
+- **`unknown`** needs type information at run time. Use a union or a generic.
+- **`undefined`** duplicates `null`. Jolt has one "no value", and it is
+  `null`.
 
-A function with nothing to return is still `void`.
+Every variable must be initialized before it is read, so there is no
+"declared but undefined" state.
 
-## Optional is part of the type: `T?`
+## Optional: `T?`
 
-`T?` means `T | null`. It replaces TypeScript's `x?: T` and works everywhere a
-type can appear: fields, parameters, return types, locals, and generics.
+`T?` means `T | null`. It is part of the type and works everywhere a type
+does.
 
 ```ts
-// TypeScript                    // Jolt
-type User = {                    type User = {
-  name: string;                    name: string;
-  nick?: string;                   nick: string?;
-};                               };
+type User = {
+  name: string;
+  nickname: string?;         // TypeScript: nickname?: string
+};
 
 function find(id: u64): User? { ... }
-function greet(name: string, title: string? = null): string { ... }
+function greet(name: string, title: string?): string { ... }
+
+const ids: (u64?)[] = [1, null, 3];
 ```
 
-- **Omitting is allowed.** A `T?` field left out of an object literal is
-  `null`. A trailing `T?` parameter may be left out of a call.
-- **Narrowing works as in TypeScript.** `if (user !== null)`, `user?.name`,
-  `user.nick ?? user.name`.
-- **`x!` is checked.** It stops the program if `x` is `null`. It never
-  produces an invalid value.
-- **`?` binds like `[]`.** `string?[]` is an array of optional strings;
-  `string[]?` is an optional array.
-- **Truthiness is narrower.** `if (x)` is allowed when `x` is a `boolean` or
-  an optional object. For `string?` and `number?`, write `x !== null`, because
-  TypeScript's empty-string and zero rules would otherwise change meaning
-  silently.
+The TypeScript form `x?: string` is a compile error with a fix-it that
+rewrites it to `x: string?`.
+
+- **Omitting.** A `T?` field may be left out of an object literal, and a
+  trailing `T?` parameter may be left out of a call. Both become `null`.
+  `greet("ada")` and `{ name: "ada" }` work as they do in TypeScript.
+- **Using.** A `T?` value must be narrowed before use. The TypeScript tools
+  all work:
 
 ```ts
 const user = find(42);
-print(user.name);            // error: `user` may be null
-if (user !== null) print(user.name);
-print(user?.nick ?? "no nickname");
+
+user.name;                        // error: `user` may be null
+if (user !== null) user.name;     // ok: narrowed to User
+user?.name;                       // string?
+user?.nickname ?? "anonymous";    // string
+user!.name;                       // checked at run time; stops if null
 ```
 
-## Strings
+- **Cost.** `T?` of a heap type (object, array, string) is the same size as
+  `T`. For numbers it adds a one-byte tag.
 
-`string` is an immutable value, as in TypeScript. Copying one is cheap:
-literals are static data, and computed strings share a counted buffer. This
-means strings never need `.clone()` and never trigger the ownership errors
-described in [ownership.md](ownership.md). Text is UTF-8.
+## Union types
+
+Unions keep their TypeScript syntax. The compiler stores a hidden tag, so
+narrowing is a real run-time check:
+
+```ts
+function show(x: string | number): string {
+  if (typeof x === "string") return x;
+  return x.toFixed(2);
+}
+
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function area(s: Shape): number {
+  switch (s.kind) {
+    case "circle": return Math.PI * s.radius ** 2;
+    case "square": return s.side ** 2;
+  }
+}
+```
+
+A string literal union such as `"asc" | "desc"` compiles to a small integer.
+
+## Objects, classes, generics
+
+- `type` and `interface` describe objects with a fixed set of fields. The
+  layout is decided at compile time.
+- Classes work as in TypeScript: fields, methods, constructors, `private`,
+  `readonly`, `implements`.
+- Generics are compiled once per concrete type, so `Array<i32>` stores raw
+  integers with no boxing.
+
+## Not supported
+
+These TypeScript features depend on a dynamic runtime:
+
+- adding or deleting properties on an object after it is created
+- index signatures on plain objects (`{ [key: string]: T }`); use `Map<string, T>`
+- `as` between unrelated types
+- `eval`, prototypes, `Proxy`, decorators that rewrite classes at run time
 
 ## Open questions
 
-- **Conditional types.** `T extends U ? X : Y` clashes with the postfix `?`.
-  Conditional types are left out of the first version.
-- **`as T ? a : b`.** The same clash in expressions; it will need parentheses.
-- **Structural typing.** TypeScript accepts any object with the right fields.
-  Whether Jolt does the same, and how that affects memory layout, is
-  undecided.
-- **Errors.** Whether `try`/`catch` stays, or errors become return values.
-- **`async`/`await`.** Not designed yet.
+- **Truthiness.** Whether `if (user)` is allowed as shorthand for
+  `if (user !== null)`, and whether `if (count)` and `if (name)` are errors.
+- **String length and indexing.** TypeScript counts UTF-16 units. Jolt
+  strings are UTF-8, so `s.length` and `s[i]` need a defined meaning.
+- **Structural typing.** How far an object with extra fields may be passed
+  where a smaller `interface` is expected.
+- **Errors.** Whether `throw` / `try` / `catch` stay, with the thrown types
+  tracked in the function signature.
+- **Class inheritance.** Whether `extends` is supported for classes.
