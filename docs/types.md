@@ -96,7 +96,6 @@ if (user !== null) user.name;     // ok: narrowed to User
 user?.name;                       // string?
 user?.nickname ?? "anonymous";    // string
 user!.name;                       // checked at run time; stops if null
-user.unwrap("user 42 exists").name;   // the same, with your own message
 ```
 
 - **Cost.** `T?` of a heap type (object, array, string) is the same size as

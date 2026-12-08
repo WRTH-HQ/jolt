@@ -10,7 +10,7 @@ compiler works out from ordinary-looking code.
 - [Types](docs/types.md): what stays from TypeScript, what goes, and `T?`.
 - [Objects, interfaces, classes and generics](docs/objects.md)
 - [Ownership](docs/ownership.md): how memory is managed without a GC.
-- [Errors](docs/errors.md): `Result<T, E>` and `try`, no exceptions.
+- [Errors](docs/errors.md): `Result<T, E>` with `try` and `catch`, no exceptions.
 - [Shared state, async and threads](docs/concurrency.md)
 
 ## Design goal
@@ -41,7 +41,7 @@ run time.
 | `number` only                      | `number` (an `f64`) plus `i32`, `u64`, etc.  |
 | Types erased at run time           | Types decide memory layout                   |
 | `===` compares object identity     | `===` compares contents; `==` is removed     |
-| `throw`, `try` / `catch`           | `Result<T, E>`; `try` passes an error up     |
+| `throw`, `try { } catch { }`       | `Result<T, E>`, `try f()`, `f() catch ...`   |
 | Shared objects by default          | Sharing is opt-in with `Shared<T>`           |
 | Async runs on one thread           | Async runs on a thread pool                  |
 | Class `extends`                    | Interfaces and composition                   |
