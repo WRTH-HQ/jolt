@@ -29,9 +29,9 @@ const s = b.name;         // fine: strings are copied
 - **Copied**: `number`, sized numbers, `boolean`, `string`, `null`,
   `Shared<T>` handles. The source stays usable.
 - **Moved**: objects, arrays, `Map`, `Set`, class instances, closures.
-- **Fields**: a moved-type field cannot be taken out of its object on its
-  own (`const xs = inv.items` is an error). Clone it, or destructure the
-  whole object, which consumes it.
+- **Fields**: taking a moved-type field out of an object you own
+  (`const xs = inv.items`) consumes the whole object. Taking one out of a
+  borrowed object is an error. Clone the field to keep the object.
 - **`const` and `let`** mean what they mean in TypeScript. `const` stops the
   name from being reassigned; it does not freeze the object's fields.
   `readonly` fields work as in TypeScript.
@@ -213,10 +213,11 @@ Destruction is deterministic and runs in reverse declaration order. A moved
 object is freed by its new owner, never twice.
 
 ```ts
-function save(path: string, data: Bytes): void {
-  const f = File.create(path);    // `f` owns the handle
-  f.write(data);
-}                                 // `f` freed here: file closed, no `finally`
+function save(path: string, data: Bytes): Result<void, IoError> {
+  const f = try File.create(path);    // `f` owns the handle
+  try f.write(data);
+  return Ok();
+}                                     // `f` freed on every path: file closed
 ```
 
 ## Rule 8: shared ownership is opt-in

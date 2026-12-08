@@ -10,21 +10,27 @@ make that safe: two tasks can never change the same memory at once.
 ## `async` and `await`
 
 ```ts
-async function fetchPrice(client: HttpClient, sku: string): Promise<number> {
-  const res = await client.get(`/price/${sku}`);    // can throw HttpError
-  return res.json<Price>().amount;
+type Price = Result<number, HttpError>;
+
+async function fetchPrice(client: HttpClient, sku: string): Promise<Price> {
+  const res = try await client.get(`/price/${sku}`);
+  const body = try res.json<{ amount: number }>();
+  return Ok(body.amount);
 }
 
-async function quote(client: HttpClient, a: string, b: string): Promise<number> {
-  const [x, y] = await Promise.all([
+async function quote(client: HttpClient, a: string, b: string): Promise<Price> {
+  const [x, y] = try await Promise.tryAll([
     fetchPrice(client, a),          // both run at the same time,
     fetchPrice(client, b),          // both borrow `client` read-only
   ]);
-  return x + y;
+  return Ok(x + y);
 }
 ```
 
-This is valid TypeScript.
+Failures are `Result` values, as described in [errors](errors.md).
+`Promise.all` waits for every task and returns every result.
+`Promise.tryAll` stops at the first `Err`, cancels the rest, and returns
+either all the values or that error.
 
 ## Rule A: a promise borrows only while it is being awaited
 
@@ -54,9 +60,9 @@ of [ownership](ownership.md) applies across all of it:
 ```ts
 let done = 0;
 await Promise.all(files.map(async (path) => {
-  await upload(path);
-  done += 1;        // error: `done` is changed by tasks that run at the same time
-}));                // help: wrap it in `Shared`
+  const r = await upload(path);
+  if (r.ok) done += 1;    // error: `done` is changed by tasks that run at the same time
+}));                      // help: wrap it in `Shared`
 ```
 
 ## Shared state: `Shared<T>`
@@ -69,12 +75,11 @@ state and tasks that need to share it.
 const stats = new Shared({ uploaded: 0, failed: 0 });
 
 await Promise.all(files.map(async (path) => {
-  try {
-    await upload(path);
-    stats.update((s) => { s.uploaded += 1; });
-  } catch (e) {
-    stats.update((s) => { s.failed += 1; });
-  }
+  const r = await upload(path);
+  stats.update((s) => {
+    if (r.ok) s.uploaded += 1;
+    else s.failed += 1;
+  });
 }));
 
 console.log(stats.read((s) => s.uploaded));
@@ -118,15 +123,16 @@ non-async work that would otherwise hold a pool thread for a long time. It
 runs the function on another thread and returns a `Promise`.
 
 ```ts
-function countWords(path: string): number {
-  return fs.readFileSync(path).split(/\s+/).length;
+function countWords(path: string): Result<number, IoError> {
+  const text = try fs.readFileSync(path);
+  return Ok(text.split(/\s+/).length);
 }
 
-async function totalWords(files: string[]): Promise<number> {
-  const counts = await Promise.all(
+async function totalWords(files: string[]): Promise<Result<number, IoError>> {
+  const counts = try await Promise.tryAll(
     files.map((path) => spawn(() => countWords(path))),
   );
-  return counts.reduce((a, b) => a + b, 0);
+  return Ok(counts.reduce((a, b) => a + b, 0));
 }
 ```
 
@@ -144,11 +150,12 @@ task is cancelled at its next `await`, and everything the task owned is
 freed and disposed.
 
 ```ts
-// If the timer wins, the download is cancelled and its socket is closed.
-const body = await timeout(5000, download(url));     // throws TimeoutError
+// If the timer wins, the download is cancelled and its socket is closed,
+// and the result is Err(TimeoutError).
+const body = try await timeout(5000, download(url));
 
-// If one upload throws, the others are cancelled before the error continues.
-await Promise.all(files.map((f) => upload(f)));
+// If one upload fails, the others are cancelled before the error is returned.
+try await Promise.tryAll(files.map((f) => upload(f)));
 ```
 
 In JavaScript the losing work carries on in the background. In Jolt it stops,
@@ -177,7 +184,7 @@ await worker;
 
 - Work in `Promise.all` and `Promise.race` can run on several threads.
 - A dropped promise cancels its task.
-- `Promise.all` cancels the remaining tasks when one throws.
+- `Promise.tryAll` cancels the remaining tasks at the first `Err`.
 - There are no `.then()` chains. Use `await`.
 - `async` callbacks cannot change captured variables. Use `Shared`.
 

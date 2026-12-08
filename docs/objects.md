@@ -131,7 +131,7 @@ class TempFile {
 function work(): void {
   const tmp = new TempFile("/tmp/scratch");
   process(tmp.path);
-}                          // tmp disposed here, even if `process` throws
+}                          // tmp disposed here, on every exit path
 ```
 
 ## Equality
@@ -190,7 +190,7 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
 | `Comparable`  | `<`, `>`, sorting             | Numbers, `string`; classes that define it |
 | `Hashable`    | Use as a `Map` or `Set` key   | Any type whose fields all have it        |
 | `Disposable`  | Automatic cleanup             | Classes with `[Symbol.dispose]()`        |
-| `Error`       | Can be thrown                 | Classes with `message: string`           |
+| `Error`       | The usual shape for an error  | Classes with `message: string`           |
 
 ### Type-level features
 
