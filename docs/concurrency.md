@@ -30,7 +30,7 @@ async function fetchPrice(client: HttpClient, sku: string): Promise<Price> {
 }
 
 async function quote(client: HttpClient, a: string, b: string): Promise<Price> {
-  const [x, y] = try await Promise.tryAll([
+  const [x, y] = try await Promise.all([
     fetchPrice(client, a),          // both run at the same time,
     fetchPrice(client, b),          // possibly on different cores
   ]);
@@ -49,9 +49,14 @@ const worker = spawn(async () => {                        // a block of code as 
 });
 ```
 
-- `Promise.all` waits for every task and returns every result.
-- `Promise.tryAll` stops at the first `Err`, cancels the rest, and returns
-  either all the values or that error. See [errors](errors.md).
+Waiting for several tasks uses the two names TypeScript already has, with
+the meanings they already have:
+
+- **`Promise.all`** stops at the first failure. If a task returns `Err`, the
+  rest are cancelled and that error is the result, so `try` and `catch` work
+  on it directly. See [errors](errors.md).
+- **`Promise.allSettled`** waits for every task and gives back every result,
+  failed or not.
 
 ## Two ways for tasks to exchange data
 
@@ -91,7 +96,7 @@ await Promise.all(files.map(async (path) => {
     if (r.ok) s.uploaded += 1;
     else s.failed += 1;
   });
-}));
+}));       // each task handles its own failure, so none of them returns `Err`
 
 console.log(stats.read((s) => s.uploaded));
 ```
@@ -179,7 +184,7 @@ this.metrics = sendMetrics();     // or keep it: it runs as long as its owner li
 const body = try await timeout(5000, download(url));
 
 // If one upload fails, the others are cancelled before the error is returned.
-try await Promise.tryAll(files.map((f) => upload(f)));
+try await Promise.all(files.map((f) => upload(f)));
 ```
 
 In JavaScript and Go the losing work carries on in the background. In Jolt it
