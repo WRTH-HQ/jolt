@@ -51,6 +51,7 @@ These are fixed. Later design work builds on them and does not reopen them.
 | `unsafe`        | Allowed only in packages that opt in                                      |
 | Backend         | LLVM from the start, not C output first. See [roadmap](roadmap.md)        |
 | Compiler        | Written in Rust first, rewritten in Jolt once Jolt can compile it. See [roadmap](roadmap.md) |
+| Versions        | `0.M.R`: `M` is the milestone, `R` counts releases inside it; `1.0.0` when the compiler compiles itself. See [roadmap](roadmap.md#versions) |
 
 ## The `mut`, `own` and `ref` question
 

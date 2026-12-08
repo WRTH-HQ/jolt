@@ -83,16 +83,19 @@ produce no code at all.
 
 ## Milestones
 
-| Step | Delivers | Proves |
-| ---- | -------- | ------ |
-| **0. Syntax** | A Rust project for the `jolt` tool. Parser and formatter for the whole grammar; syntax highlighting | Every rule in the docs about how a line is read has a test (`T?`, `x as T ? a : b`, `try f()`, `f() catch ...`, `u8[16]`) |
-| **1. Core** | Numbers, strings, functions, objects, unions, `T?`, type checking, LLVM output. `jolt run` works | A program compiles and runs |
-| **2. Ownership** | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, closures, error messages. Includes a checker-only model of `spawn`, `Promise` and `await` with no runtime behind it | The central design: plain TypeScript-looking code is checked with no annotations, and the closure and task rules hold |
-| **3. Abstraction** | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose, compile-time constants | Real programs can be structured |
-| **4. Library** | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
-| **5. Concurrency** | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
-| **6. Low level** | `unsafe`, `Ptr`, `declare function`, layout attributes, `"runtime": "none"` | The standard library can be written in Jolt |
-| **7. Self-hosting** | The compiler rewritten in Jolt, built once by the Rust compiler and then by itself | The language is ready for others |
+Each milestone has its own range of version numbers; see
+[versions](#versions) below.
+
+| Step | Versions | Delivers | Proves |
+| ---- | -------- | -------- | ------ |
+| **0. Syntax** | `0.0.x` | A Rust project for the `jolt` tool. Parser and formatter for the whole grammar; syntax highlighting | Every rule in the docs about how a line is read has a test (`T?`, `x as T ? a : b`, `try f()`, `f() catch ...`, `u8[16]`) |
+| **1. Core** | `0.1.x` | Numbers, strings, functions, objects, unions, `T?`, type checking, LLVM output. `jolt run` works | A program compiles and runs |
+| **2. Ownership** | `0.2.x` | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, closures, error messages. Includes a checker-only model of `spawn`, `Promise` and `await` with no runtime behind it | The central design: plain TypeScript-looking code is checked with no annotations, and the closure and task rules hold |
+| **3. Abstraction** | `0.3.x` | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose, compile-time constants | Real programs can be structured |
+| **4. Library** | `0.4.x` | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
+| **5. Concurrency** | `0.5.x` | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
+| **6. Low level** | `0.6.x` | `unsafe`, `Ptr`, `declare function`, layout attributes, `"runtime": "none"` | The standard library can be written in Jolt |
+| **7. Self-hosting** | `0.7.x` | The compiler rewritten in Jolt, built once by the Rust compiler and then by itself | The language is ready for others |
 
 Compile-time constants need the compiler to run Jolt code itself, which is a
 small interpreter beside the LLVM output. It is listed in step 3 and is more
@@ -101,6 +104,42 @@ work than one table cell suggests.
 Step 2 is the one that decides whether the project works. If the ownership
 rules need to change, it is far cheaper to find out there than after the
 library and runtime exist. Steps 0 and 1 are kept small for that reason.
+
+## Versions
+
+A version is three numbers, `0.M.R`. This scheme was set by the project
+owner.
+
+- **`M` is the milestone** the release belongs to, from the table above.
+- **`R` counts releases inside that milestone.** It starts at 0 and goes up
+  by one with every release, for as long as the milestone takes. There is no
+  limit: `0.0.29` is fine.
+- **When a milestone is finished, `M` goes up and `R` starts again at 0.**
+
+```
+0.0.0   first release of the syntax milestone
+0.0.1
+...
+0.0.8   syntax is finished here
+0.1.0   first release of the core milestone
+0.1.1
+...
+0.7.x   self-hosting
+1.0.0   the compiler compiles itself and the language is ready for others
+```
+
+- The middle number always says how far the project has got. `0.2.5` means
+  syntax and core are done and ownership is being built.
+- A milestone counts as finished when what its "Proves" column says is true
+  and its tests pass. Fixes to an earlier milestone are released under the
+  current number; the middle number never goes back.
+- Before `1.0.0` anything may change between releases.
+- Each release is a git tag, `v0.0.3`, and `jolt --version` prints the same
+  number.
+
+This is the version of the `jolt` tool. It is separate from `"edition"` in
+`jolt.json`, which names the version of the language a package is written
+in and starts counting at `1.0.0`.
 
 ## What each step is tested against
 
