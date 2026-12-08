@@ -1,6 +1,7 @@
 # Jolt
 
-Status: design sketch. Nothing is implemented yet.
+Status: early. The parser exists and reports syntax errors; nothing can be
+run yet. See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
 TypeScript's syntax, compiles to native code, and has no garbage collector.
@@ -129,5 +130,24 @@ those are already fully prevented there.
 Deadlocks and reference cycles between `Shared` objects are not prevented,
 as in Rust and Go.
 
-These are goals of a design that has been reviewed on paper three times and
-not yet built. Every review found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
+These are goals of a design that has been reviewed on paper three times.
+Only its syntax is built so far. Every review found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
+
+## Building
+
+The compiler is a Rust project. With Rust installed:
+
+```bash
+cargo build
+```
+
+```bash
+cargo test
+```
+
+```bash
+cargo run -- check path/to/file.jolt
+```
+
+`check` reads each file and reports its syntax errors. The tests are the
+Jolt programs under [`tests/`](tests), one folder per rule of the docs.

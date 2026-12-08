@@ -126,6 +126,8 @@ principle it follows.
 | Cleanup | `[Symbol.dispose]()` is called only by the compiler, cannot give `this` away, and cannot fail. A class that has it gets no automatic `.clone()`, and its fields cannot be moved out. | Cleanup must run exactly once, on a whole object (3). |
 | Cancelling | Always waits until the task has really stopped. A plain function run with `spawn` runs to its end. | No task is ever left running behind its owner (3). |
 | Layout attributes | A type with `@layout`, `@packed` or `@align` is its own type, built only from a literal. Packed fields are copied, never borrowed. | The same bytes must not be read under two layouts (3). |
+| End of a statement | A `;`, or a line break where the statement can end. The formatter writes the `;`. | TypeScript code is written both ways (1), and the formatter leaves one form (5). |
+| A number before `.` | The `.` is part of the number only when a digit follows, so `5.div(2)` is a method call. | Integer division is a method, and it must work on a literal. |
 | Prefix words | `try` and `unsafe` cover what `await` covers: the call to their right and everything chained onto it. | One precedence rule to learn (5). |
 | Heap allocation | Always named in the type: `T[]`, `string`, `Map`, `Set`, `Box<T>`, `Shared<T>`, `Promise<T>`, `Channel<T>`, `Pool<T>`, `TaskGroup`, stored functions, and views from `filter`. Mixed interface values and recursive fields need `Box<T>`. | Costs are visible (4). Replaces the earlier automatic boxing. |
 | `catch` | A third form, `catch (e) => { ...; return fallback; }`, computes a fallback. | Logging and carrying on was impossible with the two original forms. |

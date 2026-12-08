@@ -1,6 +1,7 @@
 # Roadmap
 
-Status: plan. Nothing is implemented yet.
+Status: the syntax milestone is under way. See
+[where the work stands](#where-the-work-stands).
 
 The design is complete enough to start building steps 0 to 2. It has been
 reviewed three times on paper, and each review found holes that reading
@@ -196,6 +197,30 @@ Step 2 is the one that decides whether the project works. If the ownership
 rules need to change, it is far cheaper to find out there than after the
 library and runtime exist. Steps 0 and 1 are kept small for that reason.
 
+## Where the work stands
+
+Step 0, syntax, is being built.
+
+| Part | State |
+| ---- | ----- |
+| Source positions and compiler messages | Done, in the format shown under [compiler messages](#compiler-messages) |
+| Lexer | Done |
+| Parser for the grammar in these documents | Done. Every code sample in `docs/` is read without error |
+| `jolt check <file>` | Reports syntax errors only |
+| Tests | Jolt programs under `tests/`, one folder per rule, and the reading rules in `tests/reading.rs` |
+| Formatter (`jolt fmt`) | Not started |
+| Syntax highlighting | Not started |
+| Code samples in `docs/` as tests | Not started: samples use `...` for left-out code |
+
+What the parser does not read, because these documents do not describe it:
+labels on loops, the comma operator, `for...in`, regular expression
+literals, `throw`, class expressions, arrow functions with their own type
+parameters, and `&` between types. Each is reported as an unexpected token.
+
+The rule that a module's top level holds only declarations is not checked
+yet. The test programs are short pieces of code with statements at the top,
+so that check belongs to a later step.
+
 ## Versions
 
 A version is three numbers, `0.M.R`. This scheme was set by the project
@@ -243,6 +268,9 @@ in.
 
 - **A conformance suite**: small programs that must compile, and small
   programs that must be rejected with a specific error, given by name.
+- **Reading rules**: where a line could be read two ways, a test gives the
+  line and the same line with brackets that spell out the reading, and
+  checks that both give the same syntax tree.
 - **The examples in these documents**: every code block in `docs/` becomes a
   test, so the design and the compiler cannot drift apart.
 - **Benchmarks against Rust and Go** from step 4 onward, so the speed claim
