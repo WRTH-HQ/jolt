@@ -31,9 +31,10 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
   fields are written in.
 - **Nested objects** are stored inside their parent. A field that refers back
   to its own type (`next: Node?`) is put on the heap automatically.
-- **Destructuring and spread** work as in TypeScript. Taking a moved-type
-  field out by destructuring, or spreading an object into a new one, consumes
-  the original (see [ownership](ownership.md), rule 1).
+- **Destructuring and spread** work as in TypeScript. Destructured names
+  borrow the fields. Spreading an object into a new one moves its fields, so
+  the original is no longer usable; spread a `.clone()` to keep it. See
+  [ownership](ownership.md).
 
 ### Passing an object with extra fields
 

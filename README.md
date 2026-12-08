@@ -4,8 +4,8 @@ Status: design sketch. Nothing is implemented yet.
 
 Jolt is a systems language for TypeScript developers. It keeps TypeScript's
 syntax and habits wherever it can, compiles to native code, and has no garbage
-collector. Memory safety comes from ownership and borrowing, which the
-compiler works out from ordinary-looking code.
+collector. Memory safety comes from ownership and borrowing as in Rust, which
+the compiler works out from ordinary-looking code with no annotations.
 
 - [Types](docs/types.md): what stays from TypeScript, what goes, and `T?`.
 - [Objects, interfaces, classes and generics](docs/objects.md)
@@ -35,7 +35,7 @@ run time.
 | TypeScript                         | Jolt                                         |
 | ---------------------------------- | -------------------------------------------- |
 | Garbage collected                  | Ownership; memory freed at end of scope      |
-| `const b = a` shares the object    | `const b = a` moves it; `a` is unusable      |
+| Any object can be stored anywhere  | A stored object has one owner; the rest borrow |
 | `x?: string`                       | `x: string?`                                 |
 | `any`, `unknown`, `undefined`      | Removed. `null` is the only "no value"       |
 | `number` only                      | `number` (an `f64`) plus `i32`, `u64`, etc.  |

@@ -2,65 +2,79 @@
 
 Status: design sketch. Nothing here is implemented yet.
 
-Jolt has no garbage collector. Every object has one owner, and functions
-borrow their arguments for the length of the call. The compiler works out
-how each function uses its parameters by reading the function body, so most
-Jolt code carries no ownership annotations and reads as plain TypeScript.
+Jolt has no garbage collector. Every object has one owner, and everything
+else that touches it holds a **borrow**: a pointer to the object where it
+already lives, which costs nothing to create. This is the model Rust uses,
+and it is where Rust's speed comes from.
 
-A borrow exists only while a call is running and can never be stored. That is
-why Jolt has no reference types and no lifetime annotations.
+Jolt differs from Rust in two ways:
+
+- **Nothing is written down.** The compiler works out what is a borrow and
+  what is a move by reading the code, so Jolt reads as plain TypeScript.
+- **A borrow cannot be stored inside an object.** That is the one case that
+  needs Rust's lifetime annotations, so Jolt has none.
+
+## Where a borrow can live
+
+| Place                                   | Borrow allowed? |
+| --------------------------------------- | --------------- |
+| Function parameter                      | Yes             |
+| Local variable                          | Yes             |
+| Loop variable                           | Yes             |
+| Result of a function or method          | Yes             |
+| Closure held in a local or passed as an argument | Yes    |
+| Field of an object or class             | No: fields own their values |
+| Element of an array, `Map` or `Set`     | No: collections own their values |
+| Closure or task that is kept            | No: it owns what it uses |
 
 ## Rule 1: every object has one owner
 
-Assigning or returning an object, or handing it to something that keeps it,
-*moves* it. The old name becomes unusable.
+An object is created with one owner. Giving it a second name does not copy
+it and does not create a second owner.
 
 ```ts
 type User = { name: string; age: number };
 
 const a: User = { name: "ada", age: 36 };
-const b = a;              // move: `a` is gone
-console.log(a.name);      // error: `a` was moved to `b` on line 4
-                          // help: write `a.clone()` to keep both
-const n = b.age;          // fine: numbers are copied
-const s = b.name;         // fine: strings are copied
+const b = a;              // `b` is another name for the same object
+b.age += 1;
+console.log(a.age);       // 37, as in TypeScript
+
+const n = a.age;          // numbers are copied
+const s = a.name;         // strings are copied
+const c = a.clone();      // a separate object
 ```
 
 - **Copied**: `number`, sized numbers, `boolean`, `string`, `null`,
-  `Shared<T>` handles. The source stays usable.
-- **Moved**: objects, arrays, `Map`, `Set`, class instances, closures.
-- **Fields**: taking a moved-type field out of an object you own
-  (`const xs = inv.items`) consumes the whole object. Taking one out of a
-  borrowed object is an error. Clone the field to keep the object.
+  `Shared<T>` handles.
+- **Borrowed or moved**: objects, arrays, `Map`, `Set`, class instances,
+  closures. Rule 2 says which.
 - **`const` and `let`** mean what they mean in TypeScript. `const` stops the
   name from being reassigned; it does not freeze the object's fields.
-  `readonly` fields work as in TypeScript.
 
-This is the one place where Jolt behaves differently from TypeScript on
-ordinary code. In TypeScript `a` and `b` would both point at the same object.
+## Rule 2: the compiler works out how each name uses its object
 
-## Rule 2: functions borrow, and the compiler works out how
+This applies the same way to parameters and to local variables.
 
-You write parameters exactly as in TypeScript. The compiler reads the body
-and picks one of three modes for each parameter:
+| What the code does through the name | It is            | Effect on the original                |
+| ----------------------------------- | ---------------- | ------------------------------------- |
+| Only reads                          | a read borrow    | Still usable                          |
+| Changes it                          | a `mut` borrow   | Still usable, and it sees the changes |
+| Stores it or otherwise keeps it     | a move (`own`)   | No longer usable                      |
 
-| What the body does with the parameter         | Mode    | Effect on the caller              |
-| --------------------------------------------- | ------- | --------------------------------- |
-| Only reads it                                 | read    | Keeps the value, unchanged        |
-| Changes it                                    | `mut`   | Keeps the value, possibly changed |
-| Stores it, returns it, or otherwise keeps it  | `own`   | Loses the value: it is moved in   |
+**Parameters:**
 
 ```ts
 function greet(user: User): string {
-  return `hello ${user.name}`;         // reads: read borrow
+  return `hello ${user.name}`;         // reads
 }
 
 function birthday(user: User): void {
-  user.age += 1;                       // changes: mut borrow
+  user.age += 1;                       // changes
 }
 
 function archive(user: User): void {
-  store.push(user);                    // keeps: takes ownership
+  store.push(user);                    // keeps
 }
 
 const u: User = { name: "ada", age: 36 };
@@ -72,22 +86,30 @@ greet(u);            // error: `u` was moved into `archive`,
                      // help: pass `u.clone()` to keep your copy
 ```
 
-All three functions are valid TypeScript as written.
-
-- **Seeing the mode.** The editor shows the inferred mode on hover, and the
-  compiler writes it into generated declaration files, the same way
-  TypeScript handles inferred return types.
-- **Writing the mode.** You may write `mut` or `own` on a parameter to state
-  the mode yourself. The compiler then checks the body against it.
+**Local variables:**
 
 ```ts
-function archive(own user: User): void { ... }
-function birthday(mut user: User): void { ... }
+const first = users[0];           // a borrow of the element: no copy
+console.log(first.name);
+
+const cfg = app.config;           // a borrow of the field
+cfg.retries += 1;                 // changes app.config in place
+
+const kept = users[0];
+archive(kept);                    // error: `users[0]` is inside `users` and
+                                  //        cannot be moved out
+                                  // help: `users[0].clone()` or `users.remove(0)`
 ```
 
+All of this is valid TypeScript, and when it compiles it behaves the way
+TypeScript does: every name for an object sees the same object.
+
+- **Seeing it.** The editor shows the inferred mode on hover.
+- **Writing it.** You may write `mut` or `own` on a parameter to state the
+  mode yourself. The compiler then checks the body against it.
 - **Where you must write it.** Signatures with no body have nothing to infer
   from: interface methods and function types. There an unmarked parameter is
-  a read borrow, and `mut` or `own` must be written when needed.
+  a read borrow.
 
 ```ts
 interface Sink {
@@ -96,42 +118,85 @@ interface Sink {
 type Visitor = (mut node: Node) => void;
 ```
 
-- **Methods.** The mode of `this` is inferred the same way. A method that
-  changes a field borrows `this` mutably.
+- **Methods.** The mode of `this` is inferred the same way.
 
-The cost of inferring modes is that changing a function's body can change
-what its callers are allowed to do. Writing the mode on exported functions
-pins it down.
+## Rule 3: functions can return a borrow
 
-## Rule 3: a borrow is never stored
+A function that returns one of its parameters, or part of one, returns a
+borrow. Nothing is copied.
 
-A borrowed parameter cannot end up in a field, a collection, a return value,
-or a closure that outlives the call. If the body does any of those, the
-parameter is `own` by rule 2, and the caller gives the value up.
+```ts
+class Registry {
+  private users: Map<u64, User> = new Map();
+
+  get(id: u64): User? {
+    return this.users.get(id);        // a borrow of the stored User
+  }
+}
+
+const u = registry.get(42);           // no copy
+console.log(u?.name);
+if (u !== null) u.age += 1;           // changes the User inside the registry
+
+function older(a: User, b: User): User {
+  return a.age > b.age ? a : b;       // a borrow of whichever is older
+}
+```
+
+- **The result borrows from the arguments it came from.** `u` borrows from
+  `registry`; the result of `older(x, y)` borrows from both `x` and `y`.
+- **Changing through the result needs the right to change the source.**
+  `u.age += 1` is allowed because `registry` may be changed here.
+- **To hand over ownership instead**, mark the parameter `own`, or return a
+  new object.
+- **In a signature with no body**, a borrowed result is written `ref`:
+  `get(id: u64): ref User?`. An unmarked result is owned.
+
+## Rule 4: a borrow never goes into a field or a collection
+
+Fields and collection elements always own their values. Putting a borrowed
+object into one is therefore a move, and it is an error if the object cannot
+be moved.
 
 ```ts
 type Cache = { latest: User };
 
 function remember(cache: Cache, user: User): void {
-  cache.latest = user;        // stores `user`: inferred `own user`
+  cache.latest = user;        // keeps `user`: the parameter is `own`
 }
 
-function older(a: User, b: User): User {
-  return a.age > b.age ? a : b;     // returns them: both inferred `own`
-}
-
-const winner = older(x, y);   // `x` and `y` are both moved in
-console.log(x.name);          // error: `x` was moved into `older`
+const u = registry.get(42);
+cache.latest = u;             // error: `u` is borrowed from `registry`
+                              // help: `u.clone()`
 ```
 
-Fields always hold owned values and return values are always owned. A borrow
-never outlives the call that created it, so the compiler never has to work
-out how long one lives.
+This is the rule that removes lifetime annotations. A borrow only ever lives
+in a parameter, a local or a result, all inside one function body, so the
+compiler can always see where it starts and where it is last used.
 
-## Rule 4: a changing borrow is exclusive
+## Rule 5: while a borrow is in use, its source is protected
 
-Within one call, an argument the function changes must not overlap any other
-argument.
+A borrow lasts from where it is created to where it is last used. During
+that time:
+
+- **A read borrow** freezes its source. The source can be read, but not
+  changed, moved or freed.
+- **A `mut` borrow** is exclusive. The source cannot be used at all.
+
+```ts
+const first = users[0];
+users.push(newUser);              // error: `users` is borrowed by `first`,
+console.log(first.name);          //        which is used on the next line
+
+const first = users[0];
+console.log(first.name);          // last use of `first`
+users.push(newUser);              // ok: the borrow is over
+```
+
+The `push` in the first version could move the array's storage and leave
+`first` pointing at freed memory. This is the bug the rule exists to stop.
+
+The same rule covers the arguments of a call:
 
 ```ts
 function transfer(from: Account, to: Account, amount: number): void {
@@ -148,69 +213,52 @@ audit(bank, bank.savings);                 // error: `bank.savings` is inside `b
 transfer(accts[i], accts[j], 50);          // error: cannot prove i != j
 ```
 
-For the last case the standard library provides safe helpers such as
-`accts.swap(i, j)` and `accts.pair(i, j, (x, y) => ...)`, which check
-`i != j` at run time.
+For the last case the standard library provides `accts.swap(i, j)` and
+`accts.pair(i, j, (x, y) => ...)`, which check `i != j` at run time.
 
-Because of rule 3, the arguments of a single call are the only place two
-names can reach the same memory. The check is therefore local to each call.
+## Rule 6: loops and closures
 
-## Rule 5: loops and closures borrow for their scope
-
-A `for...of` loop lends the collection for the whole loop. The loop variable
-borrows each element, in the mode the body needs.
+A `for...of` loop borrows the collection for the whole loop. The loop
+variable borrows each element.
 
 ```ts
-const users: User[] = loadUsers();
-
 for (const u of users) {
-  console.log(u.name);          // reads each element
-  users.push(u.clone());        // error: `users` is lent to the loop
+  console.log(u.name);
+  users.push(u.clone());        // error: `users` is borrowed by the loop
 }
 
 for (const u of users) u.age += 1;      // changes each element in place
 for (const u of users) archive(u);      // moves each element: consumes `users`
 ```
 
-Closures follow from where they appear:
-
-- **A closure written directly as an argument** runs during the call, so it
-  borrows what it uses. Its captures count as extra arguments for rule 4.
-- **A closure anywhere else** (stored in a variable, returned, kept by the
-  function it is passed to) might outlive the scope, so the objects it uses
-  are moved into it.
+A closure borrows what it uses for as long as the closure itself is only a
+local or an argument. A closure that is kept (returned, stored in a field,
+handed to something that stores it) owns what it uses instead.
 
 ```ts
+const user = loadUser();
+const greet = () => console.log(user.name);    // borrows `user`
+greet();
+console.log(user.age);                         // fine
+
 let total = 0;
-orders.forEach((o) => { total += o.amount; });   // borrows `total` for the call
-console.log(total);                              // borrow is over
+orders.forEach((o) => { total += o.amount; }); // borrows `total` for the call
+console.log(total);
 
 orders.forEach((o) => { orders.push(o.clone()); });
-// error: `orders` is lent to `forEach` and also changed by the callback
+// error: `orders` is borrowed by `forEach` and also changed by the callback
 
 function counter(): () => number {
   let n = 0;
-  return () => { n += 1; return n; };    // escapes, so `n` lives in the closure
+  return () => { n += 1; return n; };    // kept, so `n` lives in the closure
 }
 ```
-
-## Rule 6: reaching inside a container
-
-Nothing can return a borrow, so a `get` method cannot hand out a reference to
-an element. The options, cheapest first:
-
-1. **Use the element in place.** `greet(users[0])` lends it for the call.
-   `users[0].age += 1` changes it in place.
-2. **Numbers and strings come out by copy.** `const name = users[0].name`.
-3. **Scoped access through a callback.**
-   `cache.with(key, (v) => render(v))` lends `v` to the callback.
-4. **Return an index or key** instead of the element, then use option 1.
-5. **Clone** when you need your own object.
 
 ## Rule 7: memory is freed when the owner's scope ends
 
 Destruction is deterministic and runs in reverse declaration order. A moved
-object is freed by its new owner, never twice.
+object is freed by its new owner, never twice. An owner cannot be freed while
+a borrow of it is still in use (rule 5).
 
 ```ts
 function save(path: string, data: Bytes): Result<void, IoError> {
@@ -225,34 +273,34 @@ function save(path: string, data: Bytes): Result<void, IoError> {
 Trees with parent links, graphs, and caches shared between owners do not fit
 single ownership. They use library types, so the cost is visible in the type:
 
-- `Shared<T>`: one object with many handles, as in TypeScript. Handles copy
-  like strings; reads and changes go through `read` and `update`. See
-  [shared state](concurrency.md).
+- `Shared<T>`: one object with many handles that can be stored anywhere.
+  Reads and changes go through `read` and `update`. See
+  [concurrency](concurrency.md).
 - `Weak<T>`: a handle that does not keep the object alive, for back links.
 - Indices into an array: the cheapest way to build graphs.
 
 ## A complete example
 
-Apart from the return type `usize?`, this is valid TypeScript.
+This is valid TypeScript apart from `Item?`, which TypeScript spells
+`Item | null`.
 
 ```ts
 type Item = { sku: string; qty: number };
 type Inventory = { items: Item[] };
 
-// Returns an index, not a reference (rule 6, option 4).
-function find(inv: Inventory, sku: string): usize? {
-  for (let i = 0; i < inv.items.length; i++) {
-    if (inv.items[i].sku === sku) return i;
+function find(inv: Inventory, sku: string): Item? {
+  for (const item of inv.items) {
+    if (item.sku === sku) return item;     // a borrow of the element
   }
   return null;
 }
 
 function receive(inv: Inventory, item: Item): void {
-  const i = find(inv, item.sku);
-  if (i === null) {
-    inv.items.push(item);            // keeps `item`
+  const existing = find(inv, item.sku);    // borrows from `inv`, no copy
+  if (existing !== null) {
+    existing.qty += item.qty;              // changes the element in place
   } else {
-    inv.items[i].qty += item.qty;
+    inv.items.push(item);                  // keeps `item`
   }
 }
 
@@ -275,46 +323,47 @@ function main(): void {
 
 The compiler infers:
 
-- `find(inv, sku)`: both read.
+- `find(inv, sku)`: both read; the result borrows from `inv`.
 - `receive(mut inv, own item)`: `inv` is changed, `item` is kept.
 - `total(inv)`: read.
 
+Nothing in this program is copied except numbers and strings.
+
 ## What the checker has to do
 
-1. **Mode inference.** For each function, find the strongest use of each
-   parameter: read, then `mut`, then `own`. Calls to other functions use
-   their modes; recursive groups are solved by repeating until nothing
-   changes.
-2. **Move tracking.** For each local, track whether it is usable or moved at
+1. **Mode inference.** For each parameter and local, find its strongest use:
+   read, then `mut`, then `own`. Calls to other functions use their modes;
+   recursive groups are solved by repeating until nothing changes.
+2. **Move tracking.** For each owner, track whether it is usable or moved at
    each point. An object moved on one branch of an `if` is unusable after it.
-3. **Overlap checking.** For each call, compare the argument paths and
-   closure captures. A `mut` path must not be equal to, or contain, any other
-   path in the same call.
-4. **Loop freezing.** A collection is lent for the body of its `for...of`.
+3. **Borrow tracking.** For each borrow, record what it borrows from and
+   where it is last used. Reject any use of the source in between that rule 5
+   forbids. A call's result borrows from the arguments the callee says it
+   may come from.
+4. **Keep check.** A borrow never flows into a field, a collection, or a
+   closure or task that is kept.
 
-There is no lifetime inference and no region solving.
+Every step looks at one function body at a time. There are no lifetime
+parameters and nothing to annotate, because rule 4 keeps borrows out of
+types.
 
-## What this design gives up
+## What this design gives up compared to Rust
 
-- **No stored views.** There is no array slice type that can live in a
-  variable or field.
-- **No external iterators that borrow.** Iteration is `for...of` and callback
-  methods (`forEach`, `map`, `filter`), which the compiler can inline.
-- **More clones than Rust** when a function wants to return part of its
-  input.
-- **Modes are not visible at the call site.** `process(order)` may read,
-  change, or consume `order`; the editor shows which.
+- **No borrows in fields.** A struct cannot hold a view into someone else's
+  data, so there are no borrowing iterator objects and no parser that points
+  into its input. These use `Shared<T>`, indices, or own their data.
+- **Modes are not visible in the code.** `process(order)` may read, change or
+  consume `order`; the editor shows which.
+- **Changing a function's body can change what callers may do**, because
+  modes are inferred.
 
 ## Open questions
 
-- **Projections.** Hylo solves the "return part of the input" problem with
-  accessors that yield a borrow for a scope. This would remove most of the
-  clones above and is the most valuable later addition.
-- **Local aliases.** Whether `const u = users[0]` can be a scoped borrow
-  rather than an error.
-- **Closures stored in locals.** These currently take their captures, which
-  is stricter than necessary when the closure never leaves the scope.
-- **Pinning exported modes.** Whether a compiler flag should require written
-  modes on exported functions.
-- **Global state.** Mutable globals break the per-call overlap check, so they
-  need to be restricted or wrapped.
+- **Pinning exported modes.** Whether exported functions must write `own`
+  and `ref`, so a public API states what it takes and returns.
+- **Borrows inside other values.** A borrowed result may be optional
+  (`User?`). Whether it may also sit in a tuple or a `Result`.
+- **Slices.** Whether `items.slice(1, 4)` can be a borrowed view when held
+  in a local, instead of a copy.
+- **Global state.** Mutable globals bypass borrow tracking, so they need to
+  be restricted or wrapped.
