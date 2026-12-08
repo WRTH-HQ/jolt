@@ -49,6 +49,7 @@ These are fixed. Later design work builds on them and does not reopen them.
 | `Promise.all`   | Stops at the first failure; there is no `tryAll`                          |
 | References      | Borrows work as in Rust for parameters, locals and results, with no annotations |
 | `unsafe`        | Allowed only in packages that opt in                                      |
+| Backend         | LLVM from the start, not C output first. See [roadmap](roadmap.md)        |
 
 ## The `mut`, `own` and `ref` question
 
@@ -130,7 +131,7 @@ principle it follows.
 | `unsafe` | A prefix word like `try` and `await`: `unsafe write(fd, p, n)`. Also a block form. | Consistent with the other prefix words (5). |
 | Attributes | TypeScript decorator syntax, also allowed on `type` and `declare function`: `@extern("C")`, `@layout("C")`, `@packed`. | Familiar syntax (1). |
 | Tests | `test("name", () => { expect(x).toEqual(y); })`, run by the built-in tool. | The shape every JS test runner uses (1). |
-| Compiler | Written in TypeScript first, emitting C. Rewritten in Jolt later. | Contributors are TypeScript developers. The later port is real work, since a compiler's trees and graphs must move to `Pool` and `Handle`. See [roadmap](roadmap.md). |
+| Compiler | Written in TypeScript first, emitting LLVM text that LLVM turns into the executable. Rewritten in Jolt later. | Contributors are TypeScript developers, and writing text needs no binding to LLVM's C++ library. The later port is real work, since a compiler's trees and graphs must move to `Pool` and `Handle`. See [roadmap](roadmap.md). |
 
 ## Adopted from other languages
 
@@ -260,7 +261,7 @@ These rules are designed but can only be validated by building the checker.
   - a lock on every `Shared` access;
   - `===` and `Map` lookups on objects compare and hash every field.
 
-  `isolate` also needs a way to unwind a failed task through C code, which
+  `isolate` also needs a way to unwind a failed task through foreign code, which
   has a cost of its own.
 
   "Faster than Go" is plausible because there is no garbage collector.

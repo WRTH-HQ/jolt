@@ -182,9 +182,9 @@ The program then ships as one file with nothing to install beside it.
 
 `jolt build` produces a single self-contained executable with no runtime to
 install, as Go does. `--target` builds for a different operating system or
-CPU from the same machine. While the compiler emits C, this needs a C
-compiler for the target; the `jolt` tool downloads one the first time a
-target is used.
+CPU from the same machine. LLVM, which the compiler is built on, can
+produce code for every supported system from one install, and the `jolt`
+tool ships with it.
 
 ## What a dependency is allowed to do
 
