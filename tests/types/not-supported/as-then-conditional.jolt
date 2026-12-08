@@ -1,0 +1,2 @@
+// types #not-supported: `x as T ? a : b` is a conditional
+const label = count as i32 ? one : many;

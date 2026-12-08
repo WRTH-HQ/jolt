@@ -1,0 +1,2 @@
+// types #primitive-types: `_` between the digits of a number
+const big: u64 = 18_000_000_000;

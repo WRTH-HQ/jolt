@@ -1,0 +1,2 @@
+// errors #catch: an empty object as the fallback is written `({})`
+const options = loadOptions() catch ({});

@@ -1,0 +1,8 @@
+// objects #interfaces-with-methods: an interface may extend other interfaces
+interface Named {
+  name: string;
+}
+
+interface Shape extends Named {
+  area(): number;
+}

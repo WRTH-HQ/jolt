@@ -1,0 +1,4 @@
+// ownership #2: `mut` on a function stored in a field
+class Button {
+  onClick: mut (event: ClickEvent) => void;
+}

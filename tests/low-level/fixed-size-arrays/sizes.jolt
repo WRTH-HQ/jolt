@@ -1,0 +1,3 @@
+// low-level #fixed-size-arrays: a size in the brackets of an array type
+const key: u8[32] = loadKey();
+const grid: number[3][3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];

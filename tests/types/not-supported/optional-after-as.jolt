@@ -1,0 +1,2 @@
+// types #not-supported: an optional type after `as` is written in brackets
+const maybe = value as (User?);

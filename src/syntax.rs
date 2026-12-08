@@ -1,0 +1,666 @@
+//! The syntax tree of one source file.
+//!
+//! Nodes live in arrays inside [`Tree`] and refer to each other by index.
+//! Brackets leave no node: `(a + b)` is the node for `a + b`.
+
+use std::collections::HashMap;
+
+use crate::source::Span;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExprId(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TypeId(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StmtId(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PatternId(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FunctionId(u32);
+
+/// A piece of source text kept once per tree: a name, or a literal exactly
+/// as it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Symbol(u32);
+
+/// A name where it is written. Two names are equal when their text is.
+#[derive(Debug, Clone, Copy)]
+pub struct Name {
+    pub symbol: Symbol,
+    pub span: Span,
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        self.symbol == other.symbol
+    }
+}
+
+#[derive(Debug)]
+struct Arena<T> {
+    nodes: Vec<T>,
+    spans: Vec<Span>,
+}
+
+impl<T> Default for Arena<T> {
+    fn default() -> Self {
+        Self {
+            nodes: Vec::new(),
+            spans: Vec::new(),
+        }
+    }
+}
+
+impl<T> Arena<T> {
+    fn add(&mut self, node: T, span: Span) -> u32 {
+        self.nodes.push(node);
+        self.spans.push(span);
+        self.nodes.len() as u32 - 1
+    }
+
+    fn truncate(&mut self, length: usize) {
+        self.nodes.truncate(length);
+        self.spans.truncate(length);
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Tree {
+    exprs: Arena<Expr>,
+    types: Arena<Type>,
+    stmts: Arena<Stmt>,
+    patterns: Arena<Pattern>,
+    functions: Vec<Function>,
+    symbols: Vec<String>,
+    symbol_ids: HashMap<String, Symbol>,
+    comments: Vec<Span>,
+    /// The statements at the top of the file, in order.
+    root: Vec<StmtId>,
+}
+
+/// How much of a [`Tree`] existed at some moment, so that everything added
+/// since can be dropped again.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TreeLength {
+    exprs: usize,
+    types: usize,
+    stmts: usize,
+    patterns: usize,
+    functions: usize,
+    symbols: usize,
+}
+
+impl Tree {
+    /// Whether two trees have the same nodes in the same arrangement.
+    /// Positions, comments and brackets do not count.
+    pub fn same_shape(&self, other: &Tree) -> bool {
+        self.exprs.nodes == other.exprs.nodes
+            && self.types.nodes == other.types.nodes
+            && self.stmts.nodes == other.stmts.nodes
+            && self.patterns.nodes == other.patterns.nodes
+            && self.functions == other.functions
+            && self.symbols == other.symbols
+            && self.root == other.root
+    }
+
+    pub(crate) fn expr(&self, id: ExprId) -> &Expr {
+        &self.exprs.nodes[id.0 as usize]
+    }
+
+    pub(crate) fn expr_span(&self, id: ExprId) -> Span {
+        self.exprs.spans[id.0 as usize]
+    }
+
+    pub(crate) fn ty(&self, id: TypeId) -> &Type {
+        &self.types.nodes[id.0 as usize]
+    }
+
+    pub(crate) fn type_span(&self, id: TypeId) -> Span {
+        self.types.spans[id.0 as usize]
+    }
+
+    pub(crate) fn add_expr(&mut self, expr: Expr, span: Span) -> ExprId {
+        ExprId(self.exprs.add(expr, span))
+    }
+
+    pub(crate) fn add_type(&mut self, ty: Type, span: Span) -> TypeId {
+        TypeId(self.types.add(ty, span))
+    }
+
+    pub(crate) fn add_stmt(&mut self, stmt: Stmt, span: Span) -> StmtId {
+        StmtId(self.stmts.add(stmt, span))
+    }
+
+    pub(crate) fn add_pattern(&mut self, pattern: Pattern, span: Span) -> PatternId {
+        PatternId(self.patterns.add(pattern, span))
+    }
+
+    pub(crate) fn add_function(&mut self, function: Function) -> FunctionId {
+        self.functions.push(function);
+        FunctionId(self.functions.len() as u32 - 1)
+    }
+
+    pub(crate) fn intern(&mut self, text: &str) -> Symbol {
+        if let Some(&symbol) = self.symbol_ids.get(text) {
+            return symbol;
+        }
+        let symbol = Symbol(self.symbols.len() as u32);
+        self.symbols.push(text.to_owned());
+        self.symbol_ids.insert(text.to_owned(), symbol);
+        symbol
+    }
+
+    pub(crate) fn set_root(&mut self, root: Vec<StmtId>, comments: Vec<Span>) {
+        self.root = root;
+        self.comments = comments;
+    }
+
+    pub(crate) fn length(&self) -> TreeLength {
+        TreeLength {
+            exprs: self.exprs.nodes.len(),
+            types: self.types.nodes.len(),
+            stmts: self.stmts.nodes.len(),
+            patterns: self.patterns.nodes.len(),
+            functions: self.functions.len(),
+            symbols: self.symbols.len(),
+        }
+    }
+
+    pub(crate) fn truncate(&mut self, length: TreeLength) {
+        self.exprs.truncate(length.exprs);
+        self.types.truncate(length.types);
+        self.stmts.truncate(length.stmts);
+        self.patterns.truncate(length.patterns);
+        self.functions.truncate(length.functions);
+        self.symbols.truncate(length.symbols);
+        self.symbol_ids
+            .retain(|_, symbol| (symbol.0 as usize) < length.symbols);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    /// Stands in for an expression that could not be read.
+    Error,
+    Name(Symbol),
+    This,
+    Null,
+    Bool(bool),
+    Number(Symbol),
+    String(Symbol),
+    /// `strings` has one more entry than `values`: the text around each `${}`.
+    Template {
+        strings: Vec<Symbol>,
+        values: Vec<ExprId>,
+    },
+    Array(Vec<Argument>),
+    Object(Vec<Property>),
+    Function(FunctionId),
+    Unary {
+        op: UnaryOp,
+        operand: ExprId,
+    },
+    Postfix {
+        op: PostfixOp,
+        operand: ExprId,
+    },
+    Binary {
+        op: BinaryOp,
+        left: ExprId,
+        right: ExprId,
+    },
+    Assign {
+        op: AssignOp,
+        target: ExprId,
+        value: ExprId,
+    },
+    Conditional {
+        condition: ExprId,
+        then: ExprId,
+        otherwise: ExprId,
+    },
+    As {
+        value: ExprId,
+        ty: TypeId,
+    },
+    Catch {
+        call: ExprId,
+        handler: CatchHandler,
+    },
+    Member {
+        object: ExprId,
+        name: Name,
+        optional: bool,
+    },
+    Index {
+        object: ExprId,
+        index: ExprId,
+        optional: bool,
+    },
+    Call {
+        callee: ExprId,
+        type_args: Vec<TypeId>,
+        args: Vec<Argument>,
+        optional: bool,
+    },
+    New {
+        callee: ExprId,
+        type_args: Vec<TypeId>,
+        args: Vec<Argument>,
+    },
+}
+
+/// An argument of a call or an element of an array literal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Argument {
+    pub spread: bool,
+    pub value: ExprId,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Property {
+    Field {
+        name: PropertyName,
+        value: ExprId,
+    },
+    Shorthand(Name),
+    Spread(ExprId),
+    Method {
+        name: PropertyName,
+        function: FunctionId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PropertyName {
+    Name(Name),
+    String(Symbol),
+    Number(Symbol),
+    Computed(ExprId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CatchHandler {
+    /// `f() catch value`
+    Fallback(ExprId),
+    /// `f() catch { ... }` and `f() catch (e) { ... }`
+    Block { binding: Option<Name>, body: StmtId },
+    /// `f() catch (e) => ...`
+    Arrow(FunctionId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    Not,
+    Negate,
+    Plus,
+    BitNot,
+    Typeof,
+    Increment,
+    Decrement,
+    Await,
+    Try,
+    Unsafe,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostfixOp {
+    Increment,
+    Decrement,
+    /// `x!`
+    NonNull,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryOp {
+    NullishOr,
+    Or,
+    And,
+    BitOr,
+    BitXor,
+    BitAnd,
+    Equal,
+    NotEqual,
+    Less,
+    Greater,
+    LessEqual,
+    GreaterEqual,
+    Instanceof,
+    ShiftLeft,
+    ShiftRight,
+    ShiftRightUnsigned,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Power,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignOp {
+    Assign,
+    Binary(BinaryOp),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Type {
+    /// Stands in for a type that could not be read.
+    Error,
+    /// `User`, `fs.File`, `Map<string, User>`
+    Name {
+        path: Vec<Name>,
+        args: Vec<TypeId>,
+    },
+    Null,
+    Bool(bool),
+    Number(Symbol),
+    String(Symbol),
+    Object(Vec<TypeMember>),
+    Tuple(Vec<TypeId>),
+    Array(TypeId),
+    FixedArray {
+        element: TypeId,
+        length: ArrayLength,
+    },
+    Optional(TypeId),
+    Union(Vec<TypeId>),
+    Function {
+        mode: Option<Mode>,
+        params: Vec<Param>,
+        result: ResultType,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArrayLength {
+    Number(Symbol),
+    Name(Name),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeMember {
+    Field {
+        readonly: bool,
+        name: PropertyName,
+        ty: TypeId,
+    },
+    Method {
+        name: PropertyName,
+        function: FunctionId,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Mut,
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResultType {
+    /// Written `ref T`: the result borrows.
+    pub is_ref: bool,
+    pub ty: TypeId,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Function {
+    pub kind: FunctionKind,
+    pub name: Option<Name>,
+    pub is_async: bool,
+    pub type_params: Vec<TypeParam>,
+    pub params: Vec<Param>,
+    pub result: Option<ResultType>,
+    pub body: FunctionBody,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FunctionKind {
+    Declaration,
+    Expression,
+    Arrow,
+    Method,
+    Getter,
+    Setter,
+    Constructor,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FunctionBody {
+    /// A signature only: `declare function` and interface methods.
+    None,
+    Block(StmtId),
+    Expr(ExprId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeParam {
+    pub name: Name,
+    pub constraint: Option<TypeId>,
+    pub default: Option<TypeId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub modifiers: Modifiers,
+    pub mode: Option<Mode>,
+    pub rest: bool,
+    pub pattern: PatternId,
+    pub ty: Option<TypeId>,
+    pub default: Option<ExprId>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub visibility: Option<Visibility>,
+    pub is_static: bool,
+    pub readonly: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    Public,
+    Private,
+    Protected,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pattern {
+    /// Stands in for a pattern that could not be read.
+    Error,
+    Name(Name),
+    /// The `this` parameter of a method, written to give it a mode.
+    This,
+    Object {
+        fields: Vec<ObjectPatternField>,
+        rest: Option<Name>,
+    },
+    /// `None` is a skipped element: `[, second]`.
+    Array {
+        elements: Vec<Option<ArrayPatternElement>>,
+        rest: Option<PatternId>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectPatternField {
+    pub key: Name,
+    /// `{ key: value }`. `None` binds the key's own name.
+    pub value: Option<PatternId>,
+    pub default: Option<ExprId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArrayPatternElement {
+    pub pattern: PatternId,
+    pub default: Option<ExprId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    /// Stands in for a statement that could not be read.
+    Error,
+    Empty,
+    Expr(ExprId),
+    Block(Vec<StmtId>),
+    Unsafe(Vec<StmtId>),
+    Item(Box<Item>),
+    If {
+        condition: ExprId,
+        then: StmtId,
+        otherwise: Option<StmtId>,
+    },
+    For {
+        init: Option<StmtId>,
+        condition: Option<ExprId>,
+        step: Option<ExprId>,
+        body: StmtId,
+    },
+    ForOf {
+        is_await: bool,
+        kind: VariableKind,
+        pattern: PatternId,
+        iterable: ExprId,
+        body: StmtId,
+    },
+    While {
+        condition: ExprId,
+        body: StmtId,
+    },
+    DoWhile {
+        body: StmtId,
+        condition: ExprId,
+    },
+    Switch {
+        subject: ExprId,
+        cases: Vec<Case>,
+    },
+    Return(Option<ExprId>),
+    Break,
+    Continue,
+    Import(Box<Import>),
+    ExportList {
+        names: Vec<ImportName>,
+        source: Option<Symbol>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Case {
+    /// `None` is `default:`.
+    pub test: Option<ExprId>,
+    pub body: Vec<StmtId>,
+}
+
+/// A declaration, with what may be written in front of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub attributes: Vec<Attribute>,
+    pub exported: bool,
+    pub kind: ItemKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attribute {
+    pub name: Name,
+    pub args: Vec<Argument>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ItemKind {
+    Variable {
+        kind: VariableKind,
+        declarators: Vec<Declarator>,
+    },
+    /// `declared` is `declare function`: defined outside Jolt.
+    Function {
+        declared: bool,
+        function: FunctionId,
+    },
+    Class(Class),
+    Interface {
+        name: Name,
+        type_params: Vec<TypeParam>,
+        extends: Vec<TypeId>,
+        members: Vec<TypeMember>,
+    },
+    TypeAlias {
+        name: Name,
+        type_params: Vec<TypeParam>,
+        ty: TypeId,
+    },
+    Enum {
+        name: Name,
+        members: Vec<EnumMember>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VariableKind {
+    Const,
+    Let,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Declarator {
+    pub pattern: PatternId,
+    pub ty: Option<TypeId>,
+    pub init: Option<ExprId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Class {
+    pub name: Name,
+    pub type_params: Vec<TypeParam>,
+    pub implements: Vec<TypeId>,
+    pub members: Vec<ClassMember>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClassMember {
+    Field {
+        modifiers: Modifiers,
+        name: PropertyName,
+        ty: Option<TypeId>,
+        init: Option<ExprId>,
+    },
+    Method {
+        modifiers: Modifiers,
+        name: PropertyName,
+        function: FunctionId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumMember {
+    pub name: Name,
+    pub value: Option<ExprId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    pub names: ImportNames,
+    pub source: Symbol,
+    /// The `with { key: "value" }` pairs of an embedded file.
+    pub attributes: Vec<(Name, Symbol)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImportNames {
+    Named(Vec<ImportName>),
+    /// `import * as name`
+    Namespace(Name),
+    /// `import name from "./file" with { ... }`
+    Default(Name),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportName {
+    pub name: Name,
+    pub alias: Option<Name>,
+}

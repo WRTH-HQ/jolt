@@ -1,0 +1,5 @@
+// types #optional: `?` before the `:` of a parameter
+// error: optional-before-colon
+function greet(name: string, title?: string): string {
+  return name;
+}

@@ -1,0 +1,2 @@
+// low-level #unsafe: `unsafe` in front of a call
+const n = unsafe write(fd, data.ptr(), data.length as usize);

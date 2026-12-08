@@ -1,0 +1,5 @@
+// ownership #2: `own` on a function that hands its argument back
+function normalize(own u: User): User {
+  if (u.name === "") u.name = "anon";
+  return u;
+}

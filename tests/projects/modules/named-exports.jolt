@@ -1,0 +1,6 @@
+// projects #modules: named exports
+export type Config = { port: u16; root: string };
+
+export function parsePort(text: string): Result<u16, ParseError> {
+  return Ok(8080);
+}

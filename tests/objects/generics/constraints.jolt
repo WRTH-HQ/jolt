@@ -1,0 +1,15 @@
+// objects #generics: type parameters with `extends`
+function contains<T extends Equatable>(items: T[], target: T): boolean {
+  for (const item of items) {
+    if (item === target) return true;
+  }
+  return false;
+}
+
+class Stack<T> {
+  private items: T[] = [];
+  push(item: T): void { this.items.push(item); }
+  pop(): T? { return this.items.pop(); }
+}
+
+const s = new Stack<i32>();

@@ -1,0 +1,9 @@
+// low-level #controlling-layout: attributes in front of a type
+@layout("C")
+type Timespec = { seconds: i64; nanos: i64 };
+
+@packed
+type Header = { kind: u8; length: u32 };
+
+@align(64)
+type Counter = { value: u64 };

@@ -1,0 +1,7 @@
+// ownership #2: `mut`, `own` and `ref` are ordinary names elsewhere
+const ref = 1;
+let mut = 2;
+
+function scale(own: number, mut: number): number {
+  return own * mut * ref;
+}

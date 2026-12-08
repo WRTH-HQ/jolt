@@ -1,0 +1,5 @@
+// errors #catch: an arrow that works out a fallback
+const port = parsePort(text) catch (e) => {
+  console.warn(`bad port (${e.message}), using 8080`);
+  return 8080;
+};

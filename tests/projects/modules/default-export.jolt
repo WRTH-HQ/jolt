@@ -1,0 +1,3 @@
+// projects #modules: there is no `export default`
+// error: default-export
+export default function main(): void {}

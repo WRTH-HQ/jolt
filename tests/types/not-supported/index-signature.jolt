@@ -1,0 +1,5 @@
+// types #not-supported: an index signature on a plain object
+type Scores = {
+  // error: index-signature
+  [name: string]: number;
+};

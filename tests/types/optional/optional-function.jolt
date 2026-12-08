@@ -1,0 +1,2 @@
+// types #optional: an optional function is written in brackets
+let done: (() => void)? = null;

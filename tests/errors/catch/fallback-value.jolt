@@ -1,0 +1,2 @@
+// errors #catch: a fallback value
+const port = parsePort(text) catch 8080;

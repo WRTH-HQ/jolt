@@ -1,0 +1,5 @@
+// objects #equality: `==` and `!=` are removed
+// error: loose-equality
+const same = a == b;
+// error: loose-equality
+const different = a != b;

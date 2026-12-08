@@ -1,0 +1,117 @@
+//! Runs every Jolt program under `tests/`.
+//!
+//! Each program follows `.agents/skills/test-guard/SKILL.md`: its first line
+//! names its rule, and an `// error: name` line sits above each line the
+//! compiler must reject.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use jolt::parser;
+use jolt::source::SourceFile;
+
+#[test]
+fn jolt_programs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut files = Vec::new();
+    collect_programs(&root, &mut files);
+    files.sort();
+    assert!(
+        !files.is_empty(),
+        "no `.jolt` programs found under {}",
+        root.display()
+    );
+
+    let disputed = fs::read_to_string(root.join("DISPUTED.md")).unwrap_or_default();
+    let mut failures = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(&root).expect("collected under the root");
+        let name = relative.to_string_lossy().replace('\\', "/");
+        let Err(problem) = run_program(file, &name) else {
+            continue;
+        };
+        if disputed.contains(&name) {
+            println!("disputed: {name}\n{problem}");
+        } else {
+            failures.push(format!("{name}\n{problem}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} programs failed:\n\n{}",
+        failures.len(),
+        files.len(),
+        failures.join("\n")
+    );
+}
+
+fn collect_programs(directory: &Path, files: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(directory).expect("the tests directory can be read");
+    for entry in entries {
+        let path = entry.expect("a directory entry can be read").path();
+        if path.is_dir() {
+            collect_programs(&path, files);
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "jolt")
+        {
+            files.push(path);
+        }
+    }
+}
+
+/// `name` is the program's path under `tests/`: `<doc>/<rule>/<file>.jolt`.
+fn run_program(file: &Path, name: &str) -> Result<(), String> {
+    let text = fs::read_to_string(file).map_err(|error| format!("  cannot be read: {error}"))?;
+
+    let parts: Vec<&str> = name.split('/').collect();
+    let [doc, rule, _] = parts[..] else {
+        return Err("  must be at tests/<doc>/<rule>/<file>.jolt".to_owned());
+    };
+    let header = format!("// {doc} #{rule}: ");
+    if !text.starts_with(&header) {
+        return Err(format!("  its first line must start with `{header}`"));
+    }
+
+    let mut expected = Vec::new();
+    let mut pending = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        match line.trim().strip_prefix("// error: ") {
+            Some(error_name) => pending.push(error_name.to_owned()),
+            None => {
+                for error_name in pending.drain(..) {
+                    expected.push((index + 1, error_name));
+                }
+            }
+        }
+    }
+
+    let source = SourceFile::new(name.to_owned(), text).expect("a test program is small");
+    let diagnostics = parser::parse(&source).diagnostics;
+    let mut problems = String::new();
+    for diagnostic in &diagnostics {
+        let found = (
+            source.position(diagnostic.primary.span.start).line,
+            diagnostic.name.as_str().to_owned(),
+        );
+        match expected.iter().position(|wanted| *wanted == found) {
+            Some(index) => {
+                expected.remove(index);
+            }
+            None => {
+                problems.push_str("  unexpected error:\n");
+                problems.push_str(&diagnostic.render(&source));
+            }
+        }
+    }
+    for (line, error_name) in expected {
+        problems.push_str(&format!(
+            "  line {line}: expected `{error_name}`, and it was accepted\n"
+        ));
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}

@@ -1,0 +1,4 @@
+// types #union-types: a union written with a `|` before each case
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };

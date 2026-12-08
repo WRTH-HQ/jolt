@@ -1,0 +1,4 @@
+// ownership #3: a borrowed result is written `ref` in a signature with no body
+interface Users {
+  get(id: u64): ref User?;
+}

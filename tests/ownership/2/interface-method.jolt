@@ -1,0 +1,4 @@
+// ownership #2: `mut` and `own` on an interface method
+interface Sink {
+  write(mut this, own chunk: Bytes): void;
+}

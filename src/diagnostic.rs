@@ -1,0 +1,207 @@
+//! Compiler messages: what is wrong, where, the other places involved, and
+//! the fix.
+
+use std::fmt::Write;
+
+use crate::source::{SourceFile, Span};
+
+/// The fixed name of every error. Tests name an error by this text in their
+/// `// error:` lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorName {
+    ClassExtends,
+    DefaultExport,
+    IndexSignature,
+    IndexedAccessType,
+    InvalidCharacter,
+    InvalidNumber,
+    LooseEquality,
+    OptionalBeforeColon,
+    TryWithCatch,
+    UnexpectedToken,
+    UnterminatedComment,
+    UnterminatedString,
+    UnterminatedTemplate,
+}
+
+impl ErrorName {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ClassExtends => "class-extends",
+            Self::DefaultExport => "default-export",
+            Self::IndexSignature => "index-signature",
+            Self::IndexedAccessType => "indexed-access-type",
+            Self::InvalidCharacter => "invalid-character",
+            Self::InvalidNumber => "invalid-number",
+            Self::LooseEquality => "loose-equality",
+            Self::OptionalBeforeColon => "optional-before-colon",
+            Self::TryWithCatch => "try-with-catch",
+            Self::UnexpectedToken => "unexpected-token",
+            Self::UnterminatedComment => "unterminated-comment",
+            Self::UnterminatedString => "unterminated-string",
+            Self::UnterminatedTemplate => "unterminated-template",
+        }
+    }
+}
+
+/// A place in the source with the text shown under it.
+#[derive(Debug, Clone)]
+pub struct Label {
+    pub span: Span,
+    pub text: String,
+}
+
+/// A replacement of one stretch of source text.
+#[derive(Debug, Clone)]
+pub struct Edit {
+    pub span: Span,
+    pub replacement: String,
+}
+
+#[derive(Debug, Clone)]
+struct Help {
+    text: String,
+    edits: Vec<Edit>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Diagnostic {
+    pub name: ErrorName,
+    message: String,
+    pub primary: Label,
+    secondary: Vec<Label>,
+    help: Option<Help>,
+}
+
+impl Diagnostic {
+    pub fn new(name: ErrorName, message: String, span: Span, label: String) -> Self {
+        Self {
+            name,
+            message,
+            primary: Label { span, text: label },
+            secondary: Vec::new(),
+            help: None,
+        }
+    }
+
+    /// Adds another place the message shows.
+    pub fn with_secondary(mut self, span: Span, text: String) -> Self {
+        self.secondary.push(Label { span, text });
+        self
+    }
+
+    pub fn with_help(mut self, text: String) -> Self {
+        self.help = Some(Help {
+            text,
+            edits: Vec::new(),
+        });
+        self
+    }
+
+    /// Adds help that shows the source line as it reads after `edits`.
+    pub fn with_fix(mut self, text: String, edits: Vec<Edit>) -> Self {
+        self.help = Some(Help { text, edits });
+        self
+    }
+
+    pub fn render(&self, source: &SourceFile) -> String {
+        let start = source.position(self.primary.span.start);
+        let mut labels: Vec<(&Label, char)> = vec![(&self.primary, '^')];
+        for label in &self.secondary {
+            labels.push((label, '-'));
+        }
+        labels.sort_by_key(|(label, _)| label.span.start);
+
+        let last_line = labels
+            .iter()
+            .map(|(label, _)| source.position(label.span.start).line)
+            .max()
+            .unwrap_or(start.line);
+        let width = last_line.to_string().len();
+        let gutter = " ".repeat(width);
+
+        let mut out = String::new();
+        let _ = writeln!(out, "error[{}]: {}", self.name.as_str(), self.message);
+        let _ = writeln!(
+            out,
+            "{gutter}--> {}:{}:{}",
+            source.path(),
+            start.line,
+            start.column
+        );
+        let _ = writeln!(out, "{gutter} |");
+        let mut shown_line = 0;
+        for (label, mark) in labels {
+            let position = source.position(label.span.start);
+            if position.line != shown_line {
+                if shown_line != 0 && position.line > shown_line + 1 {
+                    let _ = writeln!(out, "{gutter}...");
+                }
+                let text = source.line_text(position.line);
+                let _ = writeln!(out, "{:>width$} | {}", position.line, expand_tabs(text));
+                shown_line = position.line;
+            }
+            let underline = underline(source, label.span, position.line, mark);
+            let _ = writeln!(out, "{gutter} | {underline} {}", label.text);
+        }
+        if let Some(help) = &self.help {
+            let _ = writeln!(out, "{gutter} |");
+            let _ = writeln!(out, "help: {}", help.text);
+            if let Some((line, text)) = apply_edits(source, &help.edits) {
+                let _ = writeln!(out, "{gutter} |");
+                let _ = writeln!(out, "{line:>width$} | {}", expand_tabs(&text));
+            }
+        }
+        out
+    }
+}
+
+fn expand_tabs(text: &str) -> String {
+    text.replace('\t', "    ")
+}
+
+/// Spaces up to the label's column, then one mark per character of the span
+/// that lies on `line`.
+fn underline(source: &SourceFile, span: Span, line: usize, mark: char) -> String {
+    let line_text = source.line_text(line);
+    let line_start = span.start as usize - byte_column(source, span.start);
+    let from = span.start as usize - line_start;
+    let to = (span.end as usize - line_start).clamp(from, line_text.len());
+    let indent = expand_tabs(&line_text[..from]).chars().count();
+    let length = expand_tabs(&line_text[from..to]).chars().count().max(1);
+    format!("{}{}", " ".repeat(indent), mark.to_string().repeat(length))
+}
+
+fn byte_column(source: &SourceFile, offset: u32) -> usize {
+    let before = &source.text()[..offset as usize];
+    match before.rfind('\n') {
+        Some(newline) => before.len() - newline - 1,
+        None => before.len(),
+    }
+}
+
+/// The line the edits are on, with the edits applied. `None` when there are
+/// no edits or they do not all sit on one line.
+fn apply_edits(source: &SourceFile, edits: &[Edit]) -> Option<(usize, String)> {
+    let first = edits.first()?;
+    let line = source.position(first.span.start).line;
+    let line_text = source.line_text(line);
+    let line_start = first.span.start as usize - byte_column(source, first.span.start);
+    let line_end = line_start + line_text.len();
+
+    let mut ordered: Vec<&Edit> = edits.iter().collect();
+    ordered.sort_by_key(|edit| edit.span.start);
+    let mut result = String::new();
+    let mut cursor = line_start;
+    for edit in ordered {
+        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+        if start < cursor || end > line_end {
+            return None;
+        }
+        result.push_str(&source.text()[cursor..start]);
+        result.push_str(&edit.replacement);
+        cursor = end;
+    }
+    result.push_str(&source.text()[cursor..line_end]);
+    Some((line, result))
+}

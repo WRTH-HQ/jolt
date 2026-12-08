@@ -1,0 +1,5 @@
+// low-level #unsafe: `unsafe { ... }` holds statements
+unsafe {
+  const p = buffer.ptr();
+  p.write(0);
+}

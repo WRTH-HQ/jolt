@@ -1,0 +1,3 @@
+// ownership #2: `own` on a C function
+@extern("C")
+declare function free(own p: Ptr<u8>): void;

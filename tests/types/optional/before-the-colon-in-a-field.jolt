@@ -1,0 +1,6 @@
+// types #optional: `?` before the `:` of a field
+type User = {
+  name: string;
+  // error: optional-before-colon
+  nickname?: string;
+};

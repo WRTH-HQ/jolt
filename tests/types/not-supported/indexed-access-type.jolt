@@ -1,0 +1,4 @@
+// types #not-supported: a type looked up by field name
+type Config = { port: u16 };
+// error: indexed-access-type
+type Port = Config["port"];

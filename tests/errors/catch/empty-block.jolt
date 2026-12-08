@@ -1,0 +1,2 @@
+// errors #catch: an empty block ignores the error
+fs.remove(tempPath) catch {};

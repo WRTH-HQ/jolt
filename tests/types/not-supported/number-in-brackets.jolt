@@ -1,0 +1,2 @@
+// types #not-supported: `T[4]` with a number is a fixed-size array
+type Quad = Point[4];

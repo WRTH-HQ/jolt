@@ -1,0 +1,2 @@
+// errors #catch: a fallback that is itself a function is wrapped in brackets
+const pick = loadPicker() catch ((x) => x);

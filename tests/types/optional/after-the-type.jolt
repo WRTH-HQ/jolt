@@ -1,0 +1,9 @@
+// types #optional: `?` is written after the type
+type User = { name: string; nickname: string? };
+
+function find(id: u64): User? {
+  return null;
+}
+
+const ids: u64?[] = [1, null, 3];
+const maybe: u64[]? = null;

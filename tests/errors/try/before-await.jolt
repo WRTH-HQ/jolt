@@ -1,0 +1,5 @@
+// errors #try: `try` in front of `await`
+async function load(client: Client, url: string): Promise<Result<Page, HttpError>> {
+  const res = try await client.get(url);
+  return Ok(res);
+}

@@ -1,0 +1,6 @@
+// errors #try: `try` and `catch` on the same call
+function port(text: string): Result<u16, ParseError> {
+  // error: try-with-catch
+  const value = try parsePort(text) catch 8080;
+  return Ok(value);
+}

@@ -1,0 +1,7 @@
+// ownership #6: a function type says which kind of closure it holds
+class Button {
+  label: () => string;
+  onClick: mut (e: ClickEvent) => void;
+}
+
+const jobs = new Channel<own () => void>(16);

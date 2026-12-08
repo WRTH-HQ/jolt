@@ -1,0 +1,13 @@
+// objects #classes: classes keep their TypeScript form
+class Counter implements Resettable {
+  static readonly LIMIT = 100;
+  private count = 0;
+
+  constructor(public step: number, private readonly name: string) {}
+
+  get value(): number { return this.count; }
+  set value(next: number) { this.count = next; }
+  bump(): void { this.count += this.step; }
+  static create(): Counter { return new Counter(1, "default"); }
+  [Symbol.dispose](): void {}
+}

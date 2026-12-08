@@ -1,0 +1,5 @@
+// objects #classes: no `extends` between classes
+class Animal {}
+
+// error: class-extends
+class Dog extends Animal {}
