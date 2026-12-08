@@ -14,6 +14,9 @@ early as possible.
 - **Written in Rust.** Chosen by the project owner. The `jolt` tool is one
   native program with nothing to install beside it, and it is fast from the
   first version. See [why Rust](#why-rust-for-the-first-compiler).
+  All Rust code follows Google's Rust Style Guide, kept in
+  [`.claude/skills/rust-guide`](../.claude/skills/rust-guide/SKILL.md)
+  together with the choices this project makes where the guide leaves one.
 - **Emits LLVM from the first day.** The compiler builds LLVM's
   intermediate code through LLVM's own library, and LLVM produces the
   executable. This is the backend Rust, Swift and Zig are built on. It was
