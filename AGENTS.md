@@ -5,3 +5,19 @@
 Before writing, changing or reviewing any Rust code, read
 [`.agents/skills/rust-guide/SKILL.md`](.agents/skills/rust-guide/SKILL.md)
 and follow it. It holds the Rust style rules for this repository.
+
+## Tests
+
+When a test fails, and before adding, editing or deleting any test, read
+[`.agents/skills/test-guard/SKILL.md`](.agents/skills/test-guard/SKILL.md)
+and follow it. It says when a test may change and when the compiler must.
+
+## Commits and releases
+
+Before writing a commit message, a tag message or release notes, read
+[`.agents/skills/caveman-commit/SKILL.md`](.agents/skills/caveman-commit/SKILL.md)
+and follow its message rules. In this repository:
+
+- You make the commit yourself, with a message written to those rules.
+- Release notes for a version tag (`v0.M.R`, see `docs/roadmap.md`) are one
+  line per change in the same style, grouped by type.

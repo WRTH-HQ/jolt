@@ -1,0 +1,14 @@
+caveman-commit
+Copyright 2026 Julius Brussee
+
+SKILL.md in this folder is copied unchanged from
+https://github.com/JuliusBrussee/caveman
+at commit c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97,
+file skills/caveman-commit/SKILL.md.
+
+It is licensed under the Apache License, Version 2.0; see LICENSE in this
+folder. It keeps that licence and is not covered by this repository's MIT
+licence. "Caveman" is a trademark of Julius Brussee.
+
+To update: replace SKILL.md with the file from a newer commit and change the
+commit named above.
