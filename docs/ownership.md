@@ -26,8 +26,8 @@ const n = b.age;          // fine: numbers are copied
 const s = b.name;         // fine: strings are copied
 ```
 
-- **Copied**: `number`, sized numbers, `boolean`, `string`, `null`. The source
-  stays usable.
+- **Copied**: `number`, sized numbers, `boolean`, `string`, `null`,
+  `Shared<T>` handles. The source stays usable.
 - **Moved**: objects, arrays, `Map`, `Set`, class instances, closures.
 - **Fields**: a moved-type field cannot be taken out of its object on its
   own (`const xs = inv.items` is an error). Clone it, or destructure the
@@ -224,9 +224,11 @@ function save(path: string, data: Bytes): void {
 Trees with parent links, graphs, and caches shared between owners do not fit
 single ownership. They use library types, so the cost is visible in the type:
 
-- `Box<T>`: owned heap allocation, for recursive types.
-- `Rc<T>` and `Weak<T>`: reference counted, read-only sharing.
-- Indices into an array: the recommended way to build graphs.
+- `Shared<T>`: one object with many handles, as in TypeScript. Handles copy
+  like strings; reads and changes go through `read` and `update`. See
+  [shared state](concurrency.md).
+- `Weak<T>`: a handle that does not keep the object alive, for back links.
+- Indices into an array: the cheapest way to build graphs.
 
 ## A complete example
 
@@ -315,4 +317,3 @@ There is no lifetime inference and no region solving.
   modes on exported functions.
 - **Global state.** Mutable globals break the per-call overlap check, so they
   need to be restricted or wrapped.
-- **Threads.** Which types may cross a thread boundary.

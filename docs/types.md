@@ -46,7 +46,8 @@ const b = a;
 console.log(a, b);    // fine
 ```
 
-Under the hood a copy shares the same text buffer and bumps a counter. String
+Under the hood a copy shares the same text buffer and bumps a thread-safe
+counter. String
 literals cost nothing to copy. The buffer is freed when the last copy goes
 away. Strings cannot form cycles, so this never leaks.
 
@@ -127,12 +128,7 @@ A string literal union such as `"asc" | "desc"` compiles to a small integer.
 
 ## Objects, classes, generics
 
-- `type` and `interface` describe objects with a fixed set of fields. The
-  layout is decided at compile time.
-- Classes work as in TypeScript: fields, methods, constructors, `private`,
-  `readonly`, `implements`.
-- Generics are compiled once per concrete type, so `Array<i32>` stores raw
-  integers with no boxing.
+See [objects, interfaces, classes and generics](objects.md).
 
 ## Not supported
 
@@ -149,8 +145,3 @@ These TypeScript features depend on a dynamic runtime:
   `if (user !== null)`, and whether `if (count)` and `if (name)` are errors.
 - **String length and indexing.** TypeScript counts UTF-16 units. Jolt
   strings are UTF-8, so `s.length` and `s[i]` need a defined meaning.
-- **Structural typing.** How far an object with extra fields may be passed
-  where a smaller `interface` is expected.
-- **Errors.** Whether `throw` / `try` / `catch` stay, with the thrown types
-  tracked in the function signature.
-- **Class inheritance.** Whether `extends` is supported for classes.

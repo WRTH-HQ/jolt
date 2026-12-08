@@ -1,0 +1,207 @@
+# Objects, interfaces, classes and generics
+
+Status: design sketch. Nothing here is implemented yet.
+
+## Objects
+
+`type` and `interface` both declare an object type, as in TypeScript.
+
+```ts
+type Point = { x: number; y: number };
+
+interface User {
+  name: string;
+  age: number;
+  nickname: string?;
+  readonly id: u64;
+}
+
+const p: Point = { x: 1, y: 2 };
+const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
+```
+
+- **Fixed fields.** An object has exactly the fields its type lists. Every
+  field must be given except `T?` fields, which default to `null`. Fields
+  cannot be added or deleted later.
+- **Stored inline.** An object is its fields laid out side by side, with no
+  hidden header and no heap allocation of its own. A `Point[]` of 1000
+  elements is one block of 16,000 bytes.
+- **Same shape, same type.** Two object types with the same field names and
+  types are the same type, whatever they are called and whatever order the
+  fields are written in.
+- **Nested objects** are stored inside their parent. A field that refers back
+  to its own type (`next: Node?`) is put on the heap automatically.
+- **Destructuring and spread** work as in TypeScript. Taking a moved-type
+  field out by destructuring, or spreading an object into a new one, consumes
+  the original (see [ownership](ownership.md), rule 1).
+
+### Passing an object with extra fields
+
+A parameter typed with a smaller shape accepts any object that has at least
+those fields. The compiler builds a version of the function for each concrete
+type it is called with, so there is no run-time cost.
+
+```ts
+function label(x: { name: string }): string {
+  return x.name.toUpperCase();
+}
+
+label(u);                                   // ok: User has `name`
+const small: { name: string } = u;          // error: would drop fields
+const fixed: { name: string } = { name: u.name };   // ok
+```
+
+## Interfaces with methods
+
+An interface describes what a value can do. Any class with the right methods
+satisfies it. Writing `implements` is optional and checked, as in TypeScript.
+
+```ts
+interface Shape {
+  area(): number;
+}
+
+class Circle implements Shape {
+  constructor(public radius: number) {}
+  area(): number { return Math.PI * this.radius ** 2; }
+}
+
+class Square {
+  constructor(public side: number) {}
+  area(): number { return this.side ** 2; }
+}
+
+function describe(s: Shape): string {
+  return `area ${s.area().toFixed(2)}`;
+}
+
+describe(new Circle(2));     // compiled for Circle: direct call, no allocation
+describe(new Square(3));     // compiled for Square
+```
+
+An interface type can also hold a mix of classes. Each value is then stored
+on the heap with a method table, and calls go through the table:
+
+```ts
+const shapes: Shape[] = [new Circle(1), new Square(2)];
+for (const s of shapes) console.log(s.area());
+```
+
+- **As a parameter type**: free. One compiled version per concrete class.
+- **As a field, variable or element type**: one heap allocation per value and
+  an indirect call per method.
+- **For a fixed set of cases**, a union (`Circle | Square`) is cheaper and
+  lets `switch` check that every case is handled.
+
+Interfaces may extend other interfaces.
+
+## Classes
+
+Classes keep their TypeScript form: fields, constructors, parameter
+properties, methods, getters and setters, `static`, `private`, `readonly`,
+`implements`.
+
+```ts
+class Counter {
+  private count = 0;
+
+  get value(): number { return this.count; }
+  bump(): void { this.count += 1; }           // changes `this`: inferred `mut this`
+}
+
+const c = new Counter();
+c.bump();
+```
+
+- **`new` does not allocate.** The instance lives wherever its owner puts it:
+  in a local, inside another object, or in an array element.
+- **No `extends` between classes.** Share behaviour with interfaces and by
+  holding one object inside another. This follows Rust; it keeps layout and
+  ownership simple.
+- **Cleanup.** A class with a `[Symbol.dispose]()` method has it called
+  automatically when its owner's scope ends, on every exit path. There is no
+  `using` keyword because every binding behaves that way.
+
+```ts
+class TempFile {
+  constructor(public path: string) {}
+  [Symbol.dispose](): void { fs.remove(this.path); }
+}
+
+function work(): void {
+  const tmp = new TempFile("/tmp/scratch");
+  process(tmp.path);
+}                          // tmp disposed here, even if `process` throws
+```
+
+## Equality
+
+`===` and `!==` compare contents. `==` and `!=` are removed; the compiler
+offers to rewrite them.
+
+```ts
+const a: Point = { x: 1, y: 2 };
+const b: Point = { x: 1, y: 2 };
+a === b;                   // true: same contents
+```
+
+- **Objects** are equal when every field is equal. **Arrays** are equal when
+  they have the same length and equal elements.
+- **`Shared<T>` handles** are equal when they refer to the same object, which
+  is the TypeScript meaning.
+- **Functions** cannot be compared.
+
+## Generics
+
+Generics use TypeScript syntax. `extends` names an interface the type must
+satisfy.
+
+```ts
+function contains<T extends Equatable>(items: T[], target: T): boolean {
+  for (const item of items) {
+    if (item === target) return true;
+  }
+  return false;
+}
+
+class Stack<T> {
+  private items: T[] = [];
+  push(item: T): void { this.items.push(item); }
+  pop(): T? { return this.items.pop(); }
+}
+
+const s = new Stack<i32>();    // stores raw i32 values, no boxing
+```
+
+- **Compiled per type.** `Stack<i32>` and `Stack<User>` are separate compiled
+  code, each with the exact layout of its element.
+- **`T` is treated as a moved type** inside generic code, unless it is
+  declared `T extends Copy`. So `const b = a` moves when `a: T`.
+- **You can only use what the constraint promises.** `item === target` needs
+  `T extends Equatable`; `a < b` needs `T extends Comparable`.
+
+### Built-in interfaces
+
+| Interface     | Gives                         | Who has it                               |
+| ------------- | ----------------------------- | ---------------------------------------- |
+| `Copy`        | Copied on assignment          | Numbers, `boolean`, `string`, `null`, `Shared<T>` |
+| `Clone`       | `.clone()`                    | Any type whose fields all have it        |
+| `Equatable`   | `===`                         | Any type whose fields all have it        |
+| `Comparable`  | `<`, `>`, sorting             | Numbers, `string`; classes that define it |
+| `Hashable`    | Use as a `Map` or `Set` key   | Any type whose fields all have it        |
+| `Disposable`  | Automatic cleanup             | Classes with `[Symbol.dispose]()`        |
+| `Error`       | Can be thrown                 | Classes with `message: string`           |
+
+### Type-level features
+
+- **Supported**: generic functions, classes, types and interfaces; `extends`
+  constraints; default type arguments; `Partial`, `Pick`, `Omit`, `Readonly`.
+- **Not supported for now**: conditional types, mapped types, template
+  literal types, `keyof` arithmetic.
+
+## Open questions
+
+- **Class inheritance.** Whether single `extends` is worth adding later for
+  familiarity.
+- **Compile time.** One compiled copy per type is fast to run and slow to
+  build. Types with the same layout should share code where possible.

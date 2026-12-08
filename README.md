@@ -8,7 +8,10 @@ collector. Memory safety comes from ownership and borrowing, which the
 compiler works out from ordinary-looking code.
 
 - [Types](docs/types.md): what stays from TypeScript, what goes, and `T?`.
+- [Objects, interfaces, classes and generics](docs/objects.md)
 - [Ownership](docs/ownership.md): how memory is managed without a GC.
+- [Errors](docs/errors.md): `throw` and `catch`, checked by the compiler.
+- [Shared state, async and threads](docs/concurrency.md)
 
 ## Design goal
 
@@ -37,6 +40,11 @@ run time.
 | `any`, `unknown`, `undefined`      | Removed. `null` is the only "no value"       |
 | `number` only                      | `number` (an `f64`) plus `i32`, `u64`, etc.  |
 | Types erased at run time           | Types decide memory layout                   |
+| `===` compares object identity     | `===` compares contents; `==` is removed     |
+| `catch (e)` gives `unknown`        | `catch (e)` gives the exact error types      |
+| Shared objects by default          | Sharing is opt-in with `Shared<T>`           |
+| Async runs on one thread           | Async runs on a thread pool                  |
+| Class `extends`                    | Interfaces and composition                   |
 
 ## Safety target
 
@@ -48,8 +56,16 @@ run time.
 | Uninitialized memory          | possible  | prevented                   | prevented                      |
 | Data races                    | possible  | prevented                   | prevented (thread design open) |
 | Integer overflow              | undefined for signed | checked in debug, wraps in release | always checked    |
-| Escape hatch in app code      | everything | `unsafe` blocks            | none; only `extern` bindings   |
+| Escape hatch in app code      | everything | `unsafe` blocks            | none unless the package opts in |
 
 Jolt aims for the same core guarantees as safe Rust and is stricter in the
 last two rows. It does not claim to be safer than Rust in the first five:
 those are already fully prevented there.
+
+### `unsafe`
+
+Raw pointers, manual memory and calls into C are needed to write the standard
+library, allocators and drivers. They are allowed only inside `unsafe` blocks,
+and only in packages whose manifest declares `unsafe: true`. Application code
+that does not opt in cannot contain one, and the build tool lists every
+package in a program that does.
