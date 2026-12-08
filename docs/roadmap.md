@@ -3,8 +3,8 @@
 Status: plan. Nothing is implemented yet.
 
 The design is complete enough to start building steps 0 to 2. It has been
-reviewed twice on paper, and each review found holes that reading alone had
-missed, most of them in closures and tasks. The rules that remain uncertain,
+reviewed three times on paper, and each review found holes that reading
+alone had missed, most of them in closures and tasks. The rules that remain uncertain,
 listed at the end of [decisions](decisions.md), can only be settled by
 implementing them, so the plan reaches the ownership checker as early as
 possible.
@@ -30,7 +30,7 @@ possible.
 | ---- | -------- | ------ |
 | **0. Syntax** | Parser and formatter for the whole grammar; syntax highlighting | Every rule in the docs about how a line is read has a test (`T?`, `x as T ? a : b`, `try f()`, `f() catch ...`, `u8[16]`) |
 | **1. Core** | Numbers, strings, functions, objects, unions, `T?`, type checking, C output. `jolt run` works | A program compiles and runs |
-| **2. Ownership** | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, the closure rules, error messages | The central design: plain TypeScript-looking code is checked with no annotations |
+| **2. Ownership** | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, closures, error messages. Includes a checker-only model of `spawn`, `Promise` and `await` with no runtime behind it | The central design: plain TypeScript-looking code is checked with no annotations, and the closure and task rules hold |
 | **3. Abstraction** | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose, compile-time constants | Real programs can be structured |
 | **4. Library** | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
 | **5. Concurrency** | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
@@ -61,6 +61,7 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 | Inferred modes give confusing errors | Step 2: errors that point far from the real cause | Require `mut` / `own` on more signatures |
 | Borrow tracking rejects too much ordinary code | Step 2: common TypeScript patterns fail | Refine the rules; add targeted standard library helpers |
 | Borrowing tasks cannot be proven safe through helpers | Step 5 | Tasks own their data unless awaited directly |
+| Checking a function again for each closure gives errors that point into library code, or slow builds | Step 2 | Require `mut` / `own` on callback parameter types, so a function is checked once |
 | Emitting C limits debugging or speed | Step 4 benchmarks | Move the direct backend earlier |
 | Safety checks cost more than expected (overflow checks, string counts, a lock per `Shared` access) | Step 4 and 5 benchmarks | Remove checks the compiler can prove unnecessary; offer unchecked forms inside `unsafe` |
 | Porting the compiler to Jolt is painful | Step 7 | Treat the pain points as design bugs and fix the language before release |

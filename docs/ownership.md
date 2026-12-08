@@ -26,13 +26,18 @@ Jolt differs from Rust in two ways:
 | View or iterator held in a local or passed as an argument | Yes |
 | Field of an object or class             | No: fields own their values |
 | Element of an array, `Map` or `Set`     | No: collections own their values |
-| Closure that is returned or stored in a field | No: it owns what it uses |
+| Closure that is kept                    | No: it owns what it uses |
 | Task that is not awaited where it is created  | No: it owns what it uses |
 
-A view (`buffer.view(0, 4)`), an iterator (`map.keys()`) and a closure that
-borrows are all values that hold a borrow. One rule covers them: they may be
-a local, an argument or a result, and never a field, an element of a
-collection, a message on a channel, or part of anything that is kept.
+Two words are used throughout:
+
+- **Kept** means a value outlives the place it was made: it is returned,
+  stored in a field or a collection, sent on a channel, or captured by
+  something that is itself kept.
+- **A value that holds a borrow** is a view (`buffer.view(0, 4)`), an
+  iterator (`map.keys()`) or a closure that borrows. Such a value may be a
+  local or an argument, and a view or iterator may be a function's result.
+  It is never kept.
 
 ## Rule 1: every object has one owner
 
@@ -54,14 +59,19 @@ const c = a.clone();      // a separate object
 
 - **Copied**: `number`, sized numbers, `boolean`, `string`, `null`, and the
   small handle types `Shared<T>`, `Channel<T>`, `Handle<T>`, `StringPos` and
-  `Ptr<T>`. A tuple is copied when everything in it is.
-- **Borrowed or moved**: objects, arrays, other tuples, `Map`, `Set`, class
+  `Ptr<T>`.
+- **Borrowed or moved**: objects, arrays, tuples, `Map`, `Set`, class
   instances, closures. Rule 2 says which.
 - **`const` and `let`** mean what they mean in TypeScript. `const` stops the
   name from being reassigned; it does not freeze the object's fields.
 - **A `const` at module level is the exception**: it is read-only all the
   way down. Nothing may change it or move it, so every task can read it
   safely. There is no global mutable state; see [projects](projects.md).
+- **A variable is an owner or a borrow for its whole life**, decided where
+  it is declared. Assigning to an owner moves the new value in and frees the
+  old one, so `owner = registry.get(1)!` is an error that suggests
+  `.clone()`. A borrow can be pointed at another object, as in
+  `cur = cur.next`. A parameter that holds an object cannot be reassigned.
 
 ## Rule 2: the compiler works out how each name uses its object
 
@@ -115,22 +125,28 @@ archive(store, kept);             // error: `users[0]` is inside `users` and
 All of this is valid TypeScript, and as in TypeScript every name for an
 object sees the same object.
 
-**Taking a field out of an object.** A field can be moved out only of an
-object the code owns, and that uses up the whole object:
+**Moving out of what you own.** One principle covers every way of taking a
+value out of another: you may move out of what you own, and that uses it up.
 
-```ts
-function unwrap(order: Order): Customer {
-  return order.customer;          // `order` is ours: the customer moves out,
-}                                 // the rest of `order` is freed
+| Code | Allowed when | Afterwards |
+| ---- | ------------ | ---------- |
+| `return order.customer`, `store.push(order.customer)` | `order` is owned | `order` is used up; its other fields are freed |
+| `{ ...order }`, `const { id, ...rest } = order` | `order` is owned | `order` is used up |
+| `for (const u of users) store.push(u)` | `users` is owned | `users` is used up |
+| `[...a, ...b]`, `a.concat(b)` on arrays of objects | `a` and `b` are owned | both are used up |
 
-const c = this.order.customer;    // a borrow, as above
-store.push(this.order.customer);  // error: cannot move out of a borrowed object
-                                  // help: `.clone()`, or `take()` if the field is optional
-```
+Something borrowed (a parameter that is not `own`, `this`, a field reached
+through either, the result of `get` or `find`) cannot be moved out of. Two
+methods take from a place without using up its owner:
 
-For an optional field or variable, `x.take()` gives its value and leaves
-`null` behind. It works through a `mut` borrow, and is the counterpart of
-`drain()` on arrays.
+- `this.users.drain()` gives the whole array and leaves an empty one.
+- `this.job.take()` gives the value of an optional field and leaves `null`.
+  It is written on the field or owning variable itself, never on a parameter
+  or on the result of a call.
+
+Fields that are numbers, strings or other copied types are copied, not
+moved, so `{ ...settings, verbose: true }` leaves `settings` usable when
+every field is one of those.
 
 ### `mut` and `own`
 
@@ -143,11 +159,26 @@ interface Sink {
 }
 
 class Button {
-  onClick: (mut event: ClickEvent) => void;    // a function stored in a field
+  onClick: mut (event: ClickEvent) => void;    // a function stored in a field
 }
 
 @extern("C")
 declare function free(own p: Ptr<u8>): void;   // a C function
+```
+
+One more case needs the word: a function that takes an argument over and
+hands it, or part of it, back. Returning part of a parameter is a borrow
+(rule 3), so taking it instead is something you say:
+
+```ts
+function unwrap(own order: Order): Customer {
+  return order.customer;          // moves out; the rest of `order` is freed
+}
+
+function normalize(own u: User): User {
+  if (u.name === "") u.name = "anon";
+  return u;                       // the caller gets its object back
+}
 ```
 
 Everywhere else they are inferred, and you do not write them:
@@ -206,6 +237,9 @@ function older(a: User, b: User): User {
 - **What a closure returns borrows from the closure**, and so from
   everything the closure captured. With `const first = () => users[0]`, the
   result of `first()` keeps `users` protected for as long as it is in use.
+- **Destructuring follows the same rule.** `const { name, address } = f()`
+  gives owned names when `f` returns an owned object and borrows when it
+  returns a borrow.
 - **In a signature with no body**, a borrowed result is written `ref`:
   `get(id: u64): ref User?`. An unmarked result is owned. A `ref` result is
   assumed to borrow from every parameter that is not `own`, so all of them
@@ -345,8 +379,7 @@ its last use. It cannot be stored in a field.
 ### Closures
 
 A closure borrows what it uses for as long as the closure itself is only a
-local or an argument. A closure that is kept (returned, stored in a field,
-handed to something that stores it) owns what it uses instead.
+local or an argument. A closure that is kept owns what it uses instead.
 
 ```ts
 const user = loadUser();
@@ -367,11 +400,75 @@ function counter(): () => number {
 }
 ```
 
-Six further rules keep closures safe. None of them needs anything written
-down: the compiler reads the closure's body and the body of the function it
-is passed to.
+**A closure is an object, and calling it is a method call.** The variables
+it captured are its fields. Like any method, the call reads the object,
+changes it, or uses it up, and the compiler works out which from the body:
 
-**1. A borrow handed to a callback stays inside the callback.** The callback
+| The body | The call is | So the closure can be called |
+| -------- | ----------- | ---------------------------- |
+| Only reads what it captured | a read | Any number of times, by several tasks at once |
+| Changes something it captured | `mut` | Any number of times, one call at a time |
+| Gives something it captured away | `own` | Once |
+
+Everything else about closures follows from the rules that already apply to
+objects:
+
+- **Calling a local closure does to its variables what its body does.** If
+  `bump` changes `total`, then calling `bump()` changes `total`, and a
+  closure that calls `bump` is a `mut` closure too.
+- **A second call to an `own` closure is a use after move.**
+- **Two tasks cannot both call a `mut` closure**, because two tasks cannot
+  both change one object (rule B in [concurrency](concurrency.md)).
+- **What a call returns borrows from the closure.** A borrowed result, or a
+  promise still running the closure's body, keeps the closure in use, in the
+  call's mode, until the result is finished with.
+- **A function that takes a callback is checked together with the closure
+  it is given**, the same way a generic function is compiled for the type it
+  is given. The error is reported at the call that passed the closure.
+
+```ts
+const report = buildReport();
+[1, 2].forEach(() => upload(report));
+// error: this closure gives `report` away, so it can run once,
+//        and `forEach` calls it for every element
+
+async function parallelEach<T>(items: T[], fn: (x: T) => void): Promise<void> {
+  await Promise.all(items.map((x) => spawn(() => fn(x))));
+}
+
+let sum = 0;
+await parallelEach(orders, (o) => { sum += o.amount; });
+// error: this closure changes `sum`, and `parallelEach` calls it from
+//        several tasks at once
+// help: use a `Shared`
+```
+
+**Function types say which kind they hold**, with the same words used for
+parameters. An unmarked function type is a closure that only reads.
+
+```ts
+class Button {
+  label: () => string;                 // only reads: any task may call it
+  onClick: mut (e: ClickEvent) => void;     // may change its own state
+}
+
+const jobs = new Channel<own () => void>(16);   // each job runs once
+```
+
+- Calling `button.onClick(e)` changes `button`, as calling any `mut` method
+  of a field would.
+- A closure that only reads and is kept never changes, so it is shared like
+  a string: copies are cheap, and many tasks can hold and call the same one.
+  This is what a table of request handlers is made of.
+- A module-level `const` is read-only, so the functions in it can only be
+  the reading kind.
+- On a parameter or result of a function that has a body, the word is
+  inferred like every other mode. `counter` above returns a `mut` closure
+  without saying so.
+
+Two more rules are specific to closures.
+
+**A borrow handed to a callback stays inside the callback.** The callback
 may not return it or assign it to a variable declared outside. Otherwise it
 would outlive the call that lent it.
 
@@ -391,7 +488,7 @@ can build an array of numbers, strings or new objects, but not an array of
 pointers into another array. One exception exists for tasks and is described
 under rule A in [concurrency](concurrency.md).
 
-**2. A kept closure takes its variables with it, numbers and strings
+**A kept closure takes its variables with it, numbers and strings
 included.** In TypeScript the closure and the code outside share the
 variable. In Jolt they cannot, so using it outside afterwards is an error
 whenever either side changes it.
@@ -403,52 +500,10 @@ console.log(clicks);                       // error: `clicks` was taken by the c
                                            // help: use `new Shared(0)` to share a counter
 ```
 
-**3. Calling a stored function counts as changing it.** A kept closure may
-carry state, and its type does not say whether calling it alters that state.
-So a method that calls `this.onClick(e)` changes `this`, and two tasks may
-not call the same stored function at once. Functions in a module-level
-`const` are the exception: they can capture nothing that changes, so calling
-them is always allowed.
-
-**4. A closure that gives away a captured variable can run only once.**
-Passing a captured object to a function that keeps it empties the variable,
-so a second call would find nothing there.
-
-```ts
-const report = buildReport();
-
-await spawn(() => upload(report));        // ok: `spawn` calls its function once
-[1, 2].forEach(() => upload(report));     // error: `forEach` may call this closure more
-                                          //        than once, and it gives `report` away
-```
-
-Such a closure cannot be stored in a field, because a stored function may be
-called any number of times.
-
-**5. A closure that changes a captured variable runs in one task at a
-time.**
-
-```ts
-async function parallelEach<T>(items: T[], fn: (x: T) => void): Promise<void> {
-  await Promise.all(items.map((x) => spawn(() => fn(x))));
-}
-
-let total = 0;
-await parallelEach(orders, (o) => { total += o.amount; });
-// error: `parallelEach` calls this closure from several tasks at once,
-//        and it changes `total`
-// help: use a `Shared`
-```
-
-**6. What a closure returns borrows from the closure.** See rule 3.
-
-Rules 4 and 5 work because the compiler records two facts about every
-function that takes a callback: whether it may call it more than once, and
-whether it may call it from more than one task at a time. They are worked
-out from the function's body like the modes are. Where there is no body (an
-interface method, a function type stored in a field), a callback is assumed
-to be called many times, one task at a time, and implementations are held to
-that.
+- It takes whole variables, never a copy of one field. A kept closure that
+  reads `this.count` needs all of `this`, which a method cannot give away.
+- The variable of a `for` loop is a new variable each time round, as in
+  JavaScript, so a closure kept inside the loop takes that round's value.
 
 ## Rule 7: memory is freed when the owner's scope ends
 
@@ -548,10 +603,11 @@ Nothing in this program is copied except numbers and strings.
 
 1. **Mode inference.** For each parameter and local, find its strongest use:
    read, then `mut`, then `own`. Calls to other functions use their modes;
-   recursive groups are solved by repeating until nothing changes. For each
-   callback parameter, also record whether it may be called more than once
-   and from more than one task. Generic functions are inferred once per
-   concrete type they are compiled for.
+   recursive groups are solved by repeating until nothing changes. A
+   closure's call mode is found the same way, from what its body does to the
+   variables it captured. Generic functions, and functions that take a
+   callback, are inferred once per concrete type or closure they are
+   compiled for.
 2. **Move tracking.** For each owner, track whether it is usable or moved at
    each point. An object moved on one branch of an `if` is unusable after it.
 3. **Borrow tracking.** For each borrow, record what it borrows from and
@@ -562,10 +618,11 @@ Nothing in this program is copied except numbers and strings.
    closure or task that is kept.
 
 Each function is checked alone, against a short summary of every function
-it calls: the mode of each parameter, which parameters the result borrows
-from, and how each callback is called. The compiler builds the summaries; no
-one writes them. There are no lifetime parameters, because rule 4 keeps
-borrows out of fields and collections.
+it calls: the mode of each parameter and which parameters the result borrows
+from. The compiler builds the summaries; no one writes them. A function that
+takes a callback has no summary of its own for that parameter: it is checked
+again with each closure it is given. There are no lifetime parameters,
+because rule 4 keeps borrows out of fields and collections.
 
 ## What this design gives up compared to Rust
 
@@ -584,6 +641,11 @@ borrows out of fields and collections.
   that are kept cannot share variables with the code around them. Event
   handlers that update their owner's state need a `Shared`, a `Pool` handle
   or a channel.
+- **An error about a closure can come from inside the function it was passed
+  to.** The message is shown at the caller, but its cause is a line in the
+  other function. Jolt turns down Zig-style generics for this reason and
+  accepts it for closures, because the alternative is writing the mode on
+  every callback parameter.
 
 ## Open questions
 

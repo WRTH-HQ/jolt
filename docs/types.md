@@ -38,6 +38,8 @@ const rest = count % 10;                    // remainder stays an integer
 ```
 
   `.div` and `%` on integers stop the program when the divisor is zero.
+  `.div` rounds toward zero and `%` takes the sign of its left side, as
+  `Math.trunc(a / b)` and `%` do in JavaScript.
 
 - **Lengths and indices are signed.** `items.length` is an `isize`, so
   `items.length - 1` on an empty array is `-1`, a loop can count down to
@@ -47,6 +49,10 @@ const rest = count % 10;                    // remainder stays an integer
   smaller integer becomes a larger one of the same kind (`u8` to `u32`,
   `i16` to `i64`). Integer to `number` is exact up to 2^53, the limit every
   TypeScript number has. Every other conversion is written with `as`.
+- **A `number` may be used as an index.** `items[n]`, `items.at(n)` and
+  `items.slice(0, n)` accept a `number`, so signatures ported from
+  TypeScript keep working. It must be a whole number; one that is not stops
+  the program, like an index out of range.
 - **`as` is checked.** Converting to an integer type stops the program if
   the value is out of range or is not a whole number. Round first when that
   is what you mean: `Math.floor(x) as i32`.
@@ -170,14 +176,16 @@ rewrites it to `x: string?`.
   trailing `T?` parameter may be left out of a call. Both become `null`.
   `greet("ada")` and `{ name: "ada" }` work as they do in TypeScript.
 - **A left-out field is a `null` field.** TypeScript tells "absent" from
-  "null"; Jolt does not. The one place this shows is a spread that would put
-  a `null` over an earlier value, which is a compile error:
-
-```ts
-const opts = { ...defaults, ...user };
-// error: `user.retries` may be null and would replace `defaults.retries`
-// help: write it out: `retries: user.retries ?? defaults.retries`
-```
+  "null"; Jolt does not. So a spread never puts a `null` over a value:
+  `{ ...defaults, ...user }` keeps `defaults.retries` when `user.retries` is
+  `null`, which is what TypeScript does when it is absent. A parameter
+  default (`function f(x = 3)`) applies when the argument is left out or
+  `null`.
+- **There is no optional of an optional.** `T??` is a compile error. So is
+  giving an optional type to a generic that adds its own `?`:
+  `Map<string, User?>` is rejected because `get` could not tell a stored
+  `null` from a missing key, and `Channel<Job?>` because `receive` could not
+  tell a `null` message from a closed channel.
 - **Using.** A `T?` value must be narrowed before use. The TypeScript tools
   all work:
 
@@ -264,52 +272,64 @@ function area(s: Shape): number {
   buffers and low-level work. See [low-level programming](low-level.md).
 - `Map` and `Set` keep insertion order, as in JavaScript.
 - Keys are compared by contents, like `===`. Two objects with the same
-  fields are the same key, where JavaScript would treat them as two.
+  fields are the same key, where JavaScript would treat them as two. `NaN`
+  as a key matches itself, as in JavaScript. A key cannot be changed while
+  it is in a `Map` or `Set`.
 - `sort()` needs a comparator unless the elements are strings. JavaScript
   sorts numbers as text by default (`[10, 9, 1].sort()` gives `[1, 10, 9]`),
   so Jolt asks for `sort((a, b) => a - b)`. For unsigned integers write
-  `(a, b) => a < b ? -1 : 1`, since `a - b` cannot go below zero. `sort` is
-  stable, as in JavaScript.
+  `(a, b) => a < b ? -1 : a > b ? 1 : 0`, since `a - b` cannot go below
+  zero. `sort` is stable, as in JavaScript.
 - `map.getOrInsert(key, value)` gives the entry for `key`, adding `value`
   first if there is none. It is the JavaScript method of the same name, and
   it is how grouping is written: `groups.getOrInsert(k, []).push(x)`.
 
-### Methods that build a new array
+### Methods that give part of an array
 
-In TypeScript `filter`, `slice`, `concat` and spread build a new array whose
-elements are the same objects as the old one. Jolt objects have one owner,
-so that cannot work the same way for arrays of objects. What happens depends
-on the element type and on where the call is written:
+In TypeScript `filter` and `slice` build a new array that holds the same
+objects as the old one. Jolt gives the same result under the ownership
+rules. What comes back depends on what the method is called on:
 
-| Elements | Used on the spot | Becomes a value |
-| -------- | ---------------- | --------------- |
-| Numbers, strings, other copied types | Nothing is copied | Copied, as in TypeScript |
-| Objects | Nothing is copied or moved | The chosen elements are moved out and the original array is used up |
-
-- **Used on the spot** means the call is looped over with `for...of`, or is
-  followed directly by another method (`.map(...)`, `.length`, `.forEach(...)`).
-- **Becomes a value** means anything else: given a name, passed to a
-  function, returned or stored.
-
-The difference is where the call is written, not what happens to the result
-later. A `User[]` holds the users themselves, side by side, so a second
-array cannot hold the same users.
+| Called on | Elements | Result |
+| --------- | -------- | ------ |
+| A variable or field | Numbers, strings, other copied types | A new array, copied, as in TypeScript |
+| A variable or field | Objects | A `View<T>`: the chosen objects, still owned by the original array |
+| The result of a call, such as `loadUsers()` or `users.drain()` | Anything | A new array that owns the chosen elements; the rest are freed |
 
 ```ts
-for (const u of users.filter((u) => u.age >= 18)) { ... }         // on the spot: `users` untouched
-const names = users.filter((u) => u.active).map((u) => u.name);   // on the spot: builds only `names`
+const adults = users.filter((u) => u.age >= 18);   // View<User>: the adults, still inside `users`
+console.log(adults.length, adults[0].name);
+for (const u of adults) u.verified = true;         // changes the users in `users`, as in TypeScript
+const names = adults.map((u) => u.name);           // string[]
 
-const adults = users.filter((u) => u.age >= 18);   // a value: takes the adults, `users` is used up
-console.log(users.length);                         // error: `users` was used up by `filter`
-                                                   // help: `users.clone().filter(...)` to keep both
+this.adults = adults;         // error: a view borrows from `users` and cannot be stored
+                              // help: `adults.map((u) => u.clone())` to store copies
+
+const active = loadUsers().filter((u) => u.active);         // User[]: nothing else holds the loaded array
+this.users = this.users.drain().filter((u) => u.active);    // keeps the active ones, frees the rest
 ```
 
-To hand part of an array to a function without copying or moving, pass a
-view: `render(users.view(0, 10))`. See [low-level programming](low-level.md).
+A view is the same thing `buffer.view(a, b)` gives (see
+[low-level programming](low-level.md)), and it is a value that holds a
+borrow:
 
-A program that compiles never sees two arrays that both contain the same
-object, so there is no difference from TypeScript to observe. `map` always
-builds new values and leaves its source alone.
+- It has `length`, indexing, `for...of` and the methods that only read:
+  `map`, `forEach`, `find`, `some`, `every`, `reduce`, `includes`, `join`,
+  `filter`, `slice`.
+- It has no `push`, `pop`, `sort`, `reverse` or `splice`. `toSorted(cmp)`
+  and `toReversed()` give a view in the new order and leave the original
+  alone, so the TypeScript idiom `users.slice().sort(cmp)` is written
+  `users.toSorted(cmp)`.
+- While it is in use, the original array cannot be changed in length.
+- It can be a local, an argument or a result. It cannot be stored.
+- A view from `filter` or `toSorted` holds one pointer per element, which is
+  what the TypeScript array holds too. A view from `slice` holds a start and
+  a length.
+
+`[...a, ...b]` and `a.concat(b)` build a real array, so for arrays of
+objects they take the elements and use up `a` and `b`. See "moving out of
+what you own" in [ownership](ownership.md). `map` always builds new values
+and leaves its source alone.
 
 ## Objects, classes, generics
 
@@ -317,8 +337,8 @@ See [objects, interfaces, classes and generics](objects.md).
 
 ## Not supported
 
-`x as T ? a : b` is read as a conditional, as in TypeScript. Write
-`x as (T?)` to convert to an optional type.
+`x as T ? a : b` is read as a conditional, as in TypeScript. After `as`, an
+optional type is always written in brackets: `x as (T?)`.
 
 These TypeScript features depend on a dynamic runtime:
 

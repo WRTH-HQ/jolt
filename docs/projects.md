@@ -76,7 +76,9 @@ import { Server } from "http";
 - **No import cycles.** Two modules cannot import each other.
 - **Nothing runs on import.** A module's top level holds only declarations:
   `function`, `class`, `type`, `interface`, `enum`, and `const` with a value
-  known at compile time. There is no module-level `let`.
+  known at compile time. There is no module-level `let`. In a test file a
+  top-level `test(...)` call is a declaration too: it names a test and runs
+  nothing until `jolt test` asks.
 - **Constants can be computed.** A module-level `const` may call functions,
   as long as they do no input or output. The compiler runs them during the
   build and stores the result in the executable. This is taken from Zig.

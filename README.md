@@ -100,7 +100,7 @@ larger: no garbage collector runs, the file's memory is released the moment
 | `users.map((u) => u.address)`      | A callback cannot hand back part of what it was lent: `.clone()` it or use a loop |
 | A closure shares variables with the code around it | A closure that is kept takes its variables; share with `Shared` |
 | `[10, 9].sort()` sorts as text     | `sort` needs a comparison function, except on strings |
-| `users.filter(...)` shares objects | A kept result takes the objects and uses up `users`; a result that is only read borrows them |
+| `users.filter(...)` is a new array | A `View`: the same objects, usable like an array but not stored, sorted or pushed to |
 | A promise can be left running      | A promise must be awaited, returned or stored  |
 | Shared objects by default          | Sharing is opt-in with `Shared<T>`             |
 | Async runs on one thread           | Tasks run on every core                        |
@@ -129,5 +129,5 @@ those are already fully prevented there.
 Deadlocks and reference cycles between `Shared` objects are not prevented,
 as in Rust and Go.
 
-These are goals of a design that has been reviewed on paper twice and not
-yet built. Both reviews found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
+These are goals of a design that has been reviewed on paper three times and
+not yet built. Every review found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).

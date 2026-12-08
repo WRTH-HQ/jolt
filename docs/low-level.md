@@ -32,10 +32,11 @@ row, `grid[1][2]` is one number.
 
 `Bytes` is an alias for `u8[]`.
 
-`slice` gives a new, separate array, as in TypeScript. Changing the result
-never changes the original. When the result is only read and the original is
-not changed while the result is in use, the compiler skips the copy. That is
-an optimisation only: the program behaves exactly as if the copy was made.
+For bytes, as for every array of numbers, `slice` gives a new, separate
+array, as in TypeScript. Changing the result never changes the original.
+When the result is only read and the original is not changed while the
+result is in use, the compiler skips the copy. That is an optimisation only:
+the program behaves exactly as if the copy was made.
 
 ```ts
 const sum = checksum(packet.slice(4, 20));    // no copy: only read
@@ -55,8 +56,11 @@ header[0] = 0x7f;                             // writes into `buffer`
 - A view is a borrow, so it follows the borrow rules: `buffer` cannot be
   resized, moved or read through another name while `header` is in use.
 - Like every value that holds a borrow, a view can be a local, an argument
-  or a result. It cannot be a field, an element of a collection or a type
-  argument (`View<u8>[]`, `Stack<View<u8>>`).
+  or a result, and it can be optional (`View<u8>?`). It cannot be kept: not
+  in a field, and not inside a collection or any other type that stores it
+  (`View<u8>[]`, `Stack<View<u8>>`).
+- `filter` and `slice` on an array of objects give views too. See
+  [types](types.md).
 
 ## Integer arithmetic
 
@@ -85,10 +89,19 @@ for (const byte of data) {
 | `saturatingAdd` `saturatingSub`         | Stays at the limit     |
 | `checkedAdd` `checkedSub` `checkedMul`  | Returns `null`         |
 
-The bit operators `&`, `|`, `^`, `~`, `<<` and `>>` work on integers as they
-do in TypeScript, at the width of the type. `>>>` is for unsigned types
-only; on a signed type it is a compile error, since TypeScript would
-reinterpret the value as unsigned.
+The bit operators `&`, `|`, `^`, `~`, `<<` and `>>` work at the width of the
+type, so they need a type whose width you chose: `u8` to `u64`, `i8` to
+`i64`. On a `number`, or on a variable whose integer type was only inferred,
+they are a compile error that asks for one. TypeScript always works at 32
+bits (`1 << 32` is `1`), and no single width would match it silently.
+
+```ts
+let bits: u32 = 0;
+for (let i = 0; i < flags.length; i++) if (flags[i]) bits |= 1 << i;
+```
+
+Shifting by the width of the type or more is a bug and stops the program.
+`>>>` is for unsigned types only.
 
 ## Controlling layout
 
@@ -175,8 +188,9 @@ const n = unsafe write(fd, data.ptr(), data.length as usize);
 ```
 
 `unsafe` reads like `await`. It covers the call to its right with everything
-chained onto it (`unsafe p.offset(1).read()` is all covered), and stops at
-the next operator: in `unsafe f(x) + g(y)` only `f(x)` is covered. For more
+chained onto it and everything inside its brackets
+(`unsafe p.offset(1).read()` and the arguments of `unsafe write(...)` are
+all covered), and stops at the next operator: in `unsafe f(x) + g(y)` only `f(x)` is covered. For more
 than one statement, write a block: `unsafe { ... }`, which is always a block
 and never an object literal. `unsafe` is a reserved word.
 

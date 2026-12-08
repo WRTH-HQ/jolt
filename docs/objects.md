@@ -32,12 +32,16 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
 - **Nested objects** are stored inside their parent. A field that refers back
   to its own type must be a `Box`, which puts it on the heap:
   `next: Box<Node>?`. The compiler says so if it is missing.
-- **Destructuring** a variable borrows its fields. Destructuring the result
-  of a call owns them, since nothing else holds that object:
+- **Destructuring** a variable borrows its fields. Destructuring a call
+  result that is owned gives owned names:
   `const [user, orders] = await Promise.all([...])` gives two owned values.
-- **Spread** into a new object moves the fields, so the original is used up;
-  spread a `.clone()` to keep it. A rest pattern (`const { id, ...rest } =
-  user`) moves in the same way. See [ownership](ownership.md).
+- **Spread** into a new object takes each field the way an assignment would:
+  numbers and strings are copied, objects are moved. If anything was moved,
+  the original is used up; spread a `.clone()` to keep it. A rest pattern
+  (`const { id, ...rest } = user`) works the same way. See "moving out of
+  what you own" in [ownership](ownership.md).
+- **Field order in output.** `console.log` and JSON print fields in the
+  order the type declares them.
 
 ### Passing an object with extra fields
 
@@ -55,8 +59,14 @@ const small: { name: string } = u;          // error: would drop fields
 const fixed: { name: string } = { name: u.name };   // ok
 ```
 
-Such a function may read or change the object. It may not keep it: storing
-or returning it needs the exact type.
+- The field types must match exactly. A `{ kind: string }` parameter does
+  not accept an object whose `kind` is `"circle" | "square"`, and a
+  `{ nick: string? }` parameter does not accept one whose `nick` is a
+  `string`. TypeScript accepts both and lets the function write a value the
+  caller's type does not allow.
+- Only public fields count.
+- The function may read or change the object. It may not keep it: storing
+  or returning it needs the exact type.
 
 ## Interfaces with methods
 
@@ -121,6 +131,9 @@ properties, methods, getters and setters, `static`, `private`, `readonly`,
   different types, and a class instance is not interchangeable with a plain
   object of the same shape. It can still be passed to a function that reads
   some of its fields, as above.
+- **A constructor sets every field before it uses `this`.** Until each field
+  has a value, the constructor may assign fields and nothing else: no
+  reading `this`, no method calls on it, no passing it on.
 - **`static` fields are constants.** A static field follows the rule for a
   module-level `const`: its value is known at compile time and it is
   read-only all the way down. Static methods are unrestricted. A counter
@@ -232,7 +245,7 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
 
 | Interface     | Gives                         | Who has it                               |
 | ------------- | ----------------------------- | ---------------------------------------- |
-| `Copy`        | Copied on assignment          | Numbers, `boolean`, `string`, `null`, and the handle types `Shared<T>`, `Channel<T>`, `Handle<T>`, `StringPos`, `Ptr<T>` |
+| `Copy`        | Copied on assignment          | Numbers, `boolean`, `string`, `null`, and the handle types `Shared<T>`, `Weak<T>`, `Channel<T>`, `Handle<T>`, `StringPos`, `Ptr<T>` |
 | `Clone`       | `.clone()`                    | Any type whose fields all have it, except classes with cleanup |
 | `Equatable`   | `===`                         | Any type whose fields all have it        |
 | `Comparable`  | `<`, `>`, sorting             | Numbers, `string`; classes that define it |

@@ -44,7 +44,8 @@ function readConfig(path: string): Result<Config, IoError | ParseError> {
 - **`try` reads like `await`.** It covers the call to its right with
   everything chained onto it, and stops at the next operator:
   `try f().g()` checks the result of `g()`, and `try a() + b()` is
-  `(try a()) + b()`.
+  `(try a()) + b()`. It checks that one result; a call inside the arguments
+  needs its own `try`.
 - **Errors combine as unions.** `IoError` and `ParseError` both fit
   `IoError | ParseError`, so there is nothing to convert.
 - **With `await`**: `const res = try await client.get(url);`
@@ -90,7 +91,7 @@ In every case the variable holds the plain value afterwards. There is no
 - **An arrow gives the value.** As in any arrow function, `return` inside it
   returns from the arrow, not from the function around it.
 
-Four rules decide how `catch` is read, so no line has two meanings:
+These rules decide how `catch` is read, so no line has two meanings:
 
 - **`catch` applies to the call on its left**, including its `await`:
   `await fetchUser(id) catch guest` handles the awaited result.

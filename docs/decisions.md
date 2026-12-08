@@ -60,7 +60,7 @@ from eight directions.
 | Angle            | Question                                    | Finding |
 | ---------------- | ------------------------------------------- | ------- |
 | **Necessity**    | Can the compiler always work it out?        | No. An interface method, a stored callback type and a C declaration have no body to read. Reading every implementation instead fails for libraries, where implementations are written later by someone else. |
-| **Frequency**    | How often does a developer type them?       | Rarely. They are needed only in the three places above. Ordinary functions, methods, locals and callbacks passed as arguments are all inferred. |
+| **Frequency**    | How often does a developer type them?       | Rarely. They are needed in the three places above, and on a function that takes an argument over and hands it back. Ordinary functions, methods, locals and callbacks passed as arguments are all inferred. |
 | **Familiarity**  | Will a TypeScript developer recognise them? | `mut` reads as "mutate", a word the JS world already uses (state mutation, GraphQL mutations). A modifier before a parameter name matches `constructor(private x: T)`. |
 | **Alternatives** | Is there a better spelling?                 | Type-style (`Mut<T>`, `Owned<T>`) looks like a type that could go in a field, which it cannot. Swift's `inout` / `consuming` are longer. `take` is ambiguous, since every function "takes" parameters. `move` and `keep` were close; `own` wins because the concept is called ownership everywhere else. |
 | **Reading**      | Does a signature read as a sentence?        | `write(mut this, own chunk: Bytes)` reads "changes this, owns chunk". |
@@ -71,8 +71,13 @@ from eight directions.
 **Decision: keep `mut`, `own` and `ref`, and narrow where they are needed.**
 
 - **Written** on interface methods, function types stored in fields, and C
-  declarations.
+  declarations. Also `own` on a function that takes an argument over and
+  returns it or part of it, since returning part of a parameter is otherwise
+  a borrow.
 - **Inferred** everywhere else, including exported functions.
+- **The same three words describe closures.** A function type is unmarked
+  (the closure only reads what it captured), `mut` (it changes it) or `own`
+  (it gives it away, so it runs once). Nothing new was added for closures.
 - **Callbacks passed as arguments take their modes from the closure.**
   `items.forEach((x) => { x.count += 1; })` works without `forEach`
   declaring anything, because the compiler builds `forEach` for that closure.
@@ -91,29 +96,33 @@ principle it follows.
 | Integers with `number` | An integer converts to `number` automatically when mixed with one, and a smaller integer to a larger one of the same kind. Everything else needs `as`. | `sum / items.length` must work (1). Widening is exact up to 2^53, the same limit TypeScript has. |
 | Division | `/` always gives a `number`. Whole-number division is `a.div(b)`. | `items.length / 2` gives `2.5` in TypeScript and must not quietly give `2` here (2). |
 | `as` | Checked: a value that does not fit, or is not a whole number, stops the program. | No silent truncation (3). |
+| Indexing with a `number` | Allowed; a value that is not whole stops the program, like an index out of range. | Every signature ported from TypeScript says `number` for an index. |
+| Bit operators | Need a sized integer type the code names. An error on `number` and on inferred integers. | TypeScript works at 32 bits; no other width matches it silently (2). |
+| Shape parameters | Field types must match exactly; only public fields count. | TypeScript lets a `{ kind: string }` parameter relabel a union (3). |
+| Constructors | Every field is set before `this` is used. | No uninitialised memory (3). |
 | Number literals | `let i = 0` takes its type from how `i` is used, and is a `number` if nothing decides. | The ordinary `for (let i = 0; i < arr.length; i++)` loop must compile (1). |
 | Lengths and indices | Signed (`isize`), as in Go and Swift. | `arr.length - 1` on an empty array, counting down to `i >= 0` and `a.length - b.length` must behave as in TypeScript, not stop the program (2). |
 | Division by zero | `/` gives `Infinity` or `NaN`, as in TypeScript. `.div` and `%` on integers stop the program. | `/` is the TypeScript operator and keeps its behaviour (2). |
-| Searches | `indexOf` and similar return `null` when nothing is found, not `-1`. | `-1` does not fit an unsigned index, and comparing with it becomes a compile error (2). |
+| Searches | `indexOf` and similar return `null` when nothing is found, not `-1`. | Comparing with `-1` becomes a compile error instead of a check that is easy to get wrong (2). |
 | Truthiness | A condition must be a `boolean` or an optional object. `if (count)` and `if (name)` are errors. | `0` and `""` being false is a known bug source, and an error is better than a guess (2). |
 | `arr[i]` and `arr.at(i)` | `arr[i]` out of range is a bug and stops the program. `arr.at(i)` returns `T?`. | TypeScript returns `undefined`, which Jolt does not have (2). `at` already exists in JavaScript. |
 | Strings | UTF-8. A character is one Unicode code point. `s.length` and `s[i]` are errors. A position in a string is a `StringPos` that comes from a search or a step, never a plain number. | JavaScript counts UTF-16 units, so any numeric position would differ silently (2). |
-| `slice`, `filter`, spread on arrays | The result is a separate array. Numbers and strings are copied. Objects are never copied: a call used on the spot (looped over, or followed by another method) borrows them, and a call whose result becomes a value takes them and uses up the source. | Decided by where the call is written, so the rule can be read off the code. No hidden object copies (4). |
-| Absent and `null` | A left-out `T?` field is `null`. A spread that would put a `null` over an earlier value is an error. | TypeScript skips absent fields in a spread; Jolt cannot tell them from `null` (2). |
+| `filter` and `slice` | On a variable holding objects they give a `View<T>`: the same objects, still owned by the original, as TypeScript's result is the same objects. On a call result they give a real array. For numbers and strings they copy, as in TypeScript. | A view has the type of what it is, so the methods that would be unsafe on it (`pop`, `sort`, storing it) do not exist. Replaces an earlier rule based on where the call was written, which was unsound. |
+| Absent and `null` | One thing. A left-out `T?` field is `null`; a spread never puts a `null` over a value; a default applies to `null`; there is no optional of an optional. | Jolt has one "no value". The remaining differences are in the table below. |
 | Unions | The field that tells the cases apart cannot be assigned. | Assigning it would relabel the data without changing it (3). |
 | Views | `view(a, b)` gives a `View<T>`, a window that can change the original and cannot grow. | Zero-copy access to part of a buffer without confusing it with an array. |
 | `Map` and `Set` | Keep insertion order, as in JavaScript. Keys match by contents. | Iteration order is something programs come to depend on (2). Content keys follow from `===`. |
 | `sort()` | Needs a comparison function, except on strings. | JavaScript sorts numbers as text by default: `[10, 9].sort()` gives `[10, 9]`. An error is better than either answer (2). |
-| Closures | Six rules, all inferred: a borrow handed to a callback cannot leave it; a kept closure takes its variables; calling a stored function counts as changing it; a closure that gives a variable away runs once; a closure that changes a variable runs in one task at a time; what a closure returns borrows from the closure. | Each closes a hole found in review; see [ownership](ownership.md), rule 6. |
-| Values that hold a borrow | Views, iterators and borrowing closures may be locals, arguments and results; never fields, collection elements or type arguments. | One rule instead of three (5). |
-| Taking things out | A field moves out only of an owned object, and uses it up. `take()` empties an optional; `drain()` empties an array. | Moving out of a borrowed object would leave a hole in it (3). |
+| Closures | One model: a closure is an object whose fields are what it captured, and calling it is a method call that reads it, changes it (`mut`) or uses it up (`own`). A function that takes a callback is checked with the closure it is given. Two extra rules: a borrow handed to a callback cannot leave it, and a kept closure takes its variables. | Replaces six separate rules, four of which had holes. Running once, one task at a time and stateful stored functions all follow from the ordinary rules for objects (5). |
+| Values that hold a borrow | Views, iterators and borrowing closures may be locals and arguments, and views and iterators may be results. They are never kept. | One rule instead of three (5). |
+| Taking things out | One principle: you may move out of what you own, and that uses it up. It covers field moves, spread, rest patterns, loops that keep their elements and array spread. `take()` and `drain()` take from a place without using up its owner. Tuples behave like objects. | One rule instead of seven (5). Moving out of a borrowed object would leave a hole in it (3). |
 | Module-level `const` and `static` fields | Compile-time values, read-only all the way down. | Every task can see them, so changing them would be a data race (3). |
 | Classes | A class is its own type, not interchangeable with a plain object of the same shape. | Otherwise a class's cleanup and private fields could be lost by retyping it (3). |
 | Cleanup | `[Symbol.dispose]()` is called only by the compiler, cannot give `this` away, and cannot fail. A class that has it gets no automatic `.clone()`, and its fields cannot be moved out. | Cleanup must run exactly once, on a whole object (3). |
 | Cancelling | Always waits until the task has really stopped. A plain function run with `spawn` runs to its end. | No task is ever left running behind its owner (3). |
 | Layout attributes | A type with `@layout`, `@packed` or `@align` is its own type, built only from a literal. Packed fields are copied, never borrowed. | The same bytes must not be read under two layouts (3). |
 | Prefix words | `try` and `unsafe` cover what `await` covers: the call to their right and everything chained onto it. | One precedence rule to learn (5). |
-| Heap allocation | Always named in the type: `T[]`, `string`, `Map`, `Set`, `Box<T>`, `Shared<T>`, `Promise<T>`, stored functions. Mixed interface values and recursive fields need `Box<T>`. | Costs are visible (4). Replaces the earlier automatic boxing. |
+| Heap allocation | Always named in the type: `T[]`, `string`, `Map`, `Set`, `Box<T>`, `Shared<T>`, `Promise<T>`, `Channel<T>`, `Pool<T>`, `TaskGroup`, stored functions, and views from `filter`. Mixed interface values and recursive fields need `Box<T>`. | Costs are visible (4). Replaces the earlier automatic boxing. |
 | `catch` | A third form, `catch (e) => { ...; return fallback; }`, computes a fallback. | Logging and carrying on was impossible with the two original forms. |
 | Module level | Only declarations and compile-time constants. No module-level `let`, no code that runs on import. | Removes global mutable state and import-order bugs (3). |
 | Exports | Named exports only. | One way (5). |
@@ -144,7 +153,7 @@ The last one is a goal for the optimizer, not a language rule.
 
 | Idea | From | Why not |
 | ---- | ---- | ------- |
-| `defer` | Go, Zig, Swift | Automatic dispose at end of scope already does this, and cannot be forgotten |
+| `defer` | Go, Zig, Swift | Automatic dispose at end of scope covers closing and freeing, and cannot be forgotten. It does not cover "undo this change to `this` on every exit", since a class cannot hold a borrow; that case is unsolved |
 | Macros | Rust | A second language inside the language (5) |
 | `match` expressions | Rust, Swift | `switch` with exhaustive checking covers it, and is already TypeScript (1) |
 | Actors | Swift, Erlang | A second way to share state next to `Shared` and `Channel` (5) |
@@ -170,8 +179,8 @@ review and is probably not complete.
 | `arr[i]` out of range | `undefined` | Stops the program | There is no `undefined`; `arr.at(i)` gives `T?` |
 | `x!` on `null` | Carries on with `null` | Stops the program | Agreed design: `!` is checked |
 | `n % 0`, `n.div(0)` on integers | `NaN` | Stops the program | An integer has no `NaN` |
-| `250 + 10` in a `u8` | No such type | Stops the program | Only reachable by choosing a sized integer type |
-| `const { retries = 3 } = opts` | Default used only when absent | Default used when `null` | Absent and `null` are the same thing |
+| `250 + 10` in a `u8` | No such type | Stops the program | Needs a sized integer type. Inferred lengths and counters are 64-bit and cannot overflow in practice |
+| `null` where TypeScript has `undefined`: defaults, `{ ...a, ...{ x: null } }`, `user?.nick === null` | `null` and absent are different | They are the same: a default applies to `null`, a spread skips it, `?.` gives `null` | Jolt has one "no value" |
 | A promise nobody awaits | Keeps running | Compile error, or cancelled when dropped | A task must not outlive its owner |
 | Losers of `Promise.race`, the rest of a failed `Promise.all` | Keep running | Cancelled | Same reason |
 | An object with `[Symbol.dispose]` in a `const` | Cleaned up only with `using` | Always cleaned up at end of scope | Cleanup that can be forgotten is the bug being prevented |
@@ -179,8 +188,8 @@ review and is probably not complete.
 
 ## Review history
 
-The design has been read twice by independent reviewers whose only job was
-to break it.
+The design has been read three times by independent reviewers whose only job
+was to break it.
 
 - **First review:** seven places where the rules accepted unsafe code and
   nine where TypeScript code would have compiled and given a different
@@ -195,7 +204,18 @@ to break it.
   lengths made ordinary index arithmetic stop the program. Fixed with the
   rules recorded above; none needed new syntax.
 
-The lesson from two rounds is that every fix made on paper has so far
+- **Third review:** again it could not break the core, and again every
+  serious hole but one was in rules written after the previous review: the
+  rule that decided `filter` by where the call was written, `take()` on a
+  borrowed value, closures that give a variable away being returned or put
+  in a constant, and the two recorded facts about callbacks, which could not
+  see two calls whose results were alive together. It also said the fixes
+  had been lists of cases, not models, and that the rule count was too high
+  for a small language. This round removed rules instead of adding them:
+  six closure rules became one model, seven ways of taking things out became
+  one principle, and the `filter` rule became a type.
+
+The lesson from three rounds is that every fix made on paper has so far
 contained a new hole. A design cannot be proven sound by reading. The next
 review should be of a working checker, and the closure rules should be the
 first thing it tests.
@@ -221,12 +241,17 @@ These rules are designed but can only be validated by building the checker.
     a kept closure cannot share with the code around it.
   - `for (const x of this.items) this.count(x)`: the loop borrows `this.items`
     while the method wants all of `this`.
-  - Keeping both `users` and `users.filter(...)`: needs a `.clone()`.
+  - Storing or returning `users.filter(...)`: it is a view, so it needs
+    `.map((u) => u.clone())`, or `drain()` to take the elements.
   - Read-only data used by many tasks: needs a module-level `const` or a
     `Shared`, which locks.
+  - Functions that return their argument or a new value (`simplify(expr)`,
+    builders that `return this`): the parameter has to be `own`.
+  - Request handlers that change state they captured: the handler must be
+    the reading kind, so the state goes in a `Shared`.
   - Hand-written lexers: string positions are stepped, not added to.
 - **Speed.** "Close to Rust" is the target the design allows, not a
-  measurement. Four costs are known in advance and Rust pays none of them by
+  measurement. These costs are known in advance and Rust pays none of them by
   default:
   - overflow checks on every integer operation, which also stop some loops
     from being vectorised;

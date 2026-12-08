@@ -156,9 +156,11 @@ expression the promise may be:
 - written directly: `await save(user)`;
 - placed in an array literal handed to `Promise.all`, `Promise.allSettled`
   or `Promise.race`, or handed to `timeout`;
-- produced by a `map` callback, when the `map` call is itself the argument:
-  `await Promise.all(users.map((u) => save(u)))`. This is the one place a
-  callback may return something that holds a borrow.
+- produced by the callback of an array's own `map`, when the `map` call is
+  itself the argument: `await Promise.all(users.map((u) => save(u)))`. This
+  is the one place a callback may return something that holds a borrow, and
+  it applies to the built-in `map` only, where every call gets a different
+  element.
 
 A closure written inside the `await` expression borrows too, like any
 closure passed as an argument.
@@ -177,10 +179,10 @@ const other = await fetchPrice(client, "nut");    // error: `client` was moved i
 ```
 
 **Rule B: tasks running at the same time may read the same value, but not
-change it.** Calling a stored function counts as changing it, so two tasks
-may not call the same kept closure. A callback that changes a captured
-variable cannot be passed to a function that calls it from several tasks.
-Both rules are in [ownership](ownership.md), rule 6.
+change it.** This covers closures as it covers every other object: a closure
+that changes what it captured is itself changed by each call, so tasks
+running at the same time cannot all call it. See [ownership](ownership.md),
+rule 6.
 
 ```ts
 let done = 0;
@@ -241,7 +243,10 @@ on and frees what was borrowed.
 
 - **Cancelling always waits.** `Promise.all`, `Promise.race`, `timeout`, and
   dropping a promise do not continue until every cancelled task has really
-  stopped. No task is ever left running behind its owner.
+  stopped. No task is ever left running behind its owner. The one exception
+  is a task that drops its own promise, for example by removing itself from
+  a table of running jobs: it cannot wait for itself, so it is marked
+  cancelled and stops at its next `await`.
 - **An `async` task** stops at its next `await`, which is normally at once.
 - **A plain function run with `spawn` has no `await`, so it runs to its
   end.** A `timeout` around it answers only when the function has finished.
@@ -327,9 +332,10 @@ What the compiler and runtime guarantee here:
 
 Neither of these is a memory bug, and Go and Rust do not prevent them either.
 
-- **Deadlock.** Two tasks each waiting on the other will hang. Calling
-  `update` on a handle from inside its own `update` is detected and stops the
-  program.
+- **Deadlock.** Two tasks each waiting on the other will hang. Because
+  cancelling waits, dropping a promise inside `update` hangs if that task is
+  itself waiting for the same lock. Calling `update` or `read` on a handle
+  from inside its own `update` is detected and stops the program.
 - **Leaks through cycles.** Two shared objects holding handles to each other
   are never freed. The same happens with any loop of ownership that passes
   through a handle: a task stored inside a `Shared` that the task itself
@@ -374,3 +380,6 @@ Neither of these is a memory bug, and Go and Rust do not prevent them either.
 - **Closing channels automatically** when the last sending handle is gone.
 - **Cost of `Shared`.** Every handle copy is an atomic counter update, and
   every access takes a lock.
+- **Cleanup that needs to wait.** `[Symbol.dispose]` cannot `await`, so a
+  connection cannot flush its last bytes when it is dropped. Whether to add
+  an asynchronous form.
