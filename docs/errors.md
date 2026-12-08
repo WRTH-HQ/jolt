@@ -131,14 +131,45 @@ function main(): Result<void, IoError | ParseError> {
 
 ## Helpers
 
+The names follow Rust, in camelCase.
+
 | Method                   | Meaning                                              |
 | ------------------------ | ---------------------------------------------------- |
+| `r.unwrap()`             | The value; an `Err` here is a bug and stops the program |
+| `r.expect("why")`        | Same, with your own message in the report            |
 | `r.unwrapOr(fallback)`   | The value, or `fallback` on error                    |
-| `r.unwrap()`             | The value; an error here is a bug and stops the program |
+| `r.unwrapOrElse(fn)`     | The value, or the result of `fn(error)`              |
 | `r.map(fn)`              | Change the value, keep the error                     |
 | `r.mapErr(fn)`           | Change the error, keep the value                     |
+| `r.andThen(fn)`          | Run another step that can fail, if this one succeeded |
+| `r.ok()`                 | The value as `T?`, dropping the error                |
 | `r.ignore()`             | Discard the result on purpose                        |
 | `Result.all(results)`    | `Ok` with every value, or the first `Err`            |
+
+```ts
+const port = parsePort(text).unwrapOr(8080);
+const config = readConfig(path).expect("config was validated at startup");
+const user = try lookup(id).mapErr((e) => new HttpError(404, e));
+```
+
+Optional values have three matching methods. Everything else is already
+covered by `??`, `?.` and narrowing.
+
+| Method                   | Meaning                                              |
+| ------------------------ | ---------------------------------------------------- |
+| `x.unwrap()`             | The value; `null` here is a bug. Same as `x!`        |
+| `x.expect("why")`        | Same, with your own message in the report            |
+| `x.okOr(error)`          | Turn `T?` into `Result<T, E>`, so it works with `try` |
+
+```ts
+function loadUser(id: u64): Result<User, LookupError> {
+  const user = try find(id).okOr("not-found");     // find returns User?
+  return Ok(user);
+}
+```
+
+Rust has about forty of these methods. Jolt keeps the list short on purpose:
+narrowing and `try` handle most cases, and a small set is quicker to learn.
 
 ## Callbacks
 
@@ -177,7 +208,7 @@ function copy(from: string, to: string): Result<void, IoError> {
 | Kind      | Examples                                             | What happens                        |
 | --------- | ---------------------------------------------------- | ----------------------------------- |
 | **Error** | File missing, bad input, network down                | Returned as `Err`; the caller decides |
-| **Bug**   | Index out of range, integer overflow, `!` on `null`, `unwrap()` on `Err`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
+| **Bug**   | Index out of range, integer overflow, `!` or `unwrap()` on `null`, `unwrap()` on `Err`, failed `assert`, `panic("...")` | The program stops with a message and stack trace |
 
 Bugs cannot be caught. A program that has hit one is in a state its author
 did not plan for, and carrying on is how memory-safe programs still corrupt
