@@ -6,6 +6,12 @@ Before writing, changing or reviewing any Rust code, read
 [`.agents/skills/rust-guide/SKILL.md`](.agents/skills/rust-guide/SKILL.md)
 and follow it. It holds the Rust style rules for this repository.
 
+## Comments
+
+Before writing or reviewing code in any language, read
+[`.agents/skills/comments/SKILL.md`](.agents/skills/comments/SKILL.md) and
+follow it. The default is no comment; it says which few earn their place.
+
 ## Tests
 
 When a test fails, and before adding, editing or deleting any test, read

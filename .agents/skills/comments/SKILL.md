@@ -1,0 +1,77 @@
+---
+name: comments
+description: When a code comment earns its place and when to leave it out. Use when writing or reviewing code in any language.
+---
+
+# Comments
+
+A comment tells the reader something the code cannot. The default is no
+comment.
+
+## The test
+
+Delete the comment in your head. If a reader who knows the language loses
+nothing, leave it out. Apply this to every comment you write and every
+comment in a diff you review.
+
+## What earns a comment
+
+- **Why**, when the reason is not visible: a choice that looks wrong but is
+  right, a faster or simpler way that was tried and failed.
+- **A rule the code relies on** and cannot show: "sorted by start position",
+  "caller holds the lock".
+- **A warning** about something that will bite the next person to change
+  this.
+- **A pointer** to the doc rule or issue the code implements:
+  `// ownership.md, rule 5`.
+- **`// SAFETY:`** above every `unsafe` block, and doc comments on public
+  items, as the [rust-guide](../rust-guide/SKILL.md) requires.
+
+## Where everything else goes
+
+| What you want to say | Where it belongs |
+| -------------------- | ---------------- |
+| What the next line does | The code. Pick a clearer name or pull the lines into a named function. |
+| What a value means | Its name or its type. |
+| What changed, and why now | The commit message. |
+| A note to the person who asked for the change | Your reply to them. |
+| Code that is no longer used | Delete it. Git keeps it. |
+| A heading for a block of code | A function with that name. |
+
+## Shape
+
+- One line, a full sentence, on its own line above the code it is about.
+- One comment per point. A function that needs several is a function to
+  split.
+- A `TODO` says what is missing and what would let it be done.
+
+```rust
+// Bad: says what the code already says.
+// Loop over the tokens and count the braces.
+let mut depth = 0; // the current depth
+for token in tokens {
+    if token.kind == TokenKind::OpenBrace {
+        depth += 1; // increase depth
+    }
+}
+
+// Good: one comment, carrying the one thing the code cannot.
+// Braces inside a template string are text, so the lexer has already
+// folded them into the string token and they never reach this count.
+let mut depth = 0;
+for token in tokens {
+    if token.kind == TokenKind::OpenBrace {
+        depth += 1;
+    }
+}
+```
+
+## In code that already exists
+
+- Keep comments that are still true.
+- Fix or remove a comment your change made false.
+- Leave lines you did not change as they are.
+
+The headers on Jolt test files (`// rule:`, `// expect:`) are data the test
+runner reads. This skill does not apply to them; see
+[test-guard](../test-guard/SKILL.md).
