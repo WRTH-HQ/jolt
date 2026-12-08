@@ -50,7 +50,8 @@ larger: no garbage collector runs, the file's memory is released the moment
 
 1. **It looks like TypeScript.**
 2. **Differences are compile errors**, never the same code quietly doing
-   something else.
+   something else. The few exceptions are
+   [listed](docs/decisions.md#where-the-same-code-still-differs).
 3. **Safe by default.** The escape hatch is opt-in per package.
 4. **Costs are visible.** Heap allocation shows in a type name; objects are
    copied only by `.clone()`.
@@ -94,7 +95,11 @@ larger: no garbage collector runs, the file's memory is released the moment
 | `===` compares object identity     | `===` compares contents; `==` is removed       |
 | `if (count)`, `name \|\| "none"`   | Conditions must be boolean or an optional object |
 | `items[99]` gives `undefined`      | Out of range stops the program; `items.at(99)` gives `null` |
-| `s.length` counts UTF-16 units     | Strings are UTF-8: `s.byteLength`, or iterate characters |
+| `s.length`, `s[1]`, `s.slice(0, 3)` | Strings are UTF-8 and are not indexed by number: positions come from searches, `s.first(3)` takes characters |
+| `indexOf` gives `-1`               | Gives `null`                                   |
+| `[10, 9].sort()` sorts as text     | `sort` needs a comparison function, except on strings |
+| `users.filter(...)` shares objects | A kept result takes the objects and uses up `users`; a result that is only read borrows them |
+| A promise can be left running      | A promise must be awaited, returned or stored  |
 | Shared objects by default          | Sharing is opt-in with `Shared<T>`             |
 | Async runs on one thread           | Tasks run on every core                        |
 | Class `extends`                    | Interfaces and composition                     |
@@ -110,7 +115,7 @@ larger: no garbage collector runs, the file's memory is released the moment
 | Out-of-bounds access          | possible  | prevented (checked)         | prevented (checked)            |
 | Uninitialized memory          | possible  | prevented                   | prevented                      |
 | Data races                    | possible  | prevented                   | prevented                      |
-| Leaked tasks and connections  | possible  | possible                    | prevented: a task dies with its owner |
+| Leaked tasks and connections  | possible  | possible                    | prevented, except through a cycle of `Shared` objects |
 | Integer overflow              | undefined for signed | checked in debug, wraps in release | always checked    |
 | A dependency using files or the network unasked | possible | possible        | prevented: permissions per dependency |
 | Escape hatch in app code      | everything | `unsafe` blocks            | none unless the package is granted it |
@@ -121,3 +126,6 @@ those are already fully prevented there.
 
 Deadlocks and reference cycles between `Shared` objects are not prevented,
 as in Rust and Go.
+
+These are goals of a design that has been reviewed on paper once and not yet
+built. See [what is still unproven](docs/decisions.md#still-unproven).

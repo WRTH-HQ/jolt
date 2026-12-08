@@ -52,6 +52,9 @@ const c = a.clone();      // a separate object
   closures. Rule 2 says which.
 - **`const` and `let`** mean what they mean in TypeScript. `const` stops the
   name from being reassigned; it does not freeze the object's fields.
+- **A `const` at module level is the exception**: it is read-only all the
+  way down. Nothing may change it or move it, so every task can read it
+  safely. There is no global mutable state; see [projects](projects.md).
 
 ## Rule 2: the compiler works out how each name uses its object
 
@@ -74,14 +77,14 @@ function birthday(user: User): void {
   user.age += 1;                       // changes
 }
 
-function archive(user: User): void {
-  store.push(user);                    // keeps
+function archive(store: User[], user: User): void {
+  store.push(user);                    // keeps `user`, changes `store`
 }
 
 const u: User = { name: "ada", age: 36 };
 greet(u);            // lent, read-only
 birthday(u);         // lent, changed in place
-archive(u);          // moved in
+archive(store, u);   // moved in
 greet(u);            // error: `u` was moved into `archive`,
                      //        which stores it in `store` (line 10)
                      // help: pass `u.clone()` to keep your copy
@@ -97,7 +100,7 @@ const cfg = app.config;           // a borrow of the field
 cfg.retries += 1;                 // changes app.config in place
 
 const kept = users[0];
-archive(kept);                    // error: `users[0]` is inside `users` and
+archive(store, kept);             // error: `users[0]` is inside `users` and
                                   //        cannot be moved out
                                   // help: `users[0].clone()` or `users.remove(0)`
 ```
@@ -173,7 +176,25 @@ function older(a: User, b: User): User {
 - **To hand over ownership instead**, mark the parameter `own`, or return a
   new object.
 - **In a signature with no body**, a borrowed result is written `ref`:
-  `get(id: u64): ref User?`. An unmarked result is owned.
+  `get(id: u64): ref User?`. An unmarked result is owned. A `ref` result is
+  assumed to borrow from every parameter that is not `own`, so all of them
+  are protected while it is in use.
+- **A result is borrowed on every path or owned on every path.** Mixing the
+  two is a compile error that suggests `.clone()`:
+
+```ts
+function getOrGuest(reg: Registry, id: u64): User {
+  return reg.get(id) ?? { name: "guest", age: 0 };
+  // error: one path returns a borrow of `reg`, the other a new object
+  // help: `reg.get(id)?.clone() ?? { name: "guest", age: 0 }`
+}
+```
+
+- **An `async` function always returns an owned value.** Its result is
+  delivered after the call has ended, so it cannot point into an argument.
+- **A temporary lives as long as the local that borrows from it.** In
+  `const first = loadUsers()[0]`, the array returned by `loadUsers()` is
+  kept until `first` is last used.
 
 ## Rule 4: a borrow never goes into a field or a collection
 
@@ -219,6 +240,21 @@ users.push(newUser);              // ok: the borrow is over
 The `push` in the first version could move the array's storage and leave
 `first` pointing at freed memory. This is the bug the rule exists to stop.
 
+**Narrowing ends when the value might have changed.** After
+`if (typeof s.v === "string")` or `if (s.nick !== null)`, the compiler
+treats the value as checked only until the next change to it, or to anything
+that contains it. Passing it to a function that changes it counts.
+
+```ts
+if (s.nick !== null) {
+  rename(s);                    // `rename` changes `s`
+  s.nick.trim();                // error: `s.nick` may be null again; check it again
+}
+```
+
+TypeScript keeps the narrowing here. Jolt cannot, because a stale check
+would read memory as the wrong type.
+
 The same rule covers the arguments of a call:
 
 ```ts
@@ -241,6 +277,8 @@ For the last case the standard library provides `accts.swap(i, j)` and
 
 ## Rule 6: loops and closures
 
+### Loops
+
 A `for...of` loop borrows the collection for the whole loop. The loop
 variable borrows each element.
 
@@ -250,9 +288,26 @@ for (const u of users) {
   users.push(u.clone());        // error: `users` is borrowed by the loop
 }
 
-for (const u of users) u.age += 1;      // changes each element in place
-for (const u of users) archive(u);      // moves each element: consumes `users`
+for (const u of users) u.age += 1;          // changes each element in place
+for (const [id, user] of registry) { ... }  // destructured names borrow too
 ```
+
+A loop that keeps its elements takes the whole collection, so it is allowed
+only on a collection the code owns. Elements the body does not keep are
+freed when the loop ends.
+
+```ts
+for (const u of users) archive(store, u);   // ok if `users` is ours: it is consumed
+for (const u of this.users) archive(store, u);
+// error: `this.users` is borrowed and cannot be emptied this way
+// help: `this.users.drain()` takes the elements and leaves an empty array
+```
+
+`map.keys()`, `map.values()`, `array.entries()` and the like can be used
+directly in a `for...of` or a method chain. They cannot be stored in a
+variable, because they would be objects holding a borrow.
+
+### Closures
 
 A closure borrows what it uses for as long as the closure itself is only a
 local or an argument. A closure that is kept (returned, stored in a field,
@@ -276,6 +331,37 @@ function counter(): () => number {
   return () => { n += 1; return n; };    // kept, so `n` lives in the closure
 }
 ```
+
+Three further rules keep closures safe.
+
+**A borrow handed to a callback stays inside the callback.** The callback
+may not return it or assign it to a variable declared outside. Otherwise it
+would outlive the call that lent it.
+
+```ts
+let oldest: User? = null;
+users.forEach((u) => { if (oldest === null || u.age > oldest.age) oldest = u; });
+// error: `u` is borrowed for this call only and cannot be stored in `oldest`
+// help: use a `for...of` loop, where the borrow lasts as long as `users` is unchanged
+```
+
+**A kept closure takes its variables with it, numbers and strings
+included.** In TypeScript the closure and the code outside share the
+variable. In Jolt they cannot, so using it outside afterwards is an error
+whenever either side changes it.
+
+```ts
+let clicks = 0;
+button.onClick = () => { clicks += 1; };   // kept: `clicks` now belongs to the closure
+console.log(clicks);                       // error: `clicks` was taken by the closure
+                                           // help: use `new Shared(0)` to share a counter
+```
+
+**Calling a stored function counts as changing it.** A kept closure may
+carry state, and its type does not say whether calling it alters that state.
+So a method that calls `this.onClick(e)` changes `this`, and two tasks may
+not call the same stored function at once. A closure passed straight to a
+function as an argument is not affected: there the compiler sees its body.
 
 ## Rule 7: memory is freed when the owner's scope ends
 

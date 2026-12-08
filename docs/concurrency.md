@@ -18,7 +18,8 @@ cores.
 ## Starting tasks
 
 Calling an `async` function starts a task, as in TypeScript. `await` waits
-for it.
+for it. As in TypeScript, the function runs on the caller's task until its
+first `await`; from there it may continue on any core.
 
 ```ts
 type Price = Result<number, HttpError>;
@@ -109,6 +110,16 @@ console.log(stats.read((s) => s.uploaded));
   the length of the callback and released on every exit path.
 - **No `await` inside the callback.** It is not an `async` function, so a
   lock can never be held while a task is paused.
+- **Nothing borrowed leaves the callback.** `read` and `update` return owned
+  values only: a number, a string, or a `.clone()`. A pointer into the shared
+  object would outlive the lock.
+
+```ts
+const n = stats.read((s) => s.uploaded);        // ok: a number is copied out
+const tags = cfg.read((c) => c.tags);           // error: `c.tags` is borrowed from inside the lock
+const tags = cfg.read((c) => c.tags.clone());   // ok
+```
+
 - **Freed with the last handle.**
 
 The same type lets a stored callback change state:
@@ -135,22 +146,32 @@ const counts = await Promise.all(files.map((f) => spawn(() => countWords(f))));
 
 These are checked at compile time. They are what Rust contributes.
 
-**Rule A: a task borrows only while it is being awaited.**
+**Rule A: a task borrows only inside the `await` that creates it.**
 
-- Awaited where it is created, a task may borrow from the caller. The caller
-  is paused until it finishes, so the borrow cannot be misused.
-- Kept for later, a task must own what it uses, so those values are moved
-  into it.
+A promise whose task borrows from the caller may exist only as a temporary
+inside one `await` expression. Inside that expression it may be written
+directly, placed in an array literal, or produced by a callback, and handed
+to `Promise.all`, `Promise.allSettled`, `Promise.race` or `timeout`. The
+caller is paused until the whole expression finishes, so the borrows cannot
+be misused.
+
+A promise that is given a name, stored, returned or passed anywhere else
+must own what its task uses, so those values are moved into it.
 
 ```ts
-const price = await fetchPrice(client, "bolt");   // borrows `client`
+const price = await fetchPrice(client, "bolt");            // borrows `client`
+const [a, b] = await Promise.all([                         // both borrow `client`
+  fetchPrice(client, "bolt"), fetchPrice(client, "nut"),
+]);
 
-const pending = fetchPrice(client, "bolt");       // `client` moves into the task
+const pending = fetchPrice(client, "bolt");       // named: `client` moves into the task
 const other = await fetchPrice(client, "nut");    // error: `client` was moved into `pending`
 ```
 
 **Rule B: tasks running at the same time may read the same value, but not
-change it.**
+change it.** Calling a stored function counts as changing it (see
+[ownership](ownership.md), rule 6), so two tasks may not call the same kept
+closure.
 
 ```ts
 let done = 0;
@@ -167,16 +188,19 @@ write the same memory, or read it while another writes.
 
 A `Promise` owns its task. This is what keeps resources from leaking.
 
-- **Dropping a promise cancels its task** at its next `await`. Everything the
-  task owned is freed and disposed: sockets closed, files closed, memory
-  returned.
-- **A promise cannot be ignored.** Calling an async function and doing nothing
-  with the promise is a compile error.
+- **Dropping a promise cancels its task.** Everything the task owned is
+  freed and disposed: sockets closed, files closed, memory returned.
+- **A promise must be used.** Calling an async function and doing nothing
+  with the promise is a compile error. So is giving it a name and then
+  neither awaiting it, returning it nor storing it on every path.
 
 ```ts
 sendMetrics();                    // error: this promise is not used
 await sendMetrics();              // wait for it
 this.metrics = sendMetrics();     // or keep it: it runs as long as its owner lives
+
+const logged = audit(req.id);     // error: `logged` is never awaited or kept,
+return respond(req);              //        so `audit` would be cancelled here
 ```
 
 ```ts
@@ -189,6 +213,45 @@ try await Promise.all(files.map((f) => upload(f)));
 
 In JavaScript and Go the losing work carries on in the background. In Jolt it
 stops.
+
+### When a cancelled task actually stops
+
+A task can only stop at an `await`. This matters for safety: a task that
+borrows from its caller must be completely finished before the caller moves
+on and frees what was borrowed.
+
+- **`Promise.all`, `Promise.race`, `timeout` and the end of a scope do not
+  continue until every cancelled task has really stopped.**
+- **An `async` task** stops at its next `await`, which is normally at once.
+- **A plain function run with `spawn` has no `await` and cannot be stopped
+  early.** If it borrows from the caller, the caller waits for it to finish,
+  so `timeout` around it does not cut it short. If it owns its data, the
+  caller moves on immediately and the work is abandoned to finish and clean
+  up by itself.
+
+```ts
+// Borrows `image`: safe, but the caller waits for `resize` however long it takes.
+const small = await timeout(1000, spawn(() => resize(image)));
+
+// Owns its copy: the caller gets `Err(TimeoutError)` after one second.
+const copy = image.clone();
+const small = await timeout(1000, spawn(() => resize(copy)));
+```
+
+### Keeping a changing set of tasks
+
+A server has one task per connection and no fixed list of them. `TaskGroup`
+owns such a set. Adding a task starts it; finished tasks are removed; when
+the group is dropped, every task still in it is cancelled.
+
+```ts
+async function serve(listener: Listener): Promise<void> {
+  const tasks = new TaskGroup();
+  for await (const conn of listener) {
+    tasks.add(handle(conn));          // `conn` moves into the task
+  }
+}                                     // leaving `serve` stops every connection
+```
 
 ## Waiting on several things
 
@@ -244,12 +307,16 @@ Neither of these is a memory bug, and Go and Rust do not prevent them either.
   `update` on a handle from inside its own `update` is detected and stops the
   program.
 - **Leaks through cycles.** Two shared objects holding handles to each other
-  are never freed. Break the loop with `Weak<T>`, from `handle.weak()`.
+  are never freed. The same happens when a task is stored inside a `Shared`
+  that the task itself holds a handle to: neither is ever dropped, so the
+  task never stops. Break the loop with `Weak<T>`, from `handle.weak()`.
 
 ## Differences from TypeScript
 
 - Tasks run on several cores.
-- A promise that is dropped cancels its task; a promise cannot be ignored.
+- A promise that is dropped cancels its task; a promise must be awaited,
+  returned or stored.
+- A cancelled task that borrows is waited for before the caller continues.
 - There are no `.then()` chains. Use `await`.
 - Tasks cannot change captured variables. Use `Shared`.
 

@@ -71,7 +71,8 @@ import { Server } from "http";
 
 - **Relative paths** import from the same package, **`std/...`** from the
   standard library, and **a bare name** from a dependency.
-- **Named exports only.** There is no `export default`.
+- **Named exports only.** There is no `export default`. The one default
+  import is for an embedded file, described below.
 - **No import cycles.** Two modules cannot import each other.
 - **Nothing runs on import.** A module's top level holds only declarations:
   `function`, `class`, `type`, `interface`, `enum`, and `const` with a value
@@ -86,9 +87,13 @@ function buildCrcTable(): u32[256] { ... }
 const CRC_TABLE = buildCrcTable();      // computed while compiling, free at run time
 ```
 
-The last rule means a program has no hidden global state and no start-up
-order to get wrong. State is created in `main` and passed to what needs it,
-or wrapped in a `Shared<T>` and handed out.
+A module-level `const` is read-only all the way down. `CRC_TABLE[0] = 1` and
+`CONFIG.tags.push("x")` are compile errors, because every task can see the
+value at once. A local `const` only stops reassignment, as in TypeScript.
+
+Together these rules mean a program has no hidden global state and no
+start-up order to get wrong. State is created in `main` and passed to what
+needs it, or wrapped in a `Shared<T>` and handed out.
 
 ## The program entry
 
@@ -107,7 +112,9 @@ function main(): Result<void, IoError> {
 `main` prints the error and exits with a failure code.
 
 `console`, `process.argv`, `process.env` and `process.exit` are available
-everywhere without an import, as in Node.
+in the application's own code without an import, as in Node. A dependency
+needs a permission to use them. See
+[what a dependency is allowed to do](#what-a-dependency-is-allowed-to-do).
 
 ## Tests
 
@@ -137,7 +144,7 @@ test("gives up after the time limit", async () => {
 
 | Module         | Contains                                                   |
 | -------------- | ---------------------------------------------------------- |
-| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `process`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `Pool`, `Handle`, `isolate` |
+| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `process`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `Pool`, `Handle`, `isolate`, `StringPos`, `View` |
 | `std/fs`       | Files and directories                                      |
 | `std/net`      | TCP and UDP sockets                                        |
 | `std/time`     | Clocks, durations, `sleep`, `timeout`                      |
@@ -167,7 +174,9 @@ The program then ships as one file with nothing to install beside it.
 
 `jolt build` produces a single self-contained executable with no runtime to
 install, as Go does. `--target` builds for a different operating system or
-CPU from the same machine.
+CPU from the same machine. While the compiler emits C, this needs a C
+compiler for the target; the `jolt` tool downloads one the first time a
+target is used.
 
 ## What a dependency is allowed to do
 
@@ -178,12 +187,13 @@ with permissions, an idea taken from Deno and applied at compile time.
 A dependency can compute, and nothing else, unless the application grants
 more:
 
-| Permission | Allows importing            |
-| ---------- | --------------------------- |
-| `fs`       | `std/fs`                    |
-| `net`      | `std/net`                   |
-| `os`       | `std/os`, `process.env`     |
-| `unsafe`   | `unsafe` code and `std/mem` |
+| Permission | Allows                                                    |
+| ---------- | --------------------------------------------------------- |
+| `fs`       | `std/fs`                                                  |
+| `net`      | `std/net`                                                 |
+| `os`       | `std/os`, `process.argv`, `process.env`, `process.exit`   |
+| `io`       | `console`, and reading standard input                     |
+| `unsafe`   | `unsafe` code and `std/mem`                               |
 
 ```json
 "dependencies": {
@@ -192,9 +202,15 @@ more:
 }
 ```
 
-Here `yaml` cannot touch files, the network, the environment or raw memory,
-and neither can anything it depends on. If a later version starts importing
-`std/net`, the build fails and says so:
+Here `yaml` cannot touch files, the network, the environment, the terminal
+or raw memory.
+
+**A package cannot pass on more than it was given.** Everything `yaml`
+depends on is limited to what `yaml` itself was granted, however those
+packages are declared further down. So the application's `jolt.json` is the
+one place that decides what each part of the program may reach.
+
+If a later version starts importing `std/net`, the build fails and says so:
 
 ```
 error: package `yaml` 0.5.0 imports `std/net`, which it is not allowed to use
@@ -202,9 +218,14 @@ error: package `yaml` 0.5.0 imports `std/net`, which it is not allowed to use
 ```
 
 This works because a package has no other way to reach the outside world:
-nothing runs on import, there are no globals to reach through, and without
-the `unsafe` permission it cannot call C. The application's own code may use
-everything.
+nothing runs on import, module-level values are read-only so there is no
+shared state to reach through, `console` and `process` are gated like any
+other import, and without the `unsafe` permission it cannot call C. The
+application's own code may use everything.
+
+A value the application hands to a dependency is still usable by it: a
+package given an open `File` can write to it without the `fs` permission.
+Permissions limit what a package can reach on its own, not what it is given.
 
 ## Publishing a library
 

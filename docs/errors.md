@@ -86,6 +86,20 @@ In every case the variable holds the plain value afterwards. There is no
 - **An arrow gives the value.** As in any arrow function, `return` inside it
   returns from the arrow, not from the function around it.
 
+Four rules decide how `catch` is read, so no line has two meanings:
+
+- **`catch` applies to the call on its left**, including its `await`:
+  `await fetchUser(id) catch guest` handles the awaited result.
+- **`catch {` always starts a block.** For an empty object as the fallback,
+  write `catch ({})`.
+- **`catch (e) =>` is always the handler.** For a fallback that is itself a
+  function, wrap it: `catch ((x) => x)`.
+- **The fallback is one value, not a longer expression.** `f() catch 0 + 1`
+  is `(f() catch 0) + 1`. Use brackets for anything else.
+
+`try` and `catch` on the same call is a compile error, since `catch` already
+handled it.
+
 ### The same forms cover the other cases
 
 ```ts
@@ -197,13 +211,26 @@ function as its own task and, if that task hits a bug, reports it to the
 caller as an ordinary error. This follows Erlang's "let it crash".
 
 ```ts
-for await (const conn of listener) {
+async function serveOne(conn: Connection): Promise<void> {
   const r = await isolate(() => handle(conn));
   if (!r.ok) console.error(`request failed: ${r.error.message}`);
 }
+
+async function serve(listener: Listener): Promise<void> {
+  const requests = new TaskGroup();
+  for await (const conn of listener) requests.add(serveOne(conn));
+}
 ```
 
+Each connection gets its own task, so a slow request does not hold up the
+others. `TaskGroup` is described in [concurrency](concurrency.md).
+
 - The failed task is stopped and everything it owned is freed and disposed.
+- **The function given to `isolate` may own values and read borrowed ones. It
+  may not change a value it borrowed.** If it could, a bug halfway through
+  would leave that value half-changed in the hands of the caller. State that
+  must be changed from inside goes in a `Shared`, which the next point
+  protects.
 - A `Shared` value the task was in the middle of updating is marked damaged,
   and later access to it is itself a bug, so half-finished changes are never
   read.

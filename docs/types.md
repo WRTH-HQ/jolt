@@ -26,25 +26,41 @@ const big: u64 = 18_000_000_000;
 ## Numbers
 
 - **`number` is `f64`.** The two names are interchangeable.
-- **Literals take their type from context.** `let x = 5` is a `number`, as in
-  TypeScript. `const n: i32 = 5` or `arr[5]` makes the same literal an
-  integer.
-- **Integers become `number` automatically** when mixed with one, so the
-  everyday cases work as in TypeScript:
+- **`/` always gives a `number`,** as in TypeScript, whatever the types of
+  its operands. Whole-number division is a method:
 
 ```ts
-const average = total / items.length;     // number / usize: fine, gives a number
-const ratio = hits / (hits + misses);     // two integers: see the next point
+const ratio = done.length / all.length;     // 0.5: a number, as in TypeScript
+const mid = (lo + hi).div(2);               // integer division: usize
+const rest = count % 10;                    // remainder stays an integer
 ```
 
-- **`/` on two integers gives an integer.** `7 / 2` is `3.5` when the values
-  are `number` and `3` when they are `i32`. Write `(hits as number) / total`
-  for a fraction.
-- **Other conversions are written with `as`, and are checked.** Converting a
-  `number` to an integer, or one integer type to a smaller one, stops the
-  program if the value does not fit. Nothing is silently cut off.
+- **An integer becomes a `number` automatically** when mixed with one, and a
+  smaller integer becomes a larger one of the same kind (`u8` to `u32`,
+  `i16` to `i64`). Both are exact. Every other conversion is written with
+  `as`.
+- **`as` is checked.** Converting to an integer type stops the program if
+  the value is out of range or is not a whole number. Round first when that
+  is what you mean: `Math.floor(x) as i32`.
+- **A number literal takes the type the code needs.** `const n: i32 = 5`
+  makes it an `i32`. A `let` variable started with a whole-number literal
+  takes its type from how the variable is used, and is a `number` if nothing
+  decides otherwise. This is what makes the ordinary counting loop work:
+
+```ts
+for (let i = 0; i < items.length; i++) {    // `i` is a usize: compared with a length,
+  sum += items[i];                          // and used as an index
+}
+
+let total = 0;                              // a number: nothing asks for an integer
+```
+
 - **Integer overflow is always checked.** See
   [low-level programming](low-level.md) for arithmetic that wraps on purpose.
+- **Searches return `null`, not `-1`.** `items.indexOf(x)` is a `usize?`.
+  Comparing it with `-1` is a compile error that suggests `=== null`.
+- **Negative positions count from the end** in `at(-1)` and `slice(-2)`, as
+  in JavaScript.
 
 ## Strings
 
@@ -62,23 +78,37 @@ Under the hood a copy shares the same text buffer and bumps a thread-safe
 counter. String literals cost nothing to copy. The buffer is freed when the
 last copy goes away. Strings cannot form cycles, so this never leaks.
 
-Strings are UTF-8, where JavaScript's are UTF-16. Most methods behave the
-same (`includes`, `startsWith`, `indexOf`, `split`, `trim`, `toUpperCase`,
-`padStart`, template literals). Three things differ, and each is a compile
-error or a stop, never a different answer:
+Strings are UTF-8, where JavaScript's are UTF-16. A position in a string is
+therefore not a plain number. It has its own type, `StringPos`, which comes
+from searching or stepping and can only be used on the string it came from.
 
 ```ts
 const s = "héllo";
 
-s.length;                         // error: use `byteLength`, or count characters
-s.byteLength;                     // 6
-[...s].length;                    // 5: iterating gives characters, as in JavaScript
-for (const ch of s) { ... }       // "h", "é", "l", "l", "o"
+const at = s.indexOf("l");        // StringPos?
+if (at !== null) {
+  s.slice(s.start, at);           // "hé"
+  s.slice(at);                    // "llo"
+}
 
-s[1];                             // error: strings are not indexed; iterate, or search and slice
-s.slice(0, s.indexOf("l"));       // "hé": offsets are bytes, and always come from a search
-s.slice(0, 2);                    // stops: byte 2 is in the middle of "é"
+for (const ch of s) { ... }       // "h", "é", "l", "l", "o": characters, as in JavaScript
+[...s].length;                    // 5
+s.byteLength;                     // 6
+
+s.length;                         // error: use `byteLength`, or count characters
+s[1];                             // error: strings are not indexed
+s.slice(0, 3);                    // error: a position must come from the string
+s.first(3);                       // "hél": the first three characters
 ```
+
+The methods that take no positions behave as in JavaScript: `includes`,
+`startsWith`, `endsWith`, `split`, `trim`, `replace`, `toUpperCase`,
+`padStart` (its width counts characters), template literals.
+
+This is stricter than Rust and Go, which accept byte offsets and stop the
+program on a bad one. It follows from the principle that a difference from
+TypeScript must be a compile error: `"héllo".slice(0, 3)` would otherwise
+compile and return something different.
 
 ## Removed: `any`, `unknown`, `undefined`
 
@@ -105,8 +135,11 @@ type User = {
 function find(id: u64): User? { ... }
 function greet(name: string, title: string?): string { ... }
 
-const ids: (u64?)[] = [1, null, 3];
+const ids: u64?[] = [1, null, 3];     // an array of optional numbers
+const maybe: u64[]? = null;           // an optional array
 ```
+
+`?` and `[]` apply left to right, like `[]` in TypeScript.
 
 The TypeScript form `x?: string` is a compile error with a fix-it that
 rewrites it to `x: string?`.
@@ -182,23 +215,59 @@ function area(s: Shape): number {
 }
 ```
 
+- Narrowing lasts until the value might have changed. See
+  [ownership](ownership.md), rule 5.
 - A `switch` over a union must cover every case, or the code does not
   compile. Adding a case to `Shape` points out every `switch` that needs
   updating.
 - A string literal union such as `"asc" | "desc"` compiles to a small
   integer. `enum` works as in TypeScript.
 
-## Arrays
+## Arrays, `Map` and `Set`
 
-- `T[]` is the growable array from TypeScript, with the same methods.
+- `T[]` is the growable array from TypeScript, with the same method names.
 - `T[N]` is a fixed-size array stored inline with no heap allocation, for
   buffers and low-level work. See [low-level programming](low-level.md).
+- `Map` and `Set` keep insertion order, as in JavaScript.
+- Keys are compared by contents, like `===`. Two objects with the same
+  fields are the same key, where JavaScript would treat them as two.
+- `sort()` needs a comparator unless the elements are strings. JavaScript
+  sorts numbers as text by default (`[10, 9, 1].sort()` gives `[1, 10, 9]`),
+  so Jolt asks for `sort((a, b) => a - b)`.
+
+### Methods that build a new array
+
+In TypeScript `filter`, `slice`, `concat` and spread build a new array whose
+elements are the same objects as the old one. Jolt objects have one owner,
+so that cannot work the same way for arrays of objects. What happens depends
+on the element type and on what is done with the result:
+
+| Elements | Result is only read, in the same expression or loop | Result is kept |
+| -------- | ---------------------------------------------------- | -------------- |
+| Numbers, strings, other copied types | Nothing is copied | Copied, as in TypeScript |
+| Objects | Nothing is copied or moved | The chosen elements are moved out and the original array is consumed |
+
+```ts
+for (const u of users.filter((u) => u.age >= 18)) { ... }   // reads: `users` untouched
+const names = users.filter((u) => u.active).map((u) => u.name);   // reads: builds only `names`
+
+const adults = users.filter((u) => u.age >= 18);   // kept: takes the adults, `users` is consumed
+console.log(users.length);                         // error: `users` was consumed by `filter`
+                                                   // help: `users.clone().filter(...)` to keep both
+```
+
+A program that compiles never sees two arrays that both contain the same
+object, so there is no difference from TypeScript to observe. `map` always
+builds new values and leaves its source alone.
 
 ## Objects, classes, generics
 
 See [objects, interfaces, classes and generics](objects.md).
 
 ## Not supported
+
+`x as T ? a : b` is read as a conditional, as in TypeScript. Write
+`x as (T?)` to convert to an optional type.
 
 These TypeScript features depend on a dynamic runtime:
 

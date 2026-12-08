@@ -138,6 +138,17 @@ function work(): void {
 }                          // tmp disposed here, on every exit path
 ```
 
+Three rules make cleanup run exactly once:
+
+- **Only the compiler calls it.** `tmp[Symbol.dispose]()` in your own code is
+  a compile error. To clean up early, end the scope or pass the value to a
+  function that takes it.
+- **It may change `this` but not give it away.** Moving `this`, or a field
+  out of `this`, inside the method is a compile error. After the method
+  returns, the fields are cleaned up in turn.
+- **It cannot fail.** It returns `void`, so a `Result` inside it has to be
+  handled there, as `catch {}` does above.
+
 ## Equality
 
 `===` and `!==` compare contents. `==` and `!=` are removed; the compiler
@@ -154,6 +165,8 @@ a === b;                   // true: same contents
 - **`Shared<T>` handles** are equal when they refer to the same object, which
   is the TypeScript meaning.
 - **Functions** cannot be compared.
+- **`Map` keys and `Set` members** are matched the same way, by contents. Two
+  separate `{ x: 1, y: 2 }` objects are one key. In TypeScript they are two.
 
 ## Generics
 

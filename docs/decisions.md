@@ -20,7 +20,9 @@ Every decision below is tested against these five, in this order.
    Jolt uses it.
 2. **Differences are compile errors.** Where Jolt cannot behave like
    TypeScript, the code must fail to compile with a message that says what to
-   write instead. The same code must never silently do something else.
+   write instead. The same code must never silently do something else. The
+   known exceptions are listed under
+   [where the same code differs](#where-the-same-code-still-differs).
 3. **Safe by default.** Memory bugs, data races and leaked resources are
    prevented by the compiler. The escape hatch is opt-in per package.
 4. **Costs are visible.** Heap allocation always shows in a type name, and
@@ -86,13 +88,22 @@ principle it follows.
 
 | Topic | Decision | Why |
 | ----- | -------- | --- |
-| Integers with `number` | An integer converts to `number` automatically when mixed with one. The reverse needs `as`. | `sum / items.length` must work (1). Widening is exact up to 2^53, the same limit TypeScript has. |
-| Integer division | `/` on two integers gives an integer. | Choosing an integer type is already opting in to systems behaviour; every systems language does this. |
-| `as` | Checked: a value that does not fit stops the program. | No silent truncation (3). |
+| Integers with `number` | An integer converts to `number` automatically when mixed with one, and a smaller integer to a larger one of the same kind. Everything else needs `as`. | `sum / items.length` must work (1). Widening is exact up to 2^53, the same limit TypeScript has. |
+| Division | `/` always gives a `number`. Whole-number division is `a.div(b)`. | `items.length / 2` gives `2.5` in TypeScript and must not quietly give `2` here (2). |
+| `as` | Checked: a value that does not fit, or is not a whole number, stops the program. | No silent truncation (3). |
+| Number literals | `let i = 0` takes its type from how `i` is used, and is a `number` if nothing decides. | The ordinary `for (let i = 0; i < arr.length; i++)` loop must compile (1). |
+| Searches | `indexOf` and similar return `null` when nothing is found, not `-1`. | `-1` does not fit an unsigned index, and comparing with it becomes a compile error (2). |
 | Truthiness | A condition must be a `boolean` or an optional object. `if (count)` and `if (name)` are errors. | `0` and `""` being false is a known bug source, and an error is better than a guess (2). |
 | `arr[i]` and `arr.at(i)` | `arr[i]` out of range is a bug and stops the program. `arr.at(i)` returns `T?`. | TypeScript returns `undefined`, which Jolt does not have (2). `at` already exists in JavaScript. |
-| String length | Strings are UTF-8. `s.length` is an error; use `s.byteLength` or iterate characters. | JavaScript counts UTF-16 units, so any `length` would differ silently (2). |
-| `slice` | Copies, as in TypeScript; the compiler skips the copy when the result is only read. `view(a, b)` gives a window that can change the original. | Same behaviour as TypeScript by default (2), zero-copy when it matters. |
+| Strings | UTF-8. `s.length` and `s[i]` are errors. A position in a string is a `StringPos` that comes from a search, never a plain number. | JavaScript counts UTF-16 units, so any numeric position would differ silently (2). |
+| `slice`, `filter`, spread on arrays | The result is a separate array. Numbers and strings are copied. Objects are never copied: a result that is only read borrows them, and a result that is kept takes them and uses up the source. | Same visible behaviour as TypeScript where it can be (2), and no hidden object copies (4). |
+| Views | `view(a, b)` gives a `View<T>`, a window that can change the original and cannot grow. | Zero-copy access to part of a buffer without confusing it with an array. |
+| `Map` and `Set` | Keep insertion order, as in JavaScript. Keys match by contents. | Iteration order is something programs come to depend on (2). Content keys follow from `===`. |
+| `sort()` | Needs a comparison function, except on strings. | JavaScript sorts numbers as text by default: `[10, 9].sort()` gives `[10, 9]`. An error is better than either answer (2). |
+| Closures | A borrow handed to a callback cannot leave it. A closure that is kept takes the variables it uses. Calling a stored function counts as changing it. | Closes three holes found in review; see [ownership](ownership.md). |
+| Module-level `const` | Read-only all the way down. | Every task can see it, so changing it would be a data race (3). |
+| Cleanup | `[Symbol.dispose]()` is called only by the compiler, cannot give `this` away, and cannot fail. | Cleanup must run exactly once (3). |
+| Layout attributes | A type with `@layout`, `@packed` or `@align` is its own type, not interchangeable with a plain object of the same shape. Packed fields are copied, never borrowed. | The same bytes must not be read under two layouts (3). |
 | Heap allocation | Always named in the type: `T[]`, `string`, `Map`, `Set`, `Box<T>`, `Shared<T>`, `Promise<T>`, stored functions. Mixed interface values and recursive fields need `Box<T>`. | Costs are visible (4). Replaces the earlier automatic boxing. |
 | `catch` | A third form, `catch (e) => { ...; return fallback; }`, computes a fallback. | Logging and carrying on was impossible with the two original forms. |
 | Module level | Only declarations and compile-time constants. No module-level `let`, no code that runs on import. | Removes global mutable state and import-order bugs (3). |
@@ -101,7 +112,7 @@ principle it follows.
 | `unsafe` | A prefix word like `try` and `await`: `unsafe write(fd, p, n)`. Also a block form. | Consistent with the other prefix words (5). |
 | Attributes | TypeScript decorator syntax: `@extern("C")`, `@layout("C")`, `@inline`. | Familiar syntax (1). |
 | Tests | `test("name", () => { expect(x).toEqual(y); })`, run by the built-in tool. | The shape every JS test runner uses (1). |
-| Compiler | Written in TypeScript first, emitting C. Rewritten in Jolt later. | Contributors are TypeScript developers, and TypeScript source ports to Jolt almost line for line. See [roadmap](roadmap.md). |
+| Compiler | Written in TypeScript first, emitting C. Rewritten in Jolt later. | Contributors are TypeScript developers. The later port is real work, since a compiler's trees and graphs must move to `Pool` and `Handle`. See [roadmap](roadmap.md). |
 
 ## Adopted from other languages
 
@@ -135,6 +146,33 @@ The last one is a goal for the optimizer, not a language rule.
 | Optional garbage collector | Nim, D | Two memory models split every library in two |
 | Full compile-time generics | Zig | Powerful, but errors appear far from their cause |
 
+## Where the same code still differs
+
+Principle 2 holds everywhere it can be enforced by a compile error. These are
+the places where TypeScript code compiles in Jolt and behaves differently.
+They are few, and each is a deliberate choice.
+
+| Code | TypeScript | Jolt | Why it is not an error |
+| ---- | ---------- | ---- | ---------------------- |
+| `a === b` on objects | Same object | Same contents | Agreed design: there is no object identity without `Shared` |
+| `map.get({ x: 1 })` | Never found | Found if a key has those contents | Follows from `===` |
+| `"a" < "b"`, `names.sort()` | Compares UTF-16 units | Compares Unicode characters | Differs only for emoji and rare scripts, where Jolt's order is the correct one |
+| `arr[i]` out of range | `undefined` | Stops the program | There is no `undefined`; `arr.at(i)` gives `T?` |
+| `250 + 10` in a `u8` | No such type | Stops the program | Only reachable by choosing an integer type |
+| A promise nobody awaits | Keeps running | Compile error, or cancelled when dropped | A task must not outlive its owner |
+
+## Review history
+
+The design was read once by an independent reviewer whose only job was to
+break it. It found seven places where the rules as written accepted unsafe
+code, and nine where TypeScript code would have compiled and given a
+different answer. All were fixed in the rules; none needed new syntax. The
+largest changes were to closures, to borrowing tasks and cancellation, to
+integer division, and to string positions.
+
+A design on paper cannot be proven sound by reading. The next review should
+be of a working checker.
+
 ## Still unproven
 
 These rules are designed but can only be validated by building the checker.
@@ -144,6 +182,19 @@ These rules are designed but can only be validated by building the checker.
   the real cause.
 - **Borrow tracking for locals and results** without lifetime annotations.
 - **Borrowing tasks.** Proving that a promise which borrows is awaited before
-  the borrow ends, including through helpers such as `map`.
+  the borrow ends. The rule was narrowed to the cases that can be checked in
+  one expression, and may turn out too narrow for real programs.
+- **How much ordinary TypeScript survives.** Each fix above rejects some code
+  a TypeScript developer would write. Whether the remainder still feels like
+  home can only be judged by porting real programs.
 - **Speed.** "Close to Rust" is the target the design allows, not a
-  measurement.
+  measurement. Four costs are known in advance and Rust pays none of them by
+  default:
+  - overflow checks on every integer operation, which also stop some loops
+    from being vectorised;
+  - a thread-safe counter touched on every string copy;
+  - a task for every `async` call that is not awaited on the spot;
+  - a lock on every `Shared` access.
+
+  "Faster than Go" is plausible because there is no garbage collector.
+  "Equal to Rust" should not be promised.

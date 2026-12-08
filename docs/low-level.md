@@ -24,26 +24,37 @@ type Packet = {
 `T[]` is the growable array TypeScript developers know. `T[N]` is for when
 the size is known and allocation matters.
 
+Sizes read left to right, the same way `T[][]` does: `number[3][3]` is three
+rows of three, and `u8[4][2]` is two rows of four bytes each. `grid[1]` is a
+row, `grid[1][2]` is one number.
+
 ## Bytes and views
 
 `Bytes` is an alias for `u8[]`.
 
-`slice` copies, as in TypeScript. The compiler skips the copy when the result
-is only read, so passing a slice to a function costs nothing:
+`slice` gives a new, separate array, as in TypeScript. Changing the result
+never changes the original. When the result is only read and the original is
+not changed while the result is in use, the compiler skips the copy. That is
+an optimisation only: the program behaves exactly as if the copy was made.
 
 ```ts
 const sum = checksum(packet.slice(4, 20));    // no copy: only read
 ```
 
-`view` gives a window onto the original that can change it:
+`view` gives a window onto the original that can change it. Its type is
+`View<T>`:
 
 ```ts
-const header = buffer.view(0, 4);
+const header = buffer.view(0, 4);             // View<u8>
 header[0] = 0x7f;                             // writes into `buffer`
 ```
 
-A view is a borrow, so it follows the borrow rules: `buffer` cannot be
-resized while `header` is in use.
+- A view has a length, indexing, `for...of` and `view` (a smaller window). It
+  has no `push`, `pop` or any other method that changes the length, because
+  it does not own the memory.
+- A view is a borrow, so it follows the borrow rules: `buffer` cannot be
+  resized, moved or read through another name while `header` is in use, and a
+  view cannot be stored in a field or a collection.
 
 ## Integer arithmetic
 
@@ -92,6 +103,19 @@ type Counter = { value: u64 };
 
 `sizeof<T>()` and `alignof<T>()` give a type's size and alignment as
 compile-time constants.
+
+Two rules keep these attributes safe:
+
+- **A type with a layout attribute is its own type.** Ordinary object types
+  with the same fields are interchangeable. A `Timespec` is not: a plain
+  `{ seconds: i64; nanos: i64 }` is converted to it field by field where one
+  is expected, and the two never share memory. Otherwise the same bytes could
+  be read under two different layouts.
+- **Fields of a `@packed` type are copied in and out, never borrowed.** A
+  packed field may sit at an address its type cannot be read from directly,
+  so `header.length` reads a copy and `header.length = 5` writes one, and
+  passing `header.length` to a function that changes its argument is a
+  compile error.
 
 ## `Box<T>`
 
@@ -143,6 +167,10 @@ the pointer:
 ```ts
 const n = unsafe write(fd, data.ptr(), data.length);
 ```
+
+`unsafe` covers the one expression to its right, arguments included, and
+stops at the next operator: in `unsafe f(x) + g(y)` only `f(x)` is covered.
+For more than one statement, write a block: `unsafe { ... }`.
 
 ### Raw pointers
 
