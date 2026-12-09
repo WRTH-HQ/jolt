@@ -1,0 +1,13 @@
+// types #union-types: a `typeof` check joined to a `null` check with `||`
+function show(value: string | number | null): string {
+  if (typeof value === "string" || value === null) {
+    const text: string? = value;
+    return text ?? "none";
+  }
+  return `n${value * 2}`;
+}
+
+function main() {
+  // prints: s none n4
+  console.log(show("s"), show(null), show(2));
+}

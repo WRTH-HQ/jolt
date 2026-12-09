@@ -1,0 +1,10 @@
+// types #union-types: a `typeof` check or a `null` check leaves `null` in
+function show(value: string | number | null): string {
+  if (typeof value === "string" || value === null) {
+    // error: type-mismatch
+    return value;
+  }
+  return "number";
+}
+
+function main() {}

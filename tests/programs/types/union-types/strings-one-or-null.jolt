@@ -1,0 +1,15 @@
+// types #union-types: a check for one string joined to a `null` check with `||`
+type Mode = "fast" | "slow" | "off";
+
+function show(mode: Mode?): string {
+  if (mode === null || mode === "off") {
+    const off: "off"? = mode;
+    return off === null ? "unset" : "off";
+  }
+  return mode;
+}
+
+function main() {
+  // prints: unset off fast
+  console.log(show(null), show("off"), show("fast"));
+}
