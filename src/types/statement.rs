@@ -193,7 +193,7 @@ impl Checker<'_> {
             }
             Stmt::Unsafe(_) => self.unbuilt_statement(span, "unsafe", "`unsafe` blocks"),
             Stmt::ForOf { .. } => self.unbuilt_statement(span, "for", "`for...of` loops"),
-            Stmt::Switch { subject, cases } => self.switch(body, id, *subject, cases),
+            Stmt::Switch { subject, cases } => self.switch(body, *subject, cases),
             Stmt::Import(_) => self.unbuilt_statement(span, "import", "imports"),
             Stmt::ExportList { .. } => self.unbuilt_statement(span, "export", "export lists"),
         }
@@ -262,13 +262,14 @@ impl Checker<'_> {
 
     /// Checks a `switch`. Returns whether the statement after it can run.
     // basics #switch
-    fn switch(&mut self, body: &mut Body, id: StmtId, subject: ExprId, cases: &[Case]) -> bool {
+    fn switch(&mut self, body: &mut Body, subject: ExprId, cases: &[Case]) -> bool {
         let tree = self.tree;
         let subject_span = tree.expr_span(subject);
         let subject_ty = self.value(body, subject);
-        // A case starts after any of the values, and after the case in
-        // front of it or straight from the top.
-        let known = self.before_switch(body, id);
+        let tests: Vec<ExprId> = cases.iter().filter_map(|case| case.test).collect();
+        // A case starts from the top, after any of the values, or after
+        // the case in front of it.
+        let from_top = self.before_cases(body, &tests);
         body.breakables.push(Breakable {
             is_loop: false,
             left: false,
@@ -279,7 +280,6 @@ impl Checker<'_> {
         let mut default = None;
         // What holds in a `default`: none of the cases matched.
         // types #optional, types #union-types
-        let tests: Vec<ExprId> = cases.iter().filter_map(|case| case.test).collect();
         let shown_by_cases = tests
             .iter()
             .map(|&test| self.shown_by_case(subject, test, &tests));
@@ -288,6 +288,7 @@ impl Checker<'_> {
         let mut runs_off_end = false;
         for case in cases {
             let mut shown = Vec::new();
+            let after_case_in_front = mem::replace(&mut body.known, from_top.clone());
             match case.test {
                 Some(test) => {
                     let fits = self.expect(body, test, subject_ty, |described| {
@@ -311,14 +312,16 @@ impl Checker<'_> {
                     }
                 }
             }
-            body.known.clone_from(&known);
+            if runs_off_end {
+                body.known.retain(|fact| after_case_in_front.contains(fact));
+            }
             body.known.extend(shown);
             runs_off_end = true;
             for &stmt in &case.body {
                 runs_off_end &= self.stmt(body, stmt);
             }
         }
-        let at_end = mem::replace(&mut body.known, known);
+        let at_end = mem::replace(&mut body.known, from_top);
         let switch = body.breakables.pop().expect("pushed above");
         let covered =
             default.is_some() || self.covers_every_value(body, subject, subject_ty, &values);
@@ -330,12 +333,11 @@ impl Checker<'_> {
             ways_out.push(at_end);
         }
         if !covered {
-            let mut passed_over = body.known.clone();
-            passed_over.extend(no_case);
-            ways_out.push(passed_over);
+            ways_out.push(Self::with_facts(&body.known, no_case));
         }
-        body.known
-            .extend(Self::known_on_every_way(ways_out).unwrap_or_default());
+        if let Some(known) = Self::known_on_every_way(ways_out) {
+            body.known = known;
+        }
         switch.left || runs_off_end || cases.is_empty() || !covered
     }
 

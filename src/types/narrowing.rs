@@ -524,13 +524,15 @@ impl Checker<'_> {
         body.known.clone()
     }
 
-    /// Forgets, in front of a `switch`, what any part of it can change: a
-    /// case can start after any of the others. Returns what is still
-    /// known, which holds at every point of the `switch` and after it.
+    /// Forgets, in front of the cases of a `switch`, what working out
+    /// their values can change. Returns what is still known, which holds
+    /// where a case starts from the top.
     // ownership #5
-    pub(super) fn before_switch(&self, body: &mut Body, switch: StmtId) -> Known {
+    pub(super) fn before_cases(&self, body: &mut Body, tests: &[ExprId]) -> Known {
         let mut changes = Changes::default();
-        self.changes_in_stmt(switch, &mut changes);
+        for &test in tests {
+            self.changes_in_expr(test, &mut changes);
+        }
         body.known.retain(|fact| !fact.ends_with(&changes));
         body.known.clone()
     }
