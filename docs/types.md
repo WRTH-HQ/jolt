@@ -307,6 +307,11 @@ user!.name;                       // checked at run time; stops if null
   objects of a union apart, as in `(shape = next()).kind === "circle"`.
   After a loop, what was shown on every way out of it holds: at each
   `break`, and where its condition was found false.
+
+  The right side of `??` stands in for the left one, so it is a value the
+  left side can hold. A type or a string that a check has ruled out of the
+  left side may be written there again: the result is then all that the
+  left side is declared to hold.
 - **A chain stops at the first `null`.** In `user?.address.city`, the `.`
   after the `?.` reads on only where there was a `user`, and the whole
   chain is `null` where there was none. A field that may itself be `null`
