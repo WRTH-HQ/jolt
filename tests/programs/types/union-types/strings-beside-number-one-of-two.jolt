@@ -1,4 +1,4 @@
-// types #union-types: `===` with one of several strings shows a string and rules none out
+// types #union-types: `===` with one of several strings leaves the other strings beside the other types
 type Width = "auto" | "full" | number;
 
 function name(width: Width): string {
