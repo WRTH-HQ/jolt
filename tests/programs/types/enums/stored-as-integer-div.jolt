@@ -1,0 +1,12 @@
+// types #enums: `div` on a value of an enum stored as an integer type
+enum Heat: i8 {
+  Cold = -1,
+  Warm = 5,
+}
+
+function main() {
+  const heat = Heat.Warm;
+  const ten: i8 = 10;
+  // prints: 2 2 -5
+  console.log(heat.div(2), ten.div(heat), heat.div(Heat.Cold));
+}
