@@ -5,33 +5,10 @@ use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::source::Span;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, CatchHandler, Expr, ExprId, Function, FunctionBody, FunctionId,
-    FunctionKind, Modifiers, Param, Pattern, PostfixOp, Property, PropertyName, TypeId, UnaryOp,
+    FunctionKind, Modifiers, Param, Pattern, Place, Placed, PostfixOp, Property, PropertyName,
+    TypeId, UnaryOp,
 };
 use crate::token::{Keyword, Punct, TemplatePart, TokenKind};
-
-/// The precedence of the comparison operators, which `as` shares.
-const COMPARISON: u8 = 8;
-
-fn precedence(op: BinaryOp) -> u8 {
-    match op {
-        BinaryOp::NullishOr => 1,
-        BinaryOp::Or => 2,
-        BinaryOp::And => 3,
-        BinaryOp::BitOr => 4,
-        BinaryOp::BitXor => 5,
-        BinaryOp::BitAnd => 6,
-        BinaryOp::Equal | BinaryOp::NotEqual => 7,
-        BinaryOp::Less
-        | BinaryOp::Greater
-        | BinaryOp::LessEqual
-        | BinaryOp::GreaterEqual
-        | BinaryOp::Instanceof => COMPARISON,
-        BinaryOp::ShiftLeft | BinaryOp::ShiftRight | BinaryOp::ShiftRightUnsigned => 9,
-        BinaryOp::Add | BinaryOp::Subtract => 10,
-        BinaryOp::Multiply | BinaryOp::Divide | BinaryOp::Remainder => 11,
-        BinaryOp::Power => 12,
-    }
-}
 
 impl Parser<'_> {
     pub(super) fn parse_expression(&mut self) -> ExprId {
@@ -176,7 +153,10 @@ impl Parser<'_> {
         let mut left = self.parse_operand();
         loop {
             let token = self.peek();
-            if self.is_word(0, "as") && !token.newline_before && COMPARISON >= min_precedence {
+            if self.is_word(0, "as")
+                && !token.newline_before
+                && BinaryOp::COMPARISON >= min_precedence
+            {
                 self.bump();
                 let ty = self.parse_type_after_as();
                 left = self
@@ -187,7 +167,7 @@ impl Parser<'_> {
             let Some((op, length)) = self.binary_operator() else {
                 return left;
             };
-            if precedence(op) < min_precedence {
+            if op.precedence() < min_precedence {
                 return left;
             }
             if let TokenKind::Punct(loose @ (Punct::EqEq | Punct::NotEq)) = token.kind {
@@ -197,9 +177,9 @@ impl Parser<'_> {
                 self.bump();
             }
             let right_precedence = if op == BinaryOp::Power {
-                precedence(op)
+                op.precedence()
             } else {
-                precedence(op) + 1
+                op.precedence() + 1
             };
             let right = self.parse_binary(right_precedence);
             left = self
@@ -625,7 +605,14 @@ impl Parser<'_> {
                 Expr::Array(elements)
             }
             TokenKind::Punct(Punct::LBrace) => {
-                let properties = self.delimited(Punct::LBrace, Punct::RBrace, Self::parse_property);
+                let properties = self.delimited(Punct::LBrace, Punct::RBrace, |parser| {
+                    let start = parser.start();
+                    let node = parser.parse_property();
+                    Placed {
+                        place: Place(parser.span_from(start)),
+                        node,
+                    }
+                });
                 Expr::Object(properties)
             }
             _ => {

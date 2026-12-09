@@ -40,6 +40,23 @@ impl PartialEq for Name {
     }
 }
 
+/// Where something is written. Places never differ when trees are compared.
+#[derive(Debug, Clone, Copy)]
+pub struct Place(pub Span);
+
+impl PartialEq for Place {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+/// A node that is not in an array of its own, with where it is written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed<T> {
+    pub place: Place,
+    pub node: T,
+}
+
 #[derive(Debug)]
 struct Arena<T> {
     nodes: Vec<T>,
@@ -78,7 +95,6 @@ pub struct Tree {
     symbols: Vec<String>,
     symbol_ids: HashMap<String, Symbol>,
     comments: Vec<Span>,
-    /// The statements at the top of the file, in order.
     root: Vec<StmtId>,
 }
 
@@ -107,20 +123,54 @@ impl Tree {
             && self.root == other.root
     }
 
-    pub(crate) fn expr(&self, id: ExprId) -> &Expr {
+    pub fn expr(&self, id: ExprId) -> &Expr {
         &self.exprs.nodes[id.0 as usize]
     }
 
-    pub(crate) fn expr_span(&self, id: ExprId) -> Span {
+    pub fn expr_span(&self, id: ExprId) -> Span {
         self.exprs.spans[id.0 as usize]
     }
 
-    pub(crate) fn ty(&self, id: TypeId) -> &Type {
+    pub fn ty(&self, id: TypeId) -> &Type {
         &self.types.nodes[id.0 as usize]
     }
 
-    pub(crate) fn type_span(&self, id: TypeId) -> Span {
+    pub fn type_span(&self, id: TypeId) -> Span {
         self.types.spans[id.0 as usize]
+    }
+
+    pub fn stmt(&self, id: StmtId) -> &Stmt {
+        &self.stmts.nodes[id.0 as usize]
+    }
+
+    pub fn stmt_span(&self, id: StmtId) -> Span {
+        self.stmts.spans[id.0 as usize]
+    }
+
+    pub fn pattern(&self, id: PatternId) -> &Pattern {
+        &self.patterns.nodes[id.0 as usize]
+    }
+
+    pub fn pattern_span(&self, id: PatternId) -> Span {
+        self.patterns.spans[id.0 as usize]
+    }
+
+    pub fn function(&self, id: FunctionId) -> &Function {
+        &self.functions[id.0 as usize]
+    }
+
+    pub fn text(&self, symbol: Symbol) -> &str {
+        &self.symbols[symbol.0 as usize]
+    }
+
+    /// The statements at the top of the file, in order.
+    pub fn root(&self) -> &[StmtId] {
+        &self.root
+    }
+
+    /// Every comment in the file, in order.
+    pub fn comments(&self) -> &[Span] {
+        &self.comments
     }
 
     pub(crate) fn add_expr(&mut self, expr: Expr, span: Span) -> ExprId {
@@ -198,7 +248,7 @@ pub enum Expr {
         values: Vec<ExprId>,
     },
     Array(Vec<Argument>),
-    Object(Vec<Property>),
+    Object(Vec<Placed<Property>>),
     Function(FunctionId),
     Unary {
         op: UnaryOp,
@@ -341,6 +391,60 @@ pub enum BinaryOp {
     Power,
 }
 
+impl BinaryOp {
+    /// The precedence of the comparison operators, which `as` shares.
+    pub const COMPARISON: u8 = 8;
+
+    /// How tightly the operator binds: a higher number binds tighter.
+    pub fn precedence(self) -> u8 {
+        match self {
+            Self::NullishOr => 1,
+            Self::Or => 2,
+            Self::And => 3,
+            Self::BitOr => 4,
+            Self::BitXor => 5,
+            Self::BitAnd => 6,
+            Self::Equal | Self::NotEqual => 7,
+            Self::Less
+            | Self::Greater
+            | Self::LessEqual
+            | Self::GreaterEqual
+            | Self::Instanceof => Self::COMPARISON,
+            Self::ShiftLeft | Self::ShiftRight | Self::ShiftRightUnsigned => 9,
+            Self::Add | Self::Subtract => 10,
+            Self::Multiply | Self::Divide | Self::Remainder => 11,
+            Self::Power => 12,
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::NullishOr => "??",
+            Self::Or => "||",
+            Self::And => "&&",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::BitAnd => "&",
+            Self::Equal => "===",
+            Self::NotEqual => "!==",
+            Self::Less => "<",
+            Self::Greater => ">",
+            Self::LessEqual => "<=",
+            Self::GreaterEqual => ">=",
+            Self::Instanceof => "instanceof",
+            Self::ShiftLeft => "<<",
+            Self::ShiftRight => ">>",
+            Self::ShiftRightUnsigned => ">>>",
+            Self::Add => "+",
+            Self::Subtract => "-",
+            Self::Multiply => "*",
+            Self::Divide => "/",
+            Self::Remainder => "%",
+            Self::Power => "**",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignOp {
     Assign,
@@ -360,7 +464,7 @@ pub enum Type {
     Bool(bool),
     Number(Symbol),
     String(Symbol),
-    Object(Vec<TypeMember>),
+    Object(Vec<Placed<TypeMember>>),
     Tuple(Vec<TypeId>),
     Array(TypeId),
     FixedArray {
@@ -552,6 +656,7 @@ pub enum Stmt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Case {
+    pub place: Place,
     /// `None` is `default:`.
     pub test: Option<ExprId>,
     pub body: Vec<StmtId>,
@@ -587,7 +692,7 @@ pub enum ItemKind {
         name: Name,
         type_params: Vec<TypeParam>,
         extends: Vec<TypeId>,
-        members: Vec<TypeMember>,
+        members: Vec<Placed<TypeMember>>,
     },
     TypeAlias {
         name: Name,
@@ -596,7 +701,7 @@ pub enum ItemKind {
     },
     Enum {
         name: Name,
-        members: Vec<EnumMember>,
+        members: Vec<Placed<EnumMember>>,
     },
 }
 
@@ -618,7 +723,7 @@ pub struct Class {
     pub name: Name,
     pub type_params: Vec<TypeParam>,
     pub implements: Vec<TypeId>,
-    pub members: Vec<ClassMember>,
+    pub members: Vec<Placed<ClassMember>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

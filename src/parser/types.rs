@@ -3,7 +3,9 @@
 use super::core::Parser;
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::source::Span;
-use crate::syntax::{ArrayLength, Mode, ResultType, Type, TypeId, TypeMember, TypeParam};
+use crate::syntax::{
+    ArrayLength, Mode, Place, Placed, ResultType, Type, TypeId, TypeMember, TypeParam,
+};
 use crate::token::{Keyword, Punct, TokenKind};
 
 impl Parser<'_> {
@@ -251,14 +253,19 @@ impl Parser<'_> {
     }
 
     /// Reads the `{ ... }` of an object type or an interface.
-    pub(super) fn parse_type_members(&mut self) -> Vec<TypeMember> {
+    pub(super) fn parse_type_members(&mut self) -> Vec<Placed<TypeMember>> {
         let closer = self.closer();
         let mut members = Vec::new();
         if !self.expect(Punct::LBrace) {
             return members;
         }
         while !self.at(Punct::RBrace) && !self.at_eof() && !self.recovering {
-            members.push(self.parse_type_member());
+            let start = self.start();
+            let node = self.parse_type_member();
+            members.push(Placed {
+                place: Place(self.span_from(start)),
+                node,
+            });
             let next = self.peek();
             let separated = self.eat(Punct::Semicolon) || self.eat(Punct::Comma);
             if !separated && !self.at(Punct::RBrace) && !next.newline_before {

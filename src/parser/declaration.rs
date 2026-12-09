@@ -5,8 +5,8 @@ use super::core::Parser;
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::syntax::{
     Attribute, Class, ClassMember, Declarator, EnumMember, Function, FunctionBody, FunctionId,
-    FunctionKind, Item, ItemKind, Mode, Modifiers, Name, Param, Pattern, PatternId, Stmt, StmtId,
-    VariableKind, Visibility,
+    FunctionKind, Item, ItemKind, Mode, Modifiers, Name, Param, Pattern, PatternId, Place, Placed,
+    Stmt, StmtId, VariableKind, Visibility,
 };
 use crate::token::{Keyword, Punct, TokenKind};
 
@@ -271,8 +271,12 @@ impl Parser<'_> {
         self.expect(Punct::LBrace);
         while !self.at(Punct::RBrace) && !self.at_eof() {
             let before = self.position;
-            if let Some(member) = self.parse_class_member() {
-                members.push(member);
+            let start = self.start();
+            if let Some(node) = self.parse_class_member() {
+                members.push(Placed {
+                    place: Place(self.span_from(start)),
+                    node,
+                });
             }
             if self.recovering {
                 self.synchronize();
@@ -399,9 +403,13 @@ impl Parser<'_> {
         self.bump();
         let name = self.name("an enum name");
         let members = self.delimited(Punct::LBrace, Punct::RBrace, |parser| {
+            let start = parser.start();
             let name = parser.name("a member name");
             let value = parser.eat(Punct::Eq).then(|| parser.parse_assignment());
-            EnumMember { name, value }
+            Placed {
+                place: Place(parser.span_from(start)),
+                node: EnumMember { name, value },
+            }
         });
         ItemKind::Enum { name, members }
     }

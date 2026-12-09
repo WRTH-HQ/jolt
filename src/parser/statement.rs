@@ -1,7 +1,9 @@
 //! Statements, and recovery after a statement that could not be read.
 
 use super::core::Parser;
-use crate::syntax::{Case, ExprId, Import, ImportName, ImportNames, Item, ItemKind, Stmt, StmtId};
+use crate::syntax::{
+    Case, ExprId, Import, ImportName, ImportNames, Item, ItemKind, Place, Stmt, StmtId,
+};
 use crate::token::{Keyword, Punct, TokenKind};
 
 impl Parser<'_> {
@@ -253,6 +255,7 @@ impl Parser<'_> {
         let mut cases = Vec::new();
         self.expect(Punct::LBrace);
         while !self.at(Punct::RBrace) && !self.at_eof() && !self.recovering {
+            let start = self.start();
             let test = if self.eat_keyword(Keyword::Case) {
                 Some(self.parse_expression())
             } else if self.eat_keyword(Keyword::Default) {
@@ -271,7 +274,11 @@ impl Parser<'_> {
             {
                 body.push(self.parse_statement_and_recover());
             }
-            cases.push(Case { test, body });
+            cases.push(Case {
+                place: Place(self.span_from(start)),
+                test,
+                body,
+            });
         }
         if !self.recovering {
             self.expect(Punct::RBrace);
