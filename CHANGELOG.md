@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.1
+
+The compiler now works out which parameters a function changes, from its
+body and the functions it calls. With that, one object can be passed for
+two parameters of a call when the function only reads them, and is
+reported as `passed-twice`, with the line that changes it, when the
+function changes or keeps either.
+
+feat:
+- check the objects one call is passed together (5b7cd83)
+
+test:
+- one object passed for two parameters (6bd5059)
+
+docs:
+- let one object be read through two parameters (136cb1f)
+- note the check of a call's arguments (d92290d)
+
 ## v0.2.0
 
 First release of the ownership milestone. A named object can now be stored
