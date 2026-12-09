@@ -342,8 +342,27 @@ function area(s: Shape): number {
 }
 ```
 
+- **A value of one of the types fits the union.** So does a union of some
+  of the same types. Going the other way takes a check first.
+- **`typeof` tells which type a value holds.** It gives `"number"` for
+  every number type, `"boolean"`, `"string"`, and `"object"` for an object.
+  Its own type is the [set of the strings](#a-fixed-set-of-strings) it can
+  give for that value, so a misspelt name and a check for a type the union
+  does not hold are compile errors.
+- **A check narrows.** Where `typeof x === "string"` is true, `x` is a
+  `string`, and where it is false `x` is one of the other types. `!==`,
+  `else`, `!`, `&&`, `||`, `? :` and leaving early with `return` all work
+  as in TypeScript. Giving the variable a new value makes it the type of
+  that value.
 - Narrowing lasts until the value might have changed. See
   [ownership](ownership.md), rule 5.
+- **A union holds one number type at most.** `typeof` says `"number"` for
+  each of them, so `i32 | number` could not be told apart.
+- **Before a check, a union can be compared with `===`, printed and joined
+  into a string.** Each of those works for every type it can hold.
+  Anything else is a compile error that asks for the check.
+- **It is stored as a small number that says which type it holds, and room
+  for the largest of them.**
 - **The field that tells the cases apart cannot be assigned.** `s.kind =
   "square"` would leave a circle's data under a square's label. Assign a
   whole new value instead: `s = { kind: "square", side: 2 }`.
