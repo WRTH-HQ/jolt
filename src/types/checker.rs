@@ -14,7 +14,7 @@ use super::bits::BitOperand;
 use super::enums::{EnumValue, Enums};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
-use super::optional::Optionals;
+use super::optional::{self, Optionals};
 use super::string_set::StringSets;
 use super::ty::{Enum, Object, Optional, Type, Union};
 use super::undecided::Decisions;
@@ -188,6 +188,11 @@ impl Types {
     /// Whether one of the types a union holds is an object.
     pub fn holds_object(&self, union: Union) -> bool {
         self.unions.holds_object(union)
+    }
+
+    /// Whether a value of the type can be an object.
+    pub fn can_be_object(&self, ty: Type) -> bool {
+        optional::can_be_object(&self.optionals, &self.unions, ty)
     }
 
     /// The type of a union that a value of type `found` is held as.

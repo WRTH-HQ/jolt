@@ -6,7 +6,6 @@ use std::fmt;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::literal;
-use crate::names::Definition;
 use crate::source::Span;
 use crate::syntax::{
     self, Argument, BinaryOp, Expr, ExprId, ItemKind, Name, Placed, PostfixOp, Property,
@@ -731,12 +730,17 @@ impl Checker<'_> {
         if self.exprs.get(&id) == Some(&Type::Error) {
             return;
         }
-        if taker == Taker::Return && self.is_local(id) {
-            return;
-        }
-        let what = match taker {
-            Taker::Declaration => "a second name for an object",
-            Taker::Place | Taker::Return => "moving an object that has a name",
+        let moved_from = self.lent_path(id);
+        let is_parameter = |path: &Path| self.parameters.contains(&path.root);
+        let what = match (taker, moved_from) {
+            (Taker::Declaration, _) => "a second name for an object",
+            (Taker::Return, Some(path)) if is_parameter(&path) => {
+                "returning a parameter or a part of one"
+            }
+            // Whether the object is there to move is a question for the
+            // ownership rules.
+            (Taker::Place | Taker::Return, Some(_)) => return,
+            (Taker::Place | Taker::Return, None) => "picking the object that moves",
         };
         self.unbuilt(self.tree.expr_span(id), what);
     }
@@ -897,15 +901,6 @@ impl Checker<'_> {
                 op: PostfixOp::NonNull,
                 operand,
             } => self.is_new_object(*operand),
-            _ => false,
-        }
-    }
-
-    /// Whether the expression names a variable declared in the function
-    /// being checked, which a `return` ends the life of.
-    fn is_local(&self, id: ExprId) -> bool {
-        match self.names.definition(id) {
-            Some(Definition::Variable(variable)) => !self.parameters.contains(&variable),
             _ => false,
         }
     }

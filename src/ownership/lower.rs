@@ -1,0 +1,470 @@
+//! Reads a function's body into its flow.
+
+use crate::names::{Definition, Names, VariableId};
+use crate::path::Path;
+use crate::syntax::{
+    Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, ItemKind, Pattern,
+    PostfixOp, Property, Stmt, StmtId, Tree, UnaryOp,
+};
+use crate::types::Types;
+
+use super::flow::{Block, Flow, Step, Taker};
+
+/// A loop or a `switch`: the blocks a `continue` and a `break` go to.
+struct Breakable {
+    continues_at: Option<usize>,
+    breaks_to: usize,
+}
+
+struct Lowering<'a> {
+    tree: &'a Tree,
+    names: &'a Names,
+    types: &'a Types,
+    flow: Flow,
+    current: usize,
+    breakables: Vec<Breakable>,
+}
+
+/// The flow of `function`, which has a body.
+pub(super) fn flow_of(tree: &Tree, names: &Names, types: &Types, function: FunctionId) -> Flow {
+    let mut lowering = Lowering {
+        tree,
+        names,
+        types,
+        flow: Flow::default(),
+        current: 0,
+        breakables: Vec::new(),
+    };
+    lowering.block();
+    let function = tree.function(function);
+    for param in &function.params {
+        if let Some(default) = param.default {
+            lowering.value(default);
+        }
+    }
+    match function.body {
+        FunctionBody::Block(body) => lowering.stmt(body),
+        FunctionBody::Expr(body) => lowering.taken(body, Taker::Return),
+        FunctionBody::None => {}
+    }
+    lowering.flow
+}
+
+impl Lowering<'_> {
+    fn block(&mut self) -> usize {
+        self.flow.blocks.push(Block::default());
+        self.flow.blocks.len() - 1
+    }
+
+    fn step(&mut self, step: Step) {
+        self.flow.blocks[self.current].steps.push(step);
+    }
+
+    fn goes_to(&mut self, next: usize) {
+        self.flow.blocks[self.current].next.push(next);
+    }
+
+    /// Ends the current block with a jump to `target`. What is written
+    /// after the jump is in a block nothing leads to.
+    fn jump(&mut self, target: usize) {
+        self.goes_to(target);
+        self.current = self.block();
+    }
+
+    /// Starts a block that the current one runs into.
+    fn next_block(&mut self) -> usize {
+        let next = self.block();
+        self.goes_to(next);
+        self.current = next;
+        next
+    }
+
+    fn path(&self, id: ExprId) -> Option<Path> {
+        Path::held_by(self.tree, self.names, id)
+    }
+
+    /// The path whose object the expression gives away where its value is
+    /// taken for good.
+    fn object_path(&self, id: ExprId) -> Option<Path> {
+        let path = self.path(id)?;
+        self.types.can_be_object(self.types.of(id)).then_some(path)
+    }
+
+    fn stmt(&mut self, id: StmtId) {
+        match self.tree.stmt(id) {
+            Stmt::Expr(expr) => self.value(*expr),
+            Stmt::Block(stmts) | Stmt::Unsafe(stmts) => {
+                for &stmt in stmts {
+                    self.stmt(stmt);
+                }
+            }
+            Stmt::Item(item) => {
+                let ItemKind::Variable { declarators, .. } = &item.kind else {
+                    return;
+                };
+                for declarator in declarators {
+                    let variable = self.names.binding(declarator.pattern);
+                    let Some(init) = declarator.init else {
+                        continue;
+                    };
+                    let into = variable.map_or(Taker::Object, |variable| {
+                        Taker::Place(Path::variable(variable))
+                    });
+                    self.taken(init, into);
+                    if let Some(variable) = variable {
+                        self.step(Step::Set(variable));
+                    }
+                }
+            }
+            Stmt::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.value(*condition);
+                let before = self.current;
+                self.next_block();
+                self.stmt(*then);
+                let after_then = self.current;
+                self.current = before;
+                self.next_block();
+                if let Some(otherwise) = otherwise {
+                    self.stmt(*otherwise);
+                }
+                let after = self.next_block();
+                self.flow.blocks[after_then].next.push(after);
+            }
+            Stmt::While { condition, body } => {
+                let head = self.next_block();
+                self.value(*condition);
+                let after = self.block();
+                self.goes_to(after);
+                self.next_block();
+                self.breakable(Some(head), after, |lowering| lowering.stmt(*body));
+                self.goes_to(head);
+                self.current = after;
+            }
+            Stmt::DoWhile { body, condition } => {
+                let start = self.next_block();
+                let (check, after) = (self.block(), self.block());
+                self.breakable(Some(check), after, |lowering| lowering.stmt(*body));
+                self.goes_to(check);
+                self.current = check;
+                self.value(*condition);
+                self.goes_to(start);
+                self.goes_to(after);
+                self.current = after;
+            }
+            Stmt::For {
+                init,
+                condition,
+                step,
+                body,
+            } => {
+                if let Some(init) = init {
+                    self.stmt(*init);
+                }
+                let head = self.next_block();
+                if let Some(condition) = condition {
+                    self.value(*condition);
+                }
+                let (turn_end, after) = (self.block(), self.block());
+                if condition.is_some() {
+                    self.goes_to(after);
+                }
+                self.next_block();
+                self.breakable(Some(turn_end), after, |lowering| lowering.stmt(*body));
+                self.goes_to(turn_end);
+                self.current = turn_end;
+                if let Some(step) = step {
+                    self.value(*step);
+                }
+                self.goes_to(head);
+                self.current = after;
+            }
+            Stmt::Switch { subject, cases } => {
+                self.value(*subject);
+                for case in cases {
+                    if let Some(test) = case.test {
+                        self.value(test);
+                    }
+                }
+                let (top, after) = (self.current, self.block());
+                if cases.iter().all(|case| case.test.is_some()) {
+                    self.goes_to(after);
+                }
+                for case in cases {
+                    // A case runs from the top, or on from the case above.
+                    let body = self.next_block();
+                    self.flow.blocks[top].next.push(body);
+                    self.breakable(None, after, |lowering| {
+                        for &stmt in &case.body {
+                            lowering.stmt(stmt);
+                        }
+                    });
+                }
+                self.goes_to(after);
+                self.current = after;
+            }
+            Stmt::Return(value) => {
+                if let Some(value) = value {
+                    self.taken(*value, Taker::Return);
+                }
+                self.current = self.block();
+            }
+            Stmt::Break => {
+                if let Some(breakable) = self.breakables.last() {
+                    self.jump(breakable.breaks_to);
+                }
+            }
+            Stmt::Continue => {
+                let loops = self.breakables.iter().rev();
+                if let Some(target) = loops.filter_map(|around| around.continues_at).next() {
+                    self.jump(target);
+                }
+            }
+            Stmt::Error
+            | Stmt::Empty
+            | Stmt::ForOf { .. }
+            | Stmt::Import(_)
+            | Stmt::ExportList { .. } => {}
+        }
+    }
+
+    fn breakable(
+        &mut self,
+        continues_at: Option<usize>,
+        breaks_to: usize,
+        body: impl FnOnce(&mut Self),
+    ) {
+        self.breakables.push(Breakable {
+            continues_at,
+            breaks_to,
+        });
+        body(self);
+        self.breakables.pop();
+    }
+
+    /// Runs `side` in a block that the code may skip.
+    fn maybe(&mut self, side: impl FnOnce(&mut Self)) {
+        let before = self.current;
+        self.next_block();
+        side(self);
+        let after = self.next_block();
+        self.flow.blocks[before].next.push(after);
+    }
+
+    /// Runs one of `first` and `second`.
+    fn either(&mut self, first: impl FnOnce(&mut Self), second: impl FnOnce(&mut Self)) {
+        let before = self.current;
+        self.next_block();
+        first(self);
+        let after_first = self.current;
+        self.current = before;
+        self.next_block();
+        second(self);
+        let after = self.next_block();
+        self.flow.blocks[after_first].next.push(after);
+    }
+
+    /// The steps that working out an expression takes, where its value is
+    /// read.
+    fn value(&mut self, id: ExprId) {
+        if let Some(path) = self.path(id) {
+            self.place(id);
+            self.step(Step::Use { path, at: id });
+            return;
+        }
+        match self.tree.expr(id) {
+            Expr::Template { values, .. } => {
+                for &value in values {
+                    self.value(value);
+                }
+            }
+            Expr::Object(properties) => {
+                for property in properties {
+                    match &property.node {
+                        Property::Field { value, .. } | Property::Shorthand { value, .. } => {
+                            self.taken(*value, Taker::Object);
+                        }
+                        Property::Spread(value) => self.value(*value),
+                        Property::Method { .. } => {}
+                    }
+                }
+            }
+            Expr::Array(elements) => {
+                for element in elements {
+                    self.value(element.value);
+                }
+            }
+            Expr::Unary {
+                op: UnaryOp::Increment | UnaryOp::Decrement,
+                operand,
+            }
+            | Expr::Postfix {
+                op: PostfixOp::Increment | PostfixOp::Decrement,
+                operand,
+            } => self.assigned(*operand, None),
+            Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => self.value(*operand),
+            Expr::Binary {
+                op: BinaryOp::And | BinaryOp::Or | BinaryOp::NullishOr,
+                left,
+                right,
+            } => {
+                self.value(*left);
+                self.maybe(|lowering| lowering.value(*right));
+            }
+            Expr::Binary { left, right, .. } => {
+                self.value(*left);
+                self.value(*right);
+            }
+            Expr::Assign { .. } => self.place(id),
+            Expr::Conditional {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.value(*condition);
+                self.either(
+                    |lowering| lowering.value(*then),
+                    |lowering| lowering.value(*otherwise),
+                );
+            }
+            Expr::As { value, .. } => self.value(*value),
+            Expr::Member { object, .. } => self.value(*object),
+            Expr::Index { object, index, .. } => {
+                self.value(*object);
+                self.value(*index);
+            }
+            Expr::Call { callee, args, .. } => self.call(*callee, args),
+            Expr::New { args, .. } => {
+                for argument in args {
+                    self.value(argument.value);
+                }
+            }
+            Expr::Error
+            | Expr::Name(_)
+            | Expr::This
+            | Expr::Null
+            | Expr::Bool(_)
+            | Expr::Number(_)
+            | Expr::String(_)
+            | Expr::Function(_)
+            | Expr::Catch { .. } => {}
+        }
+    }
+
+    /// The steps that working out an expression takes, where its value
+    /// goes into `into` for good.
+    fn taken(&mut self, id: ExprId, into: Taker) {
+        if let Some(path) = self.object_path(id) {
+            self.place(id);
+            self.step(Step::Move { path, at: id, into });
+            return;
+        }
+        match self.tree.expr(id) {
+            Expr::Conditional {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.value(*condition);
+                let other = into.clone();
+                self.either(
+                    |lowering| lowering.taken(*then, into),
+                    |lowering| lowering.taken(*otherwise, other),
+                );
+            }
+            Expr::Binary {
+                op: BinaryOp::NullishOr,
+                left,
+                right,
+            } => {
+                self.taken(*left, into.clone());
+                self.maybe(|lowering| lowering.taken(*right, into));
+            }
+            _ => self.value(id),
+        }
+    }
+
+    /// The steps that finding the place an expression names takes: none
+    /// for a variable or a field, and the assignment for `user.home = home`.
+    fn place(&mut self, id: ExprId) {
+        match self.tree.expr(id) {
+            Expr::Postfix { operand: inner, .. } | Expr::Member { object: inner, .. } => {
+                self.place(*inner);
+            }
+            Expr::Assign { op, target, value } => match op {
+                AssignOp::Assign => self.assigned(*target, Some(*value)),
+                AssignOp::Binary(BinaryOp::NullishOr) => {
+                    self.value(*target);
+                    self.maybe(|lowering| lowering.assigned(*target, Some(*value)));
+                }
+                AssignOp::Binary(_) => {
+                    self.value(*target);
+                    self.value(*value);
+                    self.assigned(*target, None);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// The steps of giving `target` a value: `value` when it is written,
+    /// and one worked out already when not.
+    fn assigned(&mut self, target: ExprId, value: Option<ExprId>) {
+        let path = Path::named_by(self.tree, self.names, target);
+        if let Some(value) = value {
+            self.taken(value, path.clone().map_or(Taker::Object, Taker::Place));
+        }
+        match path {
+            Some(path) if path.fields.is_empty() => self.step(Step::Set(path.root)),
+            Some(path) => self.step(Step::Use { path, at: target }),
+            None => {
+                if let Expr::Member { object, .. } = self.tree.expr(target) {
+                    self.value(*object);
+                }
+            }
+        }
+    }
+
+    fn call(&mut self, callee: ExprId, args: &[Argument]) {
+        let function = match self.names.definition(callee) {
+            Some(Definition::Function(function)) => Some(function),
+            _ => None,
+        };
+        if let Expr::Member { object, .. } = self.tree.expr(callee) {
+            self.value(*object);
+        }
+        for (param, argument) in args.iter().enumerate() {
+            let passed = function.zip(self.object_path(argument.value));
+            let Some((function, path)) = passed else {
+                self.value(argument.value);
+                continue;
+            };
+            self.place(argument.value);
+            self.step(Step::Pass {
+                path,
+                at: argument.value,
+                function,
+                param,
+            });
+        }
+    }
+}
+
+/// The variable of each parameter of `function`, where the parameter is
+/// one name.
+pub(super) fn parameters(
+    tree: &Tree,
+    names: &Names,
+    function: FunctionId,
+) -> Vec<Option<VariableId>> {
+    let params = tree.function(function).params.iter();
+    params
+        .map(|param| match tree.pattern(param.pattern) {
+            Pattern::Name(_) => names.binding(param.pattern),
+            _ => None,
+        })
+        .collect()
+}

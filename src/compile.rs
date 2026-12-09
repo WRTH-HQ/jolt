@@ -11,6 +11,7 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::link;
 use crate::names::{self, Names};
 use crate::nesting;
+use crate::ownership;
 use crate::parser;
 use crate::source::{SourceFile, Span};
 use crate::syntax::Tree;
@@ -70,11 +71,17 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types), Vec<Diagnostic>>
     let mut types = types::check(&parsed.tree, &names);
     let mut diagnostics = std::mem::take(&mut types.diagnostics);
     diagnostics.append(&mut names.diagnostics);
-    if diagnostics.is_empty() {
-        return Ok((parsed.tree, names, types));
+    if !diagnostics.is_empty() {
+        diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
+        return Err(diagnostics);
     }
-    diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
-    Err(diagnostics)
+    // The ownership rules are checked against types that have no errors.
+    let diagnostics = ownership::check(&parsed.tree, &names, &types);
+    if diagnostics.is_empty() {
+        Ok((parsed.tree, names, types))
+    } else {
+        Err(diagnostics)
+    }
 }
 
 // projects #the-program-entry

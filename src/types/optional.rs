@@ -11,6 +11,7 @@ use super::checker::{Body, Checker};
 use super::expression::Side;
 use super::object::Taker;
 use super::ty::{Optional, Type};
+use super::union::Unions;
 
 /// Every optional type of a program, each by the type it adds `null` to.
 #[derive(Debug, Default)]
@@ -35,6 +36,20 @@ impl Optionals {
     }
 }
 
+/// Whether a value of the type `ty` can be an object: the type is an
+/// object or a union that holds one, or either of those or `null`.
+pub(super) fn can_be_object(optionals: &Optionals, unions: &Unions, ty: Type) -> bool {
+    let ty = match ty {
+        Type::Optional(optional) => optionals.inner(optional),
+        ty => ty,
+    };
+    match ty {
+        Type::Object(_) => true,
+        Type::Union(union) => unions.holds_object(union),
+        _ => false,
+    }
+}
+
 impl Checker<'_> {
     /// `inner` with `null` added. A type that already has it stays as it
     /// is.
@@ -53,14 +68,9 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a value of the type can be an object: the type is an
-    /// object or a union that holds one, or either of those or `null`.
+    /// Whether a value of the type can be an object.
     pub(super) fn holds_object(&self, ty: Type) -> bool {
-        match self.without_null(ty) {
-            Type::Object(_) => true,
-            Type::Union(union) => self.unions.holds_object(union),
-            _ => false,
-        }
+        can_be_object(&self.optionals, &self.unions, self.resolve(ty))
     }
 
     /// The type written as `T?`, where `id` is all of it and `inner` is the
