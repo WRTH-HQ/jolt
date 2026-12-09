@@ -721,6 +721,10 @@ impl Checker<'_> {
         if !self.holds_object(ty) || self.is_new_object(id) {
             return;
         }
+        // The value has an error of its own, and one is enough.
+        if self.exprs.get(&id) == Some(&Type::Error) {
+            return;
+        }
         if taker == Taker::Return && self.is_local(id) {
             return;
         }
