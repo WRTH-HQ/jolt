@@ -1,0 +1,9 @@
+// projects #the-program-entry: a `%d` in the first of several arguments of `console.error`
+function main() {
+  const count = 5;
+  // error: format-in-log
+  console.error("%d failed", count);
+  // error: format-in-log
+  console.warn("%s", count);
+  console.info("100%", count);
+}

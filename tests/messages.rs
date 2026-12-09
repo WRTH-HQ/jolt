@@ -534,3 +534,24 @@ help: put the value in the text with `${}`, between backticks: `${count} items`
 ";
     assert_eq!(found, expected);
 }
+
+// projects #the-program-entry
+#[test]
+fn console_error_and_warn_write_to_the_error_output() {
+    let text = "\
+function main() {
+  console.error(\"failed\", 1);
+  console.log(\"shown\");
+  console.warn(\"careful\", { code: 2 });
+}
+";
+    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("console-error");
+    compile::build(&source, &program, false).expect("the program is correct");
+    let ran = Command::new(&program).output().expect("the program runs");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "shown\n");
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        "failed 1\ncareful { code: 2 }\n"
+    );
+}

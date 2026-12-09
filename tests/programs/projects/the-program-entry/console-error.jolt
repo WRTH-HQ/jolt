@@ -1,0 +1,9 @@
+// projects #the-program-entry: only `console.info` and `console.debug` write where `console.log` does
+function main() {
+  console.error("failed", 1);
+  console.warn("careful");
+  // prints: shown 2
+  console.info("shown", 2);
+  // prints: also
+  console.debug("also");
+}
