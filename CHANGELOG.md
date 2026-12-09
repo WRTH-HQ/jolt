@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.0.1
+
+feat:
+- add `jolt fmt`: one layout, no options
+- add `jolt fmt --check`, listing the files that would change
+- refuse a file whose comment cannot be kept (`comment-not-kept`)
+- refuse a file whose new layout would read as a different program
+
+fix:
+- word `comment-not-kept` for any position
+
+refactor:
+- record where fields, properties, enum members and cases are written
+
+test:
+- add layout tests for the formatter
+
+docs:
+- describe the layout under projects #formatting
+- make every piece of progress a release, with notes in this file
+
 ## v0.0.0
 
 feat:

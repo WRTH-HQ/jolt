@@ -184,7 +184,7 @@ Each milestone has its own range of version numbers; see
 | **1. Core** | `0.1.x` | Numbers, strings, functions, objects, unions, `T?`, type checking, LLVM output. `jolt run` works | A program compiles and runs |
 | **2. Ownership** | `0.2.x` | Moves, borrows in parameters, locals and results, mode inference, borrow tracking, closures, error messages. Includes a checker-only model of `spawn`, `Promise` and `await` with no runtime behind it | The central design: plain TypeScript-looking code is checked with no annotations, and the closure and task rules hold |
 | **3. Abstraction** | `0.3.x` | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose, compile-time constants | Real programs can be structured |
-| **4. Library** | `0.4.x` | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test`, `jolt fmt` | A useful command-line tool can be written |
+| **4. Library** | `0.4.x` | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test` | A useful command-line tool can be written |
 | **5. Concurrency** | `0.5.x` | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
 | **6. Low level** | `0.6.x` | `unsafe`, `Ptr`, `declare function`, layout attributes, `"runtime": "none"` | The standard library can be written in Jolt |
 | **7. Self-hosting** | `0.7.x` | The compiler rewritten in Jolt, built once by the Rust compiler and then by itself | Jolt can build a large real program: its own compiler |
@@ -208,7 +208,7 @@ Step 0, syntax, is being built.
 | Parser for the grammar in these documents | Done. Every code sample in `docs/` is read without error |
 | `jolt check <file>` | Reports syntax errors only |
 | Tests | Jolt programs under `tests/`, one folder per rule, and the reading rules in `tests/reading.rs` |
-| Formatter (`jolt fmt`) | Not started |
+| Formatter (`jolt fmt`) | Done, with the layout described under [formatting](projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
 | Syntax highlighting | Not started |
 | Code samples in `docs/` as tests | Not started: samples use `...` for left-out code |
 

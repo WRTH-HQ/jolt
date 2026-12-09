@@ -1,7 +1,7 @@
 # Jolt
 
-Status: early. The parser exists and reports syntax errors; nothing can be
-run yet. See [the roadmap](docs/roadmap.md#where-the-work-stands).
+Status: early. The parser and the formatter exist; nothing can be run yet.
+See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
 TypeScript's syntax, compiles to native code, and has no garbage collector.
@@ -147,6 +147,10 @@ cargo test
 
 ```bash
 cargo run -- check path/to/file.jolt
+```
+
+```bash
+cargo run -- fmt path/to/file.jolt
 ```
 
 `check` reads each file and reports its syntax errors. The tests are the
