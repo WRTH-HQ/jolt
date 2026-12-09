@@ -8,6 +8,7 @@ mod lexer;
 mod link;
 mod literal;
 mod names;
+mod nesting;
 pub mod parser;
 pub mod source;
 pub mod syntax;

@@ -47,6 +47,10 @@ impl Parser<'_> {
     }
 
     fn parse_union_type(&mut self, allow_optional: bool) -> TypeId {
+        self.nested(|parser| parser.parse_union_members(allow_optional))
+    }
+
+    fn parse_union_members(&mut self, allow_optional: bool) -> TypeId {
         let start = self.start();
         self.eat(Punct::Pipe);
         let first = self.parse_type_operand(allow_optional);
@@ -117,6 +121,7 @@ impl Parser<'_> {
                 }
                 _ => return ty,
             };
+            self.deepen();
             ty = self.tree.add_type(node, self.span_from(start));
         }
     }

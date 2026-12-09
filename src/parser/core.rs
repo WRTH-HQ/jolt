@@ -2,6 +2,7 @@
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::lexer;
+use crate::nesting;
 use crate::source::{SourceFile, Span};
 use crate::syntax::{Name, Symbol, Tree, TreeLength};
 use crate::token::{Keyword, Punct, Token, TokenKind};
@@ -25,6 +26,8 @@ pub fn parse(source: &SourceFile) -> Parsed {
         diagnostics: lexed.diagnostics,
         error_count: 0,
         recovering: false,
+        depth: 0,
+        stopped: false,
     };
     let root = parser.parse_file();
     parser.tree.set_root(root, lexed.comments);
@@ -49,6 +52,11 @@ pub(super) struct Parser<'s> {
     /// Set by an error the parser cannot read past. Errors are not reported
     /// while it is set. The statement loop clears it after skipping ahead.
     pub(super) recovering: bool,
+    /// How many parts of the code, one inside another, are being read.
+    depth: u32,
+    /// Set where the code nests too deep. Nothing after that is read or
+    /// reported.
+    stopped: bool,
 }
 
 /// A point the parser can return to after trying one reading of the tokens.
@@ -58,6 +66,7 @@ pub(super) struct Checkpoint {
     diagnostics: usize,
     error_count: usize,
     recovering: bool,
+    stopped: bool,
 }
 
 impl Parser<'_> {
@@ -210,7 +219,7 @@ impl Parser<'_> {
     /// Reports an error the parser can read past.
     pub(super) fn report(&mut self, diagnostic: Diagnostic) {
         self.error_count += 1;
-        if !self.recovering {
+        if !self.recovering && !self.stopped {
             self.diagnostics.push(diagnostic);
         }
     }
@@ -232,6 +241,41 @@ impl Parser<'_> {
         ));
     }
 
+    /// Reads a part of the code that sits inside the part being read.
+    pub(super) fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.depth;
+        self.deepen();
+        let part = read(self);
+        self.depth = outer;
+        part
+    }
+
+    /// Counts one more level for the part being read, as each operator of a
+    /// chain adds one. The level ends with the `nested` part around it.
+    // projects #commands
+    pub(super) fn deepen(&mut self) {
+        self.depth += 1;
+        if self.depth <= nesting::DEEPEST || self.stopped {
+            return;
+        }
+        let here = self.peek().span;
+        self.fail(
+            Diagnostic::new(
+                ErrorName::NestedTooDeep,
+                "the code is nested too deep here".to_owned(),
+                here,
+                "the compiler reads no deeper than this".to_owned(),
+            )
+            .with_help(
+                "give a part of it a name of its own: a variable for a part of an \
+                 expression, a function for a part of a block"
+                    .to_owned(),
+            ),
+        );
+        self.stopped = true;
+        self.position = self.tokens.len() - 1;
+    }
+
     pub(super) fn checkpoint(&mut self) -> Checkpoint {
         let checkpoint = Checkpoint {
             position: self.position,
@@ -239,6 +283,7 @@ impl Parser<'_> {
             diagnostics: self.diagnostics.len(),
             error_count: self.error_count,
             recovering: self.recovering,
+            stopped: self.stopped,
         };
         self.recovering = false;
         checkpoint
@@ -255,6 +300,7 @@ impl Parser<'_> {
         self.diagnostics.truncate(checkpoint.diagnostics);
         self.error_count = checkpoint.error_count;
         self.recovering = checkpoint.recovering;
+        self.stopped = checkpoint.stopped;
     }
 
     /// Keeps what was read since `checkpoint`.

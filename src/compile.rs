@@ -10,6 +10,7 @@ use crate::codegen::{self, Program};
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::link;
 use crate::names::{self, Names};
+use crate::nesting;
 use crate::parser;
 use crate::source::{SourceFile, Span};
 use crate::syntax::Tree;
@@ -28,14 +29,18 @@ pub enum BuildError {
 /// Everything wrong with `source`, in the order it is written. A file that
 /// cannot be read as Jolt gets its syntax errors only.
 pub fn check(source: &SourceFile) -> Vec<Diagnostic> {
-    match checked(source) {
+    nesting::with_room(|| match checked(source) {
         Ok(_) => Vec::new(),
         Err(diagnostics) => diagnostics,
-    }
+    })
 }
 
 /// Compiles `source` into the program at `output`.
 pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
+    nesting::with_room(|| write_program(source, output, optimize))
+}
+
+fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
     let (tree, names, types) = checked(source).map_err(BuildError::Rejected)?;
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));

@@ -18,6 +18,10 @@ impl Parser<'_> {
     /// An expression that may be an assignment or an arrow function, and
     /// stops at a comma.
     pub(super) fn parse_assignment(&mut self) -> ExprId {
+        self.nested(Self::parse_assignment_part)
+    }
+
+    fn parse_assignment_part(&mut self) -> ExprId {
         if let Some(arrow) = self.parse_arrow_if_ahead() {
             return arrow;
         }
@@ -149,6 +153,10 @@ impl Parser<'_> {
     }
 
     fn parse_binary(&mut self, min_precedence: u8) -> ExprId {
+        self.nested(|parser| parser.parse_binary_chain(min_precedence))
+    }
+
+    fn parse_binary_chain(&mut self, min_precedence: u8) -> ExprId {
         let start = self.start();
         let mut left = self.parse_operand();
         loop {
@@ -158,6 +166,7 @@ impl Parser<'_> {
                 && BinaryOp::COMPARISON >= min_precedence
             {
                 self.bump();
+                self.deepen();
                 let ty = self.parse_type_after_as();
                 left = self
                     .tree
@@ -176,6 +185,7 @@ impl Parser<'_> {
             for _ in 0..length {
                 self.bump();
             }
+            self.deepen();
             let right_precedence = if op == BinaryOp::Power {
                 op.precedence()
             } else {
@@ -298,6 +308,7 @@ impl Parser<'_> {
         let mut operand = self.parse_unary();
         while self.at_keyword(Keyword::Catch) {
             let catch = self.bump();
+            self.deepen();
             let handler = self.parse_catch_handler();
             if let Expr::Unary {
                 op: UnaryOp::Try, ..
@@ -354,6 +365,10 @@ impl Parser<'_> {
     }
 
     fn parse_unary(&mut self) -> ExprId {
+        self.nested(Self::parse_unary_part)
+    }
+
+    fn parse_unary_part(&mut self) -> ExprId {
         let start = self.start();
         let op = match self.peek().kind {
             TokenKind::Punct(Punct::Bang) => UnaryOp::Not,
@@ -476,6 +491,7 @@ impl Parser<'_> {
                 }
                 _ => return expr,
             };
+            self.deepen();
             expr = self.tree.add_expr(node, self.span_from(start));
         }
     }
@@ -520,6 +536,7 @@ impl Parser<'_> {
         let callee_start = self.start();
         let mut callee = self.parse_primary();
         while self.eat(Punct::Dot) {
+            self.deepen();
             let member = Expr::Member {
                 object: callee,
                 name: self.member_name(),

@@ -78,6 +78,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_statement(&mut self) -> StmtId {
+        self.nested(Self::parse_statement_part)
+    }
+
+    fn parse_statement_part(&mut self) -> StmtId {
         let start = self.start();
         let statement = match self.peek().kind {
             TokenKind::Punct(Punct::LBrace) => return self.parse_block(),

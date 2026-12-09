@@ -17,6 +17,10 @@ enum ArrayPart {
 
 impl Parser<'_> {
     pub(super) fn parse_pattern(&mut self) -> PatternId {
+        self.nested(Self::parse_pattern_part)
+    }
+
+    fn parse_pattern_part(&mut self) -> PatternId {
         let start = self.start();
         let pattern = match self.peek().kind {
             TokenKind::Ident => {

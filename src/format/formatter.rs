@@ -3,6 +3,7 @@
 
 use super::doc::{self, Doc};
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::nesting;
 use crate::parser;
 use crate::source::{SourceFile, Span};
 use crate::syntax::{Name, Symbol, Tree};
@@ -22,6 +23,10 @@ pub enum FormatError {
 /// Lays out the file's text again. The result reads as the same program and
 /// holds every comment of the original.
 pub fn format(source: &SourceFile) -> Result<String, FormatError> {
+    nesting::with_room(|| laid_out(source))
+}
+
+fn laid_out(source: &SourceFile) -> Result<String, FormatError> {
     let parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(FormatError::Syntax(parsed.diagnostics));
