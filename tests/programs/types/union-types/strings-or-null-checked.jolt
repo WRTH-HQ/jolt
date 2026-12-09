@@ -1,0 +1,18 @@
+// types #union-types: a check of one of a set of strings on a value that may be `null`
+type Width = "auto" | "full" | number;
+
+function describe(width: Width?): string {
+  if (width !== "auto") {
+    const left: ("full" | number)? = width;
+    if (left === null) {
+      return "none";
+    }
+    return typeof left === "number" ? "pixels" : left;
+  }
+  return width;
+}
+
+function main() {
+  // prints: auto full pixels none
+  console.log(describe("auto"), describe("full"), describe(3), describe(null));
+}

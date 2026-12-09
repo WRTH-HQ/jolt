@@ -1,0 +1,23 @@
+// types #union-types: a false `typeof` check on an assignment in a condition
+function next(n: number): string | number | null {
+  if (n > 2) {
+    return null;
+  }
+  return n > 1 ? "text" : n;
+}
+
+function main() {
+  let total = 0;
+  let n = 0;
+  let got: string | number | null = 0;
+  while ((got = next(n)) !== null) {
+    if (typeof got === "string") {
+      total += 10;
+    } else {
+      total += got;
+    }
+    n += 1;
+  }
+  // prints: 11
+  console.log(total);
+}

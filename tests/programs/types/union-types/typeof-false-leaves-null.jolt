@@ -1,0 +1,32 @@
+// types #union-types: where a `typeof` check is false on a union or `null`, what is left may be `null`
+function size(id: string | number | null): number? {
+  if (typeof id === "string") {
+    return null;
+  }
+  const left: number? = id;
+  return left;
+}
+
+function text(id: string | number | null): string {
+  if (typeof id !== "number") {
+    const left: string? = id;
+    return left ?? "nothing";
+  }
+  return "number";
+}
+
+function next(id: string | number | null): number {
+  if (typeof id === "string") {
+    return 0;
+  }
+  return (id ?? 0) + 1;
+}
+
+function main() {
+  // prints: null 2 null
+  console.log(size("a"), size(2), size(null));
+  // prints: a number nothing
+  console.log(text("a"), text(2), text(null));
+  // prints: 0 5 1
+  console.log(next("a"), next(4), next(null));
+}

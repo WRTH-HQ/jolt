@@ -1,0 +1,30 @@
+// types #union-types: `=== null` on what a false `typeof` check has left
+type Box = { value: string | number | null };
+
+function show(id: string | number | null): string {
+  if (typeof id === "string") {
+    return "text";
+  }
+  if (id === null) {
+    return "nothing";
+  }
+  return "number " + (id + 1);
+}
+
+function inside(box: Box): string {
+  if (typeof box.value === "string") {
+    return "text";
+  }
+  return box.value === null ? "nothing" : "number " + box.value;
+}
+
+function main() {
+  // prints: text number 5 nothing
+  console.log(show("a"), show(4), show(null));
+  // prints: text number 4 nothing
+  console.log(
+    inside({ value: "a" }),
+    inside({ value: 4 }),
+    inside({ value: null }),
+  );
+}

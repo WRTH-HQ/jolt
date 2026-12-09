@@ -1,0 +1,14 @@
+// types #union-types: `!` on what a false `typeof` check has left gives the type that is left
+function next(id: string | number | null): number {
+  if (typeof id === "string") {
+    return 0;
+  }
+  // stops: null-value
+  return id! + 1;
+}
+
+function main() {
+  // prints: 0 5
+  console.log(next("a"), next(4));
+  console.log(next(null));
+}
