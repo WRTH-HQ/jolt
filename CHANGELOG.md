@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.33
+
+A check now narrows a union that may still be `null`: where `typeof x ===
+"string"` is false on a `string | number | null`, `x` is a `number?`, so
+`x ?? 0` and `x!` give a number without a second check. The same holds for
+a check of one string of a set, as `width !== "auto"` on a `Width?`.
+
+feat:
+- narrow a union that may be null (60a7e05)
+
+test:
+- cover checks on a union that may be null (124422a)
+
+docs:
+- say a false check leaves null in a union (84f0cb8)
+- drop number? after typeof from not built (39ed9bc)
+
 ## v0.1.32
 
 A check on a fixed set of strings now narrows it: where `order === "asc"`
