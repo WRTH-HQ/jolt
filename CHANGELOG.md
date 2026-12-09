@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.34
+
+The objects of a union can now be told apart by a whole number, as `{
+code: 200; body: string } | { code: 404 }`. A field written with the type
+of one number is a `number` that always holds it, and `reply.code === 200`
+or a `case 200:` of `switch (reply.code)` shows which object a value is.
+
+feat:
+- fields typed as one number, and unions told apart by them (defc62d)
+
+test:
+- cover objects told apart by a number (5ef68b7)
+
+docs:
+- tell objects of a union apart by a whole number (0bfb2df)
+- drop number-told unions from not built (0b0bbd1)
+
 ## v0.1.33
 
 A check now narrows a union that may still be `null`: where `typeof x ===
