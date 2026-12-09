@@ -1,0 +1,19 @@
+// ownership #2: an `own` parameter is changed and handed back
+type User = { name: string; age: number };
+type Team = { lead: User };
+
+function normalize(own user: User): User {
+  if (user.name === "") {
+    user.name = "anon";
+  }
+  return user;
+}
+
+function main() {
+  const draft: User = { name: "", age: 36 };
+  const team: Team = { lead: normalize(draft) };
+  // prints: { lead: { name: 'anon', age: 36 } }
+  console.log(team);
+  // prints: { name: 'anon', age: 9 }
+  console.log(normalize({ name: "", age: 9 }));
+}

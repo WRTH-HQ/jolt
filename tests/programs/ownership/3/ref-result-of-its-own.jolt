@@ -1,0 +1,12 @@
+// ownership #3: a function whose result is written `ref` returns no object of its own
+type User = { name: string; age: number };
+
+function copyOf(user: User): ref User {
+  // error: mixed-result
+  return { name: user.name, age: user.age };
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  console.log(copyOf(ada).name);
+}

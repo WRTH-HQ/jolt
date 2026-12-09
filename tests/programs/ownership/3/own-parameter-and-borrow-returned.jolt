@@ -1,0 +1,16 @@
+// ownership #3: an `own` parameter returned beside a borrow is a mixed result
+type User = { name: string; age: number };
+
+function either(own a: User, b: User, first: boolean): User {
+  if (first) {
+    // error: mixed-result
+    return a;
+  }
+  return b;
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  console.log(either(ada, bob, true).name);
+}

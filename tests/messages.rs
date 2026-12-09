@@ -1442,3 +1442,106 @@ error[unknown-name]: `nobody` is not declared
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #2
+#[test]
+fn a_kept_parameter_written_mut_is_told_to_be_own() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function adopt(cache: Cache, mut user: User): void {
+  cache.latest = user;
+}
+
+function main() {
+  const cache: Cache = { latest: null };
+  adopt(cache, { name: \"ada\", age: 36 });
+  console.log(cache);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `user` is written `mut`, so `adopt` borrows it, and a borrowed object cannot be kept
+ --> main.jolt:5:18
+  |
+4 | function adopt(cache: Cache, mut user: User): void {
+  |                              --- `user` is written `mut` here
+5 |   cache.latest = user;
+  |                  ^^^^ kept here
+  |
+help: to take the object over, write `own`
+  |
+4 | function adopt(cache: Cache, own user: User): void {
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #2
+#[test]
+fn a_use_after_a_call_for_an_own_parameter_shows_the_word() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function show(own user: User): void {
+  console.log(user.name);
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  show(ada);
+  console.log(ada.name);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `ada` is used after it moved into `show`
+  --> main.jolt:10:15
+   |
+ 3 | function show(own user: User): void {
+   |               --- `show` says here that it keeps it
+  ...
+ 9 |   show(ada);
+   |        --- `ada` moves here
+10 |   console.log(ada.name);
+   |               ^^^^^^^^ used after the move
+   |
+help: to keep `ada`, move a copy of it
+   |
+ 9 |   show(ada.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #3
+#[test]
+fn a_ref_result_that_is_an_object_of_its_own_shows_the_word() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function copyOf(user: User): ref User {
+  return { name: user.name, age: user.age };
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  console.log(copyOf(ada).name);
+}
+",
+    );
+    let expected = "\
+error[mixed-result]: `copyOf` is written to return a borrow, and returns an object of its own
+ --> main.jolt:4:10
+  |
+3 | function copyOf(user: User): ref User {
+  |                                  ---- `ref` before this says the result is borrowed
+4 |   return { name: user.name, age: user.age };
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the caller would own this
+  |
+help: a borrow is a parameter or a part of one; for an object of its own, leave `ref` out
+";
+    assert_eq!(found, expected);
+}

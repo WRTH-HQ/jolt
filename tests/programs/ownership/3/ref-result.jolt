@@ -1,0 +1,14 @@
+// ownership #3: a result written `ref` is a borrow
+type User = { name: string; age: number };
+
+function older(a: User, b: User): ref User {
+  return a.age > b.age ? a : b;
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  older(ada, bob).age += 1;
+  // prints: 36 42
+  console.log(ada.age, bob.age);
+}

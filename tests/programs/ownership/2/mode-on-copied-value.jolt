@@ -1,0 +1,13 @@
+// ownership #2: a mode on a number or a string changes nothing
+function label(mut count: number, own name: string): string {
+  return `${name}: ${count}`;
+}
+
+function main() {
+  const name = "ada";
+  const count = 3;
+  // prints: ada: 3
+  console.log(label(count, name));
+  // prints: ada 3
+  console.log(name, count);
+}
