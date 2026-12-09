@@ -183,8 +183,8 @@ pub unsafe extern "C" fn jolt_string_equal(
 ///
 /// # Safety
 ///
-/// `left` must point to `left_length` readable bytes and `right` to
-/// `right_length` readable bytes.
+/// `left` must be a live string of `left_length` bytes and `right` one of
+/// `right_length` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_string_compare(
     left: *const u8,
@@ -192,13 +192,8 @@ pub unsafe extern "C" fn jolt_string_compare(
     right: *const u8,
     right_length: usize,
 ) -> i32 {
-    // SAFETY: the caller promises both ranges are readable.
-    let (left, right) = unsafe {
-        (
-            slice::from_raw_parts(left, left_length),
-            slice::from_raw_parts(right, right_length),
-        )
-    };
+    // SAFETY: the caller promises both are live strings of those lengths.
+    let (left, right) = unsafe { (bytes(left, left_length), bytes(right, right_length)) };
     left.cmp(right) as i32
 }
 
@@ -312,8 +307,14 @@ mod tests {
     #[test]
     fn strings_are_ordered_by_code_point() {
         let compare = |left: &str, right: &str| {
-            // SAFETY: both ranges are the bytes of a `&str`.
-            unsafe { jolt_string_compare(left.as_ptr(), left.len(), right.as_ptr(), right.len()) }
+            let (left, right) = (new(left.as_bytes()), new(right.as_bytes()));
+            // SAFETY: both strings are live until they are released.
+            unsafe {
+                let order = jolt_string_compare(left.start, left.length, right.start, right.length);
+                jolt_string_release(left.start);
+                jolt_string_release(right.start);
+                order
+            }
         };
         assert!(compare("Zoo", "apple") < 0);
         assert!(compare("app", "apple") < 0);
