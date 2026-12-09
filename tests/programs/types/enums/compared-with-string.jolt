@@ -1,0 +1,14 @@
+// types #enums: a value of an enum of strings is not compared with a string by `===`
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+function main() {
+  const side = Side.Left;
+  const text = "left";
+  // error: type-mismatch
+  console.log(side === "left");
+  // error: type-mismatch
+  console.log(side !== text);
+}

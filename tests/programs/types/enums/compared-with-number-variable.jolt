@@ -1,0 +1,12 @@
+// types #enums: a value of an enum is not compared with a `number` variable by `===`
+enum Level {
+  Low,
+  High,
+}
+
+function same(level: Level, n: number): boolean {
+  // error: type-mismatch
+  return level === n;
+}
+
+function main() {}

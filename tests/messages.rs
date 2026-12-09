@@ -630,3 +630,32 @@ help: an `enum` with no type written is stored as a `number`: leave `: number` o
 ";
     assert_eq!(found, expected);
 }
+
+// types #enums
+#[test]
+fn an_enum_compared_with_a_number_names_the_member() {
+    let found = messages(
+        "\
+enum Level {
+  Low,
+  High,
+}
+
+function main() {
+  const level = Level.Low;
+  console.log(level === 1);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `===` compares two values of one type, and these are a `Level` and a `number`
+ --> main.jolt:8:25
+  |
+8 |   console.log(level === 1);
+  |               ----- this is a `Level`
+  |                         ^ this is a `number`
+  |
+help: compare it with `Level.High`
+";
+    assert_eq!(found, expected);
+}

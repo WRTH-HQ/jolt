@@ -1,0 +1,11 @@
+// types #enums: a value of an enum stored as a `u8` is not compared with a `u8` by `===`
+enum Level: u8 {
+  Low,
+  High,
+}
+
+function main() {
+  const raw: u8 = 1;
+  // error: type-mismatch
+  console.log(Level.High === raw);
+}
