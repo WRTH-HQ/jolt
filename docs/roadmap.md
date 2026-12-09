@@ -214,7 +214,7 @@ Every part of step 0, syntax, is built. Step 1, core, is under way.
 | Lexer | Done |
 | Parser for the grammar in these documents | Done. Every code sample in `docs/` is read without error |
 | Names | Done for one file: every name is looked up, following [names](basics.md#names) and the [module rules](projects.md#modules). Imports are not followed yet |
-| Type checking | Done for `number`, `f32`, the sized integers, `boolean`, `string`, object types and their fields, optional types with `null` and the checks that narrow them, types that are a fixed set of strings, unions of numbers, strings and booleans with the `typeof` checks that narrow them, unions of objects that a field tells apart, functions, `let` and `const`, module-level constants, operators, template strings, `if`, `switch` and the loops, following [basics](basics.md), [numbers](types.md#numbers), [strings](types.md#strings), [optionals](types.md#optional-t), [objects](objects.md#objects) and [conditions](types.md#conditions). Everything else is reported as `not-built-yet` |
+| Type checking | Done for `number`, `f32`, the sized integers, `boolean`, `string`, object types and their fields, optional types with `null` and the checks that narrow them, types that are a fixed set of strings, unions of numbers, strings and booleans with the `typeof` checks that narrow them, unions of objects that a field tells apart, unions of objects and other types, functions, `let` and `const`, module-level constants, operators, template strings, `if`, `switch` and the loops, following [basics](basics.md), [numbers](types.md#numbers), [strings](types.md#strings), [optionals](types.md#optional-t), [objects](objects.md#objects) and [conditions](types.md#conditions). Everything else is reported as `not-built-yet` |
 | LLVM output | Done for everything the type checker handles. A `number` is an `f64`, and an `f32` is LLVM's `float`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. An object is its fields side by side, and a function is passed a pointer to it. A `T?` is a `T` with a bit in front that says whether it is there, and a `string?` is a string whose address is zero for `null`. A value of a fixed set of strings is a number that stands for its string. A union is a number that says which type it holds, and then room for the largest of them. Integer arithmetic, `as` and `!` are checked, and a bug stops the program with a message that names the place; the stack trace is not built |
 | Runtime | Started, in `runtime/`: writing to the output, a number as text, `**`, strings and their counts, joining, stopping on a bug, and the [memory check](decisions.md#designer-decisions) the tests run with |
 | `jolt build <file>`, `jolt run <file>` | Build one file into a native program, with `--release` to optimize; `run` builds and runs it. One file only: no `jolt.json`, no imports |
@@ -248,7 +248,8 @@ strings are not built: they wait for the compiler to
 out where the constant is used, so `const BIG: u8 = 200 + 100` is not a
 compile error, and stops the program where `BIG` is read.
 
-Of the unions, one that holds objects beside other types is not built.
+Of the unions, one that holds an object and may be `null` is narrowed by
+a check only where another check has ruled `null` out.
 
 Of the optional types, `??=` does not take an object that has a name.
 
