@@ -48,13 +48,20 @@ impl Kind {
         }
     }
 
-    fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
-    }
-
     /// The number that stands for the kind in a running program.
     pub fn tag(self) -> u64 {
         self as u64
+    }
+}
+
+/// The number that says, in a running program, that a union holds its
+/// type `member`. It is the same in every union that holds the type, so
+/// one union is read as another as it is.
+// types #union-types
+fn label(member: Type) -> u32 {
+    match member {
+        Type::Object(object) => (Kind::ALL.len() + object.index()) as u32,
+        member => Kind::of(member).map_or(0, |kind| kind.tag() as u32),
     }
 }
 
@@ -80,7 +87,8 @@ struct Members {
     written: Vec<Type>,
     /// The name of the first declaration that gave the type one.
     name: Option<Symbol>,
-    /// For a union of objects, the first field that tells them apart.
+    /// The first field that tells its objects apart, for a union that
+    /// holds more than one.
     told_by: Option<Symbol>,
 }
 
@@ -107,9 +115,12 @@ impl Told {
 }
 
 impl Unions {
-    /// The union of `written`, each with its tag.
-    fn intern(&mut self, written: Vec<(Type, u32)>, told_by: Option<Symbol>) -> Union {
-        let mut by_tag = written.clone();
+    /// The union of `written`.
+    fn intern(&mut self, written: Vec<Type>, told_by: Option<Symbol>) -> Union {
+        let mut by_tag: Vec<(Type, u32)> = written
+            .iter()
+            .map(|&member| (member, label(member)))
+            .collect();
         by_tag.sort_by_key(|&(_, tag)| tag);
         let (by_tag, tags): (Vec<Type>, Vec<u32>) = by_tag.into_iter().unzip();
         if let Some(&union) = self.by_members.get(&by_tag) {
@@ -120,7 +131,7 @@ impl Unions {
         self.unions.push(Members {
             by_tag,
             tags,
-            written: written.into_iter().map(|(member, _)| member).collect(),
+            written,
             name: None,
             told_by,
         });
@@ -151,9 +162,15 @@ impl Unions {
     }
 
     /// The first field that tells the objects of the union apart, when it
-    /// is a union of objects.
+    /// holds more than one.
     pub(super) fn told_by(&self, union: Union) -> Option<Symbol> {
         self.unions[union.index()].told_by
+    }
+
+    /// Whether one of the types the union holds is an object.
+    pub(super) fn holds_object(&self, union: Union) -> bool {
+        let mut members = self.members(union).iter();
+        members.any(|member| matches!(member, Type::Object(_)))
     }
 }
 
@@ -191,52 +208,35 @@ impl Checker<'_> {
                 }
             }
         }
-        let objects = held
-            .iter()
-            .filter(|(_, member)| matches!(member, Type::Object(_)));
-        match (objects.count(), &held[..]) {
-            (_, &[(_, only)]) => only,
-            (0, _) => {
-                let tag = |member| Kind::of(member).map_or(0, |kind| kind.tag() as u32);
-                let written = held.iter().map(|&(_, member)| (member, tag(member)));
-                Type::Union(self.unions.intern(written.collect(), None))
-            }
-            (objects, _) if objects == held.len() => self.union_of_objects(span, &held),
-            _ => self.unbuilt(span, "a union of objects and other types"),
+        if let &[(_, only)] = &held[..] {
+            return only;
+        }
+        let written: Vec<Type> = held.iter().map(|&(_, member)| member).collect();
+        match self.told_apart_by(span, &objects_among(&written)) {
+            Ok(told_by) => Type::Union(self.unions.intern(written, told_by)),
+            Err(error) => error,
         }
     }
 
-    /// The union of the objects in `held`, which need a field that tells
-    /// them apart.
+    /// The first field that tells `objects` apart, which the objects of a
+    /// union need when it holds more than one.
     // types #union-types
-    fn union_of_objects(&mut self, span: Span, held: &[(TypeId, Type)]) -> Type {
-        let objects: Vec<Object> = held
-            .iter()
-            .filter_map(|&(_, member)| match member {
-                Type::Object(object) => Some(object),
-                _ => None,
-            })
-            .collect();
+    fn told_apart_by(&mut self, span: Span, objects: &[Object]) -> Result<Option<Symbol>, Type> {
+        if objects.len() < 2 {
+            return Ok(None);
+        }
         // The field with the error could have been the one.
         let has_error = |object: &Object| {
             let mut fields = self.objects.fields(*object).iter();
             fields.any(|field| field.ty == Type::Error)
         };
         if objects.iter().any(has_error) {
-            return Type::Error;
+            return Err(Type::Error);
         }
         let mut candidates = self.objects.fields(objects[0]).iter();
-        let told_by = candidates.find(|field| self.told_in_each(&objects, field.name).is_some());
+        let told_by = candidates.find(|field| self.told_in_each(objects, field.name).is_some());
         if let Some(told_by) = told_by {
-            // The number that stands for an object is the same in every
-            // union that holds it, so one union is read as another as it is.
-            let tag = |member: Type| match member {
-                Type::Object(object) => object.index() as u32,
-                _ => 0,
-            };
-            let written = held.iter().map(|&(_, member)| (member, tag(member)));
-            let union = self.unions.intern(written.collect(), Some(told_by.name));
-            return Type::Union(union);
+            return Ok(Some(told_by.name));
         }
         let mut help = "give each a field that holds its own string, as in `kind: \"circle\"` and \
                         `kind: \"square\"`"
@@ -252,7 +252,7 @@ impl Checker<'_> {
         )
         .with_help(help);
         self.diagnostics.push(diagnostic);
-        Type::Error
+        Err(Type::Error)
     }
 
     /// The one type that holds every value of two types of one kind,
@@ -335,16 +335,28 @@ impl Checker<'_> {
         })
     }
 
-    /// Whether a value of the type is one of the objects of a union.
+    /// Whether a value of the type is one of the objects of a union, and
+    /// nothing else.
     pub(super) fn is_union_of_objects(&self, ty: Type) -> bool {
         match self.resolve(ty) {
-            Type::Union(union) => self.unions.told_by(union).is_some(),
+            Type::Union(union) => {
+                let mut members = self.unions.members(union).iter();
+                members.all(|member| matches!(member, Type::Object(_)))
+            }
             _ => false,
         }
     }
 
+    /// The objects a value of the type can be, when the type is a union.
+    fn objects_of(&self, ty: Type) -> Vec<Object> {
+        match self.resolve(ty) {
+            Type::Union(union) => objects_among(self.unions.members(union)),
+            _ => Vec::new(),
+        }
+    }
+
     /// The first field that tells apart the objects a value of the type
-    /// can be, when the type is a union of objects.
+    /// can be, when the type is a union that holds more than one.
     pub(super) fn told_by(&self, ty: Type) -> Option<Symbol> {
         match self.resolve(ty) {
             Type::Union(union) => self.unions.told_by(union),
@@ -374,22 +386,21 @@ impl Checker<'_> {
         Some(values)
     }
 
-    /// Each object of the union `ty` with the one value its field `name`
-    /// holds, when that field tells them apart.
+    /// Each object of the union of objects `ty` with the one value its
+    /// field `name` holds, when that field tells them apart.
     fn told_by_field(&self, ty: Type, name: Symbol) -> Option<Vec<(Type, Told)>> {
-        let Type::Union(union) = self.resolve(ty) else {
+        if !self.is_union_of_objects(ty) {
             return None;
-        };
-        let members = self.unions.members(union);
-        let objects: Option<Vec<Object>> = members
-            .iter()
-            .map(|&member| match member {
-                Type::Object(object) => Some(object),
-                _ => None,
-            })
-            .collect();
-        let values = self.told_in_each(&objects?, name)?;
-        Some(members.iter().copied().zip(values).collect())
+        }
+        self.told_among(&self.objects_of(ty), name)
+    }
+
+    /// Each of `objects` with the one value its field `name` holds, when
+    /// that field tells them apart.
+    fn told_among(&self, objects: &[Object], name: Symbol) -> Option<Vec<(Type, Told)>> {
+        let values = self.told_in_each(objects, name)?;
+        let objects = objects.iter().map(|&object| Type::Object(object));
+        Some(objects.zip(values).collect())
     }
 
     /// Whether the field `name` tells apart the objects of the union `ty`.
@@ -431,18 +442,20 @@ impl Checker<'_> {
     }
 
     /// The object type of a union that an object literal with these
-    /// properties makes, by the string it gives the field that tells the
-    /// objects apart.
+    /// properties makes: the one object the union holds, or the one that
+    /// has the value the literal gives the field that tells its objects
+    /// apart.
     // types #union-types
     pub(super) fn object_made_for(
         &self,
         expected: Type,
         properties: &[Placed<Property>],
     ) -> Option<Object> {
-        let Type::Union(union) = self.resolve(expected) else {
-            return None;
-        };
-        let told_by = self.unions.told_by(union)?;
+        let objects = self.objects_of(expected);
+        if let &[only] = &objects[..] {
+            return Some(only);
+        }
+        let told_by = self.told_by(expected)?;
         let value = properties
             .iter()
             .find_map(|property| match &property.node {
@@ -452,14 +465,16 @@ impl Checker<'_> {
                 } if name.symbol == told_by => Some(*value),
                 _ => None,
             })?;
-        match self.member_with_value(expected, told_by, value)? {
+        let value = self.literal_told(value)?;
+        let mut held = self.told_among(&objects, told_by)?.into_iter();
+        match held.find_map(|(member, told)| (told == value).then_some(member))? {
             Type::Object(object) => Some(object),
             _ => None,
         }
     }
 
-    /// The object of the union `ty` that has the literal `value` in its
-    /// field `name`, which tells the objects apart.
+    /// The object of the union of objects `ty` that has the literal
+    /// `value` in its field `name`, which tells the objects apart.
     fn member_with_value(&self, ty: Type, name: Symbol, value: ExprId) -> Option<Type> {
         let value = self.literal_told(value)?;
         let mut members = self.told_by_field(ty, name)?.into_iter();
@@ -540,7 +555,8 @@ impl Checker<'_> {
             return diagnostic;
         };
         let field = self.tree.text(told_by);
-        let members = self.told_by_field(expected, told_by).unwrap_or_default();
+        let objects = self.objects_of(expected);
+        let members = self.told_among(&objects, told_by).unwrap_or_default();
         let values = members.iter().map(|&(_, told)| match told {
             Told::String(string) => quoted(&self.string_sets.texts()[string as usize]),
             Told::Always(always) => always.to_string(),
@@ -624,10 +640,7 @@ impl Checker<'_> {
             ErrorName::UnknownMember,
             format!(
                 "`{text}` is {} {described} before a check shows which object it is",
-                match used {
-                    Used::Read => "read from",
-                    Used::Assigned => "assigned in",
-                }
+                used.of()
             ),
             name.span,
             label,
@@ -639,6 +652,34 @@ impl Checker<'_> {
         ));
         self.diagnostics.push(diagnostic);
         None
+    }
+
+    /// Reports `object.name` where `object` is a union that holds other
+    /// types beside objects, and no check has shown that it is an object.
+    // types #union-types
+    pub(super) fn field_before_object_shown(
+        &mut self,
+        object: ExprId,
+        union: Type,
+        name: Name,
+        used: Used,
+    ) {
+        let text = self.tree.text(name.symbol);
+        let described = self.described(union);
+        let diagnostic = Diagnostic::new(
+            ErrorName::UnknownMember,
+            format!(
+                "`{text}` is {} {described} before a check shows that it is an object",
+                used.of()
+            ),
+            name.span,
+            "only an object has fields".to_owned(),
+        )
+        .with_secondary(self.tree.expr_span(object), format!("this is {described}"));
+        let wanted = self.objects_of(union).first().copied();
+        let wanted = wanted.map_or(union, Type::Object);
+        let diagnostic = self.with_typeof_help(diagnostic, object, union, wanted);
+        self.diagnostics.push(diagnostic);
     }
 
     /// Reports `object.name = ...` before a check, where the field is
@@ -704,11 +745,11 @@ impl Checker<'_> {
         let mut names: Vec<&str> = match self.without_null(ty) {
             Type::Error => return Type::Error,
             Type::Null => Vec::new(),
-            Type::Union(union) if self.unions.told_by(union).is_some() => vec!["object"],
             Type::Union(union) => {
                 let members = self.unions.members(union).iter();
-                let kinds = members.filter_map(|&member| Kind::of(member));
-                kinds.map(Kind::name).collect()
+                let mut names: Vec<&str> = members.map(|&member| name_of(member)).collect();
+                names.dedup();
+                names
             }
             Type::Object(_) => vec!["object"],
             ty => match Kind::of(ty) {
@@ -768,26 +809,33 @@ impl Checker<'_> {
     fn shown_by_name(&self, ty: Type, name: &str) -> Option<(Vec<Shows>, Vec<Shows>)> {
         let may_be_null = matches!(ty, Type::Optional(_));
         let inside = self.without_null(ty);
-        if name == "object" {
-            // Among values that are not objects, only `null` is an "object".
-            let only_null = may_be_null && !self.holds_object(inside);
-            return only_null.then(|| (Vec::new(), vec![Shows::NotNull]));
-        }
-        let kind = Kind::named(name)?;
-        let mut equal = Vec::new();
-        if may_be_null {
-            equal.push(Shows::NotNull);
-        }
-        match inside {
+        // `null` is an "object" as well.
+        let null_too = may_be_null && name == "object";
+        let (mut equal, mut differ) = match inside {
             Type::Union(union) => {
-                let mut members = self.unions.members(union).iter().copied();
-                let member = members.find(|&member| Kind::of(member) == Some(kind))?;
-                equal.push(Shows::Is(member));
-                Some((equal, vec![Shows::IsNot(member)]))
+                let members = self.unions.members(union).iter().copied();
+                let (named, others): (Vec<Type>, Vec<Type>) =
+                    members.partition(|&member| name_of(member) == name);
+                let not = |members: &[Type]| -> Vec<Shows> {
+                    members.iter().map(|&member| Shows::IsNot(member)).collect()
+                };
+                match named[..] {
+                    [] if null_too => (Vec::new(), Vec::new()),
+                    [] => return None,
+                    [only] => (vec![Shows::Is(only)], vec![Shows::IsNot(only)]),
+                    _ => (not(&others), not(&named)),
+                }
             }
-            _ if may_be_null && Kind::of(inside) == Some(kind) => Some((equal, Vec::new())),
-            _ => None,
+            Type::Object(_) => return None,
+            _ if null_too || (may_be_null && name_of(inside) == name) => (Vec::new(), Vec::new()),
+            _ => return None,
+        };
+        if null_too {
+            differ.push(Shows::NotNull);
+        } else if may_be_null {
+            equal.insert(0, Shows::NotNull);
         }
+        Some((equal, differ))
     }
 
     /// The union of what `left` says is left of each type of `union`, or
@@ -811,9 +859,9 @@ impl Checker<'_> {
             [(_, only)] => only,
             _ if is_whole => Type::Union(union),
             _ => {
-                let tag = |member| self.unions.tag(union, member).unwrap_or_default();
-                let kept = kept.iter().map(|&(member, left)| (left, tag(member)));
-                Type::Union(self.unions.intern(kept.collect(), members.told_by))
+                let kept: Vec<Type> = kept.iter().map(|&(_, left)| left).collect();
+                let told_by = members.told_by.filter(|_| objects_among(&kept).len() > 1);
+                Type::Union(self.unions.intern(kept, told_by))
             }
         }
     }
@@ -875,15 +923,28 @@ impl Checker<'_> {
         };
         let wanted = self.unions.member_for(union, self.resolve(wanted));
         let first = self.unions.unions[union.index()].written.first().copied();
-        let Some(kind) = wanted.or(first).and_then(Kind::of) else {
+        let Some(name) = wanted.or(first).map(name_of) else {
             return diagnostic;
         };
-        let name = kind.name();
         let value = self.path_text(id).unwrap_or_else(|| "value".to_owned());
         diagnostic.with_help(format!(
             "`typeof` tells which type it holds, as in `if (typeof {value} === \"{name}\")`"
         ))
     }
+}
+
+/// What `typeof` says about a value of a type that a union holds.
+fn name_of(member: Type) -> &'static str {
+    Kind::of(member).map_or("object", Kind::name)
+}
+
+/// The objects among the types of a union.
+fn objects_among(members: &[Type]) -> Vec<Object> {
+    let objects = members.iter().filter_map(|&member| match member {
+        Type::Object(object) => Some(object),
+        _ => None,
+    });
+    objects.collect()
 }
 
 /// The field that every object has with one type, given the field of that

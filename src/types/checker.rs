@@ -159,9 +159,9 @@ impl Types {
         self.unions.tag(union, member)
     }
 
-    /// Whether a union holds objects, which a field tells apart.
-    pub fn is_union_of_objects(&self, union: Union) -> bool {
-        self.unions.told_by(union).is_some()
+    /// Whether one of the types a union holds is an object.
+    pub fn holds_object(&self, union: Union) -> bool {
+        self.unions.holds_object(union)
     }
 
     /// The type of a union that a value of type `found` is held as.

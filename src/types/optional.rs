@@ -53,11 +53,14 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a value of the type is an object, one of the objects of a
-    /// union, or either of those or `null`.
+    /// Whether a value of the type can be an object: the type is an
+    /// object or a union that holds one, or either of those or `null`.
     pub(super) fn holds_object(&self, ty: Type) -> bool {
-        let ty = self.without_null(ty);
-        matches!(ty, Type::Object(_)) || self.is_union_of_objects(ty)
+        match self.without_null(ty) {
+            Type::Object(_) => true,
+            Type::Union(union) => self.unions.holds_object(union),
+            _ => false,
+        }
     }
 
     /// The type written as `T?`, where `id` is all of it and `inner` is the

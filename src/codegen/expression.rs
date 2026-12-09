@@ -597,15 +597,29 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_call(self.runtime.console_log_space, &[], "")?;
             }
-            if self.is_lent(ty) {
-                self.log_object(value, ty)?;
-            } else {
-                self.write(self.runtime.console_log, &[], value, ty)?;
-            }
+            self.log(value, ty)?;
             self.release(value, ty)?;
         }
         self.builder
             .build_call(self.runtime.console_log_end, &[], "")?;
         Ok(())
+    }
+
+    /// Prints one argument of `console.log`. What a union holds is
+    /// printed as a value of that type on its own is.
+    fn log(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+        match ty {
+            Type::Object(_) => self.log_object(value, ty),
+            Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {
+                generator.log(inside, member)
+            }),
+            Type::Optional(_) if self.is_lent(ty) => self.by_presence(
+                value,
+                ty,
+                |generator, inside, inner| generator.log(inside, inner),
+                |generator| generator.log(value, Type::Null),
+            ),
+            _ => self.write(self.runtime.console_log, &[], value, ty),
+        }
     }
 }

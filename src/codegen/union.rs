@@ -396,7 +396,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     .build_select(present, held, name(Type::Null), "name")?;
                 Ok(named.into_int_value())
             }
-            Type::Union(union) if !self.types.is_union_of_objects(union) => {
+            Type::Union(_) => {
                 let members = self.members(ty);
                 let mut result = name(members[0]);
                 let tag = self.held_tag(value)?;

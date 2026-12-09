@@ -148,7 +148,7 @@ impl Checker<'_> {
         for &(id, part) in parts {
             let part = self.resolve(part);
             let has_text = !matches!(part, Type::Object(_) | Type::Optional(_) | Type::Null);
-            if has_text && !self.is_union_of_objects(part) {
+            if has_text && !self.holds_object(part) {
                 continue;
             }
             let described = self.described(part);
@@ -163,6 +163,10 @@ impl Checker<'_> {
                 let help =
                     "`??` gives a value to use in place of `null`, as in `name ?? \"nobody\"`";
                 diagnostic = diagnostic.with_help(help.to_owned());
+            }
+            // types #union-types
+            if !self.is_union_of_objects(part) {
+                diagnostic = self.with_typeof_help(diagnostic, id, part, Type::String);
             }
             self.diagnostics.push(diagnostic);
             ty = Type::Error;

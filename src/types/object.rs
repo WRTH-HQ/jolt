@@ -36,6 +36,17 @@ pub(super) enum Used {
     Assigned,
 }
 
+impl Used {
+    /// The words a message puts between a field and the value it is a
+    /// field of.
+    pub(super) fn of(self) -> &'static str {
+        match self {
+            Self::Read => "read from",
+            Self::Assigned => "assigned in",
+        }
+    }
+}
+
 /// The one value that a field always holds.
 // objects #objects
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -568,6 +579,10 @@ impl Checker<'_> {
             ty @ Type::Union(_) if self.is_union_of_objects(ty) => {
                 return self.field_of_every_object(object, ty, name, used);
             }
+            ty @ Type::Union(_) if self.holds_object(ty) => {
+                self.field_before_object_shown(object, ty, name, used);
+                return None;
+            }
             _ => {
                 self.unbuilt(name.span, "fields and methods");
                 return None;
@@ -747,9 +762,13 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the expression makes its object, so that nothing else holds
-    /// it.
+    /// Whether nothing else holds the value of the expression: it makes
+    /// its object, or its value is no object.
     pub(super) fn is_new_object(&self, id: ExprId) -> bool {
+        let found = self.exprs.get(&id);
+        if found.is_some_and(|&found| found != Type::Error && !self.holds_object(found)) {
+            return true;
+        }
         match self.tree.expr(id) {
             Expr::Object(_) | Expr::Call { .. } | Expr::Null => true,
             Expr::Conditional {
