@@ -1,0 +1,9 @@
+// types #union-types: a field with another type in one of the objects needs a check
+type Shape =
+  | { kind: "circle"; size: number }
+  | { kind: "square"; size: string };
+
+function size(s: Shape): number {
+  // error: unknown-member
+  return s.size;
+}

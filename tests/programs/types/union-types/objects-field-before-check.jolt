@@ -1,4 +1,4 @@
-// types #union-types: only the field that tells the objects apart is read before a check
+// types #union-types: a field that only some of the objects have is not read before a check
 type Shape =
   | { kind: "circle"; radius: number }
   | { kind: "square"; side: number };
