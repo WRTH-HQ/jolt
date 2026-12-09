@@ -556,6 +556,10 @@ impl Checker<'_> {
         value: ExprId,
     ) -> Type {
         let (declared, variable) = self.assign_target(body, target);
+        if op == AssignOp::Binary(BinaryOp::NullishOr) {
+            self.kept_while_assigned(target, value);
+            return self.assign_if_null(body, target, declared, value);
+        }
         // An operator works on the value the target holds where it stands.
         let target_ty = match op {
             AssignOp::Assign => declared,
@@ -586,9 +590,6 @@ impl Checker<'_> {
                     self.takes(value, target_ty, Taker::Place);
                 }
                 self.given(body, self.lent_path(target), declared, value);
-            }
-            AssignOp::Binary(BinaryOp::NullishOr) => {
-                self.unbuilt(span, "`??=`");
             }
             AssignOp::Binary(op @ (BinaryOp::And | BinaryOp::Or)) => {
                 self.condition(body, target, Asked::Logical(op));

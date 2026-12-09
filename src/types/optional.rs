@@ -9,6 +9,7 @@ use crate::syntax::{BinaryOp, Expr, ExprId, Name, TypeId};
 
 use super::checker::{Body, Checker};
 use super::expression::Side;
+use super::object::Taker;
 use super::ty::{Optional, Type};
 
 /// Every optional type of a program, each by the type it adds `null` to.
@@ -190,6 +191,48 @@ impl Checker<'_> {
         let rule = "the right side of `??` stands in for the left one";
         self.two_types(rule, (left, left_ty), (right, right_ty));
         Type::Error
+    }
+
+    /// The type of `target ??= value`, where `target` is declared as
+    /// `declared`.
+    // types #optional
+    pub(super) fn assign_if_null(
+        &mut self,
+        body: &mut Body,
+        target: ExprId,
+        declared: Type,
+        value: ExprId,
+    ) -> Type {
+        self.check_given(body, target);
+        self.exprs.insert(target, declared);
+        let inner = match self.resolve(declared) {
+            Type::Optional(optional) => Some(self.optionals.inner(optional)),
+            Type::Error => None,
+            ty => {
+                let rule = "`??=` gives a value to what holds `null`";
+                self.never_null(target, ty, rule, "write `=` to give it a new value");
+                None
+            }
+        };
+        // The value is worked out only when the target is `null`.
+        let before = body.known.clone();
+        let found = self.value_for(body, value, inner);
+        body.known.retain(|fact| before.contains(fact));
+        let Some(inner) = inner else {
+            return Type::Error;
+        };
+        let ty = if self.fit(value, found, inner) {
+            inner
+        } else if self.fit(value, found, declared) {
+            declared
+        } else {
+            let rule = "`??=` gives the left side the value on the right";
+            self.two_types(rule, (target, declared), (value, found));
+            return Type::Error;
+        };
+        self.takes(value, inner, Taker::Place);
+        self.given_if_null(body, self.lent_path(target), ty == inner);
+        ty
     }
 
     /// The type of `object?.name`.

@@ -239,6 +239,47 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value())
     }
 
+    /// Writes `target ??= value`, and gives what the target holds after
+    /// it. The value is worked out, and stored, only when the target holds
+    /// `null`.
+    // types #optional
+    pub(super) fn assign_if_null(
+        &mut self,
+        id: ExprId,
+        target: ExprId,
+        value: ExprId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let ty = self.types.of(id);
+        let function = self.function();
+        let there = self.context.append_basic_block(function, "there");
+        let absent = self.context.append_basic_block(function, "absent");
+        let after = self.context.append_basic_block(function, "after");
+
+        let (place, declared) = self.place(target)?;
+        let held = self
+            .builder
+            .build_load(self.llvm_type(declared), place, "held")?;
+        let present = self.is_present(held, declared)?;
+        self.builder
+            .build_conditional_branch(present, there, absent)?;
+
+        self.builder.position_at_end(there);
+        let kept = self.narrowed(held, declared, ty)?;
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(absent);
+        let new = self.value(value)?;
+        let stored = self.widen(new, ty, declared)?;
+        self.builder.build_store(place, stored)?;
+        let absent_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let result = self.builder.build_phi(self.llvm_type(ty), "result")?;
+        result.add_incoming(&[(&kept, there), (&new, absent_end)]);
+        Ok(result.as_basic_value())
+    }
+
     /// Writes `object?.name`: the field, or `null` when there is no
     /// object.
     // types #optional

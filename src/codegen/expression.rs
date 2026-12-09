@@ -135,7 +135,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
             },
             Expr::Assign { op, target, value } => {
-                let new = self.assign(*op, *target, *value, span)?;
+                let new = self.assign(id, *op, *target, *value)?;
                 self.retain(new, ty)?;
                 new
             }
@@ -172,7 +172,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Writes an expression whose value nothing uses.
     pub(super) fn discard(&mut self, id: ExprId) -> Built<()> {
         if let Expr::Assign { op, target, value } = self.tree.expr(id) {
-            self.assign(*op, *target, *value, self.tree.expr_span(id))?;
+            self.assign(id, *op, *target, *value)?;
         } else if let Some(value) = self.expr(id)? {
             self.release(value, self.types.used_as(id))?;
         }
@@ -425,11 +425,15 @@ impl<'ctx> Generator<'ctx, '_> {
     /// variable holds and the caller does not.
     pub(super) fn assign(
         &mut self,
+        id: ExprId,
         op: AssignOp,
         target: ExprId,
         value: ExprId,
-        span: Span,
     ) -> Built<BasicValueEnum<'ctx>> {
+        if op == AssignOp::Binary(BinaryOp::NullishOr) {
+            return self.assign_if_null(id, target, value);
+        }
+        let span = self.tree.expr_span(id);
         let (place, declared) = self.place(target)?;
         // An operator works on the value the checker has shown the target
         // to hold, which a target that may be `null` has inside it.

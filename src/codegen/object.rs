@@ -109,8 +109,10 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             // The object is the one the target now holds, not a copy of it.
             Expr::Assign { op, target, value } => {
-                self.assign(*op, *target, *value, self.tree.expr_span(id))?;
-                Ok((self.place(*target)?.0, None))
+                self.assign(id, *op, *target, *value)?;
+                let (place, declared) = self.place(*target)?;
+                let ty = self.types.of(id);
+                Ok((self.narrowed_place(place, declared, ty)?, None))
             }
             _ => {
                 let value = self.value(id)?;

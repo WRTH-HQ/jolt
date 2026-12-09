@@ -281,6 +281,20 @@ impl Checker<'_> {
         }
     }
 
+    /// Records that `path` was given a value where it held `null`.
+    /// `never_null` is whether that value is never `null` itself.
+    // types #optional
+    pub(super) fn given_if_null(&self, body: &mut Body, path: Option<Path>, never_null: bool) {
+        let Some(path) = path else {
+            return;
+        };
+        body.known
+            .retain(|fact| fact.shows == Shows::Given || !fact.path.is_within(&path));
+        if never_null {
+            body.known.insert(Fact::not_null(path));
+        }
+    }
+
     /// Records that a call was given `args`. The function can change the
     /// fields of each object it is lent.
     // ownership #5
