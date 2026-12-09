@@ -1,5 +1,7 @@
 //! The walk over a syntax tree that looks up every name.
 
+use std::mem;
+
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::source::Span;
 use crate::syntax::{
@@ -17,6 +19,7 @@ pub fn resolve(tree: &Tree) -> Names {
         tree,
         scopes: Scopes::default(),
         names: Names::default(),
+        at_top_level: false,
     };
     resolver.module();
     resolver.names
@@ -26,6 +29,9 @@ struct Resolver<'t> {
     tree: &'t Tree,
     scopes: Scopes,
     names: Names,
+    /// Whether the statement about to be walked is at the top of the
+    /// module.
+    at_top_level: bool,
 }
 
 impl Resolver<'_> {
@@ -35,6 +41,7 @@ impl Resolver<'_> {
         self.declare_ahead(root);
         for &stmt in root {
             self.check_top_level(stmt);
+            self.at_top_level = true;
             self.stmt(stmt);
         }
         self.scopes.pop();
@@ -74,6 +81,22 @@ impl Resolver<'_> {
             .with_help("move it into a function, such as `main`".to_owned()),
         };
         self.names.diagnostics.push(diagnostic);
+    }
+
+    // projects #modules
+    fn export_inside_block(&mut self, stmt: StmtId) {
+        let start = self.tree.stmt_span(stmt).start;
+        let export = Span::new(start, start + "export".len() as u32);
+        let diagnostic = Diagnostic::new(
+            ErrorName::ExportInsideBlock,
+            "only a declaration at the top of a module is exported".to_owned(),
+            export,
+            "this declaration is inside a block".to_owned(),
+        );
+        let help = "remove `export`, or move the declaration to the top of the file";
+        self.names
+            .diagnostics
+            .push(diagnostic.with_help(help.to_owned()));
     }
 
     /// Declares what the statements of one block declare, before any of them
@@ -133,6 +156,21 @@ impl Resolver<'_> {
     }
 
     fn declare_type(&mut self, name: Name, definition: TypeDefinition) {
+        // basics #names
+        let text = self.tree.text(name.symbol);
+        let global = GlobalType::from_text(text);
+        if global.is_some_and(|global| global != GlobalType::Library) {
+            let diagnostic = Diagnostic::new(
+                ErrorName::BuiltInTypeName,
+                format!(
+                    "`{text}` is a type of the language, and a declaration cannot take its name"
+                ),
+                name.span,
+                "this name is taken".to_owned(),
+            );
+            self.names.diagnostics.push(diagnostic);
+            return;
+        }
         if let Some(earlier) = self.scopes.declare_type(name, definition) {
             self.duplicate(name, earlier);
         }
@@ -276,11 +314,17 @@ impl Resolver<'_> {
     }
 
     fn stmt(&mut self, id: StmtId) {
+        let at_top_level = mem::replace(&mut self.at_top_level, false);
         match self.tree.stmt(id) {
             Stmt::Error | Stmt::Empty | Stmt::Break | Stmt::Continue | Stmt::Import(_) => {}
             Stmt::Expr(expr) => self.expr(*expr),
             Stmt::Block(stmts) | Stmt::Unsafe(stmts) => self.block(stmts),
-            Stmt::Item(item) => self.item(item),
+            Stmt::Item(item) => {
+                if item.exported && !at_top_level {
+                    self.export_inside_block(id);
+                }
+                self.item(item);
+            }
             Stmt::If {
                 condition,
                 then,

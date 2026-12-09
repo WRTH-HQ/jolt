@@ -11,6 +11,7 @@ use crate::source::{SourceFile, Span};
 pub enum ErrorName {
     AssignToConst,
     BreakOutsideLoop,
+    BuiltInTypeName,
     ClassExtends,
     CommentNotKept,
     AmbiguousUnion,
@@ -18,6 +19,7 @@ pub enum ErrorName {
     ContinueOutsideLoop,
     DefaultExport,
     DuplicateCase,
+    ExportInsideBlock,
     DuplicateField,
     DuplicateName,
     FormatInLog,
@@ -73,6 +75,7 @@ impl ErrorName {
         match self {
             Self::AssignToConst => "assign-to-const",
             Self::BreakOutsideLoop => "break-outside-loop",
+            Self::BuiltInTypeName => "built-in-type-name",
             Self::ClassExtends => "class-extends",
             Self::CommentNotKept => "comment-not-kept",
             Self::AmbiguousUnion => "ambiguous-union",
@@ -80,6 +83,7 @@ impl ErrorName {
             Self::ContinueOutsideLoop => "continue-outside-loop",
             Self::DefaultExport => "default-export",
             Self::DuplicateCase => "duplicate-case",
+            Self::ExportInsideBlock => "export-inside-block",
             Self::DuplicateField => "duplicate-field",
             Self::DuplicateName => "duplicate-name",
             Self::FormatInLog => "format-in-log",
