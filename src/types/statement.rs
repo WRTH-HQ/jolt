@@ -222,11 +222,12 @@ impl Checker<'_> {
         });
         let mut values: Vec<(CaseValue, Span)> = Vec::new();
         let mut default = None;
-        // What holds in a `default` that asks which type a value holds:
-        // none of the cases matched.
-        // types #union-types
-        let tests = cases.iter().filter_map(|case| case.test);
-        let shown_by_cases = tests.filter_map(|test| self.shown_by_typeof(subject, test));
+        // What holds in a `default`: none of the cases matched.
+        // types #optional, types #union-types
+        let tests: Vec<ExprId> = cases.iter().filter_map(|case| case.test).collect();
+        let shown_by_cases = tests
+            .iter()
+            .map(|&test| self.shown_by_case(subject, test, &tests));
         let no_case: Vec<Fact> = shown_by_cases.flat_map(|shown| shown.when_false).collect();
         // Whether the case in front can run on into the one being checked.
         let mut runs_off_end = false;
@@ -240,9 +241,9 @@ impl Checker<'_> {
                     if fits {
                         self.check_case_is_new(test, &mut values);
                     }
-                    // types #union-types
-                    if !runs_off_end && let Some(asked) = self.shown_by_typeof(subject, test) {
-                        shown = asked.when_true;
+                    // types #optional, types #union-types
+                    if !runs_off_end {
+                        shown = self.shown_by_case(subject, test, &tests).when_true;
                     }
                 }
                 None => {
@@ -265,14 +266,19 @@ impl Checker<'_> {
         let at_end = mem::replace(&mut body.known, known);
         let switch = body.breakables.pop().expect("pushed above");
         let covered = default.is_some() || self.covers_every_value(subject, subject_ty, &values);
-        // When one of the cases always runs, what follows comes after a
-        // `break` or after the last case, and what all of those have
-        // shown still holds.
+        // What follows comes after a `break`, after the last case, or
+        // after no case at all, and what all of those have shown still
+        // holds.
         let mut ways_out = switch.known_where_left;
         if runs_off_end && !cases.is_empty() {
             ways_out.push(at_end);
         }
-        if covered && let Some(mut shown) = ways_out.pop() {
+        if !covered {
+            let mut passed_over = body.known.clone();
+            passed_over.extend(no_case);
+            ways_out.push(passed_over);
+        }
+        if let Some(mut shown) = ways_out.pop() {
             for way_out in &ways_out {
                 shown.retain(|fact| way_out.contains(fact));
             }

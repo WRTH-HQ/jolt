@@ -377,28 +377,30 @@ impl Checker<'_> {
         shown
     }
 
+    /// What a `switch` on `subject` shows where the case for the value
+    /// `test` starts, and where that case is passed over. `tests` are the
+    /// values of all the cases, which are worked out on the way and can
+    /// change what the paths hold.
+    // basics #switch
+    pub(super) fn shown_by_case(&self, subject: ExprId, test: ExprId, tests: &[ExprId]) -> Shown {
+        let mut shown = self.shown_by_equal(subject, test);
+        let mut changes = Changes::default();
+        for &test in tests {
+            self.changes_in_expr(test, &mut changes);
+        }
+        shown.when_true.retain(|fact| !changes.reach(&fact.path));
+        shown.when_false.retain(|fact| !changes.reach(&fact.path));
+        shown
+    }
+
     fn shown_by(&self, id: ExprId) -> Shown {
-        let not_null = |path: Option<Path>| path.map(Fact::not_null).into_iter().collect();
         match self.tree.expr(id) {
             Expr::Binary {
                 op: op @ (BinaryOp::Equal | BinaryOp::NotEqual),
                 left,
                 right,
             } => {
-                let shown = match self.shown_by_typeof(*left, *right) {
-                    Some(shown) => shown,
-                    None => {
-                        let compared = match (self.tree.expr(*left), self.tree.expr(*right)) {
-                            (_, Expr::Null) => self.path(*left),
-                            (Expr::Null, _) => self.path(*right),
-                            _ => None,
-                        };
-                        Shown {
-                            when_true: Vec::new(),
-                            when_false: not_null(compared),
-                        }
-                    }
-                };
+                let shown = self.shown_by_equal(*left, *right);
                 if *op == BinaryOp::NotEqual {
                     Shown {
                         when_true: shown.when_false,
@@ -446,17 +448,44 @@ impl Checker<'_> {
             }
             // types #conditions
             Expr::Name(_) | Expr::Member { .. } => Shown {
-                when_true: not_null(self.path(id)),
+                when_true: self.path(id).map(Fact::not_null).into_iter().collect(),
                 when_false: Vec::new(),
             },
             _ => Shown::default(),
         }
     }
 
+    /// What `left === right` shows.
+    // types #optional
+    fn shown_by_equal(&self, left: ExprId, right: ExprId) -> Shown {
+        if let Some(shown) = self.shown_by_typeof(left, right) {
+            return shown;
+        }
+        let not_null = |id: ExprId| self.path(id).map(Fact::not_null);
+        let never_null = |id: ExprId| {
+            let ty = self.exprs.get(&id).map(|&ty| self.resolve(ty));
+            ty.is_some_and(|ty| !matches!(ty, Type::Optional(_) | Type::Null | Type::Error))
+        };
+        let (mut when_true, mut when_false) = (Vec::new(), Vec::new());
+        match (self.tree.expr(left), self.tree.expr(right)) {
+            (_, Expr::Null) => when_false.extend(not_null(left)),
+            (Expr::Null, _) => when_false.extend(not_null(right)),
+            // What is equal to a value that is never `null` is not `null`.
+            _ => {
+                when_true.extend(not_null(left).filter(|_| never_null(right)));
+                when_true.extend(not_null(right).filter(|_| never_null(left)));
+            }
+        }
+        Shown {
+            when_true,
+            when_false,
+        }
+    }
+
     /// What `left === right` shows when one side asks which type of its
     /// union a path holds, and the other is the string for one.
     // types #union-types
-    pub(super) fn shown_by_typeof(&self, left: ExprId, right: ExprId) -> Option<Shown> {
+    fn shown_by_typeof(&self, left: ExprId, right: ExprId) -> Option<Shown> {
         let asked = self.asked_which_type(left, right);
         let (value, equal, differ) = asked.or_else(|| self.asked_which_type(right, left))?;
         let path = self.path(value)?;
