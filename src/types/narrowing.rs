@@ -431,15 +431,28 @@ impl Checker<'_> {
     /// Records that a call was given `args`. The function can change the
     /// fields of each object it is lent.
     // ownership #5
-    pub(super) fn lent(&self, body: &mut Body, args: &[Argument]) {
-        let lent = args
-            .iter()
-            .filter_map(|argument| self.lent_path(argument.value));
+    pub(super) fn lent(&self, body: &mut Body, function: FunctionId, args: &[Argument]) {
         let changes = Changes {
             assigned: Vec::new(),
-            lent: lent.collect(),
+            lent: self.changed_by(function, args).collect(),
         };
         body.known.retain(|fact| !fact.ends_with(&changes));
+    }
+
+    /// The paths of the arguments whose objects a call of `function` can
+    /// change. A function that only reads a parameter leaves what the
+    /// caller has checked as it is.
+    // ownership #5
+    fn changed_by<'a>(
+        &'a self,
+        function: FunctionId,
+        args: &'a [Argument],
+    ) -> impl Iterator<Item = Path> + 'a {
+        let changed = args
+            .iter()
+            .enumerate()
+            .filter(move |(param, _)| self.flows.changed(function, *param).is_some());
+        changed.filter_map(|(_, argument)| self.lent_path(argument.value))
     }
 
     /// Reports a read of a variable that was declared without a value
@@ -945,8 +958,16 @@ impl Checker<'_> {
                     changes.lent.extend(self.lent_path(*object));
                 }
                 self.changes_in_expr(*callee, changes);
+                match self.names.definition(*callee) {
+                    Some(Definition::Function(function)) => {
+                        changes.lent.extend(self.changed_by(function, args));
+                    }
+                    _ => {
+                        let lent = args.iter().filter_map(|arg| self.lent_path(arg.value));
+                        changes.lent.extend(lent);
+                    }
+                }
                 for argument in args {
-                    changes.lent.extend(self.lent_path(argument.value));
                     self.changes_in_expr(argument.value, changes);
                 }
             }

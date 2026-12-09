@@ -1043,7 +1043,7 @@ impl Checker<'_> {
             }
         }
         self.lent_once(args);
-        self.lent(body, args);
+        self.lent(body, function, args);
         // types #optional
         // A parameter with an error has said so where it is declared.
         let is_needed =

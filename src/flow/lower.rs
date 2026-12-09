@@ -403,7 +403,10 @@ impl Lowering<'_> {
     /// The steps of giving `target` a value: `value` when it is written,
     /// and one worked out already when not.
     fn assigned(&mut self, target: ExprId, value: Option<ExprId>) {
-        let path = Path::named_by(self.tree, self.names, target);
+        let path = self.path(target);
+        if path.is_some() {
+            self.place(target);
+        }
         if let Some(value) = value {
             self.taken(value, path.clone().map_or(Taker::Object, Taker::Place));
         }
