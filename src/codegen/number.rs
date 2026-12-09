@@ -82,7 +82,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 Ok(self.resize(value.into_int_value(), from, to)?.into())
             }
             // types #enums
-            (Type::Enum(of), Type::Number | Type::String) => {
+            (Type::Enum(of), Type::Number | Type::Integer(_) | Type::String) => {
                 self.widen(value, self.types.kept_as(of), to)
             }
             // types #union-types

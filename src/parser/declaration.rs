@@ -402,6 +402,7 @@ impl Parser<'_> {
     fn parse_enum(&mut self) -> ItemKind {
         self.bump();
         let name = self.name("an enum name");
+        let stored_as = self.eat(Punct::Colon).then(|| self.parse_type());
         let members = self.delimited(Punct::LBrace, Punct::RBrace, |parser| {
             let start = parser.start();
             let name = parser.name("a member name");
@@ -411,6 +412,10 @@ impl Parser<'_> {
                 node: EnumMember { name, value },
             }
         });
-        ItemKind::Enum { name, members }
+        ItemKind::Enum {
+            name,
+            stored_as,
+            members,
+        }
     }
 }

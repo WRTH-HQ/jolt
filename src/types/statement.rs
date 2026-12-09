@@ -371,6 +371,7 @@ impl Checker<'_> {
                 let left = members.filter(|&&(_, value)| {
                     !has(match value {
                         EnumValue::Number(number) => CaseValue::of_number(number),
+                        EnumValue::Whole(whole) => CaseValue::Whole(whole),
                         EnumValue::String(string) => {
                             CaseValue::String(self.string_sets.texts()[string as usize].clone())
                         }
@@ -442,6 +443,7 @@ impl Checker<'_> {
         // types #enums
         match self.enum_members.get(&test) {
             Some(&EnumValue::Number(number)) => return Some(CaseValue::of_number(number)),
+            Some(&EnumValue::Whole(whole)) => return Some(CaseValue::Whole(whole)),
             Some(&EnumValue::String(string)) => {
                 let text = self.string_sets.texts()[string as usize].clone();
                 return Some(CaseValue::String(text));

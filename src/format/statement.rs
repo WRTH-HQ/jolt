@@ -353,9 +353,19 @@ impl<'s> Formatter<'s> {
                 parts.push(self.type_params(type_params));
                 parts.extend([self.aliased_type(*ty), doc::text(";")]);
             }
-            ItemKind::Enum { name, members } => {
-                parts.extend([doc::text("enum "), self.name(*name), doc::text(" ")]);
-                let open = self.find(name.span.end, '{');
+            ItemKind::Enum {
+                name,
+                stored_as,
+                members,
+            } => {
+                parts.extend([doc::text("enum "), self.name(*name)]);
+                let mut before_open = name.span.end;
+                if let Some(stored_as) = *stored_as {
+                    parts.extend([doc::text(": "), self.ty(stored_as)]);
+                    before_open = self.tree.type_span(stored_as).end;
+                }
+                parts.push(doc::text(" "));
+                let open = self.find(before_open, '{');
                 let members = self.lines(
                     members,
                     Span::new(open + 1, span.end - 1),

@@ -5,17 +5,21 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::literal;
 use crate::names::Definition;
 use crate::source::Span;
-use crate::syntax::{EnumMember, Expr, ExprId, ItemKind, Name, Placed, Stmt, Symbol, UnaryOp};
+use crate::syntax::{
+    EnumMember, Expr, ExprId, ItemKind, Name, Placed, Stmt, Symbol, TypeId, UnaryOp,
+};
 
 use super::checker::Checker;
 use super::expression::Side;
-use super::ty::{Enum, Type};
+use super::ty::{Enum, Integer, Type};
 
 /// The value a member of an enum stands for.
 // types #enums
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EnumValue {
     Number(f64),
+    /// A member of an enum that is stored as an integer type.
+    Whole(i128),
     /// The number that stands for the string.
     String(u32),
 }
@@ -24,10 +28,18 @@ pub enum EnumValue {
 struct Members {
     name: Symbol,
     members: Vec<(Symbol, EnumValue)>,
-    /// The type a value is stored as: a `number`, or the set of the
-    /// strings of the members.
+    /// The type a value is stored as: a `number`, the integer type written
+    /// for the enum, or the set of the strings of the members.
     kept_as: Type,
 }
+
+/// The members of an enum, and the type their values are stored as.
+type Read = (Vec<(Symbol, EnumValue)>, Type);
+
+const UNBUILT_VALUE: &str = "a member of an `enum` with a value that is not a number or a string";
+
+const INTEGER_TYPES: &str = "the integer types are `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, \
+                             `u16`, `u32`, `u64` and `usize`";
 
 /// Every enum of a program.
 #[derive(Debug, Default)]
@@ -36,14 +48,14 @@ pub struct Enums {
 }
 
 impl Enums {
-    /// The type a value of the enum is stored as: a `number`, or the set
-    /// of the strings of its members.
+    /// The type a value of the enum is stored as: a `number`, the integer
+    /// type written for it, or the set of the strings of its members.
     pub(super) fn kept_as(&self, of: Enum) -> Type {
         self.enums[of.index()].kept_as
     }
 
     /// The type a value of the enum is used as where its own value is
-    /// asked for: a `number` or a `string`.
+    /// asked for: a `number`, its integer type or a `string`.
     pub(super) fn used_as(&self, of: Enum) -> Type {
         match self.kept_as(of) {
             Type::StringSet(_) => Type::String,
@@ -63,7 +75,32 @@ impl Enums {
 impl Checker<'_> {
     /// The type that the declaration of an enum makes.
     // types #enums
-    pub(super) fn enum_type(&mut self, name: Name, members: &[Placed<EnumMember>]) -> Type {
+    pub(super) fn enum_type(
+        &mut self,
+        name: Name,
+        stored_as: Option<TypeId>,
+        members: &[Placed<EnumMember>],
+    ) -> Type {
+        let read = match stored_as {
+            Some(written) => self.whole_members(written, members),
+            None => self.members_as_written(members),
+        };
+        let (members, kept_as) = match read {
+            Ok(read) => read,
+            Err(ty) => return ty,
+        };
+        let made = Enum::new(self.enums.enums.len());
+        self.enums.enums.push(Members {
+            name: name.symbol,
+            members,
+            kept_as,
+        });
+        Type::Enum(made)
+    }
+
+    /// The members of an enum with no type written, and the type their
+    /// values are stored as.
+    fn members_as_written(&mut self, members: &[Placed<EnumMember>]) -> Result<Read, Type> {
         let tree = self.tree;
         let mut held: Vec<(Symbol, EnumValue)> = Vec::new();
         let mut next = 0.0;
@@ -74,10 +111,8 @@ impl Checker<'_> {
                 None => (name.span, EnumValue::Number(next)),
                 Some(written) => {
                     let span = tree.expr_span(written);
-                    let Some(value) = self.written_enum_value(written) else {
-                        let what = "a member of an `enum` with a value that is not a number or a \
-                                    string";
-                        return self.unbuilt(span, what);
+                    let Some(value) = self.written_enum_value(written, false) else {
+                        return Err(self.unbuilt(span, UNBUILT_VALUE));
                     };
                     (span, value)
                 }
@@ -87,7 +122,7 @@ impl Checker<'_> {
                 None => first = Some((span, is_string)),
                 Some((first, was_string)) if was_string != is_string => {
                     self.members_of_two_kinds(name, (first, was_string), (span, is_string));
-                    return Type::Error;
+                    return Err(Type::Error);
                 }
                 Some(_) => {}
             }
@@ -100,7 +135,7 @@ impl Checker<'_> {
             .iter()
             .filter_map(|&(_, value)| match value {
                 EnumValue::String(string) => Some(string),
-                EnumValue::Number(_) => None,
+                EnumValue::Number(_) | EnumValue::Whole(_) => None,
             })
             .collect();
         strings.sort_unstable();
@@ -110,27 +145,163 @@ impl Checker<'_> {
         } else {
             Type::StringSet(self.string_sets.set_of_numbers(strings))
         };
-        let made = Enum::new(self.enums.enums.len());
-        self.enums.enums.push(Members {
-            name: name.symbol,
-            members: held,
-            kept_as,
-        });
-        Type::Enum(made)
+        Ok((held, kept_as))
+    }
+
+    /// The members of an enum stored as the type written at `stored_as`,
+    /// each a whole number that fits it.
+    // types #enums
+    fn whole_members(
+        &mut self,
+        stored_as: TypeId,
+        members: &[Placed<EnumMember>],
+    ) -> Result<Read, Type> {
+        let tree = self.tree;
+        let integer = self.integer_stored_as(stored_as)?;
+        let mut held: Vec<(Symbol, EnumValue)> = Vec::new();
+        // `None` after a member with an error, which has no value to count
+        // on from.
+        let mut next = Some(0);
+        for member in members {
+            let EnumMember { name, value } = member.node;
+            let whole = match value {
+                None => next.filter(|&whole| self.member_fits(name, None, whole, integer)),
+                Some(written) => match self.written_enum_value(written, true) {
+                    None => return Err(self.unbuilt(tree.expr_span(written), UNBUILT_VALUE)),
+                    Some(EnumValue::Whole(whole)) => Some(whole)
+                        .filter(|&whole| self.member_fits(name, Some(written), whole, integer)),
+                    Some(other) => {
+                        self.member_not_whole(written, other, stored_as, integer);
+                        None
+                    }
+                },
+            };
+            next = whole.map(|whole| whole + 1);
+            held.push((name.symbol, EnumValue::Whole(whole.unwrap_or(0))));
+        }
+        Ok((held, Type::Integer(integer)))
+    }
+
+    /// The integer type written after the name of an enum, with an error
+    /// for any other type.
+    fn integer_stored_as(&mut self, written: TypeId) -> Result<Integer, Type> {
+        let ty = self.written_type(written);
+        let help = match self.resolve(ty) {
+            Type::Integer(integer) => return Ok(integer),
+            Type::Error => return Err(Type::Error),
+            Type::Number => {
+                "an `enum` with no type written is stored as a `number`: leave \
+                             `: number` out"
+            }
+            Type::String => {
+                "an `enum` with no type written holds strings: leave `: string` \
+                             out, and give each member its string"
+            }
+            _ => INTEGER_TYPES,
+        };
+        let label = format!("this is {}", self.described(ty));
+        Err(self.stored_as_no_integer(self.tree.type_span(written), label, help))
+    }
+
+    /// The error for an enum whose own name is the type written for it, at
+    /// `used`.
+    pub(super) fn enum_stored_as_itself(&mut self, used: Span) -> Type {
+        self.stored_as_no_integer(used, "this is the `enum` itself".to_owned(), INTEGER_TYPES)
+    }
+
+    fn stored_as_no_integer(&mut self, span: Span, label: String, help: &str) -> Type {
+        let diagnostic = Diagnostic::new(
+            ErrorName::TypeMismatch,
+            "the type written for an `enum` is an integer type".to_owned(),
+            span,
+            label,
+        );
+        self.diagnostics.push(diagnostic.with_help(help.to_owned()));
+        Type::Error
+    }
+
+    /// Whether `whole`, the value of the member `name`, fits `integer`,
+    /// with an error when it does not. `written` is the value as it is
+    /// written, for a member that has one.
+    fn member_fits(
+        &mut self,
+        name: Name,
+        written: Option<ExprId>,
+        whole: i128,
+        integer: Integer,
+    ) -> bool {
+        if (integer.min()..=integer.max()).contains(&whole) {
+            return true;
+        }
+        let described = integer.described();
+        let label = format!("{described} holds {} to {}", integer.min(), integer.max());
+        let diagnostic = match written {
+            Some(written) => {
+                let text = self.number_as_written(written).unwrap_or_default();
+                let message = format!("`{text}` does not fit in {described}");
+                let span = self.tree.expr_span(written);
+                Diagnostic::new(ErrorName::LiteralOutOfRange, message, span, label)
+            }
+            None => {
+                let text = self.tree.text(name.symbol);
+                let message = format!("`{text}` is {whole}, which does not fit in {described}");
+                Diagnostic::new(ErrorName::LiteralOutOfRange, message, name.span, label).with_help(
+                    "a member with no value is one more than the member before it".to_owned(),
+                )
+            }
+        };
+        self.diagnostics.push(diagnostic);
+        false
+    }
+
+    /// The error for a member of an enum stored as `integer` whose value
+    /// is a string, or a number that is not whole.
+    fn member_not_whole(
+        &mut self,
+        written: ExprId,
+        value: EnumValue,
+        stored_as: TypeId,
+        integer: Integer,
+    ) {
+        let span = self.tree.expr_span(written);
+        let described = integer.described();
+        let found = match value {
+            EnumValue::String(_) => "a string",
+            EnumValue::Number(_) | EnumValue::Whole(_) => "not a whole number",
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!("a member of an `enum` stored as {described} is a whole number"),
+                span,
+                format!("this is {found}"),
+            )
+            .with_secondary(
+                self.tree.type_span(stored_as),
+                format!("the members are stored as {described}"),
+            ),
+        );
     }
 
     /// The value a member of an enum is written with, when that is a
-    /// number or a string.
-    fn written_enum_value(&mut self, written: ExprId) -> Option<EnumValue> {
+    /// number or a string. With `whole`, a number written with digits only
+    /// is read as a whole number.
+    fn written_enum_value(&mut self, written: ExprId, whole: bool) -> Option<EnumValue> {
         let tree = self.tree;
-        let number = |symbol: Symbol| literal::number(tree.text(symbol));
+        let number = |symbol: Symbol, sign: i8| {
+            let text = tree.text(symbol);
+            match literal::whole(text).filter(|_| whole) {
+                Some(whole) => EnumValue::Whole(i128::from(sign).saturating_mul(whole)),
+                None => EnumValue::Number(f64::from(sign) * literal::number(text)),
+            }
+        };
         match tree.expr(written) {
-            Expr::Number(symbol) => Some(EnumValue::Number(number(*symbol))),
+            Expr::Number(symbol) => Some(number(*symbol, 1)),
             Expr::Unary {
                 op: UnaryOp::Negate,
                 operand,
             } => match tree.expr(*operand) {
-                Expr::Number(symbol) => Some(EnumValue::Number(-number(*symbol))),
+                Expr::Number(symbol) => Some(number(*symbol, -1)),
                 _ => None,
             },
             Expr::String(symbol) => {

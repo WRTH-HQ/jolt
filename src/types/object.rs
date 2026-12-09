@@ -165,8 +165,13 @@ impl Checker<'_> {
             return Type::Error;
         };
         // types #enums
-        if let ItemKind::Enum { name, members } = &item.kind {
-            return self.enum_type(*name, members);
+        if let ItemKind::Enum {
+            name,
+            stored_as,
+            members,
+        } = &item.kind
+        {
+            return self.enum_type(*name, *stored_as, members);
         }
         let (name, type_params) = match &item.kind {
             ItemKind::TypeAlias {
@@ -210,6 +215,7 @@ impl Checker<'_> {
         let name = match self.tree.stmt(stmt) {
             Stmt::Item(item) => match &item.kind {
                 ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => Some(*name),
+                ItemKind::Enum { .. } => return self.enum_stored_as_itself(used),
                 _ => None,
             },
             _ => None,

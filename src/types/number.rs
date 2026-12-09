@@ -92,14 +92,9 @@ impl Checker<'_> {
                 continue;
             }
             let span = self.tree.expr_span(id);
-            let (sign, digits) = match self.tree.expr(id) {
-                Expr::Unary { operand, .. } => ("-", *operand),
-                _ => ("", id),
-            };
-            let Expr::Number(digits) = self.tree.expr(digits) else {
+            let Some(written) = self.number_as_written(id) else {
                 continue;
             };
-            let written = format!("{sign}{}", self.tree.text(*digits));
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::LiteralOutOfRange,
                 format!("`{written}` does not fit in {}", integer.described()),
@@ -112,6 +107,19 @@ impl Checker<'_> {
                 ),
             ));
         }
+    }
+
+    /// A number literal as its code has it, with the `-` in front of it
+    /// when it has one.
+    pub(super) fn number_as_written(&self, id: ExprId) -> Option<String> {
+        let (sign, digits) = match self.tree.expr(id) {
+            Expr::Unary { operand, .. } => ("-", *operand),
+            _ => ("", id),
+        };
+        let Expr::Number(digits) = self.tree.expr(digits) else {
+            return None;
+        };
+        Some(format!("{sign}{}", self.tree.text(*digits)))
     }
 
     /// Makes the value of `id`, a `found`, fit a place that takes an
@@ -190,9 +198,13 @@ impl Checker<'_> {
                 fits
             }
             // types #enums
-            (Type::Enum(of), Type::Number | Type::String) if self.enums.used_as(of) == expected => {
-                self.conversions.insert(id, expected);
-                true
+            (Type::Enum(of), Type::Number | Type::Integer(_) | Type::String) => {
+                let used_as = self.enums.used_as(of);
+                let fits = used_as == expected || self.fit(id, used_as, expected);
+                if fits {
+                    self.conversions.insert(id, expected);
+                }
+                fits
             }
             // types #union-types
             (_, Type::Union(union)) => {

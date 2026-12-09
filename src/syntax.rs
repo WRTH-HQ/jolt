@@ -706,6 +706,8 @@ pub enum ItemKind {
     },
     Enum {
         name: Name,
+        /// The integer type written after the name, as in `enum Level: u8`.
+        stored_as: Option<TypeId>,
         members: Vec<Placed<EnumMember>>,
     },
 }

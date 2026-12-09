@@ -406,7 +406,12 @@ impl Resolver<'_> {
                 self.ty(*ty);
                 self.scopes.pop();
             }
-            ItemKind::Enum { members, .. } => {
+            ItemKind::Enum {
+                stored_as, members, ..
+            } => {
+                if let Some(stored_as) = *stored_as {
+                    self.ty(stored_as);
+                }
                 self.scopes.push();
                 for member in members {
                     if let Some(value) = member.node.value {

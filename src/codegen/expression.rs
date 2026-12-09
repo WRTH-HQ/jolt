@@ -368,6 +368,15 @@ impl<'ctx> Generator<'ctx, '_> {
     fn enum_member(&self, id: ExprId) -> BasicValueEnum<'ctx> {
         match self.types.enum_member(id) {
             Some(EnumValue::Number(number)) => self.context.f64_type().const_float(number).into(),
+            Some(EnumValue::Whole(whole)) => {
+                let Type::Enum(of) = self.types.of(id) else {
+                    unreachable!("a member of an enum is a value of the enum");
+                };
+                let Type::Integer(integer) = self.types.kept_as(of) else {
+                    unreachable!("only an enum stored as an integer has whole members");
+                };
+                self.integer_constant(integer, whole).into()
+            }
             Some(EnumValue::String(string)) => {
                 let number = u64::from(string);
                 self.context.i32_type().const_int(number, false).into()

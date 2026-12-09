@@ -144,8 +144,8 @@ impl Types {
         self.objects.fields(object)
     }
 
-    /// The type a value of an enum is stored as: a `number`, or the set
-    /// of the strings of its members.
+    /// The type a value of an enum is stored as: a `number`, the integer
+    /// type written for it, or the set of the strings of its members.
     pub fn kept_as(&self, of: Enum) -> Type {
         self.enums.kept_as(of)
     }
