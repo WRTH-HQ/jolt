@@ -625,7 +625,7 @@ impl Parser<'_> {
 
     fn parse_template(&mut self) -> Expr {
         let mut token = self.bump();
-        let mut strings = vec![self.intern_token(token)];
+        let mut strings = vec![self.name_from(token)];
         let mut values = Vec::new();
         while matches!(
             token.kind,
@@ -642,7 +642,7 @@ impl Parser<'_> {
                 break;
             }
             self.bump();
-            strings.push(self.intern_token(token));
+            strings.push(self.name_from(token));
         }
         Expr::Template { strings, values }
     }

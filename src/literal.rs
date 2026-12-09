@@ -45,7 +45,21 @@ pub struct InvalidEscape(pub Range<usize>);
 
 /// The text of a string literal. `literal` is the literal with its quotes.
 pub fn string(literal: &str) -> Result<String, InvalidEscape> {
-    let end = literal.len() - 1;
+    text_before(literal, literal.len() - 1)
+}
+
+/// The text of one piece of a template string. `piece` is the piece as the
+/// lexer cut it, with the mark on each side: a backtick or `}` in front,
+/// and a backtick or `${` behind.
+// types #strings
+pub fn template_piece(piece: &str) -> Result<String, InvalidEscape> {
+    let closing = if piece.ends_with("${") { 2 } else { 1 };
+    text_before(piece, piece.len() - closing)
+}
+
+/// The text from the second character of `literal` up to `end`, with its
+/// escapes replaced by what they stand for.
+fn text_before(literal: &str, end: usize) -> Result<String, InvalidEscape> {
     let mut text = String::with_capacity(end);
     let mut at = 1;
     while at < end {
@@ -107,7 +121,7 @@ fn short_escape(escape: char) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::{InvalidEscape, number, string, whole};
+    use super::{InvalidEscape, number, string, template_piece, whole};
 
     // types #primitive-types
     #[test]
@@ -178,5 +192,15 @@ mod tests {
         for (literal, range) in cases {
             assert_eq!(string(literal), Err(InvalidEscape(range)), "{literal}");
         }
+    }
+
+    // types #strings
+    #[test]
+    fn template_pieces_lose_their_marks() {
+        assert_eq!(template_piece("`whole`").as_deref(), Ok("whole"));
+        assert_eq!(template_piece("`head ${").as_deref(), Ok("head "));
+        assert_eq!(template_piece("} middle ${").as_deref(), Ok(" middle "));
+        assert_eq!(template_piece("}\\n\\`\\${`").as_deref(), Ok("\n`${"));
+        assert_eq!(template_piece("}\\xZZ`"), Err(InvalidEscape(1..5)));
     }
 }

@@ -4,7 +4,7 @@ use crate::syntax::{Declarator, ExprId, ItemKind, Stmt, StmtId};
 
 use super::generator::{Built, Generator, Loop};
 
-impl Generator<'_, '_> {
+impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn stmt(&mut self, id: StmtId) -> Built<()> {
         if self.ended() {
             // What follows a `return` or a `break` can never run. It gets a
@@ -16,13 +16,13 @@ impl Generator<'_, '_> {
         }
         match self.tree.stmt(id) {
             Stmt::Error | Stmt::Empty => {}
-            Stmt::Expr(expr) => {
-                self.expr(*expr)?;
-            }
+            Stmt::Expr(expr) => self.discard(*expr)?,
             Stmt::Block(stmts) => {
+                self.enter();
                 for &stmt in stmts {
                     self.stmt(stmt)?;
                 }
+                self.leave()?;
             }
             Stmt::Item(item) => {
                 let ItemKind::Variable { declarators, .. } = &item.kind else {
@@ -49,27 +49,32 @@ impl Generator<'_, '_> {
                 step,
                 body,
             } => {
+                self.enter();
                 if let Some(init) = init {
                     self.stmt(*init)?;
                 }
                 self.loop_statement(*condition, *step, *body, true)?;
+                self.leave()?;
             }
             Stmt::Return(value) => {
                 let value = match value {
                     Some(value) => self.expr(*value)?,
                     None => None,
                 };
+                self.release_scopes_from(0)?;
                 match value {
                     Some(value) => self.builder.build_return(Some(&value))?,
                     None => self.builder.build_return(None)?,
                 };
             }
             Stmt::Break => {
-                let end = self.innermost_loop().end;
+                let Loop { end, depth, .. } = *self.innermost_loop();
+                self.release_scopes_from(depth)?;
                 self.builder.build_unconditional_branch(end)?;
             }
             Stmt::Continue => {
-                let next = self.innermost_loop().next;
+                let Loop { next, depth, .. } = *self.innermost_loop();
+                self.release_scopes_from(depth)?;
                 self.builder.build_unconditional_branch(next)?;
             }
             Stmt::Unsafe(_)
@@ -83,9 +88,17 @@ impl Generator<'_, '_> {
         Ok(())
     }
 
-    fn innermost_loop(&self) -> &Loop<'_> {
+    fn innermost_loop(&self) -> &Loop<'ctx> {
         let innermost = self.loops.last();
         innermost.expect("the checker accepts `break` and `continue` only in a loop")
+    }
+
+    /// Writes a statement that is the whole of a branch or of a loop's
+    /// body, where a variable it declares ends with it.
+    fn scoped(&mut self, stmt: StmtId) -> Built<()> {
+        self.enter();
+        self.stmt(stmt)?;
+        self.leave()
     }
 
     fn declarator(&mut self, declarator: &Declarator) -> Built<()> {
@@ -97,9 +110,11 @@ impl Generator<'_, '_> {
         let value = self
             .expr(init)?
             .expect("the checker accepts only a value here");
-        let place = self.room(self.types.variable(variable))?;
+        let ty = self.types.variable(variable);
+        let place = self.room(ty)?;
         self.builder.build_store(place, value)?;
         self.variables.insert(variable, place);
+        self.own(place, ty);
         Ok(())
     }
 
@@ -125,7 +140,7 @@ impl Generator<'_, '_> {
                 continue;
             };
             self.builder.position_at_end(block);
-            self.stmt(stmt)?;
+            self.scoped(stmt)?;
             if !self.ended() {
                 self.builder.build_unconditional_branch(after)?;
             }
@@ -168,8 +183,9 @@ impl Generator<'_, '_> {
         self.loops.push(Loop {
             next: step_block,
             end,
+            depth: self.scopes.len(),
         });
-        self.stmt(body)?;
+        self.scoped(body)?;
         self.loops.pop();
         if !self.ended() {
             self.builder.build_unconditional_branch(step_block)?;
@@ -177,7 +193,7 @@ impl Generator<'_, '_> {
 
         self.builder.position_at_end(step_block);
         if let Some(step) = step {
-            self.expr(step)?;
+            self.discard(step)?;
         }
         self.builder.build_unconditional_branch(test_block)?;
 

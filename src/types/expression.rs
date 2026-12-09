@@ -1,7 +1,6 @@
 //! The type of each expression.
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::literal::{self, InvalidEscape};
 use crate::names::{Definition, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, PostfixOp, UnaryOp};
@@ -21,7 +20,7 @@ pub(super) enum Asked {
 }
 
 /// One side of an operator and its type.
-type Side = (ExprId, Type);
+pub(super) type Side = (ExprId, Type);
 
 /// A call of a declared function.
 struct Call {
@@ -99,31 +98,6 @@ impl Checker<'_> {
         }
     }
 
-    // types #strings
-    fn string(&mut self, span: Span, literal: &str) -> Type {
-        let Err(InvalidEscape(range)) = literal::string(literal) else {
-            return Type::String;
-        };
-        let escape = Span::new(
-            span.start + range.start as u32,
-            span.start + range.end as u32,
-        );
-        self.diagnostics.push(
-            Diagnostic::new(
-                ErrorName::InvalidEscape,
-                "this escape stands for no character".to_owned(),
-                escape,
-                "not a character".to_owned(),
-            )
-            .with_help(
-                "after `\\x` come two hex digits, and after `\\u` four, or any number inside \
-                 `{}`; write `\\\\` for a `\\` itself"
-                    .to_owned(),
-            ),
-        );
-        Type::Error
-    }
-
     /// The type of an expression. Only a call can give [`Type::Void`].
     pub(super) fn expr(&mut self, body: &mut Body, id: ExprId) -> Type {
         let ty = match self.tree.expr(id) {
@@ -139,7 +113,7 @@ impl Checker<'_> {
         match self.tree.expr(id) {
             Expr::Error => Type::Error,
             Expr::Number(symbol) => self.number_literal(id, self.tree.text(*symbol)),
-            Expr::String(symbol) => self.string(span, self.tree.text(*symbol)),
+            Expr::String(symbol) => self.string_literal(span, self.tree.text(*symbol)),
             Expr::Bool(_) => Type::Boolean,
             Expr::Name(_) => self.name(id),
             Expr::Unary { op, operand } => self.unary(body, id, *op, *operand),
@@ -169,7 +143,7 @@ impl Checker<'_> {
             Expr::Call { .. } => Type::Error,
             Expr::Null => self.unbuilt(span, "`null`"),
             Expr::This => self.unbuilt(span, "`this`"),
-            Expr::Template { .. } => self.unbuilt(span, "template strings"),
+            Expr::Template { strings, values } => self.template(body, strings, values),
             Expr::Array(_) => self.unbuilt(span, "arrays"),
             Expr::Object(_) => self.unbuilt(span, "objects"),
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
@@ -273,10 +247,8 @@ impl Checker<'_> {
             | BinaryOp::Divide
             | BinaryOp::Remainder
             | BinaryOp::Power => {
-                let joins = matches!(both, (Type::String, other) | (other, Type::String)
-                    if other == Type::String || other.is_number());
-                if op == BinaryOp::Add && joins {
-                    return self.unbuilt(span, "joining strings with `+`");
+                if op == BinaryOp::Add && Self::joins(both) {
+                    return Type::String;
                 }
                 let left_fits = self.is_number(op.text(), left);
                 let right_fits = self.is_number(op.text(), right);
@@ -452,7 +424,7 @@ impl Checker<'_> {
             }
             AssignOp::Binary(op) => {
                 let found = self.value(body, value);
-                self.assign_with_operator(span, op, (target, target_ty), (value, found));
+                self.assign_with_operator(op, (target, target_ty), (value, found));
             }
         }
         target_ty
@@ -461,7 +433,7 @@ impl Checker<'_> {
     /// Checks `target op= value`, where the result goes back into `target`
     /// and so has to be of its type.
     // basics #operators
-    fn assign_with_operator(&mut self, span: Span, op: BinaryOp, target: Side, value: Side) {
+    fn assign_with_operator(&mut self, op: BinaryOp, target: Side, value: Side) {
         let text = format!("{}=", op.text());
         let both = (self.resolve(target.1), self.resolve(value.1));
         match op {
@@ -487,10 +459,10 @@ impl Checker<'_> {
                 return;
             }
         }
-        let joins = matches!(both, (Type::String, other) | (other, Type::String)
-            if other == Type::String || other.is_number());
-        if op == BinaryOp::Add && joins {
-            self.unbuilt(span, "joining strings with `+`");
+        if op == BinaryOp::Add && Self::joins(both) {
+            if !matches!(both.0, Type::String | Type::Error) {
+                self.joined_into_other_type(target);
+            }
             return;
         }
         if !(self.is_number(&text, target) & self.is_number(&text, value)) {

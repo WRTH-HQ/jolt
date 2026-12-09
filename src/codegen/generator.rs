@@ -81,23 +81,40 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
 
 /// The runtime's functions, by the names `runtime/src` gives them.
 pub(super) struct Runtime<'ctx> {
-    pub console_log_number: FunctionValue<'ctx>,
-    pub console_log_integer: FunctionValue<'ctx>,
-    pub console_log_unsigned: FunctionValue<'ctx>,
-    pub console_log_boolean: FunctionValue<'ctx>,
-    pub console_log_string: FunctionValue<'ctx>,
+    pub console_log: Writers<'ctx>,
     pub console_log_space: FunctionValue<'ctx>,
     pub console_log_end: FunctionValue<'ctx>,
     pub number_power: FunctionValue<'ctx>,
     pub integer_power: FunctionValue<'ctx>,
     pub string_equal: FunctionValue<'ctx>,
+    pub string_retain: FunctionValue<'ctx>,
+    pub string_release: FunctionValue<'ctx>,
+    pub text_new: FunctionValue<'ctx>,
+    pub text_add: Writers<'ctx>,
+    pub text_finish: FunctionValue<'ctx>,
     pub bug: FunctionValue<'ctx>,
+    pub end: FunctionValue<'ctx>,
 }
 
-/// The two blocks a `break` and a `continue` jump to.
+/// A group of the runtime's functions that do one thing with the text of a
+/// value, one function for each kind of value.
+#[derive(Clone, Copy)]
+pub(super) struct Writers<'ctx> {
+    pub number: FunctionValue<'ctx>,
+    pub integer: FunctionValue<'ctx>,
+    pub unsigned: FunctionValue<'ctx>,
+    pub boolean: FunctionValue<'ctx>,
+    pub string: FunctionValue<'ctx>,
+}
+
+/// A loop around the statement being written.
 pub(super) struct Loop<'ctx> {
+    /// Where a `continue` jumps to.
     pub next: inkwell::basic_block::BasicBlock<'ctx>,
+    /// Where a `break` jumps to.
     pub end: inkwell::basic_block::BasicBlock<'ctx>,
+    /// How many scopes are open around the loop's body.
+    pub depth: usize,
 }
 
 pub(super) struct Generator<'ctx, 'p> {
@@ -119,6 +136,9 @@ pub(super) struct Generator<'ctx, 'p> {
     pub variables: HashMap<VariableId, PointerValue<'ctx>>,
     /// The loops around the statement being written, innermost last.
     pub loops: Vec<Loop<'ctx>>,
+    /// The open scopes, innermost last, each with the places of its
+    /// variables that hold a string.
+    pub scopes: Vec<Vec<PointerValue<'ctx>>>,
 }
 
 impl<'ctx, 'p> Generator<'ctx, 'p> {
@@ -148,27 +168,21 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             pointer.into(),
             size_type.into(),
         ];
+        let writers = |prefix: &str, before: &[BasicMetadataTypeEnum<'ctx>]| {
+            let taking = |kind: &str, value: &[BasicMetadataTypeEnum<'ctx>]| {
+                let params = [before, value].concat();
+                declare(&format!("{prefix}_{kind}"), nothing.fn_type(&params, false))
+            };
+            Writers {
+                number: taking("number", &[number.into()]),
+                integer: taking("integer", &[widest.into()]),
+                unsigned: taking("unsigned", &[widest.into()]),
+                boolean: taking("boolean", &[byte.into()]),
+                string: taking("string", &string_params),
+            }
+        };
         let runtime = Runtime {
-            console_log_number: declare(
-                "jolt_console_log_number",
-                nothing.fn_type(&[number.into()], false),
-            ),
-            console_log_integer: declare(
-                "jolt_console_log_integer",
-                nothing.fn_type(&[widest.into()], false),
-            ),
-            console_log_unsigned: declare(
-                "jolt_console_log_unsigned",
-                nothing.fn_type(&[widest.into()], false),
-            ),
-            console_log_boolean: declare(
-                "jolt_console_log_boolean",
-                nothing.fn_type(&[byte.into()], false),
-            ),
-            console_log_string: declare(
-                "jolt_console_log_string",
-                nothing.fn_type(&string_params, false),
-            ),
+            console_log: writers("jolt_console_log", &[]),
             console_log_space: declare("jolt_console_log_space", nothing.fn_type(&[], false)),
             console_log_end: declare("jolt_console_log_end", nothing.fn_type(&[], false)),
             number_power: declare(
@@ -177,7 +191,22 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ),
             integer_power: declare("jolt_integer_power", byte.fn_type(&power_params, false)),
             string_equal: declare("jolt_string_equal", byte.fn_type(&two_strings, false)),
+            string_retain: declare(
+                "jolt_string_retain",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            string_release: declare(
+                "jolt_string_release",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            text_new: declare("jolt_text_new", pointer.fn_type(&[], false)),
+            text_add: writers("jolt_text_add", &[pointer.into()]),
+            text_finish: declare(
+                "jolt_text_finish",
+                nothing.fn_type(&[pointer.into(), pointer.into()], false),
+            ),
             bug: declare("jolt_bug", nothing.fn_type(&string_params, false)),
+            end: declare("jolt_end", nothing.fn_type(&[], false)),
         };
         Self {
             context,
@@ -193,6 +222,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             functions: HashMap::new(),
             variables: HashMap::new(),
             loops: Vec::new(),
+            scopes: Vec::new(),
             module,
         }
     }
@@ -272,14 +302,18 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
         self.variables.clear();
+        self.scopes.clear();
+        self.enter();
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
             let place = self.builder.build_alloca(self.llvm_type(ty), "param")?;
             let value = function.get_nth_param(index as u32);
             self.builder
                 .build_store(place, value.expect("declared with this parameter"))?;
             self.variables.insert(variable, place);
+            self.own(place, ty);
         }
         self.stmt(body)?;
+        self.leave()?;
         if !self.ended() {
             // The checker has shown that a function with a result never
             // gets here.
@@ -301,6 +335,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.builder.position_at_end(entry);
         self.builder
             .build_call(self.functions[&self.main], &[], "")?;
+        self.builder.build_call(self.runtime.end, &[], "")?;
         self.builder.build_return(Some(&int.const_zero()))?;
         Ok(())
     }

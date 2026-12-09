@@ -1,6 +1,6 @@
 //! LLVM code for expressions.
 
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, IntValue, PointerValue};
+use inkwell::values::{BasicValueEnum, FloatValue, IntValue, PointerValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::literal;
@@ -41,11 +41,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = u64::from(*value);
                 self.context.bool_type().const_int(value, false).into()
             }
-            Expr::String(symbol) => self.string(self.tree.text(*symbol))?,
+            Expr::String(symbol) => self.string_literal(self.tree.text(*symbol))?,
             Expr::Name(_) => {
                 let (place, ty) = self.place(id);
-                self.builder
-                    .build_load(self.llvm_type(ty), place, "value")?
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(ty), place, "value")?;
+                self.retain(value, ty)?;
+                value
             }
             Expr::Unary { op, operand } => match op {
                 UnaryOp::Not => {
@@ -92,6 +95,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     let left = self.value(*left)?;
                     self.shifted(*op, op.text(), ty, left, *right, span)?
                 }
+                BinaryOp::Add if ty == Type::String => self.joined(id)?,
                 // types #numbers
                 BinaryOp::Divide => {
                     let left = self.as_number(*left)?;
@@ -104,10 +108,18 @@ impl<'ctx> Generator<'ctx, '_> {
                     let ty = self.types.used_as(*left);
                     let left = self.value(*left)?;
                     let right = self.value(*right)?;
-                    self.operator(*op, op.text(), ty, left, right, span)?
+                    let result = self.operator(*op, op.text(), ty, left, right, span)?;
+                    self.release(left, ty)?;
+                    self.release(right, ty)?;
+                    result
                 }
             },
-            Expr::Assign { op, target, value } => self.assign(*op, *target, *value, span)?,
+            Expr::Assign { op, target, value } => {
+                let new = self.assign(*op, *target, *value, span)?;
+                self.retain(new, ty)?;
+                new
+            }
+            Expr::Template { .. } => self.joined(id)?,
             Expr::Conditional {
                 condition,
                 then,
@@ -122,7 +134,6 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Error
             | Expr::This
             | Expr::Null
-            | Expr::Template { .. }
             | Expr::Array(_)
             | Expr::Object(_)
             | Expr::Function(_)
@@ -134,7 +145,17 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(value))
     }
 
-    fn value(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
+    /// Writes an expression whose value nothing uses.
+    pub(super) fn discard(&mut self, id: ExprId) -> Built<()> {
+        if let Expr::Assign { op, target, value } = self.tree.expr(id) {
+            self.assign(*op, *target, *value, self.tree.expr_span(id))?;
+        } else if let Some(value) = self.expr(id)? {
+            self.release(value, self.types.used_as(id))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn value(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let value = self.expr(id)?;
         Ok(value.expect("the checker accepts only a value here"))
     }
@@ -158,35 +179,6 @@ impl<'ctx> Generator<'ctx, '_> {
             unreachable!("the checker accepts only a variable here");
         };
         (self.variables[&variable], self.types.variable(variable))
-    }
-
-    fn string(&mut self, literal: &str) -> Built<BasicValueEnum<'ctx>> {
-        let text = literal::string(literal).expect("the checker reports a wrong escape");
-        Ok(self.string_constant(&text))
-    }
-
-    /// A string that is part of the program.
-    pub(super) fn string_constant(&mut self, text: &str) -> BasicValueEnum<'ctx> {
-        let bytes = self.context.const_string(text.as_bytes(), false);
-        let global = self.module.add_global(bytes.get_type(), None, "string");
-        global.set_initializer(&bytes);
-        global.set_constant(true);
-        global.set_linkage(inkwell::module::Linkage::Private);
-        global.set_unnamed_addr(true);
-        let length = self.size_type.const_int(text.len() as u64, false);
-        let fields = [global.as_pointer_value().into(), length.into()];
-        self.string_type.const_named_struct(&fields).into()
-    }
-
-    /// The two parts of a string, as the runtime's functions take them.
-    pub(super) fn string_parts(
-        &mut self,
-        string: BasicValueEnum<'ctx>,
-    ) -> Built<[BasicMetadataValueEnum<'ctx>; 2]> {
-        let string = string.into_struct_value();
-        let start = self.builder.build_extract_value(string, 0, "start")?;
-        let length = self.builder.build_extract_value(string, 1, "length")?;
-        Ok([start.into(), length.into()])
     }
 
     /// Writes `++` or `--` on a variable. Returns its value before and
@@ -376,6 +368,8 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
+    /// Writes an assignment and returns the variable's new value, which the
+    /// variable holds and the caller does not.
     fn assign(
         &mut self,
         op: AssignOp,
@@ -386,6 +380,10 @@ impl<'ctx> Generator<'ctx, '_> {
         let (place, ty) = self.place(target);
         let new = match op {
             AssignOp::Assign => self.value(value)?,
+            AssignOp::Binary(BinaryOp::Add) if ty == Type::String => {
+                let old = self.builder.build_load(self.llvm_type(ty), place, "old")?;
+                self.joined_onto(old, value)?
+            }
             AssignOp::Binary(op) => {
                 let old = self.builder.build_load(self.llvm_type(ty), place, "old")?;
                 match op {
@@ -404,7 +402,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
             }
         };
-        self.builder.build_store(place, new)?;
+        self.replace(place, new, ty)?;
         Ok(new)
     }
 
@@ -495,40 +493,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_call(self.runtime.console_log_space, &[], "")?;
             }
-            match ty {
-                Type::Number => {
-                    let log = self.runtime.console_log_number;
-                    self.builder.build_call(log, &[value.into()], "")?;
-                }
-                Type::Integer(integer) => {
-                    let widest = self.context.i64_type();
-                    let value = value.into_int_value();
-                    let (value, log) = if integer.is_signed() {
-                        let value = self.builder.build_int_s_extend(value, widest, "wide")?;
-                        (value, self.runtime.console_log_integer)
-                    } else {
-                        let value = self.builder.build_int_z_extend(value, widest, "wide")?;
-                        (value, self.runtime.console_log_unsigned)
-                    };
-                    self.builder.build_call(log, &[value.into()], "")?;
-                }
-                Type::Boolean => {
-                    let byte = self.context.i8_type();
-                    let value =
-                        self.builder
-                            .build_int_z_extend(value.into_int_value(), byte, "byte")?;
-                    let log = self.runtime.console_log_boolean;
-                    self.builder.build_call(log, &[value.into()], "")?;
-                }
-                Type::String => {
-                    let parts = self.string_parts(value)?;
-                    self.builder
-                        .build_call(self.runtime.console_log_string, &parts, "")?;
-                }
-                Type::Void | Type::Error | Type::Undecided(_) => {
-                    unreachable!("the checker gives every value a type")
-                }
-            }
+            self.write(self.runtime.console_log, &[], value, ty)?;
+            self.release(value, ty)?;
         }
         self.builder
             .build_call(self.runtime.console_log_end, &[], "")?;

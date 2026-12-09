@@ -7,6 +7,8 @@ mod bug;
 mod expression;
 mod generator;
 mod number;
+mod scope;
 mod statement;
+mod string;
 
 pub use generator::{Program, write_object};

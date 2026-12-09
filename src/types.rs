@@ -7,6 +7,7 @@ mod checker;
 mod expression;
 mod number;
 mod statement;
+mod string;
 mod ty;
 mod undecided;
 

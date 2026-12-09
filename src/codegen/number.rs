@@ -38,7 +38,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
         self.builder.position_at_end(stop);
         let message = bug.message(self.source, span, what);
-        let message = self.string_constant(&message);
+        let message = self.string_constant(&message)?;
         let parts = self.string_parts(message)?;
         self.builder.build_call(self.runtime.bug, &parts, "")?;
         self.builder.build_unreachable()?;

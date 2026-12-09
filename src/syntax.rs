@@ -244,7 +244,7 @@ pub enum Expr {
     String(Symbol),
     /// `strings` has one more entry than `values`: the text around each `${}`.
     Template {
-        strings: Vec<Symbol>,
+        strings: Vec<Name>,
         values: Vec<ExprId>,
     },
     Array(Vec<Argument>),

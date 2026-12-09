@@ -1,0 +1,84 @@
+//! The rules for strings: their literals, template strings, and joining
+//! with `+`.
+
+use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::literal::{self, InvalidEscape};
+use crate::source::Span;
+use crate::syntax::{ExprId, Name};
+
+use super::checker::{Body, Checker};
+use super::expression::Side;
+use super::ty::Type;
+
+impl Checker<'_> {
+    // types #strings
+    pub(super) fn string_literal(&mut self, span: Span, literal: &str) -> Type {
+        match literal::string(literal) {
+            Ok(_) => Type::String,
+            Err(escape) => self.invalid_escape(span, &escape),
+        }
+    }
+
+    // types #strings
+    pub(super) fn template(
+        &mut self,
+        body: &mut Body,
+        strings: &[Name],
+        values: &[ExprId],
+    ) -> Type {
+        let mut ty = Type::String;
+        for piece in strings {
+            if let Err(escape) = literal::template_piece(self.tree.text(piece.symbol)) {
+                ty = self.invalid_escape(piece.span, &escape);
+            }
+        }
+        for &value in values {
+            self.value(body, value);
+        }
+        ty
+    }
+
+    /// Reports an escape that stands for no character. `literal` is where
+    /// the literal or the template piece with the escape is written.
+    fn invalid_escape(&mut self, literal: Span, escape: &InvalidEscape) -> Type {
+        let InvalidEscape(range) = escape;
+        let escape = Span::new(
+            literal.start + range.start as u32,
+            literal.start + range.end as u32,
+        );
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::InvalidEscape,
+                "this escape stands for no character".to_owned(),
+                escape,
+                "not a character".to_owned(),
+            )
+            .with_help(
+                "after `\\x` come two hex digits, and after `\\u` four, or any number inside \
+                 `{}`; write `\\\\` for a `\\` itself"
+                    .to_owned(),
+            ),
+        );
+        Type::Error
+    }
+
+    /// Whether `+` between these two types joins them into a string. Every
+    /// value that has a type so far has a text, so one string is enough.
+    // types #strings
+    pub(super) fn joins(both: (Type, Type)) -> bool {
+        matches!(both, (Type::String, _) | (_, Type::String))
+    }
+
+    /// Reports `target += value` where the two are joined into a string
+    /// that `target` cannot hold.
+    // types #strings
+    pub(super) fn joined_into_other_type(&mut self, target: Side) {
+        let described = self.described(target.1);
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::TypeMismatch,
+            format!("`+=` joins the two into a `string`, and this is {described}"),
+            self.tree.expr_span(target.0),
+            format!("{described} cannot hold the result"),
+        ));
+    }
+}

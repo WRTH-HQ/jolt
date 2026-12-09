@@ -1,0 +1,203 @@
+//! LLVM code for strings: the ones a program is written with, the ones it
+//! puts together, and the count of the places that hold each.
+
+use inkwell::values::{
+    BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
+};
+
+use crate::literal;
+use crate::syntax::{BinaryOp, Expr, ExprId};
+use crate::types::Type;
+
+use super::generator::{Built, Generator, Writers};
+
+impl<'ctx> Generator<'ctx, '_> {
+    pub(super) fn string_literal(&mut self, literal: &str) -> Built<BasicValueEnum<'ctx>> {
+        let text = literal::string(literal).expect("the checker reports a wrong escape");
+        self.string_constant(&text)
+    }
+
+    /// A string that is part of the program.
+    pub(super) fn string_constant(&mut self, text: &str) -> Built<BasicValueEnum<'ctx>> {
+        let length = self.size_type.const_int(text.len() as u64, false);
+        // The runtime looks for a count and a size in front of the bytes of
+        // every string. A count of zero marks one that is never freed.
+        let count = self.size_type.const_zero();
+        let bytes = self.context.const_string(text.as_bytes(), false);
+        let counted = self
+            .context
+            .const_struct(&[count.into(), length.into(), bytes.into()], false);
+        let global = self.module.add_global(counted.get_type(), None, "string");
+        global.set_initializer(&counted);
+        global.set_constant(true);
+        global.set_linkage(inkwell::module::Linkage::Private);
+        global.set_unnamed_addr(true);
+        let start = self.builder.build_struct_gep(
+            counted.get_type(),
+            global.as_pointer_value(),
+            2,
+            "start",
+        )?;
+        let fields = [start.into(), length.into()];
+        Ok(self.string_type.const_named_struct(&fields).into())
+    }
+
+    /// The two parts of a string, as the runtime's functions take them.
+    pub(super) fn string_parts(
+        &mut self,
+        string: BasicValueEnum<'ctx>,
+    ) -> Built<[BasicMetadataValueEnum<'ctx>; 2]> {
+        let string = string.into_struct_value();
+        let start = self.builder.build_extract_value(string, 0, "start")?;
+        let length = self.builder.build_extract_value(string, 1, "length")?;
+        Ok([start.into(), length.into()])
+    }
+
+    /// Records one more place that holds `value`. Only a string is
+    /// counted.
+    pub(super) fn retain(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+        self.count(self.runtime.string_retain, value, ty)
+    }
+
+    /// Records one place fewer that holds `value`, which frees it when
+    /// that was the last. Only a string is counted.
+    pub(super) fn release(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+        self.count(self.runtime.string_release, value, ty)
+    }
+
+    fn count(
+        &mut self,
+        change: FunctionValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<()> {
+        if ty != Type::String {
+            return Ok(());
+        }
+        let string = value.into_struct_value();
+        // A string that is part of the program has no count to change.
+        if string.is_const() {
+            return Ok(());
+        }
+        let start = self.builder.build_extract_value(string, 0, "start")?;
+        self.builder.build_call(change, &[start.into()], "")?;
+        Ok(())
+    }
+
+    /// Writes a `+` that joins, or a template string. The result is held
+    /// by one place.
+    // types #strings
+    pub(super) fn joined(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
+        let text = self.new_text()?;
+        self.add(text, id)?;
+        self.finish(text)
+    }
+
+    /// Writes the new value of a string after `+= value`. `old` is the
+    /// value from before, which is read here and not held on to.
+    // types #strings
+    pub(super) fn joined_onto(
+        &mut self,
+        old: BasicValueEnum<'ctx>,
+        value: ExprId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let text = self.new_text()?;
+        self.write(self.runtime.text_add, &[text.into()], old, Type::String)?;
+        self.add(text, value)?;
+        self.finish(text)
+    }
+
+    fn new_text(&mut self) -> Built<PointerValue<'ctx>> {
+        let call = self
+            .builder
+            .build_call(self.runtime.text_new, &[], "text")?;
+        let text = call.try_as_basic_value();
+        Ok(text
+            .expect_basic("`jolt_text_new` returns a text")
+            .into_pointer_value())
+    }
+
+    /// Adds an expression to a text. The sides of a `+` that joins and the
+    /// parts of a template string go in one by one, each as soon as it is
+    /// worked out, so no string is made for a part of the whole.
+    fn add(&mut self, text: PointerValue<'ctx>, id: ExprId) -> Built<()> {
+        let tree = self.tree;
+        match tree.expr(id) {
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+            } if self.types.of(id) == Type::String => {
+                self.add(text, *left)?;
+                self.add(text, *right)
+            }
+            Expr::Template { strings, values } => {
+                for (index, piece) in strings.iter().enumerate() {
+                    let piece = literal::template_piece(tree.text(piece.symbol))
+                        .expect("the checker reports a wrong escape");
+                    if !piece.is_empty() {
+                        let piece = self.string_constant(&piece)?;
+                        self.write(self.runtime.text_add, &[text.into()], piece, Type::String)?;
+                    }
+                    if let Some(&value) = values.get(index) {
+                        self.add(text, value)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => {
+                let ty = self.types.used_as(id);
+                let value = self.value(id)?;
+                self.write(self.runtime.text_add, &[text.into()], value, ty)?;
+                self.release(value, ty)
+            }
+        }
+    }
+
+    fn finish(&mut self, text: PointerValue<'ctx>) -> Built<BasicValueEnum<'ctx>> {
+        let result = self.room(Type::String)?;
+        let finish = self.runtime.text_finish;
+        self.builder
+            .build_call(finish, &[text.into(), result.into()], "")?;
+        self.builder.build_load(self.string_type, result, "joined")
+    }
+
+    /// Hands `value` to the one of `writers` that takes a value of its
+    /// type, after the arguments in `before`.
+    pub(super) fn write(
+        &mut self,
+        writers: Writers<'ctx>,
+        before: &[BasicMetadataValueEnum<'ctx>],
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<()> {
+        let (writer, value) = match ty {
+            Type::Number => (writers.number, vec![value.into()]),
+            Type::Integer(integer) => {
+                let widest = self.context.i64_type();
+                let value = value.into_int_value();
+                if integer.is_signed() {
+                    let value = self.builder.build_int_s_extend(value, widest, "wide")?;
+                    (writers.integer, vec![value.into()])
+                } else {
+                    let value = self.builder.build_int_z_extend(value, widest, "wide")?;
+                    (writers.unsigned, vec![value.into()])
+                }
+            }
+            Type::Boolean => {
+                let byte = self.context.i8_type();
+                let value: IntValue =
+                    self.builder
+                        .build_int_z_extend(value.into_int_value(), byte, "byte")?;
+                (writers.boolean, vec![value.into()])
+            }
+            Type::String => (writers.string, self.string_parts(value)?.to_vec()),
+            Type::Void | Type::Error | Type::Undecided(_) => {
+                unreachable!("the checker gives every value a type")
+            }
+        };
+        let args = [before, &value].concat();
+        self.builder.build_call(writer, &args, "")?;
+        Ok(())
+    }
+}
