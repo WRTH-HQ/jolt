@@ -29,6 +29,13 @@ pub struct Field {
     pub always: Option<Always>,
 }
 
+/// What the code does with a field it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Used {
+    Read,
+    Assigned,
+}
+
 /// The one value that a field always holds.
 // objects #objects
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -452,7 +459,7 @@ impl Checker<'_> {
 
     /// Reports `object.name = ...` where the field always holds one value.
     // objects #objects
-    pub(super) fn always_field_assigned(&mut self, name: Name, always: Always) {
+    fn always_field_assigned(&mut self, name: Name, always: Always) {
         let text = self.tree.text(name.symbol);
         self.diagnostics.push(Diagnostic::new(
             ErrorName::ReadonlyField,
@@ -530,6 +537,19 @@ impl Checker<'_> {
     /// The field `name` of `object`, a value of type `ty`, with an error
     /// when there is none.
     pub(super) fn field(&mut self, object: ExprId, ty: Type, name: Name) -> Option<Field> {
+        self.field_used(object, ty, name, Used::Read)
+    }
+
+    /// The field `name` of `object`, a value of type `ty`, that the code
+    /// reads or assigns. With an error when there is none, or when it
+    /// cannot be assigned.
+    pub(super) fn field_used(
+        &mut self,
+        object: ExprId,
+        ty: Type,
+        name: Name,
+        used: Used,
+    ) -> Option<Field> {
         let object = match self.resolve(ty) {
             Type::Object(object) => object,
             Type::Error => return None,
@@ -538,7 +558,7 @@ impl Checker<'_> {
                 return None;
             }
             ty @ Type::Union(_) if self.is_union_of_objects(ty) => {
-                return self.field_of_every_object(object, ty, name);
+                return self.field_of_every_object(object, ty, name, used);
             }
             _ => {
                 self.unbuilt(name.span, "fields and methods");
@@ -546,8 +566,17 @@ impl Checker<'_> {
             }
         };
         let field = self.objects.field(object, name.symbol);
-        if field.is_none() {
-            self.no_such_field(object, name);
+        match field {
+            None => self.no_such_field(object, name),
+            Some(field) if used == Used::Assigned => {
+                if field.readonly {
+                    self.readonly_field(name);
+                }
+                if let Some(always) = field.always {
+                    self.always_field_assigned(name, always);
+                }
+            }
+            Some(_) => {}
         }
         field
     }
@@ -574,7 +603,7 @@ impl Checker<'_> {
     }
 
     // objects #objects
-    pub(super) fn readonly_field(&mut self, name: Name) {
+    fn readonly_field(&mut self, name: Name) {
         let text = self.tree.text(name.symbol);
         self.diagnostics.push(Diagnostic::new(
             ErrorName::ReadonlyField,
@@ -786,6 +815,7 @@ impl Checker<'_> {
             Type::Union(union) => self.union_text(union),
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 Type::Union(union) => self.union_or_null_text(union),
+                Type::StringSet(set) => self.string_set_or_null_text(set),
                 inner => format!("{}?", self.type_text(inner)),
             },
             Type::Error => "?".to_owned(),

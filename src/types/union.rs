@@ -11,7 +11,7 @@ use crate::syntax::{Expr, ExprId, Name, Placed, Property, PropertyName, Symbol, 
 
 use super::checker::{Body, Checker};
 use super::narrowing::{Path, Shows};
-use super::object::{Always, Field};
+use super::object::{Always, Field, Used};
 use super::string_set::quoted;
 use super::ty::{Object, Type, Union};
 
@@ -573,16 +573,21 @@ impl Checker<'_> {
 
     /// The field `name` of `object`, one of the objects of `union` with
     /// nothing to show which: one that each of them has with one type.
-    /// With an error when there is none.
+    /// With an error when there is none, or when it is assigned and one of
+    /// the objects does not let it be.
     // types #union-types
     pub(super) fn field_of_every_object(
         &mut self,
         object: ExprId,
         union: Type,
         name: Name,
+        used: Used,
     ) -> Option<Field> {
         let held = self.fields_named(union, name.symbol);
         if let Some(shared) = shared_field(&held) {
+            if used == Used::Assigned && (shared.readonly || shared.always.is_some()) {
+                self.shared_field_assigned(union, name, shared);
+            }
             return Some(shared);
         }
         let told_by = self.told_by(union)?;
@@ -609,7 +614,13 @@ impl Checker<'_> {
         let field = self.tree.text(told_by);
         let diagnostic = Diagnostic::new(
             ErrorName::UnknownMember,
-            format!("`{text}` is read from {described} before a check shows which object it is"),
+            format!(
+                "`{text}` is {} {described} before a check shows which object it is",
+                match used {
+                    Used::Read => "read from",
+                    Used::Assigned => "assigned in",
+                }
+            ),
             name.span,
             label,
         )
@@ -620,6 +631,27 @@ impl Checker<'_> {
         ));
         self.diagnostics.push(diagnostic);
         None
+    }
+
+    /// Reports `object.name = ...` before a check, where the field is
+    /// `readonly` or always holds one value in one of the objects.
+    fn shared_field_assigned(&mut self, union: Type, name: Name, shared: Field) {
+        let text = self.tree.text(name.symbol);
+        let described = self.described(union);
+        let why = if shared.readonly {
+            "is `readonly`"
+        } else {
+            "always holds one value"
+        };
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::ReadonlyField,
+            format!(
+                "the field `{text}` {why} in an object of {described} and cannot be given a new \
+                 value"
+            ),
+            name.span,
+            "changed here".to_owned(),
+        ));
     }
 
     /// The field `name` in each object of `union`, where it has one.
@@ -707,6 +739,16 @@ impl Checker<'_> {
             } => {
                 let member = self.member_with_value(type_of(object)?, name.symbol, string)?;
                 Some((*object, vec![Shows::Is(member)], vec![Shows::IsNot(member)]))
+            }
+            // Where `object?.name` is equal to a value, there is an object.
+            Expr::Member {
+                object,
+                name,
+                optional: true,
+            } => {
+                let ty = self.without_null(type_of(object)?);
+                let member = self.member_with_value(ty, name.symbol, string)?;
+                Some((*object, vec![Shows::NotNull, Shows::Is(member)], Vec::new()))
             }
             _ => None,
         }

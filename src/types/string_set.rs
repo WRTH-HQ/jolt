@@ -258,6 +258,18 @@ impl Checker<'_> {
         strings.join(" | ")
     }
 
+    /// A set of strings or `null` as it is written in code.
+    pub(super) fn string_set_or_null_text(&self, set: StringSet) -> String {
+        let text = self.string_set_text(set);
+        let is_one_word = self.string_sets.sets[set.index()].name.is_some()
+            || self.string_sets.only_string(set).is_some();
+        if is_one_word {
+            format!("{text}?")
+        } else {
+            format!("{text} | null")
+        }
+    }
+
     /// A set of strings as a message names it.
     pub(super) fn string_set_described(&self, set: StringSet) -> String {
         let text = self.string_set_text(set);

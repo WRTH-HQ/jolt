@@ -10,7 +10,7 @@ use crate::syntax::{
 };
 
 use super::checker::{Body, Checker};
-use super::object::Taker;
+use super::object::{Taker, Used};
 use super::ty::Type;
 
 /// Where a condition is written, which decides the help its error gives.
@@ -791,15 +791,9 @@ impl Checker<'_> {
             self.telling_field_assigned(object, ty, name);
             return Type::Error;
         }
-        let Some(field) = self.field(object, ty, name) else {
+        let Some(field) = self.field_used(object, ty, name, Used::Assigned) else {
             return Type::Error;
         };
-        if field.readonly {
-            self.readonly_field(name);
-        }
-        if let Some(always) = field.always {
-            self.always_field_assigned(name, always);
-        }
         if !self.is_place(object) {
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::NotAssignable,

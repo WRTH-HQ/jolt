@@ -267,13 +267,13 @@ impl Checker<'_> {
         reached: Type,
         name: Name,
     ) -> Type {
-        match self.field(object, reached, name) {
-            Some(field) => {
-                self.chains.insert(id, field.ty);
-                self.optional(field.ty)
-            }
-            None => Type::Error,
-        }
+        // types #union-types
+        let told = self.type_told_by(reached, name.symbol);
+        let Some(ty) = told.or_else(|| Some(self.field(object, reached, name)?.ty)) else {
+            return Type::Error;
+        };
+        self.chains.insert(id, ty);
+        self.optional(ty)
     }
 
     /// Reports `===` or `!==` between `null` and a value that is never
