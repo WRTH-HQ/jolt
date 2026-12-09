@@ -3,6 +3,30 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.16
+
+A function can now return a closure, a declared function or a function it
+holds, and the caller keeps it in a variable: `const next = counter()` and
+then `next()`. The closure takes the variables it uses with it, and the
+variable that holds it owns it like any object, so it can be called, lent
+to a function that takes a callback, given a second name and moved on.
+Before, a closure could only be called by its own name or passed straight
+to a call.
+
+feat:
+- return a closure and hold it in a variable (230bb86)
+
+fix:
+- name a callback in backticks in a count message (032b310)
+
+test:
+- the message for a callback called with too few (55b9c79)
+- closures returned and held in variables (390f4dc)
+
+docs:
+- say how a kept closure is held (83f4b09)
+- returned closures are built (b214311)
+
 ## v0.2.15
 
 A closure passed to a function can now return a number whose type is still
