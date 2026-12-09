@@ -11,7 +11,7 @@ to obey it. A change flows down that line and never up it.
 
 ## Every test
 
-A test is a small Jolt program with three kinds of mark and nothing else:
+A test is a small Jolt program with four kinds of mark and nothing else:
 
 ```ts
 // ownership #5: push while an element is borrowed
@@ -38,10 +38,24 @@ console.log(first.name);
   }
   ```
 
+- **A `// stops:` line** sits above the line a running program must stop
+  at, and names the bug it stops with. A test has at most one.
+
+  ```ts
+  // types #numbers: `+` that does not fit its type
+  function main() {
+    let level: u8 = 250;
+    // stops: integer-overflow
+    level += 10;
+  }
+  ```
+
 - **The verdict follows from the marks.** A test with `// error:` lines must
   be rejected with exactly those errors. A test with none must be accepted.
   A test with `// prints:` lines must also build, run to its end, and print
-  exactly those lines in that order.
+  exactly those lines in that order. With a `// stops:` line it must stop
+  at that line with that bug in place of running to its end, having printed
+  the `// prints:` lines and nothing else.
 - Every other comment follows the [comments](../comments/SKILL.md) skill, so
   the program carries no narration.
 - It makes one point, with the smallest program that shows it.
@@ -52,7 +66,7 @@ console.log(first.name);
   | Folder | Holds | The compiler takes it through |
   | ------ | ----- | ----------------------------- |
   | `tests/syntax/` | A piece of code that shows how a line is read. It may use names nothing declares | The parser |
-  | `tests/programs/` | A whole program: declarations only at the top, every name declared | Every check it has, and a run when it has `// prints:` lines |
+  | `tests/programs/` | A whole program: declarations only at the top, every name declared | Every check it has, and a run when it has `// prints:` or `// stops:` lines |
 
   A new test is a whole program unless its point is how a line is read.
 
@@ -78,7 +92,8 @@ console.log(first.name);
   commit that changes the compiler may add tests.
 - **Weakening needs a second opinion.** Removing or loosening an `// error:`
   line, which turns "must be rejected" into "must be accepted", changing a
-  `// prints:` line to what the program happens to print, or deleting a
+  `// prints:` line to what the program happens to print, removing a
+  `// stops:` line, or deleting a
   test, goes to a fresh agent that is given only the test, the doc rule
   and the proposed change. Make the
   change when it agrees. Treat the test as disputed when it disagrees or no
