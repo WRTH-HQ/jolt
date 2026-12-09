@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.39
+
+`jolt run` now says when the system stopped the program, as it does after
+a memory fault, and ends with 128 plus the number of the signal. Before,
+it ended with 1 and printed nothing.
+
+fix:
+- report a program stopped by a signal (9703507)
+
+docs:
+- say how jolt run ends (a201f69)
+
 ## v0.1.38
 
 After a check has ruled out an object of a union, the field that tells the
