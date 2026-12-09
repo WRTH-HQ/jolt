@@ -971,6 +971,13 @@ impl Checker<'_> {
                 object,
                 name,
                 optional: false,
+            } if self.tree.text(name.symbol) == "clone" => {
+                self.clone_of(body, span, *object, *name, args)
+            }
+            Expr::Member {
+                object,
+                name,
+                optional: false,
             } if self.tree.text(name.symbol) == "div" => self.div(body, span, *object, *name, args),
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
             Expr::Error => Type::Error,

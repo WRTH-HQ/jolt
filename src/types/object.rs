@@ -818,6 +818,62 @@ impl Checker<'_> {
         }
     }
 
+    /// `object.clone()`, a separate object with what `object` holds.
+    // ownership #1
+    pub(super) fn clone_of(
+        &mut self,
+        body: &mut Body,
+        span: Span,
+        object: ExprId,
+        name: Name,
+        args: &[Argument],
+    ) -> Type {
+        let ty = self.value(body, object);
+        for argument in args {
+            self.value(body, argument.value);
+        }
+        if ty == Type::Error {
+            return Type::Error;
+        }
+        if !self.holds_object(ty) {
+            return self.unbuilt(name.span, "fields and methods");
+        }
+        if let Type::Optional(_) = self.resolve(ty) {
+            let described = self.described(ty);
+            let (subject, help) = match self.path_text(object) {
+                Some(path) => (
+                    format!("`{path}`"),
+                    format!("check it first, as in `if ({path} !== null)`"),
+                ),
+                None => ("this value".to_owned(), "check it first".to_owned()),
+            };
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::MayBeNull,
+                    format!("{subject} may be `null`, and `null` has no `clone`"),
+                    self.tree.expr_span(object),
+                    format!("this is {described}"),
+                )
+                .with_help(help),
+            );
+            return Type::Error;
+        }
+        if !args.is_empty() {
+            let given = match args.len() {
+                1 => "1 is".to_owned(),
+                count => format!("{count} are"),
+            };
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!("`clone` takes no argument, and {given} given"),
+                Span::new(name.span.end, span.end),
+                "`clone` copies the object as it is".to_owned(),
+            ));
+            return Type::Error;
+        }
+        ty
+    }
+
     /// Whether nothing else holds the value of the expression: it makes
     /// its object, or its value is no object.
     pub(super) fn is_new_object(&self, id: ExprId) -> bool {

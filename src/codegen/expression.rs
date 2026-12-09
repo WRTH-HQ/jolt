@@ -595,6 +595,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.console_log(self.tree.text(name.symbol), args)?;
                 Ok(None)
             }
+            // ownership #1
+            // The value of a place is read as a copy that holds its own
+            // strings.
+            Expr::Member { object, .. } if args.is_empty() => Ok(Some(self.value(*object)?)),
             Expr::Member { object, .. } => {
                 let (Type::Integer(integer), [divisor]) = (self.types.of(id), args) else {
                     unreachable!("the checker accepts only `div` as a method of a value");
