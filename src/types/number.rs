@@ -268,7 +268,9 @@ impl Checker<'_> {
         let target = self.written_type(ty);
         let found = self.value(body, value);
         let found = self.resolve(found);
-        let wrong = match (found, target) {
+        // types #enums
+        let (_, as_number) = self.enum_as_value((value, found));
+        let wrong = match (as_number, target) {
             (Type::Error, _) | (_, Type::Error) => return target,
             (Type::Undecided(_), Type::Integer(_)) if self.literals.contains_key(&value) => {
                 self.fit(value, found, target);

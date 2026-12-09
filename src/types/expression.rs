@@ -660,6 +660,8 @@ impl Checker<'_> {
     /// and so has to be of its type.
     // basics #operators
     fn assign_with_operator(&mut self, op: BinaryOp, target: Side, value: Side) {
+        // types #enums
+        let value = self.enum_as_value(value);
         let text = format!("{}=", op.text());
         let both = (self.resolve(target.1), self.resolve(value.1));
         match op {
