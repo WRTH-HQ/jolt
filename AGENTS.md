@@ -36,10 +36,14 @@ and follow its message rules. In this repository:
   for a later one. A release is four steps:
   1. Raise the version in `Cargo.toml` to the next `0.M.R` (see
      `docs/roadmap.md`).
-  2. Add the release notes at the top of `CHANGELOG.md`: one line per
-     change in the same style, grouped by type.
+  2. Add the release notes at the top of `CHANGELOG.md`, in two parts:
+     - A description: two or three plain sentences on what the release
+       adds and what can be done with it that could not be done before.
+     - Every commit since the last release, one line each in the same
+       style, grouped by type, with the commit's short ref at the end:
+       `- add jolt fmt (ec60822)`. No commit is left out.
   3. Commit both as `chore(release): v0.M.R`.
   4. Tag that commit `v0.M.R`, annotated, with the same notes as the
-     message, and push the tag. If the tag cannot be pushed, say so in your
-     report with the commit to tag; do not look for another way to
-     publish it.
+     message, and push the tag with `git push origin v0.M.R`. If the push
+     is refused, say so in your report and give the command that creates
+     and pushes the tag; do not look for another way to publish it.
