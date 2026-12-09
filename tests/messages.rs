@@ -558,7 +558,7 @@ function main() {
 
 // roadmap #where-the-work-stands
 #[test]
-fn a_choice_between_two_named_objects_is_reported_once() {
+fn a_second_name_for_a_choice_between_two_named_objects_is_reported_once() {
     let found = messages(
         "\
 type Point = { x: number };
@@ -566,18 +566,17 @@ type Point = { x: number };
 function main() {
   const a: Point = { x: 1 };
   const b: Point = { x: 2 };
-  let chosen: Point = { x: 0 };
-  chosen = a.x > 0 ? a : b;
+  const chosen = a.x > 0 ? a : b;
   console.log(chosen);
 }
 ",
     );
     let expected = "\
-error[not-built-yet]: the compiler does not handle `? :` between objects that have a name yet
- --> main.jolt:7:12
+error[not-built-yet]: the compiler does not handle a second name for an object picked with `? :` or `??` yet
+ --> main.jolt:6:18
   |
-7 |   chosen = a.x > 0 ? a : b;
-  |            ^^^^^^^^^^^^^^^ not compiled by this version of `jolt`
+6 |   const chosen = a.x > 0 ? a : b;
+  |                  ^^^^^^^^^^^^^^^ not compiled by this version of `jolt`
 ";
     assert_eq!(found, expected);
 }
