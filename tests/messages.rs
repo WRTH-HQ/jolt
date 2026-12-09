@@ -2164,3 +2164,32 @@ help: to keep `ada`, have the function passed to `once` keep a copy of it
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #6
+#[test]
+fn callback_called_with_too_few_arguments() {
+    let found = messages(
+        "\
+function repeat(times: number, run: (round: number) => void) {
+  for (let i = 0; i < times; i += 1) {
+    run();
+  }
+}
+
+function main() {
+  repeat(2, (round) => console.log(round));
+}
+",
+    );
+    let expected = "\
+error[wrong-argument-count]: `run` takes 1 argument, and 0 are given
+ --> main.jolt:3:9
+  |
+1 | function repeat(times: number, run: (round: number) => void) {
+  |                                --- `run` is declared with 1 parameter
+ ...
+3 |     run();
+  |         ^ 1 argument is missing
+";
+    assert_eq!(found, expected);
+}
