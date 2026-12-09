@@ -269,7 +269,13 @@ impl<'ctx> Generator<'ctx, '_> {
         {
             let told = self.told_by_field(place, self.types.of(object))?;
             self.release_temporary(temporary)?;
-            return Ok(told);
+            if ty != Type::Boolean {
+                return Ok(told);
+            }
+            // The number that stands for the object is 1 for `true`.
+            let told = told.into_int_value();
+            let flag = self.context.bool_type();
+            return Ok(self.builder.build_int_truncate(told, flag, "told")?.into());
         }
         let (field, declared) = self.field_place(place, self.types.of(object), name)?;
         let held = self

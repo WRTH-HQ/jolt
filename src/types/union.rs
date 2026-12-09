@@ -12,7 +12,7 @@ use super::checker::{Body, Checker};
 use super::narrowing::{Path, Shows};
 use super::object::Field;
 use super::string_set::quoted;
-use super::ty::{Object, StringSet, Type, Union};
+use super::ty::{Object, Type, Union};
 
 /// What `typeof` says about a value. A union holds one type of each at
 /// most, so this also tells its types apart in a running program.
@@ -84,14 +84,15 @@ struct Members {
 }
 
 /// The field that tells the objects of a union apart. Each object has it
-/// with a type of one string, and no two have the same string.
+/// with a type of one string, and no two have the same string; or one has
+/// it as `true` and the other as `false`.
 // types #union-types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ToldBy {
     pub field: Symbol,
-    /// The strings of all the objects: the type of the field before a
-    /// check.
-    pub strings: StringSet,
+    /// The type of the field before a check: the strings of all the
+    /// objects, or `boolean`.
+    pub ty: Type,
 }
 
 impl Unions {
@@ -215,11 +216,18 @@ impl Checker<'_> {
         }
         let candidates = self.objects.fields(objects[0]).to_vec();
         for candidate in candidates {
+            let by_boolean = candidate.always.is_some();
             let mut tags = Vec::new();
             for &object in &objects {
-                let field = self.objects.field(object, candidate.name);
-                let tag = match field.map(|field| field.ty) {
-                    Some(Type::StringSet(set)) => self.string_sets.only_string(set),
+                let tag = match self.objects.field(object, candidate.name) {
+                    Some(Field {
+                        always: Some(always),
+                        ..
+                    }) if by_boolean => Some(u32::from(always)),
+                    Some(Field {
+                        ty: Type::StringSet(set),
+                        ..
+                    }) if !by_boolean => self.string_sets.only_string(set),
                     _ => None,
                 };
                 tags.extend(tag.filter(|tag| !tags.contains(tag)));
@@ -227,12 +235,23 @@ impl Checker<'_> {
             if tags.len() < objects.len() {
                 continue;
             }
+            let ty = if by_boolean {
+                Type::Boolean
+            } else {
+                Type::StringSet(self.string_sets.set_of_numbers(tags.clone()))
+            };
             let told_by = ToldBy {
                 field: candidate.name,
-                strings: self.string_sets.set_of_numbers(tags.clone()),
+                ty,
             };
             let written = held.iter().map(|&(_, member)| member).zip(tags);
             return Type::Union(self.unions.intern(written.collect(), Some(told_by)));
+        }
+        let mut help = "give each a field that holds its own string, as in `kind: \"circle\"` and \
+                        `kind: \"square\"`"
+            .to_owned();
+        if objects.len() == 2 {
+            help.push_str(", or one that is `true` in one and `false` in the other");
         }
         let diagnostic = Diagnostic::new(
             ErrorName::AmbiguousUnion,
@@ -240,10 +259,7 @@ impl Checker<'_> {
             span,
             "no field has a different string in each of them".to_owned(),
         )
-        .with_help(
-            "give each a field that holds its own string, as in `kind: \"circle\"` and `kind: \"square\"`"
-                .to_owned(),
-        );
+        .with_help(help);
         self.diagnostics.push(diagnostic);
         Type::Error
     }
@@ -367,18 +383,57 @@ impl Checker<'_> {
                 } if name.symbol == told_by.field => Some(*value),
                 _ => None,
             })?;
-        match self.member_with_string(union, value)? {
+        match self.member_with_value(union, value)? {
             Type::Object(object) => Some(object),
             _ => None,
         }
     }
 
-    /// The object of a union that has the string literal `string` in the
-    /// field that tells the objects apart.
-    fn member_with_string(&self, union: Union, string: ExprId) -> Option<Type> {
-        let tag = self.string_sets.number(&self.literal_text(string)?)?;
+    /// The object of a union that has the literal `value`, a string or
+    /// `true` or `false`, in the field that tells the objects apart.
+    fn member_with_value(&self, union: Union, value: ExprId) -> Option<Type> {
+        let tag = match (self.unions.told_by(union)?.ty, self.tree.expr(value)) {
+            (Type::Boolean, Expr::Bool(value)) => u32::from(*value),
+            (Type::StringSet(_), Expr::String(_)) => {
+                self.string_sets.number(&self.literal_text(value)?)?
+            }
+            _ => return None,
+        };
         let mut members = self.unions.members(union).iter().copied();
         members.find(|&member| self.unions.tag(union, member) == Some(tag))
+    }
+
+    /// What `id` shows as a condition when it reads the `true` or `false`
+    /// that tells the two objects of a union apart: the value it is read
+    /// from, and which object that is where it is `true` and where it is
+    /// `false`.
+    // types #union-types
+    pub(super) fn asked_by_boolean_field(&self, id: ExprId) -> Option<Asked> {
+        let Expr::Member {
+            object,
+            name,
+            optional: false,
+        } = self.tree.expr(id)
+        else {
+            return None;
+        };
+        let ty = self.exprs.get(object).map(|&ty| self.resolve(ty))?;
+        let Type::Union(union) = ty else {
+            return None;
+        };
+        let told_by = self.unions.told_by(union)?;
+        if told_by.field != name.symbol || told_by.ty != Type::Boolean {
+            return None;
+        }
+        let holds = |value: bool| {
+            let mut members = self.unions.members(union).iter().copied();
+            members.find(|&member| self.unions.tag(union, member) == Some(u32::from(value)))
+        };
+        Some((
+            *object,
+            vec![Shows::Is(holds(true)?)],
+            vec![Shows::Is(holds(false)?)],
+        ))
     }
 
     /// Adds, to a mismatch between an object and a union of objects, what
@@ -395,13 +450,16 @@ impl Checker<'_> {
             return diagnostic;
         };
         let field = self.tree.text(told_by.field);
-        let strings: Vec<String> = self.strings_of(told_by.strings).map(quoted).collect();
+        let values: Vec<String> = match told_by.ty {
+            Type::StringSet(strings) => self.strings_of(strings).map(quoted).collect(),
+            _ => vec!["true".to_owned(), "false".to_owned()],
+        };
         diagnostic.with_help(format!(
             "an object of {} has `{field}` set to {}",
             self.described(expected),
-            strings
+            values
                 .iter()
-                .map(|string| format!("`{string}`"))
+                .map(|value| format!("`{value}`"))
                 .collect::<Vec<_>>()
                 .join(" or ")
         ))
@@ -569,7 +627,7 @@ impl Checker<'_> {
                 if told_by.field != name.symbol {
                     return None;
                 }
-                let member = self.member_with_string(union, string)?;
+                let member = self.member_with_value(union, string)?;
                 Some((*object, vec![Shows::Is(member)], vec![Shows::IsNot(member)]))
             }
             _ => None,
@@ -696,17 +754,23 @@ impl Checker<'_> {
 }
 
 /// The field that every object has with one type, given the field of that
-/// name in each object. It is `readonly` when it is in any of them.
+/// name in each object. It is `readonly`, or always holds one value, when
+/// it does in any of them.
 // types #union-types
 fn shared_field(held: &[Option<Field>]) -> Option<Field> {
     let first = (*held.first()?)?;
-    let mut readonly = false;
+    let (mut readonly, mut always) = (false, None);
     for field in held {
         let field = (*field)?;
         if field.ty != first.ty {
             return None;
         }
         readonly |= field.readonly;
+        always = always.or(field.always);
     }
-    Some(Field { readonly, ..first })
+    Some(Field {
+        readonly,
+        always,
+        ..first
+    })
 }

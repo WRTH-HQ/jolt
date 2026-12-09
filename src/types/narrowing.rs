@@ -470,10 +470,15 @@ impl Checker<'_> {
                 }
             }
             // types #conditions
-            Expr::Name(_) | Expr::Member { .. } => Shown {
-                when_true: self.path(id).map(Fact::not_null).into_iter().collect(),
-                when_false: Vec::new(),
-            },
+            Expr::Name(_) | Expr::Member { .. } => {
+                if let Some(shown) = self.shown_by_boolean_field(id) {
+                    return shown;
+                }
+                Shown {
+                    when_true: self.path(id).map(Fact::not_null).into_iter().collect(),
+                    when_false: Vec::new(),
+                }
+            }
             _ => Shown::default(),
         }
     }
@@ -515,6 +520,25 @@ impl Checker<'_> {
             when_true,
             when_false,
         }
+    }
+
+    /// What `id` shows as a condition when it is the `true` or `false`
+    /// that tells the two objects of a union apart.
+    // types #union-types
+    fn shown_by_boolean_field(&self, id: ExprId) -> Option<Shown> {
+        let (value, when_true, when_false) = self.asked_by_boolean_field(id)?;
+        let path = self.path(value)?;
+        let facts = |shown: Vec<Shows>| {
+            let facts = shown.into_iter().map(|shows| Fact {
+                path: path.clone(),
+                shows,
+            });
+            facts.collect()
+        };
+        Some(Shown {
+            when_true: facts(when_true),
+            when_false: facts(when_false),
+        })
     }
 
     /// What `left === right` shows when one side asks which type of its

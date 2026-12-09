@@ -796,6 +796,9 @@ impl Checker<'_> {
         if field.readonly {
             self.readonly_field(name);
         }
+        if let Some(always) = field.always {
+            self.always_field_assigned(name, always);
+        }
         if !self.is_place(object) {
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::NotAssignable,

@@ -7,8 +7,8 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::Definition;
 use crate::source::Span;
 use crate::syntax::{
-    Argument, BinaryOp, Expr, ExprId, ItemKind, Name, Placed, PostfixOp, Property, PropertyName,
-    Stmt, StmtId, Symbol, TypeMember,
+    self, Argument, BinaryOp, Expr, ExprId, ItemKind, Name, Placed, PostfixOp, Property,
+    PropertyName, Stmt, StmtId, Symbol, TypeMember,
 };
 
 use super::checker::{Body, Checker};
@@ -22,6 +22,10 @@ pub struct Field {
     pub name: Symbol,
     pub ty: Type,
     pub readonly: bool,
+    /// For a field written with the type `true` or `false`: the value it
+    /// always holds.
+    // objects #objects
+    pub always: Option<bool>,
 }
 
 /// Every object type of a program. Two that list the same fields are one
@@ -204,9 +208,16 @@ impl Checker<'_> {
                     continue;
                 }
             };
-            let ty = match self.written_type(ty) {
-                Type::Void => self.no_value_type(self.tree.type_span(ty)),
-                ty => ty,
+            let always = match self.tree.ty(ty) {
+                syntax::Type::Bool(value) => Some(*value),
+                _ => None,
+            };
+            let ty = match always {
+                Some(_) => Type::Boolean,
+                None => match self.written_type(ty) {
+                    Type::Void => self.no_value_type(self.tree.type_span(ty)),
+                    ty => ty,
+                },
             };
             let first = fields.iter().position(|field| field.name == name.symbol);
             if let Some(first) = first {
@@ -217,6 +228,7 @@ impl Checker<'_> {
                 name: name.symbol,
                 ty,
                 readonly,
+                always,
             });
             written.push(name.span);
         }
@@ -296,6 +308,7 @@ impl Checker<'_> {
                 name: name.symbol,
                 ty,
                 readonly: false,
+                always: None,
             });
             let start = given.first().map_or(0, |(name, _)| name.span.start);
             let listed = Listed::Object(start);
@@ -335,7 +348,57 @@ impl Checker<'_> {
         let fits = self.expect(body, value, field.ty, |described| {
             (name.span, format!("`{text}` is {described} in {object}"))
         });
-        if fits { field.ty } else { Type::Error }
+        if !fits {
+            return Type::Error;
+        }
+        match field.always {
+            Some(always) if *self.tree.expr(value) != Expr::Bool(always) => {
+                self.not_the_value_it_always_holds(name, value, always, &object)
+            }
+            _ => field.ty,
+        }
+    }
+
+    /// Reports a value for the field `name` of a new object that is not
+    /// the `true` or `false` the field always holds.
+    // objects #objects
+    fn not_the_value_it_always_holds(
+        &mut self,
+        name: Name,
+        value: ExprId,
+        always: bool,
+        object: &str,
+    ) -> Type {
+        let text = self.tree.text(name.symbol);
+        let found = match self.tree.expr(value) {
+            Expr::Bool(given) => format!("`{given}`"),
+            _ => "a `boolean`".to_owned(),
+        };
+        let diagnostic = Diagnostic::new(
+            ErrorName::TypeMismatch,
+            format!("expected `{always}`, found {found}"),
+            self.tree.expr_span(value),
+            format!("this is {found}"),
+        )
+        .with_secondary(
+            name.span,
+            format!("`{text}` is always `{always}` in {object}"),
+        )
+        .with_help(format!("write `{always}` here"));
+        self.diagnostics.push(diagnostic);
+        Type::Error
+    }
+
+    /// Reports `object.name = ...` where the field always holds one value.
+    // objects #objects
+    pub(super) fn always_field_assigned(&mut self, name: Name, always: bool) {
+        let text = self.tree.text(name.symbol);
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::ReadonlyField,
+            format!("the field `{text}` is always `{always}` and cannot be given a new value"),
+            name.span,
+            "changed here".to_owned(),
+        ));
     }
 
     // objects #objects
@@ -383,7 +446,7 @@ impl Checker<'_> {
         if let Some(told_by) = self.told_by(ty)
             && told_by.field == name.symbol
         {
-            return Type::StringSet(told_by.strings);
+            return told_by.ty;
         }
         match self.field(object, ty, name) {
             Some(field) => self.narrowed(body, id, field.ty),
@@ -471,9 +534,16 @@ impl Checker<'_> {
         let (Type::Object(found), Type::Object(expected)) = both else {
             return false;
         };
+        // A field that always holds one value can be read as a `boolean`
+        // and never written as one.
         let has = |field: &Field| {
             let held = self.objects.field(found, field.name);
-            held.is_some_and(|held| held.ty == field.ty && (field.readonly || !held.readonly))
+            held.is_some_and(|held| {
+                let same_value = held.always == field.always;
+                held.ty == field.ty
+                    && (field.readonly || !held.readonly)
+                    && (same_value || (field.always.is_none() && field.readonly))
+            })
         };
         found != expected && self.objects.fields(expected).iter().all(has)
     }
@@ -635,7 +705,11 @@ impl Checker<'_> {
                     .map(|field| {
                         let readonly = if field.readonly { "readonly " } else { "" };
                         let name = self.tree.text(field.name);
-                        format!("{readonly}{name}: {}", self.type_text(field.ty))
+                        let ty = match field.always {
+                            Some(always) => always.to_string(),
+                            None => self.type_text(field.ty),
+                        };
+                        format!("{readonly}{name}: {ty}")
                     })
                     .collect();
                 if fields.is_empty() {
