@@ -2,7 +2,8 @@
 
 Status: being built. The compiler lends an object to the function it is
 passed to, moves one that is returned or kept, and reports a use after a
-move; nothing else here is checked yet. See
+move. It works out which parameters a function changes, and checks the
+arguments of a call against each other; nothing else here is checked yet. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt has no garbage collector. Every object has one owner, and everything
@@ -365,6 +366,11 @@ audit(bank, bank.savings);                 // error: `bank.savings` is inside `b
                                            //        which `audit` changes
 transfer(accts[i], accts[j], 50);          // error: cannot prove i !== j
 ```
+
+A function that only reads two parameters can be passed one object for
+both: `same(a, a)` is fine when `same` changes neither. A function that
+keeps one of them cannot, because the object would be moved and lent in
+one call.
 
 For the last case the standard library provides `accts.swap(i, j)` and
 `accts.pair(i, j, (x, y) => ...)`, which check `i !== j` at run time.
