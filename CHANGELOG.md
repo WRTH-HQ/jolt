@@ -3,6 +3,30 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.12
+
+A `const` declared with a function inside a function is now a closure that
+is called by its name. It uses the variables around it where they are, so
+a counter, a helper that changes local state and a small local function
+are written as in TypeScript. Each call is checked for what the body does:
+a closure that changes an object a name borrows, gives an object away
+twice, or is called after an object it uses has moved is refused with a
+message that points into the closure.
+
+feat:
+- call a closure declared in a function (7d638ed)
+
+fix:
+- offer no new value through a const (2aea7bb)
+
+test:
+- closures called by their name (fc6d875)
+- expect no fix that assigns to a second name (cf7d8c2)
+
+docs:
+- say when a local closure uses its variables (56f7824)
+- closures called by their name are built (2ae2e11)
+
 ## v0.2.11
 
 `mut` and `own` before a parameter and `ref` before a result type are now
