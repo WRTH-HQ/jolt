@@ -299,7 +299,8 @@ user!.name;                       // checked at run time; stops if null
   number where `count === 3` is true, and in the `case 3:` of a
   `switch (count)`. After a `case null:`, the `default` has a value that is
   not `null`, and so does the code after the `switch` when that case
-  leaves the function.
+  leaves the function. `count += 1` and `count++` leave `count` a number,
+  so the check holds after them, in a loop as well.
 - **Giving a value when there is none.** `x ??= value` gives `x` the value
   only when `x` is `null`, and works the value out only then. After it `x`
   is narrowed, unless the value itself may be `null`.
@@ -312,7 +313,8 @@ name.length;                      // ok: `name` is a string here
 
 - **Only on a `T?`.** `x!`, `x?.y`, `x ?? y`, `x ??= y` and a comparison
   with `null` are compile errors when the type of `x` is not a `T?`. Each
-  would do nothing. On a `T?` they are always allowed, narrowed or not.
+  would do nothing. On a `T?` they are always allowed, narrowed or not,
+  and so is `if (user)` on an object that may be `null`.
 - **Comparing.** `a === b` on two `T?` values is true when both are `null`,
   or when neither is and the two values are equal. A `T?` is compared with
   a `T` the same way.
