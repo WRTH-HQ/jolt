@@ -249,6 +249,35 @@ that move a value. You may still write `mut` or `own` on any parameter; the
 compiler then checks the body against it. Library authors do this on the
 functions whose behaviour they want to promise.
 
+A written mode is a promise to the caller, and it holds whatever the body
+does today:
+
+- **`own` always takes the argument.** The caller's name is used up by the
+  call, also where the body only reads the parameter.
+- **`mut` always counts as a change.** [Rule 5](#rule-5-while-a-borrow-is-in-use-its-source-is-protected)
+  treats the call as one that changes the argument, also where the body
+  only reads it.
+- **A `mut` parameter is borrowed, so the body cannot keep it.** The error
+  is `moved-out-of-borrow`, and its help is to write `own`:
+
+```ts
+function rename(mut user: User, name: string): void {
+  user.name = name;                 // fine: `mut` lets it change `user`
+}
+
+function adopt(cache: Cache, mut user: User): void {
+  cache.latest = user;              // error: `user` is written `mut`, so
+                                    //        `adopt` borrows it
+                                    // help: write `own`
+}
+```
+
+- **`ref` before a result type is checked the same way.** Every `return`
+  of the function gives a borrow, and one that gives an object of the
+  function's own is `mixed-result`.
+- **A mode says how an object is used.** On a number, a string or any
+  other value that is copied, it changes nothing.
+
 `mut`, `own` and `ref` are special only in those positions: before a
 parameter name, and before a result type. Anywhere else they are ordinary
 names, so existing code with a variable called `ref` still compiles.
