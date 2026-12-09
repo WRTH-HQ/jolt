@@ -421,8 +421,11 @@ impl Checker<'_> {
                         let rule = format!("`{}` compares two numbers or two strings", op.text());
                         self.two_types(&rule, left, right);
                     }
-                } else if self.is_number(op.text(), left) & self.is_number(op.text(), right) {
-                    self.one_number_type(op, left, right);
+                } else {
+                    let rule = format!("`{}` compares two numbers or two strings", op.text());
+                    if self.takes_number(&rule, left) & self.takes_number(&rule, right) {
+                        self.one_number_type(op, left, right);
+                    }
                 }
                 Type::Boolean
             }
@@ -462,6 +465,12 @@ impl Checker<'_> {
     /// Whether one side of an arithmetic operator is a number, with an error
     /// when it is not.
     fn is_number(&mut self, op: &str, side: Side) -> bool {
+        self.takes_number(&format!("`{op}` works on numbers"), side)
+    }
+
+    /// Whether one side of an operator is a number, with an error when it
+    /// is not. `rule` says what the operator takes.
+    fn takes_number(&mut self, rule: &str, side: Side) -> bool {
         let (id, ty) = side;
         let ty = self.resolve(ty);
         if ty.is_number() {
@@ -469,10 +478,7 @@ impl Checker<'_> {
         }
         let diagnostic = Diagnostic::new(
             ErrorName::InvalidOperand,
-            format!(
-                "`{op}` works on numbers, and this is {}",
-                self.described(ty)
-            ),
+            format!("{rule}, and this is {}", self.described(ty)),
             self.tree.expr_span(id),
             format!("this is {}", self.described(ty)),
         );
@@ -703,7 +709,7 @@ impl Checker<'_> {
                 ErrorName::NotAssignable,
                 format!("{what} cannot be assigned"),
                 span,
-                "only a variable can be given a new value".to_owned(),
+                "only a variable or a field can be given a new value".to_owned(),
             )
         };
         let diagnostic = match self.tree.expr(target) {
@@ -751,7 +757,19 @@ impl Checker<'_> {
                 name,
                 optional: false,
             } => return (self.field_target(body, *object, *name), None),
-            Expr::Member { .. } => return (self.unbuilt(span, "`?.`"), None),
+            // types #optional
+            Expr::Member { .. } => {
+                let help =
+                    "check the object against `null` first, and assign to its field with `.`";
+                not_assignable("a field read with `?.`".to_owned()).with_help(help.to_owned())
+            }
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                ..
+            } => {
+                let help = "remove the `!`: the variable or the field itself is given the value";
+                not_assignable("the value that `!` gives".to_owned()).with_help(help.to_owned())
+            }
             Expr::Index { .. } => return (self.unbuilt(span, "assigning to elements"), None),
             Expr::Error => return (Type::Error, None),
             _ => not_assignable("this".to_owned()),
