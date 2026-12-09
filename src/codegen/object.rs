@@ -84,6 +84,11 @@ impl<'ctx> Generator<'ctx, '_> {
                     .build_struct_gep(object_type, place, index, "field")?;
                 Ok((field, temporary))
             }
+            // The object is the one the target now holds, not a copy of it.
+            Expr::Assign { op, target, value } => {
+                self.assign(*op, *target, *value, self.tree.expr_span(id))?;
+                Ok((self.place(*target)?.0, None))
+            }
             _ => {
                 let ty = self.types.of(id);
                 let value = self.value(id)?;

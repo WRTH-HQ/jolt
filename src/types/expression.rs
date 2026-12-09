@@ -156,6 +156,9 @@ impl Checker<'_> {
                 let then = (*then, self.value(body, *then));
                 let otherwise = (*otherwise, self.value(body, *otherwise));
                 match self.common(then, otherwise) {
+                    Some(Type::Object(_)) if !self.is_new_object(id) => {
+                        self.unbuilt(span, "`? :` between objects that have a name")
+                    }
                     Some(ty) => ty,
                     None => {
                         self.two_types("both results of `? :` have one type", then, otherwise);

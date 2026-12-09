@@ -411,7 +411,7 @@ impl Checker<'_> {
 
     /// Whether the expression makes its object, so that nothing else holds
     /// it.
-    fn is_new_object(&self, id: ExprId) -> bool {
+    pub(super) fn is_new_object(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Object(_) | Expr::Call { .. } => true,
             Expr::Conditional {

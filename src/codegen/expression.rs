@@ -373,7 +373,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Writes an assignment and returns the variable's new value, which the
     /// variable holds and the caller does not.
-    fn assign(
+    pub(super) fn assign(
         &mut self,
         op: AssignOp,
         target: ExprId,
