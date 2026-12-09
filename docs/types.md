@@ -166,6 +166,23 @@ JavaScript: `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, two hex digits after
 `\x`, and a code point as `\u00e9` or `\u{1F600}`. An escape that stands
 for no character is a compile error.
 
+`+` joins. With a string on either side it gives a new string. The other
+side is a string, a number or a `boolean`, and goes in as the text
+`console.log` writes for it. `+` works from the left, as in JavaScript, so
+`"n: " + 1 + 2` is `"n: 12"` and `1 + 2 + " is n"` is `"3 is n"`.
+`text += more` puts the joined string back in `text`.
+
+A template string is written between backticks, and each `${}` in it holds
+a value of those same kinds. It may run over several lines. It takes the
+escapes of a string literal, and `` \` `` and `\$` for the two characters
+that mean something in it.
+
+```ts
+const count = 3;
+console.log("count: " + count);        // count: 3
+console.log(`twice: ${count * 2}`);    // twice: 6
+```
+
 The methods that take no positions behave as in JavaScript: `includes`,
 `startsWith`, `endsWith`, `split`, `trim`, `replace`, `toUpperCase`,
 `padStart`, template literals. Where one of them counts, it counts

@@ -130,7 +130,7 @@ const nothing = log("x");                 // error: this call returns nothing
 | Operators | Work on | Give |
 | --------- | ------- | ---- |
 | `+` `-` `*` `/` `%` `**` | Two numbers | A number. [Numbers](types.md#numbers) says what each sized type gives |
-| `+` | Two strings | A string |
+| `+` | A string, with a string, a number or a `boolean` on its other side | A string: the two [joined](types.md#strings) |
 | `<` `>` `<=` `>=` | Two numbers | A `boolean` |
 | `===` `!==` | Two values of one type | A `boolean`. They compare contents; see [equality](objects.md#equality) |
 | `&&` `\|\|` `!` | [Conditions](types.md#conditions) | A `boolean` |
@@ -144,7 +144,8 @@ const nothing = log("x");                 // error: this call returns nothing
   value after it.**
 - **Nothing is converted without being asked.** A string is never read as
   a number and a number is never used as a `boolean`: `"5" * 2`, `1 ===
-  "1"` and `if (count)` are compile errors.
+  "1"` and `if (count)` are compile errors. The one place a value becomes
+  text by itself is beside a string, under `+` and in a template string.
 - **Bit operators need a sized integer type.** `flags | 1` is an error on a
   `number`; write `(flags as u32) | 1`. TypeScript does these at 32 bits,
   and Jolt asks which width is meant.

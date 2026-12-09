@@ -152,6 +152,8 @@ principle it follows.
 | A bug's message | `bug[name]: what happened`, then ` --> file:line:column`, on the error output, with exit code 70. | The form of the compiler's messages, so a bug is read the same way as an error. 70 is the system's code for a fault inside the program. |
 | A number as text | Written the way JavaScript writes it: `2.5`, `100`, `0.30000000000000004`, `1e+21`, `NaN`. `%` and `**` on numbers give what they give there. | The same code prints the same text (2). |
 | `console.log` | Writes its arguments on one line, with a space between them. | What it does in Node (1). |
+| `+` beside a string | Joins. The other side may be a number or a `boolean`, and goes in as the text `console.log` writes for it. A `${}` takes the same values. | `"total: " + count` is everyday TypeScript (1). The result is a string wherever it is used, so it is never taken for a sum. |
+| The memory check | A program run with `JOLT_CHECK_MEMORY` set ends with exit code 71 when a string it made was never freed, or was used after it was freed. The tests run every program this way. | No memory bug is the compiler's promise, so its own tests look for one in every program they run (3). |
 | Compiler structure | Syntax trees and graphs live in arrays and refer to each other by index, not by pointer. | Rust asks for this anyway, and it is the shape `Pool` and `Handle` give in Jolt, so the later rewrite keeps the structure. |
 
 ## Adopted from other languages
