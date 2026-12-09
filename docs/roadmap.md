@@ -259,6 +259,13 @@ as one of the types of a union, and an enum used as a value, as in
 `Level[0]`, are not built. Nor is a checked way from a number to a value
 of an enum, which comes with the low-level work.
 
+Smaller things are known and not done. Two cases of a `switch` that hold
+the same object are not reported. `? :` between two different sets of
+strings is rejected, where its type could be the strings of both. A
+function that calls itself without end is stopped by the system, with no
+`bug[...]` line of Jolt's own. Code nested tens of thousands of levels
+deep is reported as `nested-too-deep` only after some seconds.
+
 ## Versions
 
 A version is three numbers, `0.M.R`. This scheme was set by the project
