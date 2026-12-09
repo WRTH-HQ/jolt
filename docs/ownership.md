@@ -570,7 +570,10 @@ objects:
   of it is refused when the closure changes or keeps the object through
   either name, as a call that is passed one object twice is (rule 5). The
   same holds for a variable the closure uses that the call also passes.
-- **A second call to an `own` closure is a use after move.**
+- **A second call to an `own` closure is a use after move.** Such a
+  closure is passed only to a function that calls its callback once at
+  most on every way through its code, and what the closure gives away has
+  moved once the closure is passed.
 - **Two tasks cannot both call a `mut` closure**, because two tasks cannot
   both change one object (rule B in [concurrency](concurrency.md)).
 - **What a call returns borrows from the closure.** A borrowed result, or a
