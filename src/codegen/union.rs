@@ -52,13 +52,9 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_struct_gep(llvm, place, 1, "inside")
     }
 
-    /// The value of the field that tells apart the objects of the union
-    /// kept at `place`: the string that stands for the object it holds.
-    pub(super) fn told_by_field(
-        &self,
-        place: PointerValue<'ctx>,
-        union: Type,
-    ) -> Built<BasicValueEnum<'ctx>> {
+    /// The number that says which of its objects the union kept at `place`
+    /// holds.
+    fn object_held(&self, place: PointerValue<'ctx>, union: Type) -> Built<BasicValueEnum<'ctx>> {
         let llvm = self.llvm_type(union).into_struct_type();
         let tag = self.builder.build_struct_gep(llvm, place, 0, "tag")?;
         self.builder
@@ -76,7 +72,7 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<(PointerValue<'ctx>, Type)> {
         let function = self.function();
         let after = self.context.append_basic_block(function, "after");
-        let tag = self.told_by_field(place, union)?.into_int_value();
+        let tag = self.object_held(place, union)?.into_int_value();
         let start = self.builder.get_insert_block().expect("inside a function");
         let mut cases = Vec::new();
         let mut places = Vec::new();

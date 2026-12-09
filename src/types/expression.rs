@@ -787,10 +787,7 @@ impl Checker<'_> {
     fn field_target(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
         let ty = self.object_of_field(body, object, name);
         // types #union-types
-        if self
-            .told_by(ty)
-            .is_some_and(|told_by| told_by.field == name.symbol)
-        {
+        if self.is_told_by(ty, name.symbol) {
             self.telling_field_assigned(object, ty, name);
             return Type::Error;
         }

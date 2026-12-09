@@ -278,30 +278,6 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.of(id);
         let (place, temporary) = self.object_place(object)?;
-        // types #union-types
-        if let Type::Union(union) = self.types.of(object)
-            && self.types.is_told_by(union, name.symbol)
-        {
-            let told = self.told_by_field(place, self.types.of(object))?;
-            self.release_temporary(temporary)?;
-            let told = told.into_int_value();
-            return Ok(match ty {
-                // The number that stands for the object is 1 for `true`.
-                Type::Boolean => {
-                    let flag = self.context.bool_type();
-                    self.builder.build_int_truncate(told, flag, "told")?.into()
-                }
-                // And the field's own number where a number tells them apart.
-                Type::Number => {
-                    let number = self.context.f64_type();
-                    let told = self
-                        .builder
-                        .build_unsigned_int_to_float(told, number, "told")?;
-                    told.into()
-                }
-                _ => told.into(),
-            });
-        }
         let (field, declared) = self.field_place(place, self.types.of(object), name)?;
         let held = self
             .builder

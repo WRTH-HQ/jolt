@@ -16,7 +16,6 @@ use crate::syntax::{
 use super::checker::{Body, Checker};
 use super::narrowing::Path;
 use super::ty::{Object, Type};
-use super::union::ToldBy;
 
 /// One field of an object type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,16 +43,6 @@ impl Always {
         match self {
             Self::Boolean(_) => Type::Boolean,
             Self::Number(_) => Type::Number,
-        }
-    }
-
-    /// The number that stands for the value where it tells the objects of
-    /// a union apart.
-    // types #union-types
-    pub(super) fn tag(self) -> u32 {
-        match self {
-            Self::Boolean(value) => u32::from(value),
-            Self::Number(value) => value,
         }
     }
 }
@@ -515,10 +504,8 @@ impl Checker<'_> {
             return self.optional_member_of(id, object, reached, name);
         }
         // types #union-types
-        if let Some(told_by) = self.told_by(ty)
-            && told_by.field == name.symbol
-        {
-            return told_by.ty;
+        if let Some(told) = self.type_told_by(ty, name.symbol) {
+            return told;
         }
         match self.field(object, ty, name) {
             Some(field) => self.narrowed(body, id, field.ty),
@@ -532,8 +519,7 @@ impl Checker<'_> {
     // types #union-types
     pub(super) fn object_of_field(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
         let before = self.value_before_check(body, object);
-        let tells = |told_by: ToldBy| told_by.field == name.symbol;
-        if self.told_by(before).is_some_and(tells) {
+        if self.is_told_by(before, name.symbol) {
             return before;
         }
         let ty = self.narrowed(body, object, before);

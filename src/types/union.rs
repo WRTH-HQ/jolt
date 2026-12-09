@@ -11,7 +11,7 @@ use crate::syntax::{Expr, ExprId, Name, Placed, Property, PropertyName, Symbol, 
 
 use super::checker::{Body, Checker};
 use super::narrowing::{Path, Shows};
-use super::object::Field;
+use super::object::{Always, Field};
 use super::string_set::quoted;
 use super::ty::{Object, Type, Union};
 
@@ -80,25 +80,35 @@ struct Members {
     written: Vec<Type>,
     /// The name of the first declaration that gave the type one.
     name: Option<Symbol>,
-    /// For a union of objects, the field that tells them apart.
-    told_by: Option<ToldBy>,
+    /// For a union of objects, the first field that tells them apart.
+    told_by: Option<Symbol>,
 }
 
-/// The field that tells the objects of a union apart. Each object has it
-/// with a type of one string or of one whole number, and no two have the
-/// same one; or one has it as `true` and the other as `false`.
+/// The one value that a field holds in one of the objects of a union. A
+/// field tells the objects apart when each has it with one string or one
+/// whole number and no two have the same, or when one has it as `true`
+/// and the other as `false`.
 // types #union-types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ToldBy {
-    pub field: Symbol,
-    /// The type of the field before a check: the strings of all the
-    /// objects, `number` or `boolean`.
-    pub ty: Type,
+enum Told {
+    /// The number that stands for the string.
+    String(u32),
+    Always(Always),
+}
+
+impl Told {
+    fn is_same_kind(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::String(_), Self::String(_)) => true,
+            (Self::Always(first), Self::Always(second)) => first.ty() == second.ty(),
+            _ => false,
+        }
+    }
 }
 
 impl Unions {
     /// The union of `written`, each with its tag.
-    fn intern(&mut self, written: Vec<(Type, u32)>, told_by: Option<ToldBy>) -> Union {
+    fn intern(&mut self, written: Vec<(Type, u32)>, told_by: Option<Symbol>) -> Union {
         let mut by_tag = written.clone();
         by_tag.sort_by_key(|&(_, tag)| tag);
         let (by_tag, tags): (Vec<Type>, Vec<u32>) = by_tag.into_iter().unzip();
@@ -140,9 +150,9 @@ impl Unions {
         members.find(|&member| Kind::of(member) == Some(kind))
     }
 
-    /// The field that tells the objects of the union apart, when it is a
-    /// union of objects.
-    pub(super) fn told_by(&self, union: Union) -> Option<ToldBy> {
+    /// The first field that tells the objects of the union apart, when it
+    /// is a union of objects.
+    pub(super) fn told_by(&self, union: Union) -> Option<Symbol> {
         self.unions[union.index()].told_by
     }
 }
@@ -215,43 +225,18 @@ impl Checker<'_> {
         if objects.iter().any(has_error) {
             return Type::Error;
         }
-        let candidates = self.objects.fields(objects[0]).to_vec();
-        for candidate in candidates {
-            let mut tags = Vec::new();
-            for &object in &objects {
-                let field = self.objects.field(object, candidate.name);
-                let tag = match (candidate.always, field) {
-                    (
-                        Some(first),
-                        Some(Field {
-                            always: Some(always),
-                            ..
-                        }),
-                    ) if first.ty() == always.ty() => Some(always.tag()),
-                    (
-                        None,
-                        Some(Field {
-                            ty: Type::StringSet(set),
-                            ..
-                        }),
-                    ) => self.string_sets.only_string(set),
-                    _ => None,
-                };
-                tags.extend(tag.filter(|tag| !tags.contains(tag)));
-            }
-            if tags.len() < objects.len() {
-                continue;
-            }
-            let ty = match candidate.always {
-                Some(always) => always.ty(),
-                None => Type::StringSet(self.string_sets.set_of_numbers(tags.clone())),
+        let mut candidates = self.objects.fields(objects[0]).iter();
+        let told_by = candidates.find(|field| self.told_in_each(&objects, field.name).is_some());
+        if let Some(told_by) = told_by {
+            // The number that stands for an object is the same in every
+            // union that holds it, so one union is read as another as it is.
+            let tag = |member: Type| match member {
+                Type::Object(object) => object.index() as u32,
+                _ => 0,
             };
-            let told_by = ToldBy {
-                field: candidate.name,
-                ty,
-            };
-            let written = held.iter().map(|&(_, member)| member).zip(tags);
-            return Type::Union(self.unions.intern(written.collect(), Some(told_by)));
+            let written = held.iter().map(|&(_, member)| (member, tag(member)));
+            let union = self.unions.intern(written.collect(), Some(told_by.name));
+            return Type::Union(union);
         }
         let mut help = "give each a field that holds its own string, as in `kind: \"circle\"` and \
                         `kind: \"square\"`"
@@ -358,13 +343,91 @@ impl Checker<'_> {
         }
     }
 
-    /// The field that tells apart the objects a value of the type can be,
-    /// when the type is a union of objects.
-    pub(super) fn told_by(&self, ty: Type) -> Option<ToldBy> {
+    /// The first field that tells apart the objects a value of the type
+    /// can be, when the type is a union of objects.
+    pub(super) fn told_by(&self, ty: Type) -> Option<Symbol> {
         match self.resolve(ty) {
             Type::Union(union) => self.unions.told_by(union),
             _ => None,
         }
+    }
+
+    /// The one value that the field `name` holds in each of `objects`,
+    /// when it tells them apart.
+    fn told_in_each(&self, objects: &[Object], name: Symbol) -> Option<Vec<Told>> {
+        let mut values: Vec<Told> = Vec::new();
+        for &object in objects {
+            let field = self.objects.field(object, name)?;
+            let told = match (field.always, field.ty) {
+                (Some(always), _) => Told::Always(always),
+                (None, Type::StringSet(set)) => Told::String(self.string_sets.only_string(set)?),
+                _ => return None,
+            };
+            let is_new = values
+                .iter()
+                .all(|&held| held != told && held.is_same_kind(told));
+            if !is_new {
+                return None;
+            }
+            values.push(told);
+        }
+        Some(values)
+    }
+
+    /// Each object of the union `ty` with the one value its field `name`
+    /// holds, when that field tells them apart.
+    fn told_by_field(&self, ty: Type, name: Symbol) -> Option<Vec<(Type, Told)>> {
+        let Type::Union(union) = self.resolve(ty) else {
+            return None;
+        };
+        let members = self.unions.members(union);
+        let objects: Option<Vec<Object>> = members
+            .iter()
+            .map(|&member| match member {
+                Type::Object(object) => Some(object),
+                _ => None,
+            })
+            .collect();
+        let values = self.told_in_each(&objects?, name)?;
+        Some(members.iter().copied().zip(values).collect())
+    }
+
+    /// Whether the field `name` tells apart the objects of the union `ty`.
+    pub(super) fn is_told_by(&self, ty: Type, name: Symbol) -> bool {
+        self.told_by_field(ty, name).is_some()
+    }
+
+    /// The type of the field `name` of the union `ty` before a check, when
+    /// the field tells its objects apart: the strings of all of them, a
+    /// `number` or a `boolean`.
+    // types #union-types
+    pub(super) fn type_told_by(&mut self, ty: Type, name: Symbol) -> Option<Type> {
+        let values = self.told_by_field(ty, name)?;
+        let strings: Vec<u32> = values
+            .iter()
+            .filter_map(|&(_, told)| match told {
+                Told::String(string) => Some(string),
+                Told::Always(_) => None,
+            })
+            .collect();
+        Some(match values.first()? {
+            (_, Told::Always(always)) => always.ty(),
+            (_, Told::String(_)) => Type::StringSet(self.string_sets.set_of_numbers(strings)),
+        })
+    }
+
+    /// The value that a literal stands for in a field that tells objects
+    /// apart.
+    fn literal_told(&self, value: ExprId) -> Option<Told> {
+        Some(match self.tree.expr(value) {
+            Expr::Bool(value) => Told::Always(Always::Boolean(*value)),
+            Expr::Number(number) => {
+                let whole = literal::whole(self.tree.text(*number))?;
+                Told::Always(Always::Number(u32::try_from(whole).ok()?))
+            }
+            Expr::String(_) => Told::String(self.string_sets.number(&self.literal_text(value)?)?),
+            _ => return None,
+        })
     }
 
     /// The object type of a union that an object literal with these
@@ -386,31 +449,21 @@ impl Checker<'_> {
                 Property::Field {
                     name: PropertyName::Name(name),
                     value,
-                } if name.symbol == told_by.field => Some(*value),
+                } if name.symbol == told_by => Some(*value),
                 _ => None,
             })?;
-        match self.member_with_value(union, value)? {
+        match self.member_with_value(expected, told_by, value)? {
             Type::Object(object) => Some(object),
             _ => None,
         }
     }
 
-    /// The object of a union that has the literal `value`, a string or
-    /// `true` or `false`, in the field that tells the objects apart.
-    fn member_with_value(&self, union: Union, value: ExprId) -> Option<Type> {
-        let tag = match (self.unions.told_by(union)?.ty, self.tree.expr(value)) {
-            (Type::Boolean, Expr::Bool(value)) => u32::from(*value),
-            (Type::Number, Expr::Number(number)) => {
-                let whole = literal::whole(self.tree.text(*number))?;
-                u32::try_from(whole).ok()?
-            }
-            (Type::StringSet(_), Expr::String(_)) => {
-                self.string_sets.number(&self.literal_text(value)?)?
-            }
-            _ => return None,
-        };
-        let mut members = self.unions.members(union).iter().copied();
-        members.find(|&member| self.unions.tag(union, member) == Some(tag))
+    /// The object of the union `ty` that has the literal `value` in its
+    /// field `name`, which tells the objects apart.
+    fn member_with_value(&self, ty: Type, name: Symbol, value: ExprId) -> Option<Type> {
+        let value = self.literal_told(value)?;
+        let mut members = self.told_by_field(ty, name)?.into_iter();
+        members.find_map(|(member, told)| (told == value).then_some(member))
     }
 
     /// The union and the numbers that `id` can be, where it reads the
@@ -425,16 +478,16 @@ impl Checker<'_> {
         else {
             return None;
         };
-        let Type::Union(union) = self.exprs.get(object).map(|&ty| self.resolve(ty))? else {
-            return None;
-        };
-        let told_by = self.unions.told_by(union)?;
-        if told_by.field != name.symbol || told_by.ty != Type::Number {
-            return None;
-        }
-        let tag = |&member| self.unions.tag(union, member);
-        let numbers = self.unions.members(union).iter().filter_map(tag);
-        Some((Type::Union(union), numbers.collect()))
+        let ty = self.exprs.get(object).map(|&ty| self.resolve(ty))?;
+        let numbers: Option<Vec<u32>> = self
+            .told_by_field(ty, name.symbol)?
+            .iter()
+            .map(|&(_, told)| match told {
+                Told::Always(Always::Number(number)) => Some(number),
+                _ => None,
+            })
+            .collect();
+        Some((ty, numbers?))
     }
 
     /// What `id` shows as a condition when it reads the `true` or `false`
@@ -452,16 +505,11 @@ impl Checker<'_> {
             return None;
         };
         let ty = self.exprs.get(object).map(|&ty| self.resolve(ty))?;
-        let Type::Union(union) = ty else {
-            return None;
-        };
-        let told_by = self.unions.told_by(union)?;
-        if told_by.field != name.symbol || told_by.ty != Type::Boolean {
-            return None;
-        }
+        let members = self.told_by_field(ty, name.symbol)?;
         let holds = |value: bool| {
-            let mut members = self.unions.members(union).iter().copied();
-            members.find(|&member| self.unions.tag(union, member) == Some(u32::from(value)))
+            let value = Told::Always(Always::Boolean(value));
+            let mut members = members.iter();
+            members.find_map(|&(member, told)| (told == value).then_some(member))
         };
         Some((
             *object,
@@ -483,16 +531,13 @@ impl Checker<'_> {
         let (Some(told_by), Type::Object(_)) = (self.told_by(expected), found) else {
             return diagnostic;
         };
-        let field = self.tree.text(told_by.field);
-        let values: Vec<String> = match (told_by.ty, expected) {
-            (Type::StringSet(strings), _) => self.strings_of(strings).map(quoted).collect(),
-            (Type::Number, Type::Union(union)) => {
-                let tag = |&member| self.unions.tag(union, member);
-                let numbers = self.unions.members(union).iter().filter_map(tag);
-                numbers.map(|number| number.to_string()).collect()
-            }
-            _ => vec!["true".to_owned(), "false".to_owned()],
-        };
+        let field = self.tree.text(told_by);
+        let members = self.told_by_field(expected, told_by).unwrap_or_default();
+        let values = members.iter().map(|&(_, told)| match told {
+            Told::String(string) => quoted(&self.string_sets.texts()[string as usize]),
+            Told::Always(always) => always.to_string(),
+        });
+        let values: Vec<String> = values.collect();
         diagnostic.with_help(format!(
             "an object of {} has `{field}` set to {}",
             self.described(expected),
@@ -552,7 +597,7 @@ impl Checker<'_> {
                 self.described(types[0]),
                 self.described(other)
             ),
-            _ => match &self.fields_of_every_object(union, told_by)[..] {
+            _ => match &self.fields_of_every_object(union)[..] {
                 [only] => format!("only {only} is a field of every one of them"),
                 [first @ .., last] => format!(
                     "the fields of every one of them are {} and {last}",
@@ -561,7 +606,7 @@ impl Checker<'_> {
                 [] => unreachable!("the field that tells them apart is one"),
             },
         };
-        let field = self.tree.text(told_by.field);
+        let field = self.tree.text(told_by);
         let diagnostic = Diagnostic::new(
             ErrorName::UnknownMember,
             format!("`{text}` is read from {described} before a check shows which object it is"),
@@ -593,7 +638,7 @@ impl Checker<'_> {
 
     /// The names of the fields that are read from `union` before a check,
     /// as a message shows them.
-    fn fields_of_every_object(&self, union: Type, told_by: ToldBy) -> Vec<String> {
+    fn fields_of_every_object(&self, union: Type) -> Vec<String> {
         let Type::Union(members) = self.resolve(union) else {
             return Vec::new();
         };
@@ -604,7 +649,8 @@ impl Checker<'_> {
         fields
             .map(|field| field.name)
             .filter(|&name| {
-                name == told_by.field || shared_field(&self.fields_named(union, name)).is_some()
+                self.is_told_by(union, name)
+                    || shared_field(&self.fields_named(union, name)).is_some()
             })
             .map(|name| format!("`{}`", self.tree.text(name)))
             .collect()
@@ -659,14 +705,7 @@ impl Checker<'_> {
                 name,
                 optional: false,
             } => {
-                let Type::Union(union) = type_of(object)? else {
-                    return None;
-                };
-                let told_by = self.unions.told_by(union)?;
-                if told_by.field != name.symbol {
-                    return None;
-                }
-                let member = self.member_with_value(union, string)?;
+                let member = self.member_with_value(type_of(object)?, name.symbol, string)?;
                 Some((*object, vec![Shows::Is(member)], vec![Shows::IsNot(member)]))
             }
             _ => None,
