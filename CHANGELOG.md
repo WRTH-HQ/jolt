@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.11
+
+`mut` and `own` before a parameter and `ref` before a result type are now
+checked, where before they were refused as not built. A function can take
+an argument over with `own` and hand it, or a part of it, back as the
+caller's own object, and a library can promise with `mut` or `ref` what
+its callers may rely on while the body changes.
+
+feat:
+- check `mut`, `own` and `ref` where written (8785b8f)
+
+test:
+- modes written on parameters and results (b6ff60f)
+
+docs:
+- say what a written mode promises (8a45296)
+- note written modes and what they leave out (8bfa6de)
+
 ## v0.2.10
 
 A review of borrowed results found programs the compiler accepted and then
