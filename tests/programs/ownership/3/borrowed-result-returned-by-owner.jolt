@@ -1,0 +1,18 @@
+// ownership #3: a borrow of an object the function owns is not returned
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function newHome(): Home {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const home = homeOf(user);
+  // error: moved-out-of-borrow
+  return home;
+}
+
+function main() {
+  console.log(newHome().city);
+}

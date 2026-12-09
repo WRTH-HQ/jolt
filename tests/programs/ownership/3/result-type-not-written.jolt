@@ -1,0 +1,14 @@
+// ownership #3: a function with no result type written returns a borrow of its parameter
+type User = { name: string; age: number };
+
+function same(user: User) {
+  return user;
+}
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  const again = same(user);
+  again.age += 1;
+  // prints: 37
+  console.log(user.age);
+}

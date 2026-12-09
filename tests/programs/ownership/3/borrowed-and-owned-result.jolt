@@ -1,0 +1,15 @@
+// ownership #3: a result is not a borrow on one path and a new object on another
+type User = { name: string; age: number };
+
+function orGuest(user: User, known: boolean): User {
+  if (known) {
+    return user;
+  }
+  // error: mixed-result
+  return { name: "guest", age: 0 };
+}
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  console.log(orGuest(user, true).name);
+}

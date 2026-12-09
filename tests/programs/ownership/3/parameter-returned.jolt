@@ -1,0 +1,18 @@
+// ownership #3: a function that returns its parameter returns a borrow, and nothing is copied
+type User = { name: string; age: number };
+
+function older(a: User, b: User): User {
+  if (a.age > b.age) {
+    return a;
+  }
+  return b;
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  const oldest = older(ada, grace);
+  oldest.age += 1;
+  // prints: 36 46
+  console.log(ada.age, grace.age);
+}

@@ -1,0 +1,19 @@
+// ownership #3: a borrowed result is not stored in a field
+type User = { name: string; age: number };
+type Cache = { latest: User };
+
+function older(a: User, b: User): User {
+  if (a.age > b.age) {
+    return a;
+  }
+  return b;
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  const cache: Cache = { latest: { name: "nobody", age: 0 } };
+  // error: moved-out-of-borrow
+  cache.latest = older(ada, grace);
+  cache.latest = older(ada, grace).clone();
+}

@@ -1,0 +1,21 @@
+// ownership #5: narrowing ends at a call of a function that changes the object through a borrowed result
+type User = { name: string; nickname: string? };
+type Cache = { best: User };
+
+function best(cache: Cache): User {
+  return cache.best;
+}
+
+function forget(cache: Cache): void {
+  const user = best(cache);
+  user.nickname = null;
+}
+
+function main() {
+  const cache: Cache = { best: { name: "ada", nickname: "countess" } };
+  if (cache.best.nickname !== null) {
+    forget(cache);
+    // error: may-be-null
+    console.log(cache.best.nickname.length);
+  }
+}

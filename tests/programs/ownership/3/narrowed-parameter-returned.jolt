@@ -1,0 +1,21 @@
+// ownership #3: a parameter checked against `null` is returned as a borrow of its object
+type User = { name: string; age: number };
+
+function sure(user: User?, other: User): User {
+  if (user === null) {
+    return other;
+  }
+  return user;
+}
+
+function main() {
+  const first: User? = { name: "ada", age: 36 };
+  const none: User? = null;
+  const spare: User = { name: "grace", age: 45 };
+  const one = sure(first, spare);
+  one.age += 1;
+  // prints: 37
+  console.log(first?.age ?? 0);
+  // prints: grace
+  console.log(sure(none, spare).name);
+}

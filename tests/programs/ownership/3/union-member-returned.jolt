@@ -1,0 +1,20 @@
+// ownership #3: a field narrowed to one type of its union is returned as a borrow
+type Circle = { kind: "circle"; radius: number };
+type Square = { kind: "square"; side: number };
+type Drawing = { shape: Circle | Square };
+
+function circleOf(drawing: Drawing, other: Circle): Circle {
+  if (drawing.shape.kind === "circle") {
+    return drawing.shape;
+  }
+  return other;
+}
+
+function main() {
+  const drawing: Drawing = { shape: { kind: "circle", radius: 2 } };
+  const spare: Circle = { kind: "circle", radius: 9 };
+  const circle = circleOf(drawing, spare);
+  circle.radius += 1;
+  // prints: { kind: 'circle', radius: 3 } 9
+  console.log(drawing.shape, spare.radius);
+}

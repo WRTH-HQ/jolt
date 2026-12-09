@@ -1,0 +1,17 @@
+// ownership #3: a name for a borrowed result is not stored in a field
+type User = { name: string; age: number };
+type Cache = { best: User; latest: User };
+
+function best(cache: Cache): User {
+  return cache.best;
+}
+
+function main() {
+  const cache: Cache = {
+    best: { name: "ada", age: 36 },
+    latest: { name: "grace", age: 45 },
+  };
+  const user = best(cache);
+  // error: moved-out-of-borrow
+  cache.latest = user;
+}

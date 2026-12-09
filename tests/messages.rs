@@ -1054,3 +1054,125 @@ help: to keep `user`, move a copy of it
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #3
+#[test]
+fn a_borrowed_result_that_would_be_kept_shows_what_the_function_returns() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Cache = { latest: User };
+
+function older(a: User, b: User): User {
+  if (a.age > b.age) {
+    return a;
+  }
+  return b;
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  const grace: User = { name: \"grace\", age: 45 };
+  const cache: Cache = { latest: { name: \"nobody\", age: 0 } };
+  cache.latest = older(ada, grace);
+  cache.latest = older(ada, grace).clone();
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: what `older` returns is borrowed, and a borrowed object cannot be kept
+  --> main.jolt:15:18
+   |
+ 6 |     return a;
+   |            - `older` returns a part of what it is passed
+  ...
+15 |   cache.latest = older(ada, grace);
+   |                  ^^^^^^^^^^^^^^^^^ this would move it here
+   |
+help: keep a copy of it
+   |
+15 |   cache.latest = older(ada, grace).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #3
+#[test]
+fn a_name_for_a_borrowed_result_that_would_be_kept_shows_what_it_borrows_from() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Cache = { best: User };
+type Team = { lead: User };
+
+function best(cache: Cache): User {
+  return cache.best;
+}
+
+function lead(team: Team, user: User): void {
+  team.lead = user;
+}
+
+function main() {
+  const cache: Cache = { best: { name: \"ada\", age: 36 } };
+  const team: Team = { lead: { name: \"grace\", age: 45 } };
+  const user = best(cache);
+  lead(team, user);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `user` is borrowed from `cache`, and a borrowed object cannot be kept
+  --> main.jolt:17:14
+   |
+10 |   team.lead = user;
+   |               ---- `lead` keeps it here
+  ...
+16 |   const user = best(cache);
+   |                ----------- `user` borrows from `cache` here
+17 |   lead(team, user);
+   |              ^^^^ this would move it into `lead`
+   |
+help: keep a copy of it
+   |
+17 |   lead(team, user.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #3
+#[test]
+fn a_result_borrowed_on_one_path_and_owned_on_another_shows_both() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function orGuest(user: User, known: boolean): User {
+  if (known) {
+    return user;
+  }
+  return { name: \"guest\", age: 0 };
+}
+
+function main() {
+  const user: User = { name: \"ada\", age: 36 };
+  console.log(orGuest(user, true).name);
+}
+",
+    );
+    let expected = "\
+error[mixed-result]: `orGuest` returns a borrow on one path and an object of its own on another
+ --> main.jolt:7:10
+  |
+5 |     return user;
+  |            ---- this stays where it is: `orGuest` was passed it
+ ...
+7 |   return { name: \"guest\", age: 0 };
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the caller would own this
+  |
+help: to return an object of its own on every path, return a copy
+  |
+5 |     return user.clone();
+";
+    assert_eq!(found, expected);
+}
