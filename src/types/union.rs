@@ -10,6 +10,7 @@ use crate::syntax::{Expr, ExprId, Name, Placed, Property, PropertyName, Symbol, 
 
 use super::checker::{Body, Checker};
 use super::narrowing::Shows;
+use super::object::Field;
 use super::string_set::quoted;
 use super::ty::{Object, StringSet, Type, Union};
 
@@ -405,22 +406,47 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Reports `object.name` where `object` is one of the objects of a
-    /// union and nothing has shown which.
+    /// The field `name` of `object`, one of the objects of `union` with
+    /// nothing to show which: one that each of them has with one type.
+    /// With an error when there is none.
     // types #union-types
-    pub(super) fn field_before_check(&mut self, object: ExprId, union: Type, name: Name) {
-        let Some(told_by) = self.told_by(union) else {
-            return;
-        };
+    pub(super) fn field_of_every_object(
+        &mut self,
+        object: ExprId,
+        union: Type,
+        name: Name,
+    ) -> Option<Field> {
+        let held = self.fields_named(union, name.symbol);
+        if let Some(shared) = shared_field(&held) {
+            return Some(shared);
+        }
+        let told_by = self.told_by(union)?;
         let text = self.tree.text(name.symbol);
-        let field = self.tree.text(told_by.field);
         let described = self.described(union);
         let value = self.path_text(object).unwrap_or_else(|| "value".to_owned());
+        let types: Vec<Type> = held.iter().flatten().map(|field| field.ty).collect();
+        let other = types.iter().find(|&&ty| ty != types[0]);
+        let label = match other {
+            Some(&other) if types.len() == held.len() => format!(
+                "`{text}` is {} in one of them and {} in another",
+                self.described(types[0]),
+                self.described(other)
+            ),
+            _ => match &self.fields_of_every_object(union, told_by)[..] {
+                [only] => format!("only {only} is a field of every one of them"),
+                [first @ .., last] => format!(
+                    "the fields of every one of them are {} and {last}",
+                    first.join(", ")
+                ),
+                [] => unreachable!("the field that tells them apart is one"),
+            },
+        };
+        let field = self.tree.text(told_by.field);
         let diagnostic = Diagnostic::new(
             ErrorName::UnknownMember,
             format!("`{text}` is read from {described} before a check shows which object it is"),
             name.span,
-            format!("only `{field}` is a field of every one of them"),
+            label,
         )
         .with_secondary(self.tree.expr_span(object), format!("this is {described}"))
         .with_help(format!(
@@ -428,6 +454,40 @@ impl Checker<'_> {
              ({value}.{field} === ...)`"
         ));
         self.diagnostics.push(diagnostic);
+        None
+    }
+
+    /// The field `name` in each object of `union`, where it has one.
+    fn fields_named(&self, union: Type, name: Symbol) -> Vec<Option<Field>> {
+        let Type::Union(union) = self.resolve(union) else {
+            return Vec::new();
+        };
+        let members = self.unions.members(union).iter();
+        members
+            .map(|&member| match member {
+                Type::Object(object) => self.objects.field(object, name),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The names of the fields that are read from `union` before a check,
+    /// as a message shows them.
+    fn fields_of_every_object(&self, union: Type, told_by: ToldBy) -> Vec<String> {
+        let Type::Union(members) = self.resolve(union) else {
+            return Vec::new();
+        };
+        let Some(&Type::Object(first)) = self.unions.members(members).first() else {
+            return Vec::new();
+        };
+        let fields = self.objects.fields(first).iter();
+        fields
+            .map(|field| field.name)
+            .filter(|&name| {
+                name == told_by.field || shared_field(&self.fields_named(union, name)).is_some()
+            })
+            .map(|name| format!("`{}`", self.tree.text(name)))
+            .collect()
     }
 
     /// The type of `typeof operand`: the set of the strings it can give.
@@ -587,4 +647,20 @@ impl Checker<'_> {
             "`typeof` tells which type it holds, as in `if (typeof {value} === \"{name}\")`"
         ))
     }
+}
+
+/// The field that every object has with one type, given the field of that
+/// name in each object. It is `readonly` when it is in any of them.
+// types #union-types
+fn shared_field(held: &[Option<Field>]) -> Option<Field> {
+    let first = (*held.first()?)?;
+    let mut readonly = false;
+    for field in held {
+        let field = (*field)?;
+        if field.ty != first.ty {
+            return None;
+        }
+        readonly |= field.readonly;
+    }
+    Some(Field { readonly, ..first })
 }

@@ -417,8 +417,7 @@ impl Checker<'_> {
                 return None;
             }
             ty @ Type::Union(_) if self.is_union_of_objects(ty) => {
-                self.field_before_check(object, ty, name);
-                return None;
+                return self.field_of_every_object(object, ty, name);
             }
             _ => {
                 self.unbuilt(name.span, "fields and methods");

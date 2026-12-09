@@ -41,7 +41,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Where the field `name` sits in an object of type `ty`, and its type.
-    fn field(&self, ty: Type, name: Name) -> (StructType<'ctx>, u32, Type) {
+    pub(super) fn field(&self, ty: Type, name: Name) -> (StructType<'ctx>, u32, Type) {
         let Type::Object(object) = ty else {
             unreachable!("the checker accepts a field only of an object");
         };
@@ -241,6 +241,10 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
         name: Name,
     ) -> Built<(PointerValue<'ctx>, Type)> {
+        // types #union-types
+        if let Type::Union(_) = ty {
+            return self.field_place_in_union(place, ty, name);
+        }
         let (object_type, index, field_ty) = self.field(ty, name);
         let field = self
             .builder
@@ -260,7 +264,9 @@ impl<'ctx> Generator<'ctx, '_> {
         let ty = self.types.of(id);
         let (place, temporary) = self.object_place(object)?;
         // types #union-types
-        if let Type::Union(_) = self.types.of(object) {
+        if let Type::Union(union) = self.types.of(object)
+            && self.types.is_told_by(union, name.symbol)
+        {
             let told = self.told_by_field(place, self.types.of(object))?;
             self.release_temporary(temporary)?;
             return Ok(told);

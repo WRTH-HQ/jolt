@@ -7,7 +7,7 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::{Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
-    ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree,
+    ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Symbol, Tree,
 };
 
 use super::bits::BitOperand;
@@ -162,6 +162,13 @@ impl Types {
     /// Whether a union holds objects, which a field tells apart.
     pub fn is_union_of_objects(&self, union: Union) -> bool {
         self.unions.told_by(union).is_some()
+    }
+
+    /// Whether `field` is the field that tells the objects of a union
+    /// apart.
+    pub fn is_told_by(&self, union: Union, field: Symbol) -> bool {
+        let told_by = self.unions.told_by(union);
+        told_by.is_some_and(|told_by| told_by.field == field)
     }
 
     /// The type of a union that a value of type `found` is held as.

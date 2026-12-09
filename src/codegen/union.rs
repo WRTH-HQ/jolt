@@ -1,11 +1,11 @@
 //! LLVM code for unions of values. A union is a number that says which of
 //! its types the value has, and then room for the largest of them.
 
-use inkwell::IntPredicate;
 use inkwell::types::StructType;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
+use inkwell::{AddressSpace, IntPredicate};
 
-use crate::syntax::ExprId;
+use crate::syntax::{ExprId, Name};
 use crate::types::{Kind, Type, Union};
 
 use super::generator::{Built, Generator};
@@ -63,6 +63,49 @@ impl<'ctx> Generator<'ctx, '_> {
         let tag = self.builder.build_struct_gep(llvm, place, 0, "tag")?;
         self.builder
             .build_load(self.context.i32_type(), tag, "told")
+    }
+
+    /// Where the field `name`, which every object of `union` has with one
+    /// type, is kept in the union at `place`, and the field's type. Each
+    /// object may keep it at a place of its own.
+    pub(super) fn field_place_in_union(
+        &self,
+        place: PointerValue<'ctx>,
+        union: Type,
+        name: Name,
+    ) -> Built<(PointerValue<'ctx>, Type)> {
+        let function = self.function();
+        let after = self.context.append_basic_block(function, "after");
+        let tag = self.told_by_field(place, union)?.into_int_value();
+        let start = self.builder.get_insert_block().expect("inside a function");
+        let mut cases = Vec::new();
+        let mut places = Vec::new();
+        let mut field_ty = Type::Error;
+        for member in self.members(union) {
+            let block = self.context.append_basic_block(function, "holds");
+            cases.push((self.tag(union, member), block));
+            self.builder.position_at_end(block);
+            let inside = self.place_in_union(place, union, member)?;
+            let (object_type, index, ty) = self.field(member, name);
+            let field = self
+                .builder
+                .build_struct_gep(object_type, inside, index, "field")?;
+            places.push((field, block));
+            field_ty = ty;
+            self.builder.build_unconditional_branch(after)?;
+        }
+        self.builder.position_at_end(start);
+        // A union holds one of its objects, so the last case stands for
+        // any tag the others do not name.
+        let (_, last) = cases.pop().expect("a union holds a type");
+        self.builder.build_switch(tag, last, &cases)?;
+        self.builder.position_at_end(after);
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let field = self.builder.build_phi(pointer, "field")?;
+        for (place, block) in &places {
+            field.add_incoming(&[(place, *block)]);
+        }
+        Ok((field.as_basic_value().into_pointer_value(), field_ty))
     }
 
     fn held_tag(&self, value: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
