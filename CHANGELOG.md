@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.26
+
+A union can now hold a set of strings beside other types, as in `type Size
+= "auto" | number`. `size === "auto"` and `typeof` tell which it is, and a
+`"auto" | number` goes where a union with more strings, or `string |
+number`, is asked for.
+
+feat:
+- unions that hold a set of strings beside other types (c057d8f)
+
+test:
+- cover sets of strings inside unions (90aad2a)
+
+docs:
+- let a set of strings be one type of a union (5368c89)
+- mark sets of strings in unions built (0cb03ec)
+
 ## v0.1.25
 
 A field that every object of a union has with one type is now read and
