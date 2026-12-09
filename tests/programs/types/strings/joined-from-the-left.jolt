@@ -1,0 +1,9 @@
+// types #strings: `+` works from the left, so numbers before a string are added
+function main() {
+  // prints: n: 12
+  console.log("n: " + 1 + 2);
+  // prints: 3 is n
+  console.log(1 + 2 + " is n");
+  // prints: n: 3
+  console.log("n: " + (1 + 2));
+}

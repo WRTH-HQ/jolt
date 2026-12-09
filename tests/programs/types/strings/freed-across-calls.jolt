@@ -1,0 +1,39 @@
+// types #strings: strings passed to functions and returned from them
+function shout(text: string): string {
+  return text + "!";
+}
+
+function first(a: string, b: string): string {
+  const both = a + b;
+  if (both === "") {
+    return "nothing";
+  }
+  if (a === "") {
+    const only = "only " + b;
+    return only;
+  }
+  return a;
+}
+
+function ignore(text: string): void {
+  const copy = text;
+  let other = copy + copy;
+  other = text;
+}
+
+function main() {
+  const word = "hey" + 1;
+  // prints: hey1! hey1
+  console.log(shout(word), word);
+  // prints: hey1!!!
+  console.log(shout(shout(shout(word))));
+  shout(word);
+  ignore(word);
+  ignore("plain");
+  // prints: nothing
+  console.log(first("", ""));
+  // prints: only hey1
+  console.log(first("", word));
+  // prints: hey1x
+  console.log(first(word + "x", word));
+}

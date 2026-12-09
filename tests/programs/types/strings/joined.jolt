@@ -1,0 +1,16 @@
+// types #strings: `+` joins two strings into a new one
+function main() {
+  const first = "sea";
+  const second = "side";
+  const joined = first + second;
+  // prints: seaside
+  console.log(joined);
+  // prints: sea side
+  console.log(first, second);
+  // prints: a-b-c
+  console.log("a" + "-" + "b" + ("-" + "c"));
+  // prints: true
+  console.log(first + second === "seaside");
+  // prints: true
+  console.log("" + "" === "");
+}

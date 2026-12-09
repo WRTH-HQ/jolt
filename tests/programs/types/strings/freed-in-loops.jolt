@@ -1,0 +1,37 @@
+// types #strings: strings made in a loop, with `break` and `continue`
+function main() {
+  let all = "";
+  for (let label = "n" + 0; label !== "n0xxxx"; label += "x") {
+    const line = `<${label}>`;
+    if (line === "<n0x>") {
+      continue;
+    }
+    all += line;
+    if (line === "<n0xxx>") {
+      break;
+    }
+    const tail = line + line;
+    all += tail === "" ? "" : ",";
+  }
+  // prints: <n0>,<n0xx>,<n0xxx>
+  console.log(all);
+  let count = 0;
+  let stars = "";
+  while (true) {
+    const next = stars + "*";
+    count++;
+    if (count > 3) {
+      break;
+    }
+    stars = next;
+  }
+  // prints: ***
+  console.log(stars);
+  do {
+    const shorter = "-" + stars;
+    stars = shorter + count;
+    count--;
+  } while (count > 2);
+  // prints: --***43
+  console.log(stars);
+}

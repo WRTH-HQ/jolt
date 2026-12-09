@@ -1,0 +1,24 @@
+// types #strings: a template string with values in `${}`
+function double(n: number): number {
+  return n * 2;
+}
+
+function main() {
+  const name = "Ada";
+  const age: u8 = 36;
+  // prints: Ada is 36
+  console.log(`${name} is ${age}`);
+  // prints: twice: 72, older: false
+  console.log(`twice: ${double(age)}, older: ${age > 40}`);
+  // prints: [Ada][Ada!]
+  console.log(`[${name}][${name + "!"}]`);
+  // prints: a-b2c-d
+  console.log(`a-${`b${1 + 1}c`}-d`);
+  // prints: plain
+  console.log(`plain`);
+  // prints: true
+  console.log(`` === "");
+  const kept = `${name}${name}`;
+  // prints: AdaAda
+  console.log(kept);
+}

@@ -1,0 +1,6 @@
+// types #strings: an escape that stands for no character in a template string
+function main() {
+  const n = 1;
+  // error: invalid-escape
+  console.log(`${n} \xZZ`);
+}

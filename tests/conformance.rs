@@ -174,7 +174,11 @@ fn run_of(source: &SourceFile) -> Result<Run, Result<Vec<Diagnostic>, String>> {
         Err(BuildError::Rejected(diagnostics)) => return Err(Ok(diagnostics)),
         Err(BuildError::Failed(reason)) => return Err(Err(format!("  not built: {reason}\n"))),
     }
-    let ran = Command::new(&program).output();
+    // The runtime then checks that every string the program made was freed
+    // once and not used after that, and fails the run when one was not.
+    let ran = Command::new(&program)
+        .env("JOLT_CHECK_MEMORY", "1")
+        .output();
     let _ = fs::remove_file(&program);
     let ran = ran.map_err(|error| Err(format!("  cannot be run: {error}\n")))?;
     Ok(Run {
