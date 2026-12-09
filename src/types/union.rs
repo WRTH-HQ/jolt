@@ -10,10 +10,11 @@ use crate::source::Span;
 use crate::syntax::{Expr, ExprId, Name, Placed, Property, PropertyName, Symbol, TypeId, UnaryOp};
 
 use super::checker::{Body, Checker};
-use super::narrowing::{Path, Shows};
+use super::narrowing::Shows;
 use super::object::{Always, Field, Used};
 use super::string_set::quoted;
 use super::ty::{Object, Type, Union};
+use crate::path::Path;
 
 /// What `typeof` says about a value. A union holds one type of each at
 /// most, so this also tells its types apart in a running program.

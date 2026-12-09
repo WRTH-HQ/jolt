@@ -14,8 +14,8 @@ use crate::syntax::{
 };
 
 use super::checker::{Body, Checker};
-use super::narrowing::Path;
 use super::ty::{Object, Type};
+use crate::path::Path;
 
 /// One field of an object type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

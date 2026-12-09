@@ -13,10 +13,11 @@ use crate::syntax::{
 use super::checker::{Body, Breakable, Checker};
 use super::enums::EnumValue;
 use super::expression::Asked;
-use super::narrowing::{Fact, Known, Path, Shown};
+use super::narrowing::{Fact, Known, Shown};
 use super::object::Taker;
 use super::string_set::quoted;
 use super::ty::Type;
+use crate::path::Path;
 
 /// What a `case` written as a literal holds.
 #[derive(PartialEq)]

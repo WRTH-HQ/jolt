@@ -10,6 +10,7 @@ mod literal;
 mod names;
 mod nesting;
 pub mod parser;
+mod path;
 pub mod source;
 pub mod syntax;
 mod token;

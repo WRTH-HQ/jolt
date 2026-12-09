@@ -4,34 +4,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::names::{Definition, VariableId};
+use crate::names::Definition;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind,
-    PostfixOp, Property, PropertyName, Stmt, StmtId, Symbol, UnaryOp,
+    PostfixOp, Property, PropertyName, Stmt, StmtId, UnaryOp,
 };
 
 use super::checker::{Body, Checker};
 use super::ty::{Type, Union};
 use crate::diagnostic::{Diagnostic, ErrorName};
-
-/// A variable, or a field reached from one through plain fields.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Path {
-    root: VariableId,
-    fields: Vec<Symbol>,
-}
-
-impl Path {
-    pub(super) fn variable(root: VariableId) -> Self {
-        let fields = Vec::new();
-        Self { root, fields }
-    }
-
-    /// Whether this is `outer` or a field somewhere inside it.
-    pub(super) fn is_within(&self, outer: &Path) -> bool {
-        self.root == outer.root && self.fields.starts_with(&outer.fields)
-    }
-}
+use crate::path::Path;
 
 /// One thing the code has shown about what a path holds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -128,47 +110,12 @@ impl Changes {
 impl Checker<'_> {
     /// The path an expression names, when it names one.
     pub(super) fn path(&self, id: ExprId) -> Option<Path> {
-        match self.tree.expr(id) {
-            Expr::Name(_) => match self.names.definition(id) {
-                Some(Definition::Variable(variable)) => Some(Path::variable(variable)),
-                _ => None,
-            },
-            Expr::Member {
-                object,
-                name,
-                optional: false,
-            } => {
-                let mut path = self.path(*object)?;
-                path.fields.push(name.symbol);
-                Some(path)
-            }
-            _ => None,
-        }
+        Path::named_by(self.tree, self.names, id)
     }
 
-    /// The path whose object a function is lent when it is passed the
-    /// expression, and the path an assignment to the expression changes.
-    /// `user.home!` and `user.home = home` both stand for what `user.home`
-    /// holds.
     // ownership #2
     pub(super) fn lent_path(&self, id: ExprId) -> Option<Path> {
-        match self.tree.expr(id) {
-            Expr::Postfix {
-                op: PostfixOp::NonNull,
-                operand: inner,
-            }
-            | Expr::Assign { target: inner, .. } => self.lent_path(*inner),
-            Expr::Member {
-                object,
-                name,
-                optional: false,
-            } => {
-                let mut path = self.lent_path(*object)?;
-                path.fields.push(name.symbol);
-                Some(path)
-            }
-            _ => self.path(id),
-        }
+        Path::held_by(self.tree, self.names, id)
     }
 
     /// Whether working out any of `exprs` can change what `path` holds.

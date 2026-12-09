@@ -1,0 +1,68 @@
+//! The place an expression names: a variable, or a field reached from one
+//! through plain fields.
+
+use crate::names::{Definition, Names, VariableId};
+use crate::syntax::{Expr, ExprId, PostfixOp, Symbol, Tree};
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Path {
+    pub root: VariableId,
+    pub fields: Vec<Symbol>,
+}
+
+impl Path {
+    pub(crate) fn variable(root: VariableId) -> Self {
+        let fields = Vec::new();
+        Self { root, fields }
+    }
+
+    /// Whether this is `outer` or a field somewhere inside it.
+    pub(crate) fn is_within(&self, outer: &Path) -> bool {
+        self.root == outer.root && self.fields.starts_with(&outer.fields)
+    }
+
+    /// The path an expression names, when it names one.
+    pub(crate) fn named_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
+        match tree.expr(id) {
+            Expr::Name(_) => match names.definition(id) {
+                Some(Definition::Variable(variable)) => Some(Self::variable(variable)),
+                _ => None,
+            },
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => {
+                let mut path = Self::named_by(tree, names, *object)?;
+                path.fields.push(name.symbol);
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
+    /// The path whose object a function is lent when it is passed the
+    /// expression, and the path an assignment to the expression changes.
+    /// `user.home!` and `user.home = home` both stand for what `user.home`
+    /// holds.
+    // ownership #2
+    pub(crate) fn held_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
+        match tree.expr(id) {
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand: inner,
+            }
+            | Expr::Assign { target: inner, .. } => Self::held_by(tree, names, *inner),
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => {
+                let mut path = Self::held_by(tree, names, *object)?;
+                path.fields.push(name.symbol);
+                Some(path)
+            }
+            _ => Self::named_by(tree, names, id),
+        }
+    }
+}

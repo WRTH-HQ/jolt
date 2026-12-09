@@ -10,8 +10,9 @@ use crate::syntax::{self, BinaryOp, Expr, ExprId, Symbol, TypeId};
 
 use super::checker::Checker;
 use super::expression::Side;
-use super::narrowing::{Path, Shows};
+use super::narrowing::Shows;
 use super::ty::{StringSet, Type};
+use crate::path::Path;
 
 /// Every such type of a program, and every string one of them holds. Two
 /// types with the same strings are one type.
