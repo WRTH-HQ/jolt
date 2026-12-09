@@ -136,14 +136,16 @@ impl Checker<'_> {
                 ty => others.push((member, ty)),
             }
         }
+        let mut only_strings = true;
         for &(_, other) in &others {
-            if let Type::StringSet(set) = other {
-                strings.extend_from_slice(self.string_sets.members(set));
+            match other {
+                Type::StringSet(set) => strings.extend_from_slice(self.string_sets.members(set)),
+                _ => only_strings = false,
             }
         }
         let ty = match &others[..] {
             [] => return self.unbuilt(span, "`null` as a type on its own"),
-            _ if strings.len() >= others.len() => Type::StringSet(self.string_sets.intern(strings)),
+            _ if only_strings => Type::StringSet(self.string_sets.intern(strings)),
             others => self.union_of(span, others),
         };
         if has_null { self.optional(ty) } else { ty }
