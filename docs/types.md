@@ -303,6 +303,8 @@ user!.name;                       // checked at run time; stops if null
   so the check holds after them, in a loop as well. A check on an
   assignment is a check on the variable it gives the value to: in
   `while ((line = next()) !== null)`, `line` is a string inside the loop.
+  The same goes for its `typeof` and for a field of it that tells the
+  objects of a union apart, as in `(shape = next()).kind === "circle"`.
   After a loop, what was shown on every way out of it holds: at each
   `break`, and where its condition was found false.
 - **A chain stops at the first `null`.** In `user?.address.city`, the `.`
