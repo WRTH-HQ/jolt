@@ -117,6 +117,7 @@ impl Checker<'_> {
             _ => Type::Error,
         };
         self.name_object(ty, name.symbol);
+        self.name_string_set(ty, name.symbol);
         ty
     }
 
@@ -546,6 +547,7 @@ impl Checker<'_> {
             Type::String => "string".to_owned(),
             Type::Void => "void".to_owned(),
             Type::Null => "null".to_owned(),
+            Type::StringSet(set) => self.string_set_text(set),
             Type::Optional(optional) => {
                 format!("{}?", self.type_text(self.optionals.inner(optional)))
             }

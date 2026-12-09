@@ -45,14 +45,15 @@ impl Checker<'_> {
             }
             syntax::Type::Optional(inner) => return self.optional_type(id, *inner),
             syntax::Type::Null => "`null` as a type on its own",
-            syntax::Type::Bool(_) | syntax::Type::Number(_) | syntax::Type::String(_) => {
-                "types that are one value"
+            syntax::Type::String(literal) => return self.string_literal_type(span, *literal),
+            syntax::Type::Bool(_) | syntax::Type::Number(_) => {
+                "types that are one number or one `boolean`"
             }
             syntax::Type::Object(members) => return self.object_type(members),
             syntax::Type::Tuple(_) => "tuples",
             syntax::Type::Array(_) => "arrays",
             syntax::Type::FixedArray { .. } => "fixed-size arrays",
-            syntax::Type::Union(_) => "union types",
+            syntax::Type::Union(members) => return self.union_type(span, members),
             syntax::Type::Function { .. } => "function types",
         };
         self.unbuilt(span, what)

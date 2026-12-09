@@ -14,6 +14,10 @@ pub enum Type {
     /// A value of another type, or `null`.
     /// [`Types::inner`](super::Types::inner) gives the other type.
     Optional(Optional),
+    /// One of a fixed set of strings.
+    /// [`Types::string_number`](super::Types::string_number) gives the
+    /// number that stands for each.
+    StringSet(StringSet),
     /// The type of `null` where nothing says what else the place holds.
     Null,
     /// What a call gives when the function returns nothing.
@@ -39,6 +43,7 @@ impl Type {
             Self::String => "a `string`",
             Self::Object(_) => "an object",
             Self::Optional(_) => "a value that may be `null`",
+            Self::StringSet(_) => "one of a set of strings",
             Self::Null => "`null`",
             Self::Void => "nothing",
             Self::Error => "unknown",
@@ -72,6 +77,21 @@ impl Object {
 pub struct Optional(u32);
 
 impl Optional {
+    pub(super) fn new(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A type that is a fixed set of strings, as the checker's table of them
+/// knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StringSet(u32);
+
+impl StringSet {
     pub(super) fn new(index: usize) -> Self {
         Self(index as u32)
     }

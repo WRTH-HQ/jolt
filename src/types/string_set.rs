@@ -1,0 +1,288 @@
+//! Types that are a fixed set of strings, such as `"asc" | "desc"`, and
+//! unions as they are written.
+
+use std::collections::HashMap;
+
+use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::literal;
+use crate::source::Span;
+use crate::syntax::{self, BinaryOp, Expr, ExprId, Symbol, TypeId};
+
+use super::checker::Checker;
+use super::expression::Side;
+use super::ty::{StringSet, Type};
+
+/// Every such type of a program, and every string one of them holds. Two
+/// types with the same strings are one type.
+// types #union-types
+#[derive(Debug, Default)]
+pub struct StringSets {
+    /// Each string, at the number that stands for it in a running program.
+    texts: Vec<String>,
+    by_text: HashMap<String, u32>,
+    sets: Vec<Set>,
+    by_members: HashMap<Vec<u32>, StringSet>,
+}
+
+#[derive(Debug)]
+struct Set {
+    /// The numbers of its strings, the smallest first.
+    members: Vec<u32>,
+    /// The name of the first declaration that gave the type one.
+    name: Option<Symbol>,
+}
+
+impl StringSets {
+    fn number_of(&mut self, text: String) -> u32 {
+        if let Some(&number) = self.by_text.get(&text) {
+            return number;
+        }
+        let number = self.texts.len() as u32;
+        self.texts.push(text.clone());
+        self.by_text.insert(text, number);
+        number
+    }
+
+    fn intern(&mut self, mut members: Vec<u32>) -> StringSet {
+        members.sort_unstable();
+        members.dedup();
+        if let Some(&set) = self.by_members.get(&members) {
+            return set;
+        }
+        let set = StringSet::new(self.sets.len());
+        self.by_members.insert(members.clone(), set);
+        self.sets.push(Set {
+            members,
+            name: None,
+        });
+        set
+    }
+
+    fn members(&self, set: StringSet) -> &[u32] {
+        &self.sets[set.index()].members
+    }
+
+    /// Every string, at the number that stands for it.
+    pub(super) fn texts(&self) -> &[String] {
+        &self.texts
+    }
+
+    /// The number that stands for `text`, when a type holds it.
+    pub(super) fn number(&self, text: &str) -> Option<u32> {
+        self.by_text.get(text).copied()
+    }
+}
+
+impl Checker<'_> {
+    /// The type written as one string literal.
+    pub(super) fn string_literal_type(&mut self, span: Span, literal: Symbol) -> Type {
+        match literal::string(self.tree.text(literal)) {
+            Ok(text) => {
+                let number = self.string_sets.number_of(text);
+                Type::StringSet(self.string_sets.intern(vec![number]))
+            }
+            Err(escape) => self.invalid_escape(span, &escape),
+        }
+    }
+
+    /// The type written as `members` with `|` between them.
+    // types #union-types, types #optional
+    pub(super) fn union_type(&mut self, span: Span, members: &[TypeId]) -> Type {
+        let mut strings = Vec::new();
+        let mut others = Vec::new();
+        let mut has_null = false;
+        for &member in members {
+            if matches!(self.tree.ty(member), syntax::Type::Null) {
+                has_null = true;
+                continue;
+            }
+            match self.written_type(member) {
+                Type::Error => return Type::Error,
+                Type::StringSet(set) => strings.extend_from_slice(self.string_sets.members(set)),
+                other => others.push(other),
+            }
+        }
+        let ty = match (strings.is_empty(), &others[..]) {
+            (false, []) => Type::StringSet(self.string_sets.intern(strings)),
+            (true, &[other]) if has_null => other,
+            (true, []) => return self.unbuilt(span, "`null` as a type on its own"),
+            _ => {
+                let what = "unions other than a set of strings and `T | null`";
+                return self.unbuilt(span, what);
+            }
+        };
+        if has_null { self.optional(ty) } else { ty }
+    }
+
+    /// Gives a set of strings the name of its declaration, for messages.
+    /// The first name a type gets stays.
+    pub(super) fn name_string_set(&mut self, ty: Type, name: Symbol) {
+        if let Type::StringSet(set) = ty {
+            self.string_sets.sets[set.index()].name.get_or_insert(name);
+        }
+    }
+
+    /// The type of the string literal `id` in a place that asks for an
+    /// `expected`, when that is a set of strings and holds the literal.
+    pub(super) fn literal_in_set(&self, id: ExprId, expected: Type) -> Option<Type> {
+        let Type::StringSet(set) = self.without_null(expected) else {
+            return None;
+        };
+        let number = self.string_sets.number(&self.literal_text(id)?)?;
+        let members = self.string_sets.members(set);
+        members.contains(&number).then_some(Type::StringSet(set))
+    }
+
+    /// The text of `id` when it is a string literal.
+    pub(super) fn literal_text(&self, id: ExprId) -> Option<String> {
+        let Expr::String(symbol) = self.tree.expr(id) else {
+            return None;
+        };
+        literal::string(self.tree.text(*symbol)).ok()
+    }
+
+    /// Whether every string of `found` is a string of `expected`.
+    pub(super) fn is_part_of(&self, found: StringSet, expected: StringSet) -> bool {
+        let expected = self.string_sets.members(expected);
+        let mut found = self.string_sets.members(found).iter();
+        found.all(|member| expected.contains(member))
+    }
+
+    /// The strings of a set, in the order the program first wrote them.
+    pub(super) fn strings_of(&self, set: StringSet) -> impl Iterator<Item = &str> {
+        let members = self.string_sets.members(set).iter();
+        members.map(|&member| self.string_sets.texts[member as usize].as_str())
+    }
+
+    /// A set of strings as it is written in code.
+    pub(super) fn string_set_text(&self, set: StringSet) -> String {
+        if let Some(name) = self.string_sets.sets[set.index()].name {
+            return self.tree.text(name).to_owned();
+        }
+        let strings: Vec<String> = self.strings_of(set).map(quoted).collect();
+        strings.join(" | ")
+    }
+
+    /// A set of strings as a message names it.
+    pub(super) fn string_set_described(&self, set: StringSet) -> String {
+        let text = self.string_set_text(set);
+        let named = self.string_sets.sets[set.index()].name.is_some();
+        match self.string_sets.members(set) {
+            _ if named => Self::with_article(&text),
+            [_] => format!("`{text}`"),
+            _ => format!("one of `{text}`"),
+        }
+    }
+
+    /// The value of `id`, a `found`, as a mismatch with a set of strings
+    /// names it: a literal by its text, since its type says less.
+    pub(super) fn value_described(&self, id: ExprId, found: Type) -> String {
+        match (self.tree.expr(id), found) {
+            (Expr::String(literal), Type::String) => {
+                format!("the string `{}`", self.tree.text(*literal))
+            }
+            _ => self.described(found),
+        }
+    }
+
+    /// The types of the two sides of `===` or `!==` between a set of
+    /// strings and a string literal. The literal is then one of the set,
+    /// and one that the set does not hold is an error. `None` for any
+    /// other two sides.
+    // types #union-types
+    pub(super) fn compared_with_string_set(
+        &mut self,
+        op: BinaryOp,
+        left: Side,
+        right: Side,
+    ) -> Option<(Type, Type)> {
+        let is_set =
+            |checker: &Self, side: Side| matches!(checker.without_null(side.1), Type::StringSet(_));
+        let literal_is_left = if is_set(self, left) && self.literal_text(right.0).is_some() {
+            false
+        } else if is_set(self, right) && self.literal_text(left.0).is_some() {
+            true
+        } else {
+            return None;
+        };
+        let (set, literal) = if literal_is_left {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let literal_ty = match self.literal_in_set(literal.0, set.1) {
+            Some(ty) => {
+                self.exprs.insert(literal.0, ty);
+                ty
+            }
+            None => self.never_equal(op, set, literal.0),
+        };
+        Some(if literal_is_left {
+            (literal_ty, set.1)
+        } else {
+            (set.1, literal_ty)
+        })
+    }
+
+    fn never_equal(&mut self, op: BinaryOp, set: Side, literal: ExprId) -> Type {
+        let described = self.described(set.1);
+        let text = self.value_described(literal, Type::String);
+        let diagnostic = Diagnostic::new(
+            ErrorName::TypeMismatch,
+            format!(
+                "`{}` compares {described} with {text}, which is not one of its strings",
+                op.text()
+            ),
+            self.tree.expr_span(literal),
+            "the two are never equal".to_owned(),
+        )
+        .with_secondary(self.tree.expr_span(set.0), format!("this is {described}"));
+        if let Type::StringSet(strings) = self.without_null(set.1) {
+            let diagnostic = self.with_strings_that_fit(diagnostic, literal, strings);
+            self.diagnostics.push(diagnostic);
+        }
+        Type::Error
+    }
+
+    /// The type of one side of `<` and the like, where a set of strings
+    /// is used as a `string`.
+    pub(super) fn as_string(&mut self, side: Side) -> Type {
+        let ty = self.resolve(side.1);
+        if let Type::StringSet(_) = ty {
+            self.fit(side.0, ty, Type::String);
+            return Type::String;
+        }
+        ty
+    }
+
+    /// Adds to a mismatch what would fit a place that takes a set of
+    /// strings. `id` is the value that does not fit.
+    // types #union-types
+    pub(super) fn with_strings_that_fit(
+        &self,
+        diagnostic: Diagnostic,
+        id: ExprId,
+        set: StringSet,
+    ) -> Diagnostic {
+        let strings: Vec<String> = self.strings_of(set).map(quoted).collect();
+        let listed = match &strings[..] {
+            [only] => format!("`{only}`"),
+            [first @ .., last] => {
+                let first: Vec<String> = first.iter().map(|text| format!("`{text}`")).collect();
+                format!("{} or `{last}`", first.join(", "))
+            }
+            [] => return diagnostic,
+        };
+        if self.literal_text(id).is_some() {
+            return diagnostic.with_help(format!("what fits here is {listed}"));
+        }
+        diagnostic.with_help(format!(
+            "only the literal {listed} fits, or a value that already has this type"
+        ))
+    }
+}
+
+/// A string as a literal that stands for it.
+pub(super) fn quoted(text: &str) -> String {
+    format!("{text:?}")
+}

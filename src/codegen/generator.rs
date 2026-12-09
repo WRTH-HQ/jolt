@@ -133,6 +133,9 @@ pub(super) struct Generator<'ctx, 'p> {
     /// A string: where its bytes start, and how many there are.
     pub string_type: StructType<'ctx>,
     pub functions: HashMap<FunctionId, FunctionValue<'ctx>>,
+    /// The function that gives the text of a value whose type is a fixed
+    /// set of strings, in a program that has such a type.
+    pub string_of_set: Option<FunctionValue<'ctx>>,
     /// Where each variable of the function being written is kept.
     pub variables: HashMap<VariableId, PointerValue<'ctx>>,
     /// The loops and `switch` statements around the statement being
@@ -226,6 +229,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             size_type,
             string_type: context.struct_type(&[pointer.into(), size_type.into()], false),
             functions: HashMap::new(),
+            string_of_set: None,
             variables: HashMap::new(),
             breakables: Vec::new(),
             scopes: Vec::new(),
@@ -251,6 +255,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         for &function in &functions {
             self.declare(function);
         }
+        self.define_string_of_set()?;
         for &function in &functions {
             self.define(function)?;
         }
@@ -265,6 +270,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::String => self.string_type.into(),
             Type::Object(object) => self.object_type(object).into(),
             Type::Optional(optional) => self.optional_type(optional),
+            // types #union-types
+            Type::StringSet(_) => self.context.i32_type().into(),
             // A `null` that no optional type takes in is a bit nothing reads.
             Type::Null => self.context.bool_type().into(),
             Type::Void | Type::Error | Type::Undecided(_) => {

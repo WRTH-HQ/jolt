@@ -14,6 +14,7 @@ use super::checker::{Body, Breakable, Checker};
 use super::expression::Asked;
 use super::narrowing::{NotNull, Path, Shown};
 use super::object::Taker;
+use super::string_set::quoted;
 use super::ty::Type;
 
 /// What a `case` written as a literal holds.
@@ -239,7 +240,55 @@ impl Checker<'_> {
         }
         body.not_null = known;
         let left = body.breakables.pop().expect("pushed above").left;
-        left || runs_off_end || default.is_none()
+        let covered = default.is_some() || self.covers_every_value(subject, subject_ty, &values);
+        left || runs_off_end || !covered
+    }
+
+    /// Whether the cases of a `switch` with no `default` hold every value
+    /// of the type switched on. A set of strings must have them all, and
+    /// the ones left out are reported.
+    // types #union-types
+    fn covers_every_value(
+        &mut self,
+        subject: ExprId,
+        ty: Type,
+        values: &[(CaseValue, Span)],
+    ) -> bool {
+        let has = |value: CaseValue| values.iter().any(|(held, _)| *held == value);
+        let ty = self.resolve(ty);
+        let inner = self.without_null(ty);
+        let has_null = inner == ty || has(CaseValue::Null);
+        let set = match inner {
+            Type::StringSet(set) => set,
+            Type::Boolean => {
+                return has_null && has(CaseValue::Boolean(true)) && has(CaseValue::Boolean(false));
+            }
+            _ => return false,
+        };
+        let strings = self.strings_of(set);
+        let mut missing: Vec<String> = strings
+            .filter(|text| !has(CaseValue::String((*text).to_owned())))
+            .map(|text| format!("`{}`", quoted(text)))
+            .collect();
+        if !has_null {
+            missing.push("`null`".to_owned());
+        }
+        let listed = match &missing[..] {
+            [] => return true,
+            [only] => only.clone(),
+            [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        };
+        let described = self.described(ty);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::MissingCase,
+                format!("this `switch` has no case for {listed}"),
+                self.tree.expr_span(subject),
+                format!("this is {described}"),
+            )
+            .with_help("add a `case` for each, or a `default` for the rest".to_owned()),
+        );
+        true
     }
 
     /// Reports a `case` whose literal an earlier case of the `switch`

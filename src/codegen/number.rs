@@ -70,12 +70,17 @@ impl<'ctx> Generator<'ctx, '_> {
             (Type::Integer(from), Type::Integer(to)) => {
                 Ok(self.resize(value.into_int_value(), from, to)?.into())
             }
+            // types #union-types
+            (Type::StringSet(_), Type::StringSet(_)) => Ok(value),
+            (Type::StringSet(_), Type::String) => self.string_of_set(value),
             (Type::Null, Type::Optional(_)) => Ok(self.null(to)),
             (_, Type::Optional(optional)) => {
                 let value = self.widen(value, from, self.types.inner(optional))?;
                 self.some(value, to)
             }
-            _ => unreachable!("the checker widens only integers and into optionals"),
+            _ => {
+                unreachable!("the checker widens only integers, sets of strings and into optionals")
+            }
         }
     }
 

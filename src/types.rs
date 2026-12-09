@@ -11,6 +11,7 @@ mod object;
 mod optional;
 mod statement;
 mod string;
+mod string_set;
 mod ty;
 mod undecided;
 

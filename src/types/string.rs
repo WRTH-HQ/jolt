@@ -44,7 +44,7 @@ impl Checker<'_> {
 
     /// Reports an escape that stands for no character. `literal` is where
     /// the literal or the template piece with the escape is written.
-    fn invalid_escape(&mut self, literal: Span, escape: &InvalidEscape) -> Type {
+    pub(super) fn invalid_escape(&mut self, literal: Span, escape: &InvalidEscape) -> Type {
         let InvalidEscape { range, kind } = escape;
         let escape = Span::new(
             literal.start + range.start as u32,
@@ -82,7 +82,8 @@ impl Checker<'_> {
     /// Whether `+` between these two types joins them into a string.
     // types #strings
     pub(super) fn joins(both: (Type, Type)) -> bool {
-        matches!(both, (Type::String, _) | (_, Type::String))
+        let is_text = |ty| matches!(ty, Type::String | Type::StringSet(_));
+        is_text(both.0) || is_text(both.1)
     }
 
     /// The type of the string that `parts` are joined into, with an error

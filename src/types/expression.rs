@@ -81,17 +81,24 @@ impl Checker<'_> {
         }
         let (expected, found) = (self.resolve(expected), self.resolve(found));
         let (span, text) = because(&self.described(expected));
+        let found_described = match self.without_null(expected) {
+            Type::StringSet(_) => self.value_described(id, found),
+            _ => self.described(found),
+        };
         let mut diagnostic = Diagnostic::new(
             ErrorName::TypeMismatch,
             format!(
-                "expected {}, found {}",
-                self.described(expected),
-                self.described(found)
+                "expected {}, found {found_described}",
+                self.described(expected)
             ),
             self.tree.expr_span(id),
-            format!("this is {}", self.described(found)),
+            format!("this is {found_described}"),
         )
         .with_secondary(span, text);
+        // types #union-types
+        if let (Type::StringSet(set), Type::String) = (self.without_null(expected), found) {
+            diagnostic = self.with_strings_that_fit(diagnostic, id, set);
+        }
         // types #numbers
         if let (Type::Integer(integer), true) = (expected, found.is_number()) {
             diagnostic = diagnostic.with_help(format!(
@@ -159,6 +166,11 @@ impl Checker<'_> {
                 then,
                 otherwise,
             } => self.conditional(body, id, [*condition, *then, *otherwise], expected),
+            // types #union-types
+            Expr::String(_) => {
+                let in_set = expected.and_then(|expected| self.literal_in_set(id, expected));
+                in_set.unwrap_or_else(|| self.expr_type(body, id))
+            }
             _ => self.expr_type(body, id),
         };
         self.exprs.insert(id, ty);
@@ -339,6 +351,13 @@ impl Checker<'_> {
             let left_ty = self.value(body, left);
             (left_ty, self.value(body, right))
         };
+        if matches!(op, BinaryOp::Equal | BinaryOp::NotEqual) {
+            let (left, right) = ((left, left_ty), (right, right_ty));
+            if let Some(types) = self.compared_with_string_set(op, left, right) {
+                let (left_ty, right_ty) = types;
+                return self.operator(op, (left.0, left_ty), (right.0, right_ty));
+            }
+        }
         self.operator(op, (left, left_ty), (right, right_ty))
     }
 
@@ -368,6 +387,8 @@ impl Checker<'_> {
                 self.one_number_type(op, left, right)
             }
             BinaryOp::Less | BinaryOp::Greater | BinaryOp::LessEqual | BinaryOp::GreaterEqual => {
+                // types #union-types
+                let both = (self.as_string(left), self.as_string(right));
                 // types #strings
                 if matches!(both, (Type::String, _) | (_, Type::String)) {
                     let known = both.0 != Type::Error && both.1 != Type::Error;
@@ -474,7 +495,12 @@ impl Checker<'_> {
             Type::Number | Type::Integer(_) | Type::Undecided(_) => "0",
             Type::String => "\"\"",
             Type::Optional(_) => "null",
-            Type::Boolean | Type::Object(_) | Type::Null | Type::Void | Type::Error => {
+            Type::Boolean
+            | Type::Object(_)
+            | Type::StringSet(_)
+            | Type::Null
+            | Type::Void
+            | Type::Error => {
                 self.diagnostics.push(diagnostic);
                 return;
             }

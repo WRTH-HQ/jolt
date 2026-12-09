@@ -19,6 +19,7 @@ impl Checker<'_> {
         match self.resolve(ty) {
             Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer".to_owned(),
             Type::Object(object) => self.object_described(object),
+            Type::StringSet(set) => self.string_set_described(set),
             ty @ Type::Optional(_) => Self::with_article(&self.type_text(ty)),
             ty => ty.described().to_owned(),
         }
@@ -140,6 +141,15 @@ impl Checker<'_> {
                 true
             }
             (Type::Integer(smaller), Type::Integer(wider)) if smaller.widens_to(wider) => {
+                self.conversions.insert(id, expected);
+                true
+            }
+            // types #union-types
+            (Type::StringSet(part), Type::StringSet(whole)) if self.is_part_of(part, whole) => {
+                self.conversions.insert(id, expected);
+                true
+            }
+            (Type::StringSet(_), Type::String) => {
                 self.conversions.insert(id, expected);
                 true
             }

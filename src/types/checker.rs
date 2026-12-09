@@ -14,6 +14,7 @@ use super::bits::BitOperand;
 use super::narrowing::NotNull;
 use super::object::{Field, Objects};
 use super::optional::Optionals;
+use super::string_set::StringSets;
 use super::ty::{Object, Optional, Type};
 use super::undecided::Decisions;
 
@@ -35,6 +36,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         calls_before_result: Vec::new(),
         objects: Objects::default(),
         optionals: Optionals::default(),
+        string_sets: StringSets::default(),
         declared: HashMap::new(),
         parameters: HashSet::new(),
         main: None,
@@ -65,6 +67,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         conversions: checker.conversions,
         objects: checker.objects,
         optionals: checker.optionals,
+        string_sets: checker.string_sets,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -81,6 +84,7 @@ pub struct Types {
     conversions: HashMap<ExprId, Type>,
     objects: Objects,
     optionals: Optionals,
+    string_sets: StringSets,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -122,6 +126,18 @@ impl Types {
         self.optionals.inner(optional)
     }
 
+    /// Every string that a type made of a fixed set of strings holds. A
+    /// value of such a type is the place of its string in this list.
+    pub fn set_strings(&self) -> &[String] {
+        self.string_sets.texts()
+    }
+
+    /// The value that stands for `text` in a type made of a fixed set of
+    /// strings.
+    pub fn string_number(&self, text: &str) -> Option<u32> {
+        self.string_sets.number(text)
+    }
+
     /// The type a call to `function` gives.
     pub fn result(&self, function: FunctionId) -> Type {
         self.results.get(&function).copied().unwrap_or(Type::Error)
@@ -160,6 +176,7 @@ pub(super) struct Checker<'t> {
     pub calls_before_result: Vec<(ExprId, FunctionId)>,
     pub objects: Objects,
     pub optionals: Optionals,
+    pub string_sets: StringSets,
     /// The type each `type` and `interface` declaration stands for. `None`
     /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,

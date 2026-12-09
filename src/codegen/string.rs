@@ -2,6 +2,7 @@
 //! puts together, and the count of the places that hold each.
 
 use inkwell::IntPredicate;
+use inkwell::module::Linkage;
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
 };
@@ -31,7 +32,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let global = self.module.add_global(counted.get_type(), None, "string");
         global.set_initializer(&counted);
         global.set_constant(true);
-        global.set_linkage(inkwell::module::Linkage::Private);
+        global.set_linkage(Linkage::Private);
         global.set_unnamed_addr(true);
         let start = self.builder.build_struct_gep(
             counted.get_type(),
@@ -41,6 +42,59 @@ impl<'ctx> Generator<'ctx, '_> {
         )?;
         let fields = [start.into(), length.into()];
         Ok(self.string_type.const_named_struct(&fields).into())
+    }
+
+    /// The value of a string literal whose type is a fixed set of strings.
+    // types #union-types
+    pub(super) fn string_in_set(&self, literal: &str) -> IntValue<'ctx> {
+        let text = literal::string(literal).expect("the checker reports a wrong escape");
+        let number = self.types.string_number(&text);
+        let number = number.expect("the checker found the string in the set");
+        self.context.i32_type().const_int(u64::from(number), false)
+    }
+
+    /// Writes the function that gives the text of a value whose type is a
+    /// fixed set of strings, when the program has such a type.
+    // types #union-types
+    pub(super) fn define_string_of_set(&mut self) -> Built<()> {
+        let strings = self.types.set_strings();
+        if strings.is_empty() {
+            return Ok(());
+        }
+        let number = self.context.i32_type();
+        let ty = self.string_type.fn_type(&[number.into()], false);
+        // No function of the program can have this name.
+        let name = "jolt:string_of_set";
+        let function = self.module.add_function(name, ty, Some(Linkage::Internal));
+        let entry = self.context.append_basic_block(function, "entry");
+        let mut cases = Vec::new();
+        for (index, text) in strings.iter().enumerate() {
+            let block = self.context.append_basic_block(function, "string");
+            self.builder.position_at_end(block);
+            let string = self.string_constant(text)?;
+            self.builder.build_return(Some(&string))?;
+            cases.push((number.const_int(index as u64, false), block));
+        }
+        let unknown = self.context.append_basic_block(function, "unknown");
+        self.builder.position_at_end(unknown);
+        self.builder.build_unreachable()?;
+
+        self.builder.position_at_end(entry);
+        let value = function.get_nth_param(0).expect("declared with it");
+        self.builder
+            .build_switch(value.into_int_value(), unknown, &cases)?;
+        self.string_of_set = Some(function);
+        Ok(())
+    }
+
+    /// The text of `value`, whose type is a fixed set of strings.
+    pub(super) fn string_of_set(&self, value: BasicValueEnum<'ctx>) -> Built<BasicValueEnum<'ctx>> {
+        let function = self.string_of_set;
+        let function = function.expect("written for a program with such a type");
+        let call = self.builder.build_call(function, &[value.into()], "text")?;
+        Ok(call
+            .try_as_basic_value()
+            .expect_basic("the function returns a string"))
     }
 
     /// The two parts of a string, as the runtime's functions take them.
@@ -293,6 +347,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 (writers.boolean, vec![value.into()])
             }
             Type::String => (writers.string, self.string_parts(value)?.to_vec()),
+            Type::StringSet(_) => {
+                let text = self.string_of_set(value)?;
+                return self.write(writers, before, text, Type::String);
+            }
             Type::Null => {
                 let null = self.string_constant("null")?;
                 return self.write(writers, before, null, Type::String);

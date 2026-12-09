@@ -41,7 +41,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = u64::from(*value);
                 self.context.bool_type().const_int(value, false).into()
             }
-            Expr::String(symbol) => self.string_literal(self.tree.text(*symbol))?,
+            Expr::String(symbol) => match ty {
+                Type::StringSet(_) => self.string_in_set(self.tree.text(*symbol)).into(),
+                _ => self.string_literal(self.tree.text(*symbol))?,
+            },
             Expr::Null => self.null(Type::Null),
             Expr::Name(_) => {
                 let (place, declared) = self.variable_place(id);
@@ -348,7 +351,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_float_compare(predicate, left, right, "equal")
             }
-            Type::Boolean | Type::Integer(_) => {
+            Type::Boolean | Type::Integer(_) | Type::StringSet(_) => {
                 let predicate = if equal {
                     IntPredicate::EQ
                 } else {
