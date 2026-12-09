@@ -1,0 +1,7 @@
+// basics #functions: a default cannot use a parameter after it
+// error: used-before-declared
+function span(from: number = to, to: number = 1): number {
+  return to - from;
+}
+
+function main() {}

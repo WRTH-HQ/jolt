@@ -1,0 +1,11 @@
+// basics #functions: a default that is not a literal does not give the parameter its type
+function one(): number {
+  return 1;
+}
+
+// error: parameter-needs-type
+function show(count = one()): number {
+  return count;
+}
+
+function main() {}

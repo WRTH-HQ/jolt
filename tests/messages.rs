@@ -399,6 +399,35 @@ help: `typeof` tells which type it holds, as in `if (typeof v === \"object\")`
     assert_eq!(found, expected);
 }
 
+// basics #functions
+#[test]
+fn a_default_that_is_no_literal_asks_for_the_type() {
+    let found = messages(
+        "\
+function one(): number {
+  return 1;
+}
+
+function show(count = one()): number {
+  return count;
+}
+
+function main() {}
+",
+    );
+    let expected = "\
+error[parameter-needs-type]: a parameter needs a type
+ --> main.jolt:5:15
+  |
+5 | function show(count = one()): number {
+  |               ^^^^^ no type is written for this parameter
+  |                       ----- only a number, a string, `true` or `false` gives its type
+  |
+help: write the type after the name, as in `count: number = 3`
+";
+    assert_eq!(found, expected);
+}
+
 // types #optional
 #[test]
 fn a_set_of_strings_or_null_is_written_with_null_as_one_more() {

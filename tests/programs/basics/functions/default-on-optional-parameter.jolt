@@ -1,0 +1,13 @@
+// basics #functions: a default on a parameter of type `T?`
+function show(n: number? = 3): string {
+  return "n " + (n ?? -1);
+}
+
+function main() {
+  // prints: n 3
+  console.log(show());
+  // prints: n 3
+  console.log(show(null));
+  // prints: n 5
+  console.log(show(5));
+}

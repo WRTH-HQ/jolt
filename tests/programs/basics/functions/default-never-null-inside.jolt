@@ -1,0 +1,7 @@
+// basics #functions: inside the function a parameter with a default is never `null`
+function size(n: number = 3): boolean {
+  // error: never-null
+  return n === null;
+}
+
+function main() {}

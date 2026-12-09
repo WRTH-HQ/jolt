@@ -1,0 +1,23 @@
+// basics #functions: an object that a default makes is let go of when the function ends
+type Named = { name: string };
+
+function label(
+  named: Named = { name: "no" + "ne" },
+  suffix: string = "!",
+): string {
+  named.name += suffix;
+  return named.name;
+}
+
+function main() {
+  const anna: Named = { name: "an" + "na" };
+  const nobody: Named? = null;
+  // prints: none!
+  console.log(label());
+  // prints: anna?
+  console.log(label(anna, "?"));
+  // prints: none!
+  console.log(label(nobody));
+  // prints: null
+  console.log(nobody);
+}

@@ -1,0 +1,11 @@
+// basics #functions: a parameter after one with a default still needs its argument
+function add(lead: number = 1, last: number): number {
+  return lead + last;
+}
+
+function main() {
+  // prints: 3
+  console.log(add(null, 2));
+  // error: wrong-argument-count
+  console.log(add());
+}

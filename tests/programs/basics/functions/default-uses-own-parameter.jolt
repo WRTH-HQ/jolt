@@ -1,0 +1,7 @@
+// basics #functions: a default cannot use its own parameter
+// error: used-before-declared
+function same(n: number = n): number {
+  return n;
+}
+
+function main() {}

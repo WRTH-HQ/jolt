@@ -1,0 +1,11 @@
+// basics #functions: a parameter takes its default when the call leaves the argument out
+function greet(name: string = "world"): string {
+  return "hello " + name;
+}
+
+function main() {
+  // prints: hello world
+  console.log(greet());
+  // prints: hello ada
+  console.log(greet("ada"));
+}

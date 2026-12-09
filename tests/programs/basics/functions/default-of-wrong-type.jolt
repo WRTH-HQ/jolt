@@ -1,0 +1,7 @@
+// basics #functions: a default has the type of its parameter
+// error: type-mismatch
+function size(n: number = "three"): number {
+  return n;
+}
+
+function main() {}
