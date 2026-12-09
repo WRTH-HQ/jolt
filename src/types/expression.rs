@@ -1,6 +1,7 @@
 //! The type of each expression.
 
 use std::mem;
+use std::ops::RangeInclusive;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::names::{Definition, Global, VariableId};
@@ -1035,12 +1036,15 @@ impl Checker<'_> {
         self.lent_once(args);
         self.lent(body, args);
         // types #optional
-        let left_out = params.get(args.len()..).unwrap_or_default();
-        let may_be_left_out = left_out
+        // A parameter with an error has said so where it is declared.
+        let is_needed =
+            |&param: &Type| !matches!(self.resolve(param), Type::Optional(_) | Type::Error);
+        let needed = params
             .iter()
-            .all(|&param| matches!(self.resolve(param), Type::Optional(_)));
-        if args.len() > params.len() || !may_be_left_out {
-            self.wrong_argument_count(span, function, args, params.len());
+            .rposition(is_needed)
+            .map_or(0, |last| last + 1);
+        if !(needed..=params.len()).contains(&args.len()) {
+            self.wrong_argument_count(span, function, args, needed..=params.len());
         }
 
         match self.result(function) {
@@ -1075,9 +1079,10 @@ impl Checker<'_> {
         span: Span,
         function: FunctionId,
         args: &[Argument],
-        wanted: usize,
+        taken: RangeInclusive<usize>,
     ) {
         let name = self.function_name(function);
+        let (needed, wanted) = (*taken.start(), *taken.end());
         let (place, label) = match args.get(wanted) {
             Some(extra) => {
                 let last = args.last().unwrap_or(extra);
@@ -1093,7 +1098,7 @@ impl Checker<'_> {
                 (extras, format!("`{name}` does not take {these}"))
             }
             None => {
-                let missing = wanted - args.len();
+                let missing = needed - args.len();
                 let close = Span::new(span.end.saturating_sub(1), span.end);
                 (
                     close,
@@ -1107,17 +1112,29 @@ impl Checker<'_> {
         let diagnostic = Diagnostic::new(
             ErrorName::WrongArgumentCount,
             format!(
-                "`{name}` takes {}, and {} given",
+                "`{name}` takes {}{}, and {} given",
+                match wanted - needed {
+                    0 => String::new(),
+                    1 => format!("{needed} or "),
+                    _ => format!("{needed} to "),
+                },
                 counted(wanted, "argument", "arguments"),
                 counted(args.len(), "is", "are")
             ),
             place,
             label,
         );
-        let declared = format!(
+        let mut declared = format!(
             "`{name}` is declared with {}",
             counted(wanted, "parameter", "parameters")
         );
+        if needed < wanted {
+            let last = match wanted - needed {
+                1 => "the last".to_owned(),
+                count => format!("the last {count}"),
+            };
+            declared = format!("{declared}, and {last} may be left out");
+        }
         self.diagnostics
             .push(diagnostic.with_secondary(self.function_span(function), declared));
     }
