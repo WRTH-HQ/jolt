@@ -3,6 +3,14 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.0.2
+
+test:
+- run every code sample in README.md and docs/ through parser and formatter
+
+docs:
+- record the state of the formatter and doc sample tests
+
 ## v0.0.1
 
 feat:

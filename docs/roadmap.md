@@ -207,10 +207,10 @@ Step 0, syntax, is being built.
 | Lexer | Done |
 | Parser for the grammar in these documents | Done. Every code sample in `docs/` is read without error |
 | `jolt check <file>` | Reports syntax errors only |
-| Tests | Jolt programs under `tests/`, one folder per rule, and the reading rules in `tests/reading.rs` |
+| Tests | Jolt programs under `tests/`, one folder per rule; the reading rules in `tests/reading.rs`; the formatter's layout in `tests/formatting.rs` |
 | Formatter (`jolt fmt`) | Done, with the layout described under [formatting](projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
 | Syntax highlighting | Not started |
-| Code samples in `docs/` as tests | Not started: samples use `...` for left-out code |
+| Code samples in `docs/` as tests | Done for syntax: every `ts` block in `README.md` and `docs/` is read and formatted by `tests/doc_samples.rs`. `...` stands for left-out code |
 
 What the parser does not read, because these documents do not describe it:
 labels on loops, the comma operator, `for...in`, regular expression
