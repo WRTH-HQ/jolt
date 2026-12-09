@@ -133,7 +133,8 @@ impl Checker<'_> {
         }
         let found = match (passed, self.names.definition(argument)) {
             (Some(function), _) => {
-                let found = self.passed_function(function);
+                let wanted = self.callables.get(expected).result;
+                let found = self.passed_function(function, Some(wanted));
                 found.map(|found| self.callables.of(found))
             }
             (None, Some(Definition::Variable(variable))) if self.is_callback(variable) => {
@@ -204,16 +205,39 @@ impl Checker<'_> {
 
     /// What `function`, which a call passes, takes and returns. `None`
     /// when it has an error of its own.
-    fn passed_function(&mut self, function: FunctionId) -> Option<FunctionType> {
+    fn passed_function(
+        &mut self,
+        function: FunctionId,
+        wanted: Option<Type>,
+    ) -> Option<FunctionType> {
         let params = self.signature(function).params.clone()?;
         let result = self.result(function)?;
         let resolve = |ty: Type| self.resolve(ty);
         let params: Vec<Type> = params.into_iter().map(resolve).collect();
-        let result = self.resolve(result);
+        let result = self.decided_result(result, wanted);
         if result == Type::Error || params.contains(&Type::Error) {
             return None;
         }
         Some(FunctionType { params, result })
+    }
+
+    /// The type of a `result` once a function is used as a value. A number
+    /// still to be decided becomes what is `wanted` where that is a number
+    /// type, and is left open where nothing is wanted of the result.
+    // types #numbers
+    fn decided_result(&mut self, result: Type, wanted: Option<Type>) -> Type {
+        let Type::Undecided(open) = self.resolve(result) else {
+            return self.resolve(result);
+        };
+        let integer = self.decisions.needs_integer(open);
+        let ty = match wanted {
+            Some(Type::Void) => return Type::Undecided(open),
+            Some(wanted @ Type::Integer(_)) => wanted,
+            Some(wanted @ (Type::Number | Type::F32)) if !integer => wanted,
+            _ => self.decisions.unforced(open),
+        };
+        self.decisions.decide(open, ty);
+        ty
     }
 
     /// Why a function that is a `found` cannot be called as a `wanted`,

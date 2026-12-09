@@ -97,19 +97,27 @@ impl Decisions {
         matches!(self.states[open.0 as usize], State::Open { integer: true })
     }
 
-    /// Decides every type from `first` on that nothing has decided: an
-    /// `isize` where an integer is needed, and a `number` otherwise.
+    /// What `open` becomes when nothing decides it: an `isize` where an
+    /// integer is needed, and a `number` otherwise.
     // types #numbers
+    pub fn unforced(&self, open: Undecided) -> Type {
+        unforced(self.needs_integer(open))
+    }
+
+    /// Decides every type from `first` on that nothing has decided.
     pub fn settle(&mut self, first: usize) {
         for state in &mut self.states[first..] {
             if let State::Open { integer } = *state {
-                let ty = if integer {
-                    Type::Integer(Integer::Isize)
-                } else {
-                    Type::Number
-                };
-                *state = State::Decided(ty);
+                *state = State::Decided(unforced(integer));
             }
         }
+    }
+}
+
+fn unforced(integer: bool) -> Type {
+    if integer {
+        Type::Integer(Integer::Isize)
+    } else {
+        Type::Number
     }
 }
