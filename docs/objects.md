@@ -281,8 +281,9 @@ a === b;                   // true: same contents
 - **An object written after `===` or `!==` that has the fields of the value
   before it is checked against that value's type**, as one written where a
   type is asked for is. So `p === { x: 1, y: 2 }` compares two `Point`
-  objects, whatever the types of the fields of a `Point` are. One with other
-  fields is an object of another type, and the comparison is rejected.
+  objects, whatever the types of the fields of a `Point` are. A `T?` field
+  may be left out of it, as of any object written, and is `null`. One with
+  other fields is an object of another type, and the comparison is rejected.
 - **A [`switch`](basics.md#switch) on an object compares it with each `case`
   the same way.** An object written as a `case` is an object of the type
   that is switched on, so it gives every field of that type.
