@@ -12,6 +12,7 @@ use crate::syntax::{
 
 use super::checker::{Body, Checker};
 use super::ty::Type;
+use crate::diagnostic::{Diagnostic, ErrorName};
 
 /// A variable, or a field reached from one through plain fields.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -41,6 +42,10 @@ pub(super) struct Fact {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Shows {
+    /// A variable declared without a value has been given one. Nothing
+    /// ends this.
+    // basics #variables
+    Given,
     NotNull,
     /// The value in a union is of this type.
     Is(Type),
@@ -52,6 +57,11 @@ impl Fact {
     fn not_null(path: Path) -> Self {
         let shows = Shows::NotNull;
         Self { path, shows }
+    }
+
+    /// Whether the changes can make this untrue.
+    fn ends_with(&self, changes: &Changes) -> bool {
+        self.shows != Shows::Given && changes.reach(&self.path)
     }
 }
 
@@ -187,7 +197,10 @@ impl Checker<'_> {
     /// about `null` take this type, so that asking again is not an error.
     // types #optional
     pub(super) fn value_as_declared(&mut self, body: &mut Body, id: ExprId) -> Type {
-        self.without(body, id, |_| true, |checker, body| checker.value(body, id))
+        let about_value = |shows| shows != Shows::Given;
+        self.without(body, id, about_value, |checker, body| {
+            checker.value(body, id)
+        })
     }
 
     /// The type of a value that is asked which type of its union it
@@ -207,7 +220,8 @@ impl Checker<'_> {
         id: ExprId,
         check: impl FnOnce(&mut Self, &mut Body) -> R,
     ) -> R {
-        self.without(body, id, |shows| shows != Shows::NotNull, check)
+        let which_type = |shows| matches!(shows, Shows::Is(_) | Shows::IsNot(_));
+        self.without(body, id, which_type, check)
     }
 
     /// Runs `check` without the facts about the path `id` names that
@@ -242,7 +256,14 @@ impl Checker<'_> {
         let Some(path) = path else {
             return;
         };
-        body.known.retain(|fact| !fact.path.is_within(&path));
+        body.known
+            .retain(|fact| fact.shows == Shows::Given || !fact.path.is_within(&path));
+        // basics #variables
+        if path.fields.is_empty() && self.unset.contains(&path.root) {
+            let shows = Shows::Given;
+            let path = path.clone();
+            body.known.insert(Fact { path, shows });
+        }
         let found = self.exprs.get(&value).map(|&ty| self.resolve(ty));
         let found = match found {
             None | Some(Type::Optional(_) | Type::Null | Type::Error) => return,
@@ -271,7 +292,34 @@ impl Checker<'_> {
             assigned: Vec::new(),
             lent: lent.collect(),
         };
-        body.known.retain(|fact| !changes.reach(&fact.path));
+        body.known.retain(|fact| !fact.ends_with(&changes));
+    }
+
+    /// Reports a read of a variable that was declared without a value
+    /// and may not have been given one where `id` reads it.
+    // basics #variables
+    pub(super) fn check_given(&mut self, body: &Body, id: ExprId) {
+        let Some(Definition::Variable(variable)) = self.names.definition(id) else {
+            return;
+        };
+        let shows = Shows::Given;
+        let path = Path::variable(variable);
+        if !self.unset.contains(&variable) || body.known.contains(&Fact { path, shows }) {
+            return;
+        }
+        let declared = self.names.variable(variable).name;
+        let name = self.tree.text(declared.symbol);
+        let diagnostic = Diagnostic::new(
+            ErrorName::UsedBeforeAssigned,
+            format!("`{name}` may have no value here"),
+            self.tree.expr_span(id),
+            "read here".to_owned(),
+        )
+        .with_secondary(declared.span, "declared without a value".to_owned())
+        .with_help(format!(
+            "give `{name}` a value on every way to this line, or where it is declared"
+        ));
+        self.diagnostics.push(diagnostic);
     }
 
     /// Forgets, in front of a loop, what any part of the loop can change:
@@ -289,7 +337,7 @@ impl Checker<'_> {
             self.changes_in_expr(part, &mut changes);
         }
         self.changes_in_stmt(inner, &mut changes);
-        body.known.retain(|fact| !changes.reach(&fact.path));
+        body.known.retain(|fact| !fact.ends_with(&changes));
         body.known.clone()
     }
 
@@ -300,7 +348,7 @@ impl Checker<'_> {
     pub(super) fn before_switch(&self, body: &mut Body, switch: StmtId) -> Known {
         let mut changes = Changes::default();
         self.changes_in_stmt(switch, &mut changes);
-        body.known.retain(|fact| !changes.reach(&fact.path));
+        body.known.retain(|fact| !fact.ends_with(&changes));
         body.known.clone()
     }
 

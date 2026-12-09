@@ -60,6 +60,8 @@ pub enum ErrorName {
     UnterminatedComment,
     UnterminatedString,
     UnterminatedTemplate,
+    VariableNeedsType,
+    UsedBeforeAssigned,
     UsedBeforeDeclared,
     WrongArgumentCount,
 }
@@ -118,6 +120,8 @@ impl ErrorName {
             Self::UnterminatedComment => "unterminated-comment",
             Self::UnterminatedString => "unterminated-string",
             Self::UnterminatedTemplate => "unterminated-template",
+            Self::VariableNeedsType => "variable-needs-type",
+            Self::UsedBeforeAssigned => "used-before-assigned",
             Self::UsedBeforeDeclared => "used-before-declared",
             Self::WrongArgumentCount => "wrong-argument-count",
         }

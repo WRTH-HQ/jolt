@@ -40,6 +40,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         string_sets: StringSets::default(),
         unions: Unions::default(),
         constants: HashMap::new(),
+        unset: HashSet::new(),
         declared: HashMap::new(),
         parameters: HashSet::new(),
         main: None,
@@ -216,6 +217,8 @@ pub(super) struct Checker<'t> {
     /// The value of each module-level constant, when it has one with no
     /// error.
     pub constants: HashMap<VariableId, Option<ExprId>>,
+    /// The variables declared without a value.
+    pub unset: HashSet<VariableId>,
     /// The type each `type` and `interface` declaration stands for. `None`
     /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,
@@ -247,6 +250,8 @@ pub(super) struct Breakable {
     pub is_loop: bool,
     /// Whether a `break` leaves it.
     pub left: bool,
+    /// What is known at each `break` that leaves a `switch`.
+    pub known_where_left: Vec<Known>,
 }
 
 /// What the checker knows about the function whose body it is in.

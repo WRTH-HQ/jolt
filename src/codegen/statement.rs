@@ -1,5 +1,7 @@
 //! LLVM code for statements.
 
+use inkwell::values::BasicValueEnum;
+
 use crate::syntax::{Case, Declarator, Expr, ExprId, ItemKind, Stmt, StmtId};
 use crate::types::Type;
 
@@ -124,18 +126,44 @@ impl<'ctx> Generator<'ctx, '_> {
     fn declarator(&mut self, declarator: &Declarator) -> Built<()> {
         let variable = self.names.binding(declarator.pattern);
         let variable = variable.expect("the checker accepts only named variables");
-        let init = declarator
-            .init
-            .expect("the checker accepts only variables with a value");
-        let value = self
-            .expr(init)?
-            .expect("the checker accepts only a value here");
         let ty = self.types.variable(variable);
+        let value = match declarator.init {
+            Some(init) => self.value(init)?,
+            // basics #variables
+            None => self.blank(ty)?,
+        };
         let place = self.room(ty)?;
         self.builder.build_store(place, value)?;
         self.variables.insert(variable, place);
         self.own(place, ty);
         Ok(())
+    }
+
+    /// A value of the type that holds nothing to free, for a variable
+    /// declared without a value to hold until it is given one. The
+    /// checker has shown that nothing reads it.
+    // basics #variables
+    fn blank(&mut self, ty: Type) -> Built<BasicValueEnum<'ctx>> {
+        match ty {
+            Type::String => self.string_constant(""),
+            Type::Object(object) => {
+                let mut made = self.object_type(object).get_undef();
+                for (index, field) in self.types.fields(object).to_vec().iter().enumerate() {
+                    let blank = self.blank(field.ty)?;
+                    let with_field =
+                        self.builder
+                            .build_insert_value(made, blank, index as u32, "blank")?;
+                    made = with_field.into_struct_value();
+                }
+                Ok(made.into())
+            }
+            Type::Union(union) => {
+                let first = self.types.members(union)[0];
+                let blank = self.blank(first)?;
+                self.widen(blank, first, ty)
+            }
+            _ => Ok(self.llvm_type(ty).const_zero()),
+        }
     }
 
     fn if_statement(

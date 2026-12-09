@@ -263,6 +263,7 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         match self.names.definition(id) {
             Some(Definition::Variable(variable)) => {
+                self.check_given(body, id);
                 self.narrowed(body, id, self.variable_type(variable))
             }
             Some(Definition::Function(_)) => self.unbuilt(span, "functions used as values"),
@@ -559,6 +560,7 @@ impl Checker<'_> {
         let target_ty = match op {
             AssignOp::Assign => declared,
             AssignOp::Binary(_) => {
+                self.check_given(body, target);
                 let ty = self.narrowed(body, target, declared);
                 self.exprs.insert(target, ty);
                 ty
@@ -801,6 +803,7 @@ impl Checker<'_> {
     /// `++` and `--`, before or after a variable.
     fn step(&mut self, body: &mut Body, operand: ExprId, op: &str) -> Type {
         let (declared, _) = self.assign_target(body, operand);
+        self.check_given(body, operand);
         let ty = self.narrowed(body, operand, declared);
         self.exprs.insert(operand, ty);
         if self.is_number(op, (operand, ty)) {

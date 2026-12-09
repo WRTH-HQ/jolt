@@ -124,8 +124,14 @@ impl Checker<'_> {
                 false
             }
             Stmt::Break => {
+                let known = body.known.clone();
                 match body.breakables.last_mut() {
-                    Some(innermost) => innermost.left = true,
+                    Some(innermost) => {
+                        innermost.left = true;
+                        if !innermost.is_loop {
+                            innermost.known_where_left.push(known);
+                        }
+                    }
                     None => self.outside(
                         ErrorName::BreakOutsideLoop,
                         span,
@@ -166,6 +172,7 @@ impl Checker<'_> {
         body.breakables.push(Breakable {
             is_loop: true,
             left: false,
+            known_where_left: Vec::new(),
         });
         self.stmt(body, inner);
         body.breakables.pop().expect("pushed above").left
@@ -211,6 +218,7 @@ impl Checker<'_> {
         body.breakables.push(Breakable {
             is_loop: false,
             left: false,
+            known_where_left: Vec::new(),
         });
         let mut values: Vec<(CaseValue, Span)> = Vec::new();
         let mut default = None;
@@ -254,11 +262,23 @@ impl Checker<'_> {
                 runs_off_end &= self.stmt(body, stmt);
             }
         }
-        let runs_off_end = runs_off_end || cases.is_empty();
-        body.known = known;
-        let left = body.breakables.pop().expect("pushed above").left;
+        let at_end = mem::replace(&mut body.known, known);
+        let switch = body.breakables.pop().expect("pushed above");
         let covered = default.is_some() || self.covers_every_value(subject, subject_ty, &values);
-        left || runs_off_end || !covered
+        // When one of the cases always runs, what follows comes after a
+        // `break` or after the last case, and what all of those have
+        // shown still holds.
+        let mut ways_out = switch.known_where_left;
+        if runs_off_end && !cases.is_empty() {
+            ways_out.push(at_end);
+        }
+        if covered && let Some(mut shown) = ways_out.pop() {
+            for way_out in &ways_out {
+                shown.retain(|fact| way_out.contains(fact));
+            }
+            body.known.extend(shown);
+        }
+        switch.left || runs_off_end || cases.is_empty() || !covered
     }
 
     /// Whether the cases of a `switch` with no `default` hold every value
@@ -462,7 +482,25 @@ impl Checker<'_> {
                 );
                 Type::Error
             }
-            (_, None) => self.unbuilt(span, "variables declared without a value"),
+            // basics #variables
+            (Some((written, _)), None) => {
+                self.unset.extend(self.names.binding(declarator.pattern));
+                written
+            }
+            (None, None) => {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::VariableNeedsType,
+                        format!("`{name}` has no type and no value"),
+                        span,
+                        "nothing says what this variable holds".to_owned(),
+                    )
+                    .with_help(format!(
+                        "write its type, as in `let {name}: number`, or give it a value"
+                    )),
+                );
+                Type::Error
+            }
         };
         if let Some(variable) = self.names.binding(declarator.pattern) {
             self.variables.insert(variable, ty);
