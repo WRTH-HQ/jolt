@@ -1,0 +1,51 @@
+//! `console.log`.
+//!
+//! The compiler turns one `console.log(a, b)` into a call for each value
+//! with [`jolt_console_log_space`] between them and
+//! [`jolt_console_log_end`] after the last.
+
+use std::io::{self, Write};
+use std::slice;
+
+use crate::number;
+
+/// Writes to standard output. A program whose output is closed keeps
+/// running, as it does when it prints nothing.
+fn write(bytes: &[u8]) {
+    let _ = io::stdout().lock().write_all(bytes);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_console_log_number(value: f64) {
+    // `console.log` is the one place that shows the sign of a zero.
+    if value == 0.0 && value.is_sign_negative() {
+        write(b"-0");
+    } else {
+        write(number::text(value).as_bytes());
+    }
+}
+
+/// `value` is 0 for `false` and 1 for `true`.
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_console_log_boolean(value: u8) {
+    write(if value == 0 { b"false" } else { b"true" });
+}
+
+/// # Safety
+///
+/// `text` must point to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_console_log_string(text: *const u8, length: usize) {
+    // SAFETY: the caller promises the range is readable.
+    write(unsafe { slice::from_raw_parts(text, length) });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_console_log_space() {
+    write(b" ");
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_console_log_end() {
+    write(b"\n");
+}
