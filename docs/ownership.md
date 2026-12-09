@@ -407,6 +407,17 @@ one call. Two names for one object are one object here: after
 `const b = a`, `transfer(a, b, 50)` is the same error as
 `transfer(a, a, 50)`.
 
+The arguments of a call are worked out from left to right, and the call
+starts after the last of them. A function uses what it is lent from the
+moment it starts, so an argument cannot move an object that an argument
+before it passes:
+
+```ts
+show(user, { lead: user });           // error: `user` has moved into the new
+                                      //        object when `show` starts
+show(user, { lead: user.clone() });   // ok
+```
+
 For the last case the standard library provides `accts.swap(i, j)` and
 `accts.pair(i, j, (x, y) => ...)`, which check `i !== j` at run time.
 
