@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.2
+
+A check such as `if (user.nickname !== null)` now holds after `user` is
+passed to a function that only reads it, where before any call with `user`
+ended it. A call still ends the check when the function changes its
+parameter, directly, through `!`, or by passing it on to a function that
+does.
+
+feat:
+- keep narrowing past a call that only reads (41700ee)
+
+refactor:
+- read the flows before the types (e0ca972)
+
+test:
+- narrowing at calls that read and that change (da1c8ef)
+
+docs:
+- keep narrowing past a call that only reads (259bf6e)
+- note narrowing past reading calls (e22e661)
+
 ## v0.2.1
 
 The compiler now works out which parameters a function changes, from its
