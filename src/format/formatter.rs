@@ -39,7 +39,7 @@ pub fn format(source: &SourceFile) -> Result<String, FormatError> {
             ErrorName::CommentNotKept,
             "the formatter cannot keep this comment where it is".to_owned(),
             comment,
-            "a comment in the middle of an expression".to_owned(),
+            "the layout has no place for a comment here".to_owned(),
         )
         .with_help("move it to a line of its own above the statement".to_owned());
         return Err(FormatError::Comment(Box::new(diagnostic)));
