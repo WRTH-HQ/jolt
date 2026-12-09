@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.10
+
+A `const` at the top of a file now works: a number, a string, a boolean,
+`null` or one of a fixed set of strings, written as a literal or worked
+out with operators from the constants above it. Every function in the file
+can read it, also the ones written above it. A constant made by a call,
+one that holds an object and one that joins strings are still to come.
+
+feat:
+- module-level constants (61b3de1)
+
+test:
+- module-level constants (75b3bba)
+
+docs:
+- module-level constant takes no type from its uses (4bbf3a0)
+- module-level constants built (e72f59b)
+
 ## v0.1.9
 
 A type can be a fixed set of strings, such as `"asc" | "desc"`, where
