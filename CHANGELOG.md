@@ -3,6 +3,29 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.46
+
+Two checks joined by `||` now narrow a value to the two types, strings or
+objects they name, and so does leaving early where a value is neither. An
+object or `null` now goes where a wider union or `null` is asked for, a
+union's object literal may take its first telling field from a name, and a
+`type`, `interface` or `enum` declared inside a function no longer stops
+the build. A `%d` in text that a `console.log` call joins or chooses is
+now reported as one written whole is.
+
+fix:
+- narrow by either of two checks (e3a29ba)
+- fit an optional object in a wider optional (05ddc46)
+- pick a union's object by any telling field (d781b41)
+- find a format in joined or chosen text (9b38022)
+- pass over a type declared in a function (22e72df)
+
+test:
+- either of two checks, wider optional, local types (972ffaa)
+
+docs:
+- a format joined or chosen in the call (46bc3ec)
+
 ## v0.1.45
 
 Code nested thousands of levels deep, such as one chain of 4,000 `+` or
