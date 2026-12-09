@@ -198,6 +198,11 @@ console.log(`${count} items`);     // fine
 console.log("100%", count);        // fine: `%` and a quote is none of them
 ```
 
+`console.error` and `console.warn` write the same line to the program's
+error output, where `console.log` writes it to its output. `console.info`
+and `console.debug` write it where `console.log` does. All four take what
+`console.log` takes, under the same rules.
+
 `console`, `process.argv`, `process.env` and `process.exit` are available
 in the application's own code without an import, as in Node. A dependency
 needs a permission to use them. See
