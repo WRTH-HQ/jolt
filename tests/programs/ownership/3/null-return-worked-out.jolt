@@ -1,0 +1,21 @@
+// ownership #3: a `null` returned beside a borrow is worked out
+type Home = { city: string; n: number };
+type User = { home: Home; alt: Home? };
+
+function count(user: User): boolean {
+  user.home.n += 1;
+  return true;
+}
+
+function altIf(user: User, wanted: boolean): Home? {
+  if (wanted) {
+    return user.alt;
+  }
+  return count(user) ? null : null;
+}
+
+function main() {
+  const user: User = { home: { city: "oslo", n: 1 }, alt: null };
+  // prints: null 2
+  console.log(altIf(user, false), user.home.n);
+}

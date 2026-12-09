@@ -1,0 +1,23 @@
+// ownership #3: a borrowed result that is `null` is lent as a wider type
+type User = { name: string };
+type Box = { user: User?; on: boolean };
+
+function userOf(box: Box): User? {
+  if (box.on) {
+    return box.user;
+  }
+  return null;
+}
+
+function show(value: User | string | null): void {
+  console.log(value);
+}
+
+function main() {
+  const box: Box = { user: { name: "ada" }, on: false };
+  const user = userOf(box);
+  // prints: null
+  show(user);
+  // prints: done
+  console.log("done");
+}

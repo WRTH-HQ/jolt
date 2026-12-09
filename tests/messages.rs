@@ -1290,3 +1290,155 @@ help: keep a copy of it
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #5
+#[test]
+fn a_call_that_changes_a_source_shows_the_use_of_the_result_after_it() {
+    let found = messages(
+        "\
+type Home = { city: string; n: number };
+type User = { name: string; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function move(user: User, n: number): void {
+  user.home = { city: \"paris\", n: n + 1 };
+}
+
+function main() {
+  const user: User = { name: \"ada\", home: { city: \"london\", n: 1 } };
+  const home = homeOf(user);
+  move(user, home.n);
+  console.log(home.city);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `user` is passed to `move`, which changes it, while `home` borrows from `user`
+  --> main.jolt:15:8
+   |
+14 |   const home = homeOf(user);
+   |                ------------ `home` borrows from `user` here
+15 |   move(user, home.n);
+   |        ^^^^ passed here
+16 |   console.log(home.city);
+   |               --------- `home` is used here
+   |
+help: to keep `home` apart from `user`, declare it with a copy
+   |
+14 |   const home = homeOf(user).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #3
+#[test]
+fn a_result_that_borrows_from_a_local_too_is_not_returned() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function either(a: User, b: User, first: boolean): User {
+  if (first) {
+    return a;
+  }
+  return b;
+}
+
+function pick(user: User, first: boolean): User {
+  const guest: User = { name: \"guest of \" + user.name, age: 0 };
+  const picked = either(user, guest, first);
+  return picked;
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  console.log(pick(ada, false).name);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `picked` is borrowed from `user` and `guest`, and a borrowed object cannot be kept
+  --> main.jolt:13:10
+   |
+12 |   const picked = either(user, guest, first);
+   |                  -------------------------- `picked` borrows from `user` and `guest` here
+13 |   return picked;
+   |          ^^^^^^ this would move it to the caller
+   |
+help: keep a copy of it
+   |
+13 |   return picked.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #3
+#[test]
+fn a_second_name_that_keeps_a_borrowed_result_shows_where() {
+    let found = messages(
+        "\
+type Home = { city: string };
+type User = { name: string; home: Home };
+type Sink = { home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function main() {
+  const user: User = { name: \"ada\", home: { city: \"london\" } };
+  const sink: Sink = { home: { city: \"none\" } };
+  const home = homeOf(user);
+  const again = home;
+  sink.home = again;
+  console.log(user, sink);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `home` is borrowed from `user`, and a borrowed object cannot be kept
+  --> main.jolt:13:17
+   |
+12 |   const home = homeOf(user);
+   |                ------------ `home` borrows from `user` here
+13 |   const again = home;
+   |                 ^^^^ this would move it into `again`
+14 |   sink.home = again;
+   |               ----- `again` moves here, so it owns the object
+   |
+help: keep a copy of it
+   |
+13 |   const again = home.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #3
+#[test]
+fn a_wrong_argument_of_a_borrowing_call_is_reported_once() {
+    let found = messages(
+        "\
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function main() {
+  console.log(homeOf(nobody).city);
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `nobody` is not declared
+ --> main.jolt:9:22
+  |
+9 |   console.log(homeOf(nobody).city);
+  |                      ^^^^^^ no variable, function or import has this name here
+";
+    assert_eq!(found, expected);
+}

@@ -1,0 +1,15 @@
+// ownership #3: a result of a call that is passed no object is kept
+type User = { name: string };
+type Team = { lead: User? };
+
+function orSelf(user: User?): User? {
+  return user;
+}
+
+function main() {
+  const team: Team = { lead: { name: "ada" } };
+  const nobody = orSelf();
+  team.lead = nobody;
+  // prints: { lead: null }
+  console.log(team);
+}

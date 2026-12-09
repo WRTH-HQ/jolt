@@ -1,0 +1,21 @@
+// ownership #3: a result that borrows from a parameter and from a local is not returned
+type User = { name: string; age: number };
+
+function either(a: User, b: User, first: boolean): User {
+  if (first) {
+    return a;
+  }
+  return b;
+}
+
+function pick(user: User, first: boolean): User {
+  const guest: User = { name: "guest of " + user.name, age: 0 };
+  const picked = either(user, guest, first);
+  // error: moved-out-of-borrow
+  return picked;
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  console.log(pick(ada, false).name);
+}

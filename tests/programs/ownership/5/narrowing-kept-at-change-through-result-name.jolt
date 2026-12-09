@@ -1,0 +1,22 @@
+// ownership #5: a change to a field through a result name keeps the check of that name
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function latest(cache: Cache): User? {
+  return cache.latest;
+}
+
+function birthday(user: User): void {
+  user.age += 1;
+}
+
+function main() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user = latest(cache);
+  if (user !== null) {
+    birthday(user);
+    user.name = "grace";
+    // prints: grace 37
+    console.log(user.name, user.age);
+  }
+}
