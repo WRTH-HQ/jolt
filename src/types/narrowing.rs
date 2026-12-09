@@ -517,7 +517,8 @@ impl Checker<'_> {
             .iter()
             .enumerate()
             .filter(move |(param, _)| self.flows.changed(function, *param).is_some());
-        changed.filter_map(|(_, argument)| self.read_path(argument.value))
+        let sides = changed.flat_map(|(_, argument)| self.picked_from(argument.value));
+        sides.filter_map(|side| self.read_path(side))
     }
 
     /// Reports a read of a variable that was declared without a value

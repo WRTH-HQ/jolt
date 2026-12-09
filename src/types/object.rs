@@ -9,8 +9,8 @@ use crate::literal;
 use crate::names::VariableId;
 use crate::source::Span;
 use crate::syntax::{
-    self, Argument, BinaryOp, Expr, ExprId, ItemKind, Name, Placed, PostfixOp, Property,
-    PropertyName, Stmt, StmtId, Symbol, TypeId, TypeMember,
+    self, Argument, BinaryOp, Expr, ExprId, FunctionId, ItemKind, Name, Placed, PostfixOp,
+    Property, PropertyName, Stmt, StmtId, Symbol, TypeId, TypeMember,
 };
 
 use super::checker::{Body, Checker};
@@ -741,6 +741,25 @@ impl Checker<'_> {
             self.takes_borrowed_result(id, call, ty, taker);
             return;
         }
+        // ownership #1
+        // The object moves from the side that is picked.
+        if moved_from.is_none()
+            && let Some(sides) = self.picked(id)
+        {
+            let what = match taker {
+                Taker::Place | Taker::Return => {
+                    for side in sides {
+                        self.takes(side, ty, taker);
+                    }
+                    return;
+                }
+                Taker::Constant(_) => "a second name for an object picked with `? :` or `??`",
+                Taker::Declaration => "a second name declared with `let`",
+                Taker::Default => "a default that is an object with a name",
+            };
+            self.unbuilt(self.tree.expr_span(id), what);
+            return;
+        }
         let what = match (taker, moved_from) {
             (_, None) => "picking the object that moves",
             (Taker::Declaration, Some(_)) => "a second name declared with `let`",
@@ -767,7 +786,7 @@ impl Checker<'_> {
     /// Reports a call that lends an object with a later argument that
     /// changes where the object is kept.
     // ownership #5
-    pub(super) fn lent_once(&mut self, args: &[Argument], params: &[Type]) {
+    pub(super) fn lent_once(&mut self, function: FunctionId, args: &[Argument], params: &[Type]) {
         for (index, argument) in args.iter().enumerate() {
             let Some(&found) = self.exprs.get(&argument.value) else {
                 continue;
@@ -776,35 +795,103 @@ impl Checker<'_> {
                 continue;
             }
             let span = self.tree.expr_span(argument.value);
-            let Some(path) = self.lent_path(argument.value) else {
-                // ownership #3
-                // What a borrowed result is protected from while the
-                // other arguments are worked out is a question for the
-                // ownership rules.
-                if self.borrowed_call_in(argument.value).is_none() {
-                    self.unbuilt(span, "passing an object picked with `?.`, `? :` or `??`");
-                }
+            // A copy of the object would take the changes in its place.
+            if self.flows.changed(function, index).is_some()
+                && !self.is_lent_in_place(argument.value)
+            {
+                self.unbuilt(
+                    span,
+                    "changing an object picked between a new one and a named one, or between two types",
+                );
                 continue;
-            };
-            let later = args[index + 1..].iter().map(|later| later.value);
+            }
             // An object lent as a wider type is moved out for the call and
             // back after it, so nothing may change even its fields in
             // between.
             let widened = params
                 .get(index)
                 .is_some_and(|&param| self.resolve(param) != self.resolve(found));
-            let changes = if widened {
-                self.can_change_within(later, &path)
-            } else {
-                self.can_change(later, &path)
-            };
-            if changes {
-                self.unbuilt(
-                    span,
-                    "lending an object that a later argument of the call changes",
-                );
+            for side in self.picked_from(argument.value) {
+                if self.is_of_new_object(side) {
+                    continue;
+                }
+                let Some(path) = self.lent_path(side) else {
+                    // ownership #3
+                    // What a borrowed result is protected from while the
+                    // other arguments are worked out is a question for
+                    // the ownership rules.
+                    if self.borrowed_call_in(side).is_none() {
+                        self.unbuilt(span, "passing an object picked with `?.`");
+                    }
+                    continue;
+                };
+                let later = args[index + 1..].iter().map(|later| later.value);
+                let changes = if widened {
+                    self.can_change_within(later, &path)
+                } else {
+                    self.can_change(later, &path)
+                };
+                if changes {
+                    self.unbuilt(
+                        span,
+                        "lending an object that a later argument of the call changes",
+                    );
+                }
             }
         }
+    }
+
+    /// The two values an expression gives one of, when it is `a ? b : c`
+    /// or `b ?? c`.
+    pub(super) fn picked(&self, id: ExprId) -> Option<[ExprId; 2]> {
+        match self.tree.expr(id) {
+            Expr::Conditional {
+                then, otherwise, ..
+            } => Some([*then, *otherwise]),
+            Expr::Binary {
+                op: BinaryOp::NullishOr,
+                left,
+                right,
+            } => Some([*left, *right]),
+            _ => None,
+        }
+    }
+
+    /// The expressions the value of `id` comes from: `id` itself, or each
+    /// side of a `? :` or a `??`, and of those inside one.
+    pub(super) fn picked_from(&self, id: ExprId) -> Vec<ExprId> {
+        match self.picked(id) {
+            Some(sides) => {
+                let sides = sides.into_iter();
+                sides.flat_map(|side| self.picked_from(side)).collect()
+            }
+            None => vec![id],
+        }
+    }
+
+    /// Whether a function that is passed `id` is lent the object where it
+    /// is kept: under a name, in a borrowed result, or on each side of a
+    /// `? :` or a `??` whose sides are kept as the one type it gives.
+    // ownership #2
+    pub(super) fn is_lent_in_place(&self, id: ExprId) -> bool {
+        let Some([first, second]) = self.picked(id) else {
+            return self.lent_path(id).is_some() || self.borrowed_call_in(id).is_some();
+        };
+        let found = |id: ExprId| self.exprs.get(&id).map(|&found| self.resolve(found));
+        let ty = found(id);
+        // The left side of a `??` is kept with `null` beside it.
+        let is_conditional = matches!(self.tree.expr(id), Expr::Conditional { .. });
+        let first_ty = found(first).map(|first| {
+            if is_conditional {
+                first
+            } else {
+                self.without_null(first)
+            }
+        });
+        first_ty == ty
+            && found(second) == ty
+            && self.is_lent_in_place(first)
+            && self.is_lent_in_place(second)
     }
 
     /// Reports a `console.log` that prints an object which a later

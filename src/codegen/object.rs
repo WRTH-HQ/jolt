@@ -1,13 +1,15 @@
 //! LLVM code for objects: an object is its fields side by side, and a
 //! function is lent the object it is passed, as a pointer to where it is.
 
+use inkwell::AddressSpace;
+use inkwell::module::Linkage;
 use inkwell::types::StructType;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
-use inkwell::module::Linkage;
-
 use crate::names::Definition;
-use crate::syntax::{Expr, ExprId, FunctionId, Name, Placed, PostfixOp, Property, PropertyName};
+use crate::syntax::{
+    BinaryOp, Expr, ExprId, FunctionId, Name, Placed, PostfixOp, Property, PropertyName,
+};
 use crate::types::{Object, Type};
 
 use super::generator::{Built, Generator};
@@ -116,8 +118,136 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Postfix { op, .. } => *op == PostfixOp::NonNull,
             Expr::Assign { .. } => true,
             Expr::Call { callee, .. } => self.lender(*callee).is_some(),
+            Expr::Conditional { .. } | Expr::Binary { .. } => self.picked_in_place(id).is_some(),
             _ => false,
         }
+    }
+
+    /// The two sides of `id`, when it is a `? :` or a `??` and each side
+    /// is kept as the type `id` gives. The object it picks is then used
+    /// where it is kept, and not as a copy.
+    // ownership #2
+    fn picked_in_place(&self, id: ExprId) -> Option<[ExprId; 2]> {
+        let ty = self.types.of(id);
+        let (sides, first_ty) = match self.tree.expr(id) {
+            Expr::Conditional {
+                then, otherwise, ..
+            } => ([*then, *otherwise], self.types.of(*then)),
+            // The left side is kept with `null` beside it.
+            Expr::Binary {
+                op: BinaryOp::NullishOr,
+                left,
+                right,
+            } => match self.types.of(*left) {
+                left_ty if left_ty == ty => ([*left, *right], ty),
+                left_ty => ([*left, *right], self.inner(left_ty)),
+            },
+            _ => return None,
+        };
+        let [first, second] = sides;
+        let kept = first_ty == ty
+            && self.types.of(second) == ty
+            && self.lasts(first)
+            && self.lasts(second);
+        kept.then_some(sides)
+    }
+
+    /// Whether the object an expression gives is still kept once the
+    /// expression is worked out: under a name, or in a borrowed result.
+    fn lasts(&self, id: ExprId) -> bool {
+        match self.tree.expr(id) {
+            Expr::Name(_) => self.constant_value(id).is_none(),
+            Expr::Member {
+                object, optional, ..
+            } => !optional && !self.stops_at_null(*object) && self.lasts(*object),
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } => self.lasts(*operand),
+            Expr::Assign { .. } => true,
+            Expr::Call { callee, .. } => self.lender(*callee).is_some(),
+            Expr::Conditional { .. } | Expr::Binary { .. } => self.picked_in_place(id).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Where the object picked by `id`, a `? :` or a `??`, is kept. With
+    /// `result`, the place is one for a function to return as a borrow of
+    /// that type.
+    // ownership #2, ownership #3
+    fn picked_place(&mut self, id: ExprId, result: Option<Type>) -> Built<PointerValue<'ctx>> {
+        let ty = result.unwrap_or_else(|| self.types.of(id));
+        match self.tree.expr(id) {
+            Expr::Conditional {
+                condition,
+                then,
+                otherwise,
+            } => {
+                let condition = self.boolean(*condition)?;
+                self.either_place(
+                    condition,
+                    |generator| generator.side_place(*then, result.map(|_| ty)),
+                    |generator| generator.side_place(*otherwise, result.map(|_| ty)),
+                )
+            }
+            Expr::Binary { left, right, .. } => {
+                let left_ty = self.types.of(*left);
+                let kept = self.side_place(*left, result.map(|_| left_ty))?;
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(left_ty), kept, "left")?;
+                let present = self.is_present(value, left_ty)?;
+                self.either_place(
+                    present,
+                    |generator| generator.narrowed_place(kept, left_ty, ty),
+                    |generator| generator.side_place(*right, result.map(|_| ty)),
+                )
+            }
+            _ => unreachable!("only `? :` and `??` pick an object"),
+        }
+    }
+
+    fn side_place(&mut self, id: ExprId, result: Option<Type>) -> Built<PointerValue<'ctx>> {
+        match result {
+            Some(result) => self.borrowed_place(id, result),
+            None => {
+                let (place, temporary) = self.object_place(id)?;
+                debug_assert!(temporary.is_none(), "a side that lasts has no temporary");
+                Ok(place)
+            }
+        }
+    }
+
+    /// Writes the choice of one of two places: what `first` gives where
+    /// `condition` holds, and what `second` gives where it does not.
+    fn either_place(
+        &mut self,
+        condition: IntValue<'ctx>,
+        first: impl FnOnce(&mut Self) -> Built<PointerValue<'ctx>>,
+        second: impl FnOnce(&mut Self) -> Built<PointerValue<'ctx>>,
+    ) -> Built<PointerValue<'ctx>> {
+        let function = self.function();
+        let first_block = self.context.append_basic_block(function, "first");
+        let second_block = self.context.append_basic_block(function, "second");
+        let after = self.context.append_basic_block(function, "after");
+        self.builder
+            .build_conditional_branch(condition, first_block, second_block)?;
+
+        self.builder.position_at_end(first_block);
+        let first = first(self)?;
+        let first_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(second_block);
+        let second = second(self)?;
+        let second_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let place = self.builder.build_phi(pointer, "place")?;
+        place.add_incoming(&[(&first, first_end), (&second, second_end)]);
+        Ok(place.as_basic_value().into_pointer_value())
     }
 
     /// The function `callee` names, when a call of it gives a borrow: the
@@ -141,6 +271,16 @@ impl<'ctx> Generator<'ctx, '_> {
             null.set_constant(true);
             null.set_linkage(Linkage::Private);
             return Ok(null.as_pointer_value());
+        }
+        if matches!(
+            self.tree.expr(id),
+            Expr::Conditional { .. }
+                | Expr::Binary {
+                    op: BinaryOp::NullishOr,
+                    ..
+                }
+        ) {
+            return self.picked_place(id, Some(result));
         }
         if ty == result {
             return Ok(self.object_place(id)?.0);
@@ -222,6 +362,11 @@ impl<'ctx> Generator<'ctx, '_> {
             } => {
                 let (place, temporary) = self.object_place(*operand)?;
                 Ok((self.non_null_place(id, *operand, place)?, temporary))
+            }
+            Expr::Conditional { .. } | Expr::Binary { .. }
+                if self.picked_in_place(id).is_some() =>
+            {
+                Ok((self.picked_place(id, None)?, None))
             }
             _ => {
                 let value = self.value(id)?;

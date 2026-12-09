@@ -15,8 +15,9 @@ use super::ty::Type;
 /// The objects the `return`s of one function give.
 #[derive(Debug, Default)]
 pub(super) struct Returns {
-    /// Each parameter, or part of one, that is returned.
-    borrowed: Vec<ExprId>,
+    /// Each parameter, or part of one, that is returned, and whether it
+    /// is the left side of a `??`, which is kept with `null` beside it.
+    borrowed: Vec<(ExprId, bool)>,
     /// Each returned object that the caller would own.
     owned: Vec<ExprId>,
 }
@@ -25,6 +26,16 @@ impl Checker<'_> {
     /// Notes whether `value`, returned where the function's result is a
     /// `result`, is a borrow or an object the caller would own.
     pub(super) fn note_returned(&mut self, body: &mut Body, value: ExprId, result: Type) {
+        self.note_side(body, value, result, false);
+    }
+
+    fn note_side(&mut self, body: &mut Body, value: ExprId, result: Type, with_null: bool) {
+        if let Some([first, second]) = self.picked(value) {
+            let is_conditional = matches!(self.tree.expr(value), Expr::Conditional { .. });
+            self.note_side(body, first, result, with_null || !is_conditional);
+            self.note_side(body, second, result, with_null);
+            return;
+        }
         let found = self.exprs.get(&value).map(|&found| self.resolve(found));
         let Some(found) = found.filter(|_| self.holds_object(result)) else {
             return;
@@ -40,7 +51,7 @@ impl Checker<'_> {
         let path = self.lent_path(value).filter(|_| self.holds_object(found));
         let is_local = path.is_some();
         if path.is_some_and(of_parameter) || self.borrowed_call_in(value).is_some() {
-            body.returns.borrowed.push(value);
+            body.returns.borrowed.push((value, with_null));
         } else if is_local || self.is_new_object(value) {
             body.returns.owned.push(value);
         }
@@ -52,7 +63,8 @@ impl Checker<'_> {
     pub(super) fn result_kind(&mut self, function: FunctionId, returns: &Returns, result: Type) {
         // A `return` the code cannot get to gives nothing.
         let reached = !self.flows.result_from(function).is_empty();
-        let first = returns.borrowed.first().copied().filter(|_| reached);
+        let first = returns.borrowed.first().filter(|_| reached);
+        let first = first.map(|&(value, _)| value);
         self.borrowed_results.insert(function, first);
         let Some(borrowed) = first else {
             return;
@@ -61,8 +73,13 @@ impl Checker<'_> {
             self.mixed_result(function, borrowed, owned);
             return;
         }
-        for &value in &returns.borrowed {
-            self.check_borrowed_return(value, result);
+        for &(value, with_null) in &returns.borrowed {
+            let kept_as = if with_null {
+                self.optional(result)
+            } else {
+                result
+            };
+            self.check_borrowed_return(value, kept_as);
         }
     }
 
@@ -176,10 +193,14 @@ impl Checker<'_> {
             if !self.holds_object(expected) {
                 continue;
             }
+            // `null` is no object to borrow from.
+            if self.exprs.get(&argument.value) == Some(&Type::Null) {
+                continue;
+            }
             let span = self.tree.expr_span(argument.value);
             if self.conversions.contains_key(&argument.value) {
                 self.unbuilt(span, "borrowing from an object lent as a wider type");
-            } else if self.read_from(argument.value).is_empty() {
+            } else if !self.is_lent_in_place(argument.value) {
                 self.unbuilt(span, "borrowing from an object made for the call");
             }
         }
@@ -210,6 +231,10 @@ impl Checker<'_> {
     pub(super) fn read_from(&self, id: ExprId) -> Vec<Path> {
         if let Some(path) = self.lent_path(id) {
             return vec![path];
+        }
+        if let Some(sides) = self.picked(id) {
+            let sides = sides.into_iter();
+            return sides.flat_map(|side| self.read_from(side)).collect();
         }
         let call = self.borrowed_call_in(id).map(|call| self.tree.expr(call));
         let Some(Expr::Call { args, .. }) = call else {

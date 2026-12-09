@@ -7,6 +7,7 @@ use crate::syntax::{
     PostfixOp, Property, Stmt, StmtId, Tree, UnaryOp, VariableKind,
 };
 
+use super::Parameter;
 use super::graph::{Block, Call, Flow, Step, Taker};
 
 /// A loop or a `switch`: the blocks a `continue` and a `break` go to.
@@ -431,8 +432,18 @@ impl Lowering<'_> {
                 left,
                 right,
             } => {
-                self.taken(*left, into.clone());
-                self.maybe(|lowering| lowering.taken(*right, into));
+                // The left side is taken only where it is not `null`.
+                let Some(path) = self.path(*left) else {
+                    self.taken(*left, into.clone());
+                    self.maybe(|lowering| lowering.taken(*right, into));
+                    return;
+                };
+                self.value(*left);
+                let (at, other) = (*left, into.clone());
+                self.either(
+                    |lowering| lowering.step(Step::Take { path, at, into }),
+                    |lowering| lowering.taken(*right, other),
+                );
             }
             _ => self.value(id),
         }
@@ -513,18 +524,7 @@ impl Lowering<'_> {
         };
         let mut passed = Vec::new();
         for (param, argument) in args.iter().enumerate() {
-            let Some(path) = self.path(argument.value) else {
-                self.value(argument.value);
-                continue;
-            };
-            self.place(argument.value);
-            passed.push((path.clone(), argument.value, param));
-            self.step(Step::Pass {
-                path,
-                at: argument.value,
-                function,
-                param,
-            });
+            self.pass(argument.value, (function, param), &mut passed);
         }
         for (path, at, param) in passed.clone() {
             self.step(Step::Called {
@@ -536,6 +536,70 @@ impl Lowering<'_> {
         }
         self.flow.calls.push(Call { function, passed });
         Some(self.flow.calls.len() - 1)
+    }
+
+    /// The steps of passing the argument `id` to `parameter`. Each place
+    /// it can be read from is added to `passed`: one, or the two sides of
+    /// a `? :` or a `??`, of which the call is passed whichever is picked.
+    // ownership #2
+    fn pass(&mut self, id: ExprId, parameter: Parameter, passed: &mut Vec<(Path, ExprId, usize)>) {
+        let (function, param) = parameter;
+        if let Some(path) = self.path(id) {
+            self.place(id);
+            passed.push((path.clone(), id, param));
+            self.step(Step::Pass {
+                path,
+                at: id,
+                function,
+                param,
+            });
+            return;
+        }
+        match self.tree.expr(id) {
+            Expr::Conditional {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.value(*condition);
+                let (mut first, mut second) = (Vec::new(), Vec::new());
+                self.either(
+                    |lowering| lowering.pass(*then, parameter, &mut first),
+                    |lowering| lowering.pass(*otherwise, parameter, &mut second),
+                );
+                passed.append(&mut first);
+                passed.append(&mut second);
+            }
+            Expr::Binary {
+                op: BinaryOp::NullishOr,
+                left,
+                right,
+            } => {
+                // The left side is passed only where it is not `null`.
+                let Some(path) = self.path(*left) else {
+                    self.pass(*left, parameter, passed);
+                    self.maybe(|lowering| lowering.pass(*right, parameter, passed));
+                    return;
+                };
+                self.value(*left);
+                passed.push((path.clone(), *left, param));
+                let at = *left;
+                let mut second = Vec::new();
+                self.either(
+                    |lowering| {
+                        lowering.step(Step::Pass {
+                            path,
+                            at,
+                            function,
+                            param,
+                        });
+                    },
+                    |lowering| lowering.pass(*right, parameter, &mut second),
+                );
+                passed.append(&mut second);
+            }
+            _ => self.value(id),
+        }
     }
 }
 

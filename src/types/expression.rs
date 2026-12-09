@@ -187,7 +187,7 @@ impl Checker<'_> {
                 condition,
                 then,
                 otherwise,
-            } => self.conditional(body, id, [*condition, *then, *otherwise], expected),
+            } => self.conditional(body, [*condition, *then, *otherwise], expected),
             // types #union-types
             Expr::String(_) => {
                 let in_set = expected.and_then(|expected| self.literal_in_set(id, expected));
@@ -242,13 +242,7 @@ impl Checker<'_> {
     /// `parts`. `expected` is the type the place around it asks for, when
     /// it asks for one.
     // basics #operators
-    fn conditional(
-        &mut self,
-        body: &mut Body,
-        id: ExprId,
-        parts: [ExprId; 3],
-        expected: Option<Type>,
-    ) -> Type {
+    fn conditional(&mut self, body: &mut Body, parts: [ExprId; 3], expected: Option<Type>) -> Type {
         let [condition, then, otherwise] = parts;
         self.condition(body, condition, Asked::Test);
         let shown = self.shown(condition);
@@ -268,10 +262,6 @@ impl Checker<'_> {
             },
         };
         match common {
-            Some(ty) if self.holds_object(ty) && !self.is_new_object(id) => self.unbuilt(
-                self.tree.expr_span(id),
-                "`? :` between objects that have a name",
-            ),
             Some(ty) => ty,
             None => {
                 self.two_types("both results of `? :` have one type", then, otherwise);
@@ -1043,7 +1033,7 @@ impl Checker<'_> {
                 }
             }
         }
-        self.lent_once(args, &params);
+        self.lent_once(function, args, &params);
         self.lent(body, function, args);
         // types #optional
         // A parameter with an error has said so where it is declared.

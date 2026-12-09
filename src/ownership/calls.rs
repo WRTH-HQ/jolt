@@ -28,7 +28,10 @@ pub(super) fn passed_twice(
         for (later, object) in objects.iter().enumerate() {
             let overlaps =
                 |earlier: &Vec<Source>| inside(object, earlier) || inside(earlier, object);
-            let earlier = (0..later).filter(|&earlier| overlaps(&objects[earlier]));
+            // The two sides of a `? :` or a `??` are one argument.
+            let apart = |earlier: usize| call.passed[earlier].2 != call.passed[later].2;
+            let earlier =
+                (0..later).filter(|&earlier| apart(earlier) && overlaps(&objects[earlier]));
             let mut wrong = earlier.filter_map(|earlier| {
                 together(tree, names, modes, call, (earlier, later), &objects)
             });
