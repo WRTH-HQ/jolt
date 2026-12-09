@@ -1,0 +1,14 @@
+// projects #the-program-entry: a `%d` joined from a piece that `? :` chooses
+function main() {
+  const count = 5;
+  const many = count > 1;
+  // error: format-in-log
+  console.log("%" + (many ? "d" : "x"), count);
+  // error: format-in-log
+  console.log((many ? "%" : "x") + "d", count);
+  // error: format-in-log
+  console.log(`${many ? "%" : "x"}d items`, count);
+  // error: format-in-log
+  console.log("100%" + (many ? "" : " x") + "done", count);
+  console.log("%" + (many ? " d" : "x"), count);
+}
