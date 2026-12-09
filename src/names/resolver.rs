@@ -715,9 +715,7 @@ impl Resolver<'_> {
                 self.property_name(name);
                 self.expr(*value);
             }
-            Property::Shorthand(name) => {
-                self.value(*name);
-            }
+            Property::Shorthand { value, .. } => self.expr(*value),
             Property::Spread(value) => self.expr(*value),
             Property::Method { name, function } => {
                 self.property_name(name);

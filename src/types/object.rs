@@ -241,11 +241,7 @@ impl Checker<'_> {
                     known = false;
                     continue;
                 }
-                Property::Shorthand(name) => {
-                    self.unbuilt(name.span, "a field written as a name alone");
-                    known = false;
-                    continue;
-                }
+                Property::Shorthand { name, value } => (*name, *value),
                 Property::Spread(value) => {
                     self.value(body, *value);
                     self.unbuilt(property.place.0, "spreading into an object");

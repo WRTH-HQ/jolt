@@ -674,7 +674,8 @@ impl Parser<'_> {
         }
         match name {
             PropertyName::Name(name) if name_token.kind == TokenKind::Ident => {
-                Property::Shorthand(name)
+                let value = self.tree.add_expr(Expr::Name(name.symbol), name.span);
+                Property::Shorthand { name, value }
             }
             _ => {
                 self.unexpected("`:`");

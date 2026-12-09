@@ -662,7 +662,7 @@ impl<'s> Formatter<'s> {
                 let value = self.expr(*value);
                 doc::concat(vec![name, doc::text(": "), value])
             }
-            Property::Shorthand(name) => self.name(*name),
+            Property::Shorthand { name, .. } => self.name(*name),
             Property::Spread(value) => {
                 let value = self.expr(*value);
                 doc::concat(vec![doc::text("..."), value])

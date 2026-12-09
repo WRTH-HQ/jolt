@@ -49,12 +49,13 @@ impl<'ctx> Generator<'ctx, '_> {
         };
         let mut made = self.object_type(object).get_undef();
         for property in properties {
-            let Property::Field {
-                name: PropertyName::Name(name),
-                value,
-            } = &property.node
-            else {
-                unreachable!("the checker accepts only fields with a plain name");
+            let (name, value) = match &property.node {
+                Property::Field {
+                    name: PropertyName::Name(name),
+                    value,
+                }
+                | Property::Shorthand { name, value } => (name, value),
+                _ => unreachable!("the checker accepts only fields with a plain name"),
             };
             let (_, index, _) = self.field(ty, *name);
             let value = self.value(*value)?;

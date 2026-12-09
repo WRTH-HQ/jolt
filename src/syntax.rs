@@ -317,7 +317,12 @@ pub enum Property {
         name: PropertyName,
         value: ExprId,
     },
-    Shorthand(Name),
+    /// `{ x }`: the field `x`, given the value of the name `x`. `value` is
+    /// that name as an expression.
+    Shorthand {
+        name: Name,
+        value: ExprId,
+    },
     Spread(ExprId),
     Method {
         name: PropertyName,
