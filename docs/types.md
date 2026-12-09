@@ -422,7 +422,8 @@ function area(s: Shape): number {
   === "circle"`, `!==` and a `case` of `switch (s.kind)` show which object
   `s` is, and its other fields can be read from there on. A `case` that the
   one above runs on into shows nothing, and `default` shows that it is none
-  of the cases.
+  of the cases. On a value that may be `null`, `s?.kind` reads it, and
+  where `s?.kind === "circle"` is true, `s` is that object and not `null`.
 - **Two objects can be told apart by `true` and `false`.** One has the
   field with the type `true` and the other with the type `false`. The field
   is a `boolean`, so it is a check as it stands: `if (result.ok)`, `!` and
