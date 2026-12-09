@@ -110,6 +110,10 @@ impl Checker<'_> {
                 integer.name()
             ));
         }
+        if expected == Type::F32 && found.is_number() {
+            let help = "`as f32` converts it to the nearest `f32`";
+            diagnostic = diagnostic.with_help(help.to_owned());
+        }
         // types #optional
         let takes_null = matches!(expected, Type::Optional(_) | Type::Null);
         match found {
@@ -390,7 +394,7 @@ impl Checker<'_> {
                     return Type::Error;
                 }
                 // types #numbers
-                if op == BinaryOp::Divide {
+                if op == BinaryOp::Divide && !self.both_f32(left, right) {
                     return Type::Number;
                 }
                 self.one_number_type(op, left, right)
@@ -503,7 +507,7 @@ impl Checker<'_> {
             format!("this is {}", self.described(ty)),
         );
         let empty = match ty {
-            Type::Number | Type::Integer(_) | Type::Undecided(_) => "0",
+            Type::Number | Type::F32 | Type::Integer(_) | Type::Undecided(_) => "0",
             Type::String => "\"\"",
             Type::Optional(_) => "null",
             Type::Boolean
@@ -651,7 +655,7 @@ impl Checker<'_> {
             return;
         }
         // types #numbers
-        if op == BinaryOp::Divide {
+        if op == BinaryOp::Divide && both.0 != Type::F32 {
             if self.fit(value.0, Type::Number, target.1) {
                 self.fit(value.0, value.1, Type::Number);
                 return;

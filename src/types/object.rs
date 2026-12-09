@@ -569,6 +569,7 @@ impl Checker<'_> {
     pub(super) fn type_text(&self, ty: Type) -> String {
         match self.resolve(ty) {
             Type::Number | Type::Undecided(_) => "number".to_owned(),
+            Type::F32 => "f32".to_owned(),
             Type::Integer(integer) => integer.name().to_owned(),
             Type::Boolean => "boolean".to_owned(),
             Type::String => "string".to_owned(),

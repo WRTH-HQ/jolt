@@ -5,6 +5,8 @@ use super::undecided::Undecided;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
     Number,
+    /// A float of half the size of a `number`.
+    F32,
     Integer(Integer),
     Boolean,
     String,
@@ -41,6 +43,7 @@ impl Type {
     pub(super) fn described(self) -> &'static str {
         match self {
             Self::Number | Self::Undecided(_) => "a `number`",
+            Self::F32 => "an `f32`",
             Self::Integer(integer) => integer.described(),
             Self::Boolean => "a `boolean`",
             Self::String => "a `string`",
@@ -57,7 +60,7 @@ impl Type {
     pub(super) fn is_number(self) -> bool {
         matches!(
             self,
-            Self::Number | Self::Integer(_) | Self::Undecided(_) | Self::Error
+            Self::Number | Self::F32 | Self::Integer(_) | Self::Undecided(_) | Self::Error
         )
     }
 }

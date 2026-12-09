@@ -340,6 +340,7 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<()> {
         let (writer, value) = match ty {
             Type::Number => (writers.number, vec![value.into()]),
+            Type::F32 => (writers.f32, vec![value.into()]),
             Type::Integer(integer) => {
                 let widest = self.context.i64_type();
                 let value = value.into_int_value();

@@ -25,6 +25,15 @@ pub extern "C" fn jolt_console_log_number(value: f64) {
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_console_log_f32(value: f32) {
+    if value == 0.0 && value.is_sign_negative() {
+        write(b"-0");
+    } else {
+        write(number::f32_text(value).as_bytes());
+    }
+}
+
 /// Writes a signed integer of any size.
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_console_log_integer(value: i64) {

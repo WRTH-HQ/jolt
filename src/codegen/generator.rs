@@ -102,6 +102,7 @@ pub(super) struct Runtime<'ctx> {
 #[derive(Clone, Copy)]
 pub(super) struct Writers<'ctx> {
     pub number: FunctionValue<'ctx>,
+    pub f32: FunctionValue<'ctx>,
     pub integer: FunctionValue<'ctx>,
     pub unsigned: FunctionValue<'ctx>,
     pub boolean: FunctionValue<'ctx>,
@@ -183,6 +184,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             };
             Writers {
                 number: taking("number", &[number.into()]),
+                f32: taking("f32", &[context.f32_type().into()]),
                 integer: taking("integer", &[widest.into()]),
                 unsigned: taking("unsigned", &[widest.into()]),
                 boolean: taking("boolean", &[byte.into()]),
@@ -269,6 +271,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     pub(super) fn llvm_type(&self, ty: Type) -> BasicTypeEnum<'ctx> {
         match ty {
             Type::Number => self.context.f64_type().into(),
+            Type::F32 => self.context.f32_type().into(),
             Type::Integer(integer) => self.integer_type(integer).into(),
             Type::Boolean => self.context.bool_type().into(),
             Type::String => self.string_type.into(),

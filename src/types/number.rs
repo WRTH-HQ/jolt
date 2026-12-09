@@ -4,7 +4,7 @@
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::literal;
 use crate::source::Span;
-use crate::syntax::{Argument, Expr, ExprId, Name, TypeId};
+use crate::syntax::{Argument, Expr, ExprId, Name, TypeId, UnaryOp};
 
 use super::checker::{Body, Checker};
 use super::ty::Type;
@@ -128,16 +128,25 @@ impl Checker<'_> {
                 self.decisions.join(found, expected);
                 true
             }
-            (Type::Undecided(open), Type::Integer(_)) => {
+            (Type::Undecided(open), Type::F32) if self.decisions.needs_integer(open) => false,
+            (Type::Undecided(open), Type::Integer(_) | Type::F32) => {
                 self.decisions.decide(open, expected);
                 true
             }
-            (Type::Number, Type::Undecided(open)) if self.decisions.needs_integer(open) => false,
-            (Type::Number | Type::Integer(_), Type::Undecided(open)) => {
+            (Type::Number | Type::F32, Type::Undecided(open))
+                if self.decisions.needs_integer(open) =>
+            {
+                false
+            }
+            (Type::Number | Type::F32 | Type::Integer(_), Type::Undecided(open)) => {
                 self.decisions.decide(open, found);
                 true
             }
-            (Type::Undecided(_) | Type::Integer(_), Type::Number) => {
+            (Type::Undecided(_) | Type::Integer(_) | Type::F32, Type::Number) => {
+                self.conversions.insert(id, expected);
+                true
+            }
+            (Type::Number, Type::F32) if self.is_number_literal(id) => {
                 self.conversions.insert(id, expected);
                 true
             }
@@ -183,15 +192,47 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether the expression is a number written out, with or without a
+    /// `-` in front.
+    fn is_number_literal(&self, id: ExprId) -> bool {
+        match self.tree.expr(id) {
+            Expr::Number(_) => true,
+            Expr::Unary {
+                op: UnaryOp::Negate,
+                operand,
+            } => matches!(self.tree.expr(*operand), Expr::Number(_)),
+            _ => false,
+        }
+    }
+
     /// The one type both sides of an operator are used as, when there is
     /// one.
     pub(super) fn common(&mut self, left: (ExprId, Type), right: (ExprId, Type)) -> Option<Type> {
+        // A literal beside an `f32` is an `f32`, though the `f32` could
+        // become a `number` as well.
+        let left_first = self.resolve(left.1) == Type::F32 && self.is_number_literal(right.0);
+        if left_first && self.fit(right.0, right.1, left.1) {
+            return Some(Type::F32);
+        }
         if self.fit(left.0, left.1, right.1) {
             Some(self.resolve(right.1))
         } else if self.fit(right.0, right.1, left.1) {
             Some(self.resolve(left.1))
         } else {
             None
+        }
+    }
+
+    /// Whether `/` between the two sides divides one `f32` by another: both
+    /// are one, or one is and the other is a literal.
+    // types #numbers
+    pub(super) fn both_f32(&mut self, left: (ExprId, Type), right: (ExprId, Type)) -> bool {
+        let both = (self.resolve(left.1), self.resolve(right.1));
+        match both {
+            (Type::F32, Type::F32) => true,
+            (Type::F32, _) => self.is_number_literal(right.0),
+            (_, Type::F32) => self.is_number_literal(left.0),
+            _ => false,
         }
     }
 
@@ -207,18 +248,20 @@ impl Checker<'_> {
                 return target;
             }
             (
-                Type::Number | Type::Integer(_) | Type::Undecided(_),
-                Type::Number | Type::Integer(_),
+                Type::Number | Type::F32 | Type::Integer(_) | Type::Undecided(_),
+                Type::Number | Type::F32 | Type::Integer(_),
             ) => return target,
-            (Type::Number | Type::Integer(_) | Type::Undecided(_), _) => Diagnostic::new(
-                ErrorName::InvalidConversion,
-                format!(
-                    "`as` gives a number type, and this asks for {}",
-                    self.described(target)
-                ),
-                self.tree.type_span(ty),
-                "not a number type".to_owned(),
-            ),
+            (Type::Number | Type::F32 | Type::Integer(_) | Type::Undecided(_), _) => {
+                Diagnostic::new(
+                    ErrorName::InvalidConversion,
+                    format!(
+                        "`as` gives a number type, and this asks for {}",
+                        self.described(target)
+                    ),
+                    self.tree.type_span(ty),
+                    "not a number type".to_owned(),
+                )
+            }
             _ => Diagnostic::new(
                 ErrorName::InvalidConversion,
                 format!(
@@ -301,16 +344,19 @@ impl Checker<'_> {
     /// is a `number`. A literal that could be either becomes an integer.
     fn whole(&mut self, id: ExprId, ty: Type) -> bool {
         match ty {
-            Type::Number => {
+            Type::Number | Type::F32 => {
+                let described = ty.described();
                 let diagnostic = Diagnostic::new(
                     ErrorName::InvalidOperand,
-                    "`div` divides whole numbers, and this is a `number`".to_owned(),
+                    format!("`div` divides whole numbers, and this is {described}"),
                     self.tree.expr_span(id),
-                    "this is a `number`".to_owned(),
+                    format!("this is {described}"),
                 );
-                let help = "`/` divides a `number`; to divide whole numbers, give this an \
-                            integer type such as `i32`";
-                self.diagnostics.push(diagnostic.with_help(help.to_owned()));
+                let help = format!(
+                    "`/` divides {described}; to divide whole numbers, give this an integer \
+                     type such as `i32`"
+                );
+                self.diagnostics.push(diagnostic.with_help(help));
                 false
             }
             Type::Undecided(open) => {

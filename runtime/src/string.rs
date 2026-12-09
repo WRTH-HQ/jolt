@@ -229,6 +229,19 @@ pub unsafe extern "C" fn jolt_text_add_number(text: *mut Text, value: f64) {
 ///
 /// `text` must come from [`jolt_text_new`] and not be finished.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_text_add_f32(text: *mut Text, value: f32) {
+    // SAFETY: the caller promises `text` is live.
+    unsafe {
+        (*text)
+            .0
+            .extend_from_slice(number::f32_text(value).as_bytes())
+    };
+}
+
+/// # Safety
+///
+/// `text` must come from [`jolt_text_new`] and not be finished.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_text_add_integer(text: *mut Text, value: i64) {
     // SAFETY: the caller promises `text` is live.
     unsafe { (*text).0.extend_from_slice(value.to_string().as_bytes()) };

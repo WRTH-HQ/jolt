@@ -34,7 +34,7 @@ impl Checker<'_> {
                     GlobalType::Void => Type::Void,
                     GlobalType::SizedNumber => match Integer::named(text) {
                         Some(integer) => Type::Integer(integer),
-                        None => return self.unbuilt(span, &format!("`{text}`")),
+                        None => Type::F32,
                     },
                     GlobalType::Never | GlobalType::Library => {
                         return self.unbuilt(span, &format!("`{text}`"));

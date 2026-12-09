@@ -30,7 +30,7 @@ impl Kind {
     /// one that becomes such a type without being asked.
     pub fn of(ty: Type) -> Option<Self> {
         match ty {
-            Type::Number | Type::Integer(_) | Type::Undecided(_) => Some(Self::Number),
+            Type::Number | Type::F32 | Type::Integer(_) | Type::Undecided(_) => Some(Self::Number),
             Type::Boolean => Some(Self::Boolean),
             Type::String | Type::StringSet(_) => Some(Self::String),
             _ => None,

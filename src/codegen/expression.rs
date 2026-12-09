@@ -34,7 +34,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
                 _ => {
                     let value = literal::number(self.tree.text(*symbol));
-                    self.context.f64_type().const_float(value).into()
+                    let ty = self.llvm_type(ty).into_float_type();
+                    ty.const_float(value).into()
                 }
             },
             Expr::Bool(value) => {
@@ -117,7 +118,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.is_null(*op, value.expect("checked above"))?.into()
                 }
                 // types #numbers
-                BinaryOp::Divide => {
+                BinaryOp::Divide if ty != Type::F32 => {
                     let left = self.as_number(*left)?;
                     let right = self.as_number(*right)?;
                     self.builder
@@ -197,10 +198,8 @@ impl<'ctx> Generator<'ctx, '_> {
     /// The value of a number of any type as a `number`.
     fn as_number(&mut self, id: ExprId) -> Built<FloatValue<'ctx>> {
         let value = self.value(id)?;
-        match self.types.used_as(id) {
-            Type::Integer(integer) => self.to_number(value.into_int_value(), integer),
-            _ => Ok(value.into_float_value()),
-        }
+        let ty = self.types.used_as(id);
+        Ok(self.widen(value, ty, Type::Number)?.into_float_value())
     }
 
     /// Writes a condition. An optional object stands for "is not `null`".
@@ -235,9 +234,10 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             _ => {
                 let change = if op == "++" { 1.0 } else { -1.0 };
-                let change = self.context.f64_type().const_float(change);
+                let before = before.into_float_value();
+                let change = before.get_type().const_float(change);
                 self.builder
-                    .build_float_add(before.into_float_value(), change, "after")?
+                    .build_float_add(before, change, "after")?
                     .into()
             }
         };
@@ -315,10 +315,16 @@ impl<'ctx> Generator<'ctx, '_> {
             BinaryOp::Divide => builder.build_float_div(left, right, "quotient")?.into(),
             BinaryOp::Remainder => builder.build_float_rem(left, right, "remainder")?.into(),
             BinaryOp::Power => {
+                // An `f32` is raised as a `number`, which holds it exactly.
+                let number = self.context.f64_type();
+                let left = builder.build_float_ext(left, number, "base")?;
+                let right = builder.build_float_ext(right, number, "exponent")?;
                 let power = self.runtime.number_power;
                 let call = builder.build_call(power, &[left.into(), right.into()], "power")?;
-                call.try_as_basic_value()
-                    .expect_basic("`jolt_number_power` returns a number")
+                let power = call
+                    .try_as_basic_value()
+                    .expect_basic("`jolt_number_power` returns a number");
+                self.convert(power, Type::Number, ty, span)?
             }
             // A comparison with `NaN` on either side is false.
             BinaryOp::Less => compare(FloatPredicate::OLT)?.into(),
@@ -358,7 +364,7 @@ impl<'ctx> Generator<'ctx, '_> {
         equal: bool,
     ) -> Built<IntValue<'ctx>> {
         match ty {
-            Type::Number => {
+            Type::Number | Type::F32 => {
                 // `NaN` is equal to nothing, itself included.
                 let predicate = if equal {
                     FloatPredicate::OEQ

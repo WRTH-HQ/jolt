@@ -4,6 +4,17 @@
 /// the fewest digits that read back as the same number, and an exponent only
 /// for very large and very small values.
 pub(crate) fn text(value: f64) -> String {
+    written(value, format!("{:e}", value.abs()))
+}
+
+/// An `f32` as text, by the same rules: the fewest digits that read back
+/// as the same `f32`.
+pub(crate) fn f32_text(value: f32) -> String {
+    written(value.into(), format!("{:e}", value.abs()))
+}
+
+/// The text of `value`. `scientific` is its size written by `{:e}`.
+fn written(value: f64, scientific: String) -> String {
     if value.is_nan() {
         return "NaN".to_owned();
     }
@@ -15,9 +26,8 @@ pub(crate) fn text(value: f64) -> String {
         return format!("{sign}Infinity");
     }
 
-    // `{:e}` gives the shortest digits that read back as `value`:
+    // `{:e}` gives the shortest digits that read back as the value:
     // `1.2345e2`.
-    let scientific = format!("{:e}", value.abs());
     let (mantissa, exponent) = scientific
         .split_once('e')
         .expect("`{:e}` writes an exponent");
@@ -59,7 +69,7 @@ pub extern "C" fn jolt_number_power(base: f64, exponent: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{jolt_number_power, text};
+    use super::{f32_text, jolt_number_power, text};
 
     // types #numbers
     #[test]
@@ -88,6 +98,27 @@ mod tests {
         ];
         for (value, expected) in cases {
             assert_eq!(text(value), expected);
+        }
+    }
+
+    // types #numbers
+    #[test]
+    fn an_f32_is_written_as_itself() {
+        let cases = [
+            (0.1, "0.1"),
+            (0.1 + 0.2, "0.3"),
+            (1.0 / 3.0, "0.33333334"),
+            (16_777_216.0, "16777216"),
+            (9.007_199e15, "9007199000000000"),
+            (1e21, "1e+21"),
+            (1e-7, "1e-7"),
+            (-0.0, "0"),
+            (f32::MAX, "3.4028235e+38"),
+            (f32::NAN, "NaN"),
+            (f32::NEG_INFINITY, "-Infinity"),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(f32_text(value), expected);
         }
     }
 

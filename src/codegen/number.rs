@@ -68,6 +68,16 @@ impl<'ctx> Generator<'ctx, '_> {
             (Type::Integer(from), Type::Number) => {
                 Ok(self.to_number(value.into_int_value(), from)?.into())
             }
+            (Type::F32, Type::Number) => {
+                let number = self.context.f64_type();
+                let value = value.into_float_value();
+                Ok(self
+                    .builder
+                    .build_float_ext(value, number, "number")?
+                    .into())
+            }
+            // A literal written as a `number` and used as an `f32`.
+            (Type::Number, Type::F32) => Ok(self.to_f32(value.into_float_value())?.into()),
             (Type::Integer(from), Type::Integer(to)) => {
                 Ok(self.resize(value.into_int_value(), from, to)?.into())
             }
@@ -82,7 +92,7 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             _ => {
                 unreachable!(
-                    "the checker widens only integers, sets of strings and into unions and optionals"
+                    "the checker widens only numbers, sets of strings and into unions and optionals"
                 )
             }
         }
@@ -101,6 +111,12 @@ impl<'ctx> Generator<'ctx, '_> {
             self.builder
                 .build_unsigned_int_to_float(value, number, "number")
         }
+    }
+
+    /// The `f32` nearest to a `number`.
+    fn to_f32(&self, value: FloatValue<'ctx>) -> Built<FloatValue<'ctx>> {
+        let f32 = self.context.f32_type();
+        self.builder.build_float_trunc(value, f32, "f32")
     }
 
     /// The same value in an integer type of another width.
@@ -135,6 +151,23 @@ impl<'ctx> Generator<'ctx, '_> {
             (Type::Number, Type::Integer(to)) => Ok(self
                 .number_to_integer(value.into_float_value(), to, span)?
                 .into()),
+            (Type::F32, Type::Number) | (Type::Number, Type::F32) => self.widen(value, from, to),
+            (Type::Integer(from), Type::F32) => {
+                let (value, f32) = (value.into_int_value(), self.context.f32_type());
+                let converted = if from.is_signed() {
+                    self.builder.build_signed_int_to_float(value, f32, "f32")?
+                } else {
+                    self.builder
+                        .build_unsigned_int_to_float(value, f32, "f32")?
+                };
+                Ok(converted.into())
+            }
+            (Type::F32, Type::Integer(to)) => {
+                let number = self.widen(value, from, Type::Number)?;
+                Ok(self
+                    .number_to_integer(number.into_float_value(), to, span)?
+                    .into())
+            }
             (Type::Integer(from), Type::Integer(to)) => {
                 let value = value.into_int_value();
                 self.guard_range(value, from, to, span)?;
