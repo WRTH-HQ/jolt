@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.19
+
+Three fixes from a review. A loop that changes a narrowed variable only
+with operators such as `+=` and `++` keeps what a check showed, so a
+counter that may be `null` can be checked once and then counted up. `if
+(user)` is accepted where an earlier check already showed the object is
+there. Passing an object with extra fields is now reported as not built,
+where it was reported as a wrong type.
+
+fix:
+- keep narrowing through operators in loops (f997447)
+
+test:
+- narrowing kept by operators, object checked twice (394aa6b)
+
+docs:
+- checks kept by operators, object asked again (02829ee)
+- extra fields not built (1951e0e)
+
 ## v0.1.18
 
 `f32` is built, the last of the number types. Two `f32` values give an
