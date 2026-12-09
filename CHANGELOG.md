@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.51
+
+The right side of `??` may now be a string or a type that a check has
+ruled out of the left side, as in `mode ?? "auto"` after `mode === "auto"`
+returned early. The result is what the left side is declared to hold.
+
+fix:
+- take a ruled-out literal after ?? (935a202)
+
+test:
+- a fallback that a check ruled out (909b535)
+
+docs:
+- what the right side of ?? may be (443b060)
+- drop the note on ?? after a check (9601e3f)
+
 ## v0.1.50
 
 A check on an assignment now narrows the variable when it asks for the
