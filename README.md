@@ -153,5 +153,7 @@ cargo run -- check path/to/file.jolt
 cargo run -- fmt path/to/file.jolt
 ```
 
+Syntax highlighting for VS Code is in [`editors/vscode`](editors/vscode).
+
 `check` reads each file and reports its syntax errors. The tests are the
 Jolt programs under [`tests/`](tests), one folder per rule of the docs.

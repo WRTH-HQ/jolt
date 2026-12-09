@@ -199,7 +199,7 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 
 ## Where the work stands
 
-Step 0, syntax, is being built.
+Every part of step 0, syntax, is built. Step 1, core, is next.
 
 | Part | State |
 | ---- | ----- |
@@ -209,7 +209,7 @@ Step 0, syntax, is being built.
 | `jolt check <file>` | Reports syntax errors only |
 | Tests | Jolt programs under `tests/`, one folder per rule; the reading rules in `tests/reading.rs`; the formatter's layout in `tests/formatting.rs` |
 | Formatter (`jolt fmt`) | Done, with the layout described under [formatting](projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
-| Syntax highlighting | Not started |
+| Syntax highlighting | Done: a TextMate grammar and a VS Code extension in `editors/vscode/`. On GitHub, `.jolt` files are coloured as TypeScript |
 | Code samples in `docs/` as tests | Done for syntax: every `ts` block in `README.md` and `docs/` is read and formatted by `tests/doc_samples.rs`. `...` stands for left-out code |
 
 What the parser does not read, because these documents do not describe it:
