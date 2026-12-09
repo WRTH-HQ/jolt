@@ -1,0 +1,6 @@
+// basics #functions: a path that ends with no `return`
+function sign(n: number): number {
+  if (n > 0) return 1;
+  if (n < 0) return -1;
+  // error: missing-return
+}

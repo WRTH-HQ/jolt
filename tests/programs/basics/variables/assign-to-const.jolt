@@ -1,0 +1,7 @@
+// basics #variables: a `const` is given a second value
+function main() {
+  const limit = 10;
+  // error: assign-to-const
+  limit = 20;
+  console.log(limit);
+}

@@ -1,0 +1,9 @@
+// basics #variables: a function is not a variable
+function add(a: number, b: number): number {
+  return a + b;
+}
+
+function main() {
+  // error: not-assignable
+  add = 3;
+}

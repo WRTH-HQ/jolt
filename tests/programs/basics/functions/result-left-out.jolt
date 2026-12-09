@@ -1,0 +1,9 @@
+// basics #functions: the result type is taken from the `return`
+function double(n: number) {
+  return n * 2;
+}
+
+function main() {
+  const four: number = double(2);
+  console.log(four);
+}

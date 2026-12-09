@@ -1,0 +1,11 @@
+// basics #functions: two functions that call each other, neither with a result type
+function isEven(n: number) {
+  if (n === 0) return true;
+  return isOdd(n - 1);
+}
+
+function isOdd(n: number) {
+  if (n === 0) return false;
+  // error: result-type-needed
+  return isEven(n - 1);
+}

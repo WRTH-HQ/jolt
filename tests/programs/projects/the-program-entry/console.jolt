@@ -1,0 +1,4 @@
+// projects #the-program-entry: `console` with no import
+function main() {
+  console.log("text", 1.5, true);
+}

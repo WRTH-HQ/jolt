@@ -1,0 +1,5 @@
+// basics #variables: a parameter is a variable
+function next(n: number): number {
+  n += 1;
+  return n;
+}

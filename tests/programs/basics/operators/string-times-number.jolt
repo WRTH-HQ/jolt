@@ -1,0 +1,5 @@
+// basics #operators: a string is not read as a number
+function main() {
+  // error: invalid-operand
+  console.log("5" * 2);
+}

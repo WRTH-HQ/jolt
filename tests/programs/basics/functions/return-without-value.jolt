@@ -1,0 +1,6 @@
+// basics #functions: a `return` with no value in a function that returns one
+function half(n: number): number {
+  // error: missing-return
+  if (n === 0) return;
+  return n / 2;
+}

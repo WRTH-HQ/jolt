@@ -1,0 +1,7 @@
+// types #conditions: a `boolean` as a condition
+function main() {
+  const count = 3;
+  if (count > 0) {
+    console.log("some");
+  }
+}

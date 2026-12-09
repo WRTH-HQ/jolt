@@ -1,0 +1,7 @@
+// basics #variables: a variable keeps the type of its first value
+function main() {
+  let count = 0;
+  // error: type-mismatch
+  count = "many";
+  console.log(count);
+}

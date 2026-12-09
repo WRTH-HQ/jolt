@@ -1,0 +1,9 @@
+// basics #operators: arithmetic and comparison on numbers
+function main() {
+  const a = 7;
+  const b = 2;
+  const sum: number = a + b - a * b / a % b ** 2;
+  const smaller: boolean = a < b || a <= b;
+  const same: boolean = a === b && !(a !== b);
+  console.log(sum, smaller, same, a > b ? a : b, -a);
+}

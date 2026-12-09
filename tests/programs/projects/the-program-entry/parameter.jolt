@@ -1,0 +1,5 @@
+// projects #the-program-entry: `main` with a parameter
+// error: invalid-main
+function main(args: string) {
+  console.log(args);
+}

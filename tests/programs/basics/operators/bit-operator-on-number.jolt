@@ -1,0 +1,6 @@
+// basics #operators: a bit operator on a `number`
+function main() {
+  const flags = 6;
+  // error: invalid-operand
+  console.log(flags | 1);
+}

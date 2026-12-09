@@ -1,0 +1,5 @@
+// basics #loops: `break` with no loop around it
+function main() {
+  // error: break-outside-loop
+  break;
+}

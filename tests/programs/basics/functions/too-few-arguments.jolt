@@ -1,0 +1,9 @@
+// basics #functions: a call with an argument missing
+function add(a: number, b: number): number {
+  return a + b;
+}
+
+function main() {
+  // error: wrong-argument-count
+  console.log(add(1));
+}

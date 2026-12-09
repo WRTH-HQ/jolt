@@ -1,0 +1,4 @@
+// basics #functions: a call that returns nothing after `return`
+function log(text: string): void {
+  return console.log(text);
+}

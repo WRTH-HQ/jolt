@@ -1,0 +1,8 @@
+// basics #variables: a `let` is changed
+function main() {
+  let count = 0;
+  count = count + 1;
+  count += 1;
+  count++;
+  console.log(count);
+}

@@ -1,0 +1,5 @@
+// basics #operators: `===` between a number and a string
+function main() {
+  // error: type-mismatch
+  console.log(1 === "1");
+}

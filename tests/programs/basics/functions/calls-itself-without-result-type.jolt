@@ -1,0 +1,6 @@
+// basics #functions: a function that calls itself with no result type written
+function countdown(n: number) {
+  if (n === 0) return 0;
+  // error: result-type-needed
+  return countdown(n - 1);
+}

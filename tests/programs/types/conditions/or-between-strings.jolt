@@ -1,0 +1,8 @@
+// types #conditions: `||` used to fall back from an empty string
+function main() {
+  const name = "";
+  // error: not-a-condition
+  // error: not-a-condition
+  const label = name || "none";
+  console.log(label);
+}

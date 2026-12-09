@@ -1,0 +1,255 @@
+//! The checks on statements.
+
+use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::source::Span;
+use crate::syntax::{
+    Declarator, Expr, ExprId, Item, ItemKind, Pattern, Stmt, StmtId, VariableKind,
+};
+
+use super::checker::{Body, Checker};
+use super::expression::Asked;
+use super::ty::Type;
+
+impl Checker<'_> {
+    /// Checks a statement. Returns whether the statement after it can run.
+    pub(super) fn stmt(&mut self, body: &mut Body, id: StmtId) -> bool {
+        let span = self.tree.stmt_span(id);
+        match self.tree.stmt(id) {
+            Stmt::Error | Stmt::Empty => true,
+            Stmt::Expr(expr) => {
+                self.unused(body, *expr);
+                true
+            }
+            Stmt::Block(stmts) => {
+                let mut reaches_end = true;
+                for &stmt in stmts {
+                    reaches_end &= self.stmt(body, stmt);
+                }
+                reaches_end
+            }
+            Stmt::Item(item) => {
+                self.local_item(body, item);
+                true
+            }
+            Stmt::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.condition(body, *condition, Asked::Test);
+                let then_ends = self.stmt(body, *then);
+                let otherwise_ends = otherwise.is_none_or(|otherwise| self.stmt(body, otherwise));
+                then_ends || otherwise_ends
+            }
+            Stmt::While {
+                condition,
+                body: inner,
+            } => {
+                self.condition(body, *condition, Asked::Test);
+                let left = self.loop_body(body, *inner);
+                left || !self.is_true(*condition)
+            }
+            Stmt::DoWhile {
+                body: inner,
+                condition,
+            } => {
+                let left = self.loop_body(body, *inner);
+                self.condition(body, *condition, Asked::Test);
+                left || !self.is_true(*condition)
+            }
+            Stmt::For {
+                init,
+                condition,
+                step,
+                body: inner,
+            } => {
+                if let Some(init) = init {
+                    self.stmt(body, *init);
+                }
+                if let Some(condition) = condition {
+                    self.condition(body, *condition, Asked::Test);
+                }
+                if let Some(step) = step {
+                    self.expr(body, *step);
+                }
+                let left = self.loop_body(body, *inner);
+                left || condition.is_some_and(|condition| !self.is_true(condition))
+            }
+            Stmt::Return(value) => {
+                self.returned(body, span, *value);
+                false
+            }
+            Stmt::Break => {
+                match body.loops.last_mut() {
+                    Some(left) => *left = true,
+                    None => self.outside_loop(ErrorName::BreakOutsideLoop, span, "break"),
+                }
+                false
+            }
+            Stmt::Continue => {
+                if body.loops.is_empty() {
+                    self.outside_loop(ErrorName::ContinueOutsideLoop, span, "continue");
+                }
+                false
+            }
+            Stmt::Unsafe(_) => self.unbuilt_statement(span, "unsafe", "`unsafe` blocks"),
+            Stmt::ForOf { .. } => self.unbuilt_statement(span, "for", "`for...of` loops"),
+            Stmt::Switch { .. } => self.unbuilt_statement(span, "switch", "`switch`"),
+            Stmt::Import(_) => self.unbuilt_statement(span, "import", "imports"),
+            Stmt::ExportList { .. } => self.unbuilt_statement(span, "export", "export lists"),
+        }
+    }
+
+    /// Reports a statement the checker does not handle, at its first word.
+    fn unbuilt_statement(&mut self, span: Span, word: &str, what: &str) -> bool {
+        let word_span = Span::new(span.start, span.start + word.len() as u32);
+        self.unbuilt(word_span, what);
+        true
+    }
+
+    /// Checks the body of a loop. Returns whether a `break` leaves the loop.
+    fn loop_body(&mut self, body: &mut Body, inner: StmtId) -> bool {
+        body.loops.push(false);
+        self.stmt(body, inner);
+        body.loops.pop().expect("pushed above")
+    }
+
+    fn is_true(&self, condition: ExprId) -> bool {
+        matches!(self.tree.expr(condition), Expr::Bool(true))
+    }
+
+    // basics #loops
+    fn outside_loop(&mut self, name: ErrorName, span: Span, word: &str) {
+        self.diagnostics.push(Diagnostic::new(
+            name,
+            format!("`{word}` is used outside a loop"),
+            span,
+            "there is no loop around this".to_owned(),
+        ));
+    }
+
+    fn local_item(&mut self, body: &mut Body, item: &Item) {
+        if let Some(attribute) = item.attributes.first() {
+            self.unbuilt(attribute.name.span, "attributes");
+            return;
+        }
+        match &item.kind {
+            ItemKind::Variable { kind, declarators } => {
+                for declarator in declarators {
+                    self.declarator(body, *kind, declarator);
+                }
+            }
+            ItemKind::Function { function, .. } => {
+                let span = self.function_span(*function);
+                self.unbuilt(span, "functions declared inside a function");
+            }
+            _ => self.unbuilt_item(item),
+        }
+    }
+
+    // basics #variables
+    fn declarator(&mut self, body: &mut Body, kind: VariableKind, declarator: &Declarator) {
+        let tree = self.tree;
+        let span = tree.pattern_span(declarator.pattern);
+        let Pattern::Name(name) = tree.pattern(declarator.pattern) else {
+            self.unbuilt(span, "declarations that take a value apart");
+            return;
+        };
+        let name = tree.text(name.symbol);
+        let written = declarator.ty.map(|ty| {
+            let type_span = tree.type_span(ty);
+            match self.written_type(ty) {
+                Type::Void => (self.no_value_type(type_span), type_span),
+                written => (written, type_span),
+            }
+        });
+        let ty = match (written, declarator.init) {
+            (Some((expected, type_span)), Some(init)) => {
+                self.expect(body, init, expected, || {
+                    let text = format!("`{name}` is declared as {}", expected.described());
+                    (type_span, text)
+                });
+                expected
+            }
+            (None, Some(init)) => self.value(body, init),
+            (_, None) if kind == VariableKind::Const => {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::ConstWithoutValue,
+                        format!("the constant `{name}` has no value"),
+                        span,
+                        "a `const` is given its value where it is declared".to_owned(),
+                    )
+                    .with_help(format!(
+                        "write `const {name} = ...`, or declare it with `let`"
+                    )),
+                );
+                Type::Error
+            }
+            (_, None) => self.unbuilt(span, "variables declared without a value"),
+        };
+        if let Some(variable) = self.names.binding(declarator.pattern) {
+            self.variables.insert(variable, ty);
+        }
+    }
+
+    // basics #functions
+    fn returned(&mut self, body: &mut Body, span: Span, value: Option<ExprId>) {
+        let tree = self.tree;
+        let name = self.function_name(body.function).to_owned();
+        let source = body
+            .result_source
+            .zip(body.result)
+            .map(|(source, result)| (source, self.result_source_label(body, result)));
+        match (body.result, value) {
+            (None, Some(value)) => {
+                body.result = Some(self.expr(body, value));
+                body.result_source = Some(tree.expr_span(value));
+            }
+            (None, None) => {
+                body.result = Some(Type::Void);
+                body.result_source = Some(span);
+            }
+            (Some(Type::Void), Some(value)) => {
+                let found = self.expr(body, value);
+                if found.fits(Type::Void) {
+                    return;
+                }
+                let mut diagnostic = Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!(
+                        "`{name}` returns nothing, and this `return` gives {}",
+                        found.described()
+                    ),
+                    tree.expr_span(value),
+                    format!("this is {}", found.described()),
+                );
+                if let Some((source, label)) = source {
+                    diagnostic = diagnostic.with_secondary(source, label);
+                }
+                self.diagnostics.push(diagnostic);
+            }
+            (Some(expected), Some(value)) => {
+                self.expect(body, value, expected, || {
+                    source.unwrap_or((span, format!("`{name}` returns {}", expected.described())))
+                });
+            }
+            (Some(Type::Void | Type::Error), None) => {}
+            (Some(expected), None) => {
+                let mut diagnostic = Diagnostic::new(
+                    ErrorName::MissingReturn,
+                    format!(
+                        "`{name}` returns {}, and this `return` gives no value",
+                        expected.described()
+                    ),
+                    span,
+                    "a value is needed here".to_owned(),
+                );
+                if let Some((source, label)) = source {
+                    diagnostic = diagnostic.with_secondary(source, label);
+                }
+                self.diagnostics.push(diagnostic);
+            }
+        }
+    }
+}

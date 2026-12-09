@@ -1,0 +1,375 @@
+//! The checker's tables, and the types of functions.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::names::{Names, VariableId};
+use crate::source::Span;
+use crate::syntax::{
+    FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree, VariableKind,
+};
+
+use super::ty::Type;
+
+/// Checks every function in `tree` and returns what is wrong with them.
+pub fn check(tree: &Tree, names: &Names) -> Vec<Diagnostic> {
+    let mut checker = Checker {
+        tree,
+        names,
+        signatures: HashMap::new(),
+        checked: HashSet::new(),
+        variables: HashMap::new(),
+        diagnostics: Vec::new(),
+    };
+    checker.module();
+    checker.diagnostics
+}
+
+pub(super) struct Checker<'t> {
+    pub tree: &'t Tree,
+    pub names: &'t Names,
+    signatures: HashMap<FunctionId, Signature>,
+    /// The functions whose bodies have been checked, or are being checked.
+    checked: HashSet<FunctionId>,
+    /// The type of each variable whose declaration has been checked.
+    pub variables: HashMap<VariableId, Type>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Signature {
+    /// `None` when the function is written with something the checker does
+    /// not handle. Its body and the calls to it are then left unchecked.
+    pub params: Option<Vec<Type>>,
+    result: ResultState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResultState {
+    /// Not written, and the body has not been checked yet.
+    Unknown,
+    /// Not written, and the body is being checked to find it.
+    Finding,
+    Known(Type),
+}
+
+/// What the checker knows about the function whose body it is in.
+pub(super) struct Body {
+    pub function: FunctionId,
+    /// `None` until the first `return` of a function whose result type is
+    /// not written.
+    pub result: Option<Type>,
+    /// Where `result` comes from: the written type, or the first `return`.
+    pub result_source: Option<Span>,
+    /// One entry per loop around the current statement: whether a `break`
+    /// leaves it.
+    pub loops: Vec<bool>,
+}
+
+impl Checker<'_> {
+    fn module(&mut self) {
+        for &stmt in self.tree.root() {
+            match self.tree.stmt(stmt) {
+                Stmt::Item(item) => self.module_item(item),
+                Stmt::Import(_) => {
+                    self.unbuilt(self.tree.stmt_span(stmt), "imports");
+                }
+                Stmt::ExportList { .. } => {
+                    self.unbuilt(self.tree.stmt_span(stmt), "export lists");
+                }
+                // A statement at the top of a module is reported with the
+                // names.
+                _ => {}
+            }
+        }
+    }
+
+    fn module_item(&mut self, item: &Item) {
+        if let Some(attribute) = item.attributes.first() {
+            self.unbuilt(attribute.name.span, "attributes");
+            return;
+        }
+        match &item.kind {
+            ItemKind::Function {
+                declared: false,
+                function,
+            } => self.function(*function),
+            _ => self.unbuilt_item(item),
+        }
+    }
+
+    /// Reports a declaration the checker does not handle. Uses of its name
+    /// are then left alone.
+    pub(super) fn unbuilt_item(&mut self, item: &Item) {
+        let (span, what) = match &item.kind {
+            // A `let` at the top of a module is reported with the names.
+            ItemKind::Variable {
+                kind: VariableKind::Let,
+                ..
+            } => return,
+            ItemKind::Variable { declarators, .. } => {
+                let pattern = declarators.first().map(|declarator| declarator.pattern);
+                let Some(pattern) = pattern else {
+                    return;
+                };
+                (self.tree.pattern_span(pattern), "module-level constants")
+            }
+            ItemKind::Function { function, .. } => {
+                let name = self.tree.function(*function).name;
+                let Some(name) = name else {
+                    return;
+                };
+                (name.span, "functions declared outside Jolt")
+            }
+            ItemKind::Class(class) => (class.name.span, "classes"),
+            ItemKind::Interface { name, .. } => (name.span, "interfaces"),
+            ItemKind::TypeAlias { name, .. } => (name.span, "type aliases"),
+            ItemKind::Enum { name, .. } => (name.span, "enums"),
+        };
+        self.unbuilt(span, what);
+    }
+
+    pub(super) fn unbuilt(&mut self, span: Span, what: &str) -> Type {
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::NotBuiltYet,
+            format!("the compiler does not handle {what} yet"),
+            span,
+            "not compiled by this version of `jolt`".to_owned(),
+        ));
+        Type::Error
+    }
+
+    pub(super) fn signature(&mut self, id: FunctionId) -> &Signature {
+        if !self.signatures.contains_key(&id) {
+            let signature = self.read_signature(id);
+            self.signatures.insert(id, signature);
+        }
+        &self.signatures[&id]
+    }
+
+    fn read_signature(&mut self, id: FunctionId) -> Signature {
+        let function = self.tree.function(id);
+        let mut handled = true;
+        if function.is_async {
+            let span = function.name.map(|name| name.span);
+            self.unbuilt(span.unwrap_or(self.function_span(id)), "`async` functions");
+            handled = false;
+        }
+        if let Some(type_param) = function.type_params.first() {
+            self.unbuilt(type_param.name.span, "functions with type parameters");
+            handled = false;
+        }
+
+        let mut params = Vec::new();
+        for param in &function.params {
+            let span = self.tree.pattern_span(param.pattern);
+            let unbuilt = if param.mode.is_some() {
+                Some("`mut` and `own` parameters")
+            } else if param.rest {
+                Some("rest parameters")
+            } else if param.default.is_some() {
+                Some("parameters with a default")
+            } else if !matches!(self.tree.pattern(param.pattern), Pattern::Name(_)) {
+                Some("parameters that take a value apart")
+            } else {
+                None
+            };
+            if let Some(what) = unbuilt {
+                self.unbuilt(span, what);
+                handled = false;
+                continue;
+            }
+            let ty = match param.ty {
+                Some(ty) => self.written_type(ty),
+                None => self.parameter_needs_type(span),
+            };
+            let ty = if ty == Type::Void {
+                self.no_value_type(param.ty.map_or(span, |ty| self.tree.type_span(ty)))
+            } else {
+                ty
+            };
+            if let Some(variable) = self.names.binding(param.pattern) {
+                self.variables.insert(variable, ty);
+            }
+            params.push(ty);
+        }
+
+        let result = match &function.result {
+            Some(result) if result.is_ref => {
+                ResultState::Known(self.unbuilt(self.tree.type_span(result.ty), "`ref` results"))
+            }
+            Some(result) => ResultState::Known(self.written_type(result.ty)),
+            None => ResultState::Unknown,
+        };
+        Signature {
+            params: handled.then_some(params),
+            result,
+        }
+    }
+
+    // basics #functions
+    fn parameter_needs_type(&mut self, span: Span) -> Type {
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::ParameterNeedsType,
+                "a parameter needs a type".to_owned(),
+                span,
+                "no type is written for this parameter".to_owned(),
+            )
+            .with_help("write the type after the name, as in `count: number`".to_owned()),
+        );
+        Type::Error
+    }
+
+    pub(super) fn no_value_type(&mut self, span: Span) -> Type {
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::NoValue,
+            "`void` is not the type of a value".to_owned(),
+            span,
+            "only the result of a function can be `void`".to_owned(),
+        ));
+        Type::Error
+    }
+
+    /// Where a message about a whole function points: its name, or the
+    /// start of its body when it has none.
+    pub(super) fn function_span(&self, id: FunctionId) -> Span {
+        let function = self.tree.function(id);
+        if let Some(name) = function.name {
+            return name.span;
+        }
+        match function.body {
+            FunctionBody::Block(body) => self.tree.stmt_span(body),
+            FunctionBody::Expr(body) => self.tree.expr_span(body),
+            FunctionBody::None => Span::new(0, 0),
+        }
+    }
+
+    pub(super) fn function_name(&self, id: FunctionId) -> &str {
+        let name = self.tree.function(id).name;
+        name.map_or("the function", |name| self.tree.text(name.symbol))
+    }
+
+    /// The type a call to `id` gives. `None` when the result type is not
+    /// written and the body that would give it is the one being checked.
+    pub(super) fn result(&mut self, id: FunctionId) -> Option<Type> {
+        if self.signature(id).result == ResultState::Unknown {
+            self.function(id);
+        }
+        match self.signature(id).result {
+            ResultState::Known(ty) => Some(ty),
+            ResultState::Unknown | ResultState::Finding => None,
+        }
+    }
+
+    /// Checks the body of a function, once.
+    fn function(&mut self, id: FunctionId) {
+        if !self.checked.insert(id) {
+            return;
+        }
+        let signature = self.signature(id).clone();
+        let function = self.tree.function(id);
+        let FunctionBody::Block(block) = function.body else {
+            return;
+        };
+        let written = match signature.result {
+            ResultState::Known(ty) => Some(ty),
+            ResultState::Unknown | ResultState::Finding => None,
+        };
+        if signature.params.is_none() {
+            self.set_result(id, ResultState::Known(written.unwrap_or(Type::Error)));
+            return;
+        }
+        if written.is_none() {
+            self.set_result(id, ResultState::Finding);
+        }
+
+        let result_type = function.result.as_ref().map(|result| result.ty);
+        let mut body = Body {
+            function: id,
+            result: written,
+            result_source: result_type.map(|ty| self.tree.type_span(ty)),
+            loops: Vec::new(),
+        };
+        let reaches_end = self.stmt(&mut body, block);
+        let result = body.result.unwrap_or(Type::Void);
+        if reaches_end && !matches!(result, Type::Void | Type::Error) {
+            self.missing_return(&body, block, result);
+        }
+        self.set_result(id, ResultState::Known(result));
+        self.check_main(id, result);
+    }
+
+    fn set_result(&mut self, id: FunctionId, result: ResultState) {
+        let signature = self.signatures.get_mut(&id);
+        signature
+            .expect("the signature is read before the body")
+            .result = result;
+    }
+
+    // basics #functions
+    fn missing_return(&mut self, body: &Body, block: StmtId, result: Type) {
+        let name = self.function_name(body.function);
+        let end = self.tree.stmt_span(block).end;
+        let mut diagnostic = Diagnostic::new(
+            ErrorName::MissingReturn,
+            format!(
+                "`{name}` returns {}, and its end can be reached without a `return`",
+                result.described()
+            ),
+            Span::new(end.saturating_sub(1), end),
+            "the function can end here with no value to return".to_owned(),
+        );
+        if let Some(source) = body.result_source {
+            diagnostic = diagnostic.with_secondary(source, self.result_source_label(body, result));
+        }
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// The label for the place a function's result type comes from.
+    pub(super) fn result_source_label(&self, body: &Body, result: Type) -> String {
+        let name = self.function_name(body.function);
+        if self.tree.function(body.function).result.is_some() {
+            format!("`{name}` is declared to return {}", result.described())
+        } else {
+            format!(
+                "this `return` makes the result of `{name}` {}",
+                result.described()
+            )
+        }
+    }
+
+    // projects #the-program-entry
+    fn check_main(&mut self, id: FunctionId, result: Type) {
+        let function = self.tree.function(id);
+        if self.function_name(id) != "main" {
+            return;
+        }
+        if let Some(param) = function.params.first() {
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::InvalidMain,
+                    "`main` takes no parameters".to_owned(),
+                    self.tree.pattern_span(param.pattern),
+                    "nothing calls `main` with a value".to_owned(),
+                )
+                .with_help("the words of the command line are in `process.argv`".to_owned()),
+            );
+        }
+        if !matches!(result, Type::Void | Type::Error) {
+            let span = match &function.result {
+                Some(written) => self.tree.type_span(written.ty),
+                None => self.function_span(id),
+            };
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidMain,
+                format!(
+                    "`main` returns nothing or a `Result`, and this one returns {}",
+                    result.described()
+                ),
+                span,
+                "nothing uses a value returned by `main`".to_owned(),
+            ));
+        }
+    }
+}

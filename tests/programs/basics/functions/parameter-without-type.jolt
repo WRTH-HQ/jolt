@@ -1,0 +1,5 @@
+// basics #functions: a parameter with no type
+// error: parameter-needs-type
+function show(text) {
+  console.log(text);
+}

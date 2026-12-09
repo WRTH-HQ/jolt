@@ -1,0 +1,6 @@
+// basics #operators: `? :` with two values of different types
+function main() {
+  const big = true;
+  // error: type-mismatch
+  console.log(big ? 1 : "small");
+}

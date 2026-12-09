@@ -1,0 +1,4 @@
+// projects #the-program-entry: `main` that returns nothing
+function main(): void {
+  console.log("started");
+}

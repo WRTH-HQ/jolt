@@ -1,0 +1,5 @@
+// basics #variables: a `const` with no value
+function main() {
+  // error: const-without-value
+  const empty;
+}

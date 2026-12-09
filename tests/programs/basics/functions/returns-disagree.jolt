@@ -1,0 +1,6 @@
+// basics #functions: a `return` of another type than the first
+function describe(n: number) {
+  if (n > 0) return "positive";
+  // error: type-mismatch
+  return n;
+}

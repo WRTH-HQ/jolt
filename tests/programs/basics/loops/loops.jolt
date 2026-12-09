@@ -1,0 +1,16 @@
+// basics #loops: `while`, `do...while` and `for` with `break` and `continue`
+function main() {
+  let total = 0;
+  for (let i = 0; i < 10; i++) {
+    if (i % 2 === 0) continue;
+    total += i;
+  }
+  while (total > 10) {
+    total -= 10;
+  }
+  do {
+    total++;
+    if (total > 100) break;
+  } while (total < 20);
+  console.log(total);
+}

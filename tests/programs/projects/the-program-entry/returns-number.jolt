@@ -1,0 +1,5 @@
+// projects #the-program-entry: `main` that returns a number
+// error: invalid-main
+function main(): number {
+  return 1;
+}

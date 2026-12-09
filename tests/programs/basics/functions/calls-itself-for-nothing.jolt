@@ -1,0 +1,6 @@
+// basics #functions: a function that calls itself and does not use the value
+function countdown(n: number) {
+  if (n === 0) return;
+  console.log(n);
+  countdown(n - 1);
+}
