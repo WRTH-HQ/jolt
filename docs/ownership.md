@@ -165,6 +165,17 @@ draft = { name: "bob", age: 41 };
 console.log(draft.name);        // fine: `draft` holds a new object
 ```
 
+An object picked with `? :` or `??` is used from the side that is picked.
+It is lent, changed, moved or returned as a name is, and no copy is made.
+Which side is picked is known only when the program runs, so every rule
+holds for each side:
+
+```ts
+birthday(a.age > b.age ? a : b);      // lends `a` or `b`, and changes it
+team.lead = a.age > b.age ? a : b;    // moves `a` or `b`
+console.log(a.name);                  // error: `a` may have moved into `team.lead`
+```
+
 A function that keeps part of a parameter keeps the parameter: the whole
 argument moves in, and what the function does not keep is freed.
 
