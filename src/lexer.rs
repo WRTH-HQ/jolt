@@ -226,11 +226,15 @@ impl Lexer<'_> {
                 }
                 Some('\\') => {
                     self.offset += 1;
-                    if let Some(escaped) = self.peek() {
+                    if self.rest().starts_with("\r\n") {
+                        self.offset += 2;
+                    } else if let Some(escaped) = self.peek() {
                         self.offset += escaped.len_utf8();
                     }
                 }
-                Some(character) if character != '\n' => self.offset += character.len_utf8(),
+                Some(character) if !matches!(character, '\n' | '\r') => {
+                    self.offset += character.len_utf8();
+                }
                 _ => {
                     self.error(
                         ErrorName::UnterminatedString,

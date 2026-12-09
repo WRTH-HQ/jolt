@@ -38,10 +38,25 @@ pub fn whole(text: &str) -> Option<i128> {
     Some(i128::from_str_radix(digits, radix).unwrap_or(i128::MAX))
 }
 
-/// An escape that stands for no character, as a range of bytes in the
-/// literal.
+/// An escape that stands for no character.
 #[derive(Debug, PartialEq, Eq)]
-pub struct InvalidEscape(pub Range<usize>);
+pub struct InvalidEscape {
+    /// Where the escape is, in bytes of the literal.
+    pub range: Range<usize>,
+    pub kind: EscapeKind,
+}
+
+/// Why an escape stands for no character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscapeKind {
+    /// The digits after `\x` or `\u` are missing, or name no character.
+    Code,
+    /// One half of a character written as two `\u` escapes, without the
+    /// other.
+    HalfPair,
+    /// A digit, other than a `\0` with no digit behind it.
+    Digit,
+}
 
 /// The text of a string literal. `literal` is the literal with its quotes.
 pub fn string(literal: &str) -> Result<String, InvalidEscape> {
@@ -63,65 +78,116 @@ fn text_before(literal: &str, end: usize) -> Result<String, InvalidEscape> {
     let mut text = String::with_capacity(end);
     let mut at = 1;
     while at < end {
-        let character = literal[at..end]
-            .chars()
-            .next()
-            .expect("`at` is before the end");
+        let rest = &literal[at..end];
+        let character = rest.chars().next().expect("`at` is before the end");
         at += character.len_utf8();
-        if character != '\\' {
-            text.push(character);
-            continue;
-        }
-        let start = at - 1;
-        let Some(escape) = literal[at..end].chars().next() else {
-            return Err(InvalidEscape(start..at));
-        };
-        at += escape.len_utf8();
-        let tail = &literal[at..end];
-        let (digits, length) = match escape {
-            'x' => (tail.get(..2), 2),
-            'u' => match tail.strip_prefix('{') {
-                Some(braced) => {
-                    let digits = braced.split_once('}').map(|(digits, _)| digits);
-                    (digits, digits.map_or(1, |digits| digits.len() + 2))
-                }
-                None => (tail.get(..4), 4),
-            },
-            _ => {
-                text.extend(short_escape(escape));
-                continue;
+        match character {
+            '\\' => {
+                let (escaped, length) = escape(&rest[1..]).map_err(|(length, kind)| {
+                    let range = at - 1..at + length;
+                    InvalidEscape { range, kind }
+                })?;
+                text.extend(escaped);
+                at += length;
             }
-        };
-        let code = digits.filter(|digits| digits.chars().all(|c| c.is_ascii_hexdigit()));
-        let code = code.and_then(|digits| u32::from_str_radix(digits, 16).ok());
-        let Some(character) = code.and_then(char::from_u32) else {
-            return Err(InvalidEscape(start..(at + length).min(end)));
-        };
-        text.push(character);
-        at += length;
+            // A line break in a template string is one `\n`.
+            '\r' => {
+                text.push('\n');
+                at += usize::from(rest[1..].starts_with('\n'));
+            }
+            _ => text.push(character),
+        }
     }
     Ok(text)
 }
 
-/// What the character after a `\\` stands for. `None` for a line break:
-/// a `\\` before one joins the two lines.
-fn short_escape(escape: char) -> Option<char> {
-    match escape {
+/// An escape that stands for no character: how many bytes after the `\\`
+/// belong to it, and why.
+type Unread = (usize, EscapeKind);
+
+/// What an escape stands for, and how many bytes it takes. `tail` is the
+/// text after the `\\`. An escape that stands for no character gives the
+/// bytes to point at.
+fn escape(tail: &str) -> Result<(Option<char>, usize), Unread> {
+    let Some(first) = tail.chars().next() else {
+        return Err((0, EscapeKind::Code));
+    };
+    let after = &tail[first.len_utf8()..];
+    let next_is_digit = after.starts_with(|c: char| c.is_ascii_digit());
+    let character = match first {
+        'x' => return code(tail, 1, 2),
+        'u' if after.starts_with('{') => {
+            let digits = after[1..].split_once('}').map(|(digits, _)| digits);
+            let length = digits.map_or(2, |digits| digits.len() + 3);
+            let code = digits.and_then(hex).ok_or((length, EscapeKind::Code))?;
+            let character = with_code(code).map_err(|kind| (length, kind))?;
+            return Ok((Some(character), length));
+        }
+        'u' => return pair(tail).unwrap_or_else(|| code(tail, 1, 4)),
+        '0' if !next_is_digit => Some('\0'),
+        '0' => return Err((2, EscapeKind::Digit)),
+        '1'..='9' => return Err((1, EscapeKind::Digit)),
         'n' => Some('\n'),
         't' => Some('\t'),
         'r' => Some('\r'),
         'b' => Some('\u{8}'),
         'f' => Some('\u{c}'),
         'v' => Some('\u{b}'),
-        '0' => Some('\0'),
-        '\n' => None,
+        // A `\\` before a line break joins the two lines.
+        '\r' if after.starts_with('\n') => return Ok((None, 2)),
+        '\n' | '\r' | '\u{2028}' | '\u{2029}' => None,
         other => Some(other),
+    };
+    Ok((character, first.len_utf8()))
+}
+
+/// The character with the code that `count` hex digits give, `from` bytes
+/// into `tail`.
+fn code(tail: &str, from: usize, count: usize) -> Result<(Option<char>, usize), Unread> {
+    let written: usize = tail[from..].chars().take(count).map(char::len_utf8).sum();
+    let length = from + written;
+    let digits = Some(&tail[from..length]).filter(|digits| digits.len() == count);
+    let code = digits.and_then(hex).ok_or((length, EscapeKind::Code))?;
+    let character = with_code(code).map_err(|kind| (length, kind))?;
+    Ok((Some(character), length))
+}
+
+/// The character that `\uD83D\uDE00` stands for: two halves, each of
+/// four hex digits. `tail` is the text after the first `\\`. `None` when
+/// `tail` does not start with the first half of a pair.
+fn pair(tail: &str) -> Option<Result<(Option<char>, usize), Unread>> {
+    let high = hex(tail.get(1..5)?).filter(|high| (0xD800..0xDC00).contains(high))?;
+    let low = tail
+        .get(5..11)
+        .and_then(|low| hex(low.strip_prefix("\\u")?));
+    let Some(low) = low.filter(|low| (0xDC00..0xE000).contains(low)) else {
+        return Some(Err((5, EscapeKind::HalfPair)));
+    };
+    let code = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00);
+    let character = char::from_u32(code).expect("two halves give a character");
+    Some(Ok((Some(character), 11)))
+}
+
+/// The number that hex digits give.
+fn hex(digits: &str) -> Option<u32> {
+    let all_hex = digits.chars().all(|digit| digit.is_ascii_hexdigit());
+    if digits.is_empty() || !all_hex {
+        return None;
     }
+    u32::from_str_radix(digits, 16).ok()
+}
+
+fn with_code(code: u32) -> Result<char, EscapeKind> {
+    let kind = match code {
+        0xD800..0xE000 => EscapeKind::HalfPair,
+        _ => EscapeKind::Code,
+    };
+    char::from_u32(code).ok_or(kind)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{InvalidEscape, number, string, template_piece, whole};
+    use super::{EscapeKind, InvalidEscape, number, string, template_piece, whole};
 
     // types #primitive-types
     #[test]
@@ -170,7 +236,8 @@ mod tests {
             (r#""quote \" and \\""#, "quote \" and \\"),
             (r#""\x41B\u{1F600}!""#, "AB\u{1F600}!"),
             (r#""héllo \u{e9}""#, "h\u{e9}llo \u{e9}"),
-            ("\"two \\\nlines\"", "two lines"),
+            (r#""\uD83D\uDE00 \ud83d\ude00""#, "\u{1F600} \u{1F600}"),
+            (r#""a\0b""#, "a\0b"),
             (r#""\q""#, "q"),
         ];
         for (literal, expected) in cases {
@@ -182,15 +249,25 @@ mod tests {
     #[test]
     fn escapes_that_stand_for_no_character_are_found() {
         let cases = [
-            (r#""\xZZ""#, 1..5),
-            (r#""ab\u12""#, 3..7),
-            (r#""\u{110000}""#, 1..11),
-            (r#""\u{}""#, 1..5),
-            (r#""\uD800""#, 1..7),
-            (r#""\x41\u{""#, 5..8),
+            (r#""\xZZ""#, 1..5, EscapeKind::Code),
+            (r#""ab\u12""#, 3..7, EscapeKind::Code),
+            (r#""\u{110000}""#, 1..11, EscapeKind::Code),
+            (r#""\u{}""#, 1..5, EscapeKind::Code),
+            (r#""\x41\u{""#, 5..8, EscapeKind::Code),
+            (r#""\x€""#, 1..6, EscapeKind::Code),
+            (r#""\xaé""#, 1..6, EscapeKind::Code),
+            (r#""\u123é""#, 1..8, EscapeKind::Code),
+            (r#""\uD800""#, 1..7, EscapeKind::HalfPair),
+            (r#""\uDE00\uD83D""#, 1..7, EscapeKind::HalfPair),
+            (r#""\uD83D\u0041""#, 1..7, EscapeKind::HalfPair),
+            (r#""\u{D800}""#, 1..9, EscapeKind::HalfPair),
+            (r#""a\1""#, 2..4, EscapeKind::Digit),
+            (r#""\01""#, 1..4, EscapeKind::Digit),
+            (r#""\8""#, 1..3, EscapeKind::Digit),
         ];
-        for (literal, range) in cases {
-            assert_eq!(string(literal), Err(InvalidEscape(range)), "{literal}");
+        for (literal, range, kind) in cases {
+            let expected = Err(InvalidEscape { range, kind });
+            assert_eq!(string(literal), expected, "{literal}");
         }
     }
 
@@ -201,6 +278,34 @@ mod tests {
         assert_eq!(template_piece("`head ${").as_deref(), Ok("head "));
         assert_eq!(template_piece("} middle ${").as_deref(), Ok(" middle "));
         assert_eq!(template_piece("}\\n\\`\\${`").as_deref(), Ok("\n`${"));
-        assert_eq!(template_piece("}\\xZZ`"), Err(InvalidEscape(1..5)));
+        let expected = Err(InvalidEscape {
+            range: 1..5,
+            kind: EscapeKind::Code,
+        });
+        assert_eq!(template_piece("}\\xZZ`"), expected);
+    }
+
+    // types #strings
+    #[test]
+    fn a_line_break_in_a_template_is_one_character() {
+        assert_eq!(
+            template_piece("`a\r\nb\rc\nd`").as_deref(),
+            Ok("a\nb\nc\nd")
+        );
+        assert_eq!(template_piece("`a\\r\\n`").as_deref(), Ok("a\r\n"));
+    }
+
+    // types #strings
+    #[test]
+    fn a_line_that_ends_with_its_mark_joins_the_next() {
+        let cases = [
+            "\"two \\\nlines\"",
+            "\"two \\\r\nlines\"",
+            "\"two \\\rlines\"",
+            "\"two \\\u{2028}lines\"",
+        ];
+        for literal in cases {
+            assert_eq!(string(literal).as_deref(), Ok("two lines"), "{literal:?}");
+        }
     }
 }

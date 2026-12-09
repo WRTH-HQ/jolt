@@ -2,7 +2,7 @@
 //! with `+`.
 
 use crate::diagnostic::{Diagnostic, ErrorName};
-use crate::literal::{self, InvalidEscape};
+use crate::literal::{self, EscapeKind, InvalidEscape};
 use crate::source::Span;
 use crate::syntax::{ExprId, Name};
 
@@ -41,23 +41,36 @@ impl Checker<'_> {
     /// Reports an escape that stands for no character. `literal` is where
     /// the literal or the template piece with the escape is written.
     fn invalid_escape(&mut self, literal: Span, escape: &InvalidEscape) -> Type {
-        let InvalidEscape(range) = escape;
+        let InvalidEscape { range, kind } = escape;
         let escape = Span::new(
             literal.start + range.start as u32,
             literal.start + range.end as u32,
         );
+        let (label, help) = match kind {
+            EscapeKind::Code => (
+                "not a character",
+                "after `\\x` come two hex digits, and after `\\u` four, or a code point \
+                 inside `{}`; write `\\\\` for a `\\` itself",
+            ),
+            EscapeKind::HalfPair => (
+                "one half of a character",
+                "write both halves, as in `\\uD83D\\uDE00`, or the whole character, as in \
+                 `\\u{1F600}`",
+            ),
+            EscapeKind::Digit => (
+                "a digit cannot follow `\\`",
+                "only `\\0` starts with a digit, and no digit comes after it; write a \
+                 character by its number as in `\\x07`, and `\\\\` for a `\\` itself",
+            ),
+        };
         self.diagnostics.push(
             Diagnostic::new(
                 ErrorName::InvalidEscape,
                 "this escape stands for no character".to_owned(),
                 escape,
-                "not a character".to_owned(),
+                label.to_owned(),
             )
-            .with_help(
-                "after `\\x` come two hex digits, and after `\\u` four, or any number inside \
-                 `{}`; write `\\\\` for a `\\` itself"
-                    .to_owned(),
-            ),
+            .with_help(help.to_owned()),
         );
         Type::Error
     }
