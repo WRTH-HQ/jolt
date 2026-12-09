@@ -1,0 +1,31 @@
+// types #union-types: `!`, `=== false` and `switch` on a `true` or `false` field narrow
+type Loaded = { ok: true; text: string } | { ok: false; code: number };
+
+function code(result: Loaded): number {
+  if (!result.ok) {
+    return result.code;
+  }
+  return result.text === "" ? 1 : 0;
+}
+
+function failed(result: Loaded): boolean {
+  return result.ok === false && result.code > 0;
+}
+
+function word(result: Loaded): string {
+  switch (result.ok) {
+    case true:
+      return result.text;
+    case false:
+      return `error ${result.code}`;
+  }
+}
+
+function main() {
+  // prints: 0 7
+  console.log(code({ ok: true, text: "x" }), code({ ok: false, code: 7 }));
+  // prints: false true
+  console.log(failed({ ok: true, text: "x" }), failed({ ok: false, code: 7 }));
+  // prints: x error 7
+  console.log(word({ ok: true, text: "x" }), word({ ok: false, code: 7 }));
+}

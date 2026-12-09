@@ -1,0 +1,5 @@
+// types #union-types: `true` and `false` do not tell three objects apart
+// error: ambiguous-union
+type Three = { ok: true; a: u8 } | { ok: false } | { ok: true };
+
+function main() {}

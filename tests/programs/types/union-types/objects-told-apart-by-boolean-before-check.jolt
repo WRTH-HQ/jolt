@@ -1,0 +1,14 @@
+// types #union-types: a field of one of two objects told apart by `true` and `false` needs a check
+type Loaded = { ok: true; text: string } | { ok: false; reason: string };
+
+function text(result: Loaded): string {
+  // error: unknown-member
+  return result.text;
+}
+
+function flip(result: Loaded) {
+  // error: readonly-field
+  result.ok = false;
+}
+
+function main() {}
