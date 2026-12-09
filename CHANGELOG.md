@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.43
+
+A parameter can now have a default, as in `function greet(name =
+"world")`. The default is used when a call leaves the argument out or
+gives `null`, it may use the parameters before it, and a literal default
+gives the parameter its type.
+
+feat:
+- parameters with a default (395ffe3)
+
+test:
+- parameters with a default (b65fade)
+
+docs:
+- parameters with a default (1ea2891)
+- list enums and rest parameters as not built (fa64d56)
+
 ## v0.1.42
 
 `console.log(user, rename(user))` now prints `user` with its new name, as
