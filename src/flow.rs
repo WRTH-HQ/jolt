@@ -26,13 +26,39 @@ pub(crate) struct Done {
 /// A function and the number of one of its parameters.
 pub(crate) type Parameter = (FunctionId, usize);
 
+/// What a `const` is declared with, when that has a name.
+#[derive(Debug)]
+enum Origin {
+    Path(Path),
+    /// The result of a call of `function`. `args` are the arguments that
+    /// name a place, each with the number of its parameter.
+    Result {
+        function: FunctionId,
+        args: Vec<(usize, Path)>,
+    },
+}
+
+/// A place that a path can name once its second names are followed back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Source {
+    pub path: Path,
+    /// Whether the path names this place itself. When not, it names a
+    /// place somewhere inside this one: it came out of a function that
+    /// was passed this place and returned a borrow.
+    pub exact: bool,
+}
+
 /// The flow of every function of one file.
 #[derive(Debug, Default)]
 pub struct Flows {
     pub(crate) functions: Vec<(FunctionId, Flow)>,
     parameter_of: HashMap<VariableId, Parameter>,
-    /// The path each `const` declared with one is declared with.
-    named: HashMap<VariableId, Path>,
+    /// What each `const` declared with a path or with a call is declared
+    /// with.
+    origins: HashMap<VariableId, Origin>,
+    /// For each function that returns a borrow, the parameters its result
+    /// can be a part of.
+    result_from: HashMap<FunctionId, Vec<usize>>,
     /// For each parameter, the parameters passed on to it and where.
     passed_from: HashMap<Parameter, Vec<(Parameter, Span)>>,
     changed: HashMap<Parameter, Done>,
@@ -64,20 +90,15 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
         flows.functions.push((function, flow));
     }
 
-    let mut named = HashMap::new();
-    for step in flows.steps() {
-        if let Step::Named { name, path, .. } = step {
-            named.insert(*name, path.clone());
-        }
-    }
-    flows.named = named;
+    flows.origins = origins(&flows);
+    flows.result_from = result_from(&flows);
 
     let mut changed = HashMap::new();
     let mut passed_from: HashMap<Parameter, Vec<(Parameter, Span)>> = HashMap::new();
     for step in flows.steps() {
         match step {
             Step::Change { path, at } => {
-                if let Some(parameter) = flows.parameter(flows.first_name(path).root) {
+                for parameter in flows.parameters_named(path) {
                     first_done(&mut changed, parameter, tree.expr_span(*at));
                 }
             }
@@ -87,18 +108,87 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
                 function,
                 param,
             } => {
-                if let Some(parameter) = flows.parameter(flows.first_name(path).root) {
+                for parameter in flows.parameters_named(path) {
                     let passed = passed_from.entry((*function, *param)).or_default();
                     passed.push((parameter, tree.expr_span(*at)));
                 }
             }
-            Step::Set { .. } | Step::Read { .. } | Step::Take { .. } | Step::Named { .. } => {}
+            Step::Set { .. }
+            | Step::Read { .. }
+            | Step::Take { .. }
+            | Step::Named { .. }
+            | Step::NamedResult { .. } => {}
         }
     }
     flows.passed_from = passed_from;
     flows.passed_on(&mut changed);
     flows.changed = changed;
     flows
+}
+
+fn origins(flows: &Flows) -> HashMap<VariableId, Origin> {
+    let mut origins = HashMap::new();
+    for (_, flow) in &flows.functions {
+        for step in flow.blocks.iter().flat_map(|block| &block.steps) {
+            match step {
+                Step::Named { name, path, .. } => {
+                    origins.insert(*name, Origin::Path(path.clone()));
+                }
+                Step::NamedResult { name, call, .. } => {
+                    let call = &flow.calls[*call];
+                    let args = call.passed.iter();
+                    let origin = Origin::Result {
+                        function: call.function,
+                        args: args
+                            .map(|(path, _, param)| (*param, path.clone()))
+                            .collect(),
+                    };
+                    origins.insert(*name, origin);
+                }
+                _ => {}
+            }
+        }
+    }
+    origins
+}
+
+/// The parameters each function's result can be a part of: those it
+/// returns, whole or in part, under any name. A result named after the
+/// result of another function depends on what that one returns, so this
+/// goes round until nothing is added.
+// ownership #3
+fn result_from(flows: &Flows) -> HashMap<FunctionId, Vec<usize>> {
+    let mut result_from: HashMap<FunctionId, Vec<usize>> = HashMap::new();
+    loop {
+        let mut added = false;
+        for (function, flow) in &flows.functions {
+            for step in flow.blocks.iter().flat_map(|block| &block.steps) {
+                let Step::Take {
+                    path,
+                    into: Taker::Return,
+                    ..
+                } = step
+                else {
+                    continue;
+                };
+                let mut sources = Vec::new();
+                flows.add_sources(&result_from, path.clone(), true, &|_| true, &mut sources);
+                for source in sources {
+                    let Some((of, param)) = flows.parameter(source.path.root) else {
+                        continue;
+                    };
+                    let params = result_from.entry(*function).or_default();
+                    if of == *function && !params.contains(&param) {
+                        params.push(param);
+                        added = true;
+                    }
+                }
+            }
+        }
+        if !added {
+            return result_from;
+        }
+    }
 }
 
 /// Records that `parameter` has something done to it at `at`, unless an
@@ -121,41 +211,101 @@ impl Flows {
         blocks.flat_map(|block| &block.steps)
     }
 
-    /// The path as it is written from the variable that is not itself a
-    /// `const` declared with a path: with `const home = user.home`,
-    /// `home.city` is `user.home.city`.
-    // ownership #1
-    pub(crate) fn first_name(&self, path: &Path) -> Path {
-        self.first_name_through(path, |_| true)
-    }
-
-    /// The path as [`Flows::first_name`] gives it, written from the first
-    /// variable that `is_second_name` is false for: a `const` that holds
-    /// a copy is no second name for what it was copied from.
-    // ownership #1
-    pub(crate) fn first_name_through(
+    /// The places `path` can name, each written from a variable that is
+    /// not itself a second name: with `const home = user.home`,
+    /// `home.city` is `user.home.city`. `is_second_name` says of a `const`
+    /// declared with a place or a call whether it is another name for an
+    /// object, and not a copy or an owner of its own.
+    // ownership #1, ownership #3
+    pub(crate) fn sources(
         &self,
         path: &Path,
         is_second_name: impl Fn(VariableId) -> bool,
-    ) -> Path {
-        let mut path = path.clone();
-        // A declaration is written above its uses, so this ends.
-        while let Some(declared_with) = self.named.get(&path.root)
-            && is_second_name(path.root)
-        {
-            let mut fields = declared_with.fields.clone();
-            fields.append(&mut path.fields);
-            path = Path {
-                root: declared_with.root,
-                fields,
-            };
-        }
-        path
+    ) -> Vec<Source> {
+        let mut sources = Vec::new();
+        let path = path.clone();
+        self.add_sources(&self.result_from, path, true, &is_second_name, &mut sources);
+        sources
     }
 
-    /// The path a `const` is declared with, when it is declared with one.
-    pub(crate) fn declared_with(&self, name: VariableId) -> Option<&Path> {
-        self.named.get(&name)
+    fn add_sources(
+        &self,
+        result_from: &HashMap<FunctionId, Vec<usize>>,
+        mut path: Path,
+        exact: bool,
+        is_second_name: &dyn Fn(VariableId) -> bool,
+        sources: &mut Vec<Source>,
+    ) {
+        let origin = self.origins.get(&path.root);
+        // A declaration is written above its uses, so this ends.
+        match origin.filter(|_| is_second_name(path.root)) {
+            Some(Origin::Path(declared_with)) => {
+                let mut fields = declared_with.fields.clone();
+                if exact {
+                    fields.append(&mut path.fields);
+                }
+                let root = declared_with.root;
+                let path = Path { root, fields };
+                self.add_sources(result_from, path, exact, is_second_name, sources);
+            }
+            Some(Origin::Result { function, args })
+                if result_from
+                    .get(function)
+                    .is_some_and(|from| args.iter().any(|(param, _)| from.contains(param))) =>
+            {
+                let from = &result_from[function];
+                for (_, arg) in args.iter().filter(|(param, _)| from.contains(param)) {
+                    self.add_sources(result_from, arg.clone(), false, is_second_name, sources);
+                }
+            }
+            _ => {
+                if !exact {
+                    path.fields.clear();
+                }
+                let source = Source { path, exact };
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+            }
+        }
+    }
+
+    /// Whether `name` is a `const` declared with a place that has a name,
+    /// or with a call that can return a borrow.
+    pub(crate) fn has_origin(&self, name: VariableId) -> bool {
+        self.origins.contains_key(&name)
+    }
+
+    /// The variables the places of `name`, a `const`, are written from
+    /// where it is declared: one for a path, and one for each argument a
+    /// borrowed result can be a part of.
+    pub(crate) fn named_from(&self, name: VariableId) -> Vec<VariableId> {
+        match self.origins.get(&name) {
+            Some(Origin::Path(path)) => vec![path.root],
+            Some(Origin::Result { function, args }) => {
+                let from = self.result_from(*function);
+                let args = args.iter().filter(|(param, _)| from.contains(param));
+                args.map(|(_, path)| path.root).collect()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The parameters of `function` that its result can be a part of.
+    /// Empty when no `return` gives a parameter or a part of one.
+    // ownership #3
+    pub(crate) fn result_from(&self, function: FunctionId) -> &[usize] {
+        self.result_from.get(&function).map_or(&[], Vec::as_slice)
+    }
+
+    /// The parameters that `path` names, or names a part of, under any
+    /// name.
+    fn parameters_named(&self, path: &Path) -> Vec<Parameter> {
+        let sources = self.sources(path, |_| true);
+        let parameters = sources
+            .iter()
+            .filter_map(|source| self.parameter(source.path.root));
+        parameters.collect()
     }
 
     /// The parameter that `variable` is, when it is one.

@@ -118,6 +118,15 @@ impl Lowering<'_> {
                         self.declared(name);
                         continue;
                     }
+                    if let (VariableKind::Const, Some(name), Expr::Call { callee, args, .. }) =
+                        (kind, variable, self.tree.expr(init))
+                        && let Some(call) = self.call(*callee, args)
+                    {
+                        let at = init;
+                        self.step(Step::NamedResult { name, call, at });
+                        self.declared(name);
+                        continue;
+                    }
                     let into = variable.map_or(Taker::Object, |variable| {
                         Taker::Place(Path::variable(variable))
                     });
@@ -347,7 +356,9 @@ impl Lowering<'_> {
                 self.value(*object);
                 self.value(*index);
             }
-            Expr::Call { callee, args, .. } => self.call(*callee, args),
+            Expr::Call { callee, args, .. } => {
+                self.call(*callee, args);
+            }
             Expr::New { args, .. } => {
                 for argument in args {
                     self.value(argument.value);
@@ -445,7 +456,9 @@ impl Lowering<'_> {
         }
     }
 
-    fn call(&mut self, callee: ExprId, args: &[Argument]) {
+    /// The steps of a call. Gives the call's number in the flow's calls
+    /// when it is a call of a function of the file.
+    fn call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
         let function = match self.names.definition(callee) {
             Some(Definition::Function(function)) => Some(function),
             _ => None,
@@ -457,7 +470,7 @@ impl Lowering<'_> {
             for argument in args {
                 self.value(argument.value);
             }
-            return;
+            return None;
         };
         let mut passed = Vec::new();
         for (param, argument) in args.iter().enumerate() {
@@ -475,6 +488,7 @@ impl Lowering<'_> {
             });
         }
         self.flow.calls.push(Call { function, passed });
+        Some(self.flow.calls.len() - 1)
     }
 }
 

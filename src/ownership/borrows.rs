@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::flow::{Call, Flow, Step};
+use crate::flow::{Call, Flow, Source, Step};
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
@@ -17,8 +17,9 @@ use super::modes::{Modes, SecondName};
 /// A `const` that borrows the object it is declared with.
 struct Borrow {
     name: VariableId,
-    /// The path it names, from the variable that owns the object.
-    source: Path,
+    /// The places it can name, each from the variable that owns the
+    /// object.
+    sources: Vec<Source>,
     /// Whether the code changes the object through it.
     changes: bool,
     /// The expression it is declared with.
@@ -86,8 +87,19 @@ fn used_by(step: &Step) -> Option<(&Path, ExprId)> {
         | Step::Take { path, at, .. }
         | Step::Named { path, at, .. }
         | Step::Pass { path, at, .. } => Some((path, *at)),
-        Step::Set { .. } => None,
+        Step::Set { .. } | Step::NamedResult { .. } => None,
     }
+}
+
+/// Whether one of `places` and one of `sources` are the same place, or
+/// one is inside the other.
+fn overlap(places: &[Source], sources: &[Source]) -> bool {
+    places.iter().any(|place| {
+        let shares = |source: &Source| {
+            place.path.is_within(&source.path) || source.path.is_within(&place.path)
+        };
+        sources.iter().any(shares)
+    })
 }
 
 impl Checker<'_> {
@@ -95,7 +107,7 @@ impl Checker<'_> {
         let flow = self.flow;
         let steps = || flow.blocks.iter().flat_map(|block| &block.steps);
         for step in steps() {
-            let Step::Named { name, at, .. } = step else {
+            let (Step::Named { name, at, .. } | Step::NamedResult { name, at, .. }) = step else {
                 continue;
             };
             let SecondName::Borrow { changes } = self.modes.second_name(*name) else {
@@ -104,15 +116,15 @@ impl Checker<'_> {
             self.number_of.insert(*name, self.borrows.len());
             self.borrows.push(Borrow {
                 name: *name,
-                source: Path::variable(*name),
+                sources: Vec::new(),
                 changes,
                 declared_with: *at,
                 uses: Vec::new(),
             });
         }
         for number in 0..self.borrows.len() {
-            self.borrows[number].source =
-                self.owned_path(&Path::variable(self.borrows[number].name));
+            let name = Path::variable(self.borrows[number].name);
+            self.borrows[number].sources = self.modes.owned_places(&name);
         }
         for step in steps() {
             if let Some((path, at)) = used_by(step)
@@ -124,10 +136,6 @@ impl Checker<'_> {
         for borrow in &mut self.borrows {
             borrow.uses.sort_by_key(|&at| self.tree.expr_span(at).start);
         }
-    }
-
-    fn owned_path(&self, path: &Path) -> Path {
-        self.modes.owned_path(path)
     }
 
     /// For each block that can run, the borrows still in use when it
@@ -187,25 +195,31 @@ impl Checker<'_> {
         }
     }
 
-    fn access(&self, step: &Step) -> (Path, Option<ExprId>, Access) {
-        match step {
-            Step::Set { variable, at } => (Path::variable(*variable), *at, Access::GivenNew),
-            Step::Read { path, at } => (path.clone(), Some(*at), Access::Read),
-            Step::Change { path, at } => (path.clone(), Some(*at), Access::Change),
+    /// The place a step does something to, the expression that does it,
+    /// and what it does. `None` for a step that does nothing to a place
+    /// that had a name before it.
+    fn access(&self, step: &Step) -> Option<(Path, ExprId, Access)> {
+        let (path, at, access) = match step {
+            Step::Set { variable, at } => (Path::variable(*variable), (*at)?, Access::GivenNew),
+            Step::NamedResult { .. } => return None,
+            Step::Read { path, at } => (path.clone(), *at, Access::Read),
+            Step::Change { path, at } => (path.clone(), *at, Access::Change),
             Step::Take { path, at, .. } => {
                 let access = if self.modes.moves(*at) {
                     Access::Move
                 } else {
                     Access::Read
                 };
-                (path.clone(), Some(*at), access)
+                (path.clone(), *at, access)
             }
             Step::Named { name, path, at } => {
                 let access = match self.modes.second_name(*name) {
                     SecondName::Owner => Access::Move,
-                    SecondName::Copy | SecondName::Borrow { .. } => Access::Read,
+                    SecondName::Copy | SecondName::Apart | SecondName::Borrow { .. } => {
+                        Access::Read
+                    }
                 };
-                (path.clone(), Some(*at), access)
+                (path.clone(), *at, access)
             }
             Step::Pass {
                 path,
@@ -222,18 +236,17 @@ impl Checker<'_> {
                 } else {
                     Access::Read
                 };
-                (path.clone(), Some(*at), access)
+                (path.clone(), *at, access)
             }
-        }
+        };
+        Some((path, at, access))
     }
 
     /// What is wrong with `step` while the borrows `in_use` are in use
     /// after it.
     fn conflict(&self, step: &Step, in_use: &Bits) -> Option<Diagnostic> {
-        let (written, at, access) = self.access(step);
-        // The declaration of a variable changes nothing that has a name.
-        let at = at?;
-        let place = self.owned_path(&written);
+        let (written, at, access) = self.access(step)?;
+        let places = self.modes.owned_places(&written);
         // What is done through a second name is done with the leave of
         // the names it is declared from.
         let through = self.modes.names_before(written.root);
@@ -241,10 +254,9 @@ impl Checker<'_> {
             .iter()
             .map(|number| &self.borrows[number])
             .find(|borrow| {
-                let overlaps = place.is_within(&borrow.source) || borrow.source.is_within(&place);
                 let allowed = through.contains(&borrow.name);
                 let harms = borrow.changes || !matches!(access, Access::Read);
-                overlaps && !allowed && harms
+                overlap(&places, &borrow.sources) && !allowed && harms
             })?;
         // Two names for one object in one call are reported as passed
         // twice.
@@ -257,11 +269,31 @@ impl Checker<'_> {
     fn report(&self, written: &Path, at: ExprId, access: &Access, borrow: &Borrow) -> Diagnostic {
         let what = self.path_text(written);
         let name = self.path_text(&Path::variable(borrow.name));
-        let source = self.path_text(&borrow.source);
-        let borrowed = if self.owned_path(written) == borrow.source {
+        let sources: Vec<String> = borrow
+            .sources
+            .iter()
+            .map(|source| format!("`{}`", self.path_text(&source.path)))
+            .collect();
+        let source = match sources.as_slice() {
+            [.., last] if sources.len() > 1 => {
+                format!("{} and {last}", sources[..sources.len() - 1].join(", "))
+            }
+            _ => sources.concat(),
+        };
+        // A name for the result of a call borrows from what the call was
+        // passed, and which part is not known here.
+        let part_known = matches!(borrow.sources.as_slice(), [source] if source.exact);
+        let borrowed = if !part_known {
+            format!("from {source}")
+        } else if self.modes.owned_places(written) == borrow.sources {
             "it".to_owned()
         } else {
-            format!("`{source}`")
+            source.clone()
+        };
+        let borrows = if part_known {
+            "borrows"
+        } else {
+            "borrows from"
         };
         let (error, message, label) = match access {
             Access::Read => (
@@ -299,7 +331,7 @@ impl Checker<'_> {
         let span = self.tree.expr_span(at);
         let declared = self.tree.expr_span(borrow.declared_with);
         let mut diagnostic = Diagnostic::new(error, message, span, label.to_owned())
-            .with_secondary(declared, format!("`{name}` borrows `{source}` here"));
+            .with_secondary(declared, format!("`{name}` {borrows} {source} here"));
         let later = |&&used: &&ExprId| self.tree.expr_span(used).start > span.start;
         let used = borrow.uses.iter().find(later).or(borrow.uses.first());
         if let Some(&used) = used {
@@ -314,7 +346,7 @@ impl Checker<'_> {
                 span: Span::new(declared.end, declared.end),
                 replacement: ".clone()".to_owned(),
             };
-            let help = format!("to keep `{name}` apart from `{source}`, declare it with a copy");
+            let help = format!("to keep `{name}` apart from {source}, declare it with a copy");
             diagnostic = diagnostic.with_fix(help, vec![edit]);
         } else if matches!(access, Access::Read | Access::Change)
             && let Some(replacement) = self.through(written, at, borrow)
@@ -330,12 +362,15 @@ impl Checker<'_> {
     /// the expression `at` names with `written`. `None` when the place is
     /// not inside what the second name borrows.
     fn through(&self, written: &Path, at: ExprId, borrow: &Borrow) -> Option<String> {
-        let place = self.owned_path(written);
+        let places = self.modes.owned_places(written);
+        let ([place], [source]) = (places.as_slice(), borrow.sources.as_slice()) else {
+            return None;
+        };
         let plain = Path::named_by(self.tree, self.names, at).as_ref() == Some(written);
-        if !plain || !place.is_within(&borrow.source) {
+        if !plain || !place.exact || !source.exact || !place.path.is_within(&source.path) {
             return None;
         }
-        let fields = place.fields[borrow.source.fields.len()..].to_vec();
+        let fields = place.path.fields[source.path.fields.len()..].to_vec();
         let root = borrow.name;
         Some(self.path_text(&Path { root, fields }))
     }

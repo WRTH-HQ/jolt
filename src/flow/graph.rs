@@ -42,6 +42,14 @@ pub(crate) enum Step {
         path: Path,
         at: ExprId,
     },
+    /// A `const` is declared with the result of the call with this number
+    /// in the flow's calls. Where the function returns a borrow, it is a
+    /// name for an object inside what the call was passed.
+    NamedResult {
+        name: VariableId,
+        call: usize,
+        at: ExprId,
+    },
     /// What the path holds is read by the expression `at`.
     Read { path: Path, at: ExprId },
     /// A field, which is what the path names, is given a new value.

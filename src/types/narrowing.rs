@@ -13,6 +13,7 @@ use crate::syntax::{
 use super::checker::{Body, Checker};
 use super::ty::{Type, Union};
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::flow::Source;
 use crate::path::Path;
 
 /// One thing the code has shown about what a path holds.
@@ -79,7 +80,8 @@ impl Shown {
 struct Changes {
     /// Given a new value.
     assigned: Vec<Path>,
-    /// Lent to a function, which can give its fields new values.
+    /// Lent to a function, which can give its fields new values, or
+    /// changed somewhere inside through a name for a borrowed result.
     lent: Vec<Path>,
 }
 
@@ -115,29 +117,52 @@ impl Checker<'_> {
         Path::held_by(self.tree, self.names, id)
     }
 
-    /// The path as it is written from the variable its object was first
-    /// named with: after `const home = user.home`, `home.city` is
-    /// `user.home.city`. A change through one name is a change for every
-    /// name of the same object.
+    /// The places `path` can name, each written from the variable its
+    /// object was first named with: after `const home = user.home`,
+    /// `home.city` is `user.home.city`. A change through one name is a
+    /// change for every name of the same object.
     // ownership #1
-    pub(super) fn first_name(&self, path: &Path) -> Path {
+    pub(super) fn first_names(&self, path: &Path) -> Vec<Source> {
         // A `const` further down, in a loop that is looked through before
         // it is checked, has no type yet and is taken for a second name.
         let is_second_name = |name: VariableId| {
             let declared = self.variables.get(&name);
             declared.is_none_or(|&ty| self.holds_object(ty))
         };
-        self.flows.first_name_through(path, is_second_name)
+        self.flows.sources(path, is_second_name)
     }
 
-    /// The path an expression holds on to, written from its first name.
-    fn first_name_held(&self, id: ExprId) -> Option<Path> {
-        self.lent_path(id).map(|path| self.first_name(&path))
+    /// Records that `path` is given a new value.
+    fn assigned(&self, changes: &mut Changes, path: &Path) {
+        for place in self.first_names(path) {
+            let changed = if place.exact {
+                &mut changes.assigned
+            } else {
+                &mut changes.lent
+            };
+            changed.push(place.path);
+        }
+    }
+
+    /// Records that the fields of what `path` holds can be given new
+    /// values.
+    fn lent_out(&self, changes: &mut Changes, path: &Path) {
+        let places = self.first_names(path);
+        changes
+            .lent
+            .extend(places.into_iter().map(|place| place.path));
     }
 
     /// Whether the changes can make what `path` holds differ.
     fn reached(&self, changes: &Changes, path: &Path) -> bool {
-        changes.reach(&self.first_name(path))
+        let mut places = self.first_names(path).into_iter();
+        places.any(|place| {
+            if place.exact {
+                changes.reach(&place.path)
+            } else {
+                changes.touch(&place.path)
+            }
+        })
     }
 
     /// Whether the changes can make `fact` untrue.
@@ -147,10 +172,9 @@ impl Checker<'_> {
 
     /// Forgets what a new value for `path` makes untrue.
     fn forget_within(&self, body: &mut Body, path: &Path) {
-        let path = self.first_name(path);
-        body.known.retain(|fact| {
-            fact.shows == Shows::Given || !self.first_name(&fact.path).is_within(&path)
-        });
+        let mut changes = Changes::default();
+        self.assigned(&mut changes, path);
+        body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
     /// Whether working out any of `exprs` can change what `path` holds.
@@ -175,7 +199,8 @@ impl Checker<'_> {
         for expr in exprs {
             self.changes_in_expr(expr, &mut changes);
         }
-        changes.touch(&self.first_name(path))
+        let mut places = self.first_names(path).into_iter();
+        places.any(|place| changes.touch(&place.path))
     }
 
     /// A path as the program writes it: `user.nickname`.
@@ -465,10 +490,10 @@ impl Checker<'_> {
     /// fields of each object it is lent.
     // ownership #5
     pub(super) fn lent(&self, body: &mut Body, function: FunctionId, args: &[Argument]) {
-        let changes = Changes {
-            assigned: Vec::new(),
-            lent: self.changed_by(function, args).collect(),
-        };
+        let mut changes = Changes::default();
+        for path in self.changed_by(function, args) {
+            self.lent_out(&mut changes, &path);
+        }
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
@@ -485,7 +510,7 @@ impl Checker<'_> {
             .iter()
             .enumerate()
             .filter(move |(param, _)| self.flows.changed(function, *param).is_some());
-        changed.filter_map(|(_, argument)| self.first_name_held(argument.value))
+        changed.filter_map(|(_, argument)| self.lent_path(argument.value))
     }
 
     /// Reports a read of a variable that was declared without a value
@@ -993,19 +1018,22 @@ impl Checker<'_> {
             }
             Expr::Call { callee, args, .. } | Expr::New { callee, args, .. } => {
                 // A method can change the object it is called on.
-                if let Expr::Member { object, .. } = self.tree.expr(*callee) {
-                    changes.lent.extend(self.first_name_held(*object));
+                if let Expr::Member { object, .. } = self.tree.expr(*callee)
+                    && let Some(path) = self.lent_path(*object)
+                {
+                    self.lent_out(changes, &path);
                 }
                 self.changes_in_expr(*callee, changes);
                 match self.names.definition(*callee) {
                     Some(Definition::Function(function)) => {
-                        changes.lent.extend(self.changed_by(function, args));
+                        for path in self.changed_by(function, args) {
+                            self.lent_out(changes, &path);
+                        }
                     }
                     _ => {
-                        let lent = args
-                            .iter()
-                            .filter_map(|arg| self.first_name_held(arg.value));
-                        changes.lent.extend(lent);
+                        for path in args.iter().filter_map(|arg| self.lent_path(arg.value)) {
+                            self.lent_out(changes, &path);
+                        }
                     }
                 }
                 for argument in args {
@@ -1016,7 +1044,9 @@ impl Checker<'_> {
     }
 
     fn changes_in_target(&self, target: ExprId, changes: &mut Changes) {
-        changes.assigned.extend(self.first_name_held(target));
+        if let Some(path) = self.lent_path(target) {
+            self.assigned(changes, &path);
+        }
         self.changes_in_expr(target, changes);
     }
 

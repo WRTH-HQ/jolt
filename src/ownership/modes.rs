@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::flow::{self, Done, Flows, Parameter, Step};
+use crate::flow::{self, Done, Flows, Parameter, Source, Step, Taker};
 use crate::names::VariableId;
 use crate::path::Path;
 use crate::source::Span;
@@ -23,11 +23,13 @@ pub(super) struct Modes<'a> {
     changing: HashSet<VariableId>,
 }
 
-/// What a `const` declared with a path is.
+/// What a `const` declared with a path or with the result of a call is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SecondName {
     /// It holds a copy of a value that is no object.
     Copy,
+    /// It holds an object of its own, which a function made and returned.
+    Apart,
     /// It is the new owner of the object, which moves to it.
     Owner,
     /// It borrows the object where it is. `changes` is whether the code
@@ -48,6 +50,12 @@ impl<'a> Modes<'a> {
         };
         for step in flows.steps() {
             match step {
+                // ownership #3
+                Step::Take {
+                    path,
+                    into: Taker::Return,
+                    ..
+                } if modes.is_of_parameter(path) => {}
                 Step::Take { path, at, .. } if modes.moves(*at) => {
                     let at = tree.expr_span(*at);
                     for variable in modes.names_before(path.root) {
@@ -122,7 +130,7 @@ impl<'a> Modes<'a> {
     /// The constants that borrow the object they are declared with.
     pub(super) fn borrowing(&self) -> HashSet<VariableId> {
         let names = self.flows.steps().filter_map(|step| match step {
-            Step::Named { name, .. } => Some(*name),
+            Step::Named { name, .. } | Step::NamedResult { name, .. } => Some(*name),
             _ => None,
         });
         names
@@ -130,12 +138,22 @@ impl<'a> Modes<'a> {
             .collect()
     }
 
-    /// The path as it is written from the variable that owns the object:
-    /// through every second name that borrows, and no further.
+    /// The places `path` can name, each written from the variable that
+    /// owns the object: through every second name that borrows, and no
+    /// further.
     // ownership #1
-    pub(super) fn owned_path(&self, path: &Path) -> Path {
+    pub(super) fn owned_places(&self, path: &Path) -> Vec<Source> {
         let borrows = |name| matches!(self.second_name(name), SecondName::Borrow { .. });
-        self.flows.first_name_through(path, borrows)
+        self.flows.sources(path, borrows)
+    }
+
+    /// Whether `path` names a parameter or a part of one, under any name.
+    /// Returning it returns a borrow.
+    // ownership #3
+    pub(super) fn is_of_parameter(&self, path: &Path) -> bool {
+        let sources = self.flows.sources(path, |_| true);
+        let mut roots = sources.iter().map(|source| source.path.root);
+        roots.any(|root| self.flows.parameter(root).is_some())
     }
 
     /// What `name`, a `const` declared with a path, is.
@@ -143,6 +161,8 @@ impl<'a> Modes<'a> {
     pub(super) fn second_name(&self, name: VariableId) -> SecondName {
         if !self.types.can_be_object(self.types.variable(name)) {
             SecondName::Copy
+        } else if self.flows.named_from(name).is_empty() {
+            SecondName::Apart
         } else if self.owners.contains_key(&name) {
             SecondName::Owner
         } else {
@@ -151,15 +171,20 @@ impl<'a> Modes<'a> {
         }
     }
 
-    /// `variable`, then the variable it is declared from when it is a
-    /// `const` declared with a path, and so on to the variable that is
-    /// not: what is done through a second name is done to each of them.
+    /// `variable`, then the variables it is declared from when it is a
+    /// `const` declared with a path or with a borrowed result, and so on
+    /// to the variables that are not: what is done through a second name
+    /// is done to each of them.
     pub(super) fn names_before(&self, variable: VariableId) -> Vec<VariableId> {
         let mut names = vec![variable];
-        let mut last = variable;
-        while let Some(declared_with) = self.flows.declared_with(last) {
-            last = declared_with.root;
-            names.push(last);
+        let mut followed = 0;
+        while let Some(&name) = names.get(followed) {
+            for from in self.flows.named_from(name) {
+                if !names.contains(&from) {
+                    names.push(from);
+                }
+            }
+            followed += 1;
         }
         names
     }

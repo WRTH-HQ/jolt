@@ -101,7 +101,7 @@ pub(super) fn used_after_move(
                 | Step::Take { path, at, .. }
                 | Step::Named { path, at, .. }
                 | Step::Pass { path, at, .. } => Some((path, *at)),
-                Step::Set { .. } => None,
+                Step::Set { .. } | Step::NamedResult { .. } => None,
             };
             let moved = used.and_then(|(path, at)| Some((tracker.moved(&state, path.root)?, at)));
             if let Some(((site, surely), at)) = moved
@@ -165,8 +165,17 @@ impl<'a> Tracker<'a> {
         for (block, steps) in flow.blocks.iter().enumerate() {
             for (index, step) in steps.steps.iter().enumerate() {
                 let (path, at, into) = match step {
-                    Step::Set { .. } | Step::Read { .. } | Step::Change { .. } => continue,
+                    Step::Set { .. }
+                    | Step::Read { .. }
+                    | Step::Change { .. }
+                    | Step::NamedResult { .. } => continue,
                     Step::Take { at, .. } if !modes.moves(*at) => continue,
+                    // ownership #3
+                    Step::Take {
+                        path,
+                        into: Taker::Return,
+                        ..
+                    } if modes.is_of_parameter(path) => continue,
                     Step::Named { name, path, at } => {
                         if modes.second_name(*name) != SecondName::Owner {
                             continue;

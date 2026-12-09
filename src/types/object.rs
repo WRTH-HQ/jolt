@@ -737,8 +737,8 @@ impl Checker<'_> {
         }
         let moved_from = self.lent_path(id);
         let is_parameter = |path: &Path| {
-            let first = self.first_name(path);
-            self.parameters.contains(&first.root)
+            let mut places = self.first_names(path).into_iter();
+            places.any(|place| self.parameters.contains(&place.path.root))
         };
         let what = match (taker, moved_from) {
             (_, None) => "picking the object that moves",
@@ -750,7 +750,7 @@ impl Checker<'_> {
                     self.exprs.get(&id).map(|&found| self.resolve(found)) == Some(self.resolve(ty));
                 if !same_type {
                     "a second name of a wider type than its object"
-                } else if self.flows.declared_with(name).is_none() {
+                } else if !self.flows.has_origin(name) {
                     "a second name declared outside a function"
                 } else {
                     return;

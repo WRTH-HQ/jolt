@@ -6,7 +6,7 @@ use crate::path::Path;
 use crate::syntax::{FunctionId, Tree};
 
 use super::modes::Modes;
-use crate::flow::{Call, Done, Flow};
+use crate::flow::{Call, Done, Flow, Source};
 
 /// Every call, in one function, that passes an object twice, whole or in
 /// part, to a function that changes or keeps what one of the two
@@ -22,19 +22,13 @@ pub(super) fn passed_twice(
     for call in &flow.calls {
         // Two names for one object are one object here.
         let objects = call.passed.iter().map(|(path, at, _)| {
-            let owned_path = modes.owned_path(path);
-            modes.moves(*at).then_some(owned_path)
+            let places = modes.owned_places(path);
+            if modes.moves(*at) { places } else { Vec::new() }
         });
-        let objects: Vec<Option<Path>> = objects.collect();
+        let objects: Vec<Vec<Source>> = objects.collect();
         for (later, object) in objects.iter().enumerate() {
-            let Some(object) = object else {
-                continue;
-            };
-            let overlaps = |earlier: &Option<Path>| {
-                let shared =
-                    |earlier: &Path| object.is_within(earlier) || earlier.is_within(object);
-                earlier.as_ref().is_some_and(shared)
-            };
+            let overlaps =
+                |earlier: &Vec<Source>| inside(object, earlier) || inside(earlier, object);
             if let Some(earlier) = objects[..later].iter().position(overlaps)
                 && let Some(diagnostic) =
                     together(tree, names, modes, call, (earlier, later), &objects)
@@ -46,6 +40,17 @@ pub(super) fn passed_twice(
     diagnostics
 }
 
+/// Whether one of the places of `inner` is one of the places of `outer` or
+/// inside it.
+fn inside(inner: &[Source], outer: &[Source]) -> bool {
+    let mut inner = inner.iter();
+    inner.any(|place| {
+        outer
+            .iter()
+            .any(|around| place.path.is_within(&around.path))
+    })
+}
+
 /// What is wrong with passing the arguments numbered `first` and `second`
 /// of `call`, which share an object, in one call.
 fn together(
@@ -54,7 +59,7 @@ fn together(
     modes: &Modes,
     call: &Call,
     (first, second): (usize, usize),
-    objects: &[Option<Path>],
+    objects: &[Vec<Source>],
 ) -> Option<Diagnostic> {
     let function = function_name(tree, call.function);
     let (first_path, first_at, first_param) = &call.passed[first];
@@ -95,12 +100,7 @@ fn together(
         } else {
             format!("`{}`", path_text(tree, names, done_to_path))
         };
-        let first_inside = objects[first].as_ref().is_some_and(|inner| {
-            objects[second]
-                .as_ref()
-                .is_some_and(|outer| inner.is_within(outer))
-        });
-        let (inner, outer) = if first_inside {
+        let (inner, outer) = if inside(&objects[first], &objects[second]) {
             (&first_text, &second_text)
         } else {
             (&second_text, &first_text)
