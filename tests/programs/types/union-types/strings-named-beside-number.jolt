@@ -1,0 +1,16 @@
+// types #union-types: a set of strings that has a name, beside another type in a union
+type Order = "asc" | "desc";
+type Key = Order | number;
+
+function show(key: Key): string {
+  if (typeof key === "number") {
+    return "column " + key;
+  }
+  return key;
+}
+
+function main() {
+  const key: Key = 5;
+  // prints: column 5 asc desc
+  console.log(show(key), show("asc"), show("desc"));
+}
