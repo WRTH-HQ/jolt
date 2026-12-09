@@ -486,14 +486,19 @@ describe("up");                // error: expected an `Order`, found the string `
   a string to `Order` then points out every `switch` that needs a case.
   When each string has a case, nothing runs on past the `switch` unless a
   case leaves it with `break` or reaches its end.
+- **`===` with one of the strings is a check.** Where `order === "asc"` is
+  true, `order` is an `"asc"`, and where it is false, `order` is one of the
+  other strings: a `"desc"` here. The same holds in the cases of a `switch`
+  and after it. What a check leaves is a set of strings like any other, so
+  comparing it with a string that was ruled out is the error above.
 - **It is stored as a small integer.** Comparing two is comparing two
   numbers, and no text is copied or counted.
 - **It can be one of the types of a union.** A `"auto" | number` holds the
   string `"auto"` or a number, and `typeof` says `"string"` for the first.
-  `===` with one of the strings is a check too: where `size === "auto"` is
-  true, `size` is one of the strings, and where the only string of the set
-  is ruled out, it is one of the other types. Beside `string` the set adds
-  nothing: `"auto" | string` is `string`.
+  `===` with one of the strings is a check here too: where
+  `size === "auto"` is true, `size` is an `"auto"`, and where it is false,
+  `size` is one of the other strings or one of the other types. Beside
+  `string` the set adds nothing: `"auto" | string` is `string`.
 
   ```ts
   type Size = "auto" | number;
