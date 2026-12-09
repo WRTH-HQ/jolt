@@ -237,7 +237,8 @@ compiler can prove it is given one before it is read.
 An object can be made, read, changed, compared, passed to a function and
 returned from the function that made it. What needs the ownership rules is
 not built: a second name for an object (`const b = a`), and moving an object
-that has a name into another variable, a field or a `return`. Printing an
+that has a name into another variable, a field or a `return`, or picking
+between two named objects with `? :`. Printing an
 object, spreading one and interfaces with methods are not built either.
 
 ## Versions
