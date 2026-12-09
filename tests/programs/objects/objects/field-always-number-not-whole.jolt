@@ -1,0 +1,7 @@
+// objects #objects: the number a field always holds is a whole one from 0 to 4294967295
+// error: literal-out-of-range
+type Half = { part: 0.5 };
+// error: literal-out-of-range
+type Large = { size: 4294967296 };
+
+function main() {}

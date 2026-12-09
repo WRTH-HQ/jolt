@@ -1,0 +1,8 @@
+// objects #objects: a field that always holds one number is never assigned
+type Version = { version: 2; name: string };
+
+function main() {
+  const made: Version = { version: 2, name: "second" };
+  // error: readonly-field
+  made.version = 2;
+}

@@ -1,0 +1,10 @@
+// objects #objects: a field that always holds one number is given that literal
+type Version = { version: 2; name: string };
+
+function main() {
+  // error: type-mismatch
+  const other: Version = { version: 3, name: "third" };
+  const count = 2;
+  // error: type-mismatch
+  const named: Version = { version: count, name: "second" };
+}

@@ -1,0 +1,7 @@
+// types #union-types: an object with a number that no object of the union has
+type Reply = { code: 200; body: string } | { code: 404 };
+
+function main() {
+  // error: type-mismatch
+  const reply: Reply = { code: 201, body: "made" };
+}

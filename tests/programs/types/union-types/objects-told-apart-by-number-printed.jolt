@@ -1,0 +1,23 @@
+// types #union-types: objects told apart by a number are printed and compared as any other
+type Reply = { code: 200; body: string } | { code: 404 };
+
+function same(a: Reply, b: Reply): boolean {
+  return a === b;
+}
+
+function show(reply: Reply) {
+  console.log(reply, typeof reply.code);
+}
+
+function main() {
+  // prints: { code: 200, body: 'hi' } number
+  show({ code: 200, body: "hi" });
+  // prints: { code: 404 } number
+  show({ code: 404 });
+  // prints: true false false
+  console.log(
+    same({ code: 404 }, { code: 404 }),
+    same({ code: 404 }, { code: 200, body: "" }),
+    same({ code: 200, body: "a" }, { code: 200, body: "b" }),
+  );
+}

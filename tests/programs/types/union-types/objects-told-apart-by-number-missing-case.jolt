@@ -1,0 +1,13 @@
+// types #union-types: a `switch` on the number that tells objects apart, without a case for one
+type Reply = { code: 200; body: string } | { code: 404 };
+
+function describe(reply: Reply): string {
+  // error: missing-case
+  switch (reply.code) {
+    case 200:
+      return reply.body;
+  }
+  return "other";
+}
+
+function main() {}

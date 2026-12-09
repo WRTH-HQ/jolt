@@ -1,0 +1,5 @@
+// types #union-types: two objects of a union with the same number cannot be told apart
+// error: ambiguous-union
+type Same = { code: 1; a: number } | { code: 1; b: number };
+
+function main() {}
