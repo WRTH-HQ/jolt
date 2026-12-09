@@ -231,8 +231,8 @@ parameters, and `&` between types. Each is reported as an unexpected token.
 
 What the type checker does not handle yet is valid Jolt, and it says so
 with a `not-built-yet` error at the exact place: `f32`, arrays, classes, closures, `for...of`, imports.
-A variable declared with no value is among them, until the compiler can
-prove it is given one before it is read.
+A variable declared with no value is built. What a loop gives it does
+not count yet, also where the loop always runs once, as `do` does.
 
 An object can be made, read, changed, compared, passed to a function and
 returned from the function that made it. What needs the ownership rules is
