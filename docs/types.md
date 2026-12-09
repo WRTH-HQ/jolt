@@ -622,7 +622,10 @@ function show(level: Level): string {
   string as that value, so `console.log(Level.High)` writes `10`. `typeof`
   says `"number"` for a `Level` and `"string"` for a `Side`.
 - **Two values of one `enum` are compared with `===`**, and two of an
-  `enum` of numbers with `<` and the like.
+  `enum` of numbers with `<` and the like. `===` does not compare a value
+  of an `enum` with a number or a string, written out or held by a
+  variable: `level === 1` is a compile error that names the member,
+  `Level.Middle`.
 - **A `switch` on it has a case for each member, or a `default`.** Adding
   a member points out every `switch` that needs a case for it.
 - **A value of an `enum` of numbers is stored as a `number`**, and one of an
