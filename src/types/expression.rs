@@ -213,7 +213,7 @@ impl Checker<'_> {
                 PostfixOp::Decrement => self.step(body, *operand, "--"),
                 PostfixOp::NonNull => self.non_null(body, *operand),
             },
-            Expr::Binary { op, left, right } => self.binary(body, span, *op, *left, *right),
+            Expr::Binary { op, left, right } => self.binary(body, id, *op, *left, *right),
             Expr::Assign { op, target, value } => self.assign(body, span, *op, *target, *value),
             Expr::Call { .. } | Expr::Object(_) | Expr::Conditional { .. } => Type::Error,
             Expr::Null => Type::Null,
@@ -349,11 +349,12 @@ impl Checker<'_> {
     fn binary(
         &mut self,
         body: &mut Body,
-        span: Span,
+        id: ExprId,
         op: BinaryOp,
         left: ExprId,
         right: ExprId,
     ) -> Type {
+        let span = self.tree.expr_span(id);
         match op {
             BinaryOp::And | BinaryOp::Or => {
                 self.condition(body, left, Asked::Logical(op));
@@ -361,13 +362,14 @@ impl Checker<'_> {
                 // decided the answer.
                 let shown = self.shown(left);
                 let before = body.known.clone();
-                body.known.extend(if op == BinaryOp::And {
-                    shown.when_true
-                } else {
-                    shown.when_false
-                });
+                let where_right_runs = match op {
+                    BinaryOp::And => &shown.when_true,
+                    _ => &shown.when_false,
+                };
+                body.known.extend(where_right_runs.iter().cloned());
                 self.condition(body, right, Asked::Logical(op));
                 body.known.retain(|fact| before.contains(fact));
+                self.keep_shown(id, op, shown, right);
                 return Type::Boolean;
             }
             BinaryOp::NullishOr => return self.nullish_or(body, left, right),

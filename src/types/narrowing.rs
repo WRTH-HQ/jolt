@@ -2,7 +2,7 @@
 //! and fields are not `null` at one point, which type of its union each
 //! holds, what shows it, and what ends it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::names::{Definition, VariableId};
 use crate::syntax::{
@@ -106,6 +106,10 @@ struct Changes {
 }
 
 impl Changes {
+    fn is_empty(&self) -> bool {
+        self.assigned.is_empty() && self.lent.is_empty()
+    }
+
     /// Whether what `path` holds can differ after the changes.
     fn reach(&self, path: &Path) -> bool {
         let assigned = self.assigned.iter().any(|outer| path.is_within(outer));
@@ -315,22 +319,35 @@ impl Checker<'_> {
         second: &[Fact],
         checked: &[(Path, Type)],
     ) -> Vec<Fact> {
-        let mut shown = first.clone();
-        shown.retain(|fact| second.contains(fact));
+        let about_each_path = |facts: &[Fact]| {
+            let mut shown: HashMap<Path, HashSet<Shows>> = HashMap::new();
+            for fact in facts {
+                let about_path = shown.entry(fact.path.clone()).or_default();
+                about_path.insert(fact.shows);
+            }
+            shown
+        };
+        let (first_about, second_about) = (about_each_path(&first), about_each_path(second));
+        let mut shown = first;
+        shown.retain(|fact| {
+            let about_path = second_about.get(&fact.path);
+            about_path.is_some_and(|shown| shown.contains(&fact.shows))
+        });
         for (path, ty) in checked {
-            let fact = |shows: Shows| Fact {
-                path: path.clone(),
-                shows,
+            let (Some(of_first), Some(of_second)) = (first_about.get(path), second_about.get(path))
+            else {
+                continue;
             };
-            let by_first = self.ruled_out(*ty, |shows| first.contains(&fact(shows)));
-            if by_first.is_empty() {
+            let gone_by_first = self.ruled_out(*ty, |shows| of_first.contains(&shows));
+            if gone_by_first.is_empty() {
                 continue;
             }
-            let by_second = self.ruled_out(*ty, |shows| second.contains(&fact(shows)));
-            let by_both = by_first.intersection(&by_second).map(|&shows| fact(shows));
-            for fact in by_both {
-                if !shown.contains(&fact) {
-                    shown.push(fact);
+            let gone_by_second = self.ruled_out(*ty, |shows| of_second.contains(&shows));
+            for &shows in gone_by_first.intersection(&gone_by_second) {
+                // Both sides showing it as it is put it there above.
+                if !(of_first.contains(&shows) && of_second.contains(&shows)) {
+                    let path = path.clone();
+                    shown.push(Fact { path, shows });
                 }
             }
         }
@@ -539,8 +556,18 @@ impl Checker<'_> {
 
     /// What `condition` shows once it has been worked out.
     // types #optional, types #union-types
-    pub(super) fn shown(&self, condition: ExprId) -> Shown {
-        self.shown_by(condition)
+    pub(super) fn shown(&mut self, condition: ExprId) -> Shown {
+        let kept = self.shown_by_sides.remove(&condition);
+        kept.unwrap_or_else(|| self.shown_by(condition))
+    }
+
+    /// Keeps what the `&&` or `||` at `id` shows, from what its `left`
+    /// side shows, for the code around it to ask for. In a long chain each
+    /// operator is then worked out once, from the one inside it.
+    pub(super) fn keep_shown(&mut self, id: ExprId, op: BinaryOp, left: Shown, right: ExprId) {
+        let right_shown = self.shown(right);
+        let shown = self.shown_by_sides(op, left, right, right_shown);
+        self.shown_by_sides.insert(id, shown);
     }
 
     /// The path a check on the value of `id` is about: the one the
@@ -630,45 +657,8 @@ impl Checker<'_> {
                 left,
                 right,
             } => {
-                // The right side is worked out after the left, and what
-                // it changes is no longer what the left side showed.
-                let mut after_left = Changes::default();
-                self.changes_in_expr(*right, &mut after_left);
-                let (mut left, right) = (self.shown_by(*left), self.shown_by(*right));
-                left.when_true.retain(|fact| !after_left.reach(&fact.path));
-                left.when_false.retain(|fact| !after_left.reach(&fact.path));
-                let both = |mut first: Vec<Fact>, second: Vec<Fact>| {
-                    for fact in second {
-                        if !first.contains(&fact) {
-                            first.push(fact);
-                        }
-                    }
-                    first
-                };
-                let mut checked = left.checked;
-                for (path, ty) in right.checked {
-                    if checked.iter().all(|(earlier, _)| *earlier != path) {
-                        checked.push((path, ty));
-                    }
-                }
-                let either =
-                    |first, second: Vec<Fact>| self.shown_by_either(first, &second, &checked);
-                let (when_true, when_false) = if *op == BinaryOp::And {
-                    (
-                        both(left.when_true, right.when_true),
-                        either(left.when_false, right.when_false),
-                    )
-                } else {
-                    (
-                        either(left.when_true, right.when_true),
-                        both(left.when_false, right.when_false),
-                    )
-                };
-                Shown {
-                    when_true,
-                    when_false,
-                    checked,
-                }
+                let (left, right_shown) = (self.shown_by(*left), self.shown_by(*right));
+                self.shown_by_sides(*op, left, *right, right_shown)
             }
             Expr::Unary {
                 op: UnaryOp::Not,
@@ -685,6 +675,57 @@ impl Checker<'_> {
                 }
             }
             _ => Shown::default(),
+        }
+    }
+
+    /// What `left op right` shows, where `op` is `&&` or `||`, from what
+    /// its two sides show.
+    fn shown_by_sides(
+        &self,
+        op: BinaryOp,
+        mut left: Shown,
+        right: ExprId,
+        right_shown: Shown,
+    ) -> Shown {
+        // The right side is worked out after the left, and what it
+        // changes is no longer what the left side showed.
+        let mut after_left = Changes::default();
+        self.changes_in_expr(right, &mut after_left);
+        if !after_left.is_empty() {
+            left.when_true.retain(|fact| !after_left.reach(&fact.path));
+            left.when_false.retain(|fact| !after_left.reach(&fact.path));
+        }
+        let right = right_shown;
+        let both = |mut first: Vec<Fact>, second: Vec<Fact>| {
+            for fact in second {
+                if !first.contains(&fact) {
+                    first.push(fact);
+                }
+            }
+            first
+        };
+        let mut checked = left.checked;
+        for (path, ty) in right.checked {
+            if checked.iter().all(|(earlier, _)| *earlier != path) {
+                checked.push((path, ty));
+            }
+        }
+        let either = |first, second: Vec<Fact>| self.shown_by_either(first, &second, &checked);
+        let (when_true, when_false) = if op == BinaryOp::And {
+            (
+                both(left.when_true, right.when_true),
+                either(left.when_false, right.when_false),
+            )
+        } else {
+            (
+                either(left.when_true, right.when_true),
+                both(left.when_false, right.when_false),
+            )
+        };
+        Shown {
+            when_true,
+            when_false,
+            checked,
         }
     }
 

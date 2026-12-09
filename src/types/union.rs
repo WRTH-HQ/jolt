@@ -2,7 +2,7 @@
 //! objects that a field tells apart: which types one holds, what fits it,
 //! and what `typeof` says about a value.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::literal;
@@ -97,7 +97,7 @@ struct Members {
 /// whole number and no two have the same, or when one has it as `true`
 /// and the other as `false`.
 // types #union-types
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Told {
     /// The number that stands for the string.
     String(u32),
@@ -368,6 +368,7 @@ impl Checker<'_> {
     /// when it tells them apart.
     fn told_in_each(&self, objects: &[Object], name: Symbol) -> Option<Vec<Told>> {
         let mut values: Vec<Told> = Vec::new();
+        let mut held: HashSet<Told> = HashSet::new();
         for &object in objects {
             let field = self.objects.field(object, name)?;
             let told = match (field.always, field.ty) {
@@ -375,10 +376,8 @@ impl Checker<'_> {
                 (None, Type::StringSet(set)) => Told::String(self.string_sets.only_string(set)?),
                 _ => return None,
             };
-            let is_new = values
-                .iter()
-                .all(|&held| held != told && held.is_same_kind(told));
-            if !is_new {
+            let is_same_kind = values.first().is_none_or(|first| first.is_same_kind(told));
+            if !is_same_kind || !held.insert(told) {
                 return None;
             }
             values.push(told);

@@ -12,7 +12,7 @@ use crate::syntax::{
 
 use super::bits::BitOperand;
 use super::enums::{EnumValue, Enums};
-use super::narrowing::Known;
+use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
 use super::optional::Optionals;
 use super::string_set::StringSets;
@@ -43,6 +43,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         string_sets: StringSets::default(),
         unions: Unions::default(),
         constants: HashMap::new(),
+        shown_by_sides: HashMap::new(),
         unset: HashSet::new(),
         chains: HashMap::new(),
         declared: HashMap::new(),
@@ -253,6 +254,9 @@ pub(super) struct Checker<'t> {
     /// The value of each module-level constant, when it has one with no
     /// error.
     pub constants: HashMap<VariableId, Option<ExprId>>,
+    /// What each `&&` and `||` shows, from when it was checked until the
+    /// code around it asks.
+    pub shown_by_sides: HashMap<ExprId, Shown>,
     /// The variables declared without a value.
     pub unset: HashSet<VariableId>,
     /// For each expression after a `?.` in its chain, the type it has
