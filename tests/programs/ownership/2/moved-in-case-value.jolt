@@ -1,0 +1,21 @@
+// ownership #2: an object moved in the value of a `case` is usable in the cases above it
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function keep(cache: Cache, user: User): number {
+  cache.latest = user;
+  return 5;
+}
+
+function main() {
+  const cache: Cache = { latest: null };
+  const user: User = { name: "ada", age: 36 };
+  switch (0) {
+    case 0:
+      // prints: 36
+      console.log(user.age);
+      break;
+    case keep(cache, user):
+      break;
+  }
+}

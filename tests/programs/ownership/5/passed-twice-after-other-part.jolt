@@ -1,0 +1,13 @@
+// ownership #5: a field is not passed with the object it is in when another field is passed before them
+type Account = { balance: number };
+type Bank = { checking: Account; savings: Account };
+
+function close(like: Account, account: Account, bank: Bank): void {
+  account.balance = like.balance - bank.savings.balance;
+}
+
+function main() {
+  const bank: Bank = { checking: { balance: 10 }, savings: { balance: 20 } };
+  // error: passed-twice
+  close(bank.checking, bank.savings, bank);
+}

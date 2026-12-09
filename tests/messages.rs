@@ -982,3 +982,75 @@ error[passed-twice]: `a` and `b` name one object, and `transfer` is passed both 
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #2
+#[test]
+fn a_move_by_a_later_argument_is_shown_as_before_the_use() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User };
+
+function show(user: User, team: Team): void {
+  console.log(user.name, team.lead.age);
+}
+
+function main() {
+  const user: User = { name: \"ada\", age: 36 };
+  show(user, { lead: user });
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `user` is used after it moved into a new object
+  --> main.jolt:10:8
+   |
+10 |   show(user, { lead: user });
+   |        ^^^^ used after the move
+   |                      ---- `user` moves here, before the use
+   |
+help: to keep `user`, move a copy of it
+   |
+10 |   show(user, { lead: user.clone() });
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #2
+#[test]
+fn a_copy_of_a_moved_assignment_is_a_copy_of_what_the_name_holds() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function keep(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+
+function main() {
+  const cache: Cache = { latest: null };
+  let user: User = { name: \"ada\", age: 36 };
+  keep(cache, user = { name: \"grace\", age: 45 });
+  console.log(user.age);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `user` is used after it moved into `keep`
+  --> main.jolt:12:15
+   |
+ 5 |   cache.latest = user;
+   |                  ---- `keep` keeps it here
+  ...
+11 |   keep(cache, user = { name: \"grace\", age: 45 });
+   |               --------------------------------- `user` moves here
+12 |   console.log(user.age);
+   |               ^^^^^^^^ used after the move
+   |
+help: to keep `user`, move a copy of it
+   |
+11 |   keep(cache, (user = { name: \"grace\", age: 45 }).clone());
+";
+    assert_eq!(found, expected);
+}

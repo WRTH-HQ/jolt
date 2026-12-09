@@ -1,0 +1,25 @@
+// ownership #2: a new object given in the value of a later `case` does not bring a moved name back for the cases above
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function keep(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+
+function ageOf(user: User): number {
+  return user.age;
+}
+
+function main() {
+  const cache: Cache = { latest: null };
+  let user: User = { name: "ada", age: 36 };
+  keep(cache, user);
+  switch (0) {
+    case 0:
+      // error: used-after-move
+      user.age = 99;
+      break;
+    case ageOf(user = { name: "grace", age: 45 }):
+      break;
+  }
+}

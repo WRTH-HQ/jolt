@@ -1,0 +1,21 @@
+// ownership #2: a new object given on the right of `||=` may not have been given
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function keep(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+
+function isOld(user: User): boolean {
+  return user.age > 50;
+}
+
+function main() {
+  const cache: Cache = { latest: null };
+  let user: User = { name: "ada", age: 36 };
+  keep(cache, user);
+  let known = true;
+  known ||= isOld(user = { name: "grace", age: 45 });
+  // error: used-after-move
+  user.age = 99;
+}

@@ -1,0 +1,18 @@
+// ownership #2: the use reported for a move is the first one written
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function keep(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+
+function main() {
+  const cache: Cache = { latest: null };
+  const user: User = { name: "ada", age: 36 };
+  keep(cache, user);
+  for (let i = 0; i < 2; i += 1) {
+    // error: used-after-move
+    console.log(user.age);
+  }
+  console.log(user.name);
+}
