@@ -6,7 +6,7 @@ use crate::literal;
 use crate::names::Definition;
 use crate::source::Span;
 use crate::syntax::{
-    EnumMember, Expr, ExprId, ItemKind, Name, Placed, Stmt, Symbol, TypeId, UnaryOp,
+    BinaryOp, EnumMember, Expr, ExprId, ItemKind, Name, Placed, Stmt, Symbol, TypeId, UnaryOp,
 };
 
 use super::checker::Checker;
@@ -376,6 +376,55 @@ impl Checker<'_> {
             label,
         ));
         Type::Error
+    }
+
+    /// Reports `===` or `!==` between a value of an enum and a value that
+    /// is not of an enum. Returns whether it did.
+    // types #enums
+    pub(super) fn enum_beside_other_type(&mut self, op: BinaryOp, left: Side, right: Side) -> bool {
+        let inside = |ty: Type| self.without_null(self.resolve(ty));
+        let (of, other) = match (inside(left.1), inside(right.1)) {
+            (Type::Enum(_), Type::Enum(_) | Type::Null | Type::Error) => return false,
+            (Type::Null | Type::Error, Type::Enum(_)) => return false,
+            (Type::Enum(of), _) => (of, right.0),
+            (_, Type::Enum(of)) => (of, left.0),
+            _ => return false,
+        };
+        let tree = self.tree;
+        let of_text = tree.text(self.enums.name(of));
+        let written = self.written_enum_value(other, true);
+        let members = self.enums.members(of);
+        let help = match written {
+            Some(written) => {
+                let same = |&&(_, value): &&(Symbol, EnumValue)| match (value, written) {
+                    (EnumValue::Number(value), EnumValue::Whole(written)) => {
+                        value == written as f64
+                    }
+                    _ => value == written,
+                };
+                match members.iter().find(same) {
+                    Some(&(member, _)) => {
+                        format!("compare it with `{of_text}.{}`", tree.text(member))
+                    }
+                    None => format!("no member of `{of_text}` has this value"),
+                }
+            }
+            None => {
+                let used_as = self.described(self.enums.used_as(of));
+                let member = match members.first() {
+                    Some(&(member, _)) => format!(", as in `{of_text}.{}`", tree.text(member)),
+                    None => String::new(),
+                };
+                format!(
+                    "compare it with a member of `{of_text}`{member}, or give the `{of_text}` \
+                     to {used_as} first"
+                )
+            }
+        };
+        let rule = format!("`{}` compares two values of one type", op.text());
+        let diagnostic = self.of_two_types(&rule, left, right);
+        self.diagnostics.push(diagnostic.with_help(help));
+        true
     }
 
     /// One side of an operator that works on numbers or on strings. A

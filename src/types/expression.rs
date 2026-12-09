@@ -450,7 +450,9 @@ impl Checker<'_> {
             BinaryOp::Equal | BinaryOp::NotEqual => {
                 if both.0.is_number() && both.1.is_number() {
                     self.one_number_type(op, left, right);
-                } else if self.never_equals_null(op, left, right) {
+                } else if self.never_equals_null(op, left, right)
+                    || self.enum_beside_other_type(op, left, right)
+                {
                 } else if self.common(left, right).is_none() {
                     let rule = format!("`{}` compares two values of one type", op.text());
                     self.two_types(&rule, left, right);
@@ -507,6 +509,13 @@ impl Checker<'_> {
 
     /// Reports two places that must have one type and do not.
     pub(super) fn two_types(&mut self, rule: &str, first: Side, second: Side) {
+        let diagnostic = self.of_two_types(rule, first, second);
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// The error for an operator that follows `rule` and has sides of two
+    /// types.
+    pub(super) fn of_two_types(&self, rule: &str, first: Side, second: Side) -> Diagnostic {
         let (first_described, second_described) =
             (self.described(first.1), self.described(second.1));
         let diagnostic = Diagnostic::new(
@@ -516,8 +525,7 @@ impl Checker<'_> {
             format!("this is {second_described}"),
         );
         let first_span = self.tree.expr_span(first.0);
-        self.diagnostics
-            .push(diagnostic.with_secondary(first_span, format!("this is {first_described}")));
+        diagnostic.with_secondary(first_span, format!("this is {first_described}"))
     }
 
     // types #conditions
