@@ -66,6 +66,12 @@ fn question_mark_after_as_starts_a_conditional() {
     assert_same_reading("const y = x as T ? a : b;", "const y = (x as T) ? a : b;");
 }
 
+// types #not-supported
+#[test]
+fn less_than_after_as_is_a_comparison() {
+    assert_same_reading("const y = x as T < z;", "const y = (x as T) < z;");
+}
+
 // low-level #fixed-size-arrays
 #[test]
 fn array_sizes_read_left_to_right() {

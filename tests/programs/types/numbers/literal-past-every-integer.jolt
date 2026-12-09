@@ -1,0 +1,8 @@
+// types #numbers: a whole-number literal no integer type can hold
+function main() {
+  // error: literal-out-of-range
+  const big: u64 = 18446744073709551616;
+  // error: literal-out-of-range
+  const half = 18446744073709551616.div(2);
+  const number = 18446744073709551616;
+}

@@ -1,0 +1,3 @@
+// types #not-supported: `x as T < y` is a comparison
+const smaller = count as i32 < limit;
+const table = found as Map<string, number>;

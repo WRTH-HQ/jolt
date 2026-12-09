@@ -1,0 +1,12 @@
+// types #numbers: `as` does not decide the type of what it converts
+function main() {
+  let a = 100;
+  let b = 200;
+  // prints: 50
+  console.log((a - b + 150) as u8);
+  let total = 0;
+  const shown = total as i32;
+  total = total + 0.5;
+  // prints: 0 0.5
+  console.log(shown, total);
+}

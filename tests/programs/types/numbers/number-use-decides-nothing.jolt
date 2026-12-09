@@ -1,0 +1,13 @@
+// types #numbers: a use as a `number` does not decide a variable's type
+function next(n: i32): i32 {
+  return n + 1;
+}
+
+function main() {
+  let i = 7;
+  const scaled = i * 0.5;
+  const half = i.div(2);
+  const ratio: number = half;
+  // prints: 3.5 3 3 8
+  console.log(scaled, half, ratio, next(i));
+}

@@ -187,9 +187,31 @@ function main() {
     compile::build(&source, &program, false).expect("the program is correct");
     let ran = Command::new(&program).output().expect("the program runs");
     let expected = "\
-bug[integer-overflow]: `+` gave a number that does not fit in a `u8`
+bug[integer-overflow]: `+=` gave a number that does not fit in a `u8`
  --> main.jolt:3:3
 ";
     assert_eq!(String::from_utf8_lossy(&ran.stderr), expected);
     assert_eq!(ran.status.code(), Some(70));
+}
+
+// types #numbers
+#[test]
+fn a_value_that_has_to_be_an_integer_is_called_one() {
+    let found = messages(
+        "\
+function main() {
+  const half = 7.div(2);
+  const done: boolean = half;
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `boolean`, found an integer
+ --> main.jolt:3:25
+  |
+3 |   const done: boolean = half;
+  |               ------- `done` is declared as a `boolean`
+  |                         ^^^^ this is an integer
+";
+    assert_eq!(found, expected);
 }
