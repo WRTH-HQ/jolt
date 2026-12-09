@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.38
+
+After a check has ruled out an object of a union, the field that tells the
+objects apart has only the values of the objects that are left. So a
+`switch (shape.kind)` after `if (shape.kind === "dot") return` needs no
+case for `"dot"`, where before it was rejected with `missing-case`.
+
+fix:
+- type the telling field by the objects left (48e4ba0)
+
+test:
+- cover the telling field after a check (a78c300)
+
+docs:
+- say what the telling field holds after a check (5c62041)
+
 ## v0.1.37
 
 `shape?.kind` now reads the field that tells the objects of a union apart
