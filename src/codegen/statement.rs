@@ -27,14 +27,18 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
                 self.leave()?;
             }
-            Stmt::Item(item) => {
-                let ItemKind::Variable { declarators, .. } = &item.kind else {
-                    unreachable!("the checker accepts only variables inside a function");
-                };
-                for declarator in declarators {
-                    self.declarator(declarator)?;
+            Stmt::Item(item) => match &item.kind {
+                ItemKind::Variable { declarators, .. } => {
+                    for declarator in declarators {
+                        self.declarator(declarator)?;
+                    }
                 }
-            }
+                ItemKind::Interface { .. } | ItemKind::TypeAlias { .. } | ItemKind::Enum { .. } => {
+                }
+                ItemKind::Function { .. } | ItemKind::Class(_) => {
+                    unreachable!("the checker accepts only variables and types inside a function")
+                }
+            },
             Stmt::If {
                 condition,
                 then,
