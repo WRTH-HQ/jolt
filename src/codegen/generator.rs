@@ -310,13 +310,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         }
     }
 
-    /// Whether a function is lent a parameter of the type: an object, or
-    /// one of the objects of a union.
+    /// Whether a function is lent a parameter of the type: an object, one
+    /// of the objects of a union, or either of those or `null`.
     // ownership #2
     pub(super) fn is_lent(&self, ty: Type) -> bool {
         match ty {
             Type::Object(_) => true,
             Type::Union(union) => self.types.is_union_of_objects(union),
+            Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
             _ => false,
         }
     }

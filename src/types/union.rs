@@ -383,17 +383,6 @@ impl Checker<'_> {
         ))
     }
 
-    /// Reports an argument that a function is lent as a union of objects
-    /// and that is kept as another type: the function would change a
-    /// copy.
-    // ownership #2
-    pub(super) fn lent_as_union(&mut self, argument: ExprId) {
-        if self.conversions.contains_key(&argument) && !self.is_new_object(argument) {
-            let what = "lending an object that has a name as a union of objects";
-            self.unbuilt(self.tree.expr_span(argument), what);
-        }
-    }
-
     /// Reports `object.name = ...` where the field tells the objects of a
     /// union apart.
     // types #union-types

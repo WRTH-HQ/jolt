@@ -533,13 +533,20 @@ impl<'ctx> Generator<'ctx, '_> {
                 for (index, (_, ty)) in params.into_iter().enumerate() {
                     // types #optional
                     let Some(argument) = args.get(index) else {
-                        values.push(self.null(ty).into());
+                        let null = self.null(ty);
+                        if self.is_lent(ty) {
+                            let place = self.room(ty)?;
+                            self.builder.build_store(place, null)?;
+                            values.push(place.into());
+                        } else {
+                            values.push(null.into());
+                        }
                         continue;
                     };
                     if self.is_lent(ty) {
-                        let (place, temporary) = self.lent_place(argument.value)?;
+                        let (place, argument) = self.lend(argument.value)?;
                         values.push(place.into());
-                        lent.push(temporary);
+                        lent.push(argument);
                     } else {
                         values.push(self.value(argument.value)?.into());
                     }
@@ -547,8 +554,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 let call = self
                     .builder
                     .build_call(self.functions[&function], &values, "")?;
-                for temporary in lent {
-                    self.release_temporary(temporary)?;
+                for argument in lent {
+                    self.take_back(argument)?;
                 }
                 Ok(call.try_as_basic_value().basic())
             }

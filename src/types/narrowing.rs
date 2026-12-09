@@ -211,6 +211,29 @@ impl Checker<'_> {
         self.before_check(body, id, |checker, body| checker.value(body, id))
     }
 
+    /// The type of the argument `id` as a function is lent it for a
+    /// parameter of type `expected`, which holds an object, or `null`, or
+    /// one of the objects of a union. Where the place the argument names
+    /// is declared as the parameter is, the function is lent that place,
+    /// whatever has been shown about what it holds.
+    // ownership #2
+    pub(super) fn lent_value(&mut self, body: &mut Body, id: ExprId, expected: Type) -> Type {
+        let about_value = |shows| shows != Shows::Given;
+        let declared = self.without(body, id, about_value, |checker, body| {
+            checker.value_for(body, id, Some(expected))
+        });
+        let expected = self.resolve(expected);
+        let not_null = self.before_check(body, id, |checker, body| {
+            checker.narrowed(body, id, declared)
+        });
+        let narrowed = self.narrowed(body, id, declared);
+        let fits = |ty: &Type| self.resolve(*ty) == expected;
+        let lent = [declared, not_null].into_iter().find(fits);
+        let lent = lent.unwrap_or(narrowed);
+        self.exprs.insert(id, lent);
+        lent
+    }
+
     /// Runs `check` with nothing known about which type of its union the
     /// value of `id` holds.
     // types #union-types

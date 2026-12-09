@@ -14,6 +14,21 @@ use super::generator::{Built, Generator};
 /// and its type.
 pub(super) type Temporary<'ctx> = Option<(PointerValue<'ctx>, Type)>;
 
+/// What a call does, once it is over, with an argument it lent.
+pub(super) struct Lent<'ctx> {
+    temporary: Temporary<'ctx>,
+    moved: Option<Moved<'ctx>>,
+}
+
+/// An object moved to `place`, of the type `wider`, for the time of a call,
+/// from where it is `kept` as a `ty`.
+struct Moved<'ctx> {
+    place: PointerValue<'ctx>,
+    wider: Type,
+    kept: PointerValue<'ctx>,
+    ty: Type,
+}
+
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn object_type(&self, object: Object) -> StructType<'ctx> {
         let fields: Vec<_> = self
@@ -78,6 +93,17 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(made.into())
     }
 
+    /// Whether the object an expression gives is kept somewhere already.
+    fn has_place(&self, id: ExprId) -> bool {
+        match self.tree.expr(id) {
+            Expr::Name(_) => self.constant_value(id).is_none(),
+            Expr::Member { optional, .. } => !optional,
+            Expr::Postfix { op, .. } => *op == PostfixOp::NonNull,
+            Expr::Assign { .. } => true,
+            _ => false,
+        }
+    }
+
     /// Where the object an expression gives is kept. An object that has no
     /// place yet is put in one, and is returned for the caller to let go
     /// of when it is done.
@@ -133,22 +159,51 @@ impl<'ctx> Generator<'ctx, '_> {
         self.release(held, ty)
     }
 
-    /// Where the object a function is lent as the argument `id` is kept.
-    /// A new object that becomes one of the objects of a union on the way
-    /// is put in a place of the union's type.
-    // ownership #2, types #union-types
-    pub(super) fn lent_place(
-        &mut self,
-        id: ExprId,
-    ) -> Built<(PointerValue<'ctx>, Temporary<'ctx>)> {
-        let ty = self.types.used_as(id);
-        if ty == self.types.of(id) {
-            return self.object_place(id);
+    /// Lends a function the object of the argument `id`: gives the place
+    /// the function is to use, and what to do with it after the call.
+    ///
+    /// A parameter of a wider type, one that takes `null` or other
+    /// objects as well, is lent a place of that type. The object is moved
+    /// there for the call and back after it, and nothing else can reach
+    /// it in between.
+    // ownership #2
+    pub(super) fn lend(&mut self, id: ExprId) -> Built<(PointerValue<'ctx>, Lent<'ctx>)> {
+        let (ty, wider) = (self.types.of(id), self.types.used_as(id));
+        let moved = None;
+        if ty != wider && !self.has_place(id) {
+            let value = self.value(id)?;
+            let place = self.room(wider)?;
+            self.builder.build_store(place, value)?;
+            let temporary = Some((place, wider));
+            return Ok((place, Lent { temporary, moved }));
         }
-        let value = self.value(id)?;
-        let place = self.room(ty)?;
-        self.builder.build_store(place, value)?;
-        Ok((place, Some((place, ty))))
+        let (kept, temporary) = self.object_place(id)?;
+        if ty == wider {
+            return Ok((kept, Lent { temporary, moved }));
+        }
+        let object = self.builder.build_load(self.llvm_type(ty), kept, "lent")?;
+        let object = self.widen(object, ty, wider)?;
+        let place = self.room(wider)?;
+        self.builder.build_store(place, object)?;
+        let moved = Some(Moved {
+            place,
+            wider,
+            kept,
+            ty,
+        });
+        Ok((place, Lent { temporary, moved }))
+    }
+
+    /// Ends the loan of an argument once the call is over.
+    // ownership #2
+    pub(super) fn take_back(&mut self, lent: Lent<'ctx>) -> Built<()> {
+        if let Some(moved) = lent.moved {
+            let wider = self.llvm_type(moved.wider);
+            let object = self.builder.build_load(wider, moved.place, "back")?;
+            let object = self.narrowed(object, moved.wider, moved.ty)?;
+            self.builder.build_store(moved.kept, object)?;
+        }
+        self.release_temporary(lent.temporary)
     }
 
     /// Where the variable named by `id` is kept, and its type.

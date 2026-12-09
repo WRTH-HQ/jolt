@@ -108,11 +108,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// not let go of it.
     // ownership #2
     fn returns_a_variable(&self, value: ExprId) -> bool {
-        let holds_object = match self.types.of(value) {
-            Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
-            ty => self.is_lent(ty),
-        };
-        holds_object && matches!(self.tree.expr(value), Expr::Name(_))
+        self.is_lent(self.types.of(value)) && matches!(self.tree.expr(value), Expr::Name(_))
     }
 
     /// Writes a statement that is the whole of a branch or of a loop's

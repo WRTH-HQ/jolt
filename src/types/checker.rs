@@ -403,13 +403,6 @@ impl Checker<'_> {
             } else {
                 ty
             };
-            if let Type::Optional(_) = ty
-                && self.holds_object(ty)
-            {
-                self.unbuilt(span, "parameters that take an object or `null`");
-                handled = false;
-                continue;
-            }
             if let Some(variable) = self.names.binding(param.pattern) {
                 self.variables.insert(variable, ty);
                 self.parameters.insert(variable);

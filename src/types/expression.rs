@@ -578,6 +578,7 @@ impl Checker<'_> {
         let (declared, variable) = self.assign_target(body, target);
         if op == AssignOp::Binary(BinaryOp::NullishOr) {
             self.kept_while_assigned(target, value);
+            self.keeps_its_object(target, declared, variable);
             return self.assign_if_null(body, target, declared, value);
         }
         // An operator works on the value the target holds where it stands.
@@ -804,10 +805,14 @@ impl Checker<'_> {
 
     /// Reports `parameter = ...` for a parameter that holds an object.
     // ownership #1
-    fn keeps_its_object(&mut self, target: ExprId, ty: Type, variable: Option<VariableId>) {
+    pub(super) fn keeps_its_object(
+        &mut self,
+        target: ExprId,
+        ty: Type,
+        variable: Option<VariableId>,
+    ) {
         let is_parameter = variable.is_some_and(|variable| self.parameters.contains(&variable));
-        let ty = self.resolve(ty);
-        if !is_parameter || !(matches!(ty, Type::Object(_)) || self.is_union_of_objects(ty)) {
+        if !is_parameter || !self.holds_object(ty) {
             return;
         }
         self.diagnostics.push(
@@ -968,14 +973,10 @@ impl Checker<'_> {
                     .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
                 (span, format!("`{name}` takes {described} here"))
             };
-            // The function is lent the place of the whole union, whichever
-            // object the place has been shown to hold.
-            // types #union-types
-            if self.is_union_of_objects(expected) {
-                self.before_check(body, argument.value, |checker, body| {
-                    checker.expect(body, argument.value, expected, because)
-                });
-                self.lent_as_union(argument.value);
+            // ownership #2
+            if self.holds_object(expected) && !matches!(expected, Type::Object(_)) {
+                let found = self.lent_value(body, argument.value, expected);
+                self.expect_found(argument.value, found, expected, because);
             } else {
                 let found = self.value_for(body, argument.value, Some(expected));
                 // objects #passing-an-object-with-extra-fields
