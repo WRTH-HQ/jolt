@@ -240,8 +240,9 @@ not built: a second name for an object (`const b = a`), and moving an object
 that has a name into another variable, a field or a `return`, or picking
 between two named objects with `? :` or `??`. The same goes for lending one
 object to two parameters of a call, and for a call or an assignment that
-uses an object and changes it in one step. Printing an
-object, spreading one and interfaces with methods are not built either.
+uses an object and changes it in one step. Printing an object, spreading
+one, passing one with extra fields and interfaces with methods are not
+built either.
 
 A module-level `const` is built from literals, operators and the constants
 above it. One made by a call, one that holds an object and one that joins
