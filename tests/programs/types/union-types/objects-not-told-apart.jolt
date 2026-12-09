@@ -1,0 +1,12 @@
+// types #union-types: the objects of a union have a field with a different string in each
+// error: ambiguous-union
+type Point = { x: number } | { y: number };
+// error: ambiguous-union
+type Same = { kind: "a"; x: number } | { kind: "a"; y: number };
+// error: ambiguous-union
+type Loose = { kind: string; x: number } | { kind: "b"; y: number };
+type Told = { x: number; tag: "x" } | { tag: "y"; y: number };
+
+function main() {
+  const told: Told = { x: 1, tag: "x" };
+}

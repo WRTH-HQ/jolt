@@ -1,0 +1,11 @@
+// ownership #1: a parameter that holds one of the objects of a union is not given a new one
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function reset(s: Shape) {
+  // error: not-assignable
+  s = { kind: "circle", radius: 0 };
+}
+
+function main() {}

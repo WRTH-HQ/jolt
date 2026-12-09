@@ -1,0 +1,17 @@
+// ownership #5: a call that is lent one of the objects of a union cannot make it another one
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function grow(s: Shape) {
+  if (s.kind === "circle") {
+    s.radius += 1;
+  }
+}
+
+function main() {
+  const s: Shape = { kind: "circle", radius: 1 };
+  grow(s);
+  // prints: 2
+  console.log(s.radius);
+}

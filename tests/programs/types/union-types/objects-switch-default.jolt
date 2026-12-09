@@ -1,0 +1,41 @@
+// types #union-types: cases that share their code do not narrow, and `default` takes the rest
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number }
+  | { kind: "dot" };
+
+function describe(s: Shape): string {
+  switch (s.kind) {
+    case "dot":
+      return "dot";
+    case "circle":
+    case "square":
+      return s.kind;
+  }
+}
+
+function size(s: Shape): number {
+  switch (s.kind) {
+    case "circle":
+      return s.radius;
+    case "dot":
+      return 0;
+    default:
+      return s.side * 4;
+  }
+}
+
+function main() {
+  // prints: dot circle square
+  console.log(
+    describe({ kind: "dot" }),
+    describe({ kind: "circle", radius: 1 }),
+    describe({ kind: "square", side: 1 }),
+  );
+  // prints: 0 1 8
+  console.log(
+    size({ kind: "dot" }),
+    size({ kind: "circle", radius: 1 }),
+    size({ kind: "square", side: 2 }),
+  );
+}

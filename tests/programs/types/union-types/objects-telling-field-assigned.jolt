@@ -1,0 +1,18 @@
+// types #union-types: the field that tells the objects apart cannot be assigned
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function change(s: Shape) {
+  // error: readonly-field
+  s.kind = "square";
+  if (s.kind === "circle") {
+    // error: readonly-field
+    s.kind = "circle";
+  }
+}
+
+function main() {
+  let s: Shape = { kind: "circle", radius: 1 };
+  s = { kind: "square", side: 2 };
+}

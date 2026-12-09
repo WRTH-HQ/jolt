@@ -1,0 +1,17 @@
+// types #union-types: an object literal is the object of the union that its telling field names
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function main() {
+  // error: type-mismatch
+  const oval: Shape = { kind: "oval", radius: 1 };
+  // error: type-mismatch
+  const none: Shape = { radius: 1 };
+  // error: missing-field
+  const missing: Shape = { kind: "square" };
+  // error: unknown-member
+  const other: Shape = { kind: "circle", radius: 1, side: 2 };
+  // error: type-mismatch
+  const wrong: Shape = { kind: "circle", radius: "one" };
+}

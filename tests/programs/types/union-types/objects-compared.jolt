@@ -1,0 +1,25 @@
+// types #union-types: two values of a union of objects are equal when they are the same object with equal fields
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number; label: string };
+
+function same(a: Shape, b: Shape): boolean {
+  return a === b;
+}
+
+function main() {
+  const text = "la" + "bel";
+  const circle: Shape = { kind: "circle", radius: 1 };
+  const square: Shape = { kind: "square", side: 1, label: text + "!" };
+  // prints: true false false
+  console.log(
+    same(circle, { kind: "circle", radius: 1 }),
+    same(circle, { kind: "circle", radius: 2 }),
+    same(circle, square),
+  );
+  // prints: true false
+  console.log(
+    same(square, { kind: "square", side: 1, label: "label!" }),
+    same(square, { kind: "square", side: 1, label: "label" }),
+  );
+}

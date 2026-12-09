@@ -1,0 +1,20 @@
+// ownership #5: what a check has shown about a field ends when its object is lent to a call
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+type Holder = { shape: Shape };
+
+function change(h: Holder) {
+  h.shape = { kind: "square", side: 1 };
+}
+
+function read(h: Holder): number {
+  if (h.shape.kind === "circle") {
+    change(h);
+    // error: unknown-member
+    return h.shape.radius;
+  }
+  return 0;
+}
+
+function main() {}

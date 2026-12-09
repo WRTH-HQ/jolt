@@ -1,0 +1,20 @@
+// types #union-types: a `switch` on the telling field has a case for each object
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function area(s: Shape): number {
+  // error: missing-case
+  switch (s.kind) {
+    case "circle":
+      return s.radius;
+  }
+  return 0;
+}
+
+function check(s: Shape) {
+  // error: type-mismatch
+  if (s.kind === "triangle") {}
+}
+
+function main() {}

@@ -1,0 +1,31 @@
+// types #union-types: a variable of a union of objects is given a whole new object
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number; label: string }
+  | { kind: "dot" };
+
+function main() {
+  const text = "la" + "bel";
+  let s: Shape = { kind: "dot" };
+  for (let i = 0; i < 4; i++) {
+    switch (s.kind) {
+      case "dot":
+        s = { kind: "circle", radius: i };
+        break;
+      case "circle":
+        s = { kind: "square", side: s.radius + 1, label: text + "!" };
+        break;
+      case "square":
+        s = { kind: "dot" };
+    }
+    // prints: circle
+    // prints: square
+    // prints: dot
+    // prints: circle
+    console.log(s.kind);
+  }
+  if (s.kind === "circle") {
+    // prints: 3 object
+    console.log(s.radius, typeof s);
+  }
+}

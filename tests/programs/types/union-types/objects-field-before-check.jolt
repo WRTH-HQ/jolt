@@ -1,0 +1,19 @@
+// types #union-types: only the field that tells the objects apart is read before a check
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function first(s: Shape): number {
+  // error: unknown-member
+  return s.radius;
+}
+
+function second(s: Shape): number {
+  if (s.kind === "circle") {
+    // error: unknown-member
+    return s.side;
+  }
+  return s.side;
+}
+
+function main() {}
