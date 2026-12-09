@@ -98,7 +98,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     let ty = self.types.used_as(*left);
                     let left = self.value(*left)?;
                     let right = self.value(*right)?;
-                    self.operator(*op, ty, left, right, span)?
+                    self.operator(*op, op.text(), ty, left, right, span)?
                 }
             },
             Expr::Assign { op, target, value } => self.assign(*op, *target, *value, span)?,
@@ -246,10 +246,12 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Writes an operator on two values of type `ty` that are already
-    /// worked out.
+    /// worked out. `written` is the operator as the program has it, which
+    /// can be `+=` for `+`.
     fn operator(
         &mut self,
         op: BinaryOp,
+        written: &str,
         ty: Type,
         left: BasicValueEnum<'ctx>,
         right: BasicValueEnum<'ctx>,
@@ -265,7 +267,7 @@ impl<'ctx> Generator<'ctx, '_> {
         }
         if let Type::Integer(integer) = ty {
             let (left, right) = (left.into_int_value(), right.into_int_value());
-            return self.integer_operator(op, integer, left, right, span);
+            return self.integer_operator(op, written, integer, left, right, span);
         }
 
         let (left, right) = (left.into_float_value(), right.into_float_value());
@@ -367,7 +369,8 @@ impl<'ctx> Generator<'ctx, '_> {
                     }
                     _ => {
                         let value = self.value(value)?;
-                        self.operator(op, ty, old, value, span)?
+                        let written = format!("{}=", op.text());
+                        self.operator(op, &written, ty, old, value, span)?
                     }
                 }
             }

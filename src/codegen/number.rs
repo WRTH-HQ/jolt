@@ -218,29 +218,38 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Writes an operator on two integers of one type.
+    /// Writes an operator on two integers of one type. `written` is the
+    /// operator as the program has it.
     // types #numbers
     pub(super) fn integer_operator(
         &mut self,
         op: BinaryOp,
+        written: &str,
         integer: Integer,
         left: IntValue<'ctx>,
         right: IntValue<'ctx>,
         span: Span,
     ) -> Built<BasicValueEnum<'ctx>> {
         let signed = integer.is_signed();
+        let instruction = match op {
+            BinaryOp::Add => Some("add"),
+            BinaryOp::Subtract => Some("sub"),
+            BinaryOp::Multiply => Some("mul"),
+            _ => None,
+        };
+        if let Some(instruction) = instruction {
+            let result = self.checked(instruction, written, integer, left, right, span)?;
+            return Ok(result.into());
+        }
         let predicate = match op {
-            BinaryOp::Add => {
-                return Ok(self.checked("add", "+", integer, left, right, span)?.into());
+            BinaryOp::Remainder => {
+                return Ok(self.remainder(written, integer, left, right, span)?.into());
             }
-            BinaryOp::Subtract => {
-                return Ok(self.checked("sub", "-", integer, left, right, span)?.into());
+            BinaryOp::Power => {
+                return Ok(self
+                    .integer_power(written, integer, left, right, span)?
+                    .into());
             }
-            BinaryOp::Multiply => {
-                return Ok(self.checked("mul", "*", integer, left, right, span)?.into());
-            }
-            BinaryOp::Remainder => return Ok(self.remainder(integer, left, right, span)?.into()),
-            BinaryOp::Power => return Ok(self.integer_power(integer, left, right, span)?.into()),
             BinaryOp::Less if signed => IntPredicate::SLT,
             BinaryOp::Less => IntPredicate::ULT,
             BinaryOp::Greater if signed => IntPredicate::SGT,
@@ -309,12 +318,13 @@ impl<'ctx> Generator<'ctx, '_> {
 
     fn remainder(
         &mut self,
+        written: &str,
         integer: Integer,
         left: IntValue<'ctx>,
         right: IntValue<'ctx>,
         span: Span,
     ) -> Built<IntValue<'ctx>> {
-        self.guard_divisor("%", right, span)?;
+        self.guard_divisor(written, right, span)?;
         if !integer.is_signed() {
             return self
                 .builder
@@ -370,6 +380,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     fn integer_power(
         &mut self,
+        written: &str,
         integer: Integer,
         left: IntValue<'ctx>,
         right: IntValue<'ctx>,
@@ -409,7 +420,7 @@ impl<'ctx> Generator<'ctx, '_> {
             fits.get_type().const_zero(),
             "fine",
         )?;
-        let what = Self::overflow("**", integer);
+        let what = Self::overflow(written, integer);
         self.guard(fine, Bug::IntegerOverflow, span, &what)?;
         let power = self
             .builder

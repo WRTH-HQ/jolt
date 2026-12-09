@@ -24,6 +24,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         decisions: Decisions::default(),
         literals: HashMap::new(),
         unchecked_literals: Vec::new(),
+        unchecked_negations: Vec::new(),
         conversions: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
@@ -115,6 +116,9 @@ pub(super) struct Checker<'t> {
     pub literals: HashMap<ExprId, i128>,
     /// The literals not yet checked against the type they ended up with.
     pub unchecked_literals: Vec<ExprId>,
+    /// The operands of `-` not yet checked against the type they ended up
+    /// with.
+    pub unchecked_negations: Vec<ExprId>,
     /// The type each expression is converted to where it is used.
     pub conversions: HashMap<ExprId, Type>,
     main: Option<FunctionId>,
@@ -378,9 +382,11 @@ impl Checker<'_> {
         };
         let first_undecided = self.decisions.count();
         let first_literal = self.unchecked_literals.len();
+        let first_negation = self.unchecked_negations.len();
         let reaches_end = self.stmt(&mut body, block);
         self.decisions.settle(first_undecided);
         self.check_literals(first_literal);
+        self.check_negations(first_negation);
         let result = self.decisions.resolve(body.result.unwrap_or(Type::Void));
         if reaches_end && !matches!(result, Type::Void | Type::Error) {
             self.missing_return(&body, block, result);

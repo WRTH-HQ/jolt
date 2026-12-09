@@ -7,7 +7,7 @@ use crate::source::Span;
 use crate::syntax::{Argument, Expr, ExprId, Name, TypeId};
 
 use super::checker::{Body, Checker};
-use super::ty::{Integer, Type};
+use super::ty::Type;
 
 impl Checker<'_> {
     pub(super) fn resolve(&self, ty: Type) -> Type {
@@ -16,7 +16,10 @@ impl Checker<'_> {
 
     /// The type as a message names it.
     pub(super) fn described(&self, ty: Type) -> &'static str {
-        self.resolve(ty).described()
+        match self.resolve(ty) {
+            Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer",
+            ty => ty.described(),
+        }
     }
 
     /// The type of a number literal. A whole number is left for the code
@@ -48,6 +51,28 @@ impl Checker<'_> {
         }
     }
 
+    /// Checks each `-` from `first` on against the type its operand ended
+    /// up with.
+    // types #numbers
+    pub(super) fn check_negations(&mut self, first: usize) {
+        for operand in self.unchecked_negations.split_off(first) {
+            let ty = self.exprs.get(&operand).copied();
+            let Some(Type::Integer(integer)) = ty.map(|ty| self.resolve(ty)) else {
+                continue;
+            };
+            if integer.is_signed() {
+                continue;
+            }
+            let described = integer.described();
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!("`-` gives a number below zero, and {described} cannot hold one"),
+                self.tree.expr_span(operand),
+                format!("this is {described}"),
+            ));
+        }
+    }
+
     /// Checks the literals from `first` on against the types they ended up
     /// with.
     // types #numbers
@@ -61,10 +86,19 @@ impl Checker<'_> {
             if (integer.min()..=integer.max()).contains(&value) {
                 continue;
             }
+            let span = self.tree.expr_span(id);
+            let (sign, digits) = match self.tree.expr(id) {
+                Expr::Unary { operand, .. } => ("-", *operand),
+                _ => ("", id),
+            };
+            let Expr::Number(digits) = self.tree.expr(digits) else {
+                continue;
+            };
+            let written = format!("{sign}{}", self.tree.text(*digits));
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::LiteralOutOfRange,
-                format!("`{value}` does not fit in {}", integer.described()),
-                self.tree.expr_span(id),
+                format!("`{written}` does not fit in {}", integer.described()),
+                span,
                 format!(
                     "{} holds {} to {}",
                     integer.described(),
@@ -78,6 +112,9 @@ impl Checker<'_> {
     /// Makes the value of `id`, a `found`, fit a place that takes an
     /// `expected`: decides a literal's type, or turns an integer into a
     /// `number` or a larger integer. Returns whether it fits.
+    ///
+    /// A literal used as a `number` stays undecided, because whatever it
+    /// is decided as later can still become that `number`.
     // types #numbers
     pub(super) fn fit(&mut self, id: ExprId, found: Type, expected: Type) -> bool {
         let (found, expected) = (self.resolve(found), self.resolve(expected));
@@ -87,24 +124,16 @@ impl Checker<'_> {
                 self.decisions.join(found, expected);
                 true
             }
-            (Type::Undecided(open), Type::Number) if self.decisions.needs_integer(open) => {
-                self.decisions.decide(open, Type::Integer(Integer::Isize));
-                self.conversions.insert(id, Type::Number);
-                true
-            }
-            (Type::Undecided(open), Type::Number | Type::Integer(_)) => {
+            (Type::Undecided(open), Type::Integer(_)) => {
                 self.decisions.decide(open, expected);
                 true
             }
-            (Type::Number, Type::Undecided(open)) if self.decisions.needs_integer(open) => {
-                self.decisions.decide(open, Type::Integer(Integer::Isize));
-                false
-            }
+            (Type::Number, Type::Undecided(open)) if self.decisions.needs_integer(open) => false,
             (Type::Number | Type::Integer(_), Type::Undecided(open)) => {
                 self.decisions.decide(open, found);
                 true
             }
-            (Type::Integer(_), Type::Number) => {
+            (Type::Undecided(_) | Type::Integer(_), Type::Number) => {
                 self.conversions.insert(id, expected);
                 true
             }
@@ -135,11 +164,14 @@ impl Checker<'_> {
         let found = self.resolve(found);
         let wrong = match (found, target) {
             (Type::Error, _) | (_, Type::Error) => return target,
-            (Type::Undecided(_), Type::Number | Type::Integer(_)) => {
+            (Type::Undecided(_), Type::Integer(_)) if self.literals.contains_key(&value) => {
                 self.fit(value, found, target);
                 return target;
             }
-            (Type::Number | Type::Integer(_), Type::Number | Type::Integer(_)) => return target,
+            (
+                Type::Number | Type::Integer(_) | Type::Undecided(_),
+                Type::Number | Type::Integer(_),
+            ) => return target,
             (Type::Number | Type::Integer(_) | Type::Undecided(_), _) => Diagnostic::new(
                 ErrorName::InvalidConversion,
                 format!(

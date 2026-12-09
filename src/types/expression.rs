@@ -63,16 +63,16 @@ impl Checker<'_> {
             return;
         }
         let (expected, found) = (self.resolve(expected), self.resolve(found));
-        let (span, text) = because(expected.described());
+        let (span, text) = because(self.described(expected));
         let mut diagnostic = Diagnostic::new(
             ErrorName::TypeMismatch,
             format!(
                 "expected {}, found {}",
-                expected.described(),
-                found.described()
+                self.described(expected),
+                self.described(found)
             ),
             self.tree.expr_span(id),
-            format!("this is {}", found.described()),
+            format!("this is {}", self.described(found)),
         )
         .with_secondary(span, text);
         // types #numbers
@@ -219,10 +219,10 @@ impl Checker<'_> {
                     return Type::Error;
                 }
                 if op == UnaryOp::Negate {
-                    if self.is_unsigned(side) {
-                        return Type::Error;
-                    }
                     self.negated_literal(id, operand);
+                    if !self.literals.contains_key(&id) {
+                        self.unchecked_negations.push(operand);
+                    }
                 }
                 side.1
             }
@@ -339,32 +339,14 @@ impl Checker<'_> {
         }
         self.diagnostics.push(Diagnostic::new(
             ErrorName::InvalidOperand,
-            format!("`{op}` works on numbers, and this is {}", ty.described()),
+            format!(
+                "`{op}` works on numbers, and this is {}",
+                self.described(ty)
+            ),
             self.tree.expr_span(id),
-            format!("this is {}", ty.described()),
+            format!("this is {}", self.described(ty)),
         ));
         false
-    }
-
-    /// Whether the operand of `-` is an unsigned integer, with an error
-    /// when it is.
-    // types #numbers
-    fn is_unsigned(&mut self, side: Side) -> bool {
-        let (id, ty) = side;
-        let Type::Integer(integer) = self.resolve(ty) else {
-            return false;
-        };
-        if integer.is_signed() {
-            return false;
-        }
-        let described = integer.described();
-        self.diagnostics.push(Diagnostic::new(
-            ErrorName::InvalidOperand,
-            format!("`-` gives a number below zero, and {described} cannot hold one"),
-            self.tree.expr_span(id),
-            format!("this is {described}"),
-        ));
-        true
     }
 
     fn bit_operator(&mut self, span: Span, op: &str, sides: &[Side]) -> Type {
@@ -378,10 +360,10 @@ impl Checker<'_> {
                 ErrorName::InvalidOperand,
                 format!(
                     "`{op}` works on sized integers such as `u32`, and this is {}",
-                    ty.described()
+                    self.described(ty)
                 ),
                 self.tree.expr_span(id),
-                format!("this is {}", ty.described()),
+                format!("this is {}", self.described(ty)),
             );
             let help = "name the size the bits are in, as in `flags as u32`";
             self.diagnostics.push(diagnostic.with_help(help.to_owned()));
@@ -414,9 +396,12 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         let diagnostic = Diagnostic::new(
             ErrorName::NotACondition,
-            format!("a condition is a `boolean`, and this is {}", ty.described()),
+            format!(
+                "a condition is a `boolean`, and this is {}",
+                self.described(ty)
+            ),
             span,
-            format!("this is {}", ty.described()),
+            format!("this is {}", self.described(ty)),
         );
         let empty = match ty {
             Type::Number | Type::Integer(_) | Type::Undecided(_) => "0",
@@ -647,7 +632,7 @@ impl Checker<'_> {
                     Some(Definition::Variable(variable)) => {
                         let ty = self.resolve(self.variable_type(variable));
                         if ty != Type::Error {
-                            self.not_a_function(callee_span, text, ty.described());
+                            self.not_a_function(callee_span, text, self.described(ty));
                         }
                         Type::Error
                     }

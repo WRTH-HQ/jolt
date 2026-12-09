@@ -219,10 +219,10 @@ impl Checker<'_> {
                     ErrorName::TypeMismatch,
                     format!(
                         "`{name}` returns nothing, and this `return` gives {}",
-                        found.described()
+                        self.described(found)
                     ),
                     tree.expr_span(value),
-                    format!("this is {}", found.described()),
+                    format!("this is {}", self.described(found)),
                 );
                 if let Some((source, label)) = source {
                     diagnostic = diagnostic.with_secondary(source, label);
@@ -241,7 +241,7 @@ impl Checker<'_> {
                     ErrorName::MissingReturn,
                     format!(
                         "`{name}` returns {}, and this `return` gives no value",
-                        expected.described()
+                        self.described(expected)
                     ),
                     span,
                     "a value is needed here".to_owned(),

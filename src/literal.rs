@@ -21,8 +21,8 @@ pub fn number(text: &str) -> f64 {
 }
 
 /// The value of a number literal written as a whole number: digits only,
-/// in any base. `None` for one with a `.` or an exponent, and for one too
-/// large for any integer type.
+/// in any base. `None` for one with a `.` or an exponent. One too large for
+/// any integer type gives a value too large for any of them.
 // types #numbers
 pub fn whole(text: &str) -> Option<i128> {
     let digits: String = text.chars().filter(|c| *c != '_').collect();
@@ -32,8 +32,10 @@ pub fn whole(text: &str) -> Option<i128> {
         Some("0o" | "0O") => (8, &digits[2..]),
         _ => (10, &digits[..]),
     };
-    let value = u64::from_str_radix(digits, radix).ok()?;
-    Some(i128::from(value))
+    if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
+        return None;
+    }
+    Some(i128::from_str_radix(digits, radix).unwrap_or(i128::MAX))
 }
 
 /// An escape that stands for no character, as a range of bytes in the
@@ -137,7 +139,8 @@ mod tests {
         );
         assert_eq!(whole("0xFF"), Some(255));
         assert_eq!(whole("0b1010"), Some(10));
-        assert_eq!(whole("18446744073709551616"), None);
+        assert_eq!(whole("18446744073709551616"), Some(1 << 64));
+        assert_eq!(whole(&"9".repeat(60)), Some(i128::MAX));
         assert_eq!(whole("1.0"), None);
         assert_eq!(whole("1e3"), None);
         assert_eq!(whole(".5"), None);
