@@ -250,7 +250,8 @@ impl<'a> Modes<'a> {
     // ownership #3
     pub(super) fn borrowed_result_name(&self, variable: VariableId) -> Option<VariableId> {
         let &last = self.names_moved_with(variable).last()?;
-        let result_of = self.flows.named_result_of(last)?;
-        self.types.returns_borrow(result_of).then_some(last)
+        self.flows.named_result_of(last)?;
+        // A result that was passed no object to borrow from holds none.
+        (!self.named_from(last).is_empty()).then_some(last)
     }
 }
