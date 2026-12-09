@@ -29,12 +29,11 @@ pub(super) fn passed_twice(
         for (later, object) in objects.iter().enumerate() {
             let overlaps =
                 |earlier: &Vec<Source>| inside(object, earlier) || inside(earlier, object);
-            if let Some(earlier) = objects[..later].iter().position(overlaps)
-                && let Some(diagnostic) =
-                    together(tree, names, modes, call, (earlier, later), &objects)
-            {
-                diagnostics.push(diagnostic);
-            }
+            let earlier = (0..later).filter(|&earlier| overlaps(&objects[earlier]));
+            let mut wrong = earlier.filter_map(|earlier| {
+                together(tree, names, modes, call, (earlier, later), &objects)
+            });
+            diagnostics.extend(wrong.next());
         }
     }
     diagnostics

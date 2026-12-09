@@ -44,7 +44,18 @@ pub(super) fn flow_of(tree: &Tree, names: &Names, function: FunctionId) -> Flow 
         FunctionBody::Expr(body) => lowering.taken(body, Taker::Return),
         FunctionBody::None => {}
     }
-    lowering.flow
+    let mut flow = lowering.flow;
+    let mut unvisited = vec![0];
+    flow.blocks[0].runs = true;
+    while let Some(block) = unvisited.pop() {
+        for next in flow.blocks[block].next.clone() {
+            if !flow.blocks[next].runs {
+                flow.blocks[next].runs = true;
+                unvisited.push(next);
+            }
+        }
+    }
+    flow
 }
 
 impl Lowering<'_> {
@@ -204,26 +215,43 @@ impl Lowering<'_> {
             }
             Stmt::Switch { subject, cases } => {
                 self.value(*subject);
+                // The value of a case is worked out only when no case
+                // above it matched.
+                let mut matched_in = Vec::new();
                 for case in cases {
-                    if let Some(test) = case.test {
+                    matched_in.push(case.test.map(|test| {
                         self.value(test);
-                    }
+                        let matched = self.current;
+                        self.next_block();
+                        matched
+                    }));
                 }
-                let (top, after) = (self.current, self.block());
+                let unmatched = self.current;
+                let after = self.block();
                 if cases.iter().all(|case| case.test.is_some()) {
                     self.goes_to(after);
                 }
-                for case in cases {
-                    // A case runs from the top, or on from the case above.
-                    let body = self.next_block();
-                    self.flow.blocks[top].next.push(body);
+                let mut above: Option<usize> = None;
+                for (case, matched_in) in cases.iter().zip(matched_in) {
+                    // A case runs from where it matched, or on from the
+                    // case above.
+                    let body = self.block();
+                    let from = matched_in.unwrap_or(unmatched);
+                    self.flow.blocks[from].next.push(body);
+                    if let Some(above) = above {
+                        self.flow.blocks[above].next.push(body);
+                    }
+                    self.current = body;
                     self.breakable(None, after, |lowering| {
                         for &stmt in &case.body {
                             lowering.stmt(stmt);
                         }
                     });
+                    above = Some(self.current);
                 }
-                self.goes_to(after);
+                if let Some(above) = above {
+                    self.flow.blocks[above].next.push(after);
+                }
                 self.current = after;
             }
             Stmt::Return(value) => {
@@ -418,7 +446,7 @@ impl Lowering<'_> {
             }
             Expr::Assign { op, target, value } => match op {
                 AssignOp::Assign => self.assigned(*target, Some(*value)),
-                AssignOp::Binary(BinaryOp::NullishOr) => {
+                AssignOp::Binary(BinaryOp::NullishOr | BinaryOp::And | BinaryOp::Or) => {
                     self.value(*target);
                     self.maybe(|lowering| lowering.assigned(*target, Some(*value)));
                 }
@@ -483,6 +511,14 @@ impl Lowering<'_> {
             self.step(Step::Pass {
                 path,
                 at: argument.value,
+                function,
+                param,
+            });
+        }
+        for (path, at, param) in passed.clone() {
+            self.step(Step::Called {
+                path,
+                at,
                 function,
                 param,
             });

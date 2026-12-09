@@ -1,22 +1,36 @@
 //! Which objects have moved away at each step of a function, and the uses
 //! that come after a move.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
-use crate::syntax::{ExprId, FunctionId, Tree};
+use crate::syntax::{Expr, ExprId, FunctionId, Tree};
 use crate::types::{Type, Types};
 
 use super::bits::Bits;
 use super::modes::{Modes, SecondName};
 use crate::flow::{Done, Flow, Step, Taker};
 
+/// A use of an object that can have moved.
+#[derive(Debug, Clone, Copy)]
+struct Use {
+    at: Span,
+    /// Whether a move is on every way to the use.
+    surely: bool,
+    /// Whether the code gets from the move to the use only by a loop
+    /// coming round.
+    comes_round: bool,
+}
+
 /// A step that moves what a variable holds.
 #[derive(Debug)]
 struct Site {
+    /// The block and the number of the step in it.
+    step: (usize, usize),
     path: Path,
     at: ExprId,
     into: Into,
@@ -50,9 +64,11 @@ struct Tracker<'a> {
     sites: Vec<Site>,
     /// The site of each step that moves, by block and step.
     site_of: HashMap<(usize, usize), usize>,
-    /// The sites that move each variable, and the variable's place in
-    /// `surely_moved`.
-    moves_of: HashMap<VariableId, (usize, Vec<usize>)>,
+    /// The sites that move each variable, which are numbered one after
+    /// the other, and the variable's place in `surely_moved`.
+    moves_of: HashMap<VariableId, (usize, Range<usize>)>,
+    /// The call each argument that names an object is passed in.
+    call_of: HashMap<ExprId, usize>,
 }
 
 /// Every use, in one function, of an object that has moved away.
@@ -88,31 +104,55 @@ pub(super) fn used_after_move(
         }
     }
 
-    let mut diagnostics = Vec::new();
-    let mut reported = HashSet::new();
+    // The use reported for a move is the first one in the file.
+    let mut first_uses: HashMap<usize, Use> = HashMap::new();
     for (block, state) in before.into_iter().enumerate() {
         let Some(mut state) = state else {
             continue;
         };
         for (index, step) in flow.blocks[block].steps.iter().enumerate() {
-            let used = match step {
+            let moved = match step {
                 Step::Read { path, at }
                 | Step::Change { path, at }
                 | Step::Take { path, at, .. }
                 | Step::Named { path, at, .. }
-                | Step::Pass { path, at, .. } => Some((path, *at)),
-                Step::Set { .. } | Step::NamedResult { .. } => None,
+                | Step::Pass { path, at, .. } => tracker.moved(&state, path.root).zip(Some(*at)),
+                // A function that borrows what it is passed uses it when
+                // the call starts, after every argument is worked out.
+                Step::Called {
+                    path,
+                    at,
+                    function,
+                    param,
+                } if modes.moves(*at) && modes.kept(*function, *param).is_none() => {
+                    let moved = tracker.moved_outside_call(&state, path.root, *at);
+                    moved.zip(Some(*at))
+                }
+                Step::Set { .. } | Step::NamedResult { .. } | Step::Called { .. } => None,
             };
-            let moved = used.and_then(|(path, at)| Some((tracker.moved(&state, path.root)?, at)));
-            if let Some(((site, surely), at)) = moved
-                && reported.insert(site)
-            {
-                diagnostics.push(tracker.used_after(site, surely, tree.expr_span(at)));
+            if let Some(((site, surely), at)) = moved {
+                let (moved_in, moved_at) = tracker.sites[site].step;
+                let comes_round =
+                    ranks[moved_in] > ranks[block] || (moved_in == block && moved_at >= index);
+                let at = tree.expr_span(at);
+                let found = Use {
+                    at,
+                    surely,
+                    comes_round,
+                };
+                let first = first_uses.entry(site).or_insert(found);
+                if at.start < first.at.start {
+                    *first = found;
+                }
             }
             tracker.after(&mut state, flow, block, index);
         }
     }
-    diagnostics
+    let mut first_uses: Vec<(usize, Use)> = first_uses.into_iter().collect();
+    first_uses.sort_by_key(|&(site, _)| site);
+    let uses = first_uses.into_iter();
+    uses.map(|(site, used)| tracker.used_after(site, used))
+        .collect()
 }
 
 /// For each block, its place in an order that has a block after the
@@ -168,8 +208,9 @@ impl<'a> Tracker<'a> {
                     Step::Set { .. }
                     | Step::Read { .. }
                     | Step::Change { .. }
-                    | Step::NamedResult { .. } => continue,
-                    Step::Take { at, .. } if !modes.moves(*at) => continue,
+                    | Step::NamedResult { .. }
+                    | Step::Called { .. } => continue,
+                    Step::Take { at, .. } | Step::Pass { at, .. } if !modes.moves(*at) => continue,
                     // ownership #3
                     Step::Take {
                         path,
@@ -205,28 +246,47 @@ impl<'a> Tracker<'a> {
                         (path, *at, Into::Function(*function, kept))
                     }
                 };
-                let path = path.clone();
-                sites.push(((block, index), Site { path, at, into }));
+                let (step, path) = ((block, index), path.clone());
+                let site = Site {
+                    step,
+                    path,
+                    at,
+                    into,
+                };
+                sites.push(site);
             }
         }
-        sites.sort_by_key(|(_, site)| tree.expr_span(site.at).start);
+        // The moves of one variable follow each other, in the order they
+        // are written.
+        sites.sort_by_key(|site| tree.expr_span(site.at).start);
+        let mut order = HashMap::new();
+        for site in &sites {
+            let variables = order.len();
+            order.entry(site.path.root).or_insert(variables);
+        }
+        sites.sort_by_key(|site| order[&site.path.root]);
         let mut site_of = HashMap::new();
-        let mut moves_of: HashMap<VariableId, (usize, Vec<usize>)> = HashMap::new();
-        for (index, (step, site)) in sites.iter().enumerate() {
-            site_of.insert(*step, index);
-            let variables = moves_of.len();
+        let mut moves_of: HashMap<VariableId, (usize, Range<usize>)> = HashMap::new();
+        for (index, site) in sites.iter().enumerate() {
+            site_of.insert(site.step, index);
+            let place = order[&site.path.root];
             let (_, moves) = moves_of
                 .entry(site.path.root)
-                .or_insert((variables, Vec::new()));
-            moves.push(index);
+                .or_insert((place, index..index));
+            moves.end = index + 1;
+        }
+        let mut call_of = HashMap::new();
+        for (index, call) in flow.calls.iter().enumerate() {
+            call_of.extend(call.passed.iter().map(|&(_, at, _)| (at, index)));
         }
         Self {
             tree,
             names,
             types: modes.types,
-            sites: sites.into_iter().map(|(_, site)| site).collect(),
+            sites,
             site_of,
             moves_of,
+            call_of,
         }
     }
 
@@ -234,17 +294,40 @@ impl<'a> Tracker<'a> {
     /// holds, and whether a move is on every way here.
     fn moved(&self, state: &State, variable: VariableId) -> Option<(usize, bool)> {
         let (place, moves) = self.moves_of.get(&variable)?;
-        let site = moves.iter().find(|&&site| state.reached_by.has(site))?;
-        Some((*site, state.surely_moved.has(*place)))
+        let site = state.reached_by.first_in(moves.clone())?;
+        Some((site, state.surely_moved.has(*place)))
+    }
+
+    /// As `moved`, for the argument `passed` when its call starts. A move
+    /// into the function by another argument of the call is left out: what
+    /// one call may be passed together is the rule for passing twice.
+    // ownership #5
+    fn moved_outside_call(
+        &self,
+        state: &State,
+        variable: VariableId,
+        passed: ExprId,
+    ) -> Option<(usize, bool)> {
+        let (place, moves) = self.moves_of.get(&variable)?;
+        let call = self.call_of.get(&passed);
+        let mut rest = moves.clone();
+        while let Some(site) = state.reached_by.first_in(rest.clone()) {
+            let moved = &self.sites[site];
+            let in_call =
+                matches!(moved.into, Into::Function(..)) && self.call_of.get(&moved.at) == call;
+            if !in_call {
+                return Some((site, state.surely_moved.has(*place)));
+            }
+            rest.start = site + 1;
+        }
+        None
     }
 
     /// Changes `state` to what holds after a step.
     fn after(&self, state: &mut State, flow: &Flow, block: usize, step: usize) {
         if let Step::Set { variable, .. } = &flow.blocks[block].steps[step] {
             if let Some((place, moves)) = self.moves_of.get(variable) {
-                for &site in moves {
-                    state.reached_by.set(site, false);
-                }
+                state.reached_by.clear(moves.clone());
                 state.surely_moved.set(*place, false);
             }
             return;
@@ -260,7 +343,12 @@ impl<'a> Tracker<'a> {
         }
     }
 
-    fn used_after(&self, site: usize, surely: bool, at: Span) -> Diagnostic {
+    fn used_after(&self, site: usize, used: Use) -> Diagnostic {
+        let Use {
+            at,
+            surely,
+            comes_round,
+        } = used;
         let moved = &self.sites[site];
         let moved_at = self.tree.expr_span(moved.at);
         let name = self.path_text(&Path::variable(moved.path.root));
@@ -279,9 +367,10 @@ impl<'a> Tracker<'a> {
             (false, true) => format!("`{name}` is used after `{gone}` moved {into}"),
             (false, false) => format!("`{name}` is used where `{gone}` may have moved {into}"),
         };
-        let comes_round = moved_at.start >= at.start;
         let when = if comes_round {
             ", and the loop comes round to the use"
+        } else if moved_at.start >= at.start {
+            ", before the use"
         } else if surely {
             ""
         } else {
@@ -302,13 +391,22 @@ impl<'a> Tracker<'a> {
             .with_secondary(moved_at, moves);
         // A value that may be `null` has no `clone` to call.
         if !matches!(self.types.of(moved.at), Type::Optional(_)) {
-            let edit = Edit {
-                span: Span::new(moved_at.end, moved_at.end),
-                replacement: ".clone()".to_owned(),
+            let insert = |at: u32, text: &str| Edit {
+                span: Span::new(at, at),
+                replacement: text.to_owned(),
+            };
+            // `u = next.clone()` would copy `next`, not what `u` holds.
+            let edits = if matches!(self.tree.expr(moved.at), Expr::Assign { .. }) {
+                vec![
+                    insert(moved_at.start, "("),
+                    insert(moved_at.end, ").clone()"),
+                ]
+            } else {
+                vec![insert(moved_at.end, ".clone()")]
             };
             let copied = if whole { "it" } else { &format!("`{gone}`") };
             let help = format!("to keep `{name}`, move a copy of {copied}");
-            diagnostic = diagnostic.with_fix(help, vec![edit]);
+            diagnostic = diagnostic.with_fix(help, edits);
         }
         let (function, kept) = match &moved.into {
             Into::Function(function, kept) => (function, kept),

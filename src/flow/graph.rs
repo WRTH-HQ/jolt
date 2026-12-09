@@ -24,6 +24,8 @@ pub(crate) struct Call {
 pub(crate) struct Block {
     pub steps: Vec<Step>,
     pub next: Vec<usize>,
+    /// Whether the code can get here. Code after a `return` cannot.
+    pub runs: bool,
 }
 
 #[derive(Debug)]
@@ -60,6 +62,15 @@ pub(crate) enum Step {
     /// What the path holds is passed to a parameter of a function, which
     /// borrows it or keeps it.
     Pass {
+        path: Path,
+        at: ExprId,
+        function: FunctionId,
+        param: usize,
+    },
+    /// The call that the path was passed to starts, once every argument
+    /// is worked out. A function that borrows the object uses it from
+    /// here.
+    Called {
         path: Path,
         at: ExprId,
         function: FunctionId,

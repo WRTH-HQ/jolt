@@ -72,7 +72,10 @@ impl<'a> Modes<'a> {
                 _ => {}
             }
         }
-        flows.passed_on(&mut modes.kept);
+        // A string passed on to a function that keeps objects is copied.
+        let mut kept = std::mem::take(&mut modes.kept);
+        flows.passed_on(&mut kept, |argument| modes.moves(argument));
+        modes.kept = kept;
         for step in flows.steps() {
             let Step::Pass {
                 path,
@@ -83,6 +86,9 @@ impl<'a> Modes<'a> {
             else {
                 continue;
             };
+            if !modes.moves(*at) {
+                continue;
+            }
             let names = modes.names_before(path.root);
             if modes.kept.contains_key(&(*function, *param)) {
                 for name in names {

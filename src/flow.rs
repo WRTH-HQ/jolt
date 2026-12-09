@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
-use crate::syntax::{FunctionId, ItemKind, Stmt, Tree};
+use crate::syntax::{ExprId, FunctionId, ItemKind, Stmt, Tree};
 
 pub(crate) use graph::{Call, Flow, Step, Taker};
 
@@ -59,8 +59,9 @@ pub struct Flows {
     /// For each function that returns a borrow, the parameters its result
     /// can be a part of.
     result_from: HashMap<FunctionId, Vec<usize>>,
-    /// For each parameter, the parameters passed on to it and where.
-    passed_from: HashMap<Parameter, Vec<(Parameter, Span)>>,
+    /// For each parameter, the parameters passed on to it, each with the
+    /// argument that passes it on.
+    passed_from: HashMap<Parameter, Vec<(Parameter, ExprId, Span)>>,
     changed: HashMap<Parameter, Done>,
 }
 
@@ -94,7 +95,7 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
     flows.result_from = result_from(&flows);
 
     let mut changed = HashMap::new();
-    let mut passed_from: HashMap<Parameter, Vec<(Parameter, Span)>> = HashMap::new();
+    let mut passed_from: HashMap<Parameter, Vec<(Parameter, ExprId, Span)>> = HashMap::new();
     for step in flows.steps() {
         match step {
             Step::Change { path, at } => {
@@ -110,18 +111,19 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
             } => {
                 for parameter in flows.parameters_named(path) {
                     let passed = passed_from.entry((*function, *param)).or_default();
-                    passed.push((parameter, tree.expr_span(*at)));
+                    passed.push((parameter, *at, tree.expr_span(*at)));
                 }
             }
             Step::Set { .. }
             | Step::Read { .. }
             | Step::Take { .. }
             | Step::Named { .. }
-            | Step::NamedResult { .. } => {}
+            | Step::NamedResult { .. }
+            | Step::Called { .. } => {}
         }
     }
     flows.passed_from = passed_from;
-    flows.passed_on(&mut changed);
+    flows.passed_on(&mut changed, |_| true);
     flows.changed = changed;
     flows
 }
@@ -162,7 +164,8 @@ fn result_from(flows: &Flows) -> HashMap<FunctionId, Vec<usize>> {
     loop {
         let mut added = false;
         for (function, flow) in &flows.functions {
-            for step in flow.blocks.iter().flat_map(|block| &block.steps) {
+            let blocks = flow.blocks.iter().filter(|block| block.runs);
+            for step in blocks.flat_map(|block| &block.steps) {
                 let Step::Take {
                     path,
                     into: Taker::Return,
@@ -205,9 +208,10 @@ pub(crate) fn first_done(done: &mut HashMap<Parameter, Done>, parameter: Paramet
 }
 
 impl Flows {
-    /// Every step of every function.
+    /// Every step of every function that the code can get to.
     pub(crate) fn steps(&self) -> impl Iterator<Item = &Step> + Clone {
         let blocks = self.functions.iter().flat_map(|(_, flow)| &flow.blocks);
+        let blocks = blocks.filter(|block| block.runs);
         blocks.flat_map(|block| &block.steps)
     }
 
@@ -325,11 +329,16 @@ impl Flows {
     /// it: a function does to a parameter what the function it passes it
     /// on to does.
     // ownership #2
-    pub(crate) fn passed_on(&self, done: &mut HashMap<Parameter, Done>) {
+    pub(crate) fn passed_on(
+        &self,
+        done: &mut HashMap<Parameter, Done>,
+        counts: impl Fn(ExprId) -> bool,
+    ) {
         let mut unfollowed: Vec<Parameter> = done.keys().copied().collect();
         unfollowed.sort_by_key(|parameter| done[parameter].at.start);
         while let Some(parameter) = unfollowed.pop() {
-            for &(from, at) in self.passed_from.get(&parameter).into_iter().flatten() {
+            let passed = self.passed_from.get(&parameter).into_iter().flatten();
+            for &(from, _, at) in passed.filter(|(_, argument, _)| counts(*argument)) {
                 done.entry(from).or_insert_with(|| {
                     unfollowed.push(from);
                     Done {

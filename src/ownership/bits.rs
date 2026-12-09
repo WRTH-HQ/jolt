@@ -1,5 +1,7 @@
 //! A set of small numbers.
 
+use std::ops::Range;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Bits(pub Vec<u64>);
 
@@ -31,6 +33,36 @@ impl Bits {
                 .filter(move |bit| bits & (1 << bit) != 0)
                 .map(move |bit| word * 64 + bit)
         })
+    }
+
+    /// The lowest number of the set that is in `range`.
+    pub(super) fn first_in(&self, range: Range<usize>) -> Option<usize> {
+        let mut from = range.start;
+        while from < range.end {
+            let rest = self.0[from / 64] >> (from % 64);
+            if rest != 0 {
+                let found = from + rest.trailing_zeros() as usize;
+                return (found < range.end).then_some(found);
+            }
+            from = (from / 64 + 1) * 64;
+        }
+        None
+    }
+
+    /// Takes every number in `range` out of the set.
+    pub(super) fn clear(&mut self, range: Range<usize>) {
+        let mut from = range.start;
+        while from < range.end {
+            let to = range.end.min((from / 64 + 1) * 64);
+            let width = to - from;
+            let ones = if width == 64 {
+                u64::MAX
+            } else {
+                (1 << width) - 1
+            };
+            self.0[from / 64] &= !(ones << (from % 64));
+            from = to;
+        }
     }
 
     /// Adds every number of `other`. Returns whether that changed the set.
