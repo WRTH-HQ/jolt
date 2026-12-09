@@ -344,3 +344,54 @@ help: remove the `!`: the variable or the field itself is given the value
 ";
     assert_eq!(found, expected);
 }
+
+// types #union-types
+#[test]
+fn a_field_assigned_before_a_check_is_called_assigned() {
+    let found = messages(
+        "\
+type Loaded = { ok: true; text: string } | { ok: false; reason: string };
+
+function clear(loaded: Loaded) {
+  loaded.reason = \"\";
+}
+
+function main() {}
+",
+    );
+    let expected = "\
+error[unknown-member]: `reason` is assigned in a `Loaded` before a check shows which object it is
+ --> main.jolt:4:10
+  |
+4 |   loaded.reason = \"\";
+  |   ------ this is a `Loaded`
+  |          ^^^^^^ only `ok` is a field of every one of them
+  |
+help: check `loaded.ok` first, with `switch (loaded.ok)` or `if (loaded.ok === ...)`
+";
+    assert_eq!(found, expected);
+}
+
+// types #optional
+#[test]
+fn a_set_of_strings_or_null_is_written_with_null_as_one_more() {
+    let found = messages(
+        "\
+function main() {
+  const side: (\"left\" | \"right\")? = null;
+  const text: string = side;
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `string`, found a `\"left\" | \"right\" | null`
+ --> main.jolt:3:24
+  |
+3 |   const text: string = side;
+  |               ------ `text` is declared as a `string`
+  |                        ^^^^ this is a `\"left\" | \"right\" | null`
+  |
+help: check it against `null` first, or give a value to use in its place with `??`
+";
+    assert_eq!(found, expected);
+}

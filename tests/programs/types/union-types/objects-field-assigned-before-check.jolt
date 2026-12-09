@@ -1,0 +1,9 @@
+// types #union-types: a field that one object of a union has is not assigned before a check
+type Loaded = { ok: true; text: string } | { ok: false; reason: string };
+
+function clear(loaded: Loaded) {
+  // error: unknown-member
+  loaded.reason = "";
+}
+
+function main() {}

@@ -1,0 +1,11 @@
+// types #union-types: a field that is `readonly` in one object of a union is not assigned before a check
+type Shape =
+  | { kind: "circle"; readonly id: number; radius: number }
+  | { kind: "square"; id: number; side: number };
+
+function number(shape: Shape) {
+  // error: readonly-field
+  shape.id = 5;
+}
+
+function main() {}
