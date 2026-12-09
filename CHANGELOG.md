@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.50
+
+A check on an assignment now narrows the variable when it asks for the
+`typeof` of the value or for the field that tells the objects of a union
+apart, as in `while ((shape = next()).kind === "circle")`. Before, only a
+comparison of the assignment itself did.
+
+fix:
+- narrow by a check on an assignment's field (72bcdd2)
+
+test:
+- checks on the field and typeof of an assignment (676b26f)
+
+docs:
+- a check on a field or typeof of an assignment (13f8675)
+- drop the note on checks of an assignment (370a9d6)
+
 ## v0.1.49
 
 A `? :` or `??` between two objects that have a name is now reported once
