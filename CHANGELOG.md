@@ -3,6 +3,32 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.0
+
+`jolt check` now finds mistakes in names and types, where it found only
+syntax errors before: a name nothing declares, a value of the wrong type, a
+number used as a condition, a call with the wrong arguments, a path with no
+`return`. It handles `number`, `boolean`, `string` and functions, and says
+`not-built-yet` at the exact place for everything else. This is the first
+release of the core milestone; programs cannot be run yet.
+
+feat:
+- look up every name in a file (a3a195a)
+- check numbers, booleans, strings and functions (a2beb1a)
+
+test:
+- split tests into pieces of code and whole programs (bc517c8)
+
+docs:
+- add names, variables, functions and operators (ac56163)
+- say what jolt check handles (0d9e90c)
+
+ci:
+- tag release commits on main (e4eda50)
+
+chore:
+- put commit refs and a description in release notes (e0b8f22)
+
 ## v0.0.3
 
 Jolt code is coloured in editors. A TextMate grammar and a VS Code
