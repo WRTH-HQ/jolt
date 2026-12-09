@@ -267,6 +267,9 @@ impl<'ctx> Generator<'ctx, '_> {
             let (left, right) = (left.into_int_value(), right.into_int_value());
             return self.integer_operator(op, written, integer, left, right, span);
         }
+        if ty == Type::String {
+            return Ok(self.ordered(op, left, right)?.into());
+        }
 
         let (left, right) = (left.into_float_value(), right.into_float_value());
         let builder = &self.builder;

@@ -1,6 +1,7 @@
 //! LLVM code for strings: the ones a program is written with, the ones it
 //! puts together, and the count of the places that hold each.
 
+use inkwell::IntPredicate;
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
 };
@@ -51,6 +52,36 @@ impl<'ctx> Generator<'ctx, '_> {
         let start = self.builder.build_extract_value(string, 0, "start")?;
         let length = self.builder.build_extract_value(string, 1, "length")?;
         Ok([start.into(), length.into()])
+    }
+
+    /// Writes `<`, `>`, `<=` or `>=` between two strings.
+    // types #strings
+    pub(super) fn ordered(
+        &mut self,
+        op: BinaryOp,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+    ) -> Built<IntValue<'ctx>> {
+        let [left_start, left_length] = self.string_parts(left)?;
+        let [right_start, right_length] = self.string_parts(right)?;
+        let args = [left_start, left_length, right_start, right_length];
+        let compare = self.runtime.string_compare;
+        let call = self.builder.build_call(compare, &args, "order")?;
+        let order = call
+            .try_as_basic_value()
+            .expect_basic("`jolt_string_compare` returns an integer");
+        // The runtime answers below zero when the left string comes first,
+        // and above zero when the right one does.
+        let predicate = match op {
+            BinaryOp::Less => IntPredicate::SLT,
+            BinaryOp::Greater => IntPredicate::SGT,
+            BinaryOp::LessEqual => IntPredicate::SLE,
+            BinaryOp::GreaterEqual => IntPredicate::SGE,
+            _ => unreachable!("the checker reports this operator on strings"),
+        };
+        let zero = self.context.i32_type().const_zero();
+        self.builder
+            .build_int_compare(predicate, order.into_int_value(), zero, "ordered")
     }
 
     /// Records one more place that holds `value`. Only a string is

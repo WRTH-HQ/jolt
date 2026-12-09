@@ -234,12 +234,12 @@ impl Checker<'_> {
         }
         let left = (left, self.value(body, left));
         let right = (right, self.value(body, right));
-        self.operator(span, op, left, right)
+        self.operator(op, left, right)
     }
 
     /// The type an operator gives for two sides that are already checked.
     // basics #operators
-    fn operator(&mut self, span: Span, op: BinaryOp, left: Side, right: Side) -> Type {
+    fn operator(&mut self, op: BinaryOp, left: Side, right: Side) -> Type {
         let both = (self.resolve(left.1), self.resolve(right.1));
         match op {
             BinaryOp::Add
@@ -263,8 +263,13 @@ impl Checker<'_> {
                 self.one_number_type(op, left, right)
             }
             BinaryOp::Less | BinaryOp::Greater | BinaryOp::LessEqual | BinaryOp::GreaterEqual => {
-                if both == (Type::String, Type::String) {
-                    self.unbuilt(span, "comparing strings by order");
+                // types #strings
+                if matches!(both, (Type::String, _) | (_, Type::String)) {
+                    let known = both.0 != Type::Error && both.1 != Type::Error;
+                    if both.0 != both.1 && known {
+                        let rule = format!("`{}` compares two numbers or two strings", op.text());
+                        self.two_types(&rule, left, right);
+                    }
                 } else if self.is_number(op.text(), left) & self.is_number(op.text(), right) {
                     self.one_number_type(op, left, right);
                 }

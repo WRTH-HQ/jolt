@@ -87,6 +87,7 @@ pub(super) struct Runtime<'ctx> {
     pub number_power: FunctionValue<'ctx>,
     pub integer_power: FunctionValue<'ctx>,
     pub string_equal: FunctionValue<'ctx>,
+    pub string_compare: FunctionValue<'ctx>,
     pub string_retain: FunctionValue<'ctx>,
     pub string_release: FunctionValue<'ctx>,
     pub text_new: FunctionValue<'ctx>,
@@ -191,6 +192,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ),
             integer_power: declare("jolt_integer_power", byte.fn_type(&power_params, false)),
             string_equal: declare("jolt_string_equal", byte.fn_type(&two_strings, false)),
+            string_compare: declare(
+                "jolt_string_compare",
+                context.i32_type().fn_type(&two_strings, false),
+            ),
             string_retain: declare(
                 "jolt_string_retain",
                 nothing.fn_type(&[pointer.into()], false),
