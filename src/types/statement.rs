@@ -214,8 +214,16 @@ impl Checker<'_> {
         });
         let mut values: Vec<(CaseValue, Span)> = Vec::new();
         let mut default = None;
-        let mut runs_off_end = true;
+        // What holds in a `default` that asks which type a value holds:
+        // none of the cases matched.
+        // types #union-types
+        let tests = cases.iter().filter_map(|case| case.test);
+        let shown_by_cases = tests.filter_map(|test| self.shown_by_typeof(subject, test));
+        let no_case: Vec<Fact> = shown_by_cases.flat_map(|shown| shown.when_false).collect();
+        // Whether the case in front can run on into the one being checked.
+        let mut runs_off_end = false;
         for case in cases {
+            let mut shown = Vec::new();
             match case.test {
                 Some(test) => {
                     let fits = self.expect(body, test, subject_ty, |described| {
@@ -224,20 +232,29 @@ impl Checker<'_> {
                     if fits {
                         self.check_case_is_new(test, &mut values);
                     }
+                    // types #union-types
+                    if !runs_off_end && let Some(asked) = self.shown_by_typeof(subject, test) {
+                        shown = asked.when_true;
+                    }
                 }
                 None => {
                     let Place(span) = case.place;
                     if let Some(first) = default.replace(span) {
                         self.second_default(span, first);
                     }
+                    if !runs_off_end {
+                        shown.clone_from(&no_case);
+                    }
                 }
             }
             body.known.clone_from(&known);
+            body.known.extend(shown);
             runs_off_end = true;
             for &stmt in &case.body {
                 runs_off_end &= self.stmt(body, stmt);
             }
         }
+        let runs_off_end = runs_off_end || cases.is_empty();
         body.known = known;
         let left = body.breakables.pop().expect("pushed above").left;
         let covered = default.is_some() || self.covers_every_value(subject, subject_ty, &values);

@@ -150,6 +150,18 @@ impl Types {
         self.unions.members(union)
     }
 
+    /// The number that says, in a running program, that a union holds
+    /// its type `member`. For one of the objects of a union it is the
+    /// number of the string in the field that tells them apart.
+    pub fn tag(&self, union: Union, member: Type) -> Option<u32> {
+        self.unions.tag(union, member)
+    }
+
+    /// Whether a union holds objects, which a field tells apart.
+    pub fn is_union_of_objects(&self, union: Union) -> bool {
+        self.unions.told_by(union).is_some()
+    }
+
     /// The type of a union that a value of type `found` is held as.
     pub fn member_for(&self, union: Union, found: Type) -> Option<Type> {
         self.unions.member_for(union, found)

@@ -94,7 +94,8 @@ impl Checker<'_> {
         let mut ty = Type::String;
         for &(id, part) in parts {
             let part = self.resolve(part);
-            if !matches!(part, Type::Object(_) | Type::Optional(_) | Type::Null) {
+            let has_text = !matches!(part, Type::Object(_) | Type::Optional(_) | Type::Null);
+            if has_text && !self.is_union_of_objects(part) {
                 continue;
             }
             let described = self.described(part);

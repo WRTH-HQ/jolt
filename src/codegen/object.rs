@@ -127,6 +127,24 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
+    /// Where the object a function is lent as the argument `id` is kept.
+    /// A new object that becomes one of the objects of a union on the way
+    /// is put in a place of the union's type.
+    // ownership #2, types #union-types
+    pub(super) fn lent_place(
+        &mut self,
+        id: ExprId,
+    ) -> Built<(PointerValue<'ctx>, Temporary<'ctx>)> {
+        let ty = self.types.used_as(id);
+        if ty == self.types.of(id) {
+            return self.object_place(id);
+        }
+        let value = self.value(id)?;
+        let place = self.room(ty)?;
+        self.builder.build_store(place, value)?;
+        Ok((place, Some((value, ty))))
+    }
+
     /// Where the variable named by `id` is kept, and its type.
     pub(super) fn variable_place(&self, id: ExprId) -> (PointerValue<'ctx>, Type) {
         let Some(Definition::Variable(variable)) = self.names.definition(id) else {
@@ -171,6 +189,12 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.of(id);
         let (place, temporary) = self.object_place(object)?;
+        // types #union-types
+        if let Type::Union(_) = self.types.of(object) {
+            let told = self.told_by_field(place, self.types.of(object))?;
+            self.release_temporary(temporary)?;
+            return Ok(told);
+        }
         let (field, declared) = self.field_place(place, self.types.of(object), name)?;
         let held = self
             .builder

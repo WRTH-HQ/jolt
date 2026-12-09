@@ -113,11 +113,26 @@ impl<'ctx> Generator<'ctx, '_> {
         declared: Type,
         ty: Type,
     ) -> Built<PointerValue<'ctx>> {
-        if declared == ty || self.inner(declared) == Type::String {
+        if declared == ty {
             return Ok(place);
         }
-        let optional = self.llvm_type(declared).into_struct_type();
-        self.builder.build_struct_gep(optional, place, 1, "inside")
+        let (place, inside) = match declared {
+            Type::Optional(_) if self.inner(declared) == Type::String => (place, Type::String),
+            Type::Optional(_) => {
+                let optional = self.llvm_type(declared).into_struct_type();
+                let inside = self
+                    .builder
+                    .build_struct_gep(optional, place, 1, "inside")?;
+                (inside, self.inner(declared))
+            }
+            _ => (place, declared),
+        };
+        // types #union-types
+        if inside == ty {
+            Ok(place)
+        } else {
+            self.place_in_union(place, inside, ty)
+        }
     }
 
     /// Whether the optional value of an expression is not `null`. A value

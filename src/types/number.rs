@@ -123,6 +123,7 @@ impl Checker<'_> {
         let (found, expected) = (self.resolve(found), self.resolve(expected));
         match (found, expected) {
             (Type::Error, _) | (_, Type::Error) => true,
+            _ if found == expected => true,
             (Type::Undecided(found), Type::Undecided(expected)) => {
                 self.decisions.join(found, expected);
                 true

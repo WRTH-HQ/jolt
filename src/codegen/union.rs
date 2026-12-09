@@ -3,7 +3,7 @@
 
 use inkwell::IntPredicate;
 use inkwell::types::StructType;
-use inkwell::values::{BasicValueEnum, IntValue};
+use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
 use crate::syntax::ExprId;
 use crate::types::{Kind, Type, Union};
@@ -13,23 +13,56 @@ use super::generator::{Built, Generator};
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn union_type(&self, union: Union) -> StructType<'ctx> {
         let members = self.types.members(union).iter();
-        let words = members.map(|&member| Self::words(member)).max();
+        let words = members.map(|&member| self.words(member)).max();
         let room = self.context.i64_type().array_type(words.unwrap_or(1));
         let fields = [self.context.i32_type().into(), room.into()];
         self.context.struct_type(&fields, false)
     }
 
     /// How many words of eight bytes a value in a union takes.
-    fn words(member: Type) -> u32 {
-        match member {
-            Type::String => 2,
-            _ => 1,
-        }
+    fn words(&self, member: Type) -> u32 {
+        let bytes = self.target.get_abi_size(&self.llvm_type(member));
+        bytes.div_ceil(8).max(1) as u32
     }
 
-    fn tag(&self, member: Type) -> IntValue<'ctx> {
-        let kind = Kind::of(member).expect("the checker puts only these types in a union");
-        self.context.i32_type().const_int(kind.tag(), false)
+    /// The number that says the union type `union` holds its type
+    /// `member`.
+    fn tag(&self, union: Type, member: Type) -> IntValue<'ctx> {
+        let Type::Union(union) = union else {
+            unreachable!("the checker accepts only a union here");
+        };
+        let tag = self.types.tag(union, member);
+        let tag = tag.expect("the checker accepts only a type the union holds");
+        self.context.i32_type().const_int(u64::from(tag), false)
+    }
+
+    /// Where the value of type `ty` is, inside the place of a union that
+    /// the checker has shown to hold it. A smaller union starts where the
+    /// whole one does.
+    pub(super) fn place_in_union(
+        &self,
+        place: PointerValue<'ctx>,
+        union: Type,
+        ty: Type,
+    ) -> Built<PointerValue<'ctx>> {
+        if let Type::Union(_) = ty {
+            return Ok(place);
+        }
+        let llvm = self.llvm_type(union).into_struct_type();
+        self.builder.build_struct_gep(llvm, place, 1, "inside")
+    }
+
+    /// The value of the field that tells apart the objects of the union
+    /// kept at `place`: the string that stands for the object it holds.
+    pub(super) fn told_by_field(
+        &self,
+        place: PointerValue<'ctx>,
+        union: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let llvm = self.llvm_type(union).into_struct_type();
+        let tag = self.builder.build_struct_gep(llvm, place, 0, "tag")?;
+        self.builder
+            .build_load(self.context.i32_type(), tag, "told")
     }
 
     fn held_tag(&self, value: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
@@ -67,7 +100,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let place = self.room(union)?;
         let ty = self.union_type(to);
         let tag = self.builder.build_struct_gep(ty, place, 0, "tag")?;
-        self.builder.build_store(tag, self.tag(member))?;
+        self.builder.build_store(tag, self.tag(union, member))?;
         let inside = self.builder.build_struct_gep(ty, place, 1, "inside")?;
         self.builder.build_store(inside, value)?;
         self.builder.build_load(ty, place, "union")
@@ -149,7 +182,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 continue;
             }
             let block = self.context.append_basic_block(function, "holds");
-            cases.push((self.tag(member), block));
+            cases.push((self.tag(ty, member), block));
             self.builder.position_at_end(block);
             let inside = self.out_of_union(value, ty, member)?;
             let given = then(self, inside, member)?;
@@ -264,7 +297,7 @@ impl<'ctx> Generator<'ctx, '_> {
             generator.string_in_set(&format!("{name:?}"))
         };
         let result = match ty {
-            Type::Union(_) => {
+            Type::Union(union) if !self.types.is_union_of_objects(union) => {
                 let members = self.members(ty);
                 let mut result = name(self, members[0]);
                 let tag = self.held_tag(value)?;
@@ -272,7 +305,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     let holds = self.builder.build_int_compare(
                         IntPredicate::EQ,
                         tag,
-                        self.tag(member),
+                        self.tag(ty, member),
                         "holds",
                     )?;
                     let named =

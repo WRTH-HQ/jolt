@@ -526,8 +526,8 @@ impl<'ctx> Generator<'ctx, '_> {
                         values.push(self.null(ty).into());
                         continue;
                     };
-                    if let Type::Object(_) = ty {
-                        let (place, temporary) = self.object_place(argument.value)?;
+                    if self.is_lent(ty) {
+                        let (place, temporary) = self.lent_place(argument.value)?;
                         values.push(place.into());
                         lent.push(temporary);
                     } else {

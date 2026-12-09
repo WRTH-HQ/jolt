@@ -102,6 +102,7 @@ impl Checker<'_> {
         if !matches!(self.without_null(expected), Type::Union(_)) {
             diagnostic = self.with_typeof_help(diagnostic, id, found, expected);
         }
+        diagnostic = self.with_objects_that_fit(diagnostic, expected, found);
         // types #numbers
         if let (Type::Integer(integer), true) = (expected, found.is_number()) {
             diagnostic = diagnostic.with_help(format!(
@@ -160,7 +161,8 @@ impl Checker<'_> {
             Expr::Object(properties) => {
                 let expected = match expected.map(|expected| self.without_null(expected)) {
                     Some(Type::Object(object)) => Some(object),
-                    _ => None,
+                    Some(expected) => self.object_made_for(expected, properties),
+                    None => None,
                 };
                 self.object_literal(body, id, properties, expected)
             }
@@ -733,7 +735,15 @@ impl Checker<'_> {
     /// The type of the field `object.name` as the target of an assignment.
     // objects #objects
     fn field_target(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
-        let ty = self.value(body, object);
+        let ty = self.object_of_field(body, object, name);
+        // types #union-types
+        if self
+            .told_by(ty)
+            .is_some_and(|told_by| told_by.field == name.symbol)
+        {
+            self.telling_field_assigned(object, ty, name);
+            return Type::Error;
+        }
         let Some(field) = self.field(object, ty, name) else {
             return Type::Error;
         };
@@ -769,7 +779,8 @@ impl Checker<'_> {
     // ownership #1
     fn keeps_its_object(&mut self, target: ExprId, ty: Type, variable: Option<VariableId>) {
         let is_parameter = variable.is_some_and(|variable| self.parameters.contains(&variable));
-        if !is_parameter || !matches!(self.resolve(ty), Type::Object(_)) {
+        let ty = self.resolve(ty);
+        if !is_parameter || !(matches!(ty, Type::Object(_)) || self.is_union_of_objects(ty)) {
             return;
         }
         self.diagnostics.push(
@@ -923,12 +934,23 @@ impl Checker<'_> {
                 self.value(body, argument.value);
                 continue;
             };
-            self.expect(body, argument.value, expected, |described| {
+            let because = |described: &str| {
                 let span = param
                     .ty
                     .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
                 (span, format!("`{name}` takes {described} here"))
-            });
+            };
+            // The function is lent the place of the whole union, whichever
+            // object the place has been shown to hold.
+            // types #union-types
+            if self.is_union_of_objects(expected) {
+                self.before_check(body, argument.value, |checker, body| {
+                    checker.expect(body, argument.value, expected, because)
+                });
+                self.lent_as_union(argument.value);
+            } else {
+                self.expect(body, argument.value, expected, because);
+            }
         }
         self.lent_once(args);
         self.lent(body, args);

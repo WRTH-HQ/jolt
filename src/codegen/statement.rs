@@ -107,9 +107,8 @@ impl<'ctx> Generator<'ctx, '_> {
     // ownership #2
     fn returns_a_variable(&self, value: ExprId) -> bool {
         let holds_object = match self.types.of(value) {
-            Type::Object(_) => true,
-            Type::Optional(optional) => matches!(self.types.inner(optional), Type::Object(_)),
-            _ => false,
+            Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
+            ty => self.is_lent(ty),
         };
         holds_object && matches!(self.tree.expr(value), Expr::Name(_))
     }

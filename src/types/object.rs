@@ -14,6 +14,7 @@ use crate::syntax::{
 use super::checker::{Body, Checker};
 use super::narrowing::Path;
 use super::ty::{Object, Type};
+use super::union::ToldBy;
 
 /// One field of an object type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,7 +59,7 @@ impl Objects {
         &self.shapes[object.index()].fields
     }
 
-    fn field(&self, object: Object, name: Symbol) -> Option<Field> {
+    pub(super) fn field(&self, object: Object, name: Symbol) -> Option<Field> {
         let mut fields = self.fields(object).iter();
         fields.find(|field| field.name == name).copied()
     }
@@ -349,11 +350,32 @@ impl Checker<'_> {
         object: ExprId,
         name: Name,
     ) -> Type {
-        let ty = self.value(body, object);
+        let ty = self.object_of_field(body, object, name);
+        // types #union-types
+        if let Some(told_by) = self.told_by(ty)
+            && told_by.field == name.symbol
+        {
+            return Type::StringSet(told_by.strings);
+        }
         match self.field(object, ty, name) {
             Some(field) => self.narrowed(body, id, field.ty),
             None => Type::Error,
         }
+    }
+
+    /// The type of `object` in `object.name`. One of the objects of a
+    /// union is read as the union when the field is the one that tells
+    /// them apart, whichever it has been shown to be.
+    // types #union-types
+    pub(super) fn object_of_field(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
+        let before = self.value_before_check(body, object);
+        let tells = |told_by: ToldBy| told_by.field == name.symbol;
+        if self.told_by(before).is_some_and(tells) {
+            return before;
+        }
+        let ty = self.narrowed(body, object, before);
+        self.exprs.insert(object, ty);
+        ty
     }
 
     /// The field `name` of `object`, a value of type `ty`, with an error
@@ -364,6 +386,10 @@ impl Checker<'_> {
             Type::Error => return None,
             ty @ Type::Optional(_) => {
                 self.may_be_null(object, ty, name);
+                return None;
+            }
+            ty @ Type::Union(_) if self.is_union_of_objects(ty) => {
+                self.field_before_check(object, ty, name);
                 return None;
             }
             _ => {
@@ -437,7 +463,7 @@ impl Checker<'_> {
         let mut lent: Vec<Path> = Vec::new();
         for (index, argument) in args.iter().enumerate() {
             let ty = self.exprs.get(&argument.value).copied();
-            if !matches!(ty.map(|ty| self.resolve(ty)), Some(Type::Object(_))) {
+            if !ty.is_some_and(|ty| self.holds_object(ty)) {
                 continue;
             }
             let Some(path) = self.lent_path(argument.value) else {

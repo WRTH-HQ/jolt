@@ -69,6 +69,19 @@ impl StringSets {
         self.intern(numbers)
     }
 
+    /// The set of the strings with these numbers.
+    pub(super) fn set_of_numbers(&mut self, numbers: Vec<u32>) -> StringSet {
+        self.intern(numbers)
+    }
+
+    /// The number of the one string of a set that holds one.
+    pub(super) fn only_string(&self, set: StringSet) -> Option<u32> {
+        match self.members(set) {
+            &[only] => Some(only),
+            _ => None,
+        }
+    }
+
     /// Every string, at the number that stands for it.
     pub(super) fn texts(&self) -> &[String] {
         &self.texts

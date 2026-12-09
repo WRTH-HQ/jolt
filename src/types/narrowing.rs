@@ -186,20 +186,40 @@ impl Checker<'_> {
     /// about `null` take this type, so that asking again is not an error.
     // types #optional
     pub(super) fn value_as_declared(&mut self, body: &mut Body, id: ExprId) -> Type {
-        self.value_without(body, id, |_| true)
+        self.without(body, id, |_| true, |checker, body| checker.value(body, id))
     }
 
-    /// The type of the operand of `typeof`: its union, whichever of its
-    /// types it has been shown to hold, so that asking again is not an
-    /// error.
+    /// The type of a value that is asked which type of its union it
+    /// holds: the union, whichever type it has been shown to hold, so
+    /// that asking again is not an error.
     // types #union-types
-    pub(super) fn value_before_typeof(&mut self, body: &mut Body, id: ExprId) -> Type {
-        self.value_without(body, id, |shows| shows != Shows::NotNull)
+    pub(super) fn value_before_check(&mut self, body: &mut Body, id: ExprId) -> Type {
+        self.before_check(body, id, |checker, body| checker.value(body, id))
     }
 
-    fn value_without(&mut self, body: &mut Body, id: ExprId, left_out: fn(Shows) -> bool) -> Type {
+    /// Runs `check` with nothing known about which type of its union the
+    /// value of `id` holds.
+    // types #union-types
+    pub(super) fn before_check<R>(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        check: impl FnOnce(&mut Self, &mut Body) -> R,
+    ) -> R {
+        self.without(body, id, |shows| shows != Shows::NotNull, check)
+    }
+
+    /// Runs `check` without the facts about the path `id` names that
+    /// `left_out` picks.
+    fn without<R>(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        left_out: fn(Shows) -> bool,
+        check: impl FnOnce(&mut Self, &mut Body) -> R,
+    ) -> R {
         let Some(path) = self.path(id) else {
-            return self.value(body, id);
+            return check(self, body);
         };
         let is_left_out = |fact: &Fact| fact.path == path && left_out(fact.shows);
         let shown: Vec<Fact> = body
@@ -209,9 +229,9 @@ impl Checker<'_> {
             .cloned()
             .collect();
         body.known.retain(|fact| !is_left_out(fact));
-        let ty = self.value(body, id);
+        let result = check(self, body);
         body.known.extend(shown);
-        ty
+        result
     }
 
     /// Records that `path`, declared as `declared`, now holds the value of
@@ -370,12 +390,12 @@ impl Checker<'_> {
         }
     }
 
-    /// What `left === right` shows when one side is `typeof` of a path
-    /// and the other the name of a type.
+    /// What `left === right` shows when one side asks which type of its
+    /// union a path holds, and the other is the string for one.
     // types #union-types
-    fn shown_by_typeof(&self, left: ExprId, right: ExprId) -> Option<Shown> {
-        let asked = self.asked_by_typeof(left, right);
-        let (operand, member) = asked.or_else(|| self.asked_by_typeof(right, left))?;
+    pub(super) fn shown_by_typeof(&self, left: ExprId, right: ExprId) -> Option<Shown> {
+        let asked = self.asked_which_type(left, right);
+        let (operand, member) = asked.or_else(|| self.asked_which_type(right, left))?;
         let path = self.path(operand)?;
         let fact = |shows| {
             let path = path.clone();

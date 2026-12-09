@@ -11,7 +11,7 @@ use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
-    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
+    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetData, TargetMachine,
 };
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, StructType};
 use inkwell::values::{FunctionValue, PointerValue};
@@ -60,8 +60,8 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
     module.set_triple(&triple);
     module.set_data_layout(&machine.get_target_data().get_data_layout());
 
-    let size_type = context.ptr_sized_int_type(&machine.get_target_data(), None);
-    let mut generator = Generator::new(&context, module, size_type, program);
+    let target = machine.get_target_data();
+    let mut generator = Generator::new(&context, module, target, program);
     generator
         .program()
         .map_err(|error| format!("the code generator made a wrong instruction: {error}"))?;
@@ -128,6 +128,8 @@ pub(super) struct Generator<'ctx, 'p> {
     pub types: &'p Types,
     main: FunctionId,
     pub runtime: Runtime<'ctx>,
+    /// The sizes of types on the computer the program is built for.
+    pub target: TargetData,
     /// The integer as wide as a pointer, which holds a string's length.
     pub size_type: IntType<'ctx>,
     /// A string: where its bytes start, and how many there are.
@@ -150,9 +152,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     fn new(
         context: &'ctx Context,
         module: Module<'ctx>,
-        size_type: IntType<'ctx>,
+        target: TargetData,
         program: &Program<'p>,
     ) -> Self {
+        let size_type = context.ptr_sized_int_type(&target, None);
         let pointer = context.ptr_type(AddressSpace::default());
         let number = context.f64_type();
         let byte = context.i8_type();
@@ -226,6 +229,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             types: program.types,
             main: program.main,
             runtime,
+            target,
             size_type,
             string_type: context.struct_type(&[pointer.into(), size_type.into()], false),
             functions: HashMap::new(),
@@ -296,9 +300,21 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     /// lent: the function gets a pointer to where the caller keeps it.
     // ownership #2
     fn param_type(&self, ty: Type) -> BasicMetadataTypeEnum<'ctx> {
+        if self.is_lent(ty) {
+            self.context.ptr_type(AddressSpace::default()).into()
+        } else {
+            self.llvm_type(ty).into()
+        }
+    }
+
+    /// Whether a function is lent a parameter of the type: an object, or
+    /// one of the objects of a union.
+    // ownership #2
+    pub(super) fn is_lent(&self, ty: Type) -> bool {
         match ty {
-            Type::Object(_) => self.context.ptr_type(AddressSpace::default()).into(),
-            _ => self.llvm_type(ty).into(),
+            Type::Object(_) => true,
+            Type::Union(union) => self.types.is_union_of_objects(union),
+            _ => false,
         }
     }
 
@@ -335,7 +351,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
             let value = function.get_nth_param(index as u32);
             let value = value.expect("declared with this parameter");
-            if let Type::Object(_) = ty {
+            if self.is_lent(ty) {
                 self.variables.insert(variable, value.into_pointer_value());
                 continue;
             }
