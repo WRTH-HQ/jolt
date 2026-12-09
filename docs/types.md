@@ -511,7 +511,7 @@ function area(s: Shape): number {
   true on a `Shape | string`, `v` is a `Shape`, and a check on `v.kind`
   narrows it further. A function is lent a union that holds an object as it
   is lent an object.
-- `enum` works as in TypeScript.
+- An [`enum`](#enums) gives each value of a type a name.
 
 ### A fixed set of strings
 
@@ -569,6 +569,57 @@ describe("up");                // error: expected an `Order`, found the string `
     return size;                 // a number here
   }
   ```
+
+### Enums
+
+An `enum` is a type whose values have names. Each member stands for a
+number or for a string.
+
+```ts
+enum Level {
+  Low,
+  Middle,
+  High = 10,
+  Top,
+}
+
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+function show(level: Level): string {
+  switch (level) {
+    case Level.Low:
+      return "low";
+    case Level.Middle:
+      return "middle";
+    case Level.High:
+    case Level.Top:
+      return "high";
+  }
+}
+```
+
+- **A member with no value is one more than the member before it**, and
+  the first is 0: `Level.Middle` is 1 and `Level.Top` is 11. A value is
+  written as a number or as a string.
+- **The members of an `enum` are all numbers or all strings.** In an
+  `enum` of strings each member has its value written.
+- **`Level.Low` is a `Level`.** A variable, a parameter or a field of type
+  `Level` takes a member of `Level` and nothing else. A number is not a
+  `Level`, though TypeScript lets one through.
+- **A `Level` is used as a `number` where one is asked for**, and a `Side`
+  as a `string`: it is given to a variable of that type, passed, returned,
+  and used with the operators of numbers. It is printed and joined into a
+  string as that value, so `console.log(Level.High)` writes `10`. `typeof`
+  says `"number"` for a `Level` and `"string"` for a `Side`.
+- **Two values of one `enum` are compared with `===`**, and two of an
+  `enum` of numbers with `<` and the like.
+- **A `switch` on it has a case for each member, or a `default`.** Adding
+  a member points out every `switch` that needs a case for it.
+- **A value of an `enum` of numbers is stored as a `number`**, and one of an
+  `enum` of strings as a small integer, like a string of a fixed set.
 
 ## Arrays, `Map` and `Set`
 
