@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.18
+
+`f32` is built, the last of the number types. Two `f32` values give an
+`f32` with every arithmetic operator, an `f32` becomes a `number` when
+mixed with one, and `as f32` rounds a `number` or an integer to the
+nearest `f32`. A program can now keep and work on floats at half the size,
+as audio samples and coordinates are.
+
+feat:
+- f32 (7739e2c)
+
+test:
+- f32 (a74ab8c)
+
+docs:
+- f32 rules (50ba0fc)
+- f32 built (bb3c534)
+
 ## v0.1.17
 
 A value that may be `null` is now narrowed by being equal to a value that
