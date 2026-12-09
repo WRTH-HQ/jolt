@@ -1,0 +1,12 @@
+// types #union-types: a case that leaves a `switch` with every string
+type Order = "asc" | "desc";
+
+function describe(order: Order): string {
+  switch (order) {
+    case "asc":
+      return "smallest first";
+    case "desc":
+      break;
+  }
+  // error: missing-return
+}

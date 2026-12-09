@@ -1,0 +1,22 @@
+// types #union-types: a set of strings that may be `null`
+type Order = "asc" | "desc";
+
+function name(order: Order?): string {
+  switch (order) {
+    case null:
+      return "unsorted";
+    case "asc":
+      return "up";
+    case "desc":
+      return "down";
+  }
+}
+
+function main() {
+  let order: Order? = null;
+  // prints: null unsorted asc
+  console.log(order, name(order), order ?? "asc");
+  order = "desc";
+  // prints: desc down true
+  console.log(order, name(order), order === "desc");
+}

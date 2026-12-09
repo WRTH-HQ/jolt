@@ -1,0 +1,14 @@
+// types #optional: `T | null` written out is `T?`
+function length(text: string | null): number? {
+  if (text === null) {
+    return null;
+  }
+  return 1;
+}
+
+function main() {
+  const name: string? = "a";
+  const other: null | string = name;
+  // prints: 1 null a
+  console.log(length(other), length(null), other);
+}

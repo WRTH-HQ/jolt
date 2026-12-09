@@ -1,0 +1,16 @@
+// types #union-types: a `default` stands for the strings with no case
+type Order = "asc" | "desc" | "none";
+
+function describe(order: Order): string {
+  switch (order) {
+    case "asc":
+      return "smallest first";
+    default:
+      return "another way";
+  }
+}
+
+function main() {
+  // prints: smallest first another way
+  console.log(describe("asc"), describe("none"));
+}

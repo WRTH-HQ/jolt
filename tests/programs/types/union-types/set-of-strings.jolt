@@ -1,0 +1,16 @@
+// types #union-types: a type that is a fixed set of strings
+type Order = "asc" | "desc";
+
+function flip(order: Order): Order {
+  return order === "asc" ? "desc" : "asc";
+}
+
+function main() {
+  const first: Order = "asc";
+  let second: Order = flip(first);
+  // prints: asc desc
+  console.log(first, second);
+  second = "asc";
+  // prints: desc
+  console.log(flip(second));
+}

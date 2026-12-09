@@ -1,0 +1,11 @@
+// types #union-types: a literal that is not one of the strings
+type Order = "asc" | "desc";
+
+function take(order: Order) {}
+
+function main() {
+  // error: type-mismatch
+  take("up");
+  // error: type-mismatch
+  const order: Order = "ASC";
+}

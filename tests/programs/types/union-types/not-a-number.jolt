@@ -1,0 +1,12 @@
+// types #union-types: a set of strings is not used as another type
+type Order = "asc" | "desc";
+
+function main() {
+  const order: Order = "asc";
+  // error: type-mismatch
+  const count: number = order;
+  // error: not-a-condition
+  if (order) {}
+  // error: invalid-operand
+  console.log(order * 2);
+}

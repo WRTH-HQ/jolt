@@ -1,0 +1,11 @@
+// types #union-types: a type with more strings does not fit one with fewer
+type Order = "asc" | "desc";
+type Sorting = "none" | Order;
+
+function take(order: Order) {}
+
+function main() {
+  const sorting: Sorting = "asc";
+  // error: type-mismatch
+  take(sorting);
+}

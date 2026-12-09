@@ -1,0 +1,12 @@
+// types #union-types: a `string` does not fit, whatever it holds
+type Order = "asc" | "desc";
+
+function take(order: Order) {}
+
+function main() {
+  const word = "asc";
+  // error: type-mismatch
+  take(word);
+  const order: Order = "asc";
+  take(order);
+}

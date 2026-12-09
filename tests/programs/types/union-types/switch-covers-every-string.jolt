@@ -1,0 +1,18 @@
+// types #union-types: a `switch` with a case for each string
+type Order = "asc" | "desc";
+
+function describe(order: Order): string {
+  switch (order) {
+    case "asc":
+      return "smallest first";
+    case "desc":
+      return "largest first";
+  }
+}
+
+function main() {
+  // prints: smallest first
+  console.log(describe("asc"));
+  // prints: largest first
+  console.log(describe("desc"));
+}

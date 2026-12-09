@@ -1,0 +1,14 @@
+// types #union-types: a type with some of the strings fits one with more
+type Order = "asc" | "desc";
+type Sorting = "none" | Order;
+
+function name(sorting: Sorting): string {
+  return sorting;
+}
+
+function main() {
+  const order: Order = "desc";
+  const sorting: Sorting = order;
+  // prints: desc desc none true
+  console.log(sorting, name(order), name("none"), sorting === order);
+}

@@ -1,0 +1,14 @@
+// types #union-types: a `case` that is not one of the strings
+type Order = "asc" | "desc";
+
+function describe(order: Order): string {
+  switch (order) {
+    case "asc":
+      return "smallest first";
+    // error: type-mismatch
+    case "up":
+      return "upwards";
+    default:
+      return "largest first";
+  }
+}

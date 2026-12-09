@@ -1,0 +1,12 @@
+// types #union-types: `===` between a set of strings and its values
+type Order = "asc" | "desc";
+
+function main() {
+  const order: Order = "asc";
+  const other: Order = "desc";
+  const text = "asc";
+  // prints: true false true
+  console.log(order === "asc", "desc" === order, order !== other);
+  // prints: true
+  console.log(order === text);
+}

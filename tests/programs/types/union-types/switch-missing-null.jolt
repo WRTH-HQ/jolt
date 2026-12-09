@@ -1,0 +1,12 @@
+// types #union-types: a `switch` on a set that may be `null`, with no case for `null`
+type Order = "asc" | "desc";
+
+function name(order: Order?): string {
+  // error: missing-case
+  switch (order) {
+    case "asc":
+      return "up";
+    case "desc":
+      return "down";
+  }
+}
