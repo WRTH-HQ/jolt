@@ -9,6 +9,7 @@ use crate::source::Span;
 use crate::syntax::{Expr, ExprId, Name, Placed, Property, PropertyName, Symbol, TypeId, UnaryOp};
 
 use super::checker::{Body, Checker};
+use super::narrowing::Shows;
 use super::string_set::quoted;
 use super::ty::{Object, StringSet, Type, Union};
 
@@ -54,6 +55,10 @@ impl Kind {
         self as u64
     }
 }
+
+/// A value, what is shown about it when a question about its type gets
+/// one answer, and what is shown when it gets another.
+pub(super) type Asked = (ExprId, Vec<Shows>, Vec<Shows>);
 
 /// Every union type of a program. Two unions of the same types are one
 /// type, in whatever order they are written.
@@ -438,18 +443,17 @@ impl Checker<'_> {
 
     /// The type of `typeof operand`: the set of the strings it can give.
     // types #union-types
-    pub(super) fn type_of(&mut self, body: &mut Body, span: Span, operand: ExprId) -> Type {
+    pub(super) fn type_of(&mut self, body: &mut Body, operand: ExprId) -> Type {
         let ty = self.value_before_check(body, operand);
-        let names: Vec<&str> = match self.resolve(ty) {
+        let may_be_null = matches!(self.resolve(ty), Type::Optional(_) | Type::Null);
+        let mut names: Vec<&str> = match self.without_null(ty) {
             Type::Error => return Type::Error,
+            Type::Null => Vec::new(),
             Type::Union(union) if self.unions.told_by(union).is_some() => vec!["object"],
             Type::Union(union) => {
                 let members = self.unions.members(union).iter();
                 let kinds = members.filter_map(|&member| Kind::of(member));
                 kinds.map(Kind::name).collect()
-            }
-            Type::Optional(_) | Type::Null => {
-                return self.unbuilt(span, "`typeof` of a value that may be `null`");
             }
             Type::Object(_) => vec!["object"],
             ty => match Kind::of(ty) {
@@ -457,44 +461,73 @@ impl Checker<'_> {
                 None => return Type::Error,
             },
         };
+        // types #optional
+        if may_be_null && !names.contains(&"object") {
+            names.push("object");
+        }
         Type::StringSet(self.string_sets.set_of(&names))
     }
 
-    /// The value and the type it is shown to have by `asking ===
-    /// string`, where `asking` is `typeof value` or the field of `value`
-    /// that tells the objects of its union apart.
+    /// What `asking === string` shows about a value, where `asking` is
+    /// `typeof value` or the field of `value` that tells the objects of
+    /// its union apart: the value, what is shown when the two are equal,
+    /// and what is shown when they are not.
     // types #union-types
-    pub(super) fn asked_which_type(
-        &self,
-        asking: ExprId,
-        string: ExprId,
-    ) -> Option<(ExprId, Type)> {
-        let union_of = |value: &ExprId| match self.exprs.get(value).map(|&ty| self.resolve(ty)) {
-            Some(Type::Union(union)) => Some(union),
-            _ => None,
-        };
+    pub(super) fn asked_which_type(&self, asking: ExprId, string: ExprId) -> Option<Asked> {
+        let type_of = |value: &ExprId| self.exprs.get(value).map(|&ty| self.resolve(ty));
         match self.tree.expr(asking) {
             Expr::Unary {
                 op: UnaryOp::Typeof,
                 operand,
             } => {
-                let kind = Kind::named(&self.literal_text(string)?)?;
-                let mut members = self.unions.members(union_of(operand)?).iter().copied();
-                let member = members.find(|&member| Kind::of(member) == Some(kind))?;
-                Some((*operand, member))
+                let ty = type_of(operand)?;
+                let name = self.literal_text(string)?;
+                let (equal, differ) = self.shown_by_name(ty, &name)?;
+                Some((*operand, equal, differ))
             }
             Expr::Member {
                 object,
                 name,
                 optional: false,
             } => {
-                let union = union_of(object)?;
+                let Type::Union(union) = type_of(object)? else {
+                    return None;
+                };
                 let told_by = self.unions.told_by(union)?;
                 if told_by.field != name.symbol {
                     return None;
                 }
-                Some((*object, self.member_with_string(union, string)?))
+                let member = self.member_with_string(union, string)?;
+                Some((*object, vec![Shows::Is(member)], vec![Shows::IsNot(member)]))
             }
+            _ => None,
+        }
+    }
+
+    /// What is shown about a value of type `ty` when `typeof` says `name`
+    /// for it, and when it says another name.
+    // types #union-types, types #optional
+    fn shown_by_name(&self, ty: Type, name: &str) -> Option<(Vec<Shows>, Vec<Shows>)> {
+        let may_be_null = matches!(ty, Type::Optional(_));
+        let inside = self.without_null(ty);
+        if name == "object" {
+            // Among values that are not objects, only `null` is an "object".
+            let only_null = may_be_null && !self.holds_object(inside);
+            return only_null.then(|| (Vec::new(), vec![Shows::NotNull]));
+        }
+        let kind = Kind::named(name)?;
+        let mut equal = Vec::new();
+        if may_be_null {
+            equal.push(Shows::NotNull);
+        }
+        match inside {
+            Type::Union(union) => {
+                let mut members = self.unions.members(union).iter().copied();
+                let member = members.find(|&member| Kind::of(member) == Some(kind))?;
+                equal.push(Shows::Is(member));
+                Some((equal, vec![Shows::IsNot(member)]))
+            }
+            _ if may_be_null && Kind::of(inside) == Some(kind) => Some((equal, Vec::new())),
             _ => None,
         }
     }

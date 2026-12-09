@@ -41,7 +41,7 @@ pub(super) struct Fact {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Shows {
+pub(super) enum Shows {
     /// A variable declared without a value has been given one. Nothing
     /// ends this.
     // basics #variables
@@ -458,15 +458,18 @@ impl Checker<'_> {
     // types #union-types
     pub(super) fn shown_by_typeof(&self, left: ExprId, right: ExprId) -> Option<Shown> {
         let asked = self.asked_which_type(left, right);
-        let (operand, member) = asked.or_else(|| self.asked_which_type(right, left))?;
-        let path = self.path(operand)?;
-        let fact = |shows| {
-            let path = path.clone();
-            vec![Fact { path, shows }]
+        let (value, equal, differ) = asked.or_else(|| self.asked_which_type(right, left))?;
+        let path = self.path(value)?;
+        let facts = |shown: Vec<Shows>| {
+            let facts = shown.into_iter().map(|shows| Fact {
+                path: path.clone(),
+                shows,
+            });
+            facts.collect()
         };
         Some(Shown {
-            when_true: fact(Shows::Is(member)),
-            when_false: fact(Shows::IsNot(member)),
+            when_true: facts(equal),
+            when_false: facts(differ),
         })
     }
 

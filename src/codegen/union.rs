@@ -289,17 +289,34 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn type_of(&mut self, operand: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.used_as(operand);
         let value = self.value(operand)?;
-        let name = |generator: &Self, ty: Type| {
+        let result = self.name_of_type(value, ty)?;
+        self.release(value, ty)?;
+        Ok(result.into())
+    }
+
+    /// What `typeof` says about `value`, of the type `ty`.
+    fn name_of_type(&self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<IntValue<'ctx>> {
+        let name = |ty: Type| {
             let name = match Kind::of(ty) {
                 Some(kind) => kind.name(),
                 None => "object",
             };
-            generator.string_in_set(&format!("{name:?}"))
+            self.string_in_set(&format!("{name:?}"))
         };
-        let result = match ty {
+        match ty {
+            // types #optional
+            Type::Optional(_) => {
+                let present = self.is_present(value, ty)?;
+                let inside = self.unwrapped(value, ty)?;
+                let held = self.name_of_type(inside, self.inner(ty))?;
+                let named = self
+                    .builder
+                    .build_select(present, held, name(Type::Null), "name")?;
+                Ok(named.into_int_value())
+            }
             Type::Union(union) if !self.types.is_union_of_objects(union) => {
                 let members = self.members(ty);
-                let mut result = name(self, members[0]);
+                let mut result = name(members[0]);
                 let tag = self.held_tag(value)?;
                 for &member in &members[1..] {
                     let holds = self.builder.build_int_compare(
@@ -308,16 +325,14 @@ impl<'ctx> Generator<'ctx, '_> {
                         self.tag(ty, member),
                         "holds",
                     )?;
-                    let named =
-                        self.builder
-                            .build_select(holds, name(self, member), result, "name")?;
+                    let named = self
+                        .builder
+                        .build_select(holds, name(member), result, "name")?;
                     result = named.into_int_value();
                 }
-                result
+                Ok(result)
             }
-            _ => name(self, ty),
-        };
-        self.release(value, ty)?;
-        Ok(result.into())
+            _ => Ok(name(ty)),
+        }
     }
 }

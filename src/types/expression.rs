@@ -313,7 +313,7 @@ impl Checker<'_> {
             }
             UnaryOp::Increment => self.step(body, operand, "++"),
             UnaryOp::Decrement => self.step(body, operand, "--"),
-            UnaryOp::Typeof => self.type_of(body, span, operand),
+            UnaryOp::Typeof => self.type_of(body, operand),
             UnaryOp::Await => self.unbuilt(span, "`await`"),
             UnaryOp::Try => self.unbuilt(span, "`try`"),
             UnaryOp::Unsafe => self.unbuilt(span, "`unsafe`"),

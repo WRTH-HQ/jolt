@@ -24,7 +24,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// The type an optional type `ty` adds `null` to.
-    fn inner(&self, ty: Type) -> Type {
+    pub(super) fn inner(&self, ty: Type) -> Type {
         let Type::Optional(optional) = ty else {
             unreachable!("the checker accepts only an optional value here");
         };
