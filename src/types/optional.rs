@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::source::Span;
-use crate::syntax::{BinaryOp, ExprId, Name, TypeId};
+use crate::syntax::{BinaryOp, Expr, ExprId, Name, TypeId};
 
 use super::checker::{Body, Checker};
 use super::expression::Side;
@@ -191,9 +191,39 @@ impl Checker<'_> {
         if self.fit(right, right_ty, left_ty) {
             return left_ty;
         }
+        if let Some(declared) = self.nullish_or_ruled_out(body, left, right) {
+            return declared;
+        }
         let rule = "the right side of `??` stands in for the left one";
         self.two_types(rule, (left, left_ty), (right, right_ty));
         Type::Error
+    }
+
+    /// The type of `left ?? right` where `right` is a literal of a type or
+    /// a string that a check has ruled out of `left`: what `left` is
+    /// declared to hold, which has both.
+    fn nullish_or_ruled_out(
+        &mut self,
+        body: &mut Body,
+        left: ExprId,
+        right: ExprId,
+    ) -> Option<Type> {
+        let is_literal = matches!(
+            self.tree.expr(right),
+            Expr::String(_) | Expr::Number(_) | Expr::Bool(_)
+        );
+        if !is_literal || self.path(left).is_none() {
+            return None;
+        }
+        let declared = self.before_check(body, left, |checker, body| {
+            checker.value_before_null_check(body, left)
+        });
+        let Type::Optional(optional) = self.resolve(declared) else {
+            return None;
+        };
+        let inner = self.optionals.inner(optional);
+        let right_ty = self.value_for(body, right, Some(inner));
+        self.fit(right, right_ty, inner).then_some(inner)
     }
 
     /// The type of `target ??= value`, where `target` is declared as
