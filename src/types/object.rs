@@ -2,13 +2,15 @@
 //! an object and reaching its fields.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::literal;
 use crate::names::Definition;
 use crate::source::Span;
 use crate::syntax::{
     self, Argument, BinaryOp, Expr, ExprId, ItemKind, Name, Placed, PostfixOp, Property,
-    PropertyName, Stmt, StmtId, Symbol, TypeMember,
+    PropertyName, Stmt, StmtId, Symbol, TypeId, TypeMember,
 };
 
 use super::checker::{Body, Checker};
@@ -22,10 +24,47 @@ pub struct Field {
     pub name: Symbol,
     pub ty: Type,
     pub readonly: bool,
-    /// For a field written with the type `true` or `false`: the value it
-    /// always holds.
+    /// For a field written with the type `true`, `false` or one whole
+    /// number: the value it always holds.
     // objects #objects
-    pub always: Option<bool>,
+    pub always: Option<Always>,
+}
+
+/// The one value that a field always holds.
+// objects #objects
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Always {
+    Boolean(bool),
+    Number(u32),
+}
+
+impl Always {
+    /// The type of a field that always holds the value.
+    pub(super) fn ty(self) -> Type {
+        match self {
+            Self::Boolean(_) => Type::Boolean,
+            Self::Number(_) => Type::Number,
+        }
+    }
+
+    /// The number that stands for the value where it tells the objects of
+    /// a union apart.
+    // types #union-types
+    pub(super) fn tag(self) -> u32 {
+        match self {
+            Self::Boolean(value) => u32::from(value),
+            Self::Number(value) => value,
+        }
+    }
+}
+
+impl fmt::Display for Always {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Boolean(value) => value.fmt(f),
+            Self::Number(value) => value.fmt(f),
+        }
+    }
 }
 
 /// Every object type of a program. Two that list the same fields are one
@@ -209,14 +248,16 @@ impl Checker<'_> {
                 }
             };
             let always = match self.tree.ty(ty) {
-                syntax::Type::Bool(value) => Some(*value),
+                syntax::Type::Bool(value) => Some(Ok(Always::Boolean(*value))),
+                syntax::Type::Number(number) => Some(self.number_always_held(ty, *number)),
                 _ => None,
             };
-            let ty = match always {
-                Some(_) => Type::Boolean,
+            let (ty, always) = match always {
+                Some(Ok(always)) => (always.ty(), Some(always)),
+                Some(Err(error)) => (error, None),
                 None => match self.written_type(ty) {
-                    Type::Void => self.no_value_type(self.tree.type_span(ty)),
-                    ty => ty,
+                    Type::Void => (self.no_value_type(self.tree.type_span(ty)), None),
+                    ty => (ty, None),
                 },
             };
             let first = fields.iter().position(|field| field.name == name.symbol);
@@ -352,27 +393,58 @@ impl Checker<'_> {
             return Type::Error;
         }
         match field.always {
-            Some(always) if *self.tree.expr(value) != Expr::Bool(always) => {
+            Some(always) if !self.is_written_as(value, always) => {
                 self.not_the_value_it_always_holds(name, value, always, &object)
             }
             _ => field.ty,
         }
     }
 
+    /// The number that a field with the type `number`, a number literal,
+    /// always holds. With an error for one that cannot tell the objects of
+    /// a union apart.
+    // objects #objects
+    fn number_always_held(&mut self, ty: TypeId, number: Symbol) -> Result<Always, Type> {
+        let text = self.tree.text(number);
+        let held = literal::whole(text).and_then(|whole| u32::try_from(whole).ok());
+        if let Some(held) = held {
+            return Ok(Always::Number(held));
+        }
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::LiteralOutOfRange,
+            format!("a field cannot always hold `{text}`"),
+            self.tree.type_span(ty),
+            format!("a whole number from 0 to {} can be written here", u32::MAX),
+        ));
+        Err(Type::Error)
+    }
+
+    /// Whether `value` is the literal that a field always holds.
+    fn is_written_as(&self, value: ExprId, always: Always) -> bool {
+        match (always, self.tree.expr(value)) {
+            (Always::Boolean(always), Expr::Bool(given)) => always == *given,
+            (Always::Number(always), Expr::Number(given)) => {
+                literal::number(self.tree.text(*given)) == f64::from(always)
+            }
+            _ => false,
+        }
+    }
+
     /// Reports a value for the field `name` of a new object that is not
-    /// the `true` or `false` the field always holds.
+    /// the value the field always holds.
     // objects #objects
     fn not_the_value_it_always_holds(
         &mut self,
         name: Name,
         value: ExprId,
-        always: bool,
+        always: Always,
         object: &str,
     ) -> Type {
         let text = self.tree.text(name.symbol);
         let found = match self.tree.expr(value) {
             Expr::Bool(given) => format!("`{given}`"),
-            _ => "a `boolean`".to_owned(),
+            Expr::Number(given) => format!("`{}`", self.tree.text(*given)),
+            _ => self.described(always.ty()),
         };
         let diagnostic = Diagnostic::new(
             ErrorName::TypeMismatch,
@@ -391,7 +463,7 @@ impl Checker<'_> {
 
     /// Reports `object.name = ...` where the field always holds one value.
     // objects #objects
-    pub(super) fn always_field_assigned(&mut self, name: Name, always: bool) {
+    pub(super) fn always_field_assigned(&mut self, name: Name, always: Always) {
         let text = self.tree.text(name.symbol);
         self.diagnostics.push(Diagnostic::new(
             ErrorName::ReadonlyField,
@@ -534,8 +606,8 @@ impl Checker<'_> {
         let (Type::Object(found), Type::Object(expected)) = both else {
             return false;
         };
-        // A field that always holds one value can be read as a `boolean`
-        // and never written as one.
+        // A field that always holds one value can be read as any value of
+        // its type and never written as one.
         let has = |field: &Field| {
             let held = self.objects.field(found, field.name);
             held.is_some_and(|held| {

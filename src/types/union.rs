@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::literal;
 use crate::source::Span;
 use crate::syntax::{Expr, ExprId, Name, Placed, Property, PropertyName, Symbol, TypeId, UnaryOp};
 
@@ -84,14 +85,14 @@ struct Members {
 }
 
 /// The field that tells the objects of a union apart. Each object has it
-/// with a type of one string, and no two have the same string; or one has
-/// it as `true` and the other as `false`.
+/// with a type of one string or of one whole number, and no two have the
+/// same one; or one has it as `true` and the other as `false`.
 // types #union-types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ToldBy {
     pub field: Symbol,
     /// The type of the field before a check: the strings of all the
-    /// objects, or `boolean`.
+    /// objects, `number` or `boolean`.
     pub ty: Type,
 }
 
@@ -216,18 +217,24 @@ impl Checker<'_> {
         }
         let candidates = self.objects.fields(objects[0]).to_vec();
         for candidate in candidates {
-            let by_boolean = candidate.always.is_some();
             let mut tags = Vec::new();
             for &object in &objects {
-                let tag = match self.objects.field(object, candidate.name) {
-                    Some(Field {
-                        always: Some(always),
-                        ..
-                    }) if by_boolean => Some(u32::from(always)),
-                    Some(Field {
-                        ty: Type::StringSet(set),
-                        ..
-                    }) if !by_boolean => self.string_sets.only_string(set),
+                let field = self.objects.field(object, candidate.name);
+                let tag = match (candidate.always, field) {
+                    (
+                        Some(first),
+                        Some(Field {
+                            always: Some(always),
+                            ..
+                        }),
+                    ) if first.ty() == always.ty() => Some(always.tag()),
+                    (
+                        None,
+                        Some(Field {
+                            ty: Type::StringSet(set),
+                            ..
+                        }),
+                    ) => self.string_sets.only_string(set),
                     _ => None,
                 };
                 tags.extend(tag.filter(|tag| !tags.contains(tag)));
@@ -235,10 +242,9 @@ impl Checker<'_> {
             if tags.len() < objects.len() {
                 continue;
             }
-            let ty = if by_boolean {
-                Type::Boolean
-            } else {
-                Type::StringSet(self.string_sets.set_of_numbers(tags.clone()))
+            let ty = match candidate.always {
+                Some(always) => always.ty(),
+                None => Type::StringSet(self.string_sets.set_of_numbers(tags.clone())),
             };
             let told_by = ToldBy {
                 field: candidate.name,
@@ -257,7 +263,7 @@ impl Checker<'_> {
             ErrorName::AmbiguousUnion,
             "the objects of this union cannot be told apart".to_owned(),
             span,
-            "no field has a different string in each of them".to_owned(),
+            "no field has its own string or number in each of them".to_owned(),
         )
         .with_help(help);
         self.diagnostics.push(diagnostic);
@@ -394,6 +400,10 @@ impl Checker<'_> {
     fn member_with_value(&self, union: Union, value: ExprId) -> Option<Type> {
         let tag = match (self.unions.told_by(union)?.ty, self.tree.expr(value)) {
             (Type::Boolean, Expr::Bool(value)) => u32::from(*value),
+            (Type::Number, Expr::Number(number)) => {
+                let whole = literal::whole(self.tree.text(*number))?;
+                u32::try_from(whole).ok()?
+            }
             (Type::StringSet(_), Expr::String(_)) => {
                 self.string_sets.number(&self.literal_text(value)?)?
             }
@@ -401,6 +411,30 @@ impl Checker<'_> {
         };
         let mut members = self.unions.members(union).iter().copied();
         members.find(|&member| self.unions.tag(union, member) == Some(tag))
+    }
+
+    /// The union and the numbers that `id` can be, where it reads the
+    /// number that tells the objects of the union apart.
+    // types #union-types
+    pub(super) fn numbers_told_by(&self, id: ExprId) -> Option<(Type, Vec<u32>)> {
+        let Expr::Member {
+            object,
+            name,
+            optional: false,
+        } = self.tree.expr(id)
+        else {
+            return None;
+        };
+        let Type::Union(union) = self.exprs.get(object).map(|&ty| self.resolve(ty))? else {
+            return None;
+        };
+        let told_by = self.unions.told_by(union)?;
+        if told_by.field != name.symbol || told_by.ty != Type::Number {
+            return None;
+        }
+        let tag = |&member| self.unions.tag(union, member);
+        let numbers = self.unions.members(union).iter().filter_map(tag);
+        Some((Type::Union(union), numbers.collect()))
     }
 
     /// What `id` shows as a condition when it reads the `true` or `false`
@@ -450,8 +484,13 @@ impl Checker<'_> {
             return diagnostic;
         };
         let field = self.tree.text(told_by.field);
-        let values: Vec<String> = match told_by.ty {
-            Type::StringSet(strings) => self.strings_of(strings).map(quoted).collect(),
+        let values: Vec<String> = match (told_by.ty, expected) {
+            (Type::StringSet(strings), _) => self.strings_of(strings).map(quoted).collect(),
+            (Type::Number, Type::Union(union)) => {
+                let tag = |&member| self.unions.tag(union, member);
+                let numbers = self.unions.members(union).iter().filter_map(tag);
+                numbers.map(|number| number.to_string()).collect()
+            }
             _ => vec!["true".to_owned(), "false".to_owned()],
         };
         diagnostic.with_help(format!(

@@ -330,7 +330,8 @@ impl Checker<'_> {
 
     /// Whether the cases of a `switch` with no `default` hold every value
     /// of the type switched on. A set of strings must have them all, and
-    /// the ones left out are reported.
+    /// so must the number that tells the objects of a union apart. The
+    /// ones left out are reported.
     // types #union-types
     fn covers_every_value(
         &mut self,
@@ -342,18 +343,26 @@ impl Checker<'_> {
         let ty = self.resolve(ty);
         let inner = self.without_null(ty);
         let has_null = inner == ty || has(CaseValue::Null);
-        let set = match inner {
-            Type::StringSet(set) => set,
-            Type::Boolean => {
+        let mut label = format!("this is {}", self.described(ty));
+        let mut missing: Vec<String> = match (inner, self.numbers_told_by(subject)) {
+            (Type::StringSet(set), _) => self
+                .strings_of(set)
+                .filter(|text| !has(CaseValue::String((*text).to_owned())))
+                .map(|text| format!("`{}`", quoted(text)))
+                .collect(),
+            (Type::Boolean, _) => {
                 return has_null && has(CaseValue::Boolean(true)) && has(CaseValue::Boolean(false));
+            }
+            (_, Some((union, numbers))) => {
+                label = format!("this tells the objects of {} apart", self.described(union));
+                numbers
+                    .into_iter()
+                    .filter(|&number| !has(CaseValue::Whole(i128::from(number))))
+                    .map(|number| format!("`{number}`"))
+                    .collect()
             }
             _ => return false,
         };
-        let strings = self.strings_of(set);
-        let mut missing: Vec<String> = strings
-            .filter(|text| !has(CaseValue::String((*text).to_owned())))
-            .map(|text| format!("`{}`", quoted(text)))
-            .collect();
         if !has_null {
             missing.push("`null`".to_owned());
         }
@@ -362,13 +371,12 @@ impl Checker<'_> {
             [only] => only.clone(),
             [first @ .., last] => format!("{} and {last}", first.join(", ")),
         };
-        let described = self.described(ty);
         self.diagnostics.push(
             Diagnostic::new(
                 ErrorName::MissingCase,
                 format!("this `switch` has no case for {listed}"),
                 self.tree.expr_span(subject),
-                format!("this is {described}"),
+                label,
             )
             .with_help("add a `case` for each, or a `default` for the rest".to_owned()),
         );
