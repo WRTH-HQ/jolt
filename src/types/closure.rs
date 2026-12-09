@@ -3,6 +3,7 @@
 //! variables around it where they are.
 // ownership #6
 
+use crate::names::VariableId;
 use crate::path::Path;
 use crate::syntax::{Declarator, ExprId, FunctionId};
 
@@ -19,6 +20,12 @@ impl Checker<'_> {
             return false;
         };
         self.variables.insert(variable, Type::Error);
+        self.closure_checked(body, function);
+        true
+    }
+
+    /// Checks the body of `function`, a closure written in `body`.
+    pub(super) fn closure_checked(&mut self, body: &Body, function: FunctionId) {
         // The closure runs where it is called, after what is checked
         // between here and there may have changed.
         self.function_knowing(function, self.lasting(&body.known));
@@ -26,7 +33,6 @@ impl Checker<'_> {
             let span = self.tree.expr_span(returned);
             self.unbuilt(span, "a closure that returns a borrow");
         }
-        true
     }
 
     /// Reports a closure that is used as a value: `id` names one, and no
@@ -35,6 +41,16 @@ impl Checker<'_> {
         self.names.closure_called(id)?;
         let span = self.tree.expr_span(id);
         Some(self.unbuilt(span, "a closure used as a value"))
+    }
+
+    /// Reports a parameter that holds a function and is used as a value:
+    /// `id` names one, and it is neither called nor passed to a call.
+    pub(super) fn callback_as_value(&mut self, id: ExprId, variable: VariableId) -> Option<Type> {
+        if !self.is_callback(variable) {
+            return None;
+        }
+        let span = self.tree.expr_span(id);
+        Some(self.unbuilt(span, "a function kept as a value"))
     }
 
     /// Reports `target = ...` in a closure, for a variable declared
@@ -53,15 +69,20 @@ impl Checker<'_> {
         }
     }
 
-    /// The variables declared outside `function`, a closure, that a call
-    /// of it gives a new value, and those whose objects it changes.
-    pub(super) fn changed_by_closure(&self, function: FunctionId) -> (Vec<Path>, Vec<Path>) {
+    /// The variables declared outside `function`, a closure, that the
+    /// call that names `callee` gives a new value by running it, and those
+    /// whose objects the call changes.
+    pub(super) fn changed_by_closure(
+        &self,
+        callee: ExprId,
+        function: FunctionId,
+    ) -> (Vec<Path>, Vec<Path>) {
         let (mut given, mut changed) = (Vec::new(), Vec::new());
         for (param, variable) in self.names.captured_parameters(self.tree, function) {
             let path = Path::variable(variable);
             if self.flows.given_new(function, param) {
                 given.push(path);
-            } else if self.flows.changed(function, param).is_some() {
+            } else if self.flows.changes_in(callee, function, param) {
                 changed.push(path);
             }
         }

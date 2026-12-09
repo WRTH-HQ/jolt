@@ -26,6 +26,11 @@ pub enum Type {
     /// A member of an enum. [`Types::kept_as`](super::Types::kept_as)
     /// gives the type its values are stored as.
     Enum(Enum),
+    /// A function that is passed to a call.
+    /// [`Types::callable`](super::Types::callable) gives what it takes
+    /// and returns.
+    // ownership #6
+    Function(Callable),
     /// The type of `null` where nothing says what else the place holds.
     Null,
     /// What a call gives when the function returns nothing.
@@ -55,6 +60,7 @@ impl Type {
             Self::StringSet(_) => "one of a set of strings",
             Self::Union(_) => "a value of one of several types",
             Self::Enum(_) => "a member of an `enum`",
+            Self::Function(_) => "a function",
             Self::Null => "`null`",
             Self::Void => "nothing",
             Self::Error => "unknown",
@@ -102,6 +108,20 @@ impl Enum {
 pub struct Optional(u32);
 
 impl Optional {
+    pub(super) fn new(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A function type, as the checker's table of them knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Callable(u32);
+
+impl Callable {
     pub(super) fn new(index: usize) -> Self {
         Self(index as u32)
     }

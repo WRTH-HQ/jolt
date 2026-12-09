@@ -810,6 +810,12 @@ impl Resolver<'_> {
                     self.ty(ty);
                 }
                 for argument in args {
+                    // ownership #6
+                    if let (Expr::Function(function), false) =
+                        (self.tree.expr(argument.value), self.functions.is_empty())
+                    {
+                        self.names.pass_function(*function, *callee);
+                    }
                     self.expr(argument.value);
                 }
             }

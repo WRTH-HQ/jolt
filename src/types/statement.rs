@@ -643,7 +643,7 @@ impl Checker<'_> {
                 let mut diagnostic = Diagnostic::new(
                     ErrorName::TypeMismatch,
                     format!(
-                        "`{name}` returns nothing, and this `return` gives {}",
+                        "{name} returns nothing, and this `return` gives {}",
                         self.described(found)
                     ),
                     tree.expr_span(value),
@@ -656,7 +656,7 @@ impl Checker<'_> {
             }
             (Some(expected), Some(value)) => {
                 let fits = self.expect(body, value, expected, |described| {
-                    source.unwrap_or((span, format!("`{name}` returns {described}")))
+                    source.unwrap_or((span, format!("{name} returns {described}")))
                 });
                 if fits {
                     self.takes(value, expected, Taker::Return);
@@ -669,7 +669,7 @@ impl Checker<'_> {
                 let mut diagnostic = Diagnostic::new(
                     ErrorName::MissingReturn,
                     format!(
-                        "`{name}` returns {}, and this `return` gives no value",
+                        "{name} returns {}, and this `return` gives no value",
                         self.described(expected)
                     ),
                     span,

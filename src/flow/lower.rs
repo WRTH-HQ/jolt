@@ -4,11 +4,12 @@ use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, ItemKind, Pattern,
-    PostfixOp, Property, Stmt, StmtId, Tree, UnaryOp, VariableKind,
+    PostfixOp, Property, Stmt, StmtId, Tree, Type, UnaryOp, VariableKind,
 };
 
-use super::Parameter;
-use super::graph::{Block, Call, Flow, Step, Taker};
+use std::collections::HashSet;
+
+use super::graph::{Block, Call, Flow, Step, Taker, To};
 
 /// A loop or a `switch`: the blocks a `continue` and a `break` go to.
 struct Breakable {
@@ -22,16 +23,26 @@ struct Lowering<'a> {
     flow: Flow,
     current: usize,
     breakables: Vec<Breakable>,
+    /// The parameters that are functions.
+    // ownership #6
+    callbacks: HashSet<VariableId>,
 }
 
 /// The flow of `function`, which has a body.
 pub(super) fn flow_of(tree: &Tree, names: &Names, function: FunctionId) -> Flow {
+    let params = tree.function(function).params.iter();
+    let callbacks = params.filter(|param| {
+        let ty = param.ty.map(|ty| tree.ty(ty));
+        matches!(ty, Some(Type::Function { .. }))
+    });
+    let callbacks = callbacks.filter_map(|param| names.binding(param.pattern));
     let mut lowering = Lowering {
         tree,
         names,
         flow: Flow::default(),
         current: 0,
         breakables: Vec::new(),
+        callbacks: callbacks.collect(),
     };
     lowering.block();
     let function = tree.function(function);
@@ -513,56 +524,76 @@ impl Lowering<'_> {
         if let Expr::Member { object, .. } = self.tree.expr(callee) {
             self.value(*object);
         }
-        let Some(function) = function else {
+        let callback = self.callback(callee);
+        if function.is_none() && callback.is_none() {
             for argument in args {
                 self.value(argument.value);
             }
             return None;
+        }
+        let to = |param: usize| match (function, callback) {
+            (Some(function), _) => To::Parameter(function, param),
+            (None, Some(callback)) => To::Callback(callback, param),
+            (None, None) => unreachable!("a call of neither has returned"),
         };
-        let mut passed = Vec::new();
+        let mut call = Call {
+            callee,
+            function,
+            passed: Vec::new(),
+            functions: Vec::new(),
+            passes_on: false,
+        };
         for (param, argument) in args.iter().enumerate() {
-            self.pass(argument.value, (function, param), &mut passed);
+            // ownership #6
+            // A function that is passed can be called, so the call is
+            // passed the variables it uses as well.
+            if let Some(passed) = self.names.function_passed(self.tree, argument.value) {
+                call.functions.push((argument.value, passed));
+                self.uses(passed, argument.value, &mut call.passed);
+                continue;
+            }
+            call.passes_on |= self.callback(argument.value).is_some();
+            self.pass(argument.value, to(param), &mut call.passed);
         }
-        // ownership #6
-        // A closure is called with the variables it uses, each as a
-        // parameter after the written ones.
-        for (param, variable) in self.names.captured_parameters(self.tree, function) {
-            let path = Path::variable(variable);
-            passed.push((path.clone(), callee, param));
-            self.step(Step::Pass {
-                path,
-                at: callee,
-                function,
-                param,
-            });
+        if let Some(function) = function {
+            self.uses(function, callee, &mut call.passed);
         }
-        for (path, at, param) in passed.clone() {
-            self.step(Step::Called {
-                path,
-                at,
-                function,
-                param,
-            });
+        for (path, at, to) in call.passed.clone() {
+            self.step(Step::Called { path, at, to });
         }
-        self.flow.calls.push(Call { function, passed });
-        Some(self.flow.calls.len() - 1)
+        self.flow.calls.push(call);
+        function.map(|_| self.flow.calls.len() - 1)
     }
 
-    /// The steps of passing the argument `id` to `parameter`. Each place
-    /// it can be read from is added to `passed`: one, or the two sides of
-    /// a `? :` or a `??`, of which the call is passed whichever is picked.
+    /// The variable `id` names, when it is a function this function was
+    /// passed.
+    // ownership #6
+    fn callback(&self, id: ExprId) -> Option<VariableId> {
+        let path = self.path(id)?;
+        (path.fields.is_empty() && self.callbacks.contains(&path.root)).then_some(path.root)
+    }
+
+    /// The steps of passing `function`, a closure, each variable it uses
+    /// from around it, as a parameter after the written ones. `at` is the
+    /// closure where it is called or passed.
+    // ownership #6
+    fn uses(&mut self, function: FunctionId, at: ExprId, passed: &mut Vec<(Path, ExprId, To)>) {
+        for (param, variable) in self.names.captured_parameters(self.tree, function) {
+            let (path, to) = (Path::variable(variable), To::Parameter(function, param));
+            passed.push((path.clone(), at, to));
+            self.step(Step::Pass { path, at, to });
+        }
+    }
+
+    /// The steps of passing the argument `id` to `to`. Each place it can
+    /// be read from is added to `passed`: one, or the two sides of a `? :`
+    /// or a `??`, of which the call is passed whichever is picked.
     // ownership #2
-    fn pass(&mut self, id: ExprId, parameter: Parameter, passed: &mut Vec<(Path, ExprId, usize)>) {
-        let (function, param) = parameter;
+    fn pass(&mut self, id: ExprId, to: To, passed: &mut Vec<(Path, ExprId, To)>) {
         if let Some(path) = self.path(id) {
             self.place(id);
-            passed.push((path.clone(), id, param));
-            self.step(Step::Pass {
-                path,
-                at: id,
-                function,
-                param,
-            });
+            passed.push((path.clone(), id, to));
+            self.step(Step::Pass { path, at: id, to });
             return;
         }
         match self.tree.expr(id) {
@@ -574,8 +605,8 @@ impl Lowering<'_> {
                 self.value(*condition);
                 let (mut first, mut second) = (Vec::new(), Vec::new());
                 self.either(
-                    |lowering| lowering.pass(*then, parameter, &mut first),
-                    |lowering| lowering.pass(*otherwise, parameter, &mut second),
+                    |lowering| lowering.pass(*then, to, &mut first),
+                    |lowering| lowering.pass(*otherwise, to, &mut second),
                 );
                 passed.append(&mut first);
                 passed.append(&mut second);
@@ -587,24 +618,17 @@ impl Lowering<'_> {
             } => {
                 // The left side is passed only where it is not `null`.
                 let Some(path) = self.path(*left) else {
-                    self.pass(*left, parameter, passed);
-                    self.maybe(|lowering| lowering.pass(*right, parameter, passed));
+                    self.pass(*left, to, passed);
+                    self.maybe(|lowering| lowering.pass(*right, to, passed));
                     return;
                 };
                 self.value(*left);
-                passed.push((path.clone(), *left, param));
+                passed.push((path.clone(), *left, to));
                 let at = *left;
                 let mut second = Vec::new();
                 self.either(
-                    |lowering| {
-                        lowering.step(Step::Pass {
-                            path,
-                            at,
-                            function,
-                            param,
-                        });
-                    },
-                    |lowering| lowering.pass(*right, parameter, &mut second),
+                    |lowering| lowering.step(Step::Pass { path, at, to }),
+                    |lowering| lowering.pass(*right, to, &mut second),
                 );
                 passed.append(&mut second);
             }

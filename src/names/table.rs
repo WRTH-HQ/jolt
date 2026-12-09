@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::Diagnostic;
-use crate::syntax::{ExprId, FunctionId, Name, PatternId, StmtId, Tree, TypeId};
+use crate::syntax::{Expr, ExprId, FunctionId, Name, PatternId, StmtId, Tree, TypeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VariableId(u32);
@@ -151,6 +151,10 @@ pub struct Names {
     /// The function each `const` declared with a function in a function
     /// body is.
     closures: HashMap<VariableId, FunctionId>,
+    /// The functions written where a call takes an argument.
+    passed: Vec<FunctionId>,
+    /// For each of those, what the call names.
+    passed_to: HashMap<FunctionId, ExprId>,
     /// The `const` each closure is declared with.
     closure_names: HashMap<FunctionId, VariableId>,
     /// The variables each function uses that are declared in a function
@@ -204,13 +208,29 @@ impl Names {
         }
     }
 
-    /// What a message calls `function`: the name it is declared with or,
-    /// for a closure, the name of its `const`.
-    pub fn function_name<'t>(&self, tree: &'t Tree, function: FunctionId) -> &'t str {
+    /// What a message calls `function`: the name it is declared with,
+    /// for a closure the name of its `const`, and for a function written
+    /// where a call passes it, the function that call names.
+    pub fn function_name(&self, tree: &Tree, function: FunctionId) -> String {
         let closure = self.closure_names.get(&function);
         let closure = closure.map(|&variable| self.variable(variable).name);
-        let name = tree.function(function).name.or(closure);
-        name.map_or("the function", |name| tree.text(name.symbol))
+        if let Some(name) = tree.function(function).name.or(closure) {
+            return format!("`{}`", tree.text(name.symbol));
+        }
+        // ownership #6
+        let taker = self.passed_to.get(&function);
+        match taker.map(|&taker| tree.expr(taker)) {
+            Some(Expr::Name(taker)) => {
+                format!("the function passed to `{}`", tree.text(*taker))
+            }
+            _ => "the function".to_owned(),
+        }
+    }
+
+    /// Whether `function` has a name: the one it is declared with, or
+    /// that of the `const` it is a closure of.
+    pub fn has_name(&self, tree: &Tree, function: FunctionId) -> bool {
+        tree.function(function).name.is_some() || self.closure_names.contains_key(&function)
     }
 
     /// The function of the file that a call of `expr` runs: one declared
@@ -223,12 +243,25 @@ impl Names {
         }
     }
 
-    /// Every function that is declared as a closure, each with its
-    /// `const`.
-    pub fn closures(&self) -> impl Iterator<Item = (VariableId, FunctionId)> + '_ {
-        self.closures
-            .iter()
-            .map(|(&variable, &function)| (variable, function))
+    /// The function of the file that `expr` is, where a call passes it: a
+    /// function written there, the name of a closure or the name of a
+    /// declared function.
+    // ownership #6
+    pub fn function_passed(&self, tree: &Tree, expr: ExprId) -> Option<FunctionId> {
+        match tree.expr(expr) {
+            Expr::Function(function) => Some(*function),
+            _ => self.function_called(expr),
+        }
+    }
+
+    /// Every function written inside a function that is called by a name
+    /// or passed to a call, in the order they are written.
+    // ownership #6
+    pub fn local_functions(&self) -> Vec<FunctionId> {
+        let named = self.closures.values().copied();
+        let mut functions: Vec<FunctionId> = named.chain(self.passed.iter().copied()).collect();
+        functions.sort();
+        functions
     }
 
     /// The variables `function` uses that are declared in a function
@@ -276,6 +309,11 @@ impl Names {
             is_result: true,
         });
         self.results.insert(call, variable);
+    }
+
+    pub(super) fn pass_function(&mut self, function: FunctionId, to: ExprId) {
+        self.passed.push(function);
+        self.passed_to.insert(function, to);
     }
 
     pub(super) fn name_closure(&mut self, variable: VariableId, function: FunctionId) {

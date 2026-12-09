@@ -12,7 +12,7 @@ use crate::path::Path;
 use crate::source::Span;
 use crate::syntax::{ExprId, FunctionId, ItemKind, Mode, Stmt, Tree};
 
-pub(crate) use graph::{Call, Flow, Step, Taker};
+pub(crate) use graph::{Call, Flow, Step, Taker, To};
 
 /// Where a function does something to what it is passed for a parameter.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,6 +31,10 @@ pub(crate) enum By {
     /// The parameter is written with the mode that says so.
     // ownership #2
     Mode,
+    /// It is passed to a function that is itself a parameter, and that
+    /// can be a function that does it.
+    // ownership #6
+    Callback,
 }
 
 impl Done {
@@ -38,11 +42,12 @@ impl Done {
     /// `does` what it does to the parameter, as in "keeps".
     pub(crate) fn label(&self, function: &str, does: &str) -> String {
         match self.by {
-            By::Code(_) => format!("`{function}` {does} it here"),
+            By::Code(_) => format!("{function} {does} it here"),
             By::PassingOn => {
-                format!("`{function}` passes it on here, to a function that {does} it")
+                format!("{function} passes it on here, to a function that {does} it")
             }
-            By::Mode => format!("`{function}` says here that it {does} it"),
+            By::Mode => format!("{function} says here that it {does} it"),
+            By::Callback => format!("{function} can be a function that {does} it"),
         }
     }
 }
@@ -58,6 +63,17 @@ struct Passed {
     path: Path,
     at: ExprId,
     span: Span,
+}
+
+/// What the functions that a function is passed do, as far as the
+/// function can tell. It is passed them by its caller, so it is read
+/// twice: once for callers whose functions only read what they are passed,
+/// and once for the others.
+// ownership #6
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Callbacks {
+    Read = 0,
+    Change = 1,
 }
 
 /// What a `const` is declared with, when that has a name.
@@ -101,11 +117,21 @@ pub struct Flows {
     /// parameters: a call of the function is passed them as well.
     // ownership #6
     captured: HashMap<(FunctionId, VariableId), usize>,
-    /// Each closure where a call names it.
-    closures_called: HashSet<ExprId>,
+    /// Each closure where a call names it or is passed it, and whether
+    /// it is passed.
+    closures_used: HashMap<ExprId, (FunctionId, bool)>,
     /// For each parameter, the parameters passed on to it.
     passed_from: HashMap<Parameter, Vec<Passed>>,
-    changed: HashMap<Parameter, Done>,
+    /// What each function changes of what it is passed, for each of the
+    /// two things the functions it is passed can do.
+    // ownership #6
+    changed: [HashMap<Parameter, Done>; 2],
+    /// For each argument that names a place, what its call names.
+    callee_of: HashMap<ExprId, ExprId>,
+    /// What every call names that is passed a function which changes what
+    /// that one is passed.
+    // ownership #6
+    with_changing: HashSet<ExprId>,
     /// Each variable a closure uses from around it and gives a new value.
     // ownership #6
     given: HashMap<Parameter, Done>,
@@ -126,9 +152,7 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
         }
     });
     // ownership #6
-    let mut closures: Vec<(VariableId, FunctionId)> = names.closures().collect();
-    closures.sort_by_key(|&(variable, _)| variable);
-    let closures = closures.into_iter().map(|(_, function)| function);
+    let closures = names.local_functions();
     let mut flows = Flows::default();
     for function in functions.chain(closures) {
         let variables = lower::parameters(tree, names, function);
@@ -145,9 +169,14 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
             flows.captured.insert((function, variable), param);
         }
         let flow = lower::flow_of(tree, names, function);
-        let passed = flow.calls.iter().flat_map(|call| &call.passed);
-        let callees = passed.filter(|(_, at, _)| names.closure_called(*at).is_some());
-        flows.closures_called.extend(callees.map(|(_, at, _)| *at));
+        for call in &flow.calls {
+            for (_, at, _) in &call.passed {
+                if let Some(closure) = names.function_passed(tree, *at) {
+                    let is_passed = call.functions.contains(&(*at, closure));
+                    flows.closures_used.insert(*at, (closure, is_passed));
+                }
+            }
+        }
         flows.functions.push((function, flow));
     }
 
@@ -157,6 +186,7 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
     // ownership #2
     let mut changed = flows.marked(Mode::Mut);
     let mut given = HashMap::new();
+    let mut lent = Vec::new();
     let mut passed_from: HashMap<Parameter, Vec<Passed>> = HashMap::new();
     for (inside, step) in flows.steps_by_function() {
         match step {
@@ -165,14 +195,13 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
                     first_done(&mut changed, parameter, tree, *at);
                 }
             }
-            Step::Pass {
-                path,
-                at,
-                function,
-                param,
-            } => {
+            Step::Pass { path, at, to } => {
                 for from in flows.parameters_named(inside, path) {
-                    let passed = passed_from.entry((*function, *param)).or_default();
+                    lent.push((from, *at, *to));
+                    let To::Parameter(function, param) = *to else {
+                        continue;
+                    };
+                    let passed = passed_from.entry((function, param)).or_default();
                     passed.push(Passed {
                         from,
                         path: path.clone(),
@@ -195,10 +224,10 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
         }
     }
     flows.passed_from = passed_from;
-    flows.passed_on(&mut changed, |_, _| true);
-    flows.changed = changed;
     flows.passed_on(&mut given, |_, _| true);
     flows.given = given;
+    flows.changed = [changed.clone(), changed];
+    flows.changed_through(tree, &lent);
     flows
 }
 
@@ -213,13 +242,13 @@ fn origins(flows: &Flows) -> HashMap<VariableId, Origin> {
                 Step::NamedResult { name, call, .. } => {
                     let call = &flow.calls[*call];
                     let args = call.passed.iter();
-                    let origin = Origin::Result {
-                        function: call.function,
-                        args: args
-                            .map(|(path, _, param)| (*param, path.clone()))
-                            .collect(),
-                    };
-                    origins.insert(*name, origin);
+                    let function = call.function.expect("a result with a name is a function's");
+                    let args = args.filter_map(|(path, _, to)| match *to {
+                        To::Parameter(of, param) if of == function => Some((param, path.clone())),
+                        To::Parameter(..) | To::Callback(..) => None,
+                    });
+                    let args = args.collect();
+                    origins.insert(*name, Origin::Result { function, args });
                 }
                 _ => {}
             }
@@ -435,11 +464,19 @@ impl Flows {
         (self.mode(parameter) != Some(Mode::Own)).then_some(parameter)
     }
 
-    /// Whether `at` is a closure where a call names it. What the closure
-    /// uses is passed to the call there.
+    /// The closure that `at` is, where a call names it or is passed it.
+    /// What the closure uses is passed to the call there.
     // ownership #6
-    pub(crate) fn is_closure_called(&self, at: ExprId) -> bool {
-        self.closures_called.contains(&at)
+    pub(crate) fn closure_used(&self, at: ExprId) -> Option<FunctionId> {
+        self.closures_used.get(&at).map(|&(closure, _)| closure)
+    }
+
+    /// The closure that `at` is, where a call is passed it.
+    // ownership #6
+    pub(crate) fn closure_passed(&self, at: ExprId) -> Option<FunctionId> {
+        let used = self.closures_used.get(&at);
+        used.filter(|(_, is_passed)| *is_passed)
+            .map(|&(closure, _)| closure)
     }
 
     /// The parameter that `variable` is written as, when it is one.
@@ -469,12 +506,127 @@ impl Flows {
             .collect()
     }
 
-    /// Where `function` changes the object it is passed for its parameter
-    /// number `param`: where it gives a field of it a new value, or passes
+    /// Where what the argument `at` passes to `to` is changed by the
+    /// call: where the function gives a field of it a new value, or passes
     /// it on to a function that does. `None` when it does neither.
     // ownership #2
-    pub(crate) fn changed(&self, function: FunctionId, param: usize) -> Option<Done> {
-        self.changed.get(&(function, param)).copied()
+    pub(crate) fn changed_by(&self, tree: &Tree, at: ExprId, to: To) -> Option<Done> {
+        match to {
+            To::Parameter(function, param) => {
+                let callee = self.callee_of.get(&at);
+                let changing = callee.is_some_and(|callee| self.with_changing.contains(callee));
+                self.changed[usize::from(changing)]
+                    .get(&(function, param))
+                    .copied()
+            }
+            // ownership #6
+            To::Callback(..) => {
+                let (at, by) = (tree.expr_span(at), By::Callback);
+                Some(Done { at, by })
+            }
+        }
+    }
+
+    /// Whether what the argument `at` passes to `to` is changed only by a
+    /// function that the call is passed with it.
+    // ownership #6
+    pub(crate) fn changed_by_passed(&self, at: ExprId, to: To) -> bool {
+        let To::Parameter(function, param) = to else {
+            return false;
+        };
+        let callee = self.callee_of.get(&at);
+        let changing = callee.is_some_and(|callee| self.with_changing.contains(callee));
+        changing && !self.changed[Callbacks::Read as usize].contains_key(&(function, param))
+    }
+
+    /// Whether the call that names `callee` changes what `function`,
+    /// which it names or is passed, takes for its parameter number
+    /// `param`.
+    pub(crate) fn changes_in(&self, callee: ExprId, function: FunctionId, param: usize) -> bool {
+        let changing = self.with_changing.contains(&callee);
+        self.changed[usize::from(changing)].contains_key(&(function, param))
+    }
+
+    /// Adds to what each function changes what it passes on to a function
+    /// that changes it. `lent` is every parameter that is passed on, with
+    /// the argument that passes it and what it is passed to.
+    // ownership #6
+    fn changed_through(&mut self, tree: &Tree, lent: &[(Parameter, ExprId, To)]) {
+        let mut call_of = HashMap::new();
+        for (_, flow) in &self.functions {
+            for call in &flow.calls {
+                call_of.extend(call.passed.iter().map(|(_, at, _)| (*at, call)));
+            }
+        }
+        let written = |function: FunctionId| 0..tree.function(function).params.len();
+        // Whether the function a call names can count on the functions it
+        // is passed to only read, where the function around the call can
+        // count on `around`.
+        let callbacks = |changed: &[HashMap<Parameter, Done>; 2], at, around| {
+            let call: &Call = call_of[&at];
+            let mut passed = call.functions.iter();
+            let changing = passed.any(|&(_, function)| {
+                let of = &changed[Callbacks::Change as usize];
+                written(function).any(|param| of.contains_key(&(function, param)))
+            });
+            if changing || (call.passes_on && around == Callbacks::Change) {
+                Callbacks::Change
+            } else {
+                Callbacks::Read
+            }
+        };
+        let changes = |changed: &[HashMap<Parameter, Done>; 2], at, to, around| match to {
+            To::Callback(..) => around == Callbacks::Change,
+            To::Parameter(function, param) => {
+                let callbacks = callbacks(changed, at, around);
+                changed[callbacks as usize].contains_key(&(function, param))
+            }
+        };
+        let mut changed = std::mem::take(&mut self.changed);
+        // A function can pass a parameter on to itself, so this goes
+        // round until nothing is added.
+        loop {
+            let mut added = false;
+            for around in [Callbacks::Read, Callbacks::Change] {
+                for &(from, at, to) in lent {
+                    let known = changed[around as usize].contains_key(&from);
+                    if !known && changes(&changed, at, to, around) {
+                        let (at, by) = (tree.expr_span(at), By::PassingOn);
+                        changed[around as usize].insert(from, Done { at, by });
+                        added = true;
+                    }
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        // The place recorded for a parameter is the first in the file.
+        for around in [Callbacks::Read, Callbacks::Change] {
+            for &(from, at, to) in lent {
+                if !changes(&changed, at, to, around) {
+                    continue;
+                }
+                let at = tree.expr_span(at);
+                let done = changed[around as usize].get_mut(&from);
+                let done = done.expect("the parameter is changed through this");
+                if done.by == By::PassingOn && at.start < done.at.start {
+                    done.at = at;
+                }
+            }
+        }
+        let changing = Callbacks::Change;
+        let passed = call_of.iter();
+        let with_changing =
+            passed.filter(|&(&at, _)| callbacks(&changed, at, changing) == changing);
+        let with_changing = with_changing.map(|(_, call)| call.callee).collect();
+        let callee_of = call_of
+            .iter()
+            .map(|(&at, call)| (at, call.callee))
+            .collect();
+        self.with_changing = with_changing;
+        self.callee_of = callee_of;
+        self.changed = changed;
     }
 
     /// Whether `function`, a closure, gives the variable it uses as its

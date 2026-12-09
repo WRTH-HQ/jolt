@@ -20,7 +20,7 @@ use crate::names::{Names, VariableId};
 use crate::ownership::Ownership;
 use crate::source::SourceFile;
 use crate::syntax::{ExprId, FunctionBody, FunctionId, ItemKind, Stmt, Tree};
-use crate::types::{Type, Types};
+use crate::types::{Callable, Type, Types};
 
 /// A checked program and the function it starts in.
 pub struct Program<'p> {
@@ -150,6 +150,10 @@ pub(super) struct Generator<'ctx, 'p> {
     /// The function that gives the text of a value whose type is a fixed
     /// set of strings, in a program that has such a type.
     pub string_of_set: Option<FunctionValue<'ctx>>,
+    /// The code that calls a function the way a function of a type is
+    /// called, for each function a call is passed as one of that type.
+    // ownership #6
+    pub passed: HashMap<(FunctionId, Callable), FunctionValue<'ctx>>,
     /// Where each variable of the function being written is kept.
     pub variables: HashMap<VariableId, PointerValue<'ctx>>,
     /// The result type of the function being written, when it returns a
@@ -262,6 +266,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             string_type: context.struct_type(&[pointer.into(), size_type.into()], false),
             functions: HashMap::new(),
             string_of_set: None,
+            passed: HashMap::new(),
             variables: HashMap::new(),
             borrowed_result: None,
             breakables: Vec::new(),
@@ -284,9 +289,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             })
             .collect();
         // ownership #6
-        let mut closures: Vec<(VariableId, FunctionId)> = self.names.closures().collect();
-        closures.sort_by_key(|&(variable, _)| variable);
-        let closures = closures.into_iter().map(|(_, function)| function);
+        let closures = self.names.local_functions();
         let functions: Vec<FunctionId> = functions.into_iter().chain(closures).collect();
         // Every function is declared before any body is written, so a call
         // can name a function that comes later in the file.
@@ -312,6 +315,15 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             // types #union-types
             Type::StringSet(_) => self.context.i32_type().into(),
             Type::Enum(of) => self.llvm_type(self.types.kept_as(of)),
+            // ownership #6
+            // A function is called through its address, with the places
+            // of the variables it uses.
+            Type::Function(_) => {
+                let pointer = self.context.ptr_type(AddressSpace::default());
+                self.context
+                    .struct_type(&[pointer.into(), pointer.into()], false)
+                    .into()
+            }
             Type::Union(union) => self.union_type(union).into(),
             // A `null` that no optional type takes in is a bit nothing reads.
             Type::Null => self.context.bool_type().into(),
@@ -336,7 +348,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     /// The type a function takes a parameter of type `ty` as. An object is
     /// lent: the function gets a pointer to where the caller keeps it.
     // ownership #2
-    fn param_type(&self, ty: Type) -> BasicMetadataTypeEnum<'ctx> {
+    pub(super) fn param_type(&self, ty: Type) -> BasicMetadataTypeEnum<'ctx> {
         if self.is_lent(ty) {
             self.context.ptr_type(AddressSpace::default()).into()
         } else {
@@ -380,7 +392,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         // from a function of the same name.
         let name = match self.tree.function(id).name {
             Some(name) => format!("jolt.{}", self.tree.text(name.symbol)),
-            None => format!("jolt.closure.{}", self.names.function_name(self.tree, id)),
+            None => "jolt.closure".to_owned(),
         };
         let value = self.module.add_function(&name, ty, Some(Linkage::Internal));
         self.functions.insert(id, value);
@@ -531,6 +543,11 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     /// start of the function, which is where LLVM looks for the ones it can
     /// keep in registers.
     pub(super) fn room(&self, ty: Type) -> Built<PointerValue<'ctx>> {
+        self.room_of(self.llvm_type(ty))
+    }
+
+    /// Makes room, at the start of the function, for a value of the type.
+    pub(super) fn room_of(&self, ty: impl BasicType<'ctx>) -> Built<PointerValue<'ctx>> {
         let entry = self.function().get_first_basic_block();
         let entry = entry.expect("the function has its first block");
         let builder = self.context.create_builder();
@@ -538,6 +555,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Some(first) => builder.position_before(&first),
             None => builder.position_at_end(entry),
         }
-        builder.build_alloca(self.llvm_type(ty), "variable")
+        builder.build_alloca(ty, "variable")
     }
 }

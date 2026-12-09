@@ -104,7 +104,7 @@ impl Checker<'_> {
         let name = self.function_name(function).to_owned();
         let diagnostic = Diagnostic::new(
             ErrorName::MixedResult,
-            format!("`{name}` is written to return a borrow, and returns an object of its own"),
+            format!("{name} is written to return a borrow, and returns an object of its own"),
             self.tree.expr_span(owned),
             "the caller would own this".to_owned(),
         )
@@ -130,13 +130,13 @@ impl Checker<'_> {
         };
         let mut diagnostic = Diagnostic::new(
             ErrorName::MixedResult,
-            format!("`{name}` returns a borrow on one path and {what} of its own on another"),
+            format!("{name} returns a borrow on one path and {what} of its own on another"),
             self.tree.expr_span(owned),
             "the caller would own this".to_owned(),
         )
         .with_secondary(
             borrowed_span,
-            format!("this stays where it is: `{name}` was passed it"),
+            format!("this stays where it is: {name} was passed it"),
         );
         // A value that may be `null` has no `clone` to call.
         let has_clone = !matches!(self.exprs.get(&borrowed), Some(Type::Optional(_)));
@@ -348,14 +348,14 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         let mut diagnostic = Diagnostic::new(
             ErrorName::MovedOutOfBorrow,
-            format!("what `{name}` returns is borrowed, and a borrowed object cannot be kept"),
+            format!("what {name} returns is borrowed, and a borrowed object cannot be kept"),
             span,
             "this would move it here".to_owned(),
         );
         if let Some(&Some(returned)) = self.borrowed_results.get(&function) {
             diagnostic = diagnostic.with_secondary(
                 self.tree.expr_span(returned),
-                format!("`{name}` returns a part of what it is passed"),
+                format!("{name} returns a part of what it is passed"),
             );
         }
         // A value that may be `null` has no `clone` to call.

@@ -786,7 +786,13 @@ impl Checker<'_> {
     /// Reports a call that lends an object with a later argument that
     /// changes where the object is kept.
     // ownership #5
-    pub(super) fn lent_once(&mut self, function: FunctionId, args: &[Argument], params: &[Type]) {
+    pub(super) fn lent_once(
+        &mut self,
+        callee: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+        params: &[Type],
+    ) {
         for (index, argument) in args.iter().enumerate() {
             let Some(&found) = self.exprs.get(&argument.value) else {
                 continue;
@@ -796,7 +802,7 @@ impl Checker<'_> {
             }
             let span = self.tree.expr_span(argument.value);
             // A copy of the object would take the changes in its place.
-            if self.flows.changed(function, index).is_some()
+            if self.flows.changes_in(callee, function, index)
                 && !self.is_lent_in_place(argument.value)
             {
                 self.unbuilt(
@@ -1108,6 +1114,7 @@ impl Checker<'_> {
             Type::StringSet(set) => self.string_set_text(set),
             Type::Union(union) => self.union_text(union),
             Type::Enum(of) => self.tree.text(self.enums.name(of)).to_owned(),
+            Type::Function(callable) => self.callable_text(callable),
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 Type::Union(union) => self.union_or_null_text(union),
                 Type::StringSet(set) => self.string_set_or_null_text(set),

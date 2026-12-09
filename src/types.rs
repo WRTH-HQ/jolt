@@ -3,6 +3,7 @@
 
 mod annotation;
 mod bits;
+mod callback;
 mod checker;
 mod closure;
 mod constant;
@@ -22,5 +23,5 @@ mod union;
 
 pub use checker::{Types, check};
 pub use enums::EnumValue;
-pub use ty::{Integer, Object, Optional, Type, Union};
+pub use ty::{Callable, Integer, Object, Optional, Type, Union};
 pub use union::Kind;

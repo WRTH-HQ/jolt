@@ -556,24 +556,54 @@ impl Checker<'_> {
     /// Records that a call was given `args`. The function can change the
     /// fields of each object it is lent.
     // ownership #5
-    pub(super) fn lent(&self, body: &mut Body, function: FunctionId, args: &[Argument]) {
+    pub(super) fn lent(
+        &self,
+        body: &mut Body,
+        callee: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+    ) {
         let mut changes = Changes::default();
-        self.changes_in_call(function, args, &mut changes);
+        self.changes_in_call(callee, function, args, &mut changes);
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
-    /// Records what a call of `function` with `args` can change.
-    fn changes_in_call(&self, function: FunctionId, args: &[Argument], changes: &mut Changes) {
-        for path in self.changed_by(function, args) {
+    /// Records that a function a parameter holds was called with `args`.
+    /// It can change the fields of each object it is lent.
+    // ownership #6
+    pub(super) fn lent_to_callback(&self, body: &mut Body, args: &[Argument]) {
+        let mut changes = Changes::default();
+        for path in args.iter().filter_map(|arg| self.lent_path(arg.value)) {
+            self.lent_out(&mut changes, &path);
+        }
+        body.known.retain(|fact| !self.ends(&changes, fact));
+    }
+
+    /// Records what a call of `function` with `args` can change, where
+    /// `callee` is what the call names.
+    fn changes_in_call(
+        &self,
+        callee: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+        changes: &mut Changes,
+    ) {
+        for path in self.changed_by(callee, function, args) {
             self.lent_out(changes, &path);
         }
         // ownership #6
-        let (given, changed) = self.changed_by_closure(function);
-        for path in given {
-            self.assigned(changes, &path);
-        }
-        for path in changed {
-            self.lent_out(changes, &path);
+        // The call runs the closure itself, and each one it is passed.
+        let passed = args
+            .iter()
+            .filter_map(|arg| self.names.function_passed(self.tree, arg.value));
+        for closure in passed.chain([function]) {
+            let (given, changed) = self.changed_by_closure(callee, closure);
+            for path in given {
+                self.assigned(changes, &path);
+            }
+            for path in changed {
+                self.lent_out(changes, &path);
+            }
         }
     }
 
@@ -583,13 +613,14 @@ impl Checker<'_> {
     // ownership #5
     fn changed_by<'a>(
         &'a self,
+        callee: ExprId,
         function: FunctionId,
         args: &'a [Argument],
     ) -> impl Iterator<Item = Path> + 'a {
         let changed = args
             .iter()
             .enumerate()
-            .filter(move |(param, _)| self.flows.changed(function, *param).is_some());
+            .filter(move |(param, _)| self.flows.changes_in(callee, function, *param));
         let sides = changed.flat_map(|(_, argument)| self.picked_from(argument.value));
         sides.filter_map(|side| self.read_path(side))
     }
@@ -1108,7 +1139,7 @@ impl Checker<'_> {
                 }
                 self.changes_in_expr(*callee, changes);
                 match self.names.function_called(*callee) {
-                    Some(function) => self.changes_in_call(function, args, changes),
+                    Some(function) => self.changes_in_call(*callee, function, args, changes),
                     _ if only_reads => {}
                     _ => {
                         for path in args.iter().filter_map(|arg| self.lent_path(arg.value)) {

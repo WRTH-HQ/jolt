@@ -1,6 +1,6 @@
 //! LLVM code for expressions.
 
-use inkwell::values::{BasicValueEnum, FloatValue, IntValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::literal;
@@ -10,6 +10,7 @@ use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, Post
 use crate::types::{EnumValue, Type};
 
 use super::generator::{Built, Generator};
+use super::object::Lent;
 
 impl<'ctx> Generator<'ctx, '_> {
     /// Writes the code of an expression. `None` is the value of a call to
@@ -453,8 +454,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 let same = self.context.bool_type().const_int(u64::from(equal), false);
                 Ok(same)
             }
-            Type::Void | Type::Error | Type::Undecided(_) => {
-                unreachable!("the checker gives both sides a type")
+            Type::Function(_) | Type::Void | Type::Error | Type::Undecided(_) => {
+                unreachable!("the checker gives both sides a type that is compared")
             }
         }
     }
@@ -556,8 +557,10 @@ impl<'ctx> Generator<'ctx, '_> {
         let console = Some(Definition::Global(Global::Console));
         match self.tree.expr(callee) {
             Expr::Name(_) => {
-                let function = self.names.function_called(callee);
-                let function = function.expect("the checker accepts only a call of a function");
+                // ownership #6
+                let Some(function) = self.names.function_called(callee) else {
+                    return self.call_passed(callee, args);
+                };
                 let result = self.called(function, args)?;
                 // ownership #3
                 // The value of a borrowed result is a copy that holds its
@@ -603,27 +606,9 @@ impl<'ctx> Generator<'ctx, '_> {
         function: FunctionId,
         args: &[Argument],
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
-        let mut values = Vec::new();
-        let mut lent = Vec::new();
         let params = self.param_types(function);
-        for (index, (_, ty)) in params.into_iter().enumerate() {
-            // types #optional
-            let Some(argument) = args.get(index) else {
-                if self.is_lent(ty) {
-                    values.push(self.null_place(ty).into());
-                } else {
-                    values.push(self.null(ty).into());
-                }
-                continue;
-            };
-            if self.is_lent(ty) {
-                let (place, argument) = self.lend(argument.value)?;
-                values.push(place.into());
-                lent.push(argument);
-            } else {
-                values.push(self.value(argument.value)?.into());
-            }
-        }
+        let params: Vec<Type> = params.into_iter().map(|(_, ty)| ty).collect();
+        let (mut values, lent) = self.arguments(&params, args)?;
         // ownership #6
         for &variable in self.names.captures(function) {
             values.push(self.variables[&variable].into());
@@ -635,6 +620,39 @@ impl<'ctx> Generator<'ctx, '_> {
             self.take_back(argument)?;
         }
         Ok(call.try_as_basic_value().basic())
+    }
+
+    /// What a call gives a function that takes `params` for `args`, and
+    /// the loans to end once the call is over.
+    pub(super) fn arguments(
+        &mut self,
+        params: &[Type],
+        args: &[Argument],
+    ) -> Built<(Vec<BasicMetadataValueEnum<'ctx>>, Vec<Lent<'ctx>>)> {
+        let mut values = Vec::new();
+        let mut lent = Vec::new();
+        for (index, &ty) in params.iter().enumerate() {
+            // types #optional
+            let Some(argument) = args.get(index) else {
+                if self.is_lent(ty) {
+                    values.push(self.null_place(ty).into());
+                } else {
+                    values.push(self.null(ty).into());
+                }
+                continue;
+            };
+            // ownership #6
+            if let Type::Function(callable) = ty {
+                values.push(self.function_value(argument.value, callable)?.into());
+            } else if self.is_lent(ty) {
+                let (place, argument) = self.lend(argument.value)?;
+                values.push(place.into());
+                lent.push(argument);
+            } else {
+                values.push(self.value(argument.value)?.into());
+            }
+        }
+        Ok((values, lent))
     }
 
     /// Writes the line of `console.log(args)`, or of the call named

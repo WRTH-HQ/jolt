@@ -10,6 +10,7 @@ use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, Name, PostfixOp, UnaryOp,
 };
 
+use super::callback::Passing;
 use super::checker::{Body, Checker};
 use super::object::{Taker, Used};
 use super::ty::Type;
@@ -82,7 +83,7 @@ impl Checker<'_> {
 
     /// Checks that the value of `id`, a `found`, has the type its place
     /// asks for, as [`Self::expect`] does.
-    fn expect_found(
+    pub(super) fn expect_found(
         &mut self,
         id: ExprId,
         found: Type,
@@ -274,7 +275,8 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         match self.names.definition(id) {
             Some(Definition::Variable(variable)) => {
-                if let Some(ty) = self.closure_as_value(id) {
+                let unbuilt = self.closure_as_value(id);
+                if let Some(ty) = unbuilt.or_else(|| self.callback_as_value(id, variable)) {
                     return ty;
                 }
                 self.check_given(body, id);
@@ -560,6 +562,7 @@ impl Checker<'_> {
             | Type::StringSet(_)
             | Type::Union(_)
             | Type::Enum(_)
+            | Type::Function(_)
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -934,6 +937,9 @@ impl Checker<'_> {
                             return self.call_function(body, call, args);
                         }
                         let ty = self.resolve(self.variable_type(variable));
+                        if let Type::Function(callable) = ty {
+                            return self.call_callback(body, span, variable, callable, args);
+                        }
                         if ty != Type::Error {
                             let described = self.described(ty);
                             self.not_a_function(callee_span, text, &described);
@@ -1015,7 +1021,7 @@ impl Checker<'_> {
             used,
         } = call;
         let tree = self.tree;
-        let name = self.function_name(function).to_owned();
+        let name = self.function_name(function);
         let Some(params) = self.signature(function).params.clone() else {
             return Type::Error;
         };
@@ -1036,8 +1042,17 @@ impl Checker<'_> {
                 let span = param
                     .ty
                     .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
-                (span, format!("`{name}` takes {described} here"))
+                (span, format!("{name} takes {described} here"))
             };
+            // ownership #6
+            if let Type::Function(callable) = expected {
+                let at = param
+                    .ty
+                    .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
+                let taker = Passing { name: &name, at };
+                self.callback_argument(body, argument.value, callable, taker);
+                continue;
+            }
             // ownership #2
             if self.holds_object(expected) && !matches!(expected, Type::Object(_)) {
                 let found = self.lent_value(body, argument.value, expected);
@@ -1053,19 +1068,13 @@ impl Checker<'_> {
                 }
             }
         }
-        self.lent_once(function, args, &params);
-        self.lent(body, function, args);
-        // types #optional
-        // A parameter with an error has said so where it is declared.
-        let is_needed =
-            |&param: &Type| !matches!(self.resolve(param), Type::Optional(_) | Type::Error);
-        let needed = params
-            .iter()
-            .rposition(is_needed)
-            .map_or(0, |last| last + 1);
-        if !(needed..=params.len()).contains(&args.len()) {
-            self.wrong_argument_count(span, function, args, needed..=params.len());
-        }
+        let Expr::Call { callee, .. } = tree.expr(id) else {
+            unreachable!("a call is checked as one");
+        };
+        self.lent_once(*callee, function, args, &params);
+        self.lent(body, *callee, function, args);
+        let declared = self.function_span(function);
+        self.argument_count(span, (&name, declared), &params, args);
 
         match self.result(function) {
             Some(result) => self.call_result(id, function, args, result),
@@ -1077,7 +1086,7 @@ impl Checker<'_> {
                 self.diagnostics.push(
                     Diagnostic::new(
                         ErrorName::ResultTypeNeeded,
-                        format!("the result type of `{name}` is not known yet"),
+                        format!("the result type of {name} is not known yet"),
                         callee_span,
                         "this call is part of the code that decides it".to_owned(),
                     )
@@ -1086,7 +1095,8 @@ impl Checker<'_> {
                         "no result type is written here".to_owned(),
                     )
                     .with_help(format!(
-                        "write the result type of `{name}`, as in `function {name}(...): number`"
+                        "write the result type of {name}, as in `function {}(...): number`",
+                        name.trim_matches('`')
                     )),
                 );
                 Type::Error
@@ -1094,14 +1104,37 @@ impl Checker<'_> {
         }
     }
 
+    /// Reports a call that passes `args` to something declared at
+    /// `declared` that takes `params`, when it is passed too few or too
+    /// many.
+    pub(super) fn argument_count(
+        &mut self,
+        span: Span,
+        (name, declared): (&str, Span),
+        params: &[Type],
+        args: &[Argument],
+    ) {
+        // types #optional
+        // A parameter with an error has said so where it is declared.
+        let is_needed =
+            |&param: &Type| !matches!(self.resolve(param), Type::Optional(_) | Type::Error);
+        let needed = params
+            .iter()
+            .rposition(is_needed)
+            .map_or(0, |last| last + 1);
+        if !(needed..=params.len()).contains(&args.len()) {
+            let taken = needed..=params.len();
+            self.wrong_argument_count(span, (name, declared), args, taken);
+        }
+    }
+
     fn wrong_argument_count(
         &mut self,
         span: Span,
-        function: FunctionId,
+        (name, declared_at): (&str, Span),
         args: &[Argument],
         taken: RangeInclusive<usize>,
     ) {
-        let name = self.function_name(function);
         let (needed, wanted) = (*taken.start(), *taken.end());
         let (place, label) = match args.get(wanted) {
             Some(extra) => {
@@ -1115,7 +1148,7 @@ impl Checker<'_> {
                 } else {
                     "these"
                 };
-                (extras, format!("`{name}` does not take {these}"))
+                (extras, format!("{name} does not take {these}"))
             }
             None => {
                 let missing = needed - args.len();
@@ -1132,7 +1165,7 @@ impl Checker<'_> {
         let diagnostic = Diagnostic::new(
             ErrorName::WrongArgumentCount,
             format!(
-                "`{name}` takes {}{}, and {} given",
+                "{name} takes {}{}, and {} given",
                 match wanted - needed {
                     0 => String::new(),
                     1 => format!("{needed} or "),
@@ -1145,7 +1178,7 @@ impl Checker<'_> {
             label,
         );
         let mut declared = format!(
-            "`{name}` is declared with {}",
+            "{name} is declared with {}",
             counted(wanted, "parameter", "parameters")
         );
         if needed < wanted {
@@ -1156,7 +1189,7 @@ impl Checker<'_> {
             declared = format!("{declared}, and {last} may be left out");
         }
         self.diagnostics
-            .push(diagnostic.with_secondary(self.function_span(function), declared));
+            .push(diagnostic.with_secondary(declared_at, declared));
     }
 
     /// Checks `console.log(args)`, or the call named `method` that takes

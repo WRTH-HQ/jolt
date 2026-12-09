@@ -2,10 +2,10 @@
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::Names;
-use crate::syntax::Tree;
+use crate::syntax::{ExprId, FunctionId, Tree};
 
 use super::modes::Modes;
-use crate::flow::{Call, Done, Flow, Source};
+use crate::flow::{By, Call, Done, Flow, Source, To};
 
 /// Every call, in one function, that passes an object twice, whole or in
 /// part, to a function that changes or keeps what one of the two
@@ -56,6 +56,32 @@ fn inside(inner: &[Source], outer: &[Source]) -> bool {
     })
 }
 
+/// What one of the places a call is passed is to the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// An argument that is written.
+    Argument,
+    /// A variable that the closure the call names uses from around it.
+    // ownership #6
+    Used,
+    /// A variable that a function the call is passed uses from around it.
+    // ownership #6
+    UsedByPassed(FunctionId),
+}
+
+fn role(tree: &Tree, call: &Call, to: To) -> Role {
+    match to {
+        To::Parameter(function, param) if param >= tree.function(function).params.len() => {
+            if call.functions.iter().any(|&(_, passed)| passed == function) {
+                Role::UsedByPassed(function)
+            } else {
+                Role::Used
+            }
+        }
+        To::Parameter(..) | To::Callback(..) => Role::Argument,
+    }
+}
+
 /// What is wrong with passing the arguments numbered `first` and `second`
 /// of `call`, which share an object, in one call.
 fn together(
@@ -66,55 +92,126 @@ fn together(
     (first, second): (usize, usize),
     objects: &[Vec<Source>],
 ) -> Option<Diagnostic> {
-    let function = names.function_name(tree, call.function);
-    let (first_path, first_at, first_param) = &call.passed[first];
-    let (second_path, second_at, second_param) = &call.passed[second];
-    let done_to = |param: usize| -> Option<(&str, Done)> {
-        let kept = modes.kept(call.function, param).map(|done| ("keeps", done));
-        let changed = modes.changed(call.function, param);
-        kept.or(changed.map(|done| ("changes", done)))
+    let (first_path, first_at, first_to) = &call.passed[first];
+    let (second_path, second_at, second_to) = &call.passed[second];
+    let (first_role, second_role) = (role(tree, call, *first_to), role(tree, call, *second_to));
+    // ownership #6
+    // The function that is passed two functions calls one at a time, and
+    // holds nothing of what they use while it does.
+    if let (Role::UsedByPassed(one), Role::UsedByPassed(other)) = (first_role, second_role)
+        && one != other
+    {
+        return None;
+    }
+    let done_to = |at: ExprId, to: To| -> Option<(&str, Done)> {
+        let kept = modes.kept_by(to).map(|done| ("keeps", done));
+        let changed = modes.changed_by(at, to).map(|done| match done.by {
+            By::Callback => ("can change", done),
+            By::Code(_) | By::PassingOn | By::Mode => ("changes", done),
+        });
+        kept.or(changed)
     };
     // An object the function keeps for the first of the two has moved
     // when the second is passed, and that is reported as a use after a
     // move.
-    if modes.kept(call.function, *first_param).is_some() {
+    if modes.kept_by(*first_to).is_some() {
         return None;
     }
-    let (first_done, second_done) = (done_to(*first_param), done_to(*second_param));
-    let (does, done, done_to_path) = match (first_done, second_done) {
-        (Some((does, done)), _) => (does, done, first_path),
-        (None, Some((does, done))) => (does, done, second_path),
+    let first_done = done_to(*first_at, *first_to);
+    let second_done = done_to(*second_at, *second_to);
+    let (does, done, done_to_path, doer) = match (first_done, second_done) {
+        (Some((does, done)), _) => (does, done, first_path, *first_to),
+        (None, Some((does, done))) => (does, done, second_path, *second_to),
         (None, None) => return None,
     };
 
     let (first_text, second_text) = (first_path.text(tree, names), second_path.text(tree, names));
+    let function = &modes.taker(names, *first_to);
+    let uses = |role: Role| role != Role::Argument;
     // ownership #6
-    // A closure is passed nothing for a variable it uses from around it.
-    let written = tree.function(call.function).params.len();
-    let uses = |param: &usize| *param >= written;
-    let gets = match (uses(first_param), uses(second_param)) {
+    // A function is passed nothing for a variable it uses from around it.
+    let passed_function = [first_role, second_role]
+        .into_iter()
+        .find_map(|role| match role {
+            Role::UsedByPassed(passed) => Some(passed),
+            Role::Argument | Role::Used => None,
+        });
+    let with = passed_function.map(|passed| {
+        let named = names.has_name(tree, passed);
+        let (other_text, used_text, other_role) = match first_role {
+            Role::UsedByPassed(_) => (&second_text, &first_text, second_role),
+            Role::Argument | Role::Used => (&first_text, &second_text, first_role),
+        };
+        let callee = match call.function {
+            Some(callee) => names.function_name(tree, callee),
+            None => function.clone(),
+        };
+        let gets = match other_role {
+            Role::Argument => format!("is passed `{other_text}` with"),
+            Role::Used => format!("uses `{other_text}` itself and is passed"),
+            Role::UsedByPassed(_) => "is passed".to_owned(),
+        };
+        let passed_name = if named {
+            format!("{}, which", names.function_name(tree, passed))
+        } else {
+            "a function that".to_owned()
+        };
+        let used = match other_role {
+            Role::UsedByPassed(_) => "both itself".to_owned(),
+            Role::Argument | Role::Used => format!("`{used_text}` itself"),
+        };
+        let doer = match doer {
+            To::Parameter(doer, _) if doer == passed && !named => "that function".to_owned(),
+            doer => modes.taker(names, doer),
+        };
+        (format!("{callee} {gets} {passed_name} uses {used}"), doer)
+    });
+    let gets = match (uses(first_role), uses(second_role)) {
         (false, false) => "is passed both and".to_owned(),
         (false, true) => format!("is passed `{first_text}`, uses `{second_text}` itself, and"),
         (true, _) => "uses both itself and".to_owned(),
     };
     let both = first_done.is_some() && second_done.is_some();
+    let which = if both { "both" } else { "one" };
     // Which part of its arguments a borrowed result is, is not known here.
     let part_known = |object: &Vec<Source>| object.iter().all(|place| place.exact);
-    let message = if first_path == second_path && uses(second_param) {
+    let (inner, outer) = if inside(&objects[first], &objects[second]) {
+        (&first_text, &second_text)
+    } else {
+        (&second_text, &first_text)
+    };
+    let message = if let Some((gets, doer)) = &with {
+        if first_path == second_path {
+            format!("{gets}, and {doer} {does} it")
+        } else if !part_known(&objects[first]) || !part_known(&objects[second]) {
+            format!(
+                "`{first_text}` and `{second_text}` can name one object: {gets}, and {doer} {does} {which}"
+            )
+        } else if objects[first] == objects[second] {
+            format!(
+                "`{first_text}` and `{second_text}` name one object: {gets}, and {doer} {does} {which}"
+            )
+        } else {
+            let which = if both {
+                "both".to_owned()
+            } else {
+                format!("`{}`", done_to_path.text(tree, names))
+            };
+            format!("`{inner}` is inside `{outer}`: {gets}, and {doer} {does} {which}")
+        }
+    } else if first_path == second_path && uses(second_role) {
         format!(
-            "`{first_text}` is passed to `{function}`, which uses `{first_text}` itself, and `{function}` {does} it"
+            "`{first_text}` is passed to {function}, which uses `{first_text}` itself, and {function} {does} it"
         )
     } else if first_path == second_path {
-        format!("`{first_text}` is passed to `{function}` twice, and `{function}` {does} it")
+        format!("`{first_text}` is passed to {function} twice, and {function} {does} it")
     } else if !part_known(&objects[first]) || !part_known(&objects[second]) {
-        let which = if both { "both" } else { "one" };
         format!(
-            "`{first_text}` and `{second_text}` can name one object, and `{function}` {gets} {does} {which}"
+            "`{first_text}` and `{second_text}` can name one object, and {function} {gets} {does} {which}"
         )
     } else if objects[first] == objects[second] {
-        let which = if both { "both" } else { "one" };
         format!(
-            "`{first_text}` and `{second_text}` name one object, and `{function}` {gets} {does} {which}"
+            "`{first_text}` and `{second_text}` name one object, and {function} {gets} {does} {which}"
         )
     } else {
         let which = if both {
@@ -122,17 +219,14 @@ fn together(
         } else {
             format!("`{}`", done_to_path.text(tree, names))
         };
-        let (inner, outer) = if inside(&objects[first], &objects[second]) {
-            (&first_text, &second_text)
-        } else {
-            (&second_text, &first_text)
-        };
-        format!("`{inner}` is inside `{outer}`, and `{function}` {gets} {does} {which}")
+        format!("`{inner}` is inside `{outer}`, and {function} {gets} {does} {which}")
     };
-    let here = done.label(function, does);
-    let (again, before) = match uses(second_param) {
-        true => ("called here", "passed here"),
-        false => ("passed again here", "first passed here"),
+    let (again, before) = match (first_role, second_role) {
+        (_, Role::Used) => ("called here", "passed here"),
+        (Role::UsedByPassed(_), Role::UsedByPassed(_)) => ("passed here", ""),
+        (_, Role::UsedByPassed(_)) => ("passed with this function", "passed here"),
+        (Role::UsedByPassed(_), _) => ("passed here", "passed with this function"),
+        (_, Role::Argument) => ("passed again here", "first passed here"),
     };
     let mut diagnostic = Diagnostic::new(
         ErrorName::PassedTwice,
@@ -140,16 +234,26 @@ fn together(
         tree.expr_span(*second_at),
         again.to_owned(),
     );
-    if !uses(first_param) {
+    if first_at != second_at && first_role != Role::Used {
         diagnostic = diagnostic.with_secondary(tree.expr_span(*first_at), before.to_owned());
     }
-    for (path, _, param) in [&call.passed[first], &call.passed[second]] {
-        let used_at = names.captured_at(call.function, path.root);
-        let used_at = used_at.filter(|_| uses(param)).map(|at| tree.expr_span(at));
+    for (path, _, to) in [&call.passed[first], &call.passed[second]] {
+        let To::Parameter(user, _) = *to else {
+            continue;
+        };
+        let used_at = names.captured_at(user, path.root);
+        let used_at = used_at.filter(|_| uses(role(tree, call, *to)));
+        let used_at = used_at.map(|at| tree.expr_span(at));
         if let Some(used_at) = used_at.filter(|&at| at != done.at) {
-            let uses_it = format!("`{function}` uses `{}` here", path.text(tree, names));
+            let user = names.function_name(tree, user);
+            let uses_it = format!("{user} uses `{}` here", path.text(tree, names));
             diagnostic = diagnostic.with_secondary(used_at, uses_it);
         }
     }
+    // ownership #6
+    if done.by == By::Callback {
+        return Some(diagnostic);
+    }
+    let here = done.label(&modes.taker(names, doer), does);
     Some(diagnostic.with_secondary(done.at, here))
 }

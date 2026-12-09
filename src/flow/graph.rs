@@ -11,12 +11,33 @@ pub(crate) struct Flow {
     pub calls: Vec<Call>,
 }
 
-/// A call of a function, with the arguments that name a place: the path
-/// of each, the argument, and the number of its parameter.
+/// A call, with the arguments that name a place: the path of each, the
+/// argument, and what it is passed to.
 #[derive(Debug)]
 pub(crate) struct Call {
-    pub function: FunctionId,
-    pub passed: Vec<(Path, ExprId, usize)>,
+    /// What the call names.
+    pub callee: ExprId,
+    /// The function called, when it is one of the file.
+    pub function: Option<FunctionId>,
+    pub passed: Vec<(Path, ExprId, To)>,
+    /// The functions of the file that the call is passed, each with the
+    /// argument that passes it.
+    // ownership #6
+    pub functions: Vec<(ExprId, FunctionId)>,
+    /// Whether the call is passed a function that the function around it
+    /// was passed itself.
+    pub passes_on: bool,
+}
+
+/// What an argument is passed to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum To {
+    /// A parameter of a function of the file, by its number.
+    Parameter(FunctionId, usize),
+    /// A parameter, by its number, of a function that is itself a
+    /// parameter: which function it is depends on the caller.
+    // ownership #6
+    Callback(VariableId, usize),
 }
 
 /// Steps that run one after the other, and the blocks that can run next.
@@ -61,21 +82,11 @@ pub(crate) enum Step {
     Take { path: Path, at: ExprId, into: Taker },
     /// What the path holds is passed to a parameter of a function, which
     /// borrows it or keeps it.
-    Pass {
-        path: Path,
-        at: ExprId,
-        function: FunctionId,
-        param: usize,
-    },
+    Pass { path: Path, at: ExprId, to: To },
     /// The call that the path was passed to starts, once every argument
     /// is worked out. A function that borrows the object uses it from
     /// here.
-    Called {
-        path: Path,
-        at: ExprId,
-        function: FunctionId,
-        param: usize,
-    },
+    Called { path: Path, at: ExprId, to: To },
 }
 
 /// What a value is taken into.

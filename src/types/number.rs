@@ -20,7 +20,7 @@ impl Checker<'_> {
             Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer".to_owned(),
             Type::Object(object) => self.object_described(object),
             Type::StringSet(set) => self.string_set_described(set),
-            ty @ (Type::Optional(_) | Type::Union(_) | Type::Enum(_)) => {
+            ty @ (Type::Optional(_) | Type::Union(_) | Type::Enum(_) | Type::Function(_)) => {
                 Self::with_article(&self.type_text(ty))
             }
             ty => ty.described().to_owned(),

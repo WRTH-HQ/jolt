@@ -360,7 +360,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     generator.write(writers, before, inside, member)
                 });
             }
-            Type::Object(_) | Type::Void | Type::Error | Type::Undecided(_) => {
+            Type::Object(_) | Type::Function(_) | Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker accepts only a value that has a text here")
             }
         };

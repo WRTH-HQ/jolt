@@ -4,15 +4,16 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::flow::{self, By, Done, Flows, Parameter, Source, Step, Taker};
+use crate::flow::{self, By, Done, Flows, Parameter, Source, Step, Taker, To};
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
-use crate::syntax::{ExprId, FunctionId, Mode, Tree};
-use crate::types::Types;
+use crate::syntax::{Expr, ExprId, FunctionId, Mode, Tree};
+use crate::types::{Type, Types};
 
 #[derive(Debug)]
 pub(super) struct Modes<'a> {
+    tree: &'a Tree,
     pub types: &'a Types,
     pub flows: &'a Flows,
     kept: HashMap<Parameter, Done>,
@@ -41,8 +42,9 @@ pub(super) enum SecondName {
 impl<'a> Modes<'a> {
     /// Reads the modes from what the functions do.
     // ownership #2
-    pub(super) fn of(tree: &Tree, types: &'a Types, flows: &'a Flows) -> Self {
+    pub(super) fn of(tree: &'a Tree, types: &'a Types, flows: &'a Flows) -> Self {
         let mut modes = Self {
+            tree,
             types,
             flows,
             kept: flows.marked(Mode::Own),
@@ -79,23 +81,21 @@ impl<'a> Modes<'a> {
         });
         modes.kept = kept;
         for step in flows.steps() {
-            let Step::Pass {
-                path,
-                at,
-                function,
-                param,
-            } = step
-            else {
+            let Step::Pass { path, at, to } = step else {
                 continue;
             };
             if !modes.passes_object(path, *at) {
                 continue;
             }
-            if modes.kept.contains_key(&(*function, *param)) {
+            let keeps = match *to {
+                To::Parameter(function, param) => modes.kept.contains_key(&(function, param)),
+                To::Callback(..) => false,
+            };
+            if keeps {
                 for name in modes.names_moved_with(path.root) {
                     modes.owns(name, tree.expr_span(*at));
                 }
-            } else if flows.changed(*function, *param).is_some() {
+            } else if modes.changed_by(*at, *to).is_some() {
                 modes.changing.extend(modes.names_before(path.root));
             }
         }
@@ -109,11 +109,11 @@ impl<'a> Modes<'a> {
     }
 
     /// Whether what a call is passed from `path` by its argument `at` is
-    /// an object. A call of a closure is passed each variable the closure
-    /// uses, and `at` is then the closure where it is called.
+    /// an object. A call that names a closure or is passed one is passed
+    /// each variable the closure uses, and `at` is then the closure.
     // ownership #6
     pub(super) fn passes_object(&self, path: &Path, at: ExprId) -> bool {
-        if self.flows.is_closure_called(at) {
+        if self.flows.closure_used(at).is_some() {
             self.types.can_be_object(self.types.variable(path.root))
         } else {
             self.moves(at)
@@ -159,9 +159,10 @@ impl<'a> Modes<'a> {
             let name = names.binding(pattern).map(|name| names.variable(name).name);
             let name = name.map_or("the parameter", |name| tree.text(name.symbol));
             let function = names.function_name(tree, function);
+            let function = &function;
             let label = match kept.by {
                 By::PassingOn => "passed on here, to a function that keeps it",
-                By::Code(_) | By::Mode => "kept here",
+                By::Code(_) | By::Mode | By::Callback => "kept here",
             };
             let edit = Edit {
                 span: marked.at,
@@ -169,7 +170,7 @@ impl<'a> Modes<'a> {
             };
             let diagnostic = Diagnostic::new(
                 ErrorName::MovedOutOfBorrow,
-                format!("`{name}` is written `mut`, so `{function}` borrows it, and a borrowed object cannot be kept"),
+                format!("`{name}` is written `mut`, so {function} borrows it, and a borrowed object cannot be kept"),
                 kept.at,
                 label.to_owned(),
             )
@@ -180,10 +181,113 @@ impl<'a> Modes<'a> {
         kept.collect()
     }
 
-    /// Where `function` changes the object it is passed for its parameter
-    /// number `param`. `None` when it does not.
-    pub(super) fn changed(&self, function: FunctionId, param: usize) -> Option<Done> {
-        self.flows.changed(function, param)
+    /// Every function passed to a call that keeps what it is passed: the
+    /// function that calls it only lends it that.
+    // ownership #6
+    pub(super) fn kept_by_passed(&self, names: &Names) -> Vec<Diagnostic> {
+        let tree = self.tree;
+        let calls = self
+            .flows
+            .functions
+            .iter()
+            .flat_map(|(_, flow)| &flow.calls);
+        let mut diagnostics = Vec::new();
+        for call in calls {
+            for &(at, passed) in &call.functions {
+                let params = tree.function(passed).params.iter().enumerate();
+                let kept =
+                    params.filter_map(|(index, param)| Some((param, self.kept(passed, index)?)));
+                for (param, kept) in kept {
+                    let name = names.binding(param.pattern);
+                    let name = name.map(|name| names.variable(name).name);
+                    let name = name.map_or("what it is passed", |name| tree.text(name.symbol));
+                    let function = names.function_name(tree, passed);
+                    let callee = match call.function {
+                        Some(callee) => names.function_name(tree, callee),
+                        None => "a function".to_owned(),
+                    };
+                    let message = if names.has_name(tree, passed) {
+                        format!(
+                            "{function} is passed to {callee}, which lends it `{name}`, and a borrowed object cannot be kept"
+                        )
+                    } else {
+                        format!("{function} is lent `{name}`, and a borrowed object cannot be kept")
+                    };
+                    let label = match kept.by {
+                        By::PassingOn => "passed on here, to a function that keeps it",
+                        By::Mode => "`own` says here that it is kept",
+                        By::Code(_) | By::Callback => "kept here",
+                    };
+                    let mut diagnostic = Diagnostic::new(
+                        ErrorName::MovedOutOfBorrow,
+                        message,
+                        kept.at,
+                        label.to_owned(),
+                    );
+                    if names.has_name(tree, passed) {
+                        let passed_at = tree.expr_span(at);
+                        diagnostic = diagnostic
+                            .with_secondary(passed_at, format!("passed to {callee} here"));
+                    }
+                    if let By::Code(value) = kept.by
+                        && let Some(edits) = self.copied(value)
+                    {
+                        diagnostic = diagnostic.with_fix("keep a copy of it".to_owned(), edits);
+                    }
+                    diagnostics.push(diagnostic);
+                }
+            }
+        }
+        diagnostics
+    }
+
+    /// The edits that make the expression `value` a copy of what it is.
+    /// `None` where no `clone` can be written.
+    pub(super) fn copied(&self, value: ExprId) -> Option<Vec<Edit>> {
+        // A value that may be `null` has no `clone` to call.
+        if matches!(self.types.of(value), Type::Optional(_)) {
+            return None;
+        }
+        let span = self.tree.expr_span(value);
+        let insert = |at: u32, text: &str| Edit {
+            span: Span::new(at, at),
+            replacement: text.to_owned(),
+        };
+        // `u = next.clone()` would copy `next`, not what `u` holds.
+        let edits = if matches!(self.tree.expr(value), Expr::Assign { .. }) {
+            vec![insert(span.start, "("), insert(span.end, ").clone()")]
+        } else {
+            vec![insert(span.end, ".clone()")]
+        };
+        Some(edits)
+    }
+
+    /// Where what is passed to `to` is kept. A function that is itself a
+    /// parameter keeps nothing: a function that is passed to another is
+    /// only lent what it is passed.
+    // ownership #6
+    pub(super) fn kept_by(&self, to: To) -> Option<Done> {
+        match to {
+            To::Parameter(function, param) => self.kept(function, param),
+            To::Callback(..) => None,
+        }
+    }
+
+    /// Where the object the argument `at` passes to `to` is changed.
+    /// `None` when it is not.
+    pub(super) fn changed_by(&self, at: ExprId, to: To) -> Option<Done> {
+        self.flows.changed_by(self.tree, at, to)
+    }
+
+    /// What a message calls the function that `to` is a parameter of.
+    pub(super) fn taker(&self, names: &Names, to: To) -> String {
+        match to {
+            To::Parameter(function, _) => names.function_name(self.tree, function),
+            To::Callback(callback, _) => {
+                let name = names.variable(callback).name;
+                format!("`{}`", self.tree.text(name.symbol))
+            }
+        }
     }
 
     /// The constants that borrow the object they are declared with.

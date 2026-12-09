@@ -12,13 +12,14 @@ use crate::syntax::{
 };
 
 use super::bits::BitOperand;
+use super::callback::{Callables, FunctionType};
 use super::enums::{EnumValue, Enums};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
 use super::optional::{self, Optionals};
 use super::result::Returns;
 use super::string_set::StringSets;
-use super::ty::{Enum, Object, Optional, Type, Union};
+use super::ty::{Callable, Enum, Object, Optional, Type, Union};
 use super::undecided::Decisions;
 use super::union::Unions;
 
@@ -39,6 +40,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         unchecked_bit_operands: Vec::new(),
         conversions: HashMap::new(),
         calls_before_result: Vec::new(),
+        passed_for_result: Vec::new(),
         objects: Objects::default(),
         enums: Enums::default(),
         enum_members: HashMap::new(),
@@ -53,10 +55,13 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         parameters: HashSet::new(),
         borrowed_results: HashMap::new(),
         borrowed_calls: HashSet::new(),
+        callables: Callables::default(),
+        contextual: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
     };
     checker.module();
+    checker.borrows_passed_for_result();
     for (call, function) in mem::take(&mut checker.calls_before_result) {
         let Expr::Call { args, .. } = tree.expr(call) else {
             unreachable!("only a call waits for a result type");
@@ -99,6 +104,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         optionals: checker.optionals,
         string_sets: checker.string_sets,
         unions: checker.unions,
+        callables: checker.callables,
         constants: checker.constants,
         main: checker.main,
         diagnostics: checker.diagnostics,
@@ -121,6 +127,7 @@ pub struct Types {
     optionals: Optionals,
     string_sets: StringSets,
     unions: Unions,
+    callables: Callables,
     constants: HashMap<VariableId, Option<ExprId>>,
     borrowed_results: HashSet<FunctionId>,
     main: Option<FunctionId>,
@@ -173,6 +180,12 @@ impl Types {
     /// The type an optional type adds `null` to.
     pub fn inner(&self, optional: Optional) -> Type {
         self.optionals.inner(optional)
+    }
+
+    /// What the functions of a function type take and return.
+    // ownership #6
+    pub fn callable(&self, callable: Callable) -> &FunctionType {
+        self.callables.get(callable)
     }
 
     /// Every string that a type made of a fixed set of strings holds. A
@@ -272,6 +285,10 @@ pub(super) struct Checker<'t> {
     /// The calls whose value nothing uses, made while the result type of
     /// the function they call was being found. Their type is that result.
     pub calls_before_result: Vec<(ExprId, FunctionId)>,
+    /// Each function passed where what it returns is used, with the
+    /// argument that passes it.
+    // ownership #6
+    pub passed_for_result: Vec<(ExprId, FunctionId)>,
     pub objects: Objects,
     pub enums: Enums,
     /// The value of each expression that names a member of an enum.
@@ -301,6 +318,11 @@ pub(super) struct Checker<'t> {
     pub borrowed_results: HashMap<FunctionId, Option<ExprId>>,
     /// The calls whose result is borrowed from their arguments.
     pub borrowed_calls: HashSet<ExprId>,
+    pub callables: Callables,
+    /// The types a call passes to a function that is written where the
+    /// call takes one: its parameters may leave their types out.
+    // ownership #6
+    pub contextual: HashMap<FunctionId, Vec<Type>>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -470,9 +492,21 @@ impl Checker<'_> {
                 continue;
             }
             let ty = match (param.ty, param.default) {
-                (Some(ty), _) => self.written_type(ty),
+                (Some(ty), _) => self.parameter_type(ty),
                 (None, Some(default)) => self.type_of_default(span, default),
-                (None, None) => self.parameter_needs_type(span),
+                // ownership #6
+                (None, None) => {
+                    let contextual = self.contextual.get(&id);
+                    let passed = contextual.and_then(|passed| passed.get(params.len()));
+                    match passed.copied() {
+                        Some(passed) => passed,
+                        None => self.parameter_needs_type(span),
+                    }
+                }
+            };
+            let ty = match (ty, param.default) {
+                (Type::Function(_), Some(_)) => self.unbuilt(span, "a default for a function"),
+                _ => ty,
             };
             let ty = if ty == Type::Void {
                 self.no_value_type(param.ty.map_or(span, |ty| self.tree.type_span(ty)))
@@ -560,7 +594,7 @@ impl Checker<'_> {
     }
 
     // basics #functions
-    fn parameter_needs_type(&mut self, span: Span) -> Type {
+    pub(super) fn parameter_needs_type(&mut self, span: Span) -> Type {
         self.diagnostics.push(
             Diagnostic::new(
                 ErrorName::ParameterNeedsType,
@@ -597,7 +631,7 @@ impl Checker<'_> {
         }
     }
 
-    pub(super) fn function_name(&self, id: FunctionId) -> &str {
+    pub(super) fn function_name(&self, id: FunctionId) -> String {
         self.names.function_name(self.tree, id)
     }
 
@@ -703,7 +737,7 @@ impl Checker<'_> {
         let mut diagnostic = Diagnostic::new(
             ErrorName::MissingReturn,
             format!(
-                "`{name}` returns {}, and its end can be reached without a `return`",
+                "{name} returns {}, and its end can be reached without a `return`",
                 self.described(result)
             ),
             Span::new(end.saturating_sub(1), end),
@@ -721,9 +755,9 @@ impl Checker<'_> {
         let name = self.function_name(function);
         let result = self.described(result);
         if self.tree.function(function).result.is_some() {
-            format!("`{name}` is declared to return {result}")
+            format!("{name} is declared to return {result}")
         } else {
-            format!("this `return` makes the result of `{name}` {result}")
+            format!("this `return` makes the result of {name} {result}")
         }
     }
 

@@ -4,6 +4,7 @@
 //! for each type and never decides one itself.
 
 mod bug;
+mod callback;
 mod expression;
 mod generator;
 mod number;

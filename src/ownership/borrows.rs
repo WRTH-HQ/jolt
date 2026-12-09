@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::flow::{Call, Flow, Source, Step};
+use crate::flow::{By, Call, Flow, Source, Step, To};
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
-use crate::syntax::{ExprId, FunctionId, Tree};
+use crate::syntax::{ExprId, Tree};
 use crate::types::Type;
 
 use super::bits::Bits;
@@ -34,7 +34,7 @@ enum Access {
     Change,
     GivenNew,
     Move,
-    PassedToChange(FunctionId),
+    PassedToChange(To, By),
 }
 
 struct Checker<'a> {
@@ -222,18 +222,13 @@ impl Checker<'_> {
                 };
                 (path.clone(), *at, access)
             }
-            Step::Pass {
-                path,
-                at,
-                function,
-                param,
-            } => {
+            Step::Pass { path, at, to } => {
                 let access = if !self.modes.passes_object(path, *at) {
                     Access::Read
-                } else if self.modes.kept(*function, *param).is_some() {
+                } else if self.modes.kept_by(*to).is_some() {
                     Access::Move
-                } else if self.modes.changed(*function, *param).is_some() {
-                    Access::PassedToChange(*function)
+                } else if let Some(changed) = self.modes.changed_by(*at, *to) {
+                    Access::PassedToChange(*to, changed.by)
                 } else {
                     Access::Read
                 };
@@ -264,7 +259,7 @@ impl Checker<'_> {
             })?;
         // Two names for one object in one call are reported as passed
         // twice.
-        if matches!(access, Access::PassedToChange(_)) && self.passed_with(at, protected.name) {
+        if matches!(access, Access::PassedToChange(..)) && self.passed_with(at, protected.name) {
             return None;
         }
         Some(self.report(&written, at, &access, protected))
@@ -320,12 +315,25 @@ impl Checker<'_> {
                 format!("`{what}` is moved while `{name}` borrows {borrowed}"),
                 "moved here",
             ),
-            Access::PassedToChange(function) => {
-                let function = self.names.function_name(self.tree, *function);
+            Access::PassedToChange(to, by) => {
+                let function = self.modes.taker(self.names, *to);
+                // ownership #6
+                let changes = match by {
+                    By::Callback => "which can change it",
+                    _ if self.modes.flows.changed_by_passed(at, *to) => {
+                        "with a function that changes what it is passed"
+                    }
+                    By::Code(_) | By::PassingOn | By::Mode => "which changes it",
+                };
+                let comma = if changes.starts_with("which") {
+                    ","
+                } else {
+                    ""
+                };
                 (
                     ErrorName::BorrowedWhileChanged,
                     format!(
-                        "`{what}` is passed to `{function}`, which changes it, while `{name}` borrows {borrowed}"
+                        "`{what}` is passed to {function}{comma} {changes}, while `{name}` borrows {borrowed}"
                     ),
                     "passed here",
                 )
@@ -342,9 +350,10 @@ impl Checker<'_> {
                     _ => "",
                 };
                 let message = format!(
-                    "`{what}` is {does} by `{closure}` while `{name}` borrows {borrowed}{to_change}"
+                    "`{what}` is {does} by {closure} while `{name}` borrows {borrowed}{to_change}"
                 );
-                (message, "called here")
+                let passed = self.modes.flows.closure_passed(at).is_some();
+                (message, if passed { "passed here" } else { "called here" })
             }
             None => (message, label),
         };
@@ -403,23 +412,23 @@ impl Checker<'_> {
         written: &Path,
         at: ExprId,
         access: &Access,
-    ) -> Option<(&str, &str, (Span, String))> {
-        let closure = self.names.closure_called(at)?;
+    ) -> Option<(String, &str, (Span, String))> {
+        let closure = self.modes.flows.closure_used(at)?;
         let (_, param) = self.modes.flows.parameter_in(closure, written.root)?;
         let name = self.names.function_name(self.tree, closure);
+        let to = To::Parameter(closure, param);
         let done = match access {
             Access::Move => ("moved", "keeps", self.modes.kept(closure, param)?),
-            Access::PassedToChange(_) => {
-                ("changed", "changes", self.modes.changed(closure, param)?)
-            }
+            Access::PassedToChange(..) => ("changed", "changes", self.modes.changed_by(at, to)?),
             _ => {
                 let used = self.names.captured_at(closure, written.root)?;
-                let label = format!("`{name}` uses `{}` here", self.path_text(written));
+                let label = format!("{name} uses `{}` here", self.path_text(written));
                 return Some((name, "used", (self.tree.expr_span(used), label)));
             }
         };
         let (does, verb, done) = done;
-        Some((name, does, (done.at, done.label(name, verb))))
+        let label = done.label(&name, verb);
+        Some((name, does, (done.at, label)))
     }
 
     /// The text that names, through the second name `borrow`, the place
