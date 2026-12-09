@@ -1,0 +1,41 @@
+// types #optional: a `.` after a `?.` reads on only where the chain has not stopped
+type City = { name: string; zip: number? };
+type Address = { city: City; second: City? };
+type User = { name: string; address: Address; work: Address? };
+
+function find(id: number): User? {
+  if (id === 0) {
+    return null;
+  }
+  if (id === 1) {
+    return {
+      name: "ada",
+      address: { city: { name: "paris" + id, zip: 75 }, second: null },
+      work: null,
+    };
+  }
+  return {
+    name: "bob",
+    address: { city: { name: "paris" + id, zip: 75 }, second: null },
+    work: {
+      city: { name: "rome", zip: null },
+      second: { name: "oslo", zip: 1 },
+    },
+  };
+}
+
+function main() {
+  // prints: null paris1
+  console.log(find(0)?.address.city.name, find(1)?.address.city.name);
+  // prints: 75 null
+  console.log(find(1)?.address.city.zip, find(0)?.address.city.zip);
+  // prints: null rome
+  console.log(find(1)?.work?.city.name, find(2)?.work?.city.name);
+  // prints: oslo null
+  console.log(find(2)?.work?.second?.name, find(2)?.work?.city.zip);
+  const user = find(2);
+  // prints: paris2 1
+  console.log(user?.address.city.name ?? "none", user?.work?.second?.zip ?? -1);
+  // prints: nowhere!
+  console.log((find(0)?.address.city.name ?? "nowhere") + "!");
+}

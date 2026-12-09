@@ -1,0 +1,19 @@
+// types #optional: in a chain, a field that may be `null` takes its own `?.`
+type City = { name: string };
+type Address = { city: City; second: City? };
+type User = { address: Address; work: Address? };
+
+function find(): User? {
+  return null;
+}
+
+function main() {
+  const user = find();
+  // error: may-be-null
+  console.log(user?.work.city.name);
+  // error: may-be-null
+  console.log(user?.address.second.name);
+  // error: type-mismatch
+  const name: string = user?.address.city.name;
+  console.log(name);
+}
