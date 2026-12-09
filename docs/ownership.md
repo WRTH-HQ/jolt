@@ -282,7 +282,10 @@ function older(a: User, b: User): User {
   `registry`; the result of `older(x, y)` borrows from both `x` and `y`.
   A name for the result, as in `const u = older(x, y)`, is a second name
   for a part of `x` or of `y`, and [rule 5](#rule-5-while-a-borrow-is-in-use-its-source-is-protected)
-  protects both while `u` is in use.
+  protects both while `u` is in use. A function returns such a name as a
+  borrow only when it was passed everything the name can borrow from. With
+  `const u = older(x, mine)`, where `mine` is the function's own,
+  `return u` would keep a borrowed object.
 - **A result with no name is borrowed where the call stands.** It can be
   passed on, changed through or returned at once:
   `rename(older(x, y), "ada")`, `older(x, y).age += 1` and
