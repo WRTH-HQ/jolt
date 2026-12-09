@@ -265,8 +265,7 @@ object or `null`, a `.` after a `?.` in one chain, and narrowing by an
 assignment inside a condition. `??=` does not take an object that has a
 name.
 
-A `switch` on an object is not built, and a `case null` does not narrow
-the value in the cases after it.
+A `switch` on an object is not built.
 
 ## Versions
 
