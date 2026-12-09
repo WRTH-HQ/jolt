@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.13
+
+Four faults found by review are fixed. A value could be read as not `null`
+after an assignment that never ran, on the right of `||=` or `&&=`, or
+after `user.tag!.note = null`, and the program crashed. A function that
+changed the strings of an object made for the call left one freed twice
+and one never freed. `??` between two named objects is now reported as not
+built, as `? :` is.
+
+fix:
+- narrowing kept after a change it could not see (4154a32)
+- release temporary object as the call left it (7bc5f4a)
+
+test:
+- narrowing and temporaries after hidden changes (cc13c47)
+
+docs:
+- ?? between named objects not built (5cafedf)
+
 ## v0.1.12
 
 A union can hold objects that a field tells apart, such as a `Shape` that
