@@ -463,6 +463,9 @@ function area(s: Shape): number {
   }
   ```
 
+- **Any such field tells them apart.** Where each object has both `kind`
+  with a string of its own and `ok` as `true` or `false`, either one is read
+  at any time, and a check on either narrows.
 - **A field that every object has with one type is read and assigned at
   any time too.** Where each object of `Shape` has `id: number`, `s.id` is a
   `number` before any check. A field that only some of them have, or that
@@ -474,8 +477,11 @@ function area(s: Shape): number {
 - A `switch` over a union must cover every case, or the code does not
   compile. Adding a case to `Shape` points out every `switch` that needs
   updating.
-- **A union of objects is stored as that field's string and room for the
-  largest object.** A function is lent it like any object.
+- **A union of objects is stored as a small number that says which object
+  it holds, and room for the largest object.** A function is lent it like
+  any object. An object has the same number in every union that holds it,
+  so a union is used as it is where another union of its objects is asked
+  for.
 - `enum` works as in TypeScript.
 
 ### A fixed set of strings
