@@ -417,6 +417,11 @@ function area(s: Shape): number {
   `s` is, and its other fields can be read from there on. A `case` that the
   one above runs on into shows nothing, and `default` shows that it is none
   of the cases.
+- **A field that every object has with one type is read and assigned at
+  any time too.** Where each object of `Shape` has `id: number`, `s.id` is a
+  `number` before any check. A field that only some of them have, or that
+  has another type in one of them, is a compile error until a check shows
+  which object it is.
 - **The field that tells the cases apart cannot be assigned.** `s.kind =
   "square"` would leave a circle's data under a square's label. Assign a
   whole new value instead: `s = { kind: "square", side: 2 }`.
