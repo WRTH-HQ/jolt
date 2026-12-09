@@ -1,0 +1,15 @@
+// types #union-types: a literal whose telling field is a checked variable, beside a field that always holds one number
+type Circle = { kind: "circle"; version: 1; r: number };
+type Square = { kind: "square"; version: 1; side: number };
+
+function make(kind: "circle" | "square"): Circle | Square {
+  if (kind === "circle") {
+    return { kind, version: 1, r: 2 };
+  }
+  return { kind: kind, version: 1, side: 3 };
+}
+
+function main() {
+  // prints: { kind: 'circle', version: 1, r: 2 } { kind: 'square', version: 1, side: 3 }
+  console.log(make("circle"), make("square"));
+}
