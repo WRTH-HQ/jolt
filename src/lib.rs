@@ -3,6 +3,7 @@
 mod codegen;
 pub mod compile;
 pub mod diagnostic;
+mod flow;
 pub mod format;
 mod lexer;
 mod link;

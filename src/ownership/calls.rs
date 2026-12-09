@@ -5,8 +5,9 @@ use crate::names::Names;
 use crate::path::Path;
 use crate::syntax::{FunctionId, Tree};
 
-use super::flow::{Call, Flow};
-use super::modes::{Done, Modes};
+use super::modes::{self, Kept};
+use crate::flow::{Call, Done, Flow, Flows};
+use crate::types::Types;
 
 /// Every call, in one function, that passes an object twice, whole or in
 /// part, to a function that changes or keeps what one of the two
@@ -15,14 +16,19 @@ use super::modes::{Done, Modes};
 pub(super) fn passed_twice(
     tree: &Tree,
     names: &Names,
-    modes: &Modes,
+    types: &Types,
+    modes: (&Flows, &Kept),
     flow: &Flow,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for call in &flow.calls {
-        for (later, (path, ..)) in call.passed.iter().enumerate() {
-            let overlaps =
-                |(earlier, ..): &(Path, _, _)| path.is_within(earlier) || earlier.is_within(path);
+        for (later, (path, at, _)) in call.passed.iter().enumerate() {
+            if !modes::moves(types, *at) {
+                continue;
+            }
+            let overlaps = |(earlier, at, _): &(Path, _, _)| {
+                modes::moves(types, *at) && (path.is_within(earlier) || earlier.is_within(path))
+            };
             if let Some(earlier) = call.passed[..later].iter().position(overlaps)
                 && let Some(diagnostic) = together(tree, names, modes, call, earlier, later)
             {
@@ -38,7 +44,7 @@ pub(super) fn passed_twice(
 fn together(
     tree: &Tree,
     names: &Names,
-    modes: &Modes,
+    (flows, kept): (&Flows, &Kept),
     call: &Call,
     first: usize,
     second: usize,
@@ -47,14 +53,14 @@ fn together(
     let (first_path, first_at, first_param) = &call.passed[first];
     let (second_path, second_at, second_param) = &call.passed[second];
     let done_to = |param: usize| -> Option<(&str, Done)> {
-        let kept = modes.kept(call.function, param).map(|done| ("keeps", done));
-        let changed = modes.changed(call.function, param);
+        let kept = kept.by(call.function, param).map(|done| ("keeps", done));
+        let changed = flows.changed(call.function, param);
         kept.or(changed.map(|done| ("changes", done)))
     };
     // An object the function keeps for the first of the two has moved
     // when the second is passed, and that is reported as a use after a
     // move.
-    if modes.kept(call.function, *first_param).is_some() {
+    if kept.by(call.function, *first_param).is_some() {
         return None;
     }
     let (first_done, second_done) = (done_to(*first_param), done_to(*second_param));

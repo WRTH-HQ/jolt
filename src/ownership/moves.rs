@@ -10,8 +10,8 @@ use crate::source::Span;
 use crate::syntax::{ExprId, FunctionId, Tree};
 use crate::types::{Type, Types};
 
-use super::flow::{Flow, Step, Taker};
-use super::modes::{Done, Modes};
+use super::modes::{self, Kept};
+use crate::flow::{Done, Flow, Step, Taker};
 
 /// A step that moves what a variable holds.
 #[derive(Debug)]
@@ -79,10 +79,10 @@ pub(super) fn used_after_move(
     tree: &Tree,
     names: &Names,
     types: &Types,
-    modes: &Modes,
+    kept: &Kept,
     flow: &Flow,
 ) -> Vec<Diagnostic> {
-    let tracker = Tracker::new(tree, names, types, modes, flow);
+    let tracker = Tracker::new(tree, names, types, kept, flow);
     if tracker.sites.is_empty() {
         return Vec::new();
     }
@@ -117,7 +117,7 @@ pub(super) fn used_after_move(
             let used = match step {
                 Step::Read { path, at }
                 | Step::Change { path, at }
-                | Step::Move { path, at, .. }
+                | Step::Take { path, at, .. }
                 | Step::Pass { path, at, .. } => Some((path, *at)),
                 Step::Set(_) => None,
             };
@@ -178,13 +178,14 @@ fn joined(before: &mut Option<State>, from: &State) -> bool {
 }
 
 impl<'a> Tracker<'a> {
-    fn new(tree: &'a Tree, names: &'a Names, types: &'a Types, modes: &Modes, flow: &Flow) -> Self {
+    fn new(tree: &'a Tree, names: &'a Names, types: &'a Types, kept: &Kept, flow: &Flow) -> Self {
         let mut sites = Vec::new();
         for (block, steps) in flow.blocks.iter().enumerate() {
             for (index, step) in steps.steps.iter().enumerate() {
                 let (path, at, into) = match step {
                     Step::Set(_) | Step::Read { .. } | Step::Change { .. } => continue,
-                    Step::Move { path, at, into } => {
+                    Step::Take { at, .. } if !modes::moves(types, *at) => continue,
+                    Step::Take { path, at, into } => {
                         let into = match into {
                             Taker::Place(place) => Into::Place(place.clone()),
                             Taker::Object => Into::Object,
@@ -198,7 +199,7 @@ impl<'a> Tracker<'a> {
                         function,
                         param,
                     } => {
-                        let Some(kept) = modes.kept(*function, *param) else {
+                        let Some(kept) = kept.by(*function, *param) else {
                             continue;
                         };
                         (path, *at, Into::Function(*function, kept))

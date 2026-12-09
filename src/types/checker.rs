@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::flow::Flows;
 use crate::names::{Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
@@ -21,10 +22,11 @@ use super::undecided::Decisions;
 use super::union::Unions;
 
 /// Checks every function in `tree`.
-pub fn check(tree: &Tree, names: &Names) -> Types {
+pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
     let mut checker = Checker {
         tree,
         names,
+        flows,
         signatures: HashMap::new(),
         checked: HashSet::new(),
         variables: HashMap::new(),
@@ -227,6 +229,8 @@ impl Types {
 pub(super) struct Checker<'t> {
     pub tree: &'t Tree,
     pub names: &'t Names,
+    /// What each function does with its parameters.
+    pub flows: &'t Flows,
     signatures: HashMap<FunctionId, Signature>,
     /// The functions whose bodies have been checked, or are being checked.
     checked: HashSet<FunctionId>,

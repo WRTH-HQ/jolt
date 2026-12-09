@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::codegen::{self, Program};
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::flow;
 use crate::link;
 use crate::names::{self, Names};
 use crate::nesting;
@@ -68,7 +69,8 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types), Vec<Diagnostic>>
         return Err(parsed.diagnostics);
     }
     let mut names = names::resolve(&parsed.tree);
-    let mut types = types::check(&parsed.tree, &names);
+    let flows = flow::read(&parsed.tree, &names);
+    let mut types = types::check(&parsed.tree, &names, &flows);
     let mut diagnostics = std::mem::take(&mut types.diagnostics);
     diagnostics.append(&mut names.diagnostics);
     if !diagnostics.is_empty() {
@@ -76,7 +78,7 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types), Vec<Diagnostic>>
         return Err(diagnostics);
     }
     // The ownership rules are checked against types that have no errors.
-    let diagnostics = ownership::check(&parsed.tree, &names, &types);
+    let diagnostics = ownership::check(&parsed.tree, &names, &types, &flows);
     if diagnostics.is_empty() {
         Ok((parsed.tree, names, types))
     } else {

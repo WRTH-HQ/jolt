@@ -6,37 +6,37 @@ use crate::syntax::{ExprId, FunctionId};
 
 /// The steps of one function. It starts at the first block.
 #[derive(Debug, Default)]
-pub(super) struct Flow {
+pub(crate) struct Flow {
     pub blocks: Vec<Block>,
     pub calls: Vec<Call>,
 }
 
-/// A call of a function, with the objects that have a place and are
-/// passed to it: the path of each, the argument that names it, and the
-/// number of its parameter.
+/// A call of a function, with the arguments that name a place: the path
+/// of each, the argument, and the number of its parameter.
 #[derive(Debug)]
-pub(super) struct Call {
+pub(crate) struct Call {
     pub function: FunctionId,
     pub passed: Vec<(Path, ExprId, usize)>,
 }
 
 /// Steps that run one after the other, and the blocks that can run next.
 #[derive(Debug, Default)]
-pub(super) struct Block {
+pub(crate) struct Block {
     pub steps: Vec<Step>,
     pub next: Vec<usize>,
 }
 
 #[derive(Debug)]
-pub(super) enum Step {
+pub(crate) enum Step {
     /// A variable is given a value as a whole.
     Set(VariableId),
     /// What the path holds is read by the expression `at`.
     Read { path: Path, at: ExprId },
     /// A field, which is what the path names, is given a new value.
     Change { path: Path, at: ExprId },
-    /// What the path holds moves away for good.
-    Move { path: Path, at: ExprId, into: Taker },
+    /// What the path holds is taken for good: an object moves away, and
+    /// any other value is copied.
+    Take { path: Path, at: ExprId, into: Taker },
     /// What the path holds is passed to a parameter of a function, which
     /// borrows it or keeps it.
     Pass {
@@ -47,9 +47,9 @@ pub(super) enum Step {
     },
 }
 
-/// What a moved object goes into.
+/// What a value is taken into.
 #[derive(Debug, Clone)]
-pub(super) enum Taker {
+pub(crate) enum Taker {
     /// A variable or a field.
     Place(Path),
     /// An object being made, or a place with no name.

@@ -6,9 +6,8 @@ use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, ItemKind, Pattern,
     PostfixOp, Property, Stmt, StmtId, Tree, UnaryOp,
 };
-use crate::types::Types;
 
-use super::flow::{Block, Call, Flow, Step, Taker};
+use super::graph::{Block, Call, Flow, Step, Taker};
 
 /// A loop or a `switch`: the blocks a `continue` and a `break` go to.
 struct Breakable {
@@ -19,18 +18,16 @@ struct Breakable {
 struct Lowering<'a> {
     tree: &'a Tree,
     names: &'a Names,
-    types: &'a Types,
     flow: Flow,
     current: usize,
     breakables: Vec<Breakable>,
 }
 
 /// The flow of `function`, which has a body.
-pub(super) fn flow_of(tree: &Tree, names: &Names, types: &Types, function: FunctionId) -> Flow {
+pub(super) fn flow_of(tree: &Tree, names: &Names, function: FunctionId) -> Flow {
     let mut lowering = Lowering {
         tree,
         names,
-        types,
         flow: Flow::default(),
         current: 0,
         breakables: Vec::new(),
@@ -81,13 +78,6 @@ impl Lowering<'_> {
 
     fn path(&self, id: ExprId) -> Option<Path> {
         Path::held_by(self.tree, self.names, id)
-    }
-
-    /// The path whose object the expression gives away where its value is
-    /// taken for good.
-    fn object_path(&self, id: ExprId) -> Option<Path> {
-        let path = self.path(id)?;
-        self.types.can_be_object(self.types.of(id)).then_some(path)
     }
 
     fn stmt(&mut self, id: StmtId) {
@@ -357,9 +347,9 @@ impl Lowering<'_> {
     /// The steps that working out an expression takes, where its value
     /// goes into `into` for good.
     fn taken(&mut self, id: ExprId, into: Taker) {
-        if let Some(path) = self.object_path(id) {
+        if let Some(path) = self.path(id) {
             self.place(id);
-            self.step(Step::Move { path, at: id, into });
+            self.step(Step::Take { path, at: id, into });
             return;
         }
         match self.tree.expr(id) {
@@ -444,7 +434,7 @@ impl Lowering<'_> {
         };
         let mut passed = Vec::new();
         for (param, argument) in args.iter().enumerate() {
-            let Some(path) = self.object_path(argument.value) else {
+            let Some(path) = self.path(argument.value) else {
                 self.value(argument.value);
                 continue;
             };
