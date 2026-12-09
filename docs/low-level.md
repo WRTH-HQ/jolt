@@ -91,9 +91,15 @@ for (const byte of data) {
 
 The bit operators `&`, `|`, `^`, `~`, `<<` and `>>` work at the width of the
 type, so they need a type whose width you chose: `u8` to `u64`, `i8` to
-`i64`. On a `number`, or on a variable whose integer type was only inferred,
-they are a compile error that asks for one. TypeScript always works at 32
-bits (`1 << 32` is `1`), and no single width would match it silently.
+`i64`, or `usize` and `isize` where the code writes them. On a `number`, or
+on a variable whose integer type was only inferred, they are a compile error
+that asks for one. TypeScript always works at 32 bits (`1 << 32` is `1`),
+and no single width would match it silently.
+
+`&`, `|` and `^` take two integers of one type, after the automatic
+widening of a smaller one. A shift gives the type of its left side, and
+shifts by any integer, an inferred one included. Bits moved past either end
+are dropped. `>>` on a signed integer keeps the sign.
 
 ```ts
 let bits: u32 = 0;

@@ -230,8 +230,7 @@ literals, `throw`, class expressions, arrow functions with their own type
 parameters, and `&` between types. Each is reported as an unexpected token.
 
 What the type checker does not handle yet is valid Jolt, and it says so
-with a `not-built-yet` error at the exact place: the bit operators, `f32`,
-joining strings, template strings, objects, arrays, optionals, unions, classes,
+with a `not-built-yet` error at the exact place: `f32`, joining strings, template strings, objects, arrays, optionals, unions, classes,
 closures, `for...of`, `switch`, imports. A variable declared with no value
 is among them, until the compiler can prove it is given one before it is
 read.

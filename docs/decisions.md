@@ -102,7 +102,7 @@ principle it follows.
 | Division | `/` always gives a `number`. Whole-number division is `a.div(b)`. | `items.length / 2` gives `2.5` in TypeScript and must not quietly give `2` here (2). |
 | `as` | Checked: a value that does not fit, or is not a whole number, stops the program. | No silent truncation (3). |
 | Indexing with a `number` | Allowed; a value that is not whole stops the program, like an index out of range. | Every signature ported from TypeScript says `number` for an index. |
-| Bit operators | Need a sized integer type the code names. An error on `number` and on inferred integers. | TypeScript works at 32 bits; no other width matches it silently (2). |
+| Bit operators | Need a sized integer type the code names, `usize` and `isize` included. An error on `number` and on inferred integers. A shift may be by an inferred integer. | TypeScript works at 32 bits; no other width matches it silently (2). |
 | Shape parameters | Field types must match exactly; only public fields count. | TypeScript lets a `{ kind: string }` parameter relabel a union (3). |
 | Constructors | Every field is set before `this` is used. | No uninitialised memory (3). |
 | Number literals | `let i = 0` takes its type from how `i` is used, and is a `number` if nothing decides. | The ordinary `for (let i = 0; i < arr.length; i++)` loop must compile (1). |
