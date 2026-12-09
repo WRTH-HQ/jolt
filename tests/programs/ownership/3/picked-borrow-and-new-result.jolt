@@ -1,0 +1,13 @@
+// ownership #3: a result is not a borrow on one side of a `??` and a new object on the other
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function latestOrGuest(cache: Cache): User {
+  // error: mixed-result
+  return cache.latest ?? { name: "guest", age: 0 };
+}
+
+function main() {
+  const cache: Cache = { latest: null };
+  console.log(latestOrGuest(cache).name);
+}

@@ -1,0 +1,11 @@
+// ownership #2: an object picked with `? :` moves from the side that is picked
+type User = { name: string; age: number };
+type Team = { lead: User };
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  const team: Team = { lead: ada.age > grace.age ? ada : grace };
+  // prints: grace
+  console.log(team.lead.name);
+}

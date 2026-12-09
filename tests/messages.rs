@@ -556,6 +556,39 @@ function main() {
     );
 }
 
+// ownership #2
+#[test]
+fn a_picked_object_that_moved_is_used_where_it_may_have_moved() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User };
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  const grace: User = { name: \"grace\", age: 45 };
+  const team: Team = { lead: { name: \"nobody\", age: 0 } };
+  team.lead = ada.age > grace.age ? ada : grace;
+  console.log(ada.name);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `ada` is used where it may have moved into `team.lead`
+ --> main.jolt:9:15
+  |
+8 |   team.lead = ada.age > grace.age ? ada : grace;
+  |                                     --- `ada` moves here, on one way to the use
+9 |   console.log(ada.name);
+  |               ^^^^^^^^ used here
+  |
+help: to keep `ada`, move a copy of it
+  |
+8 |   team.lead = ada.age > grace.age ? ada.clone() : grace;
+";
+    assert_eq!(found, expected);
+}
+
 // roadmap #where-the-work-stands
 #[test]
 fn a_second_name_for_a_choice_between_two_named_objects_is_reported_once() {

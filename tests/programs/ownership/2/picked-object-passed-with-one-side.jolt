@@ -1,0 +1,13 @@
+// ownership #2: a side of a `? :` is not passed again to a function that changes it
+type User = { name: string; age: number };
+
+function copyAge(to: User, from: User): void {
+  to.age = from.age;
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  // error: passed-twice
+  copyAge(ada.age > grace.age ? ada : grace, ada);
+}

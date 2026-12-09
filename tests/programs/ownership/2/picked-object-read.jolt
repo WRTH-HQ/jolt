@@ -1,0 +1,11 @@
+// ownership #2: a field of an object picked with `? :` is read
+type User = { name: string; age: number };
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  // prints: grace
+  console.log((ada.age > grace.age ? ada : grace).name);
+  // prints: ada
+  console.log(ada.name);
+}
