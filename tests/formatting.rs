@@ -211,6 +211,14 @@ fn a_long_union_gets_one_member_per_line() {
 
 /// Every test program that is free of syntax errors can be formatted, and
 /// formatting it twice gives what formatting it once gives.
+// projects #commands
+#[test]
+fn blocks_thousands_deep_are_laid_out() {
+    let text = format!("{}f();\n{}", "{\n".repeat(2000), "}\n".repeat(2000));
+    let formatted = format(&text).expect("the file can be formatted");
+    assert_eq!(formatted.lines().count(), 4001);
+}
+
 // projects #formatting
 #[test]
 fn test_programs_can_be_formatted() {

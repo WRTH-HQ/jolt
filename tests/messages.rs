@@ -484,3 +484,31 @@ help: check it against `null` first, or give a value to use in its place with `?
 ";
     assert_eq!(found, expected);
 }
+
+// projects #commands
+#[test]
+fn code_nested_too_deep_is_one_error_at_the_place() {
+    let found = messages(&format!("function main() {{\n{}", "{\n".repeat(5000)));
+    let expected = "\
+error[nested-too-deep]: the code is nested too deep here
+    --> main.jolt:5001:1
+     |
+5001 | {
+     | ^ the compiler reads no deeper than this
+     |
+help: give a part of it a name of its own: a variable for a part of an expression, a function for a part of a block
+";
+    assert_eq!(found, expected);
+}
+
+// projects #commands
+#[test]
+fn a_chain_of_thousands_of_operators_is_built() {
+    let chain = ["1"; 4000].join(" + ");
+    let text = format!("function main() {{\n  console.log({chain});\n}}\n");
+    let source = SourceFile::new("main.jolt".to_owned(), text).expect("a test is small");
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("a-long-chain");
+    compile::build(&source, &program, false).expect("the program is correct");
+    let ran = Command::new(&program).output().expect("the program runs");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "4000\n");
+}
