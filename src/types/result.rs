@@ -44,9 +44,11 @@ impl Checker<'_> {
         if matches!(found, Type::Null | Type::Error) {
             return;
         }
+        // A name that can stand for an object the function owns is not
+        // the caller's to keep using.
         let of_parameter = |path: Path| {
             let mut places = self.first_names(&path).into_iter();
-            places.any(|place| self.parameters.contains(&place.path.root))
+            places.all(|place| self.parameters.contains(&place.path.root))
         };
         let path = self.lent_path(value).filter(|_| self.holds_object(found));
         let is_local = path.is_some();
@@ -86,9 +88,15 @@ impl Checker<'_> {
     fn mixed_result(&mut self, function: FunctionId, borrowed: ExprId, owned: ExprId) {
         let name = self.function_name(function).to_owned();
         let borrowed_span = self.tree.expr_span(borrowed);
+        let found = self.exprs.get(&owned);
+        let what = if found.is_none_or(|&found| self.holds_object(found)) {
+            "an object"
+        } else {
+            "a value"
+        };
         let mut diagnostic = Diagnostic::new(
             ErrorName::MixedResult,
-            format!("`{name}` returns a borrow on one path and an object of its own on another"),
+            format!("`{name}` returns a borrow on one path and {what} of its own on another"),
             self.tree.expr_span(owned),
             "the caller would own this".to_owned(),
         )
@@ -193,8 +201,10 @@ impl Checker<'_> {
             if !self.holds_object(expected) {
                 continue;
             }
-            // `null` is no object to borrow from.
-            if self.exprs.get(&argument.value) == Some(&Type::Null) {
+            // `null` is no object to borrow from, and an argument of the
+            // wrong type has its own error.
+            let found = self.exprs.get(&argument.value);
+            if !found.is_some_and(|&found| self.holds_object(found)) {
                 continue;
             }
             let span = self.tree.expr_span(argument.value);
@@ -236,12 +246,27 @@ impl Checker<'_> {
             let sides = sides.into_iter();
             return sides.flat_map(|side| self.read_from(side)).collect();
         }
-        let call = self.borrowed_call_in(id).map(|call| self.tree.expr(call));
-        let Some(Expr::Call { args, .. }) = call else {
-            return Vec::new();
-        };
-        let paths = args.iter().flat_map(|arg| self.read_from(arg.value));
-        paths.collect()
+        match self.tree.expr(id) {
+            Expr::Call { args, .. } if self.borrowed_calls.contains(&id) => {
+                let paths = args.iter().flat_map(|arg| self.read_from(arg.value));
+                paths.collect()
+            }
+            // A field reached with `?.` is read from its object as well.
+            Expr::Member { object, name, .. } => {
+                let mut paths = self.read_from(*object);
+                if self.lent_path(*object).is_some() {
+                    for path in &mut paths {
+                        path.fields.push(name.symbol);
+                    }
+                }
+                paths
+            }
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } => self.read_from(*operand),
+            _ => Vec::new(),
+        }
     }
 
     /// Checks the borrowed result of `call`, read by `id`, that `taker`

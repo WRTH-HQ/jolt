@@ -58,7 +58,11 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
     };
     checker.module();
     for (call, function) in mem::take(&mut checker.calls_before_result) {
+        let Expr::Call { args, .. } = tree.expr(call) else {
+            unreachable!("only a call waits for a result type");
+        };
         if let ResultState::Known(result) = checker.signature(function).result {
+            let result = checker.call_result(call, function, args, result);
             checker.exprs.insert(call, result);
         }
     }

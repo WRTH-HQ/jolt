@@ -80,14 +80,28 @@ impl Shown {
 struct Changes {
     /// Given a new value.
     assigned: Vec<Path>,
-    /// Lent to a function, which can give its fields new values, or
-    /// changed somewhere inside through a name for a borrowed result.
+    /// Lent to a function, which can give its fields new values.
     lent: Vec<Path>,
+    /// Changed somewhere inside, through a name for a borrowed result.
+    through: Vec<Through>,
+}
+
+/// A change made through a name for a borrowed result.
+// ownership #3
+#[derive(Debug)]
+struct Through {
+    /// The place that is changed, as the code writes it.
+    written: Path,
+    /// What the name borrows from, written from its first name.
+    source: Path,
+    /// Whether the place is given a new value. When not, its fields can
+    /// be.
+    is_assigned: bool,
 }
 
 impl Changes {
     fn is_empty(&self) -> bool {
-        self.assigned.is_empty() && self.lent.is_empty()
+        self.assigned.is_empty() && self.lent.is_empty() && self.through.is_empty()
     }
 
     /// Whether what `path`, written from its first name, holds can differ
@@ -95,14 +109,38 @@ impl Changes {
     fn reach(&self, path: &Path) -> bool {
         let assigned = self.assigned.iter().any(|outer| path.is_within(outer));
         let lent = |outer: &Path| path.is_within(outer) && path.fields.len() > outer.fields.len();
-        assigned || self.lent.iter().any(lent)
+        let mut through = self.through.iter().map(|through| &through.source);
+        assigned || self.lent.iter().any(lent) || through.any(lent)
     }
 
     /// Whether the changes are to `path`, written from its first name, to
     /// what it is a part of or to a part of it.
     fn touch(&self, path: &Path) -> bool {
-        let mut changed = self.assigned.iter().chain(&self.lent);
+        let through = self.through.iter().map(|through| &through.source);
+        let mut changed = self.assigned.iter().chain(&self.lent).chain(through);
         changed.any(|other| path.is_within(other) || other.is_within(path))
+    }
+
+    /// Whether what `written` holds can differ after the changes. It is
+    /// written from a name for a borrowed result, which borrows from
+    /// `source`. A change through that same name is to a place that is
+    /// known, and any other is taken to be to the same object.
+    // ownership #3
+    fn reach_result(&self, written: &Path, source: &Path) -> bool {
+        let touches = |other: &Path| source.is_within(other) || other.is_within(source);
+        let mut changed = self.assigned.iter().chain(&self.lent);
+        let mut through = self.through.iter();
+        changed.any(touches)
+            || through.any(|through| {
+                let by = &through.written;
+                if by.root != written.root {
+                    touches(&through.source)
+                } else if through.is_assigned {
+                    written.is_within(by)
+                } else {
+                    written.is_within(by) && written.fields.len() > by.fields.len()
+                }
+            })
     }
 }
 
@@ -134,30 +172,42 @@ impl Checker<'_> {
         // it is checked, has no type yet and is taken for a second name.
         let is_second_name = |name: VariableId| {
             let declared = self.variables.get(&name);
-            declared.is_none_or(|&ty| self.holds_object(ty))
+            // ownership #3
+            // A result its function owns is an object apart from what the
+            // function was passed.
+            let result_of = self.flows.named_result_of(name);
+            let apart = result_of
+                .is_some_and(|function| matches!(self.borrowed_results.get(&function), Some(None)));
+            !apart && declared.is_none_or(|&ty| self.holds_object(ty))
         };
         self.flows.sources(path, is_second_name)
     }
 
     /// Records that `path` is given a new value.
     fn assigned(&self, changes: &mut Changes, path: &Path) {
-        for place in self.first_names(path) {
-            let changed = if place.exact {
-                &mut changes.assigned
-            } else {
-                &mut changes.lent
-            };
-            changed.push(place.path);
-        }
+        self.changed(changes, path, true);
     }
 
     /// Records that the fields of what `path` holds can be given new
     /// values.
     fn lent_out(&self, changes: &mut Changes, path: &Path) {
-        let places = self.first_names(path);
-        changes
-            .lent
-            .extend(places.into_iter().map(|place| place.path));
+        self.changed(changes, path, false);
+    }
+
+    fn changed(&self, changes: &mut Changes, path: &Path, is_assigned: bool) {
+        for place in self.first_names(path) {
+            if !place.exact {
+                changes.through.push(Through {
+                    written: path.clone(),
+                    source: place.path,
+                    is_assigned,
+                });
+            } else if is_assigned {
+                changes.assigned.push(place.path);
+            } else {
+                changes.lent.push(place.path);
+            }
+        }
     }
 
     /// Whether the changes can make what `path` holds differ.
@@ -167,7 +217,7 @@ impl Checker<'_> {
             if place.exact {
                 changes.reach(&place.path)
             } else {
-                changes.touch(&place.path)
+                changes.reach_result(path, &place.path)
             }
         })
     }
