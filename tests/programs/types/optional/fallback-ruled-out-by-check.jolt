@@ -1,0 +1,29 @@
+// types #optional: the right side of `??` may be what a check ruled out of the left
+type Mode = "auto" | "fast" | "slow";
+
+function pick(m: "fast" | "slow"): string {
+  return m;
+}
+
+function mode(w: Mode?): string {
+  if (w === "auto") {
+    return "a";
+  }
+  const kept = w ?? "fast";
+  const back: Mode = w ?? "auto";
+  return pick(kept) + "/" + back;
+}
+
+function id(v: string | number | null): string | number {
+  if (typeof v === "string") {
+    return v;
+  }
+  return v ?? "none";
+}
+
+function main() {
+  // prints: fast/fast fast/auto a
+  console.log(mode("fast"), mode(null), mode("auto"));
+  // prints: 5 none x
+  console.log(id(5), id(null), id("x"));
+}
