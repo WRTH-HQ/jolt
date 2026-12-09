@@ -11,6 +11,7 @@ use crate::syntax::{
 };
 
 use super::checker::{Body, Breakable, Checker};
+use super::enums::EnumValue;
 use super::expression::Asked;
 use super::narrowing::{Fact, Known, Path, Shown};
 use super::object::Taker;
@@ -26,6 +27,18 @@ enum CaseValue {
     String(String),
     Boolean(bool),
     Null,
+}
+
+impl CaseValue {
+    /// `1.0` and `1` are one value, and so are `0` and `-0`.
+    fn of_number(value: f64) -> Self {
+        let whole = value as i128;
+        if whole as f64 == value {
+            Self::Whole(whole)
+        } else {
+            Self::Fraction(value.to_bits())
+        }
+    }
 }
 
 impl Checker<'_> {
@@ -352,6 +365,21 @@ impl Checker<'_> {
             (Type::Boolean, _) => {
                 return has_null && has(CaseValue::Boolean(true)) && has(CaseValue::Boolean(false));
             }
+            // types #enums
+            (Type::Enum(of), _) => {
+                let members = self.enums.members(of).iter();
+                let left = members.filter(|&&(_, value)| {
+                    !has(match value {
+                        EnumValue::Number(number) => CaseValue::of_number(number),
+                        EnumValue::String(string) => {
+                            CaseValue::String(self.string_sets.texts()[string as usize].clone())
+                        }
+                    })
+                });
+                let of_text = self.tree.text(self.enums.name(of));
+                left.map(|&(member, _)| format!("`{of_text}.{}`", self.tree.text(member)))
+                    .collect()
+            }
             (_, Some((union, numbers))) => {
                 label = format!("this tells the objects of {} apart", self.described(union));
                 numbers
@@ -411,6 +439,15 @@ impl Checker<'_> {
         if let Some(&whole) = self.literals.get(&test) {
             return Some(CaseValue::Whole(whole));
         }
+        // types #enums
+        match self.enum_members.get(&test) {
+            Some(&EnumValue::Number(number)) => return Some(CaseValue::of_number(number)),
+            Some(&EnumValue::String(string)) => {
+                let text = self.string_sets.texts()[string as usize].clone();
+                return Some(CaseValue::String(text));
+            }
+            None => {}
+        }
         let (negative, written) = match tree.expr(test) {
             Expr::Unary {
                 op: UnaryOp::Negate,
@@ -422,13 +459,7 @@ impl Checker<'_> {
             Expr::Number(symbol) => {
                 let value = literal::number(tree.text(*symbol));
                 let value = if negative { -value } else { value };
-                // `1.0` and `1` are one value, and so are `0` and `-0`.
-                let whole = value as i128;
-                Some(if whole as f64 == value {
-                    CaseValue::Whole(whole)
-                } else {
-                    CaseValue::Fraction(value.to_bits())
-                })
+                Some(CaseValue::of_number(value))
             }
             Expr::String(symbol) if !negative => {
                 let text = literal::string(tree.text(*symbol)).ok()?;

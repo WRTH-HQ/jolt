@@ -11,11 +11,12 @@ use crate::syntax::{
 };
 
 use super::bits::BitOperand;
+use super::enums::{EnumValue, Enums};
 use super::narrowing::Known;
 use super::object::{Field, Objects, Taker};
 use super::optional::Optionals;
 use super::string_set::StringSets;
-use super::ty::{Object, Optional, Type, Union};
+use super::ty::{Enum, Object, Optional, Type, Union};
 use super::undecided::Decisions;
 use super::union::Unions;
 
@@ -36,6 +37,8 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         conversions: HashMap::new(),
         calls_before_result: Vec::new(),
         objects: Objects::default(),
+        enums: Enums::default(),
+        enum_members: HashMap::new(),
         optionals: Optionals::default(),
         string_sets: StringSets::default(),
         unions: Unions::default(),
@@ -77,6 +80,8 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         literals: checker.literals,
         conversions: checker.conversions,
         objects: checker.objects,
+        enums: checker.enums,
+        enum_members: checker.enum_members,
         optionals: checker.optionals,
         string_sets: checker.string_sets,
         unions: checker.unions,
@@ -97,6 +102,8 @@ pub struct Types {
     literals: HashMap<ExprId, i128>,
     conversions: HashMap<ExprId, Type>,
     objects: Objects,
+    enums: Enums,
+    enum_members: HashMap<ExprId, EnumValue>,
     optionals: Optionals,
     string_sets: StringSets,
     unions: Unions,
@@ -135,6 +142,17 @@ impl Types {
     /// with.
     pub fn fields(&self, object: Object) -> &[Field] {
         self.objects.fields(object)
+    }
+
+    /// The type a value of an enum is stored as: a `number`, or the set
+    /// of the strings of its members.
+    pub fn kept_as(&self, of: Enum) -> Type {
+        self.enums.kept_as(of)
+    }
+
+    /// The value of an expression that names a member of an enum.
+    pub fn enum_member(&self, expr: ExprId) -> Option<EnumValue> {
+        self.enum_members.get(&expr).copied()
     }
 
     /// The type an optional type adds `null` to.
@@ -226,6 +244,9 @@ pub(super) struct Checker<'t> {
     /// the function they call was being found. Their type is that result.
     pub calls_before_result: Vec<(ExprId, FunctionId)>,
     pub objects: Objects,
+    pub enums: Enums,
+    /// The value of each expression that names a member of an enum.
+    pub enum_members: HashMap<ExprId, EnumValue>,
     pub optionals: Optionals,
     pub string_sets: StringSets,
     pub unions: Unions,
@@ -238,7 +259,7 @@ pub(super) struct Checker<'t> {
     /// when the chain did not stop at a `null`.
     // types #optional
     pub chains: HashMap<ExprId, Type>,
-    /// The type each `type` and `interface` declaration stands for. `None`
+    /// The type each `type`, `interface` and `enum` declaration stands for. `None`
     /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,
     /// The variables that are parameters.
@@ -335,7 +356,9 @@ impl Checker<'_> {
                 declared: false,
                 function,
             } => self.function(*function),
-            ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => {
+            ItemKind::TypeAlias { name, .. }
+            | ItemKind::Interface { name, .. }
+            | ItemKind::Enum { name, .. } => {
                 self.declared_type(stmt, name.span);
             }
             // A `const` is checked with the constants, and a `let` is
@@ -359,8 +382,9 @@ impl Checker<'_> {
                 (name.span, "functions declared outside Jolt")
             }
             ItemKind::Class(class) => (class.name.span, "classes"),
-            ItemKind::Enum { name, .. } => (name.span, "enums"),
-            ItemKind::Interface { .. } | ItemKind::TypeAlias { .. } => return,
+            ItemKind::Interface { .. } | ItemKind::TypeAlias { .. } | ItemKind::Enum { .. } => {
+                return;
+            }
         };
         self.unbuilt(span, what);
     }

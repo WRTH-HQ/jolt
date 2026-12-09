@@ -164,6 +164,10 @@ impl Checker<'_> {
         let Stmt::Item(item) = self.tree.stmt(stmt) else {
             return Type::Error;
         };
+        // types #enums
+        if let ItemKind::Enum { name, members } = &item.kind {
+            return self.enum_type(*name, members);
+        }
         let (name, type_params) = match &item.kind {
             ItemKind::TypeAlias {
                 name, type_params, ..
@@ -868,6 +872,7 @@ impl Checker<'_> {
             Type::Null => "null".to_owned(),
             Type::StringSet(set) => self.string_set_text(set),
             Type::Union(union) => self.union_text(union),
+            Type::Enum(of) => self.tree.text(self.enums.name(of)).to_owned(),
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 Type::Union(union) => self.union_or_null_text(union),
                 Type::StringSet(set) => self.string_set_or_null_text(set),

@@ -352,6 +352,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 let null = self.string_constant("null")?;
                 return self.write(writers, before, null, Type::String);
             }
+            // types #enums
+            Type::Enum(of) => return self.write(writers, before, value, self.types.kept_as(of)),
             Type::Optional(_) => return self.write_optional(writers, before, value, ty),
             Type::Union(_) => {
                 return self.write_union(value, ty, |generator, inside, member| {

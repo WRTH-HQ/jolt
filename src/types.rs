@@ -5,6 +5,7 @@ mod annotation;
 mod bits;
 mod checker;
 mod constant;
+mod enums;
 mod expression;
 mod narrowing;
 mod number;
@@ -18,5 +19,6 @@ mod undecided;
 mod union;
 
 pub use checker::{Types, check};
+pub use enums::EnumValue;
 pub use ty::{Integer, Object, Optional, Type, Union};
 pub use union::Kind;

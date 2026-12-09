@@ -378,6 +378,11 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// What `typeof` says about `value`, of the type `ty`.
     fn name_of_type(&self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<IntValue<'ctx>> {
+        // types #enums
+        let ty = match ty {
+            Type::Enum(of) => self.types.kept_as(of),
+            ty => ty,
+        };
         let name = |ty: Type| {
             let name = match Kind::of(ty) {
                 Some(kind) => kind.name(),

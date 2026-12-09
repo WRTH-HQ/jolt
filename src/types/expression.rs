@@ -222,6 +222,10 @@ impl Checker<'_> {
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
             Expr::As { value, ty } => self.conversion(body, *value, *ty),
             Expr::Catch { .. } => self.unbuilt(span, "`catch`"),
+            // types #enums
+            Expr::Member { object, name, .. } if self.is_enum(*object) => {
+                self.enum_member(id, *object, *name)
+            }
             Expr::Member {
                 object,
                 name,
@@ -287,6 +291,9 @@ impl Checker<'_> {
                 self.unbuilt(span, "`console` used as a value")
             }
             Some(Definition::Global(Global::Library)) => self.unbuilt(span, "the standard library"),
+            Some(Definition::Item(_)) if self.is_enum(id) => {
+                self.unbuilt(span, "an `enum` used as a value")
+            }
             // The declaration behind the name, or the name itself, has the
             // error.
             Some(Definition::Item(_)) | None => Type::Error,
@@ -312,6 +319,8 @@ impl Checker<'_> {
             UnaryOp::Negate | UnaryOp::Plus => {
                 let text = if op == UnaryOp::Negate { "-" } else { "+" };
                 let side = (operand, self.value(body, operand));
+                // types #enums
+                let side = self.enum_as_value(side);
                 if !self.is_number(text, side) {
                     return Type::Error;
                 }
@@ -393,6 +402,11 @@ impl Checker<'_> {
     /// The type an operator gives for two sides that are already checked.
     // basics #operators
     fn operator(&mut self, op: BinaryOp, left: Side, right: Side) -> Type {
+        // types #enums
+        let (left, right) = match op {
+            BinaryOp::Equal | BinaryOp::NotEqual => (left, right),
+            _ => (self.enum_as_value(left), self.enum_as_value(right)),
+        };
         let both = (self.resolve(left.1), self.resolve(right.1));
         match op {
             BinaryOp::Add
@@ -540,6 +554,7 @@ impl Checker<'_> {
             | Type::Object(_)
             | Type::StringSet(_)
             | Type::Union(_)
+            | Type::Enum(_)
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -755,6 +770,10 @@ impl Checker<'_> {
                     Some(Definition::Global(_)) => not_assignable(format!("`{text}`")),
                     Some(Definition::Item(_)) | None => return (Type::Error, None),
                 }
+            }
+            // types #enums
+            Expr::Member { object, .. } if self.is_enum(*object) => {
+                not_assignable("a member of an `enum`".to_owned())
             }
             Expr::Member {
                 object,

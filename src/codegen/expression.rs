@@ -7,7 +7,7 @@ use crate::literal;
 use crate::names::{Definition, Global};
 use crate::source::Span;
 use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, PostfixOp, UnaryOp};
-use crate::types::Type;
+use crate::types::{EnumValue, Type};
 
 use super::generator::{Built, Generator};
 
@@ -142,6 +142,8 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Expr::Template { .. } => self.joined(id)?,
             Expr::Object(properties) => self.object_literal(id, properties)?,
+            // types #enums
+            Expr::Member { .. } if self.types.enum_member(id).is_some() => self.enum_member(id),
             Expr::Member {
                 object,
                 name,
@@ -361,6 +363,19 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(shifted.into())
     }
 
+    /// The value of an expression that names a member of an enum.
+    // types #enums
+    fn enum_member(&self, id: ExprId) -> BasicValueEnum<'ctx> {
+        match self.types.enum_member(id) {
+            Some(EnumValue::Number(number)) => self.context.f64_type().const_float(number).into(),
+            Some(EnumValue::String(string)) => {
+                let number = u64::from(string);
+                self.context.i32_type().const_int(number, false).into()
+            }
+            None => unreachable!("the checker accepts only a member the enum has"),
+        }
+    }
+
     /// Writes `===` when `equal`, and `!==` when not.
     pub(super) fn equal(
         &mut self,
@@ -370,6 +385,8 @@ impl<'ctx> Generator<'ctx, '_> {
         equal: bool,
     ) -> Built<IntValue<'ctx>> {
         match ty {
+            // types #enums
+            Type::Enum(of) => self.equal(self.types.kept_as(of), left, right, equal),
             Type::Number | Type::F32 => {
                 // `NaN` is equal to nothing, itself included.
                 let predicate = if equal {

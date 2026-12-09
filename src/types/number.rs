@@ -20,7 +20,9 @@ impl Checker<'_> {
             Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer".to_owned(),
             Type::Object(object) => self.object_described(object),
             Type::StringSet(set) => self.string_set_described(set),
-            ty @ (Type::Optional(_) | Type::Union(_)) => Self::with_article(&self.type_text(ty)),
+            ty @ (Type::Optional(_) | Type::Union(_) | Type::Enum(_)) => {
+                Self::with_article(&self.type_text(ty))
+            }
             ty => ty.described().to_owned(),
         }
     }
@@ -187,6 +189,11 @@ impl Checker<'_> {
                     self.conversions.insert(id, expected);
                 }
                 fits
+            }
+            // types #enums
+            (Type::Enum(of), Type::Number | Type::String) if self.enums.used_as(of) == expected => {
+                self.conversions.insert(id, expected);
+                true
             }
             // types #union-types
             (_, Type::Union(union)) => {

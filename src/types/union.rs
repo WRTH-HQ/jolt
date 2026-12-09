@@ -752,6 +752,8 @@ impl Checker<'_> {
                 names
             }
             Type::Object(_) => vec!["object"],
+            // types #enums
+            Type::Enum(of) => vec![name_of(self.enums.used_as(of))],
             ty => match Kind::of(ty) {
                 Some(kind) => vec![kind.name()],
                 None => return Type::Error,

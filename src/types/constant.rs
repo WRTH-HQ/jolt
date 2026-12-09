@@ -64,6 +64,8 @@ impl Checker<'_> {
             | Expr::Null
             | Expr::Name(_)
             | Expr::Error => return true,
+            // types #enums
+            Expr::Member { .. } if self.enum_members.contains_key(&id) => return true,
             Expr::Unary { operand, .. }
             | Expr::Postfix {
                 op: PostfixOp::NonNull,
