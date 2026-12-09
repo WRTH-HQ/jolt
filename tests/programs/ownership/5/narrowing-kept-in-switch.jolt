@@ -1,0 +1,16 @@
+// ownership #5: a `switch` that does not change the value keeps the check
+function show(count: number?, step: number) {
+  if (count !== null) {
+    switch (step) {
+      case 1:
+        // prints: 4
+        console.log(count * 2);
+    }
+    // prints: 3
+    console.log(count + 1);
+  }
+}
+
+function main() {
+  show(2, 1);
+}

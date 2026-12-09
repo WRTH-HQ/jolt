@@ -1,0 +1,15 @@
+// basics #switch: a literal in a `case` takes the type that is switched on
+function main() {
+  const level: u8 = 255;
+  const total: i64 = 9000000000;
+  switch (level) {
+    case 255:
+      // prints: full
+      console.log("full");
+  }
+  switch (total) {
+    case 9000000000:
+      // prints: large
+      console.log("large");
+  }
+}

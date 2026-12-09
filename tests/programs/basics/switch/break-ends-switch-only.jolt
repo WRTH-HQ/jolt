@@ -1,0 +1,13 @@
+// basics #switch: `break` in a `switch` leaves the loop around it running
+function main() {
+  let rounds = 0;
+  while (rounds < 3) {
+    switch (rounds) {
+      case 1:
+        break;
+    }
+    rounds += 1;
+  }
+  // prints: 3
+  console.log(rounds);
+}

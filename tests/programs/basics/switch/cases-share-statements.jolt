@@ -1,0 +1,15 @@
+// basics #switch: several cases in front of the same statements
+function kind(status: number): string {
+  switch (status) {
+    case 301:
+    case 302:
+    case 307:
+      return "moved";
+  }
+  return "other";
+}
+
+function main() {
+  // prints: moved moved other
+  console.log(kind(301), kind(307), kind(200));
+}

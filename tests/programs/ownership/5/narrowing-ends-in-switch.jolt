@@ -1,0 +1,12 @@
+// ownership #5: a case can start after another case changed the value
+function show(count: number?, step: number) {
+  if (count !== null) {
+    switch (step) {
+      case 1:
+        count = null;
+      case 2:
+        // error: type-mismatch
+        const twice: number = count;
+    }
+  }
+}

@@ -1,0 +1,10 @@
+// basics #functions: a `switch` with no `default` as the last statement
+function sign(n: number): number {
+  switch (n) {
+    case 0:
+      return 0;
+    case 1:
+      return 1;
+  }
+  // error: missing-return
+}

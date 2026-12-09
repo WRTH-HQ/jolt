@@ -1,0 +1,22 @@
+// basics #switch: a `switch` on a value that may be `null`
+function show(count: number?) {
+  switch (count) {
+    case null:
+      console.log("none");
+      break;
+    case 0:
+      console.log("zero");
+      break;
+    default:
+      console.log("some");
+  }
+}
+
+function main() {
+  // prints: none
+  show(null);
+  // prints: zero
+  show(0);
+  // prints: some
+  show(7);
+}

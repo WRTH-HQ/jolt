@@ -1,0 +1,16 @@
+// basics #switch: a `case` that is not of the type switched on
+function main() {
+  const level: u8 = 3;
+  const wide: i64 = 3;
+  switch (level) {
+    // error: type-mismatch
+    case "three":
+      break;
+    // error: literal-out-of-range
+    case 300:
+      break;
+    // error: type-mismatch
+    case wide:
+      break;
+  }
+}
