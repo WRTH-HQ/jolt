@@ -1,7 +1,9 @@
 use std::env;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, ExitCode};
+use std::process::{self, Command, ExitCode, ExitStatus};
 
 use jolt::compile::{self, BuildError};
 use jolt::format::{self, FormatError};
@@ -69,8 +71,7 @@ fn run(path: &str, arguments: &[&str]) -> ExitCode {
         .with_extension(env::consts::EXE_EXTENSION);
     let code = match build_to(path, &program, false) {
         Ok(()) => match Command::new(&program).args(arguments).status() {
-            // A program stopped by a signal has no code of its own.
-            Ok(status) => ExitCode::from(status.code().map_or(1, |code| code as u8)),
+            Ok(status) => ExitCode::from(code_of(status)),
             Err(error) => {
                 eprintln!("error: cannot run `{}`: {error}", program.display());
                 ExitCode::FAILURE
@@ -80,6 +81,22 @@ fn run(path: &str, arguments: &[&str]) -> ExitCode {
     };
     let _ = fs::remove_dir_all(&directory);
     code
+}
+
+/// The exit code of `jolt run` for a program that ended with `status`:
+/// the program's own. One that the system stopped has none, so that is
+/// reported, and the code is 128 and the number of the signal.
+// projects #commands
+fn code_of(status: ExitStatus) -> u8 {
+    if let Some(code) = status.code() {
+        return code as u8;
+    }
+    #[cfg(unix)]
+    if let Some(signal) = status.signal() {
+        eprintln!("error: the system stopped the program with signal {signal}");
+        return 128_u8.wrapping_add(signal as u8);
+    }
+    1
 }
 
 /// Builds `path` into `program`, reporting what goes wrong.
@@ -190,4 +207,20 @@ fn format_files(paths: &[&str], write: bool) -> ExitCode {
         return ExitCode::FAILURE;
     }
     finish(error_count)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::process::Command;
+
+    use super::code_of;
+
+    // projects #commands
+    #[test]
+    fn a_program_the_system_stopped_ends_with_128_and_the_signal() {
+        let stopped = Command::new("sh").args(["-c", "kill -SEGV $$"]).status();
+        assert_eq!(code_of(stopped.expect("`sh` runs")), 139);
+        let ended = Command::new("sh").args(["-c", "exit 70"]).status();
+        assert_eq!(code_of(ended.expect("`sh` runs")), 70);
+    }
 }
