@@ -3,6 +3,33 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.4
+
+Strings can be put together: `+` joins a string with a string, a number or
+a `boolean`, `+=` joins onto a variable, and a template string holds
+values in `${}`, where all three were `not-built-yet` before. A program can
+now build the text it prints. A string made while the program runs is
+freed when its last holder lets go, and the tests run every program with a
+check that each string was freed once and never used after that.
+
+feat:
+- count who holds a string and join strings (9f9eac8)
+- join strings with `+` and template strings (237f85d)
+
+fix:
+- free the string of an unused call to a function still being checked (b33daed)
+- read line ends, pairs and digit escapes in a string (cba5f5e)
+- let the memory check see a freed string being read (3a28b11)
+
+test:
+- check joined strings and run with the memory check (302b789)
+- check string escapes, line ends and unused calls (81381e2)
+
+docs:
+- say what `+` joins and what a template string takes (334545d)
+- list joined strings as built (f8bdd63)
+- say how a string reads line ends, pairs and digit escapes (3826bca)
+
 ## v0.1.3
 
 The bit operators work on the sized integers: `&`, `|`, `^`, `~`, `<<`,
