@@ -1,6 +1,8 @@
 # Objects, interfaces, classes and generics
 
-Status: design sketch. Nothing here is implemented yet.
+Status: object types, the objects written for them, their fields and `===`
+are checked and compiled. Everything from interfaces with methods on is a
+design sketch. See [where the work stands](roadmap.md#where-the-work-stands).
 
 ## Objects
 
@@ -23,12 +25,20 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
 - **Fixed fields.** An object has exactly the fields its type lists. Every
   field must be given except `T?` fields, which default to `null`. Fields
   cannot be added or deleted later.
+- **Fields are read and written with `.`**, as in `p.x`, `p.x = 3` and
+  `p.x += 1`. A `readonly` field gets its value when the object is made and
+  is never assigned after that.
+- **An object written where a type is asked for is checked against that
+  type**, field by field, so `{ x: 1 }` for a `{ x: i32 }` makes `x` an
+  `i32`. Where no type is asked for, the object's type is made from its
+  fields, and a whole-number literal in a field is a `number`.
 - **Stored inline.** An object is its fields laid out side by side, with no
   hidden header and no heap allocation of its own. A `Point[]` of 1000
   elements is one block of 16,000 bytes.
 - **Same shape, same type.** Two object types with the same field names and
   types are the same type, whatever they are called and whatever order the
-  fields are written in.
+  fields are written in. A `readonly` field and one that is not are
+  different fields.
 - **Nested objects** are stored inside their parent. A field that refers back
   to its own type must be a `Box`, which puts it on the heap:
   `next: Box<Node>?`. The compiler says so if it is missing.

@@ -1,6 +1,9 @@
 # Ownership in Jolt
 
-Status: design sketch. Nothing here is implemented yet.
+Status: design sketch. The compiler lends an object to the function it is
+passed to, and moves one out of a function that returns it; nothing else
+here is checked yet. See
+[where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt has no garbage collector. Every object has one owner, and everything
 else that touches it holds a **borrow**: a pointer to the object where it
