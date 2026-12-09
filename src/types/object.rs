@@ -665,7 +665,7 @@ impl Checker<'_> {
     /// The type that an object written at `id` is checked against where it
     /// is compared with a value of the type `compared`: the type of that
     /// value, when the object written has the fields of an object the value
-    /// can be, and no others.
+    /// can be, and no others. A field that may be `null` may be left out.
     // objects #equality
     pub(super) fn object_compared_with(&self, compared: Type, id: ExprId) -> Option<Type> {
         let Expr::Object(properties) = self.tree.expr(id) else {
@@ -691,7 +691,21 @@ impl Checker<'_> {
                 }
                 _ => false,
             };
-            self.objects.fields(object).len() == properties.len() && properties.iter().all(is_field)
+            let is_written = |field: &Field| {
+                properties.iter().any(|property| match &property.node {
+                    Property::Field {
+                        name: PropertyName::Name(name),
+                        ..
+                    }
+                    | Property::Shorthand { name, .. } => name.symbol == field.name,
+                    _ => false,
+                })
+            };
+            // types #optional
+            let is_given = |field: &Field| {
+                matches!(self.resolve(field.ty), Type::Optional(_)) || is_written(field)
+            };
+            properties.iter().all(is_field) && self.objects.fields(object).iter().all(is_given)
         };
         objects
             .into_iter()
