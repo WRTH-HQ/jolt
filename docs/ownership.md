@@ -1,8 +1,8 @@
 # Ownership in Jolt
 
-Status: design sketch. The compiler lends an object to the function it is
-passed to, and moves one out of a function that returns it; nothing else
-here is checked yet. See
+Status: being built. The compiler lends an object to the function it is
+passed to, moves one that is returned or kept, and reports a use after a
+move; nothing else here is checked yet. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt has no garbage collector. Every object has one owner, and everything
@@ -137,6 +137,29 @@ value out of another: you may move out of what you own, and that uses it up.
 | `{ ...order }`, `const { id, ...rest } = order` | `order` is owned | `order` is used up |
 | `for (const u of users) store.push(u)` | `users` is owned | `users` is used up |
 | `[...a, ...b]`, `a.concat(b)` on arrays of objects | `a` and `b` are owned | both are used up |
+
+A moved object is gone from its name on every way through the code that
+follows the move. One moved inside an `if` is not usable after the `if`,
+and one moved inside a loop is not usable in the loop's next turn. A `let`
+can be given a new object after its old one moved, and is usable again
+from there.
+
+```ts
+let draft: User = { name: "ada", age: 36 };
+if (ready) cache.latest = draft;
+console.log(draft.name);        // error: `draft` may have moved into `cache.latest`
+draft = { name: "bob", age: 41 };
+console.log(draft.name);        // fine: `draft` holds a new object
+```
+
+A function that keeps part of a parameter keeps the parameter: the whole
+argument moves in, and what the function does not keep is freed.
+
+```ts
+function adopt(cache: Cache, order: Order): void {
+  cache.latest = order.customer;     // `order` is `own`
+}
+```
 
 Something borrowed (a parameter that is not `own`, `this`, a field reached
 through either, the result of `get` or `find`) cannot be moved out of. Two
