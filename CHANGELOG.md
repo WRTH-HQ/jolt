@@ -3,6 +3,34 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.4
+
+A review of the ownership checks found programs that were accepted and
+then read freed memory or lost a change, and this release rejects them: an
+object passed twice behind an unrelated argument, an argument that moves
+an object the same call was already lent, and a name given a new object
+only in a later `case` or on the right of `||=`. Programs that were
+wrongly rejected are now accepted: a check such as `if (user.nick !==
+null)` holds past `console.log(user)` and `user.clone()`, a string passed
+on to a function that keeps objects is a copy, and code after `return`
+keeps nothing.
+
+fix:
+- read files to the end when tagging a release (1532301)
+- keep narrowing past console.log and clone (b6b7908)
+- refuse lending a picked or widened object unsafely (90129d0)
+- close gaps in move and call checks (03cf7b7)
+
+refactor:
+- places a name can stand for (16af5ad)
+
+test:
+- calls, cases and uses found in review (f8e940b)
+
+docs:
+- when a call uses what it is passed (4e82898)
+- note picked arguments and switch without default (cd03ebb)
+
 ## v0.2.3
 
 A `const` can now be a second name for an object or for a field of one:
