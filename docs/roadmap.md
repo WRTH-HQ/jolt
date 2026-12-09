@@ -249,9 +249,7 @@ out where the constant is used, so `const BIG: u8 = 200 + 100` is not a
 compile error, and stops the program where `BIG` is read.
 
 Of the unions, these are not built: one that holds objects beside other
-types, and objects told apart by a number, as `code: 200` would. Where `typeof x === "string"` is false on a `string | number |
-null`, `x` is a `number` only once `null` is ruled out too, and not yet a
-`number?` before that.
+types, and objects told apart by a number, as `code: 200` would.
 
 Of the optional types, `??=` does not take an object that has a name.
 
