@@ -171,7 +171,20 @@ cannot be built into a program.
 code.
 
 `console.log` writes its arguments on one line of the program's output,
-with a space between them.
+with a space between them. Each argument is written as it is: a `%d` in a
+string is written as those two characters, and no other argument takes its
+place. A value goes into text with `${}`.
+
+Node would put the next argument in place of a `%s`, `%d`, `%i`, `%f`,
+`%j`, `%o`, `%O` or `%c` in the first argument, and write a `%%` there as
+one `%`. So where the first of several arguments is text written in the call
+and holds one of them, the call is rejected:
+
+```ts
+console.log("%d items", count);    // error: `%d` is written as it is
+console.log(`${count} items`);     // fine
+console.log("100%", count);        // fine: `%` and a quote is none of them
+```
 
 `console`, `process.argv`, `process.env` and `process.exit` are available
 in the application's own code without an import, as in Node. A dependency
