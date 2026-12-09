@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.20
+
+A function can now take an object or `null`, as in `function show(user:
+User?)`, and is lent the caller's object like any other. An object kept
+under a narrower type can be passed where a wider one is asked for: a
+`User` to a `User?` parameter, a `Circle` to one that takes a `Shape`.
+With this, one function can serve every object of a union and a missing
+one too.
+
+feat:
+- parameters that take an object or null (e812118)
+
+test:
+- objects lent as a wider type (2845c5e)
+
+docs:
+- object lent as a wider type (bb0edf9)
+- object-or-null parameters built (fb8cb65)
+
 ## v0.1.19
 
 Three fixes from a review. A loop that changes a narrowed variable only
