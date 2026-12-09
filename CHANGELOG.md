@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.21
+
+A `.` can follow a `?.` in one chain, as in `user?.address.city`: it reads
+on only where there was a `user`, and the whole chain is `null` where
+there was none. A field deep inside an object that may be missing is now
+read in one expression.
+
+feat:
+- . after ?. in one chain (1c19e0a)
+
+test:
+- chains that stop at null (e2aefa5)
+
+docs:
+- a chain stops at the first null (7fa82ff)
+- . after ?. built (464d813)
+
 ## v0.1.20
 
 A function can now take an object or `null`, as in `function show(user:
