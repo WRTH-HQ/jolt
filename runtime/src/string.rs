@@ -177,6 +177,31 @@ pub unsafe extern "C" fn jolt_string_equal(
     u8::from(left == right)
 }
 
+/// Which of two strings comes first: below zero when `left` does, above
+/// zero when `right` does, and zero when they hold the same bytes. UTF-8
+/// keeps the order of code points, so the bytes are compared as they are.
+///
+/// # Safety
+///
+/// `left` must point to `left_length` readable bytes and `right` to
+/// `right_length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_compare(
+    left: *const u8,
+    left_length: usize,
+    right: *const u8,
+    right_length: usize,
+) -> i32 {
+    // SAFETY: the caller promises both ranges are readable.
+    let (left, right) = unsafe {
+        (
+            slice::from_raw_parts(left, left_length),
+            slice::from_raw_parts(right, right_length),
+        )
+    };
+    left.cmp(right) as i32
+}
+
 /// The pieces of a string that is being put together, by `+` or by a
 /// template string.
 pub struct Text(Vec<u8>);
@@ -253,7 +278,7 @@ pub unsafe extern "C" fn jolt_text_finish(text: *mut Text, result: *mut JoltStri
 mod tests {
     use std::slice;
 
-    use super::{jolt_string_release, jolt_string_retain, new};
+    use super::{jolt_string_compare, jolt_string_release, jolt_string_retain, new};
 
     // types #strings
     #[test]
@@ -281,5 +306,20 @@ mod tests {
             jolt_string_release(string.start);
             jolt_string_release(string.start);
         }
+    }
+
+    // types #strings
+    #[test]
+    fn strings_are_ordered_by_code_point() {
+        let compare = |left: &str, right: &str| {
+            // SAFETY: both ranges are the bytes of a `&str`.
+            unsafe { jolt_string_compare(left.as_ptr(), left.len(), right.as_ptr(), right.len()) }
+        };
+        assert!(compare("Zoo", "apple") < 0);
+        assert!(compare("app", "apple") < 0);
+        assert!(compare("apply", "apple") > 0);
+        assert_eq!(compare("same", "same"), 0);
+        // In UTF-16 the second of these comes first.
+        assert!(compare("\u{ffff}", "\u{1f600}") < 0);
     }
 }

@@ -21,7 +21,7 @@ pub use integer::jolt_integer_power;
 pub use memory::jolt_end;
 pub use number::jolt_number_power;
 pub use string::{
-    JoltString, Text, jolt_string_equal, jolt_string_release, jolt_string_retain,
-    jolt_text_add_boolean, jolt_text_add_integer, jolt_text_add_number, jolt_text_add_string,
-    jolt_text_add_unsigned, jolt_text_finish, jolt_text_new,
+    JoltString, Text, jolt_string_compare, jolt_string_equal, jolt_string_release,
+    jolt_string_retain, jolt_text_add_boolean, jolt_text_add_integer, jolt_text_add_number,
+    jolt_text_add_string, jolt_text_add_unsigned, jolt_text_finish, jolt_text_new,
 };
