@@ -1,0 +1,7 @@
+// types #optional: the value of `??=` fits what the target holds
+function main() {
+  let name: string? = null;
+  // error: type-mismatch
+  name ??= 5;
+  console.log(name);
+}

@@ -1,0 +1,20 @@
+// types #optional: after `??=` with a value that is never `null`, the target is narrowed
+type Point = { x: number; y: number };
+type User = { name: string; nick: string? };
+
+function main() {
+  let count: number? = null;
+  count ??= 4;
+  // prints: 5
+  console.log(count + 1);
+
+  let point: Point? = null;
+  point ??= { x: 1, y: 2 };
+  // prints: 3
+  console.log(point.x + point.y);
+
+  const user: User = { name: "ada", nick: null };
+  user.nick ??= user.name + "!";
+  // prints: ada!?
+  console.log(user.nick + "?");
+}

@@ -1,0 +1,19 @@
+// types #strings: a string that `??=` stores, or does not store, is freed
+type User = { name: string; nick: string? };
+
+function nick(user: User): string {
+  return user.nick ?? "none";
+}
+
+function main() {
+  const user: User = { name: "ada", nick: null };
+  user.nick ??= user.name + "!";
+  user.nick ??= user.name + "?";
+  // prints: ada!
+  console.log(nick(user));
+
+  let text: string? = null;
+  const joined = (text ??= "a" + "b") + "c";
+  // prints: abc
+  console.log(joined);
+}

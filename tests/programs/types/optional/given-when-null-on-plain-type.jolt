@@ -1,0 +1,7 @@
+// types #optional: `??=` on a value that is never `null`
+function main() {
+  let count = 5;
+  // error: never-null
+  count ??= 1;
+  console.log(count);
+}

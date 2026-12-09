@@ -1,0 +1,20 @@
+// types #optional: `??=` gives a value only to what holds `null`
+function fallback(): string {
+  console.log("asked");
+  return "guest";
+}
+
+function main() {
+  let name: string? = null;
+  // prints: asked
+  name ??= fallback();
+  // prints: guest
+  console.log(name);
+  name ??= fallback();
+  // prints: guest
+  console.log(name);
+
+  let count: number? = 3;
+  // prints: 3
+  console.log(count ??= 4);
+}
