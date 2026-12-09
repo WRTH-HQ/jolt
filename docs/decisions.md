@@ -118,6 +118,8 @@ principle it follows.
 | A `T?` as text | `console.log` prints `null`. `+` beside a string and `${}` do not take a `T?`. | `"Hello " + name` printing `Hello null` is a bug nobody asked for (2). |
 | `null` as a first value | `let x = null` is an error; the type is written, as in `let x: number? = null`. | `null` alone gives the variable no type, and every type has a fixed layout. |
 | `switch` cases | Each case is a block of its own, so a `let` in one case is not visible in the next. | A case that is jumped to would read a variable that never got its value (3). The error is at compile time, so nothing differs silently (2). |
+| `T \| null` | Accepted, and the same type as `T?`. | Every TypeScript file writes it (1). |
+| A string literal as a first value | `const order = "asc"` is a `string`. A fixed set of strings is a type only where one is written: `const order: Order = "asc"`. | TypeScript gives `const` the literal's type and `let` a `string`, and one literal with two types depending on the keyword is a rule to learn (5). The error names the type to write. |
 | Unions | The field that tells the cases apart cannot be assigned. | Assigning it would relabel the data without changing it (3). |
 | Views | `view(a, b)` gives a `View<T>`, a window that can change the original and cannot grow. | Zero-copy access to part of a buffer without confusing it with an array. |
 | `Map` and `Set` | Keep insertion order, as in JavaScript. Keys match by contents. | Iteration order is something programs come to depend on (2). Content keys follow from `===`. |

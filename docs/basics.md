@@ -189,6 +189,10 @@ switch (status) {
   that type.
 - **No two cases hold the same literal, and there is one `default`.** A
   second one could never run.
+- **A `switch` with a `default` always runs one of its cases.** So does
+  one with a case for `true` and one for `false`, and one with a case for
+  each string of a [fixed set](types.md#a-fixed-set-of-strings). A function
+  may end with such a `switch` when every case returns.
 - **Each case is a block of its own.** A `let` or `const` in a case ends
   with that case, and the next case cannot use it. In TypeScript the whole
   `switch` is one block, so a case can read a variable that was never

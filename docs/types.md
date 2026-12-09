@@ -219,7 +219,7 @@ Every variable must be initialized before it is read, so there is no
 ## Optional: `T?`
 
 `T?` means `T | null`. It is part of the type and works everywhere a type
-does.
+does. `T | null` written out is the same type.
 
 ```ts
 type User = {
@@ -346,8 +346,42 @@ function area(s: Shape): number {
 - A `switch` over a union must cover every case, or the code does not
   compile. Adding a case to `Shape` points out every `switch` that needs
   updating.
-- A string literal union such as `"asc" | "desc"` compiles to a small
-  integer. `enum` works as in TypeScript.
+- `enum` works as in TypeScript.
+
+### A fixed set of strings
+
+A string literal is also a type, whose only value is that string, and a
+union of them is a type with exactly those values:
+
+```ts
+type Order = "asc" | "desc";
+
+function describe(order: Order): string {
+  switch (order) {
+    case "asc": return "smallest first";
+    case "desc": return "largest first";
+  }
+}
+
+describe("asc");               // fine
+describe("up");                // error: expected an `Order`, found the string `"up"`
+```
+
+- **A literal that is one of the strings fits.** So does a value whose
+  type has some of the same strings and no others. A `string` does not,
+  whatever it holds when the program runs, and neither does a variable
+  that got a literal without a type: `const order = "asc"` is a `string`,
+  and `const order: Order = "asc"` is an `Order`.
+- **It is a `string` wherever one is asked for.** It can be printed,
+  joined, put in order and given to a `string` variable or parameter.
+- **`===` with a literal that is not one of the strings is a compile
+  error.** The two could never be equal.
+- **A `switch` on it has a case for each string, or a `default`.** Adding
+  a string to `Order` then points out every `switch` that needs a case.
+  When each string has a case, nothing runs on past the `switch` unless a
+  case leaves it with `break` or reaches its end.
+- **It is stored as a small integer.** Comparing two is comparing two
+  numbers, and no text is copied or counted.
 
 ## Arrays, `Map` and `Set`
 
