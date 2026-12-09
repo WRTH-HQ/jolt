@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.11
+
+A type can be a union of numbers, strings and booleans, such as `string |
+number`. A value of either type fits it, `typeof` tells which one it
+holds, and a check such as `typeof x === "string"` narrows the value in
+both branches, as in TypeScript. Before a check a union can be compared,
+printed and joined into a string. A union that holds an object is still to
+come.
+
+feat:
+- unions of values, narrowed by typeof (2206768)
+
+test:
+- unions of values and typeof (f72a794)
+
+docs:
+- unions of values and typeof (33f2c5c)
+- unions of values built (d19bec7)
+
 ## v0.1.10
 
 A `const` at the top of a file now works: a number, a string, a boolean,
