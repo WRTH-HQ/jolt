@@ -301,6 +301,10 @@ user!.name;                       // checked at run time; stops if null
   not `null`, and so does the code after the `switch` when that case
   leaves the function. `count += 1` and `count++` leave `count` a number,
   so the check holds after them, in a loop as well.
+- **A chain stops at the first `null`.** In `user?.address.city`, the `.`
+  after the `?.` reads on only where there was a `user`, and the whole
+  chain is `null` where there was none. A field that may itself be `null`
+  takes its own `?.`: `user?.work?.city`.
 - **Giving a value when there is none.** `x ??= value` gives `x` the value
   only when `x` is `null`, and works the value out only then. After it `x`
   is narrowed, unless the value itself may be `null`.
