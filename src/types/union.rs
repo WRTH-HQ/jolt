@@ -443,11 +443,12 @@ impl Checker<'_> {
 
     /// The object type of a union that an object literal with these
     /// properties makes: the one object the union holds, or the one that
-    /// has the value the literal writes out for a field that tells its
-    /// objects apart.
+    /// has the value the literal gives a field that tells its objects
+    /// apart, written out or held by a variable that a check has shown.
     // types #union-types
     pub(super) fn object_made_for(
-        &self,
+        &mut self,
+        body: &mut Body,
         expected: Type,
         properties: &[Placed<Property>],
     ) -> Option<Object> {
@@ -456,21 +457,44 @@ impl Checker<'_> {
             return Some(only);
         }
         self.told_by(expected)?;
-        let made_with = |name: Symbol, value: ExprId| {
-            let value = self.literal_told(value)?;
-            let mut held = self.told_among(&objects, name)?.into_iter();
-            match held.find_map(|(member, told)| (told == value).then_some(member))? {
-                Type::Object(object) => Some(object),
-                _ => None,
+        for property in properties {
+            let (name, value) = match &property.node {
+                Property::Field {
+                    name: PropertyName::Name(name),
+                    value,
+                }
+                | Property::Shorthand { name, value } => (*name, *value),
+                _ => continue,
+            };
+            let Some(held) = self.told_among(&objects, name.symbol) else {
+                continue;
+            };
+            let told = match self.literal_told(value) {
+                Some(told) => Some(told),
+                None => self.string_shown(body, value),
+            };
+            let mut held = held.into_iter();
+            let made = held.find_map(|(member, of)| (Some(of) == told).then_some(member));
+            if let Some(Type::Object(object)) = made {
+                return Some(object);
             }
-        };
-        properties.iter().find_map(|property| match &property.node {
-            Property::Field {
-                name: PropertyName::Name(name),
-                value,
-            } => made_with(name.symbol, *value),
+        }
+        None
+    }
+
+    /// The one string that the variable or the field `value` names has
+    /// been shown to hold.
+    fn string_shown(&mut self, body: &mut Body, value: ExprId) -> Option<Told> {
+        self.path(value)?;
+        // The literal reads the value again as its field, and reports
+        // there what is wrong with it.
+        let reported = self.diagnostics.len();
+        let ty = self.value(body, value);
+        self.diagnostics.truncate(reported);
+        match self.resolve(ty) {
+            Type::StringSet(set) => self.string_sets.only_string(set).map(Told::String),
             _ => None,
-        })
+        }
     }
 
     /// The object of the union of objects `ty` that has the literal

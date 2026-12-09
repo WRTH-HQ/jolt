@@ -177,7 +177,7 @@ impl Checker<'_> {
             Expr::Object(properties) => {
                 let expected = match expected.map(|expected| self.without_null(expected)) {
                     Some(Type::Object(object)) => Some(object),
-                    Some(expected) => self.object_made_for(expected, properties),
+                    Some(expected) => self.object_made_for(body, expected, properties),
                     None => None,
                 };
                 self.object_literal(body, id, properties, expected)
