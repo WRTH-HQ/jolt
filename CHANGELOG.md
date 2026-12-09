@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.31
+
+`console.log` writes a `%d` as it is, and the compiler now says so: a call
+whose first of several arguments is text with a `%s`, `%d` or the like, or
+a `%%`, is rejected with the name `format-in-log` and told to use `${}`.
+Before, such a call compiled and printed other text than the same code
+prints in Node.
+
+feat:
+- reject a %d format in console.log (e5a8276)
+
+test:
+- cover % in console.log (60608c0)
+
+docs:
+- say console.log writes a %d as it is (b3d88c7)
+
 ## v0.1.30
 
 An object written after `===` or `!==` is now checked against the type of
