@@ -546,6 +546,21 @@ impl Checker<'_> {
         }
     }
 
+    /// The assignment whose value one side of a check asks about: the
+    /// side itself, or what it reads a field of or takes the `typeof`, as
+    /// in `(shape = next()).kind === "circle"`.
+    fn assignment_checked(&self, id: ExprId) -> Option<ExprId> {
+        match self.tree.expr(id) {
+            Expr::Assign { .. } => Some(id),
+            Expr::Member { object: value, .. }
+            | Expr::Unary {
+                op: UnaryOp::Typeof,
+                operand: value,
+            } => self.assignment_checked(*value),
+            _ => None,
+        }
+    }
+
     /// Drops from what `left === right` shows the facts that working out
     /// the two sides ends. A fact about the path one side assigns holds
     /// for the value given there, so only the other side's changes after
@@ -557,8 +572,8 @@ impl Checker<'_> {
             changes
         };
         let assigns = |id: ExprId, path: &Path| {
-            matches!(self.tree.expr(id), Expr::Assign { .. })
-                && self.checked_path(id).as_ref() == Some(path)
+            let assignment = self.assignment_checked(id);
+            assignment.and_then(|id| self.checked_path(id)).as_ref() == Some(path)
         };
         let (by_left, by_right) = (changes_in(left), changes_in(right));
         facts.retain(|fact| {
