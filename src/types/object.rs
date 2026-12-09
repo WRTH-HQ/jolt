@@ -774,7 +774,7 @@ impl Checker<'_> {
             let Some(&found) = self.exprs.get(&argument.value) else {
                 continue;
             };
-            if !self.holds_object(found) || self.is_new_object(argument.value) {
+            if !self.holds_object(found) || self.is_of_new_object(argument.value) {
                 continue;
             }
             let span = self.tree.expr_span(argument.value);
@@ -929,6 +929,19 @@ impl Checker<'_> {
                 operand,
             } => self.is_new_object(*operand),
             _ => false,
+        }
+    }
+
+    /// Whether the value of the expression is a new object or a part of
+    /// one, as `load().home` is: nothing with a name holds it.
+    fn is_of_new_object(&self, id: ExprId) -> bool {
+        match self.tree.expr(id) {
+            Expr::Member { object, .. } => self.is_of_new_object(*object),
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } => self.is_of_new_object(*operand),
+            _ => self.is_new_object(id),
         }
     }
 
