@@ -1,0 +1,34 @@
+// types #optional: a value equal to one that is never `null` is not `null`
+type User = { name: string; age: number? };
+
+function same(left: number?, right: number): number {
+  if (left === right) {
+    return left + 1;
+  }
+  return 0;
+}
+
+function known(first: string?, second: string?): string {
+  if (first !== null && second === first) {
+    return second + "=" + first;
+  }
+  return "differ";
+}
+
+function main() {
+  // prints: 4
+  console.log(same(3, 3));
+  // prints: 0
+  console.log(same(null, 3));
+  // prints: a=a
+  console.log(known("a", "a"));
+  // prints: differ
+  console.log(known(null, null));
+  const user: User = { name: "ada", age: 36 };
+  if (user.age !== 36) {
+    console.log("other");
+  } else {
+    // prints: 37
+    console.log(user.age + 1);
+  }
+}

@@ -1,0 +1,12 @@
+// types #optional: a value equal to one that may be `null` may be `null`
+function same(left: number?, right: number?): number {
+  if (left === right) {
+    // error: invalid-operand
+    return left + 1;
+  }
+  return 0;
+}
+
+function main() {
+  console.log(same(null, null));
+}

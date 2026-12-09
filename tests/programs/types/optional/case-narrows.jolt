@@ -1,0 +1,36 @@
+// types #optional: the cases of a `switch` narrow the value it is on
+function label(count: number?): string {
+  switch (count) {
+    case null:
+      return "none";
+    case 1:
+      return "one, then " + (count + 1);
+    default:
+      return "many: " + count * 2;
+  }
+}
+
+function greet(name: string?): string {
+  switch (name) {
+    case "ada":
+      return name + "!";
+    case null:
+      return "nobody";
+  }
+  return "hello " + name;
+}
+
+function main() {
+  // prints: none
+  console.log(label(null));
+  // prints: one, then 2
+  console.log(label(1));
+  // prints: many: 8
+  console.log(label(4));
+  // prints: ada!
+  console.log(greet("ada"));
+  // prints: nobody
+  console.log(greet(null));
+  // prints: hello bob
+  console.log(greet("bob"));
+}

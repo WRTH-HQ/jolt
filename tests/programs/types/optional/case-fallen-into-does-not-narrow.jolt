@@ -1,0 +1,25 @@
+// types #optional: a case that the one before runs into does not narrow
+function label(count: number?): number {
+  switch (count) {
+    case null:
+    case 1:
+      // error: invalid-operand
+      return count + 1;
+  }
+  return 0;
+}
+
+function after(count: number?): number {
+  switch (count) {
+    case null:
+      break;
+    case 1:
+      return 1;
+  }
+  // error: invalid-operand
+  return count + 1;
+}
+
+function main() {
+  console.log(label(null) + after(null));
+}
