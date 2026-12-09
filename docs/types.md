@@ -277,9 +277,19 @@ user!.name;                       // checked at run time; stops if null
   A check holds until the value might have changed: see
   [rule 5](ownership.md#rule-5-while-a-borrow-is-in-use-its-source-is-protected).
   Giving a variable a value that is not `null` narrows it as a check does.
-- **Only on a `T?`.** `x!`, `x?.y`, `x ?? y` and a comparison with `null`
-  are compile errors when the type of `x` is not a `T?`. Each would do
-  nothing. On a `T?` they are always allowed, narrowed or not.
+- **Giving a value when there is none.** `x ??= value` gives `x` the value
+  only when `x` is `null`, and works the value out only then. After it `x`
+  is narrowed, unless the value itself may be `null`.
+
+```ts
+let name: string? = find(42)?.name;
+name ??= "guest";
+name.length;                      // ok: `name` is a string here
+```
+
+- **Only on a `T?`.** `x!`, `x?.y`, `x ?? y`, `x ??= y` and a comparison
+  with `null` are compile errors when the type of `x` is not a `T?`. Each
+  would do nothing. On a `T?` they are always allowed, narrowed or not.
 - **Comparing.** `a === b` on two `T?` values is true when both are `null`,
   or when neither is and the two values are equal. A `T?` is compared with
   a `T` the same way.
