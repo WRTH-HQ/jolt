@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::names::{Definition, VariableId};
+use crate::names::{Definition, Global, VariableId};
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind,
     PostfixOp, Property, PropertyName, Stmt, StmtId, UnaryOp,
@@ -1017,8 +1017,10 @@ impl Checker<'_> {
                 self.changes_in_expr(*index, changes);
             }
             Expr::Call { callee, args, .. } | Expr::New { callee, args, .. } => {
+                let only_reads = self.only_reads(*callee);
                 // A method can change the object it is called on.
                 if let Expr::Member { object, .. } = self.tree.expr(*callee)
+                    && !only_reads
                     && let Some(path) = self.lent_path(*object)
                 {
                     self.lent_out(changes, &path);
@@ -1030,6 +1032,7 @@ impl Checker<'_> {
                             self.lent_out(changes, &path);
                         }
                     }
+                    _ if only_reads => {}
                     _ => {
                         for path in args.iter().filter_map(|arg| self.lent_path(arg.value)) {
                             self.lent_out(changes, &path);
@@ -1041,6 +1044,17 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    /// Whether a call of `callee` is one of the language's own that
+    /// changes neither the object it is called on nor its arguments:
+    /// `console.log` and the like, `clone` and `div`.
+    fn only_reads(&self, callee: ExprId) -> bool {
+        let Expr::Member { object, name, .. } = self.tree.expr(callee) else {
+            return false;
+        };
+        self.names.definition(*object) == Some(Definition::Global(Global::Console))
+            || matches!(self.tree.text(name.symbol), "clone" | "div")
     }
 
     fn changes_in_target(&self, target: ExprId, changes: &mut Changes) {
