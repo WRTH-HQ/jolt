@@ -251,8 +251,7 @@ out where the constant is used, so `const BIG: u8 = 200 + 100` is not a
 compile error, and stops the program where `BIG` is read.
 
 Of the unions, these are not built: one that holds objects beside other
-types, and objects told apart by a number or a `boolean` as `ok: true`
-would. Where `typeof x === "string"` is false on a `string | number |
+types, and objects told apart by a number, as `code: 200` would. Where `typeof x === "string"` is false on a `string | number |
 null`, `x` is a `number` only once `null` is ruled out too, and not yet a
 `number?` before that. Where a check rules out one string of a set of
 several, as `w !== "auto"` does on a `"auto" | "full" | number`, `w` keeps
