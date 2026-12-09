@@ -252,9 +252,7 @@ compile error, and stops the program where `BIG` is read.
 Of the unions, one that holds an object and may be `null` is narrowed by
 a check only where another check has ruled `null` out.
 
-Of the optional types, `??=` does not take an object that has a name, and
-the right side of `??` cannot be a string that a check has ruled out of the
-left side.
+Of the optional types, `??=` does not take an object that has a name.
 
 Of the enums, a member whose value is worked out, as in `1 << 2`, an enum
 as one of the types of a union, and an enum used as a value, as in
