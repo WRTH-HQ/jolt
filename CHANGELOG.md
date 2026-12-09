@@ -3,6 +3,21 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.42
+
+`console.log(user, rename(user))` now prints `user` with its new name, as
+TypeScript does. Before, the object was printed as it was before the call
+that changed it.
+
+fix:
+- print object with changes of later arguments (2f25b00)
+
+test:
+- object changed by a later argument (2bef26b)
+
+docs:
+- object printed after every argument is worked out (6ee8de5)
+
 ## v0.1.41
 
 A union can now hold objects beside other types, as in `Point | string`.
