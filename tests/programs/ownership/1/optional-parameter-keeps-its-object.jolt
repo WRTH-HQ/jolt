@@ -1,0 +1,14 @@
+// ownership #1: a parameter that holds an object or `null` is not given a new one
+type User = { name: string };
+
+function reset(user: User?) {
+  // error: not-assignable
+  user = null;
+}
+
+function fill(user: User?) {
+  // error: not-assignable
+  user ??= { name: "x" };
+}
+
+function main() {}

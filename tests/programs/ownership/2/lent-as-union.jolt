@@ -1,0 +1,37 @@
+// ownership #2: a function that takes a union of objects is lent an object kept as one of them
+type Circle = { kind: "circle"; radius: number };
+type Square = { kind: "square"; side: number };
+type Shape = Circle | Square;
+
+function grow(shape: Shape) {
+  if (shape.kind === "circle") {
+    shape.radius *= 2;
+  } else {
+    shape.side += 1;
+  }
+}
+
+function area(shape: Shape?): number {
+  if (!shape) {
+    return 0;
+  }
+  switch (shape.kind) {
+    case "circle":
+      return shape.radius * shape.radius * 3;
+    case "square":
+      return shape.side * shape.side;
+  }
+}
+
+function main() {
+  const circle: Circle = { kind: "circle", radius: 2 };
+  grow(circle);
+  // prints: 4
+  console.log(circle.radius);
+  // prints: 48 0 9
+  console.log(area(circle), area(null), area({ kind: "square", side: 3 }));
+  const shape: Shape = { kind: "square", side: 1 };
+  grow(shape);
+  // prints: 4
+  console.log(area(shape));
+}

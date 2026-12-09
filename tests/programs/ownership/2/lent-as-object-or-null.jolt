@@ -1,0 +1,46 @@
+// ownership #2: a function that takes an object or `null` is lent the caller's object
+type User = { name: string; nick: string? };
+type Team = { lead: User?; second: User };
+
+function show(user: User?): string {
+  if (user === null) {
+    return "nobody";
+  }
+  user.name += "!";
+  return user.name;
+}
+
+function nick(user: User?): string {
+  return user?.nick ?? "none";
+}
+
+function pass(user: User?): string {
+  return show(user) + "/" + nick(user);
+}
+
+function main() {
+  const ada: User = { name: "ada", nick: "a" };
+  // prints: ada! ada!
+  console.log(show(ada), ada.name);
+  // prints: nobody new!
+  console.log(show(null), show({ name: "new", nick: null }));
+  let maybe: User? = null;
+  // prints: nobody
+  console.log(show(maybe));
+  maybe = { name: "bob", nick: null };
+  // prints: bob! bob!
+  console.log(show(maybe), maybe.name);
+  // prints: none a none
+  console.log(nick(), nick(ada), nick(maybe));
+
+  const team: Team = { lead: null, second: { name: "cy", nick: "c" } };
+  // prints: nobody cy! cy!
+  console.log(show(team.lead), show(team.second), team.second.name);
+  team.lead = { name: "di", nick: null };
+  // prints: di!/none cy!!/c nobody/none
+  console.log(pass(team.lead), pass(team.second), pass(null));
+  if (team.lead !== null) {
+    // prints: di!! di!!
+    console.log(show(team.lead), team.lead.name);
+  }
+}

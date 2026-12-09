@@ -1,0 +1,20 @@
+// types #strings: the strings of an object lent as a wider type are freed once
+type Tag = { kind: "tag"; label: string };
+type Note = { kind: "note"; text: string };
+type Item = Tag | Note;
+
+function relabel(item: Item?) {
+  if (item !== null && item.kind === "tag") {
+    item.label = item.label + "!";
+  }
+}
+
+function main() {
+  const tag: Tag = { kind: "tag", label: "a" + "b" };
+  relabel(tag);
+  relabel(tag);
+  // prints: ab!!
+  console.log(tag.label);
+  relabel({ kind: "note", text: "n" + "o" });
+  relabel(null);
+}
