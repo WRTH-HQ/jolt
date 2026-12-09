@@ -1,0 +1,17 @@
+// types #optional: after a `switch` one of whose cases gave the variable `null`
+function step(count: number?, how: number): number {
+  if (count !== null) {
+    switch (how) {
+      case 0:
+        count = null;
+        break;
+      case 1:
+        break;
+    }
+    // error: invalid-operand
+    return count + 1;
+  }
+  return -1;
+}
+
+function main() {}
