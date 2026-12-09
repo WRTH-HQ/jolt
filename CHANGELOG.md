@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.14
+
+A `let` can be declared without a value when its type is written, as in
+`let label: string;`, and given one later in an `if` or a `switch`. The
+compiler follows every way to a read, and one that arrives without a value
+is a compile error. After a `switch` whose cases all give a value, or all
+narrow a variable, that now holds.
+
+feat:
+- let declared without a value (18a06cb)
+
+test:
+- let declared without a value (c7e1c79)
+
+docs:
+- let declared without a value (6e3eed0)
+- let without a value built (59b128f)
+
 ## v0.1.13
 
 Four faults found by review are fixed. A value could be read as not `null`
