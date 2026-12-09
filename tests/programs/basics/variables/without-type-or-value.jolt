@@ -1,0 +1,7 @@
+// basics #variables: a variable with no value has a written type
+function main() {
+  // error: variable-needs-type
+  let later;
+  let count: number;
+  count = 1;
+}

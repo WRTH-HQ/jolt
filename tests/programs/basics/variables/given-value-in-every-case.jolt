@@ -1,0 +1,24 @@
+// basics #variables: a `switch` whose every case gives the variable a value
+function name(kind: "a" | "b" | "c"): string {
+  let out: string;
+  let n: u8;
+  switch (kind) {
+    case "a":
+      out = "first";
+      n = 1;
+      break;
+    case "b":
+      out = "second";
+      n = 2;
+      break;
+    default:
+      out = "other";
+      n = 3;
+  }
+  return out + n;
+}
+
+function main() {
+  // prints: first1 second2 other3
+  console.log(name("a"), name("b"), name("c"));
+}

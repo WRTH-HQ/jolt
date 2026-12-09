@@ -1,0 +1,15 @@
+// basics #variables: a way that leaves the function does not have to give a value
+function half(n: number): number {
+  let result: number;
+  if (n > 0) {
+    result = n / 2;
+  } else {
+    return 0;
+  }
+  return result;
+}
+
+function main() {
+  // prints: 2 0
+  console.log(half(4), half(-4));
+}

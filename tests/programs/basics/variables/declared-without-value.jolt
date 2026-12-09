@@ -1,0 +1,22 @@
+// basics #variables: a `let` declared without a value is given one on every way to the read
+function label(count: number): string {
+  let label: string;
+  if (count > 1) {
+    label = "many";
+  } else {
+    label = "one";
+  }
+  return label;
+}
+
+function main() {
+  // prints: one many
+  console.log(label(1), label(3));
+  let total: number;
+  total = 0;
+  for (let i = 0; i < 4; i++) {
+    total += i;
+  }
+  // prints: 6
+  console.log(total);
+}

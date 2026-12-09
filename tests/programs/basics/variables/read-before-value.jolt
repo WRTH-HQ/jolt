@@ -1,0 +1,33 @@
+// basics #variables: a read that a way without a value can reach
+function check(flag: boolean, kind: "a" | "b") {
+  let size: number;
+  if (flag) {
+    size = 2;
+  }
+  // error: used-before-assigned
+  console.log(size);
+  let count: number;
+  // error: used-before-assigned
+  count += 1;
+  let steps: number;
+  // error: used-before-assigned
+  steps++;
+  let last: number;
+  while (flag) {
+    last = 1;
+  }
+  // error: used-before-assigned
+  console.log(last);
+  let picked: number;
+  switch (kind) {
+    case "a":
+      picked = 1;
+      break;
+    case "b":
+      break;
+  }
+  // error: used-before-assigned
+  console.log(picked);
+}
+
+function main() {}

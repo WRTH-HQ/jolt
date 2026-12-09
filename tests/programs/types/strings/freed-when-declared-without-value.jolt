@@ -1,0 +1,23 @@
+// types #strings: a variable declared without a value frees what it was given, and nothing when it was given nothing
+type Point = { x: number; name: string };
+
+function run(flag: boolean, text: string) {
+  let s: string;
+  let p: Point;
+  let id: string | number;
+  let maybe: string?;
+  if (flag) {
+    s = text + "?";
+    p = { x: 1, name: text + "p" };
+    id = text + "i";
+    maybe = text + "m";
+    // prints: text? textp texti textm
+    console.log(s, p.name, id, maybe);
+  }
+}
+
+function main() {
+  const text = "te" + "xt";
+  run(true, text);
+  run(false, text);
+}
