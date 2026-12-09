@@ -1,0 +1,15 @@
+// types #union-types: the telling field compared with the string of an object that a check ruled out
+type Shape =
+  | { kind: "circle"; r: number }
+  | { kind: "square"; side: number }
+  | { kind: "dot" };
+
+function area(s: Shape): number {
+  if (s.kind === "dot") {
+    return 0;
+  }
+  // error: type-mismatch
+  return s.kind === "dot" ? 1 : 2;
+}
+
+function main() {}

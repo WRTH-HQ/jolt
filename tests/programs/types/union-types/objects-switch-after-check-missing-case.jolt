@@ -1,0 +1,19 @@
+// types #union-types: after a check, a `switch` on the telling field without a case for an object that is left
+type Reply =
+  | { code: 200; body: string }
+  | { code: 404 }
+  | { code: 301; to: string };
+
+function describe(reply: Reply): string {
+  if (reply.code === 404) {
+    return "not found";
+  }
+  // error: missing-case
+  switch (reply.code) {
+    case 200:
+      return reply.body;
+  }
+  return "other";
+}
+
+function main() {}
