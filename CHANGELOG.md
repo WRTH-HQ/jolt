@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.16
+
+`typeof` now takes a value that may be `null`, and gives `"object"` for
+`null` as JavaScript does. A check such as `typeof id === "string"` on a
+`string | number | null` shows that `id` is a string and not `null`, so
+such a value can be told apart with `if` or `switch` without a separate
+check for `null` first.
+
+feat:
+- typeof on a value that may be null (2bb8d2f)
+
+test:
+- typeof on a value that may be null (4679f12)
+
+docs:
+- typeof null is "object" (bcd97f4)
+- typeof of value or null built (c9c9354)
+
 ## v0.1.15
 
 `x ??= value` is built: it gives `x` the value only when `x` holds `null`,
