@@ -45,105 +45,17 @@ impl Checker<'_> {
     /// Reports a `%d` or the like in text written as the first of several
     /// arguments of `console.log`: it is written as it is, and the same
     /// call written for Node would put the next argument in its place.
-    /// The text may be joined from pieces written in the call, and each
-    /// result of a `? :` is looked at as the first argument would be.
+    /// The text may be joined from pieces written in the call, or chosen
+    /// from them with `? :`.
     // projects #the-program-entry
     pub(super) fn no_format_in_log(&mut self, method: &str, first: ExprId) {
-        let mut pieces = Vec::new();
-        self.written_text(method, first, &mut pieces);
-        let mut run: Vec<WrittenText> = Vec::new();
-        for piece in pieces.into_iter().chain([None]) {
-            match piece {
-                Some(piece) => run.push(piece),
-                None => {
-                    if self.format_in_run(method, &run) {
-                        return;
-                    }
-                    run.clear();
-                }
-            }
-        }
-    }
-
-    /// The pieces of text that `id` joins, in order, with `None` where a
-    /// value that is not written out comes between them.
-    fn written_text(&mut self, method: &str, id: ExprId, pieces: &mut Vec<Option<WrittenText>>) {
-        match self.tree.expr(id) {
-            Expr::String(symbol) => {
-                let written = self.tree.text(*symbol).to_owned();
-                let text = literal::string(&written).unwrap_or_default();
-                let span = self.tree.expr_span(id);
-                pieces.push(Some(WrittenText {
-                    span,
-                    written,
-                    text,
-                }));
-            }
-            Expr::Template { strings, values } => {
-                let (strings, values) = (strings.clone(), values.clone());
-                for (index, piece) in strings.iter().enumerate() {
-                    let written = self.tree.text(piece.symbol).to_owned();
-                    let text = literal::template_piece(&written).unwrap_or_default();
-                    pieces.push(Some(WrittenText {
-                        span: piece.span,
-                        written,
-                        text,
-                    }));
-                    if let Some(&value) = values.get(index) {
-                        self.written_text(method, value, pieces);
-                    }
-                }
-            }
-            Expr::Binary {
-                op: BinaryOp::Add,
-                left,
-                right,
-            } => {
-                let (left, right) = (*left, *right);
-                self.written_text(method, left, pieces);
-                self.written_text(method, right, pieces);
-            }
-            Expr::Conditional {
-                then, otherwise, ..
-            } => {
-                let (then, otherwise) = (*then, *otherwise);
-                self.no_format_in_log(method, then);
-                self.no_format_in_log(method, otherwise);
-                pieces.push(None);
-            }
-            _ => pieces.push(None),
-        }
-    }
-
-    /// Reports the first `%d` or the like in the text that `run` joins.
-    /// Returns whether there is one.
-    fn format_in_run(&mut self, method: &str, run: &[WrittenText]) -> bool {
-        let joined: String = run.iter().map(|piece| piece.text.as_str()).collect();
-        let Some(at) = format_at(&joined) else {
-            return false;
-        };
-        let format = &joined[at..at + 2];
-        let mut before = 0;
-        let mut holding = run.iter();
-        let first = loop {
-            let piece = holding.next().expect("the text was found in a piece");
-            if at < before + piece.text.len() {
-                break piece;
-            }
-            before += piece.text.len();
-        };
-        let whole = at + 2 <= before + first.text.len();
-        let (span, label) = match first.written.find(format) {
-            Some(found) if whole => {
-                let start = first.span.start + found as u32;
-                (Span::new(start, start + 2), "written as it is")
-            }
-            _ if whole => (first.span, "this text holds it"),
-            _ => {
-                let next = holding.next().expect("the text goes on in the next piece");
-                let span = Span::new(first.span.start, next.span.end);
-                (span, "joined, this text holds it")
-            }
+        let Some(Format {
+            span,
+            label,
+            format,
+        }) = self.written_text(first).format
+        else {
+            return;
         };
         let help = if format == "%%" {
             format!("write one `%`: `console.{method}` writes each `%` of the text")
@@ -159,7 +71,39 @@ impl Checker<'_> {
             label.to_owned(),
         );
         self.diagnostics.push(diagnostic.with_help(help));
-        true
+    }
+
+    /// What the text that `id` joins or chooses can be.
+    fn written_text(&self, id: ExprId) -> WrittenText {
+        let tree = self.tree;
+        match tree.expr(id) {
+            Expr::String(symbol) => {
+                let written = tree.text(*symbol);
+                let text = literal::string(written).unwrap_or_default();
+                WrittenText::piece(tree.expr_span(id), written, &text)
+            }
+            Expr::Template { strings, values } => {
+                let mut joined = WrittenText::piece(tree.expr_span(id), "", "");
+                for (index, piece) in strings.iter().enumerate() {
+                    let written = tree.text(piece.symbol);
+                    let text = literal::template_piece(written).unwrap_or_default();
+                    joined = joined.then(WrittenText::piece(piece.span, written, &text));
+                    if let Some(&value) = values.get(index) {
+                        joined = joined.then(self.written_text(value));
+                    }
+                }
+                joined
+            }
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+            } => self.written_text(*left).then(self.written_text(*right)),
+            Expr::Conditional {
+                then, otherwise, ..
+            } => self.written_text(*then).or(self.written_text(*otherwise)),
+            _ => WrittenText::default(),
+        }
     }
 
     /// Reports an escape that stands for no character. `literal` is where
@@ -255,21 +199,104 @@ impl Checker<'_> {
     }
 }
 
-/// A piece of text written in the code.
-struct WrittenText {
+/// A `%d` or the like in text written in the code.
+struct Format {
     span: Span,
-    /// As the code has it, with its escapes.
-    written: String,
-    /// What it stands for.
-    text: String,
+    label: &'static str,
+    /// The two characters, as in `%d`.
+    format: String,
 }
+
+/// What text written in the code can be, as far as a `%d` or the like
+/// goes. The default is a value that is not written out.
+#[derive(Default)]
+struct WrittenText {
+    /// The first `%d` or the like in it.
+    format: Option<Format>,
+    /// The second characters of a `%d` or the like that the text can start
+    /// with, each with the piece that has it.
+    starts: Vec<(char, Span)>,
+    /// The pieces the text can end in, where that piece ends with a `%`.
+    percents: Vec<Span>,
+    can_be_empty: bool,
+}
+
+impl WrittenText {
+    /// One piece at `span`: `written` as the code has it, with its
+    /// escapes, and the `text` it stands for.
+    fn piece(span: Span, written: &str, text: &str) -> Self {
+        let format = format_at(text).map(|at| {
+            let format = &text[at..at + 2];
+            let (span, label) = match written.find(format) {
+                Some(found) => {
+                    let start = span.start + found as u32;
+                    (Span::new(start, start + 2), "written as it is")
+                }
+                None => (span, "this text holds it"),
+            };
+            Format {
+                span,
+                label,
+                format: format.to_owned(),
+            }
+        });
+        let start = text.chars().next().filter(|start| LETTERS.contains(*start));
+        Self {
+            format,
+            starts: start.map(|start| (start, span)).into_iter().collect(),
+            percents: text.ends_with('%').then_some(span).into_iter().collect(),
+            can_be_empty: text.is_empty(),
+        }
+    }
+
+    /// This text with `next` joined to its end.
+    fn then(mut self, mut next: Self) -> Self {
+        let across = || {
+            let (&percent, &(letter, start)) = (self.percents.first()?, next.starts.first()?);
+            Some(Format {
+                span: Span::new(percent.start, start.end),
+                label: "joined, this text holds it",
+                format: format!("%{letter}"),
+            })
+        };
+        let format = self.format.take().or_else(across).or(next.format.take());
+        if self.can_be_empty {
+            self.starts.append(&mut next.starts);
+        }
+        if next.can_be_empty {
+            next.percents.append(&mut self.percents);
+        }
+        Self {
+            format,
+            starts: self.starts,
+            percents: next.percents,
+            can_be_empty: self.can_be_empty && next.can_be_empty,
+        }
+    }
+
+    /// This text or `other`, whichever a `? :` chooses.
+    fn or(mut self, mut other: Self) -> Self {
+        self.starts.append(&mut other.starts);
+        self.percents.append(&mut other.percents);
+        Self {
+            format: self.format.or(other.format),
+            starts: self.starts,
+            percents: self.percents,
+            can_be_empty: self.can_be_empty || other.can_be_empty,
+        }
+    }
+}
+
+/// The characters that make a `%` say how the next argument is written,
+/// and the `%` of `%%`.
+const LETTERS: &str = "sdifjoOc%";
 
 /// Where the first `%d` or the like starts in `text`: a `%` and a letter
 /// that says how the next argument is written, or `%%`.
 fn format_at(text: &str) -> Option<usize> {
     let is_format = |at: &usize| {
-        let after = text.as_bytes().get(at + 1);
-        after.is_some_and(|after| b"sdifjoOc%".contains(after))
+        let after = text[at + 1..].chars().next();
+        after.is_some_and(|after| LETTERS.contains(after))
     };
     text.match_indices('%').map(|(at, _)| at).find(is_format)
 }
