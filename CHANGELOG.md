@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.9
+
+A type can be a fixed set of strings, such as `"asc" | "desc"`, where
+unions were `not-built-yet` before. A value that is one of a few known
+words can now be declared, passed, compared and printed, and is used as a
+`string` wherever one is asked for. A `switch` on it must have a case for
+each string or a `default`, so adding a string points out every place to
+update. `T | null` can be written for `T?`.
+
+feat:
+- add types that are a fixed set of strings (877713c)
+
+test:
+- check sets of strings, `T | null` and switches that cover every value (286bbb2)
+
+docs:
+- say what a type made of string literals takes and gives (6822b65)
+- list sets of strings as built (7f16e7d)
+
 ## v0.1.8
 
 `switch` works, where it was `not-built-yet` before: on a number, a
