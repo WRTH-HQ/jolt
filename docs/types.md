@@ -441,6 +441,28 @@ function area(s: Shape): number {
   }
   ```
 
+- **Objects can be told apart by a whole number.** Each has the field with
+  the type of one number, as `code: 200` in one and `code: 404` in another,
+  and no two have the same number. The field is a `number`, and
+  `r.code === 200`, `!==` and a `case` of `switch (r.code)` narrow as a
+  check on a string does. A `switch` on it has a case for each number, or a
+  `default`.
+
+  ```ts
+  type Reply =
+    | { code: 200; body: string }
+    | { code: 404 }
+    | { code: 301; to: string };
+
+  function describe(reply: Reply): string {
+    switch (reply.code) {
+      case 200: return reply.body;
+      case 301: return "moved to " + reply.to;
+      case 404: return "not found";
+    }
+  }
+  ```
+
 - **A field that every object has with one type is read and assigned at
   any time too.** Where each object of `Shape` has `id: number`, `s.id` is a
   `number` before any check. A field that only some of them have, or that

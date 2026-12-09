@@ -39,6 +39,10 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
   is never assigned. It is what [tells two objects of a union
   apart](types.md#union-types): `{ ok: true; ... } | { ok: false; ... }`.
   With `ok: boolean` in its place, the object is another type.
+- **A field whose type is one whole number always holds that number.**
+  `code: 200` is a `number` that is given as the literal `200` when the
+  object is made and is never assigned. It tells the objects of a union
+  apart as a string does. The number is a whole one from 0 to 4294967295.
 - **Stored inline.** An object is its fields laid out side by side, with no
   hidden header and no heap allocation of its own. A `Point[]` of 1000
   elements is one block of 16,000 bytes.
