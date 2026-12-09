@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.15
+
+`x ??= value` is built: it gives `x` the value only when `x` holds `null`,
+and works the value out only then. After it `x` is narrowed, so a program
+can fill in a missing value in one line and go on to use it as a plain
+value.
+
+feat:
+- ??= on optional values (d1a427c)
+
+test:
+- ??= on optional values (68810b7)
+
+docs:
+- ??= gives a value when there is none (682a66f)
+- ??= built (56c1b5a)
+
 ## v0.1.14
 
 A `let` can be declared without a value when its type is written, as in
