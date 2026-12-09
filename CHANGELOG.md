@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.35
+
+Fixes a memory-safety bug: a union of objects used as another union of the
+same objects, told apart by a different field, read one object as another
+and could crash. An object now has one label in every union that holds it,
+and each field with a value of its own in every object, such as `kind` and
+`ok` together, is read before a check and narrows.
+
+fix:
+- give an object one label in every union (d5a4ab8)
+
+test:
+- cover objects held by two unions (2944c83)
+
+docs:
+- say a union's label stands for its object (d72d42c)
+
 ## v0.1.34
 
 The objects of a union can now be told apart by a whole number, as `{
