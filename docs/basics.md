@@ -103,7 +103,7 @@ console.log(size);            // error: `size` may have no value here
 
 ## Functions
 
-- **Every parameter has a written type.**
+- **Every parameter has a written type**, or a default that gives it one.
 - **The result type may be left out.** It is then the type of what the
   function returns, and `void` when it returns nothing. Every `return`
   agrees with the first one.
@@ -117,6 +117,24 @@ console.log(size);            // error: `size` may have no value here
 - **A call gives one argument of the right type for each parameter.** The
   two ways to leave one out are a parameter of type `T?` and a parameter
   with a default; see [optional](types.md#optional-t).
+- **A parameter with a default takes the default when the call leaves the
+  argument out or gives `null`.** Inside the function it is never `null`.
+  The default is worked out at each call that needs it, after the
+  parameters before it, which it may use.
+
+  ```ts
+  function span(from: number, to: number = from + 1, unit = "px"): string {
+    return (to - from) + unit;
+  }
+
+  span(2);              // "1px"
+  span(2, 10);          // "8px"
+  span(2, null, "em");  // "1em"
+  ```
+
+- **A default that is a number, a string, `true` or `false` gives the
+  parameter its type.** `count = 3` is a `number` and `unit = "px"` a
+  `string`. With any other default the type is written.
 - **A function that returns nothing gives no value.** Its call cannot be
   stored, passed on or compared. It can stand after `return` in another
   function that returns nothing.
