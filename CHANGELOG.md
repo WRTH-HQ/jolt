@@ -3,6 +3,49 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.54
+
+Fixes what a review of the last releases found. A `%d` that `? :` puts
+into joined text is now caught, a `typeof` check joined to a `null` check
+narrows, a check holds in a `switch` case though a later case ends it, and
+an object literal for a union is told by a checked variable. `===` no
+longer takes an `enum` beside a plain number or string in any form,
+built-in type names cannot be declared again, and long chains of checks
+are checked in a fraction of a second where they took half a minute.
+
+fix:
+- find a format a choice puts in joined text (b71bc7b)
+- pick a union's object by a checked variable (54c36cf)
+- narrow by a check joined to a null check (cde5f73)
+- keep a check in a case another case ends (4292d19)
+- reject === of an enum and a plain value (1d10bb1)
+- say when its layout would nest too deep (4765d65)
+- count only the arguments a call must give (198d1f7)
+- reject built-in type names and nested export (a19907a)
+- take T | null and name a bad enum value (0a93717)
+
+perf:
+- work out a chain of checks once a level (7f65dd8)
+
+test:
+- a format joined from a chosen piece (36b9b18)
+- literal told by a variable, beside a fixed field (58c80bc)
+- a check joined to a null check (645b21d)
+- checks across the cases of a switch (36ee42b)
+- === beside a number or a string (0d971ab)
+- a layout nested too deep (02ea766)
+- count of arguments that may be left out (cd53964)
+- a chain of 200 checks on one union (a977fb2)
+- built-in type name, export in a function (ce14636)
+- Level | null, a member that is true (bf90317)
+
+docs:
+- say === takes an enum only beside its own (9ee1af0)
+- say a layout can nest too deep (fc76759)
+- keep built-in type names, export at top only (4381800)
+- list small things known and not done (593124a)
+- record enum compare, type names, export, fmt depth (cf81d52)
+
 ## v0.1.53
 
 `div`, the division that gives a whole number, now takes a value of an
