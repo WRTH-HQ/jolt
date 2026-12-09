@@ -1,0 +1,11 @@
+// basics #names: inside a block, a name means the inner declaration
+function main() {
+  const total = 3;
+  {
+    const total = "inner";
+    // prints: inner
+    console.log(total);
+  }
+  // prints: 3
+  console.log(total);
+}

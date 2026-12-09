@@ -1,0 +1,9 @@
+// basics #loops: `do...while` runs its body before the first test
+function main() {
+  let rounds = 0;
+  do {
+    rounds++;
+  } while (rounds < 0);
+  // prints: 1
+  console.log(rounds);
+}

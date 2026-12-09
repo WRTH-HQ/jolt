@@ -1,0 +1,21 @@
+// basics #operators: `+=` and the other assignments with an operator
+function main() {
+  let x = 10;
+  x += 5;
+  x -= 3;
+  x *= 2;
+  x /= 4;
+  // prints: 6
+  console.log(x);
+  x **= 2;
+  x %= 7;
+  // prints: 1
+  console.log(x);
+  let ready = false;
+  ready ||= x === 1;
+  // prints: true
+  console.log(ready);
+  ready &&= x > 1;
+  // prints: false
+  console.log(ready);
+}

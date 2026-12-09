@@ -1,0 +1,7 @@
+// projects #the-program-entry: `console.log` writes its arguments on one line
+function main() {
+  // prints: text 1.5 true
+  console.log("text", 1.5, true);
+  // prints:
+  console.log();
+}

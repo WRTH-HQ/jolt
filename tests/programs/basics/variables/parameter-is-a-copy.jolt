@@ -1,0 +1,11 @@
+// basics #variables: assigning to a parameter leaves the caller's variable alone
+function bump(n: number): number {
+  n += 1;
+  return n;
+}
+
+function main() {
+  const start = 1;
+  // prints: 2 1
+  console.log(bump(start), start);
+}

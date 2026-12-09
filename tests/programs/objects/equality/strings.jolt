@@ -1,0 +1,7 @@
+// objects #equality: `===` on strings compares their text
+function main() {
+  const a = "h\u00e9llo";
+  const b = "héllo";
+  // prints: true false false
+  console.log(a === b, a !== b, a === "hello");
+}

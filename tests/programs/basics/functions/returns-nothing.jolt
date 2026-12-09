@@ -1,0 +1,15 @@
+// basics #functions: a function that returns nothing, left early and at its end
+function report(n: number) {
+  if (n < 0) {
+    console.log("negative");
+    return;
+  }
+  console.log("not negative");
+}
+
+function main() {
+  // prints: negative
+  report(-1);
+  // prints: not negative
+  report(1);
+}

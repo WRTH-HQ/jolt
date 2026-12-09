@@ -1,0 +1,8 @@
+// basics #operators: an assignment gives the new value
+function main() {
+  let a = 0;
+  let b = 0;
+  a = b = 3;
+  // prints: 3 3 4
+  console.log(a, b, (a += 1));
+}

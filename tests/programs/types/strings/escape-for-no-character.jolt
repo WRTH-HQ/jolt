@@ -1,0 +1,5 @@
+// types #strings: an escape that stands for no character
+function main() {
+  // error: invalid-escape
+  console.log("\u{110000}");
+}

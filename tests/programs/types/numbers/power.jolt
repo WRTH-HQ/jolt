@@ -1,0 +1,5 @@
+// types #numbers: `**` on numbers
+function main() {
+  // prints: 1024 1.4142135623730951 NaN
+  console.log(2 ** 10, 2 ** 0.5, 1 ** (0 / 0));
+}

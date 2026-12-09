@@ -1,0 +1,12 @@
+// basics #loops: `while` tests before each round
+function main() {
+  let a = 48;
+  let b = 18;
+  while (b !== 0) {
+    const rest = a % b;
+    a = b;
+    b = rest;
+  }
+  // prints: 6
+  console.log(a);
+}

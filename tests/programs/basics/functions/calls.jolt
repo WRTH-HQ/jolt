@@ -1,0 +1,10 @@
+// basics #functions: a function that calls itself
+function fib(n: number): number {
+  if (n < 2) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+
+function main() {
+  // prints: 6765
+  console.log(fib(20));
+}

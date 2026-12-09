@@ -4,12 +4,15 @@
 //! names its rule, and an `// error: name` line sits above each line the
 //! compiler must reject. A program under `tests/syntax/` is a piece of code
 //! and is only read. One under `tests/programs/` is a whole program and
-//! goes through every check.
+//! goes through every check; with `// prints: text` lines it is also built
+//! and run, and must print exactly those lines.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use jolt::compile;
+use jolt::compile::{self, BuildError};
+use jolt::diagnostic::Diagnostic;
 use jolt::parser;
 use jolt::source::SourceFile;
 
@@ -81,20 +84,29 @@ fn run_program(file: &Path, name: &str) -> Result<(), String> {
 
     let mut expected = Vec::new();
     let mut pending = Vec::new();
+    let mut printed = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        match line.trim().strip_prefix("// error: ") {
-            Some(error_name) => pending.push(error_name.to_owned()),
-            None => {
-                for error_name in pending.drain(..) {
-                    expected.push((index + 1, error_name));
-                }
+        let line = line.trim();
+        if let Some(output) = line.strip_prefix("// prints:") {
+            printed.push(output.strip_prefix(' ').unwrap_or(output).to_owned());
+        } else if let Some(error_name) = line.strip_prefix("// error: ") {
+            pending.push(error_name.to_owned());
+        } else {
+            for error_name in pending.drain(..) {
+                expected.push((index + 1, error_name));
             }
         }
     }
 
     let source = SourceFile::new(name.to_owned(), text).expect("a test program is small");
+    let runs = stage == "programs" && expected.is_empty() && !printed.is_empty();
     let diagnostics = if stage == "syntax" {
         parser::parse(&source).diagnostics
+    } else if runs {
+        match output_of(&source) {
+            Ok(output) => return compare_output(&printed, &output),
+            Err(diagnostics) => diagnostics?,
+        }
     } else {
         compile::check(&source)
     };
@@ -124,4 +136,34 @@ fn run_program(file: &Path, name: &str) -> Result<(), String> {
     } else {
         Err(problems)
     }
+}
+
+/// Builds and runs a program and returns what it printed. The outer error
+/// is the program being rejected; the inner one is anything else going
+/// wrong.
+fn output_of(source: &SourceFile) -> Result<String, Result<Vec<Diagnostic>, String>> {
+    let name = source.path().replace('/', "-");
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    match compile::build(source, &program, false) {
+        Ok(()) => {}
+        Err(BuildError::Rejected(diagnostics)) => return Err(Ok(diagnostics)),
+        Err(BuildError::Failed(reason)) => return Err(Err(format!("  not built: {reason}\n"))),
+    }
+    let ran = Command::new(&program).output();
+    let _ = fs::remove_file(&program);
+    let ran = ran.map_err(|error| Err(format!("  cannot be run: {error}\n")))?;
+    if !ran.status.success() {
+        return Err(Err(format!("  ended with {}\n", ran.status)));
+    }
+    Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+}
+
+fn compare_output(expected: &[String], found: &str) -> Result<(), String> {
+    let expected: String = expected.iter().map(|line| format!("{line}\n")).collect();
+    if expected == found {
+        return Ok(());
+    }
+    Err(format!(
+        "  it must print:\n{expected}  and it printed:\n{found}"
+    ))
 }

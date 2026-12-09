@@ -1,0 +1,5 @@
+// types #numbers: `/` between whole numbers gives a number
+function main() {
+  // prints: 2.5
+  console.log(10 / 4);
+}

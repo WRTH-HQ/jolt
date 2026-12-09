@@ -1,6 +1,8 @@
 //! The text of whole compiler messages.
 
-use jolt::compile;
+use std::path::Path;
+
+use jolt::compile::{self, BuildError};
 use jolt::source::SourceFile;
 
 fn messages(text: &str) -> String {
@@ -114,4 +116,33 @@ function main(): number {
     for word in ["TypeScript", "JavaScript", "Rust", "Node"] {
         assert!(!found.contains(word), "a message names {word}:\n{found}");
     }
+}
+
+// projects #the-program-entry
+#[test]
+fn a_file_with_no_main_is_not_built() {
+    let text = "\
+function double(n: number): number {
+  return n * 2;
+}
+";
+    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
+    let output = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-main");
+    let Err(BuildError::Rejected(diagnostics)) = compile::build(&source, &output, false) else {
+        panic!("a file with no `main` was built");
+    };
+    let found: Vec<String> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.render(&source))
+        .collect();
+    let expected = "\
+error[no-main]: a program starts in `main`, and this file has no `main`
+ --> main.jolt:4:1
+  |
+4 | 
+  | ^ the file ends with no `main` declared
+  |
+help: add `function main() { ... }`
+";
+    assert_eq!(found.join("\n"), expected);
 }

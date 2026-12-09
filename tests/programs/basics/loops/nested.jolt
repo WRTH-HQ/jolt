@@ -1,0 +1,12 @@
+// basics #loops: `break` leaves the innermost loop only
+function main() {
+  let pairs = 0;
+  for (let a = 0; a < 3; a++) {
+    for (let b = 0; b < 3; b++) {
+      if (b > a) break;
+      pairs++;
+    }
+  }
+  // prints: 6
+  console.log(pairs);
+}

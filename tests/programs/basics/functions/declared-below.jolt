@@ -1,0 +1,14 @@
+// basics #functions: a call of a function declared further down, with its result type left out
+function main() {
+  // prints: 49 small
+  console.log(square(7), size(3));
+}
+
+function square(n: number) {
+  return n * n;
+}
+
+function size(n: number) {
+  if (n > 100) return "big";
+  return "small";
+}

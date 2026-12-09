@@ -1,0 +1,4 @@
+// projects #the-program-entry: a file with no `main` can be checked
+function double(n: number): number {
+  return n * 2;
+}

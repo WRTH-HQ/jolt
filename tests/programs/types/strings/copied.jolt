@@ -1,0 +1,7 @@
+// types #strings: assigning a string leaves the old name usable
+function main() {
+  const a = "hello";
+  const b = a;
+  // prints: hello hello
+  console.log(a, b);
+}
