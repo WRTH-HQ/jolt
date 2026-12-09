@@ -359,6 +359,10 @@ function area(s: Shape): number {
   Its own type is the [set of the strings](#a-fixed-set-of-strings) it can
   give for that value, so a misspelt name and a check for a type the union
   does not hold are compile errors.
+- **`typeof null` is `"object"`**, as in JavaScript. For a value that may be
+  `null`, `"object"` is one of the strings `typeof` can give. Where
+  `typeof x === "string"` is true on a `string | number | null`, `x` is a
+  `string` and not `null`.
 - **A check narrows.** Where `typeof x === "string"` is true, `x` is a
   `string`, and where it is false `x` is one of the other types. `!==`,
   `else`, `!`, `&&`, `||`, `? :` and leaving early with `return` all work
