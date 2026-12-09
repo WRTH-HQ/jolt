@@ -1,0 +1,16 @@
+// ownership #6: a function that is returned fits the function type of the result
+function label(): () => string {
+  // error: type-mismatch
+  return () => 1;
+}
+
+function count(): () => number {
+  // error: type-mismatch
+  return (step: number) => step;
+}
+
+function main() {
+  const make = label();
+  const next = count();
+  console.log(make(), next());
+}

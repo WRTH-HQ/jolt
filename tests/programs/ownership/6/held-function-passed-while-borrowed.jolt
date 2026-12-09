@@ -1,0 +1,20 @@
+// ownership #6: a function that a variable holds is not lent to a function that calls it while a second name for it is in use
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+function twice(make: () => number): number {
+  return make() + make();
+}
+
+function main() {
+  const next = counter();
+  const same = next;
+  // error: borrowed-while-changed
+  console.log(twice(next));
+  console.log(same());
+}

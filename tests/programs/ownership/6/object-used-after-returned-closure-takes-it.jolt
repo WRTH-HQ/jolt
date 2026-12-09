@@ -1,0 +1,14 @@
+// ownership #6: an object moves into the closure that is returned with it
+type User = { name: string; age: number };
+
+function greeter(user: User): () => string {
+  return () => "hello, " + user.name;
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const hello = greeter(ada);
+  // error: used-after-move
+  console.log(ada.name);
+  console.log(hello());
+}

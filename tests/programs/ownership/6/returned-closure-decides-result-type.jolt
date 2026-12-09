@@ -1,0 +1,14 @@
+// ownership #6: a function with no result type written returns the type of the closure it returns
+function tagger(tag: string) {
+  let used = 0;
+  return (text: string) => {
+    used += 1;
+    return tag + text + used;
+  };
+}
+
+function main() {
+  const tag = tagger("#");
+  // prints: #a1 #b2
+  console.log(tag("a"), tag("b"));
+}

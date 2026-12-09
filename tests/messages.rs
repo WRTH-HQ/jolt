@@ -2193,3 +2193,359 @@ error[wrong-argument-count]: `run` takes 1 argument, and 0 are given
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #6
+#[test]
+fn held_function_called_while_borrowed() {
+    let found = messages(
+        "\
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+function main() {
+  const next = counter();
+  const same = next;
+  next();
+  console.log(same());
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `next` is called, which can change what it holds, while `same` borrows it
+  --> main.jolt:12:3
+   |
+11 |   const same = next;
+   |                ---- `same` borrows `next` here
+12 |   next();
+   |   ^^^^ called here
+13 |   console.log(same());
+   |               ---- `same` is used here
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn held_function_passed_while_borrowed() {
+    let found = messages(
+        "\
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+function twice(make: () => number): number {
+  return make() + make();
+}
+
+function main() {
+  const next = counter();
+  const same = next;
+  console.log(twice(next));
+  console.log(same());
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `next` is passed to `twice`, which can call it, while `same` borrows it
+  --> main.jolt:16:21
+   |
+15 |   const same = next;
+   |                ---- `same` borrows `next` here
+16 |   console.log(twice(next));
+   |                     ^^^^ passed here
+17 |   console.log(same());
+   |               ---- `same` is used here
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn held_function_passed_twice() {
+    let found = messages(
+        "\
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+function both(first: () => number, second: () => number): number {
+  return first() + second();
+}
+
+function main() {
+  const next = counter();
+  console.log(both(next, next));
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `next` is passed to `both` twice, and `both` calls it
+  --> main.jolt:15:26
+   |
+10 |   return first() + second();
+   |          ----- `both` calls it here
+  ...
+15 |   console.log(both(next, next));
+   |                    ---- first passed here
+   |                          ^^^^ passed again here
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn held_function_passed_with_closure_that_calls_it() {
+    let found = messages(
+        "\
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+function run(make: () => number, after: () => void): number {
+  const made = make();
+  after();
+  return made;
+}
+
+function main() {
+  const next = counter();
+  console.log(run(next, () => console.log(next())));
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `run` is passed `next` with a function that uses `next` itself, and `run` calls it
+  --> main.jolt:17:25
+   |
+10 |   const made = make();
+   |                ---- `run` calls it here
+  ...
+17 |   console.log(run(next, () => console.log(next())));
+   |                   ---- passed here
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^ passed with this function
+   |                                           ---- the function passed to `run` uses `next` here
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn object_used_after_returned_closure_takes_it() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function greeter(user: User): () => string {
+  return () => \"hello, \" + user.name;
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  const hello = greeter(ada);
+  console.log(ada.name);
+  console.log(hello());
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `ada` is used after it moved into `greeter`
+  --> main.jolt:10:15
+   |
+ 4 |   return () => \"hello, \" + user.name;
+   |          --------------------------- `greeter` keeps it here
+  ...
+ 9 |   const hello = greeter(ada);
+   |                         --- `ada` moves here
+10 |   console.log(ada.name);
+   |               ^^^^^^^^ used after the move
+   |
+help: to keep `ada`, move a copy of it
+   |
+ 9 |   const hello = greeter(ada.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn returned_closure_keeps_argument() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function hiring(team: Team): (user: User) => void {
+  return (user) => {
+    team.lead = user;
+  };
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: \"ada\", age: 36 };
+  const hire = hiring(team);
+  hire(ada);
+  console.log(ada.name);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: the function that `hiring` returns is lent `user`, and a borrowed object cannot be kept
+ --> main.jolt:6:17
+  |
+6 |     team.lead = user;
+  |                 ^^^^ kept here
+  |
+help: keep a copy of it
+  |
+6 |     team.lead = user.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn keeping_function_returned() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function hire(team: Team, user: User) {
+  team.lead = user;
+}
+
+function hiring(): (team: Team, user: User) => void {
+  return hire;
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: \"ada\", age: 36 };
+  const add = hiring();
+  add(team, ada);
+  console.log(ada.name);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `hire` is returned, and what calls it then lends it `user`, and a borrowed object cannot be kept
+ --> main.jolt:5:15
+  |
+5 |   team.lead = user;
+  |               ^^^^ kept here
+ ...
+9 |   return hire;
+  |          ---- returned here
+  |
+help: keep a copy of it
+  |
+5 |   team.lead = user.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn returned_function_of_wrong_type() {
+    let found = messages(
+        "\
+function label(): () => string {
+  return () => 1;
+}
+
+function count(): () => number {
+  return (step: number) => step;
+}
+
+function main() {
+  const make = label();
+  const next = count();
+  console.log(make(), next());
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `() => string`, found a `() => number`
+ --> main.jolt:2:10
+  |
+1 | function label(): () => string {
+  |                   ------------ `label` is declared to return a `() => string`
+2 |   return () => 1;
+  |          ^^^^^^^ this is a `() => number`
+
+error[type-mismatch]: expected a `() => number`, found a `(number) => number`
+ --> main.jolt:6:10
+  |
+5 | function count(): () => number {
+  |                   ------------ `count` is declared to return a `() => number`
+6 |   return (step: number) => step;
+  |          ^^^^^^^^^^^^^^^^^^^^^^ this is a `(number) => number`
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn function_has_no_text() {
+    let found = messages(
+        "\
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+function main() {
+  const next = counter();
+  const other = counter();
+  console.log(next);
+  console.log(`next is ${next}`);
+  console.log(next === other);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a function cannot be printed, and this is a `() => number`
+  --> main.jolt:12:15
+   |
+12 |   console.log(next);
+   |               ^^^^ this is a `() => number`
+   |
+help: `next()` calls it, for what it returns
+
+error[invalid-operand]: a `${}` takes a string, a number or a `boolean`, and this is a `() => number`
+  --> main.jolt:13:26
+   |
+13 |   console.log(`next is ${next}`);
+   |                          ^^^^ this is a `() => number`
+
+error[invalid-operand]: a function cannot be compared, and this is a `() => number`
+  --> main.jolt:14:15
+   |
+14 |   console.log(next === other);
+   |               ^^^^ this is a `() => number`
+   |
+help: `next()` calls it, for what it returns
+";
+    assert_eq!(found, expected);
+}

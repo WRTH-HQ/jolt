@@ -1,0 +1,16 @@
+// ownership #6: a closure returns a closure that takes its variables with it
+function main() {
+  const counter = () => {
+    let n = 10;
+    return () => {
+      n += 1;
+      return n;
+    };
+  };
+  const next = counter();
+  const other = counter();
+  // prints: 11 12
+  console.log(next(), next());
+  // prints: 11
+  console.log(other());
+}
