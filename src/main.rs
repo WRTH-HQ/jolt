@@ -1,16 +1,20 @@
 use std::env;
 use std::fs;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, ExitCode};
 
-use jolt::compile;
+use jolt::compile::{self, BuildError};
 use jolt::format::{self, FormatError};
 use jolt::source::SourceFile;
 
 const USAGE: &str = "\
-usage: jolt check <file>...         report the errors in each file
-       jolt fmt <file>...           rewrite each file in the standard layout
-       jolt fmt --check <file>...   list the files that `jolt fmt` would change
-       jolt --version               print the version";
+usage: jolt run <file> [argument]...          build the program and run it
+       jolt build [--release] <file> [-o <program>]
+                                              build the program
+       jolt check <file>...                   report the errors in each file
+       jolt fmt <file>...                     rewrite each file in the standard layout
+       jolt fmt --check <file>...             list the files that `jolt fmt` would change
+       jolt --version                         print the version";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -20,12 +24,80 @@ fn main() -> ExitCode {
             println!("jolt {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        ["run", path, arguments @ ..] => run(path, arguments),
+        ["build", "--release", path] => build(path, None, true),
+        ["build", "--release", path, "-o", program] => build(path, Some(program), true),
+        ["build", path] => build(path, None, false),
+        ["build", path, "-o", program] => build(path, Some(program), false),
         ["check", paths @ ..] if !paths.is_empty() => check(paths),
         ["fmt", "--check", paths @ ..] if !paths.is_empty() => format_files(paths, false),
         ["fmt", paths @ ..] if !paths.is_empty() => format_files(paths, true),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Builds the program in `path`. Without `program` it is named after the
+/// source file and put in the current folder.
+fn build(path: &str, program: Option<&str>, optimize: bool) -> ExitCode {
+    let program = match program {
+        Some(program) => PathBuf::from(program),
+        None => {
+            let name = Path::new(path).file_stem().unwrap_or_default();
+            PathBuf::from(name).with_extension(env::consts::EXE_EXTENSION)
+        }
+    };
+    match build_to(path, &program, optimize) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(code) => code,
+    }
+}
+
+/// Builds the program in `path` and runs it with `arguments`. The program's
+/// exit code becomes this one's.
+fn run(path: &str, arguments: &[&str]) -> ExitCode {
+    let directory = env::temp_dir().join(format!("jolt-run-{}", process::id()));
+    if let Err(error) = fs::create_dir_all(&directory) {
+        eprintln!("error: cannot make `{}`: {error}", directory.display());
+        return ExitCode::FAILURE;
+    }
+    let name = Path::new(path).file_stem().unwrap_or_default();
+    let program = directory
+        .join(name)
+        .with_extension(env::consts::EXE_EXTENSION);
+    let code = match build_to(path, &program, false) {
+        Ok(()) => match Command::new(&program).args(arguments).status() {
+            // A program stopped by a signal has no code of its own.
+            Ok(status) => ExitCode::from(status.code().map_or(1, |code| code as u8)),
+            Err(error) => {
+                eprintln!("error: cannot run `{}`: {error}", program.display());
+                ExitCode::FAILURE
+            }
+        },
+        Err(code) => code,
+    };
+    let _ = fs::remove_dir_all(&directory);
+    code
+}
+
+/// Builds `path` into `program`, reporting what goes wrong.
+fn build_to(path: &str, program: &Path, optimize: bool) -> Result<(), ExitCode> {
+    let Some(source) = read(path) else {
+        return Err(finish(1));
+    };
+    match compile::build(&source, program, optimize) {
+        Ok(()) => Ok(()),
+        Err(BuildError::Rejected(diagnostics)) => {
+            for diagnostic in &diagnostics {
+                eprintln!("{}", diagnostic.render(&source));
+            }
+            Err(finish(diagnostics.len()))
+        }
+        Err(BuildError::Failed(reason)) => {
+            eprintln!("error: `{path}` could not be built: {reason}");
+            Err(ExitCode::FAILURE)
         }
     }
 }

@@ -1,0 +1,311 @@
+//! The LLVM module of one program: its functions, the runtime functions it
+//! calls, and the object file.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use inkwell::AddressSpace;
+use inkwell::OptimizationLevel;
+use inkwell::builder::{Builder, BuilderError};
+use inkwell::context::Context;
+use inkwell::module::{Linkage, Module};
+use inkwell::passes::PassBuilderOptions;
+use inkwell::targets::{
+    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
+};
+use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, StructType};
+use inkwell::values::{FunctionValue, PointerValue};
+
+use crate::names::{Names, VariableId};
+use crate::syntax::{FunctionBody, FunctionId, ItemKind, Stmt, Tree};
+use crate::types::{Type, Types};
+
+/// A checked program and the function it starts in.
+pub struct Program<'p> {
+    pub tree: &'p Tree,
+    pub names: &'p Names,
+    pub types: &'p Types,
+    pub main: FunctionId,
+}
+
+/// What building an instruction gives. An error is a mistake in the
+/// generator, never in the program being compiled.
+pub(super) type Built<T> = Result<T, BuilderError>;
+
+/// Writes the object file of `program` to `object`. `name` names the module
+/// in LLVM's own messages.
+pub fn write_object(
+    program: &Program,
+    name: &str,
+    object: &Path,
+    optimize: bool,
+) -> Result<(), String> {
+    Target::initialize_native(&InitializationConfig::default())?;
+    let triple = TargetMachine::get_default_triple();
+    let target = Target::from_triple(&triple).map_err(|error| error.to_string())?;
+    let level = if optimize {
+        OptimizationLevel::Default
+    } else {
+        OptimizationLevel::None
+    };
+    let machine = target
+        .create_target_machine(
+            &triple,
+            "generic",
+            "",
+            level,
+            RelocMode::PIC,
+            CodeModel::Default,
+        )
+        .ok_or("LLVM cannot make code for this computer")?;
+
+    let context = Context::create();
+    let module = context.create_module(name);
+    module.set_triple(&triple);
+    module.set_data_layout(&machine.get_target_data().get_data_layout());
+
+    let size_type = context.ptr_sized_int_type(&machine.get_target_data(), None);
+    let mut generator = Generator::new(&context, module, size_type, program);
+    generator
+        .program()
+        .map_err(|error| format!("the code generator made a wrong instruction: {error}"))?;
+    let module = generator.module;
+    module
+        .verify()
+        .map_err(|error| format!("the code generator made wrong code:\n{error}"))?;
+    if optimize {
+        module
+            .run_passes("default<O2>", &machine, PassBuilderOptions::create())
+            .map_err(|error| error.to_string())?;
+    }
+    machine
+        .write_to_file(&module, FileType::Object, object)
+        .map_err(|error| error.to_string())
+}
+
+/// The runtime's functions, by the names `runtime/src` gives them.
+pub(super) struct Runtime<'ctx> {
+    pub console_log_number: FunctionValue<'ctx>,
+    pub console_log_boolean: FunctionValue<'ctx>,
+    pub console_log_string: FunctionValue<'ctx>,
+    pub console_log_space: FunctionValue<'ctx>,
+    pub console_log_end: FunctionValue<'ctx>,
+    pub number_power: FunctionValue<'ctx>,
+    pub string_equal: FunctionValue<'ctx>,
+}
+
+/// The two blocks a `break` and a `continue` jump to.
+pub(super) struct Loop<'ctx> {
+    pub next: inkwell::basic_block::BasicBlock<'ctx>,
+    pub end: inkwell::basic_block::BasicBlock<'ctx>,
+}
+
+pub(super) struct Generator<'ctx, 'p> {
+    pub context: &'ctx Context,
+    pub module: Module<'ctx>,
+    pub builder: Builder<'ctx>,
+    pub tree: &'p Tree,
+    pub names: &'p Names,
+    pub types: &'p Types,
+    main: FunctionId,
+    pub runtime: Runtime<'ctx>,
+    /// The integer as wide as a pointer, which holds a string's length.
+    pub size_type: IntType<'ctx>,
+    /// A string: where its bytes start, and how many there are.
+    pub string_type: StructType<'ctx>,
+    pub functions: HashMap<FunctionId, FunctionValue<'ctx>>,
+    /// Where each variable of the function being written is kept.
+    pub variables: HashMap<VariableId, PointerValue<'ctx>>,
+    /// The loops around the statement being written, innermost last.
+    pub loops: Vec<Loop<'ctx>>,
+}
+
+impl<'ctx, 'p> Generator<'ctx, 'p> {
+    fn new(
+        context: &'ctx Context,
+        module: Module<'ctx>,
+        size_type: IntType<'ctx>,
+        program: &Program<'p>,
+    ) -> Self {
+        let pointer = context.ptr_type(AddressSpace::default());
+        let number = context.f64_type();
+        let byte = context.i8_type();
+        let nothing = context.void_type();
+        let declare = |name: &str, ty| module.add_function(name, ty, None);
+        let string_params = [pointer.into(), size_type.into()];
+        let two_strings = [
+            pointer.into(),
+            size_type.into(),
+            pointer.into(),
+            size_type.into(),
+        ];
+        let runtime = Runtime {
+            console_log_number: declare(
+                "jolt_console_log_number",
+                nothing.fn_type(&[number.into()], false),
+            ),
+            console_log_boolean: declare(
+                "jolt_console_log_boolean",
+                nothing.fn_type(&[byte.into()], false),
+            ),
+            console_log_string: declare(
+                "jolt_console_log_string",
+                nothing.fn_type(&string_params, false),
+            ),
+            console_log_space: declare("jolt_console_log_space", nothing.fn_type(&[], false)),
+            console_log_end: declare("jolt_console_log_end", nothing.fn_type(&[], false)),
+            number_power: declare(
+                "jolt_number_power",
+                number.fn_type(&[number.into(), number.into()], false),
+            ),
+            string_equal: declare("jolt_string_equal", byte.fn_type(&two_strings, false)),
+        };
+        Self {
+            context,
+            builder: context.create_builder(),
+            tree: program.tree,
+            names: program.names,
+            types: program.types,
+            main: program.main,
+            runtime,
+            size_type,
+            string_type: context.struct_type(&[pointer.into(), size_type.into()], false),
+            functions: HashMap::new(),
+            variables: HashMap::new(),
+            loops: Vec::new(),
+            module,
+        }
+    }
+
+    fn program(&mut self) -> Built<()> {
+        let functions: Vec<FunctionId> = self
+            .tree
+            .root()
+            .iter()
+            .filter_map(|&stmt| match self.tree.stmt(stmt) {
+                Stmt::Item(item) => match item.kind {
+                    ItemKind::Function { function, .. } => Some(function),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        // Every function is declared before any body is written, so a call
+        // can name a function that comes later in the file.
+        for &function in &functions {
+            self.declare(function);
+        }
+        for &function in &functions {
+            self.define(function)?;
+        }
+        self.entry()
+    }
+
+    pub(super) fn llvm_type(&self, ty: Type) -> BasicTypeEnum<'ctx> {
+        match ty {
+            Type::Number => self.context.f64_type().into(),
+            Type::Boolean => self.context.bool_type().into(),
+            Type::String => self.string_type.into(),
+            Type::Void | Type::Error => unreachable!("the checker gives every value a type"),
+        }
+    }
+
+    fn param_types(&self, function: FunctionId) -> Vec<(VariableId, Type)> {
+        let params = &self.tree.function(function).params;
+        let variables = params.iter().map(|param| {
+            let variable = self.names.binding(param.pattern);
+            variable.expect("the checker accepts only named parameters")
+        });
+        variables
+            .map(|variable| (variable, self.types.variable(variable)))
+            .collect()
+    }
+
+    fn declare(&mut self, id: FunctionId) {
+        let params: Vec<BasicMetadataTypeEnum> = self
+            .param_types(id)
+            .iter()
+            .map(|&(_, ty)| self.llvm_type(ty).into())
+            .collect();
+        let ty = match self.types.result(id) {
+            Type::Void => self.context.void_type().fn_type(&params, false),
+            result => self.llvm_type(result).fn_type(&params, false),
+        };
+        let name = self.tree.function(id).name;
+        let name = name.map_or("", |name| self.tree.text(name.symbol));
+        // The prefix keeps a Jolt function apart from the C functions the
+        // program is linked with, `main` above all.
+        let value = self
+            .module
+            .add_function(&format!("jolt.{name}"), ty, Some(Linkage::Internal));
+        self.functions.insert(id, value);
+    }
+
+    fn define(&mut self, id: FunctionId) -> Built<()> {
+        let FunctionBody::Block(body) = self.tree.function(id).body else {
+            unreachable!("the checker accepts only functions with a body");
+        };
+        let function = self.functions[&id];
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+        self.variables.clear();
+        for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
+            let place = self.builder.build_alloca(self.llvm_type(ty), "param")?;
+            let value = function.get_nth_param(index as u32);
+            self.builder
+                .build_store(place, value.expect("declared with this parameter"))?;
+            self.variables.insert(variable, place);
+        }
+        self.stmt(body)?;
+        if !self.ended() {
+            // The checker has shown that a function with a result never
+            // gets here.
+            match self.types.result(id) {
+                Type::Void => self.builder.build_return(None)?,
+                _ => self.builder.build_unreachable()?,
+            };
+        }
+        Ok(())
+    }
+
+    /// The C `main` the system starts the program in.
+    fn entry(&mut self) -> Built<()> {
+        let int = self.context.i32_type();
+        let function = self
+            .module
+            .add_function("main", int.fn_type(&[], false), None);
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+        self.builder
+            .build_call(self.functions[&self.main], &[], "")?;
+        self.builder.build_return(Some(&int.const_zero()))?;
+        Ok(())
+    }
+
+    /// The function being written.
+    pub(super) fn function(&self) -> FunctionValue<'ctx> {
+        let block = self.builder.get_insert_block();
+        let function = block.and_then(|block| block.get_parent());
+        function.expect("the builder is inside a function")
+    }
+
+    /// Whether the block being written already ends in a jump or a return.
+    pub(super) fn ended(&self) -> bool {
+        let block = self.builder.get_insert_block();
+        block.is_some_and(|block| block.get_terminator().is_some())
+    }
+
+    /// Makes room for a variable. Every variable's room is made at the
+    /// start of the function, which is where LLVM looks for the ones it can
+    /// keep in registers.
+    pub(super) fn room(&self, ty: Type) -> Built<PointerValue<'ctx>> {
+        let entry = self.function().get_first_basic_block();
+        let entry = entry.expect("the function has its first block");
+        let builder = self.context.create_builder();
+        match entry.get_first_instruction() {
+            Some(first) => builder.position_before(&first),
+            None => builder.position_at_end(entry),
+        }
+        builder.build_alloca(self.llvm_type(ty), "variable")
+    }
+}

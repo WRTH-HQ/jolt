@@ -1,0 +1,10 @@
+//! LLVM code for a program that passed every check.
+//!
+//! The generator trusts the checker: it asks [`Types`](crate::types::Types)
+//! for each type and never decides one itself.
+
+mod expression;
+mod generator;
+mod statement;
+
+pub use generator::{Program, write_object};

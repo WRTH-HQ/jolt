@@ -1,7 +1,7 @@
 //! The types the checker gives to expressions.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Type {
+pub enum Type {
     Number,
     Boolean,
     String,
@@ -14,7 +14,7 @@ pub(super) enum Type {
 
 impl Type {
     /// The type as a message names it: "a `number`".
-    pub fn described(self) -> &'static str {
+    pub(super) fn described(self) -> &'static str {
         match self {
             Self::Number => "a `number`",
             Self::Boolean => "a `boolean`",
@@ -24,7 +24,7 @@ impl Type {
         }
     }
 
-    pub fn fits(self, expected: Type) -> bool {
+    pub(super) fn fits(self, expected: Type) -> bool {
         self == expected || self == Self::Error || expected == Self::Error
     }
 }

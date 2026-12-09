@@ -1,21 +1,94 @@
 //! The steps one source file goes through.
 
-use crate::diagnostic::Diagnostic;
-use crate::names;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use crate::codegen::{self, Program};
+use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::link;
+use crate::names::{self, Names};
 use crate::parser;
-use crate::source::SourceFile;
-use crate::types;
+use crate::source::{SourceFile, Span};
+use crate::syntax::Tree;
+use crate::types::{self, Types};
+
+/// Why a file did not become a program.
+#[derive(Debug)]
+pub enum BuildError {
+    /// The file has errors.
+    Rejected(Vec<Diagnostic>),
+    /// The file is fine and the program could not be written. The text says
+    /// why.
+    Failed(String),
+}
 
 /// Everything wrong with `source`, in the order it is written. A file that
 /// cannot be read as Jolt gets its syntax errors only.
 pub fn check(source: &SourceFile) -> Vec<Diagnostic> {
+    match checked(source) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics,
+    }
+}
+
+/// Compiles `source` into the program at `output`.
+pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
+    let (tree, names, types) = checked(source).map_err(BuildError::Rejected)?;
+    let Some(main) = types.main() else {
+        return Err(BuildError::Rejected(vec![no_main(source)]));
+    };
+    let program = Program {
+        tree: &tree,
+        names: &names,
+        types: &types,
+        main,
+    };
+
+    let directory = scratch_directory().map_err(BuildError::Failed)?;
+    let object = directory.join("program.o");
+    let built = codegen::write_object(&program, source.path(), &object, optimize)
+        .and_then(|()| link::link(&object, &directory, output));
+    let _ = fs::remove_dir_all(&directory);
+    built.map_err(BuildError::Failed)
+}
+
+fn checked(source: &SourceFile) -> Result<(Tree, Names, Types), Vec<Diagnostic>> {
     let parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
-        return parsed.diagnostics;
+        return Err(parsed.diagnostics);
     }
-    let names = names::resolve(&parsed.tree);
-    let mut diagnostics = types::check(&parsed.tree, &names);
-    diagnostics.extend(names.diagnostics);
+    let mut names = names::resolve(&parsed.tree);
+    let mut types = types::check(&parsed.tree, &names);
+    let mut diagnostics = std::mem::take(&mut types.diagnostics);
+    diagnostics.append(&mut names.diagnostics);
+    if diagnostics.is_empty() {
+        return Ok((parsed.tree, names, types));
+    }
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
-    diagnostics
+    Err(diagnostics)
+}
+
+// projects #the-program-entry
+fn no_main(source: &SourceFile) -> Diagnostic {
+    let end = source.text().len() as u32;
+    Diagnostic::new(
+        ErrorName::NoMain,
+        "a program starts in `main`, and this file has no `main`".to_owned(),
+        Span::new(end, end),
+        "the file ends with no `main` declared".to_owned(),
+    )
+    .with_help("add `function main() { ... }`".to_owned())
+}
+
+/// Makes an empty folder for the files of one build.
+fn scratch_directory() -> Result<PathBuf, String> {
+    static BUILDS: AtomicU32 = AtomicU32::new(0);
+    let build = BUILDS.fetch_add(1, Ordering::Relaxed);
+    let directory = env::temp_dir().join(format!("jolt-{}-{build}", process::id()));
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("cannot make `{}`: {error}", directory.display()))?;
+    Ok(directory)
 }

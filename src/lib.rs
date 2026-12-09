@@ -1,9 +1,12 @@
 //! The Jolt compiler.
 
+mod codegen;
 pub mod compile;
 pub mod diagnostic;
 pub mod format;
 mod lexer;
+mod link;
+mod literal;
 mod names;
 pub mod parser;
 pub mod source;

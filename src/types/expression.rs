@@ -1,6 +1,7 @@
 //! The type of each expression.
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::literal::{self, InvalidEscape};
 use crate::names::{Definition, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, PostfixOp, UnaryOp};
@@ -78,18 +79,57 @@ impl Checker<'_> {
     /// uses its value.
     pub(super) fn unused(&mut self, body: &mut Body, id: ExprId) {
         match self.tree.expr(id) {
-            Expr::Call { .. } => self.call(body, id, false),
-            _ => self.expr(body, id),
+            Expr::Call { .. } => {
+                let ty = self.call(body, id, false);
+                self.exprs.insert(id, ty);
+            }
+            _ => {
+                self.expr(body, id);
+            }
+        }
+    }
+
+    // types #strings
+    fn string(&mut self, span: Span, literal: &str) -> Type {
+        let Err(InvalidEscape(range)) = literal::string(literal) else {
+            return Type::String;
         };
+        let escape = Span::new(
+            span.start + range.start as u32,
+            span.start + range.end as u32,
+        );
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::InvalidEscape,
+                "this escape stands for no character".to_owned(),
+                escape,
+                "not a character".to_owned(),
+            )
+            .with_help(
+                "after `\\x` come two hex digits, and after `\\u` four, or any number inside \
+                 `{}`; write `\\\\` for a `\\` itself"
+                    .to_owned(),
+            ),
+        );
+        Type::Error
     }
 
     /// The type of an expression. Only a call can give [`Type::Void`].
     pub(super) fn expr(&mut self, body: &mut Body, id: ExprId) -> Type {
+        let ty = match self.tree.expr(id) {
+            Expr::Call { .. } => self.call(body, id, true),
+            _ => self.expr_type(body, id),
+        };
+        self.exprs.insert(id, ty);
+        ty
+    }
+
+    fn expr_type(&mut self, body: &mut Body, id: ExprId) -> Type {
         let span = self.tree.expr_span(id);
         match self.tree.expr(id) {
             Expr::Error => Type::Error,
             Expr::Number(_) => Type::Number,
-            Expr::String(_) => Type::String,
+            Expr::String(symbol) => self.string(span, self.tree.text(*symbol)),
             Expr::Bool(_) => Type::Boolean,
             Expr::Name(_) => self.name(id),
             Expr::Unary { op, operand } => self.unary(body, span, *op, *operand),
@@ -117,7 +157,7 @@ impl Checker<'_> {
                 }
                 then_ty
             }
-            Expr::Call { .. } => self.call(body, id, true),
+            Expr::Call { .. } => Type::Error,
             Expr::Null => self.unbuilt(span, "`null`"),
             Expr::This => self.unbuilt(span, "`this`"),
             Expr::Template { .. } => self.unbuilt(span, "template strings"),

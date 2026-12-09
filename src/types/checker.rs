@@ -6,23 +6,71 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::{Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
-    FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree, VariableKind,
+    ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree, VariableKind,
 };
 
 use super::ty::Type;
 
-/// Checks every function in `tree` and returns what is wrong with them.
-pub fn check(tree: &Tree, names: &Names) -> Vec<Diagnostic> {
+/// Checks every function in `tree`.
+pub fn check(tree: &Tree, names: &Names) -> Types {
     let mut checker = Checker {
         tree,
         names,
         signatures: HashMap::new(),
         checked: HashSet::new(),
         variables: HashMap::new(),
+        exprs: HashMap::new(),
+        main: None,
         diagnostics: Vec::new(),
     };
     checker.module();
-    checker.diagnostics
+    let results = checker.signatures.iter().filter_map(|(&id, signature)| {
+        let ResultState::Known(result) = signature.result else {
+            return None;
+        };
+        Some((id, result))
+    });
+    Types {
+        results: results.collect(),
+        variables: checker.variables,
+        exprs: checker.exprs,
+        main: checker.main,
+        diagnostics: checker.diagnostics,
+    }
+}
+
+/// The type of everything in one file, with the errors found while
+/// checking. The types can be relied on only when there are no errors.
+#[derive(Debug)]
+pub struct Types {
+    results: HashMap<FunctionId, Type>,
+    variables: HashMap<VariableId, Type>,
+    exprs: HashMap<ExprId, Type>,
+    main: Option<FunctionId>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Types {
+    pub fn of(&self, expr: ExprId) -> Type {
+        self.exprs.get(&expr).copied().unwrap_or(Type::Error)
+    }
+
+    pub fn variable(&self, variable: VariableId) -> Type {
+        self.variables
+            .get(&variable)
+            .copied()
+            .unwrap_or(Type::Error)
+    }
+
+    /// The type a call to `function` gives.
+    pub fn result(&self, function: FunctionId) -> Type {
+        self.results.get(&function).copied().unwrap_or(Type::Error)
+    }
+
+    /// The function a program starts in.
+    pub fn main(&self) -> Option<FunctionId> {
+        self.main
+    }
 }
 
 pub(super) struct Checker<'t> {
@@ -33,6 +81,8 @@ pub(super) struct Checker<'t> {
     checked: HashSet<FunctionId>,
     /// The type of each variable whose declaration has been checked.
     pub variables: HashMap<VariableId, Type>,
+    pub exprs: HashMap<ExprId, Type>,
+    main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -345,6 +395,7 @@ impl Checker<'_> {
         if self.function_name(id) != "main" {
             return;
         }
+        self.main = Some(id);
         if let Some(param) = function.params.first() {
             self.diagnostics.push(
                 Diagnostic::new(

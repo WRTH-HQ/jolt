@@ -7,4 +7,5 @@ mod expression;
 mod statement;
 mod ty;
 
-pub use checker::check;
+pub use checker::{Types, check};
+pub use ty::Type;
