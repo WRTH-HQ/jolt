@@ -316,6 +316,8 @@ impl Checker<'_> {
         args: &[Argument],
     ) -> Type {
         let left = self.value(body, object);
+        // types #enums
+        let (_, left) = self.enum_as_value((object, left));
         let left = self.resolve(left);
         if !left.is_number() {
             return self.unbuilt(name.span, "fields and methods");
@@ -342,6 +344,7 @@ impl Checker<'_> {
             return Type::Error;
         };
         let right = self.value(body, argument.value);
+        let (_, right) = self.enum_as_value((argument.value, right));
         let right = self.resolve(right);
         if !right.is_number() {
             let diagnostic = Diagnostic::new(
