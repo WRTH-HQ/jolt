@@ -228,7 +228,7 @@ impl Checker<'_> {
                 function,
                 param,
             } => {
-                let access = if !self.modes.moves(*at) {
+                let access = if !self.modes.passes_object(path, *at) {
                     Access::Read
                 } else if self.modes.kept(*function, *param).is_some() {
                     Access::Move
@@ -321,8 +321,7 @@ impl Checker<'_> {
                 "moved here",
             ),
             Access::PassedToChange(function) => {
-                let function = self.tree.function(*function).name;
-                let function = function.map_or("a function", |name| self.tree.text(name.symbol));
+                let function = self.names.function_name(self.tree, *function);
                 (
                     ErrorName::BorrowedWhileChanged,
                     format!(
@@ -334,8 +333,26 @@ impl Checker<'_> {
         };
         let span = self.tree.expr_span(at);
         let declared = self.tree.expr_span(borrow.declared_with);
+        // ownership #6
+        let by_closure = self.done_by_closure(written, at, access);
+        let (message, label) = match &by_closure {
+            Some((closure, does, _)) => {
+                let to_change = match access {
+                    Access::Read => " to change it",
+                    _ => "",
+                };
+                let message = format!(
+                    "`{what}` is {does} by `{closure}` while `{name}` borrows {borrowed}{to_change}"
+                );
+                (message, "called here")
+            }
+            None => (message, label),
+        };
         let mut diagnostic = Diagnostic::new(error, message, span, label.to_owned())
             .with_secondary(declared, format!("`{name}` {borrows} {source} here"));
+        if let Some((_, _, (done_at, done))) = by_closure {
+            diagnostic = diagnostic.with_secondary(done_at, done);
+        }
         let is_result = self.names.variable(borrow.name).is_result;
         // What the same call is passed is read before the call starts.
         let call = self.call_passed(at);
@@ -374,6 +391,35 @@ impl Checker<'_> {
         diagnostic
     }
 
+    /// When `at` is a closure where it is called, and `access` is what
+    /// the call does to `written`, a variable the closure uses: the
+    /// closure's name, what it does as in "changed", and where it does it
+    /// with what to write there.
+    // ownership #6
+    fn done_by_closure(
+        &self,
+        written: &Path,
+        at: ExprId,
+        access: &Access,
+    ) -> Option<(&str, &str, (Span, String))> {
+        let closure = self.names.closure_called(at)?;
+        let (_, param) = self.modes.flows.parameter_in(closure, written.root)?;
+        let name = self.names.function_name(self.tree, closure);
+        let done = match access {
+            Access::Move => ("moved", "keeps", self.modes.kept(closure, param)?),
+            Access::PassedToChange(_) => {
+                ("changed", "changes", self.modes.changed(closure, param)?)
+            }
+            _ => {
+                let used = self.names.captured_at(closure, written.root)?;
+                let label = format!("`{name}` uses `{}` here", self.path_text(written));
+                return Some((name, "used", (self.tree.expr_span(used), label)));
+            }
+        };
+        let (does, verb, done) = done;
+        Some((name, does, (done.at, done.label(name, verb))))
+    }
+
     /// The text that names, through the second name `borrow`, the place
     /// the expression `at` names with `written`. `None` when the place is
     /// not inside what the second name borrows.
@@ -400,7 +446,8 @@ impl Checker<'_> {
         };
         let mut passed = call.passed.iter();
         passed.any(|(path, passed, _)| {
-            self.modes.moves(*passed) && self.modes.names_before(path.root).contains(&name)
+            self.modes.passes_object(path, *passed)
+                && self.modes.names_before(path.root).contains(&name)
         })
     }
 

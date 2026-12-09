@@ -63,31 +63,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.loop_statement(*condition, *step, *body, true)?;
                 self.leave()?;
             }
-            Stmt::Return(value) => {
-                let mut moved = None;
-                let value = match (value, self.borrowed_result) {
-                    // ownership #3
-                    (Some(value), Some(result)) => {
-                        Some(self.borrowed_place(*value, result)?.into())
-                    }
-                    (Some(value), None) if self.returns_a_variable(*value) => {
-                        let (place, declared) = self.variable_place(*value);
-                        moved = Some(place);
-                        let llvm = self.llvm_type(declared);
-                        let held = self.builder.build_load(llvm, place, "returned")?;
-                        let ty = self.types.of(*value);
-                        let own = self.narrowed(held, declared, ty)?;
-                        Some(self.widen(own, ty, self.types.used_as(*value))?)
-                    }
-                    (Some(value), None) => self.expr(*value)?,
-                    (None, _) => None,
-                };
-                self.release_scopes(0, moved)?;
-                match value {
-                    Some(value) => self.builder.build_return(Some(&value))?,
-                    None => self.builder.build_return(None)?,
-                };
-            }
+            Stmt::Return(value) => self.returned(*value)?,
             Stmt::Switch { subject, cases } => self.switch(*subject, cases)?,
             Stmt::Break => {
                 let innermost = self.breakables.last();
@@ -111,6 +87,32 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
+    /// Writes a `return` of `value`.
+    pub(super) fn returned(&mut self, value: Option<ExprId>) -> Built<()> {
+        let mut moved = None;
+        let value = match (value, self.borrowed_result) {
+            // ownership #3
+            (Some(value), Some(result)) => Some(self.borrowed_place(value, result)?.into()),
+            (Some(value), None) if self.returns_a_variable(value) => {
+                let (place, declared) = self.variable_place(value);
+                moved = Some(place);
+                let llvm = self.llvm_type(declared);
+                let held = self.builder.build_load(llvm, place, "returned")?;
+                let ty = self.types.of(value);
+                let own = self.narrowed(held, declared, ty)?;
+                Some(self.widen(own, ty, self.types.used_as(value))?)
+            }
+            (Some(value), None) => self.expr(value)?,
+            (None, _) => None,
+        };
+        self.release_scopes(0, moved)?;
+        match value {
+            Some(value) => self.builder.build_return(Some(&value))?,
+            None => self.builder.build_return(None)?,
+        };
+        Ok(())
+    }
+
     /// Whether a `return` gives the object a variable of the function
     /// holds. The object then moves to the caller, and the variable does
     /// not let go of it.
@@ -130,6 +132,11 @@ impl<'ctx> Generator<'ctx, '_> {
     fn declarator(&mut self, declarator: &Declarator) -> Built<()> {
         let variable = self.names.binding(declarator.pattern);
         let variable = variable.expect("the checker accepts only named variables");
+        // ownership #6
+        // A closure is a function of its own, and its name holds nothing.
+        if self.names.closure(variable).is_some() {
+            return Ok(());
+        }
         // ownership #1
         if let Some(init) = declarator.init
             && self.ownership.borrows(variable)

@@ -13,7 +13,7 @@ use crate::types::{Type, Types};
 
 use super::bits::Bits;
 use super::modes::{Modes, SecondName};
-use crate::flow::{Done, Flow, Step, Taker};
+use crate::flow::{By, Done, Flow, Step, Taker};
 
 /// A use of an object that can have moved.
 #[derive(Debug, Clone, Copy)]
@@ -24,6 +24,10 @@ struct Use {
     /// Whether the code gets from the move to the use only by a loop
     /// coming round.
     comes_round: bool,
+    /// The closure whose call is the use, when it is one: the closure
+    /// uses the object itself.
+    // ownership #6
+    by: Option<FunctionId>,
 }
 
 /// A step that moves what a variable holds.
@@ -83,9 +87,9 @@ pub(super) fn wrong_moves(
     tree: &Tree,
     names: &Names,
     modes: &Modes,
-    flow: &Flow,
+    (function, flow): (FunctionId, &Flow),
 ) -> Vec<Diagnostic> {
-    let mut tracker = Tracker::new(tree, names, modes, flow);
+    let mut tracker = Tracker::new(tree, names, modes, (function, flow));
     let mut diagnostics = std::mem::take(&mut tracker.not_built);
     diagnostics.extend(tracker.moved_out_of_borrow(modes, flow));
     diagnostics.extend(tracker.used_after_move(modes, flow));
@@ -137,7 +141,12 @@ fn joined(before: &mut Option<State>, from: &State) -> bool {
 }
 
 impl<'a> Tracker<'a> {
-    fn new(tree: &'a Tree, names: &'a Names, modes: &Modes<'a>, flow: &Flow) -> Self {
+    fn new(
+        tree: &'a Tree,
+        names: &'a Names,
+        modes: &Modes<'a>,
+        (function, flow): (FunctionId, &Flow),
+    ) -> Self {
         let (mut sites, mut out_of_borrow, mut not_built) = (Vec::new(), Vec::new(), Vec::new());
         for (block, steps) in flow.blocks.iter().enumerate() {
             for (index, step) in steps.steps.iter().enumerate() {
@@ -147,14 +156,15 @@ impl<'a> Tracker<'a> {
                     | Step::Change { .. }
                     | Step::NamedResult { .. }
                     | Step::Called { .. } => continue,
-                    Step::Take { at, .. } | Step::Pass { at, .. } if !modes.moves(*at) => continue,
+                    Step::Take { at, .. } if !modes.moves(*at) => continue,
+                    Step::Pass { path, at, .. } if !modes.passes_object(path, *at) => continue,
                     // ownership #3
                     Step::Take {
                         path,
                         at,
                         into: Taker::Return,
-                    } if modes.is_of_parameter(path) => {
-                        if modes.is_of_kept_parameter(path) {
+                    } if modes.is_of_parameter(function, path) => {
+                        if modes.is_of_kept_parameter(function, path) {
                             let what = "returning a parameter that the function also keeps";
                             not_built.push(Diagnostic::not_built(tree.expr_span(*at), what));
                         }
@@ -286,7 +296,9 @@ impl<'a> Tracker<'a> {
                         at,
                         function,
                         param,
-                    } if modes.moves(*at) && modes.kept(*function, *param).is_none() => {
+                    } if modes.passes_object(path, *at)
+                        && modes.kept(*function, *param).is_none() =>
+                    {
                         let moved = self.moved_outside_call(&state, path.root, *at);
                         moved.zip(Some(*at))
                     }
@@ -296,11 +308,13 @@ impl<'a> Tracker<'a> {
                     let (moved_in, moved_at) = self.sites[site].step;
                     let comes_round =
                         ranks[moved_in] > ranks[block] || (moved_in == block && moved_at >= index);
+                    let by = self.names.closure_called(at);
                     let at = self.tree.expr_span(at);
                     let found = Use {
                         at,
                         surely,
                         comes_round,
+                        by,
                     };
                     let first = first_uses.entry(site).or_insert(found);
                     if at.start < first.at.start {
@@ -377,17 +391,48 @@ impl<'a> Tracker<'a> {
                 }
                 Into::Place(_) | Into::Object | Into::Caller => {}
             }
-            // A value that may be `null` has no `clone` to call.
-            if !matches!(self.types.of(moved.at), Type::Optional(_)) {
-                let edit = Edit {
-                    span: Span::new(moved_at.end, moved_at.end),
-                    replacement: ".clone()".to_owned(),
+            if let Some((closure, edits)) = self.copy_in_place(moved) {
+                let help = match closure {
+                    Some(closure) => format!("have `{closure}` keep a copy of it"),
+                    None => "keep a copy of it".to_owned(),
                 };
-                diagnostic = diagnostic.with_fix("keep a copy of it".to_owned(), vec![edit]);
+                diagnostic = diagnostic.with_fix(help, edits);
             }
             diagnostic
         });
         moves.collect()
+    }
+
+    /// The edits that make `moved` move a copy. When the call of a closure
+    /// moves a variable the closure uses, the copy is made where the
+    /// closure keeps it, and the closure's name is given. `None` where no
+    /// `clone` can be written.
+    fn copy_in_place(&self, moved: &Site) -> Option<(Option<&str>, Vec<Edit>)> {
+        // ownership #6
+        let (closure, value) = match (self.names.closure_called(moved.at), &moved.into) {
+            (None, _) => (None, moved.at),
+            (Some(closure), Into::Function(_, kept)) => match kept.by {
+                By::Code(value) => (Some(self.function_name(closure)), value),
+                By::PassingOn | By::Mode => return None,
+            },
+            (Some(_), _) => return None,
+        };
+        // A value that may be `null` has no `clone` to call.
+        if matches!(self.types.of(value), Type::Optional(_)) {
+            return None;
+        }
+        let span = self.tree.expr_span(value);
+        let insert = |at: u32, text: &str| Edit {
+            span: Span::new(at, at),
+            replacement: text.to_owned(),
+        };
+        // `u = next.clone()` would copy `next`, not what `u` holds.
+        let edits = if matches!(self.tree.expr(value), Expr::Assign { .. }) {
+            vec![insert(span.start, "("), insert(span.end, ").clone()")]
+        } else {
+            vec![insert(span.end, ".clone()")]
+        };
+        Some((closure, edits))
     }
 
     /// Where a move goes, as a message says it: "into `cache.latest`".
@@ -459,6 +504,7 @@ impl<'a> Tracker<'a> {
             at,
             surely,
             comes_round,
+            by,
         } = used;
         let moved = &self.sites[site];
         let moved_at = self.tree.expr_span(moved.at);
@@ -486,31 +532,34 @@ impl<'a> Tracker<'a> {
         } else {
             format!("this uses up `{name}`{when}")
         };
-        let label = if surely {
-            "used after the move"
-        } else {
-            "used here"
+        let label = match (by, surely) {
+            (None, true) => "used after the move",
+            (None, false) => "used here",
+            (Some(_), true) => "called after the move",
+            (Some(_), false) => "called here",
         };
         let label = label.to_owned();
         let mut diagnostic = Diagnostic::new(ErrorName::UsedAfterMove, message, at, label)
             .with_secondary(moved_at, moves);
-        // A value that may be `null` has no `clone` to call.
-        if !matches!(self.types.of(moved.at), Type::Optional(_)) {
-            let insert = |at: u32, text: &str| Edit {
-                span: Span::new(at, at),
-                replacement: text.to_owned(),
-            };
-            // `u = next.clone()` would copy `next`, not what `u` holds.
-            let edits = if matches!(self.tree.expr(moved.at), Expr::Assign { .. }) {
-                vec![
-                    insert(moved_at.start, "("),
-                    insert(moved_at.end, ").clone()"),
-                ]
-            } else {
-                vec![insert(moved_at.end, ".clone()")]
-            };
+        // ownership #6
+        let uses = by.zip(by.and_then(|by| self.names.captured_at(by, moved.path.root)));
+        let kept_at = match &moved.into {
+            Into::Function(_, kept) => Some(kept.at),
+            _ => None,
+        };
+        if let Some((closure, uses)) = uses
+            && Some(self.tree.expr_span(uses)) != kept_at
+        {
+            let closure = self.function_name(closure);
+            let uses_it = format!("`{closure}` uses `{name}` here");
+            diagnostic = diagnostic.with_secondary(self.tree.expr_span(uses), uses_it);
+        }
+        if let Some((closure, edits)) = self.copy_in_place(moved) {
             let copied = if whole { "it" } else { &format!("`{gone}`") };
-            let help = format!("to keep `{name}`, move a copy of {copied}");
+            let help = match closure {
+                Some(closure) => format!("to keep `{name}`, have `{closure}` keep a copy of it"),
+                None => format!("to keep `{name}`, move a copy of {copied}"),
+            };
             diagnostic = diagnostic.with_fix(help, edits);
         }
         let (function, kept) = match &moved.into {
@@ -527,8 +576,7 @@ impl<'a> Tracker<'a> {
     }
 
     fn function_name(&self, function: FunctionId) -> &str {
-        let name = self.tree.function(function).name;
-        name.map_or("the function", |name| self.tree.text(name.symbol))
+        self.names.function_name(self.tree, function)
     }
 
     fn path_text(&self, path: &Path) -> String {

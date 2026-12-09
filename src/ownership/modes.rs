@@ -14,7 +14,7 @@ use crate::types::Types;
 #[derive(Debug)]
 pub(super) struct Modes<'a> {
     pub types: &'a Types,
-    flows: &'a Flows,
+    pub flows: &'a Flows,
     kept: HashMap<Parameter, Done>,
     /// The constants declared with a path that take its object over, each
     /// with the first place that moves the object on.
@@ -49,21 +49,20 @@ impl<'a> Modes<'a> {
             owners: HashMap::new(),
             changing: HashSet::new(),
         };
-        for step in flows.steps() {
+        for (inside, step) in flows.steps_by_function() {
             match step {
                 // ownership #3
                 Step::Take {
                     path,
                     into: Taker::Return,
                     ..
-                } if modes.is_of_parameter(path) => {}
+                } if modes.is_of_parameter(inside, path) => {}
                 Step::Take { path, at, .. } if modes.moves(*at) => {
-                    let at = tree.expr_span(*at);
                     for variable in modes.names_moved_with(path.root) {
-                        if let Some(parameter) = flows.parameter(variable) {
-                            flow::first_done(&mut modes.kept, parameter, at);
+                        if let Some(parameter) = flows.parameter_in(inside, variable) {
+                            flow::first_done(&mut modes.kept, parameter, tree, *at);
                         }
-                        modes.owns(variable, at);
+                        modes.owns(variable, tree.expr_span(*at));
                     }
                 }
                 Step::Change { path, .. } => {
@@ -75,7 +74,9 @@ impl<'a> Modes<'a> {
         }
         // A string passed on to a function that keeps objects is copied.
         let mut kept = std::mem::take(&mut modes.kept);
-        flows.passed_on(&mut kept, |argument| modes.moves(argument));
+        flows.passed_on(&mut kept, |path, argument| {
+            modes.passes_object(path, argument)
+        });
         modes.kept = kept;
         for step in flows.steps() {
             let Step::Pass {
@@ -87,7 +88,7 @@ impl<'a> Modes<'a> {
             else {
                 continue;
             };
-            if !modes.moves(*at) {
+            if !modes.passes_object(path, *at) {
                 continue;
             }
             if modes.kept.contains_key(&(*function, *param)) {
@@ -105,6 +106,18 @@ impl<'a> Modes<'a> {
     /// object that moves.
     pub(super) fn moves(&self, at: ExprId) -> bool {
         self.types.can_be_object(self.types.of(at))
+    }
+
+    /// Whether what a call is passed from `path` by its argument `at` is
+    /// an object. A call of a closure is passed each variable the closure
+    /// uses, and `at` is then the closure where it is called.
+    // ownership #6
+    pub(super) fn passes_object(&self, path: &Path, at: ExprId) -> bool {
+        if self.flows.is_closure_called(at) {
+            self.types.can_be_object(self.types.variable(path.root))
+        } else {
+            self.moves(at)
+        }
     }
 
     fn owns(&mut self, name: VariableId, moved_on: Span) {
@@ -145,11 +158,10 @@ impl<'a> Modes<'a> {
             let pattern = tree.function(function).params[index].pattern;
             let name = names.binding(pattern).map(|name| names.variable(name).name);
             let name = name.map_or("the parameter", |name| tree.text(name.symbol));
-            let function = tree.function(function).name;
-            let function = function.map_or("the function", |name| tree.text(name.symbol));
+            let function = names.function_name(tree, function);
             let label = match kept.by {
                 By::PassingOn => "passed on here, to a function that keeps it",
-                By::Code | By::Mode => "kept here",
+                By::Code(_) | By::Mode => "kept here",
             };
             let edit = Edit {
                 span: marked.at,
@@ -203,21 +215,27 @@ impl<'a> Modes<'a> {
     }
 
     /// Whether `path` names a parameter or a part of one, under any name,
-    /// and nothing that its function owns. Returning it returns a borrow.
+    /// and nothing that `function` owns. Returning it from `function`
+    /// returns a borrow.
     // ownership #3
-    pub(super) fn is_of_parameter(&self, path: &Path) -> bool {
+    pub(super) fn is_of_parameter(&self, function: FunctionId, path: &Path) -> bool {
+        // ownership #6
+        if self.flows.lent_parameter_in(function, path.root).is_some() {
+            return true;
+        }
         let sources = self.first_places(path);
         let mut roots = sources.iter().map(|source| source.path.root);
-        roots.all(|root| self.flows.lent_parameter(root).is_some())
+        roots.all(|root| self.flows.lent_parameter_in(function, root).is_some())
     }
 
-    /// Whether `path` names a parameter that its function keeps, or a
-    /// part of one, under any name.
-    pub(super) fn is_of_kept_parameter(&self, path: &Path) -> bool {
+    /// Whether `path` names a parameter that `function` keeps, or a part
+    /// of one, under any name.
+    pub(super) fn is_of_kept_parameter(&self, function: FunctionId, path: &Path) -> bool {
         let sources = self.first_places(path);
-        let mut parameters = sources
-            .iter()
-            .filter_map(|source| self.flows.parameter(source.path.root));
+        let roots = sources.iter().map(|source| source.path.root);
+        let mut parameters = roots
+            .chain([path.root])
+            .filter_map(|root| self.flows.parameter_in(function, root));
         parameters.any(|parameter| self.kept.contains_key(&parameter))
     }
 

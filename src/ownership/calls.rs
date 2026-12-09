@@ -2,7 +2,7 @@
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::Names;
-use crate::syntax::{FunctionId, Tree};
+use crate::syntax::Tree;
 
 use super::modes::Modes;
 use crate::flow::{Call, Done, Flow, Source};
@@ -22,7 +22,11 @@ pub(super) fn passed_twice(
         // Two names for one object are one object here.
         let objects = call.passed.iter().map(|(path, at, _)| {
             let places = modes.owned_places(path);
-            if modes.moves(*at) { places } else { Vec::new() }
+            if modes.passes_object(path, *at) {
+                places
+            } else {
+                Vec::new()
+            }
         });
         let objects: Vec<Vec<Source>> = objects.collect();
         for (later, object) in objects.iter().enumerate() {
@@ -62,7 +66,7 @@ fn together(
     (first, second): (usize, usize),
     objects: &[Vec<Source>],
 ) -> Option<Diagnostic> {
-    let function = function_name(tree, call.function);
+    let function = names.function_name(tree, call.function);
     let (first_path, first_at, first_param) = &call.passed[first];
     let (second_path, second_at, second_param) = &call.passed[second];
     let done_to = |param: usize| -> Option<(&str, Done)> {
@@ -84,20 +88,33 @@ fn together(
     };
 
     let (first_text, second_text) = (first_path.text(tree, names), second_path.text(tree, names));
+    // ownership #6
+    // A closure is passed nothing for a variable it uses from around it.
+    let written = tree.function(call.function).params.len();
+    let uses = |param: &usize| *param >= written;
+    let gets = match (uses(first_param), uses(second_param)) {
+        (false, false) => "is passed both and".to_owned(),
+        (false, true) => format!("is passed `{first_text}`, uses `{second_text}` itself, and"),
+        (true, _) => "uses both itself and".to_owned(),
+    };
     let both = first_done.is_some() && second_done.is_some();
     // Which part of its arguments a borrowed result is, is not known here.
     let part_known = |object: &Vec<Source>| object.iter().all(|place| place.exact);
-    let message = if first_path == second_path {
+    let message = if first_path == second_path && uses(second_param) {
+        format!(
+            "`{first_text}` is passed to `{function}`, which uses `{first_text}` itself, and `{function}` {does} it"
+        )
+    } else if first_path == second_path {
         format!("`{first_text}` is passed to `{function}` twice, and `{function}` {does} it")
     } else if !part_known(&objects[first]) || !part_known(&objects[second]) {
         let which = if both { "both" } else { "one" };
         format!(
-            "`{first_text}` and `{second_text}` can name one object, and `{function}` is passed both and {does} {which}"
+            "`{first_text}` and `{second_text}` can name one object, and `{function}` {gets} {does} {which}"
         )
     } else if objects[first] == objects[second] {
         let which = if both { "both" } else { "one" };
         format!(
-            "`{first_text}` and `{second_text}` name one object, and `{function}` is passed both and {does} {which}"
+            "`{first_text}` and `{second_text}` name one object, and `{function}` {gets} {does} {which}"
         )
     } else {
         let which = if both {
@@ -110,21 +127,29 @@ fn together(
         } else {
             (&second_text, &first_text)
         };
-        format!("`{inner}` is inside `{outer}`, and `{function}` is passed both and {does} {which}")
+        format!("`{inner}` is inside `{outer}`, and `{function}` {gets} {does} {which}")
     };
     let here = done.label(function, does);
-    let diagnostic = Diagnostic::new(
+    let (again, before) = match uses(second_param) {
+        true => ("called here", "passed here"),
+        false => ("passed again here", "first passed here"),
+    };
+    let mut diagnostic = Diagnostic::new(
         ErrorName::PassedTwice,
         message,
         tree.expr_span(*second_at),
-        "passed again here".to_owned(),
-    )
-    .with_secondary(tree.expr_span(*first_at), "first passed here".to_owned())
-    .with_secondary(done.at, here);
-    Some(diagnostic)
-}
-
-fn function_name(tree: &Tree, function: FunctionId) -> &str {
-    let name = tree.function(function).name;
-    name.map_or("the function", |name| tree.text(name.symbol))
+        again.to_owned(),
+    );
+    if !uses(first_param) {
+        diagnostic = diagnostic.with_secondary(tree.expr_span(*first_at), before.to_owned());
+    }
+    for (path, _, param) in [&call.passed[first], &call.passed[second]] {
+        let used_at = names.captured_at(call.function, path.root);
+        let used_at = used_at.filter(|_| uses(param)).map(|at| tree.expr_span(at));
+        if let Some(used_at) = used_at.filter(|&at| at != done.at) {
+            let uses_it = format!("`{function}` uses `{}` here", path.text(tree, names));
+            diagnostic = diagnostic.with_secondary(used_at, uses_it);
+        }
+    }
+    Some(diagnostic.with_secondary(done.at, here))
 }

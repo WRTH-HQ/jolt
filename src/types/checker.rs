@@ -598,8 +598,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn function_name(&self, id: FunctionId) -> &str {
-        let name = self.tree.function(id).name;
-        name.map_or("the function", |name| self.tree.text(name.symbol))
+        self.names.function_name(self.tree, id)
     }
 
     /// The type a call to `id` gives. `None` when the result type is not
@@ -616,14 +615,20 @@ impl Checker<'_> {
 
     /// Checks the body of a function, once.
     pub(super) fn function(&mut self, id: FunctionId) {
+        self.function_knowing(id, Known::new());
+    }
+
+    /// Checks the body of a function, once. `known` is what is known
+    /// where the body starts.
+    pub(super) fn function_knowing(&mut self, id: FunctionId, known: Known) {
         if !self.checked.insert(id) {
             return;
         }
         let signature = self.signature(id).clone();
         let function = self.tree.function(id);
-        let FunctionBody::Block(block) = function.body else {
+        if matches!(function.body, FunctionBody::None) {
             return;
-        };
+        }
         let written = match signature.result {
             ResultState::Known(ty) => Some(ty),
             ResultState::Unknown | ResultState::Finding => None,
@@ -642,16 +647,26 @@ impl Checker<'_> {
             result: written,
             result_source: result_type.map(|ty| self.tree.type_span(ty)),
             breakables: Vec::new(),
-            known: Known::new(),
+            known,
             returns: Returns::default(),
         };
         let reaches_end = self.settled(|checker| {
             checker.defaults(&mut body, id);
-            checker.stmt(&mut body, block)
+            match &function.body {
+                FunctionBody::Block(block) => checker.stmt(&mut body, *block),
+                // ownership #6
+                FunctionBody::Expr(value) => {
+                    checker.returned_value(&mut body, *value);
+                    false
+                }
+                FunctionBody::None => false,
+            }
         });
         let result = self.decisions.resolve(body.result.unwrap_or(Type::Void));
-        if reaches_end && !matches!(result, Type::Void | Type::Error) {
-            self.missing_return(&body, block, result);
+        if let (true, FunctionBody::Block(block)) = (reaches_end, &function.body)
+            && !matches!(result, Type::Void | Type::Error)
+        {
+            self.missing_return(&body, *block, result);
         }
         self.set_result(id, ResultState::Known(result));
         self.result_kind(id, &body.returns, result);
@@ -715,7 +730,7 @@ impl Checker<'_> {
     // projects #the-program-entry
     fn check_main(&mut self, id: FunctionId, result: Type) {
         let function = self.tree.function(id);
-        if self.function_name(id) != "main" {
+        if function.name.map(|name| self.tree.text(name.symbol)) != Some("main") {
             return;
         }
         self.main = Some(id);

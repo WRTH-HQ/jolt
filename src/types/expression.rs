@@ -274,6 +274,9 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         match self.names.definition(id) {
             Some(Definition::Variable(variable)) => {
+                if let Some(ty) = self.closure_as_value(id) {
+                    return ty;
+                }
                 self.check_given(body, id);
                 self.narrowed(body, id, self.variable_type(variable))
             }
@@ -603,6 +606,7 @@ impl Checker<'_> {
         value: ExprId,
     ) -> Type {
         let (declared, variable) = self.assign_target(body, target);
+        self.given_inside_closure(body, target, declared);
         if op == AssignOp::Binary(BinaryOp::NullishOr) {
             self.kept_while_assigned(target, value);
             self.keeps_its_object(target, declared, variable);
@@ -855,7 +859,7 @@ impl Checker<'_> {
             return;
         };
         // ownership #2
-        if self.flows.lent_parameter(parameter).is_none() {
+        if !self.flows.is_lent_parameter(parameter) {
             let span = self.tree.expr_span(target);
             self.unbuilt(span, "giving an `own` parameter a new object");
             return;
@@ -919,6 +923,16 @@ impl Checker<'_> {
                         self.call_function(body, call, args)
                     }
                     Some(Definition::Variable(variable)) => {
+                        if let Some(function) = self.names.closure_called(callee) {
+                            let call = Call {
+                                span,
+                                callee_span,
+                                function,
+                                id,
+                                used,
+                            };
+                            return self.call_function(body, call, args);
+                        }
                         let ty = self.resolve(self.variable_type(variable));
                         if ty != Type::Error {
                             let described = self.described(ty);

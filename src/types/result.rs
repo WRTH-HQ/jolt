@@ -46,9 +46,15 @@ impl Checker<'_> {
         }
         // A name that can stand for an object the function owns is not
         // the caller's to keep using.
+        let function = body.function;
+        let lent = |root| {
+            let parameter = function.and_then(|of| self.flows.lent_parameter_in(of, root));
+            parameter.is_some()
+        };
         let of_parameter = |path: Path| {
             let mut places = self.first_names(&path).into_iter();
-            places.all(|place| self.flows.lent_parameter(place.path.root).is_some())
+            // ownership #6
+            lent(path.root) || places.all(|place| lent(place.path.root))
         };
         let path = self.lent_path(value).filter(|_| self.holds_object(found));
         let is_local = path.is_some();
@@ -160,7 +166,7 @@ impl Checker<'_> {
         }
         let path = self.read_path(value).expect("a borrow names a place");
         let has_default = self.first_names(&path).into_iter().any(|place| {
-            let parameter = self.flows.parameter(place.path.root);
+            let parameter = self.flows.written_parameter(place.path.root);
             parameter.is_some_and(|(function, index)| {
                 self.tree.function(function).params[index].default.is_some()
             })

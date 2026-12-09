@@ -283,6 +283,11 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 _ => None,
             })
             .collect();
+        // ownership #6
+        let mut closures: Vec<(VariableId, FunctionId)> = self.names.closures().collect();
+        closures.sort_by_key(|&(variable, _)| variable);
+        let closures = closures.into_iter().map(|(_, function)| function);
+        let functions: Vec<FunctionId> = functions.into_iter().chain(closures).collect();
         // Every function is declared before any body is written, so a call
         // can name a function that comes later in the file.
         for &function in &functions {
@@ -352,11 +357,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     }
 
     fn declare(&mut self, id: FunctionId) {
-        let params: Vec<BasicMetadataTypeEnum> = self
-            .param_types(id)
-            .iter()
-            .map(|&(_, ty)| self.param_type(ty))
-            .collect();
+        let written = self.param_types(id);
+        let written = written.iter().map(|&(_, ty)| self.param_type(ty));
+        // ownership #6
+        // A closure is passed the place of each variable it uses from
+        // around it.
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let used = self.names.captures(id).iter().map(|_| pointer.into());
+        let params: Vec<BasicMetadataTypeEnum> = written.chain(used).collect();
         let ty = match self.types.result(id) {
             Type::Void => self.context.void_type().fn_type(&params, false),
             // ownership #3
@@ -367,20 +375,20 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             }
             result => self.llvm_type(result).fn_type(&params, false),
         };
-        let name = self.tree.function(id).name;
-        let name = name.map_or("", |name| self.tree.text(name.symbol));
         // The prefix keeps a Jolt function apart from the C functions the
-        // program is linked with, `main` above all.
-        let value = self
-            .module
-            .add_function(&format!("jolt.{name}"), ty, Some(Linkage::Internal));
+        // program is linked with, `main` above all, and a closure apart
+        // from a function of the same name.
+        let name = match self.tree.function(id).name {
+            Some(name) => format!("jolt.{}", self.tree.text(name.symbol)),
+            None => format!("jolt.closure.{}", self.names.function_name(self.tree, id)),
+        };
+        let value = self.module.add_function(&name, ty, Some(Linkage::Internal));
         self.functions.insert(id, value);
     }
 
     fn define(&mut self, id: FunctionId) -> Built<()> {
-        let FunctionBody::Block(body) = self.tree.function(id).body else {
-            unreachable!("the checker accepts only functions with a body");
-        };
+        let tree = self.tree;
+        let body = &tree.function(id).body;
         let function = self.functions[&id];
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
@@ -405,7 +413,17 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             self.variables.insert(variable, place);
             self.own(place, ty);
         }
-        self.stmt(body)?;
+        // ownership #6
+        for (param, variable) in self.names.captured_parameters(self.tree, id) {
+            let place = function.get_nth_param(param as u32);
+            let place = place.expect("declared with this parameter");
+            self.variables.insert(variable, place.into_pointer_value());
+        }
+        match body {
+            FunctionBody::Block(body) => self.stmt(*body)?,
+            FunctionBody::Expr(value) => self.returned(Some(*value))?,
+            FunctionBody::None => unreachable!("the checker accepts only functions with a body"),
+        }
         self.leave()?;
         if !self.ended() {
             // The checker has shown that a function with a result never

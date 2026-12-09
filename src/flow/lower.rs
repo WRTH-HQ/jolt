@@ -1,6 +1,6 @@
 //! Reads a function's body into its flow.
 
-use crate::names::{Definition, Names, VariableId};
+use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, ItemKind, Pattern,
@@ -509,10 +509,7 @@ impl Lowering<'_> {
     /// The steps of a call. Gives the call's number in the flow's calls
     /// when it is a call of a function of the file.
     fn call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
-        let function = match self.names.definition(callee) {
-            Some(Definition::Function(function)) => Some(function),
-            _ => None,
-        };
+        let function = self.names.function_called(callee);
         if let Expr::Member { object, .. } = self.tree.expr(callee) {
             self.value(*object);
         }
@@ -525,6 +522,19 @@ impl Lowering<'_> {
         let mut passed = Vec::new();
         for (param, argument) in args.iter().enumerate() {
             self.pass(argument.value, (function, param), &mut passed);
+        }
+        // ownership #6
+        // A closure is called with the variables it uses, each as a
+        // parameter after the written ones.
+        for (param, variable) in self.names.captured_parameters(self.tree, function) {
+            let path = Path::variable(variable);
+            passed.push((path.clone(), callee, param));
+            self.step(Step::Pass {
+                path,
+                at: callee,
+                function,
+                param,
+            });
         }
         for (path, at, param) in passed.clone() {
             self.step(Step::Called {

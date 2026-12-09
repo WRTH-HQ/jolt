@@ -556,9 +556,8 @@ impl<'ctx> Generator<'ctx, '_> {
         let console = Some(Definition::Global(Global::Console));
         match self.tree.expr(callee) {
             Expr::Name(_) => {
-                let Some(Definition::Function(function)) = self.names.definition(callee) else {
-                    unreachable!("the checker accepts only a call of a function");
-                };
+                let function = self.names.function_called(callee);
+                let function = function.expect("the checker accepts only a call of a function");
                 let result = self.called(function, args)?;
                 // ownership #3
                 // The value of a borrowed result is a copy that holds its
@@ -624,6 +623,10 @@ impl<'ctx> Generator<'ctx, '_> {
             } else {
                 values.push(self.value(argument.value)?.into());
             }
+        }
+        // ownership #6
+        for &variable in self.names.captures(function) {
+            values.push(self.variables[&variable].into());
         }
         let call = self
             .builder

@@ -20,8 +20,10 @@ pub fn resolve(tree: &Tree) -> Names {
         scopes: Scopes::default(),
         names: Names::default(),
         at_top_level: false,
+        functions: Vec::new(),
     };
     resolver.module();
+    resolver.names.use_through_closures();
     resolver.names
 }
 
@@ -32,6 +34,8 @@ struct Resolver<'t> {
     /// Whether the statement about to be walked is at the top of the
     /// module.
     at_top_level: bool,
+    /// The functions around the code being walked, the innermost last.
+    functions: Vec<FunctionId>,
 }
 
 impl Resolver<'_> {
@@ -415,13 +419,16 @@ impl Resolver<'_> {
             }
         }
         match &item.kind {
-            ItemKind::Variable { declarators, .. } => {
+            ItemKind::Variable { kind, declarators } => {
                 for declarator in declarators {
                     if let Some(ty) = declarator.ty {
                         self.ty(ty);
                     }
                     self.pattern_defaults(declarator.pattern);
                     if let Some(init) = declarator.init {
+                        if declarator.ty.is_none() {
+                            self.closure(*kind, declarator.pattern, init);
+                        }
                         self.expr(init);
                     }
                     let mut symbols = Vec::new();
@@ -513,8 +520,38 @@ impl Resolver<'_> {
         }
     }
 
+    /// Records a `const` in a function body that is declared with a
+    /// function and no type: a closure.
+    // ownership #6
+    fn closure(&mut self, kind: VariableKind, pattern: PatternId, init: ExprId) {
+        let variable = self.names.binding(pattern);
+        if let (VariableKind::Const, Some(variable), Expr::Function(function), false) = (
+            kind,
+            variable,
+            self.tree.expr(init),
+            self.functions.is_empty(),
+        ) {
+            self.names.name_closure(variable, *function);
+        }
+    }
+
+    /// Records the use of a variable by each function around the use that
+    /// does not declare it.
+    // ownership #6
+    fn captured(&mut self, symbol: Symbol, definition: Definition, at: ExprId) {
+        let Definition::Variable(variable) = definition else {
+            return;
+        };
+        let reaching = self.scopes.functions_reaching_for(symbol);
+        let outermost = self.functions.len() - reaching;
+        for index in (outermost..self.functions.len()).rev() {
+            self.names.capture(self.functions[index], variable, at);
+        }
+    }
+
     fn function(&mut self, id: FunctionId) {
         let function = self.tree.function(id);
+        self.functions.push(id);
         self.scopes.push_function();
         if function.kind == FunctionKind::Expression
             && let Some(name) = function.name
@@ -555,6 +592,7 @@ impl Resolver<'_> {
             self.scopes.pop();
         }
         self.scopes.pop();
+        self.functions.pop();
     }
 
     fn ty(&mut self, id: TypeId) {
@@ -696,6 +734,7 @@ impl Resolver<'_> {
                 };
                 if let Some(definition) = self.value(name) {
                     self.names.record(id, definition);
+                    self.captured(*symbol, definition, id);
                 }
             }
             Expr::Template { values, .. } => {

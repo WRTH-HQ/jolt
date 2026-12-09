@@ -519,6 +519,9 @@ impl Checker<'_> {
         kind: VariableKind,
         declarator: &Declarator,
     ) {
+        if self.closure_declared(body, declarator) {
+            return;
+        }
         let tree = self.tree;
         let span = tree.pattern_span(declarator.pattern);
         let Pattern::Name(name) = tree.pattern(declarator.pattern) else {
@@ -603,6 +606,11 @@ impl Checker<'_> {
                 self.given(body, Some(Path::variable(variable)), ty, init);
             }
         }
+    }
+
+    /// Checks `value` as what a function written `=> value` returns.
+    pub(super) fn returned_value(&mut self, body: &mut Body, value: ExprId) {
+        self.returned(body, self.tree.expr_span(value), Some(value));
     }
 
     // basics #functions

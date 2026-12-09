@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::Diagnostic;
-use crate::syntax::{ExprId, FunctionId, Name, PatternId, StmtId, TypeId};
+use crate::syntax::{ExprId, FunctionId, Name, PatternId, StmtId, Tree, TypeId};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VariableId(u32);
 
 /// A `const`, a `let`, a parameter or any other name a pattern binds, or
@@ -148,6 +148,17 @@ pub struct Names {
     type_uses: HashMap<TypeId, TypeDefinition>,
     bindings: HashMap<PatternId, VariableId>,
     results: HashMap<ExprId, VariableId>,
+    /// The function each `const` declared with a function in a function
+    /// body is.
+    closures: HashMap<VariableId, FunctionId>,
+    /// The `const` each closure is declared with.
+    closure_names: HashMap<FunctionId, VariableId>,
+    /// The variables each function uses that are declared in a function
+    /// around it.
+    captures: HashMap<FunctionId, Vec<VariableId>>,
+    /// Where each function first uses each of those variables: the name,
+    /// or the name of a closure that uses it.
+    captured_at: HashMap<(FunctionId, VariableId), ExprId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -178,6 +189,77 @@ impl Names {
         self.results.get(&call).copied()
     }
 
+    /// The function that `variable` is, when it is a `const` declared
+    /// with a function inside a function body.
+    // ownership #6
+    pub fn closure(&self, variable: VariableId) -> Option<FunctionId> {
+        self.closures.get(&variable).copied()
+    }
+
+    /// The closure that `expr` names, when it is the name of one.
+    pub fn closure_called(&self, expr: ExprId) -> Option<FunctionId> {
+        match self.definition(expr)? {
+            Definition::Variable(variable) => self.closure(variable),
+            _ => None,
+        }
+    }
+
+    /// What a message calls `function`: the name it is declared with or,
+    /// for a closure, the name of its `const`.
+    pub fn function_name<'t>(&self, tree: &'t Tree, function: FunctionId) -> &'t str {
+        let closure = self.closure_names.get(&function);
+        let closure = closure.map(|&variable| self.variable(variable).name);
+        let name = tree.function(function).name.or(closure);
+        name.map_or("the function", |name| tree.text(name.symbol))
+    }
+
+    /// The function of the file that a call of `expr` runs: one declared
+    /// with `function`, or a closure.
+    pub fn function_called(&self, expr: ExprId) -> Option<FunctionId> {
+        match self.definition(expr)? {
+            Definition::Function(function) => Some(function),
+            Definition::Variable(variable) => self.closure(variable),
+            _ => None,
+        }
+    }
+
+    /// Every function that is declared as a closure, each with its
+    /// `const`.
+    pub fn closures(&self) -> impl Iterator<Item = (VariableId, FunctionId)> + '_ {
+        self.closures
+            .iter()
+            .map(|(&variable, &function)| (variable, function))
+    }
+
+    /// The variables `function` uses that are declared in a function
+    /// around it, in the order it first uses them. What a closure it calls
+    /// uses counts as used by it.
+    // ownership #6
+    pub fn captures(&self, function: FunctionId) -> &[VariableId] {
+        self.captures.get(&function).map_or(&[], Vec::as_slice)
+    }
+
+    /// The variables `function` uses that are declared in a function
+    /// around it, each with the number it has as a parameter of
+    /// `function`: they come after the written ones.
+    // ownership #6
+    pub fn captured_parameters<'a>(
+        &'a self,
+        tree: &Tree,
+        function: FunctionId,
+    ) -> impl Iterator<Item = (usize, VariableId)> + 'a {
+        let written = tree.function(function).params.len();
+        let captures = self.captures(function).iter().enumerate();
+        captures.map(move |(index, &variable)| (written + index, variable))
+    }
+
+    /// Where `function` first uses `variable`, declared in a function
+    /// around it: the name, or the name of a closure that uses it.
+    // ownership #6
+    pub fn captured_at(&self, function: FunctionId, variable: VariableId) -> Option<ExprId> {
+        self.captured_at.get(&(function, variable)).copied()
+    }
+
     pub fn variable(&self, id: VariableId) -> &Variable {
         &self.variables[id.0 as usize]
     }
@@ -194,6 +276,54 @@ impl Names {
             is_result: true,
         });
         self.results.insert(call, variable);
+    }
+
+    pub(super) fn name_closure(&mut self, variable: VariableId, function: FunctionId) {
+        self.closures.insert(variable, function);
+        self.closure_names.insert(function, variable);
+    }
+
+    /// Records that `function` uses `variable`, declared in a function
+    /// around it, at `at`.
+    pub(super) fn capture(&mut self, function: FunctionId, variable: VariableId, at: ExprId) {
+        let captures = self.captures.entry(function).or_default();
+        if !captures.contains(&variable) {
+            captures.push(variable);
+            self.captured_at.insert((function, variable), at);
+        }
+    }
+
+    /// Puts what each closure uses in the place of the closure, wherever
+    /// a function uses one: a closure has no value of its own to use.
+    pub(super) fn use_through_closures(&mut self) {
+        let functions: Vec<FunctionId> = self.captures.keys().copied().collect();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &function in &functions {
+                let mut used = Vec::new();
+                for &variable in &self.captures[&function] {
+                    match self.closure(variable) {
+                        Some(closure) if closure == function => changed = true,
+                        Some(closure) => {
+                            let at = self.captured_at[&(function, variable)];
+                            let through = self.captures(closure).iter();
+                            used.extend(through.map(|&variable| (variable, at)));
+                            changed = true;
+                        }
+                        None => used.push((variable, self.captured_at[&(function, variable)])),
+                    }
+                }
+                let mut captures: Vec<VariableId> = Vec::new();
+                for (variable, at) in used {
+                    if !captures.contains(&variable) {
+                        captures.push(variable);
+                        self.captured_at.entry((function, variable)).or_insert(at);
+                    }
+                }
+                self.captures.insert(function, captures);
+            }
+        }
     }
 
     pub(super) fn bind(&mut self, pattern: PatternId, variable: VariableId) {

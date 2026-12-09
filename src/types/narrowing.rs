@@ -499,6 +499,16 @@ impl Checker<'_> {
         result
     }
 
+    /// The part of `known` that nothing ends: that a variable has been
+    /// given a value, and what was shown about the value of a `const`.
+    pub(super) fn lasting(&self, known: &Known) -> Known {
+        let lasts = |fact: &&Fact| {
+            let is_const = self.names.variable(fact.path.root).is_const;
+            fact.shows == Shows::Given || (is_const && fact.path.fields.is_empty())
+        };
+        known.iter().filter(lasts).cloned().collect()
+    }
+
     /// Records that `path`, declared as `declared`, now holds the value of
     /// the expression `value`.
     // types #optional, types #union-types
@@ -548,10 +558,23 @@ impl Checker<'_> {
     // ownership #5
     pub(super) fn lent(&self, body: &mut Body, function: FunctionId, args: &[Argument]) {
         let mut changes = Changes::default();
-        for path in self.changed_by(function, args) {
-            self.lent_out(&mut changes, &path);
-        }
+        self.changes_in_call(function, args, &mut changes);
         body.known.retain(|fact| !self.ends(&changes, fact));
+    }
+
+    /// Records what a call of `function` with `args` can change.
+    fn changes_in_call(&self, function: FunctionId, args: &[Argument], changes: &mut Changes) {
+        for path in self.changed_by(function, args) {
+            self.lent_out(changes, &path);
+        }
+        // ownership #6
+        let (given, changed) = self.changed_by_closure(function);
+        for path in given {
+            self.assigned(changes, &path);
+        }
+        for path in changed {
+            self.lent_out(changes, &path);
+        }
     }
 
     /// The paths of the arguments whose objects a call of `function` can
@@ -1084,12 +1107,8 @@ impl Checker<'_> {
                     self.lent_out(changes, &path);
                 }
                 self.changes_in_expr(*callee, changes);
-                match self.names.definition(*callee) {
-                    Some(Definition::Function(function)) => {
-                        for path in self.changed_by(function, args) {
-                            self.lent_out(changes, &path);
-                        }
-                    }
+                match self.names.function_called(*callee) {
+                    Some(function) => self.changes_in_call(function, args, changes),
                     _ if only_reads => {}
                     _ => {
                         for path in args.iter().filter_map(|arg| self.lent_path(arg.value)) {

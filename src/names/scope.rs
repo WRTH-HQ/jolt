@@ -108,6 +108,20 @@ impl Scopes {
         Found::Nothing
     }
 
+    /// How many of the functions around the code declare `symbol` outside
+    /// themselves: the functions that reach out for it. None for a name
+    /// of the module, which every function sees.
+    pub fn functions_reaching_for(&self, symbol: Symbol) -> usize {
+        let mut functions = 0;
+        for (depth, scope) in self.scopes.iter().enumerate().rev() {
+            if scope.values.contains_key(&symbol) {
+                return if depth == 0 { 0 } else { functions };
+            }
+            functions += usize::from(scope.starts_function);
+        }
+        0
+    }
+
     pub fn ty(&self, symbol: Symbol) -> Option<TypeDefinition> {
         let scopes = self.scopes.iter().rev();
         let mut found = scopes.filter_map(|scope| scope.types.get(&symbol));
