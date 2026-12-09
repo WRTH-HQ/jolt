@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.30
+
+An object written after `===` or `!==` is now checked against the type of
+the value before it when it has that value's fields. So `p === { x: 1, y:
+2 }` compares two `Point` objects even when the fields of a `Point` are
+sized integers, and a union of objects can be compared with one of its
+objects written in place.
+
+fix:
+- check object after === as the other type (51a0b06)
+
+test:
+- cover object written after === (426f8a7)
+
+docs:
+- say how an object after === is typed (7c6aba5)
+
 ## v0.1.29
 
 A loop can now give a variable its value and its checks. `let total:
