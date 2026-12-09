@@ -424,6 +424,11 @@ function area(s: Shape): number {
   one above runs on into shows nothing, and `default` shows that it is none
   of the cases. On a value that may be `null`, `s?.kind` reads it, and
   where `s?.kind === "circle"` is true, `s` is that object and not `null`.
+- **After a check, that field has the values of the objects that are
+  left.** Once `s.kind === "dot"` has been ruled out, `s.kind` is a
+  `"circle" | "square"`: a `switch (s.kind)` needs no case for `"dot"`, and
+  comparing it with `"dot"` again is the error that a string outside a set
+  is.
 - **Two objects can be told apart by `true` and `false`.** One has the
   field with the type `true` and the other with the type `false`. The field
   is a `boolean`, so it is a check as it stands: `if (result.ok)`, `!` and
