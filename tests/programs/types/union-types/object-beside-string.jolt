@@ -1,0 +1,16 @@
+// types #union-types: a union holds an object beside a string, and `typeof` narrows it
+type Point = { x: number; y: number };
+
+function show(v: Point | string): string {
+  if (typeof v === "object") {
+    return v.x + "," + v.y;
+  }
+  return v;
+}
+
+function main() {
+  // prints: 1,2
+  console.log(show({ x: 1, y: 2 }));
+  // prints: text
+  console.log(show("text"));
+}

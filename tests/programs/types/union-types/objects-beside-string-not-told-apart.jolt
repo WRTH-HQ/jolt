@@ -1,0 +1,8 @@
+// types #union-types: the objects of a union with other types need a field that tells them apart
+type Point = { x: number; y: number };
+type Named = { name: string };
+
+// error: ambiguous-union
+function show(v: Point | Named | string) {}
+
+function main() {}

@@ -1,0 +1,21 @@
+// types #union-types: a union that holds an object and may be `null`
+type Named = { name: string };
+
+function show(v: Named | string | null): string {
+  if (v === null) {
+    return "none";
+  }
+  if (typeof v === "object") {
+    return "named " + v.name;
+  }
+  return "string " + v;
+}
+
+function main() {
+  // prints: none
+  console.log(show(null));
+  // prints: named a
+  console.log(show({ name: "a" }));
+  // prints: string b
+  console.log(show("b"));
+}

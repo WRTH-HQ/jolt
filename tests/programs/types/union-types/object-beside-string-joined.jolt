@@ -1,0 +1,14 @@
+// types #union-types: a union that holds an object is not joined into a string
+type Named = { name: string };
+
+function label(v: Named | string): string {
+  // error: invalid-operand
+  return "v: " + v;
+}
+
+function inText(v: Named | string): string {
+  // error: invalid-operand
+  return `v: ${v}`;
+}
+
+function main() {}

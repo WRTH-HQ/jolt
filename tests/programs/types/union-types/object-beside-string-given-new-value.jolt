@@ -1,0 +1,14 @@
+// types #union-types: a variable of a union with an object takes a value of each type
+type Named = { name: string };
+
+function main() {
+  let v: Named | string = "first";
+  // prints: first
+  console.log(v);
+  v = { name: "second" };
+  // prints: second
+  console.log(v.name);
+  v = "third";
+  // prints: third
+  console.log(v);
+}

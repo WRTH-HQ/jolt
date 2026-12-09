@@ -1,0 +1,17 @@
+// types #union-types: a union that holds an object is compared with `===` before a check
+type Named = { name: string };
+
+function same(a: Named | string, b: Named | string): boolean {
+  return a === b;
+}
+
+function main() {
+  // prints: true
+  console.log(same("a", "a"));
+  // prints: true
+  console.log(same({ name: "a" }, { name: "a" }));
+  // prints: false
+  console.log(same("a", { name: "a" }));
+  // prints: false
+  console.log(same({ name: "a" }, { name: "b" }));
+}

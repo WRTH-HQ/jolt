@@ -1,0 +1,15 @@
+// types #union-types: a union that holds an object is printed as the value it holds is
+type Named = { name: string };
+
+function print(v: Named | string | number) {
+  console.log(v);
+}
+
+function main() {
+  // prints: text
+  print("text");
+  // prints: { name: 'anna' }
+  print({ name: "anna" });
+  // prints: 3
+  print(3);
+}

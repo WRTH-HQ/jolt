@@ -1,0 +1,9 @@
+// types #union-types: a field of a union that holds other types is assigned after a check
+type Named = { name: string };
+
+function rename(v: Named | string) {
+  // error: unknown-member
+  v.name = "new";
+}
+
+function main() {}

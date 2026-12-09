@@ -1,0 +1,9 @@
+// types #union-types: a `typeof` check for a type that a union with an object does not hold
+type Named = { name: string };
+
+function isNumber(v: Named | string): boolean {
+  // error: type-mismatch
+  return typeof v === "number";
+}
+
+function main() {}

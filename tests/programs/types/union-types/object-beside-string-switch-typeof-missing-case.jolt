@@ -1,0 +1,12 @@
+// types #union-types: a `switch` on `typeof` without a case for the object of a union
+type Named = { name: string };
+
+function show(v: Named | string): string {
+  // error: missing-case
+  switch (typeof v) {
+    case "string":
+      return v;
+  }
+}
+
+function main() {}

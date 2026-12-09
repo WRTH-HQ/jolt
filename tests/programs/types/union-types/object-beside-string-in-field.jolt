@@ -1,0 +1,21 @@
+// types #union-types: a field holds a union of an object and other types
+type Named = { name: string };
+type Box = { value: Named | string; count: number };
+
+function show(box: Box): string {
+  if (typeof box.value === "string") {
+    return box.value + box.count;
+  }
+  return box.value.name + box.count;
+}
+
+function main() {
+  const box: Box = { value: "text", count: 1 };
+  // prints: text1
+  console.log(show(box));
+  box.value = { name: "anna" };
+  // prints: anna1
+  console.log(show(box));
+  // prints: { value: { name: 'anna' }, count: 1 }
+  console.log(box);
+}

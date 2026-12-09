@@ -1,0 +1,9 @@
+// types #union-types: a field of a union that holds other types is read after a check
+type Named = { name: string };
+
+function name(v: Named | string): string {
+  // error: unknown-member
+  return v.name;
+}
+
+function main() {}

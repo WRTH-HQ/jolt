@@ -1,0 +1,12 @@
+// types #union-types: `? :` gives a union an object or a value of another type
+type Named = { name: string };
+
+function pick(flag: boolean): Named | string {
+  const v: Named | string = flag ? { name: "picked" } : "text";
+  return v;
+}
+
+function main() {
+  // prints: { name: 'picked' } text
+  console.log(pick(true), pick(false));
+}

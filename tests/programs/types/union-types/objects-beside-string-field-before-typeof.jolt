@@ -1,0 +1,9 @@
+// types #union-types: the field that tells objects apart is read after `typeof` in a union with other types
+type Shape = { kind: "circle"; r: number } | { kind: "dot"; label: string };
+
+function kind(v: Shape | string): string {
+  // error: unknown-member
+  return v.kind;
+}
+
+function main() {}

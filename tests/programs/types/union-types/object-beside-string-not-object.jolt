@@ -1,0 +1,21 @@
+// types #union-types: where `typeof` is not `"object"`, the value is one of the other types
+type Named = { name: string };
+
+function show(v: Named | string | number): string {
+  if (typeof v !== "object") {
+    if (typeof v === "string") {
+      return "string " + v;
+    }
+    return "number " + v;
+  }
+  return "named " + v.name;
+}
+
+function main() {
+  // prints: string a
+  console.log(show("a"));
+  // prints: number 2
+  console.log(show(2));
+  // prints: named b
+  console.log(show({ name: "b" }));
+}

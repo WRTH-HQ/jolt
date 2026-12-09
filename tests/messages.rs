@@ -372,6 +372,33 @@ help: check `loaded.ok` first, with `switch (loaded.ok)` or `if (loaded.ok === .
     assert_eq!(found, expected);
 }
 
+// types #union-types
+#[test]
+fn a_field_read_beside_other_types_asks_for_typeof() {
+    let found = messages(
+        "\
+type Named = { name: string };
+
+function name(v: Named | string): string {
+  return v.name;
+}
+
+function main() {}
+",
+    );
+    let expected = "\
+error[unknown-member]: `name` is read from a `Named | string` before a check shows that it is an object
+ --> main.jolt:4:12
+  |
+4 |   return v.name;
+  |          - this is a `Named | string`
+  |            ^^^^ only an object has fields
+  |
+help: `typeof` tells which type it holds, as in `if (typeof v === \"object\")`
+";
+    assert_eq!(found, expected);
+}
+
 // types #optional
 #[test]
 fn a_set_of_strings_or_null_is_written_with_null_as_one_more() {
