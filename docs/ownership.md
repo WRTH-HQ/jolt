@@ -524,12 +524,13 @@ its last use. It cannot be stored in a field.
 
 ### Closures
 
-A closure borrows what it uses for as long as the closure itself is only a
-local or an argument. A closure that is kept owns what it uses instead.
+A closure uses the variables around it where they are, for as long as the
+closure itself is only a local or an argument. A closure that is kept owns
+what it uses instead.
 
 ```ts
 const user = loadUser();
-const greet = () => console.log(user.name);    // borrows `user`
+const greet = () => console.log(user.name);    // uses `user` when it is called
 greet();
 console.log(user.age);                         // fine
 
@@ -559,9 +560,16 @@ changes it, or uses it up, and the compiler works out which from the body:
 Everything else about closures follows from the rules that already apply to
 objects:
 
-- **Calling a local closure does to its variables what its body does.** If
-  `bump` changes `total`, then calling `bump()` changes `total`, and a
-  closure that calls `bump` is a `mut` closure too.
+- **Calling a local closure does to its variables what its body does**, at
+  the call and not before. If `bump` changes `total`, then calling `bump()`
+  changes `total`, and a closure that calls `bump` is a `mut` closure too.
+  Between two calls the variables are free: the code around the closure
+  reads them, changes them and moves them as if the closure were not
+  there, and each call is checked against what was done before it.
+- **A closure that uses two names for one object is passed both.** A call
+  of it is refused when the closure changes or keeps the object through
+  either name, as a call that is passed one object twice is (rule 5). The
+  same holds for a variable the closure uses that the call also passes.
 - **A second call to an `own` closure is a use after move.**
 - **Two tasks cannot both call a `mut` closure**, because two tasks cannot
   both change one object (rule B in [concurrency](concurrency.md)).
@@ -571,6 +579,29 @@ objects:
 - **A function that takes a callback is checked together with the closure
   it is given**, the same way a generic function is compiled for the type it
   is given. The error is reported at the call that passed the closure.
+
+```ts
+let count = 0;
+const show = () => console.log(count);
+count += 1;                  // fine: `show` is not running
+show();                      // prints 1
+
+const user = loadUser();
+const greet = () => console.log(user.name);
+team.lead = user;            // `user` moves
+greet();                     // error: `greet` uses `user`, which has moved
+
+const same = user;
+const older = () => { same.age = user.age + 1; };
+older();                     // error: `same` and `user` name one object,
+                             //        and `older` changes it through one
+```
+
+A closure runs later than the line that declares it, so what that line knew
+about a variable that can change is not known inside: a `let` that was
+checked for `null` outside is checked again in the closure. What was
+checked about a `const` still holds. The other way round, a call of a
+closure that gives a variable a new value ends what was checked about it.
 
 ```ts
 const report = buildReport();
