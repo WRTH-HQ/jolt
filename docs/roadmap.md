@@ -230,7 +230,8 @@ literals, `throw`, class expressions, arrow functions with their own type
 parameters, and `&` between types. Each is reported as an unexpected token.
 
 What the type checker does not handle yet is valid Jolt, and it says so
-with a `not-built-yet` error at the exact place: arrays, classes, closures, `for...of`, imports.
+with a `not-built-yet` error at the exact place: arrays, classes, closures,
+enums, `for...of`, imports, rest parameters.
 
 An object can be made, read, changed, compared, passed to a function and
 returned from the function that made it. What needs the ownership rules is
