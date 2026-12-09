@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.44
+
+An `enum` can now be declared, with members that are numbers or strings. A
+member is a value of its enum, is used as a number or a string where one
+is asked for, and a `switch` on an enum must have a case for each member.
+
+feat:
+- enums of numbers and of strings (67cb47c)
+
+test:
+- members, use as a value, switch (2f5f05d)
+
+docs:
+- enums (523fc52)
+- enums are built (7b40471)
+
 ## v0.1.43
 
 A parameter can now have a default, as in `function greet(name =
