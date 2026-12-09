@@ -21,6 +21,17 @@ impl Path {
         self.root == outer.root && self.fields.starts_with(&outer.fields)
     }
 
+    /// The path as the program writes it: `order.customer`.
+    pub(crate) fn text(&self, tree: &Tree, names: &Names) -> String {
+        let root = names.variable(self.root).name.symbol;
+        let mut text = tree.text(root).to_owned();
+        for &field in &self.fields {
+            text.push('.');
+            text.push_str(tree.text(field));
+        }
+        text
+    }
+
     /// The path an expression names, when it names one.
     pub(crate) fn named_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
         match tree.expr(id) {

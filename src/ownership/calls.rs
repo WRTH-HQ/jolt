@@ -2,7 +2,6 @@
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::Names;
-use crate::path::Path;
 use crate::syntax::{FunctionId, Tree};
 
 use super::modes::Modes;
@@ -81,10 +80,7 @@ fn together(
         (None, None) => return None,
     };
 
-    let (first_text, second_text) = (
-        path_text(tree, names, first_path),
-        path_text(tree, names, second_path),
-    );
+    let (first_text, second_text) = (first_path.text(tree, names), second_path.text(tree, names));
     let both = first_done.is_some() && second_done.is_some();
     // Which part of its arguments a borrowed result is, is not known here.
     let part_known = |object: &Vec<Source>| object.iter().all(|place| place.exact);
@@ -104,7 +100,7 @@ fn together(
         let which = if both {
             "both".to_owned()
         } else {
-            format!("`{}`", path_text(tree, names, done_to_path))
+            format!("`{}`", done_to_path.text(tree, names))
         };
         let (inner, outer) = if inside(&objects[first], &objects[second]) {
             (&first_text, &second_text)
@@ -132,15 +128,4 @@ fn together(
 fn function_name(tree: &Tree, function: FunctionId) -> &str {
     let name = tree.function(function).name;
     name.map_or("the function", |name| tree.text(name.symbol))
-}
-
-/// A path as the program writes it: `order.customer`.
-fn path_text(tree: &Tree, names: &Names, path: &Path) -> String {
-    let root = names.variable(path.root).name.symbol;
-    let mut text = tree.text(root).to_owned();
-    for &field in &path.fields {
-        text.push('.');
-        text.push_str(tree.text(field));
-    }
-    text
 }

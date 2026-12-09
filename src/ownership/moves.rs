@@ -529,14 +529,7 @@ impl<'a> Tracker<'a> {
         name.map_or("the function", |name| self.tree.text(name.symbol))
     }
 
-    /// A path as the program writes it: `order.customer`.
     fn path_text(&self, path: &Path) -> String {
-        let root = self.names.variable(path.root).name.symbol;
-        let mut text = self.tree.text(root).to_owned();
-        for &field in &path.fields {
-            text.push('.');
-            text.push_str(self.tree.text(field));
-        }
-        text
+        path.text(self.tree, self.names)
     }
 }
