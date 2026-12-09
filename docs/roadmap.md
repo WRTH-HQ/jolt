@@ -250,9 +250,7 @@ out where the constant is used, so `const BIG: u8 = 200 + 100` is not a
 compile error, and stops the program where `BIG` is read.
 
 Of the unions, one that holds an object and may be `null` is narrowed by
-a check only where another check has ruled `null` out. A check on a field
-of an assignment, as in `(s = next()).kind === "circle"`, does not narrow
-the variable.
+a check only where another check has ruled `null` out.
 
 Of the optional types, `??=` does not take an object that has a name, and
 the right side of `??` cannot be a string that a check has ruled out of the
