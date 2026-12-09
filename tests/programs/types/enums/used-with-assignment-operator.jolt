@@ -1,0 +1,27 @@
+// types #enums: a value of an enum on the right of `+=` and the like
+enum Level {
+  Low,
+  High = 10,
+}
+
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+enum Step: i8 {
+  Back = -2,
+  On = 3,
+}
+
+function main() {
+  let n = 1;
+  n += Level.High;
+  n *= Level.High;
+  let text = "to the ";
+  text += Side.Left;
+  let at: i8 = 10;
+  at += Step.Back;
+  // prints: 110 to the left 8
+  console.log(n, text, at);
+}

@@ -1,0 +1,11 @@
+// types #enums: `+=` on a variable that holds a value of an enum
+enum Level: u8 {
+  Low,
+  High,
+}
+
+function main() {
+  let level = Level.Low;
+  // error: invalid-operand
+  level += 1;
+}

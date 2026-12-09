@@ -1,0 +1,11 @@
+// types #enums: `as` on a value of an enum that the type asked for cannot hold
+enum Step: i8 {
+  Back = -2,
+  On = 3,
+}
+
+function main() {
+  const step = Step.Back;
+  // stops: failed-conversion
+  console.log(step as u8);
+}
