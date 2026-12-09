@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.17
+
+A value that may be `null` is now narrowed by being equal to a value that
+is never `null`, as in `if (count === 3)`, and by the cases of a `switch`:
+after a `case null:` the `default` holds a value that is not `null`, and
+so does the code after the `switch` when that case leaves. A `switch` can
+now sort out `null` and go on with the plain value, with no second check.
+
+feat:
+- narrow by equality and by switch case (ecf8311)
+
+test:
+- narrowing by equality and by case (af0abc5)
+
+docs:
+- equality with a value narrows (e74ac88)
+- case null narrows (96c818b)
+
 ## v0.1.16
 
 `typeof` now takes a value that may be `null`, and gives `"object"` for
