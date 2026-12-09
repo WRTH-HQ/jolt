@@ -2,9 +2,10 @@
 
 Status: being built. The compiler lends an object to the function it is
 passed to, moves one that is returned or kept, and reports a use after a
-move. It works out which parameters a function changes, and checks the
-arguments of a call against each other; nothing else here is checked yet. See
-[where the work stands](roadmap.md#where-the-work-stands).
+move. It works out which parameters a function changes, checks the
+arguments of a call against each other, and protects an object while a
+`const` that is a second name for it is in use; nothing else here is checked
+yet. See [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt has no garbage collector. Every object has one owner, and everything
 else that touches it holds a **borrow**: a pointer to the object where it
@@ -128,6 +129,16 @@ archive(store, kept);             // error: `users[0]` is inside `users` and
 
 All of this is valid TypeScript, and as in TypeScript every name for an
 object sees the same object.
+
+A second name that keeps the object owns it from the line that declares
+it. The object moves there, and the first name is used up from that line
+on.
+
+```ts
+const next = job;                 // `next` is kept below, so `job` moves here
+queue.waiting = next;
+console.log(job.id);              // error: `job` moved into `next`
+```
 
 **Moving out of what you own.** One principle covers every way of taking a
 value out of another: you may move out of what you own, and that uses it up.
@@ -332,11 +343,32 @@ users.push(newUser);              // ok: the borrow is over
 The `push` in the first version could move the array's storage and leave
 `first` pointing at freed memory. This is the bug the rule exists to stop.
 
+A second name for a field borrows the object where it lies, inside the
+object that holds it, and protects that field the same way:
+
+```ts
+const home = user.home;
+user.home = { city: "oslo" };     // error: `user.home` is changed while
+console.log(home.city);           //        `home` borrows it
+
+const cfg = app.config;
+cfg.retries += 1;                 // `cfg` is a `mut` borrow of `app.config`
+console.log(app.name);            // ok: another field of `app`
+console.log(app.config.retries);  // error: `app.config` is used while `cfg`
+cfg.retries += 1;                 //        borrows it to change it
+```
+
+A name declared from a second name works with its leave. After
+`const b = a` and `const c = b`, a change through `c` is allowed while `b`
+is in use. A change through `b` is not allowed while `c` is.
+
 **Narrowing ends when the value might have changed.** After
 `if (typeof s.v === "string")` or `if (s.nick !== null)`, the compiler
 treats the value as checked only until the next change to it, or to anything
 that contains it. Passing it to a function that changes it counts, and
-passing it to one that only reads it does not.
+passing it to one that only reads it does not. A change through one name
+for an object counts for every name of it, and a check through one name
+is a check of that name only.
 Narrowing applies to variables and plain fields only. A getter or a method
 call is run again each time, so `if (x.current !== null) x.current.name`
 does not narrow when `current` is a getter; give the value a name first.
@@ -371,7 +403,9 @@ transfer(accts[i], accts[j], 50);          // error: cannot prove i !== j
 A function that only reads two parameters can be passed one object for
 both: `same(a, a)` is fine when `same` changes neither. A function that
 keeps one of them cannot, because the object would be moved and lent in
-one call.
+one call. Two names for one object are one object here: after
+`const b = a`, `transfer(a, b, 50)` is the same error as
+`transfer(a, a, 50)`.
 
 For the last case the standard library provides `accts.swap(i, j)` and
 `accts.pair(i, j, (x, y) => ...)`, which check `i !== j` at run time.
