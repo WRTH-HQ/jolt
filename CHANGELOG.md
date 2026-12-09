@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.47
+
+An object written after `===` or `!==` may now leave out a field that may
+be `null`, as an object written anywhere else may, so `user === { name:
+"ada" }` compares with a `User` whose other fields are `null`.
+
+fix:
+- let a literal after === leave out a T? field (7d86a89)
+
+test:
+- literal after === with a field left out (f95ad98)
+
+docs:
+- a literal after === may leave out a T? field (6674f4a)
+- note two checks that do not narrow yet (417abbd)
+
 ## v0.1.46
 
 Two checks joined by `||` now narrow a value to the two types, strings or
