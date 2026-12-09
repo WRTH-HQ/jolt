@@ -163,8 +163,9 @@ function main(): Result<void, IoError> {
 }
 ```
 
-`main` may be `async`, and may return `void` or a `Result`. An `Err` from
-`main` prints the error and exits with a failure code.
+`main` takes no parameters. It may be `async`, and may return `void` or a
+`Result`. An `Err` from `main` prints the error and exits with a failure
+code.
 
 `console`, `process.argv`, `process.env` and `process.exit` are available
 in the application's own code without an import, as in Node. A dependency

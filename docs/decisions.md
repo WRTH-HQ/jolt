@@ -138,6 +138,10 @@ principle it follows.
 | `unsafe` | A prefix word like `try` and `await`: `unsafe write(fd, p, n)`. Also a block form. | Consistent with the other prefix words (5). |
 | Attributes | TypeScript decorator syntax, also allowed on `type` and `declare function`: `@extern("C")`, `@layout("C")`, `@packed`. | Familiar syntax (1). |
 | Tests | `test("name", () => { expect(x).toEqual(y); })`, run by the built-in tool. | The shape every JS test runner uses (1). |
+| Names | A variable is declared above its use; a function or a type may be used above its declaration. A block cannot declare a name twice and may declare one an outer block has. See [names](basics.md#names). | What TypeScript does (1), with use before declaration always a compile error and never a failure at run time (2). |
+| Result type of a function | May be left out, and is then the type of the first `return`. A function called while that type is being worked out needs it written. | TypeScript code leaves it out (1). The compiler already works out modes the same way. Asking for the type in a circle is simpler than guessing it (5). |
+| A function that returns nothing | Its call is not a value: it cannot be stored, passed or compared. | TypeScript stores `undefined` there, which Jolt does not have (2). |
+| `main` | Takes no parameters. | The command line is in `process.argv`, and there is one way to reach it (5). |
 | Compiler structure | Syntax trees and graphs live in arrays and refer to each other by index, not by pointer. | Rust asks for this anyway, and it is the shape `Pool` and `Handle` give in Jolt, so the later rewrite keeps the structure. |
 
 ## Adopted from other languages

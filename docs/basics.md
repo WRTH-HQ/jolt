@@ -1,0 +1,156 @@
+# Names, variables, functions and operators
+
+Status: checked by the compiler for `number`, `boolean` and `string`. See
+[where the work stands](roadmap.md#where-the-work-stands).
+
+The everyday parts of Jolt are the everyday parts of TypeScript. This page
+lists the rules the compiler holds them to.
+
+```ts
+function average(total: number, count: number): number {
+  if (count === 0) return 0;
+  return total / count;
+}
+
+function main() {
+  let total = 0;
+  for (let i = 1; i <= 10; i++) {
+    total += i;
+  }
+  console.log("average", average(total, 10));
+}
+```
+
+## Names
+
+- **A variable is declared above the line that uses it.** A `const` or a
+  `let` can be used from its declaration to the end of its block.
+- **A function can be used above its declaration,** anywhere in the block
+  that declares it. So can a type.
+- **A function may use a variable that is declared below the function.**
+  Its body runs later, when it is called.
+- **A block cannot declare one name twice.** A function's parameters belong
+  to the block of its body.
+- **A block may declare a name that a block around it also has.** Inside,
+  the name means the inner one.
+- **A type is looked up apart from a value,** so a type and a function may
+  share a name.
+
+```ts
+function main() {
+  console.log(total);         // error: `total` is used before it is declared
+  const total = add(1, 2);    // ok: `add` is a function, declared below
+  {
+    const total = "inner";    // ok: this block's own `total`
+    console.log(total);
+  }
+  const total = 3;            // error: `total` is declared twice
+  console.log(totl);          // error: `totl` is not declared
+}
+
+function add(a: number, b: number): number {
+  return a + b;
+}
+```
+
+`console`, `process` and the rest of what is
+[available without an import](projects.md#the-program-entry) can be used
+anywhere, and a declaration with the same name takes their place.
+
+## Variables
+
+- **`const` and `let` mean what they mean in TypeScript.** A `const` is
+  given its value where it is declared and never gets another one.
+- **A variable has one type for its whole life.** It is the type written
+  after the name, or the type of the first value when none is written.
+- **Only a variable, a field or an element can be assigned.** A parameter
+  is a variable too. One that holds an object cannot be given another
+  object; see [ownership](ownership.md).
+
+```ts
+const limit = 10;
+limit = 20;                   // error: `limit` is a constant
+
+let count = 0;
+count = count + 1;            // ok
+count += 1;
+count++;
+count = "many";               // error: expected a `number`, found a `string`
+
+const size: number = "big";   // error: expected a `number`, found a `string`
+const empty;                  // error: the constant `empty` has no value
+```
+
+## Functions
+
+- **Every parameter has a written type.**
+- **The result type may be left out.** It is then the type of what the
+  function returns, and `void` when it returns nothing. Every `return`
+  agrees with the first one.
+- **A function that is called while its result type is being worked out
+  needs that type written.** That is a function that calls itself, and one
+  function of a group that call each other in a circle. A call whose value
+  is not used needs no type, so `walk(node.next);` on a line of its own is
+  fine.
+- **Every path through a function that returns a value ends in a
+  `return`.**
+- **A call gives one argument of the right type for each parameter.** The
+  two ways to leave one out are a parameter of type `T?` and a parameter
+  with a default; see [optional](types.md#optional-t).
+- **A function that returns nothing gives no value.** Its call cannot be
+  stored, passed on or compared. It can stand after `return` in another
+  function that returns nothing.
+
+```ts
+function double(n: number) {              // returns a number
+  return n * 2;
+}
+
+function countdown(n: number) {
+  if (n === 0) return 0;
+  return countdown(n - 1);                // error: the result type of `countdown` is not known yet
+}
+
+function sign(n: number): number {
+  if (n > 0) return 1;
+  if (n < 0) return -1;
+}                                         // error: the end can be reached without a `return`
+
+function log(text: string): void {
+  return console.log(text);               // ok: both return nothing
+}
+
+const half = double(1, 2);                // error: `double` takes 1 argument
+const text: string = double(4);           // error: expected a `string`, found a `number`
+const nothing = log("x");                 // error: this call returns nothing
+```
+
+## Operators
+
+| Operators | Work on | Give |
+| --------- | ------- | ---- |
+| `+` `-` `*` `/` `%` `**` | Two numbers | A number. [Numbers](types.md#numbers) says what each sized type gives |
+| `+` | Two strings | A string |
+| `<` `>` `<=` `>=` | Two numbers | A `boolean` |
+| `===` `!==` | Two values of one type | A `boolean`. They compare contents; see [equality](objects.md#equality) |
+| `&&` `\|\|` `!` | [Conditions](types.md#conditions) | A `boolean` |
+| `? :` | A condition, then two values of one type | That type |
+| `=` `+=` `-=` and the rest, `++` `--` | A variable, a field or an element | The new value |
+| `&` `\|` `^` `~` `<<` `>>` `>>>` | Sized integers | The same sized integer |
+
+- **Nothing is converted without being asked.** A string is never read as
+  a number and a number is never used as a `boolean`: `"5" * 2`, `1 ===
+  "1"` and `if (count)` are compile errors.
+- **Bit operators need a sized integer type.** `flags | 1` is an error on a
+  `number`; write `(flags as u32) | 1`. TypeScript does these at 32 bits,
+  and Jolt asks which width is meant.
+- `==` and `!=` are removed; see [equality](objects.md#equality).
+
+## Loops
+
+`if`, `while`, `do...while`, `for`, `for...of`, `switch`, `break` and
+`continue` work as in TypeScript.
+
+- **`break` and `continue` stand inside a loop.** `break` also ends a
+  `switch` case.
+- There are no labels on loops.
