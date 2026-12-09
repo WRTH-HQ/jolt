@@ -417,6 +417,24 @@ function area(s: Shape): number {
   `s` is, and its other fields can be read from there on. A `case` that the
   one above runs on into shows nothing, and `default` shows that it is none
   of the cases.
+- **Two objects can be told apart by `true` and `false`.** One has the
+  field with the type `true` and the other with the type `false`. The field
+  is a `boolean`, so it is a check as it stands: `if (result.ok)`, `!` and
+  `=== false` narrow as a check on a string does.
+
+  ```ts
+  type Loaded =
+    | { ok: true; text: string }
+    | { ok: false; reason: string };
+
+  function show(result: Loaded): string {
+    if (result.ok) {
+      return result.text;
+    }
+    return result.reason;
+  }
+  ```
+
 - **A field that every object has with one type is read and assigned at
   any time too.** Where each object of `Shape` has `id: number`, `s.id` is a
   `number` before any check. A field that only some of them have, or that

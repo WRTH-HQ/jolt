@@ -34,6 +34,11 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
   fields, and a whole-number literal in a field is a `number`. A field
   written as a name alone takes the value of that name: `{ x, y }` is
   `{ x: x, y: y }`.
+- **A field whose type is `true` or `false` always holds that value.** It
+  is a `boolean` that is given as that literal when the object is made and
+  is never assigned. It is what [tells two objects of a union
+  apart](types.md#union-types): `{ ok: true; ... } | { ok: false; ... }`.
+  With `ok: boolean` in its place, the object is another type.
 - **Stored inline.** An object is its fields laid out side by side, with no
   hidden header and no heap allocation of its own. A `Point[]` of 1000
   elements is one block of 16,000 bytes.
