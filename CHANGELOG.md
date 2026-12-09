@@ -3,6 +3,28 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.5
+
+Two strings can be put in order: `<`, `>`, `<=` and `>=` compare them
+character by character, where they were `not-built-yet` before. A program
+can now sort names or check that a text lies in a range. The character
+with the lower code point comes first, and a string that is the start of
+another comes before it.
+
+feat:
+- say which of two strings comes first (ca8c304)
+- compare strings with `<`, `>`, `<=` and `>=` (cff8e86)
+
+fix:
+- let the memory check see a freed string being ordered (dab9b28)
+
+test:
+- check the order of strings (19e3364)
+
+docs:
+- say how `<` orders two strings (2f5689c)
+- take string order off the not-built list (c6bbde2)
+
 ## v0.1.4
 
 Strings can be put together: `+` joins a string with a string, a number or
