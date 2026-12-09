@@ -4,7 +4,7 @@ use crate::names::{Definition, Names, VariableId};
 use crate::path::Path;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, ItemKind, Pattern,
-    PostfixOp, Property, Stmt, StmtId, Tree, UnaryOp,
+    PostfixOp, Property, Stmt, StmtId, Tree, UnaryOp, VariableKind,
 };
 
 use super::graph::{Block, Call, Flow, Step, Taker};
@@ -57,6 +57,11 @@ impl Lowering<'_> {
         self.flow.blocks[self.current].steps.push(step);
     }
 
+    fn declared(&mut self, variable: VariableId) {
+        let at = None;
+        self.step(Step::Set { variable, at });
+    }
+
     fn goes_to(&mut self, next: usize) {
         self.flow.blocks[self.current].next.push(next);
     }
@@ -82,6 +87,10 @@ impl Lowering<'_> {
 
     fn stmt(&mut self, id: StmtId) {
         match self.tree.stmt(id) {
+            // Nothing reads the value of an assignment that is a statement.
+            Stmt::Expr(expr) if matches!(self.tree.expr(*expr), Expr::Assign { .. }) => {
+                self.place(*expr);
+            }
             Stmt::Expr(expr) => self.value(*expr),
             Stmt::Block(stmts) | Stmt::Unsafe(stmts) => {
                 for &stmt in stmts {
@@ -89,7 +98,7 @@ impl Lowering<'_> {
                 }
             }
             Stmt::Item(item) => {
-                let ItemKind::Variable { declarators, .. } = &item.kind else {
+                let ItemKind::Variable { kind, declarators } = &item.kind else {
                     return;
                 };
                 for declarator in declarators {
@@ -97,12 +106,24 @@ impl Lowering<'_> {
                     let Some(init) = declarator.init else {
                         continue;
                     };
+                    if let (VariableKind::Const, Some(name), Some(path)) =
+                        (kind, variable, self.path(init))
+                    {
+                        self.place(init);
+                        self.step(Step::Named {
+                            name,
+                            path,
+                            at: init,
+                        });
+                        self.declared(name);
+                        continue;
+                    }
                     let into = variable.map_or(Taker::Object, |variable| {
                         Taker::Place(Path::variable(variable))
                     });
                     self.taken(init, into);
                     if let Some(variable) = variable {
-                        self.step(Step::Set(variable));
+                        self.declared(variable);
                     }
                 }
             }
@@ -411,7 +432,10 @@ impl Lowering<'_> {
             self.taken(value, path.clone().map_or(Taker::Object, Taker::Place));
         }
         match path {
-            Some(path) if path.fields.is_empty() => self.step(Step::Set(path.root)),
+            Some(path) if path.fields.is_empty() => self.step(Step::Set {
+                variable: path.root,
+                at: Some(target),
+            }),
             Some(path) => self.step(Step::Change { path, at: target }),
             None => {
                 if let Expr::Member { object, .. } = self.tree.expr(target) {

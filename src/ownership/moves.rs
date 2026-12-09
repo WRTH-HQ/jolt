@@ -10,7 +10,8 @@ use crate::source::Span;
 use crate::syntax::{ExprId, FunctionId, Tree};
 use crate::types::{Type, Types};
 
-use super::modes::{self, Kept};
+use super::bits::Bits;
+use super::modes::{Modes, SecondName};
 use crate::flow::{Done, Flow, Step, Taker};
 
 /// A step that moves what a variable holds.
@@ -24,6 +25,9 @@ struct Site {
 #[derive(Debug)]
 enum Into {
     Place(Path),
+    /// A `const` declared with the object, and where the object moves on
+    /// from it.
+    Name(VariableId, Span),
     Object,
     Caller,
     Function(FunctionId, Done),
@@ -36,28 +40,6 @@ struct State {
     reached_by: Bits,
     /// The variables that a move is on every way to the step for.
     surely_moved: Bits,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct Bits(Vec<u64>);
-
-impl Bits {
-    fn new(length: usize) -> Self {
-        Self(vec![0; length.div_ceil(64)])
-    }
-
-    fn has(&self, index: usize) -> bool {
-        self.0[index / 64] & (1 << (index % 64)) != 0
-    }
-
-    fn set(&mut self, index: usize, to: bool) {
-        let bit = 1 << (index % 64);
-        if to {
-            self.0[index / 64] |= bit;
-        } else {
-            self.0[index / 64] &= !bit;
-        }
-    }
 }
 
 struct Tracker<'a> {
@@ -78,11 +60,10 @@ struct Tracker<'a> {
 pub(super) fn used_after_move(
     tree: &Tree,
     names: &Names,
-    types: &Types,
-    kept: &Kept,
+    modes: &Modes,
     flow: &Flow,
 ) -> Vec<Diagnostic> {
-    let tracker = Tracker::new(tree, names, types, kept, flow);
+    let tracker = Tracker::new(tree, names, modes, flow);
     if tracker.sites.is_empty() {
         return Vec::new();
     }
@@ -118,8 +99,9 @@ pub(super) fn used_after_move(
                 Step::Read { path, at }
                 | Step::Change { path, at }
                 | Step::Take { path, at, .. }
+                | Step::Named { path, at, .. }
                 | Step::Pass { path, at, .. } => Some((path, *at)),
-                Step::Set(_) => None,
+                Step::Set { .. } => None,
             };
             let moved = used.and_then(|(path, at)| Some((tracker.moved(&state, path.root)?, at)));
             if let Some(((site, surely), at)) = moved
@@ -178,13 +160,22 @@ fn joined(before: &mut Option<State>, from: &State) -> bool {
 }
 
 impl<'a> Tracker<'a> {
-    fn new(tree: &'a Tree, names: &'a Names, types: &'a Types, kept: &Kept, flow: &Flow) -> Self {
+    fn new(tree: &'a Tree, names: &'a Names, modes: &Modes<'a>, flow: &Flow) -> Self {
         let mut sites = Vec::new();
         for (block, steps) in flow.blocks.iter().enumerate() {
             for (index, step) in steps.steps.iter().enumerate() {
                 let (path, at, into) = match step {
-                    Step::Set(_) | Step::Read { .. } | Step::Change { .. } => continue,
-                    Step::Take { at, .. } if !modes::moves(types, *at) => continue,
+                    Step::Set { .. } | Step::Read { .. } | Step::Change { .. } => continue,
+                    Step::Take { at, .. } if !modes.moves(*at) => continue,
+                    Step::Named { name, path, at } => {
+                        if modes.second_name(*name) != SecondName::Owner {
+                            continue;
+                        }
+                        let Some(moved_on) = modes.moved_on(*name) else {
+                            continue;
+                        };
+                        (path, *at, Into::Name(*name, moved_on))
+                    }
                     Step::Take { path, at, into } => {
                         let into = match into {
                             Taker::Place(place) => Into::Place(place.clone()),
@@ -199,7 +190,7 @@ impl<'a> Tracker<'a> {
                         function,
                         param,
                     } => {
-                        let Some(kept) = kept.by(*function, *param) else {
+                        let Some(kept) = modes.kept(*function, *param) else {
                             continue;
                         };
                         (path, *at, Into::Function(*function, kept))
@@ -223,7 +214,7 @@ impl<'a> Tracker<'a> {
         Self {
             tree,
             names,
-            types,
+            types: modes.types,
             sites: sites.into_iter().map(|(_, site)| site).collect(),
             site_of,
             moves_of,
@@ -240,7 +231,7 @@ impl<'a> Tracker<'a> {
 
     /// Changes `state` to what holds after a step.
     fn after(&self, state: &mut State, flow: &Flow, block: usize, step: usize) {
-        if let Step::Set(variable) = &flow.blocks[block].steps[step] {
+        if let Step::Set { variable, .. } = &flow.blocks[block].steps[step] {
             if let Some((place, moves)) = self.moves_of.get(variable) {
                 for &site in moves {
                     state.reached_by.set(site, false);
@@ -268,6 +259,7 @@ impl<'a> Tracker<'a> {
         let whole = moved.path.fields.is_empty();
         let into = match &moved.into {
             Into::Place(place) => format!("into `{}`", self.path_text(place)),
+            Into::Name(to, _) => format!("into `{}`", self.path_text(&Path::variable(*to))),
             Into::Object => "into a new object".to_owned(),
             Into::Caller => "to the caller".to_owned(),
             Into::Function(function, _) => format!("into `{}`", self.function_name(*function)),
@@ -309,8 +301,14 @@ impl<'a> Tracker<'a> {
             let help = format!("to keep `{name}`, move a copy of {copied}");
             diagnostic = diagnostic.with_fix(help, vec![edit]);
         }
-        let Into::Function(function, kept) = &moved.into else {
-            return diagnostic;
+        let (function, kept) = match &moved.into {
+            Into::Function(function, kept) => (function, kept),
+            Into::Name(to, moved_on) => {
+                let to = self.path_text(&Path::variable(*to));
+                let owns = format!("`{to}` moves here, so it owns the object");
+                return diagnostic.with_secondary(*moved_on, owns);
+            }
+            Into::Place(_) | Into::Object | Into::Caller => return diagnostic,
         };
         let function = self.function_name(*function);
         let keeps = if kept.passed_on {

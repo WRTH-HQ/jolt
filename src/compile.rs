@@ -12,7 +12,7 @@ use crate::flow;
 use crate::link;
 use crate::names::{self, Names};
 use crate::nesting;
-use crate::ownership;
+use crate::ownership::{self, Ownership};
 use crate::parser;
 use crate::source::{SourceFile, Span};
 use crate::syntax::Tree;
@@ -43,7 +43,7 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
 }
 
 fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
-    let (tree, names, types) = checked(source).map_err(BuildError::Rejected)?;
+    let (tree, names, types, ownership) = checked(source).map_err(BuildError::Rejected)?;
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
@@ -52,6 +52,7 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
         tree: &tree,
         names: &names,
         types: &types,
+        ownership: &ownership,
         main,
     };
 
@@ -63,7 +64,7 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
     built.map_err(BuildError::Failed)
 }
 
-fn checked(source: &SourceFile) -> Result<(Tree, Names, Types), Vec<Diagnostic>> {
+fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<Diagnostic>> {
     let parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
@@ -78,11 +79,11 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types), Vec<Diagnostic>>
         return Err(diagnostics);
     }
     // The ownership rules are checked against types that have no errors.
-    let diagnostics = ownership::check(&parsed.tree, &names, &types, &flows);
-    if diagnostics.is_empty() {
-        Ok((parsed.tree, names, types))
+    let mut ownership = ownership::check(&parsed.tree, &names, &types, &flows);
+    if ownership.diagnostics.is_empty() {
+        Ok((parsed.tree, names, types, ownership))
     } else {
-        Err(diagnostics)
+        Err(std::mem::take(&mut ownership.diagnostics))
     }
 }
 

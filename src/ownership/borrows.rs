@@ -1,0 +1,364 @@
+//! Which second names are still in use at each step of a function, and
+//! the steps their object is protected from while they are.
+
+use std::collections::HashMap;
+
+use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::flow::{Call, Flow, Step};
+use crate::names::{Names, VariableId};
+use crate::path::Path;
+use crate::source::Span;
+use crate::syntax::{ExprId, FunctionId, Tree};
+use crate::types::Type;
+
+use super::bits::Bits;
+use super::modes::{Modes, SecondName};
+
+/// A `const` that borrows the object it is declared with.
+struct Borrow {
+    name: VariableId,
+    /// The path it names, from the variable that owns the object.
+    source: Path,
+    /// Whether the code changes the object through it.
+    changes: bool,
+    /// The expression it is declared with.
+    declared_with: ExprId,
+    /// The expressions that use it, in the order they are written.
+    uses: Vec<ExprId>,
+}
+
+/// What a step does to the place it names.
+enum Access {
+    Read,
+    Change,
+    GivenNew,
+    Move,
+    PassedToChange(FunctionId),
+}
+
+struct Checker<'a> {
+    tree: &'a Tree,
+    names: &'a Names,
+    modes: &'a Modes<'a>,
+    flow: &'a Flow,
+    borrows: Vec<Borrow>,
+    number_of: HashMap<VariableId, usize>,
+}
+
+/// Every step, in one function, that a second name still in use protects
+/// its object from: a change, a move or a new value for what it borrows,
+/// and any use of what it borrows to change.
+// ownership #5
+pub(super) fn protected(tree: &Tree, names: &Names, modes: &Modes, flow: &Flow) -> Vec<Diagnostic> {
+    let mut checker = Checker {
+        tree,
+        names,
+        modes,
+        flow,
+        borrows: Vec::new(),
+        number_of: HashMap::new(),
+    };
+    checker.find_borrows();
+    if checker.borrows.is_empty() {
+        return Vec::new();
+    }
+    let in_use_after = checker.in_use_after_blocks(flow);
+    let mut diagnostics = Vec::new();
+    for (block, in_use) in in_use_after.into_iter().enumerate() {
+        let Some(mut in_use) = in_use else {
+            continue;
+        };
+        for step in flow.blocks[block].steps.iter().rev() {
+            diagnostics.extend(checker.conflict(step, &in_use));
+            checker.before(&mut in_use, step);
+        }
+    }
+    diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
+    diagnostics
+}
+
+/// The variable a step reads or changes a place of, with the expression
+/// that does it.
+fn used_by(step: &Step) -> Option<(&Path, ExprId)> {
+    match step {
+        Step::Read { path, at }
+        | Step::Change { path, at }
+        | Step::Take { path, at, .. }
+        | Step::Named { path, at, .. }
+        | Step::Pass { path, at, .. } => Some((path, *at)),
+        Step::Set { .. } => None,
+    }
+}
+
+impl Checker<'_> {
+    fn find_borrows(&mut self) {
+        let flow = self.flow;
+        let steps = || flow.blocks.iter().flat_map(|block| &block.steps);
+        for step in steps() {
+            let Step::Named { name, at, .. } = step else {
+                continue;
+            };
+            let SecondName::Borrow { changes } = self.modes.second_name(*name) else {
+                continue;
+            };
+            self.number_of.insert(*name, self.borrows.len());
+            self.borrows.push(Borrow {
+                name: *name,
+                source: Path::variable(*name),
+                changes,
+                declared_with: *at,
+                uses: Vec::new(),
+            });
+        }
+        for number in 0..self.borrows.len() {
+            self.borrows[number].source =
+                self.owned_path(&Path::variable(self.borrows[number].name));
+        }
+        for step in steps() {
+            if let Some((path, at)) = used_by(step)
+                && let Some(&number) = self.number_of.get(&path.root)
+            {
+                self.borrows[number].uses.push(at);
+            }
+        }
+        for borrow in &mut self.borrows {
+            borrow.uses.sort_by_key(|&at| self.tree.expr_span(at).start);
+        }
+    }
+
+    fn owned_path(&self, path: &Path) -> Path {
+        self.modes.owned_path(path)
+    }
+
+    /// For each block that can run, the borrows still in use when it
+    /// ends. A borrow is in use from its declaration to its last use.
+    fn in_use_after_blocks(&self, flow: &Flow) -> Vec<Option<Bits>> {
+        let count = flow.blocks.len();
+        let mut before_blocks: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut runs = vec![false; count];
+        let mut unvisited = vec![0];
+        runs[0] = true;
+        while let Some(block) = unvisited.pop() {
+            for &next in &flow.blocks[block].next {
+                before_blocks[next].push(block);
+                if !runs[next] {
+                    runs[next] = true;
+                    unvisited.push(next);
+                }
+            }
+        }
+
+        let none = Bits::new(self.borrows.len());
+        let mut in_use_before = vec![none.clone(); count];
+        let mut in_use_after = vec![none; count];
+        let mut unfinished: Vec<usize> = (0..count).filter(|&block| runs[block]).collect();
+        while let Some(block) = unfinished.pop() {
+            let mut in_use = in_use_after[block].clone();
+            for step in flow.blocks[block].steps.iter().rev() {
+                self.before(&mut in_use, step);
+            }
+            if in_use == in_use_before[block] {
+                continue;
+            }
+            for &before in &before_blocks[block] {
+                if in_use_after[before].add_all(&in_use) {
+                    unfinished.push(before);
+                }
+            }
+            in_use_before[block] = in_use;
+        }
+        let in_use_after = in_use_after.into_iter().zip(runs);
+        in_use_after
+            .map(|(in_use, runs)| runs.then_some(in_use))
+            .collect()
+    }
+
+    /// Changes `in_use`, the borrows in use after `step`, to those in use
+    /// before it.
+    fn before(&self, in_use: &mut Bits, step: &Step) {
+        if let Step::Set { variable, .. } = step {
+            if let Some(&number) = self.number_of.get(variable) {
+                in_use.set(number, false);
+            }
+        } else if let Some((path, _)) = used_by(step)
+            && let Some(&number) = self.number_of.get(&path.root)
+        {
+            in_use.set(number, true);
+        }
+    }
+
+    fn access(&self, step: &Step) -> (Path, Option<ExprId>, Access) {
+        match step {
+            Step::Set { variable, at } => (Path::variable(*variable), *at, Access::GivenNew),
+            Step::Read { path, at } => (path.clone(), Some(*at), Access::Read),
+            Step::Change { path, at } => (path.clone(), Some(*at), Access::Change),
+            Step::Take { path, at, .. } => {
+                let access = if self.modes.moves(*at) {
+                    Access::Move
+                } else {
+                    Access::Read
+                };
+                (path.clone(), Some(*at), access)
+            }
+            Step::Named { name, path, at } => {
+                let access = match self.modes.second_name(*name) {
+                    SecondName::Owner => Access::Move,
+                    SecondName::Copy | SecondName::Borrow { .. } => Access::Read,
+                };
+                (path.clone(), Some(*at), access)
+            }
+            Step::Pass {
+                path,
+                at,
+                function,
+                param,
+            } => {
+                let access = if !self.modes.moves(*at) {
+                    Access::Read
+                } else if self.modes.kept(*function, *param).is_some() {
+                    Access::Move
+                } else if self.modes.changed(*function, *param).is_some() {
+                    Access::PassedToChange(*function)
+                } else {
+                    Access::Read
+                };
+                (path.clone(), Some(*at), access)
+            }
+        }
+    }
+
+    /// What is wrong with `step` while the borrows `in_use` are in use
+    /// after it.
+    fn conflict(&self, step: &Step, in_use: &Bits) -> Option<Diagnostic> {
+        let (written, at, access) = self.access(step);
+        // The declaration of a variable changes nothing that has a name.
+        let at = at?;
+        let place = self.owned_path(&written);
+        // What is done through a second name is done with the leave of
+        // the names it is declared from.
+        let through = self.modes.names_before(written.root);
+        let protected = in_use
+            .iter()
+            .map(|number| &self.borrows[number])
+            .find(|borrow| {
+                let overlaps = place.is_within(&borrow.source) || borrow.source.is_within(&place);
+                let allowed = through.contains(&borrow.name);
+                let harms = borrow.changes || !matches!(access, Access::Read);
+                overlaps && !allowed && harms
+            })?;
+        // Two names for one object in one call are reported as passed
+        // twice.
+        if matches!(access, Access::PassedToChange(_)) && self.passed_with(at, protected.name) {
+            return None;
+        }
+        Some(self.report(&written, at, &access, protected))
+    }
+
+    fn report(&self, written: &Path, at: ExprId, access: &Access, borrow: &Borrow) -> Diagnostic {
+        let what = self.path_text(written);
+        let name = self.path_text(&Path::variable(borrow.name));
+        let source = self.path_text(&borrow.source);
+        let borrowed = if self.owned_path(written) == borrow.source {
+            "it".to_owned()
+        } else {
+            format!("`{source}`")
+        };
+        let (error, message, label) = match access {
+            Access::Read => (
+                ErrorName::UsedWhileBorrowed,
+                format!("`{what}` is used while `{name}` borrows {borrowed} to change it"),
+                "used here",
+            ),
+            Access::Change => (
+                ErrorName::BorrowedWhileChanged,
+                format!("`{what}` is changed while `{name}` borrows {borrowed}"),
+                "changed here",
+            ),
+            Access::GivenNew => (
+                ErrorName::BorrowedWhileChanged,
+                format!("`{what}` is given a new value while `{name}` borrows {borrowed}"),
+                "given a new value here",
+            ),
+            Access::Move => (
+                ErrorName::MovedWhileBorrowed,
+                format!("`{what}` is moved while `{name}` borrows {borrowed}"),
+                "moved here",
+            ),
+            Access::PassedToChange(function) => {
+                let function = self.tree.function(*function).name;
+                let function = function.map_or("a function", |name| self.tree.text(name.symbol));
+                (
+                    ErrorName::BorrowedWhileChanged,
+                    format!(
+                        "`{what}` is passed to `{function}`, which changes it, while `{name}` borrows {borrowed}"
+                    ),
+                    "passed here",
+                )
+            }
+        };
+        let span = self.tree.expr_span(at);
+        let declared = self.tree.expr_span(borrow.declared_with);
+        let mut diagnostic = Diagnostic::new(error, message, span, label.to_owned())
+            .with_secondary(declared, format!("`{name}` borrows `{source}` here"));
+        let later = |&&used: &&ExprId| self.tree.expr_span(used).start > span.start;
+        let used = borrow.uses.iter().find(later).or(borrow.uses.first());
+        if let Some(&used) = used {
+            let used = self.tree.expr_span(used);
+            diagnostic = diagnostic.with_secondary(used, format!("`{name}` is used here"));
+        }
+        // A copy is no help to a name that is there to change the object,
+        // and a value that may be `null` has no `clone` to call.
+        let has_clone = !matches!(self.modes.types.of(borrow.declared_with), Type::Optional(_));
+        if !borrow.changes && has_clone {
+            let edit = Edit {
+                span: Span::new(declared.end, declared.end),
+                replacement: ".clone()".to_owned(),
+            };
+            let help = format!("to keep `{name}` apart from `{source}`, declare it with a copy");
+            diagnostic = diagnostic.with_fix(help, vec![edit]);
+        } else if matches!(access, Access::Read | Access::Change)
+            && let Some(replacement) = self.through(written, at, borrow)
+        {
+            let edit = Edit { span, replacement };
+            let help = format!("to reach it while `{name}` is in use, go through `{name}`");
+            diagnostic = diagnostic.with_fix(help, vec![edit]);
+        }
+        diagnostic
+    }
+
+    /// The text that names, through the second name `borrow`, the place
+    /// the expression `at` names with `written`. `None` when the place is
+    /// not inside what the second name borrows.
+    fn through(&self, written: &Path, at: ExprId, borrow: &Borrow) -> Option<String> {
+        let place = self.owned_path(written);
+        let plain = Path::named_by(self.tree, self.names, at).as_ref() == Some(written);
+        if !plain || !place.is_within(&borrow.source) {
+            return None;
+        }
+        let fields = place.fields[borrow.source.fields.len()..].to_vec();
+        let root = borrow.name;
+        Some(self.path_text(&Path { root, fields }))
+    }
+
+    /// Whether the call that is passed the argument `at` is passed the
+    /// second name `name` as well, or a name declared from it.
+    fn passed_with(&self, at: ExprId, name: VariableId) -> bool {
+        let is_argument = |call: &&Call| call.passed.iter().any(|&(_, passed, _)| passed == at);
+        let Some(call) = self.flow.calls.iter().find(is_argument) else {
+            return false;
+        };
+        let mut passed = call.passed.iter();
+        passed.any(|(path, _, _)| self.modes.names_before(path.root).contains(&name))
+    }
+
+    /// A path as the program writes it: `order.customer`.
+    fn path_text(&self, path: &Path) -> String {
+        let root = self.names.variable(path.root).name.symbol;
+        let mut text = self.tree.text(root).to_owned();
+        for &field in &path.fields {
+            text.push('.');
+            text.push_str(self.tree.text(field));
+        }
+        text
+    }
+}

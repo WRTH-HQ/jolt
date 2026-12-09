@@ -525,6 +525,10 @@ impl Checker<'_> {
             return;
         };
         let name = tree.text(name.symbol);
+        let taker = match self.names.binding(declarator.pattern) {
+            Some(variable) if kind == VariableKind::Const => Taker::Constant(variable),
+            _ => Taker::Declaration,
+        };
         let written = declarator.ty.map(|ty| {
             let type_span = tree.type_span(ty);
             match self.written_type(ty) {
@@ -538,13 +542,13 @@ impl Checker<'_> {
                     (type_span, format!("`{name}` is declared as {described}"))
                 });
                 if fits {
-                    self.takes(init, expected, Taker::Declaration);
+                    self.takes(init, expected, taker);
                 }
                 expected
             }
             (None, Some(init)) => {
                 let ty = self.value(body, init);
-                self.takes(init, ty, Taker::Declaration);
+                self.takes(init, ty, taker);
                 match self.resolve(ty) {
                     Type::Undecided(open) => {
                         self.decisions.mark_for_variable(open);

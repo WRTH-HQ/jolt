@@ -6,6 +6,7 @@ use std::fmt;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::literal;
+use crate::names::VariableId;
 use crate::source::Span;
 use crate::syntax::{
     self, Argument, BinaryOp, Expr, ExprId, ItemKind, Name, Placed, PostfixOp, Property,
@@ -136,8 +137,12 @@ impl Objects {
 /// What takes a value for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Taker {
-    /// A variable being declared.
+    /// A variable being declared with `let`.
     Declaration,
+    /// A `const` being declared.
+    Constant(VariableId),
+    /// A parameter, for the calls that leave it out.
+    Default,
     /// A variable or a field that is assigned, or a field of an object
     /// being made.
     Place,
@@ -731,16 +736,32 @@ impl Checker<'_> {
             return;
         }
         let moved_from = self.lent_path(id);
-        let is_parameter = |path: &Path| self.parameters.contains(&path.root);
+        let is_parameter = |path: &Path| {
+            let first = self.first_name(path);
+            self.parameters.contains(&first.root)
+        };
         let what = match (taker, moved_from) {
-            (Taker::Declaration, _) => "a second name for an object",
+            (_, None) => "picking the object that moves",
+            (Taker::Declaration, Some(_)) => "a second name declared with `let`",
+            (Taker::Default, Some(_)) => "a default that is an object with a name",
+            // ownership #1
+            (Taker::Constant(name), Some(_)) => {
+                let same_type =
+                    self.exprs.get(&id).map(|&found| self.resolve(found)) == Some(self.resolve(ty));
+                if !same_type {
+                    "a second name of a wider type than its object"
+                } else if self.flows.declared_with(name).is_none() {
+                    "a second name declared outside a function"
+                } else {
+                    return;
+                }
+            }
             (Taker::Return, Some(path)) if is_parameter(&path) => {
                 "returning a parameter or a part of one"
             }
             // Whether the object is there to move is a question for the
             // ownership rules.
             (Taker::Place | Taker::Return, Some(_)) => return,
-            (Taker::Place | Taker::Return, None) => "picking the object that moves",
         };
         self.unbuilt(self.tree.expr_span(id), what);
     }

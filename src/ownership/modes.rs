@@ -1,44 +1,166 @@
-//! Which of its parameters each function keeps.
+//! What each function does with its parameters and with the constants it
+//! declares as second names: which it keeps, and which it changes through.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::flow::{self, Done, Flows, Parameter, Step};
+use crate::names::VariableId;
+use crate::path::Path;
+use crate::source::Span;
 use crate::syntax::{ExprId, FunctionId, Tree};
 use crate::types::Types;
 
-#[derive(Debug, Default)]
-pub(super) struct Kept {
+#[derive(Debug)]
+pub(super) struct Modes<'a> {
+    pub types: &'a Types,
+    flows: &'a Flows,
     kept: HashMap<Parameter, Done>,
+    /// The constants declared with a path that take its object over, each
+    /// with the first place that moves the object on.
+    owners: HashMap<VariableId, Span>,
+    /// The constants declared with a path that the code changes the
+    /// object through.
+    changing: HashSet<VariableId>,
 }
 
-/// Whether the value of the expression `at`, taken for good, is an object
-/// that moves.
-pub(super) fn moves(types: &Types, at: ExprId) -> bool {
-    types.can_be_object(types.of(at))
+/// What a `const` declared with a path is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SecondName {
+    /// It holds a copy of a value that is no object.
+    Copy,
+    /// It is the new owner of the object, which moves to it.
+    Owner,
+    /// It borrows the object where it is. `changes` is whether the code
+    /// changes the object through it.
+    Borrow { changes: bool },
 }
 
-impl Kept {
-    /// Reads what the functions keep from what they do with their
-    /// parameters.
+impl<'a> Modes<'a> {
+    /// Reads the modes from what the functions do.
     // ownership #2
-    pub(super) fn of(tree: &Tree, types: &Types, flows: &Flows) -> Self {
-        let mut kept = HashMap::new();
+    pub(super) fn of(tree: &Tree, types: &'a Types, flows: &'a Flows) -> Self {
+        let mut modes = Self {
+            types,
+            flows,
+            kept: HashMap::new(),
+            owners: HashMap::new(),
+            changing: HashSet::new(),
+        };
         for step in flows.steps() {
-            if let Step::Take { path, at, .. } = step
-                && moves(types, *at)
-                && let Some(parameter) = flows.parameter(path.root)
-            {
-                flow::first_done(&mut kept, parameter, tree.expr_span(*at));
+            match step {
+                Step::Take { path, at, .. } if modes.moves(*at) => {
+                    let at = tree.expr_span(*at);
+                    for variable in modes.names_before(path.root) {
+                        if let Some(parameter) = flows.parameter(variable) {
+                            flow::first_done(&mut modes.kept, parameter, at);
+                        }
+                        modes.owns(variable, at);
+                    }
+                }
+                Step::Change { path, .. } => {
+                    let names = modes.names_before(path.root);
+                    modes.changing.extend(names);
+                }
+                _ => {}
             }
         }
-        flows.passed_on(&mut kept);
-        Self { kept }
+        flows.passed_on(&mut modes.kept);
+        for step in flows.steps() {
+            let Step::Pass {
+                path,
+                at,
+                function,
+                param,
+            } = step
+            else {
+                continue;
+            };
+            let names = modes.names_before(path.root);
+            if modes.kept.contains_key(&(*function, *param)) {
+                for name in names {
+                    modes.owns(name, tree.expr_span(*at));
+                }
+            } else if flows.changed(*function, *param).is_some() {
+                modes.changing.extend(names);
+            }
+        }
+        modes
+    }
+
+    /// Whether the value of the expression `at`, taken for good, is an
+    /// object that moves.
+    pub(super) fn moves(&self, at: ExprId) -> bool {
+        self.types.can_be_object(self.types.of(at))
+    }
+
+    fn owns(&mut self, name: VariableId, moved_on: Span) {
+        let first = self.owners.entry(name).or_insert(moved_on);
+        if moved_on.start < first.start {
+            *first = moved_on;
+        }
+    }
+
+    /// Where the object of `name`, a `const` that takes over the object
+    /// it is declared with, first moves on.
+    pub(super) fn moved_on(&self, name: VariableId) -> Option<Span> {
+        self.owners.get(&name).copied()
     }
 
     /// Where `function` keeps what it is passed for its parameter number
     /// `param`: where it moves it, or passes it on to a function that
     /// keeps it. `None` when it only borrows it.
-    pub(super) fn by(&self, function: FunctionId, param: usize) -> Option<Done> {
+    pub(super) fn kept(&self, function: FunctionId, param: usize) -> Option<Done> {
         self.kept.get(&(function, param)).copied()
+    }
+
+    /// Where `function` changes the object it is passed for its parameter
+    /// number `param`. `None` when it does not.
+    pub(super) fn changed(&self, function: FunctionId, param: usize) -> Option<Done> {
+        self.flows.changed(function, param)
+    }
+
+    /// The constants that borrow the object they are declared with.
+    pub(super) fn borrowing(&self) -> HashSet<VariableId> {
+        let names = self.flows.steps().filter_map(|step| match step {
+            Step::Named { name, .. } => Some(*name),
+            _ => None,
+        });
+        names
+            .filter(|&name| matches!(self.second_name(name), SecondName::Borrow { .. }))
+            .collect()
+    }
+
+    /// The path as it is written from the variable that owns the object:
+    /// through every second name that borrows, and no further.
+    // ownership #1
+    pub(super) fn owned_path(&self, path: &Path) -> Path {
+        let borrows = |name| matches!(self.second_name(name), SecondName::Borrow { .. });
+        self.flows.first_name_through(path, borrows)
+    }
+
+    /// What `name`, a `const` declared with a path, is.
+    // ownership #2
+    pub(super) fn second_name(&self, name: VariableId) -> SecondName {
+        if !self.types.can_be_object(self.types.variable(name)) {
+            SecondName::Copy
+        } else if self.owners.contains_key(&name) {
+            SecondName::Owner
+        } else {
+            let changes = self.changing.contains(&name);
+            SecondName::Borrow { changes }
+        }
+    }
+
+    /// `variable`, then the variable it is declared from when it is a
+    /// `const` declared with a path, and so on to the variable that is
+    /// not: what is done through a second name is done to each of them.
+    pub(super) fn names_before(&self, variable: VariableId) -> Vec<VariableId> {
+        let mut names = vec![variable];
+        let mut last = variable;
+        while let Some(declared_with) = self.flows.declared_with(last) {
+            last = declared_with.root;
+            names.push(last);
+        }
+        names
     }
 }

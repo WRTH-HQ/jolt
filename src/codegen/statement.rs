@@ -126,6 +126,18 @@ impl<'ctx> Generator<'ctx, '_> {
     fn declarator(&mut self, declarator: &Declarator) -> Built<()> {
         let variable = self.names.binding(declarator.pattern);
         let variable = variable.expect("the checker accepts only named variables");
+        // ownership #1
+        if let Some(init) = declarator.init
+            && self.ownership.borrows(variable)
+        {
+            let (place, temporary) = self.object_place(init)?;
+            debug_assert!(
+                temporary.is_none(),
+                "a second name is declared with a place"
+            );
+            self.variables.insert(variable, place);
+            return Ok(());
+        }
         let ty = self.types.variable(variable);
         let value = match declarator.init {
             Some(init) => self.value(init)?,

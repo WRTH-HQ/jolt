@@ -1,5 +1,6 @@
 //! What the code of each function does with the places it names, in the
-//! order it can run, and which of its parameters a function changes.
+//! order it can run: which of its parameters a function changes, and
+//! which of its constants are declared with a place that has a name.
 
 mod graph;
 mod lower;
@@ -7,6 +8,7 @@ mod lower;
 use std::collections::HashMap;
 
 use crate::names::{Names, VariableId};
+use crate::path::Path;
 use crate::source::Span;
 use crate::syntax::{FunctionId, ItemKind, Stmt, Tree};
 
@@ -29,6 +31,8 @@ pub(crate) type Parameter = (FunctionId, usize);
 pub struct Flows {
     pub(crate) functions: Vec<(FunctionId, Flow)>,
     parameter_of: HashMap<VariableId, Parameter>,
+    /// The path each `const` declared with one is declared with.
+    named: HashMap<VariableId, Path>,
     /// For each parameter, the parameters passed on to it and where.
     passed_from: HashMap<Parameter, Vec<(Parameter, Span)>>,
     changed: HashMap<Parameter, Done>,
@@ -60,12 +64,20 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
         flows.functions.push((function, flow));
     }
 
+    let mut named = HashMap::new();
+    for step in flows.steps() {
+        if let Step::Named { name, path, .. } = step {
+            named.insert(*name, path.clone());
+        }
+    }
+    flows.named = named;
+
     let mut changed = HashMap::new();
     let mut passed_from: HashMap<Parameter, Vec<(Parameter, Span)>> = HashMap::new();
     for step in flows.steps() {
         match step {
             Step::Change { path, at } => {
-                if let Some(parameter) = flows.parameter(path.root) {
+                if let Some(parameter) = flows.parameter(flows.first_name(path).root) {
                     first_done(&mut changed, parameter, tree.expr_span(*at));
                 }
             }
@@ -75,12 +87,12 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
                 function,
                 param,
             } => {
-                if let Some(parameter) = flows.parameter(path.root) {
+                if let Some(parameter) = flows.parameter(flows.first_name(path).root) {
                     let passed = passed_from.entry((*function, *param)).or_default();
                     passed.push((parameter, tree.expr_span(*at)));
                 }
             }
-            Step::Set(_) | Step::Read { .. } | Step::Take { .. } => {}
+            Step::Set { .. } | Step::Read { .. } | Step::Take { .. } | Step::Named { .. } => {}
         }
     }
     flows.passed_from = passed_from;
@@ -107,6 +119,43 @@ impl Flows {
     pub(crate) fn steps(&self) -> impl Iterator<Item = &Step> + Clone {
         let blocks = self.functions.iter().flat_map(|(_, flow)| &flow.blocks);
         blocks.flat_map(|block| &block.steps)
+    }
+
+    /// The path as it is written from the variable that is not itself a
+    /// `const` declared with a path: with `const home = user.home`,
+    /// `home.city` is `user.home.city`.
+    // ownership #1
+    pub(crate) fn first_name(&self, path: &Path) -> Path {
+        self.first_name_through(path, |_| true)
+    }
+
+    /// The path as [`Flows::first_name`] gives it, written from the first
+    /// variable that `is_second_name` is false for: a `const` that holds
+    /// a copy is no second name for what it was copied from.
+    // ownership #1
+    pub(crate) fn first_name_through(
+        &self,
+        path: &Path,
+        is_second_name: impl Fn(VariableId) -> bool,
+    ) -> Path {
+        let mut path = path.clone();
+        // A declaration is written above its uses, so this ends.
+        while let Some(declared_with) = self.named.get(&path.root)
+            && is_second_name(path.root)
+        {
+            let mut fields = declared_with.fields.clone();
+            fields.append(&mut path.fields);
+            path = Path {
+                root: declared_with.root,
+                fields,
+            };
+        }
+        path
+    }
+
+    /// The path a `const` is declared with, when it is declared with one.
+    pub(crate) fn declared_with(&self, name: VariableId) -> Option<&Path> {
+        self.named.get(&name)
     }
 
     /// The parameter that `variable` is, when it is one.

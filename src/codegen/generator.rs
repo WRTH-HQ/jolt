@@ -17,6 +17,7 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, S
 use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
 
 use crate::names::{Names, VariableId};
+use crate::ownership::Ownership;
 use crate::source::SourceFile;
 use crate::syntax::{ExprId, FunctionBody, FunctionId, ItemKind, Stmt, Tree};
 use crate::types::{Type, Types};
@@ -27,6 +28,7 @@ pub struct Program<'p> {
     pub tree: &'p Tree,
     pub names: &'p Names,
     pub types: &'p Types,
+    pub ownership: &'p Ownership,
     pub main: FunctionId,
 }
 
@@ -135,6 +137,7 @@ pub(super) struct Generator<'ctx, 'p> {
     pub tree: &'p Tree,
     pub names: &'p Names,
     pub types: &'p Types,
+    pub ownership: &'p Ownership,
     main: FunctionId,
     pub runtime: Runtime<'ctx>,
     /// The sizes of types on the computer the program is built for.
@@ -248,6 +251,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             tree: program.tree,
             names: program.names,
             types: program.types,
+            ownership: program.ownership,
             main: program.main,
             runtime,
             target,

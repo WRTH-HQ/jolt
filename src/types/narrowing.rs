@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::names::Definition;
+use crate::names::{Definition, VariableId};
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind,
     PostfixOp, Property, PropertyName, Stmt, StmtId, UnaryOp,
@@ -47,11 +47,6 @@ impl Fact {
         let shows = Shows::NotNull;
         Self { path, shows }
     }
-
-    /// Whether the changes can make this untrue.
-    fn ends_with(&self, changes: &Changes) -> bool {
-        self.shows != Shows::Given && changes.reach(&self.path)
-    }
 }
 
 /// What is known at one point.
@@ -78,7 +73,8 @@ impl Shown {
     }
 }
 
-/// What a piece of code can change when it runs.
+/// What a piece of code can change when it runs. Each path is written
+/// from its first name.
 #[derive(Debug, Default)]
 struct Changes {
     /// Given a new value.
@@ -92,15 +88,16 @@ impl Changes {
         self.assigned.is_empty() && self.lent.is_empty()
     }
 
-    /// Whether what `path` holds can differ after the changes.
+    /// Whether what `path`, written from its first name, holds can differ
+    /// after the changes.
     fn reach(&self, path: &Path) -> bool {
         let assigned = self.assigned.iter().any(|outer| path.is_within(outer));
         let lent = |outer: &Path| path.is_within(outer) && path.fields.len() > outer.fields.len();
         assigned || self.lent.iter().any(lent)
     }
 
-    /// Whether the changes are to `path`, to what it is a part of or to a
-    /// part of it.
+    /// Whether the changes are to `path`, written from its first name, to
+    /// what it is a part of or to a part of it.
     fn touch(&self, path: &Path) -> bool {
         let mut changed = self.assigned.iter().chain(&self.lent);
         changed.any(|other| path.is_within(other) || other.is_within(path))
@@ -118,6 +115,44 @@ impl Checker<'_> {
         Path::held_by(self.tree, self.names, id)
     }
 
+    /// The path as it is written from the variable its object was first
+    /// named with: after `const home = user.home`, `home.city` is
+    /// `user.home.city`. A change through one name is a change for every
+    /// name of the same object.
+    // ownership #1
+    pub(super) fn first_name(&self, path: &Path) -> Path {
+        // A `const` further down, in a loop that is looked through before
+        // it is checked, has no type yet and is taken for a second name.
+        let is_second_name = |name: VariableId| {
+            let declared = self.variables.get(&name);
+            declared.is_none_or(|&ty| self.holds_object(ty))
+        };
+        self.flows.first_name_through(path, is_second_name)
+    }
+
+    /// The path an expression holds on to, written from its first name.
+    fn first_name_held(&self, id: ExprId) -> Option<Path> {
+        self.lent_path(id).map(|path| self.first_name(&path))
+    }
+
+    /// Whether the changes can make what `path` holds differ.
+    fn reached(&self, changes: &Changes, path: &Path) -> bool {
+        changes.reach(&self.first_name(path))
+    }
+
+    /// Whether the changes can make `fact` untrue.
+    fn ends(&self, changes: &Changes, fact: &Fact) -> bool {
+        fact.shows != Shows::Given && self.reached(changes, &fact.path)
+    }
+
+    /// Forgets what a new value for `path` makes untrue.
+    fn forget_within(&self, body: &mut Body, path: &Path) {
+        let path = self.first_name(path);
+        body.known.retain(|fact| {
+            fact.shows == Shows::Given || !self.first_name(&fact.path).is_within(&path)
+        });
+    }
+
     /// Whether working out any of `exprs` can change what `path` holds.
     // ownership #5
     pub(super) fn can_change(&self, exprs: impl IntoIterator<Item = ExprId>, path: &Path) -> bool {
@@ -125,7 +160,7 @@ impl Checker<'_> {
         for expr in exprs {
             self.changes_in_expr(expr, &mut changes);
         }
-        changes.reach(path)
+        self.reached(&changes, path)
     }
 
     /// Whether working out any of `exprs` can change what `path` holds or
@@ -140,7 +175,7 @@ impl Checker<'_> {
         for expr in exprs {
             self.changes_in_expr(expr, &mut changes);
         }
-        changes.touch(path)
+        changes.touch(&self.first_name(path))
     }
 
     /// A path as the program writes it: `user.nickname`.
@@ -389,8 +424,7 @@ impl Checker<'_> {
         let Some(path) = path else {
             return;
         };
-        body.known
-            .retain(|fact| fact.shows == Shows::Given || !fact.path.is_within(&path));
+        self.forget_within(body, &path);
         // basics #variables
         if path.fields.is_empty() && self.unset.contains(&path.root) {
             let shows = Shows::Given;
@@ -421,8 +455,7 @@ impl Checker<'_> {
         let Some(path) = path else {
             return;
         };
-        body.known
-            .retain(|fact| fact.shows == Shows::Given || !fact.path.is_within(&path));
+        self.forget_within(body, &path);
         if never_null {
             body.known.insert(Fact::not_null(path));
         }
@@ -436,7 +469,7 @@ impl Checker<'_> {
             assigned: Vec::new(),
             lent: self.changed_by(function, args).collect(),
         };
-        body.known.retain(|fact| !fact.ends_with(&changes));
+        body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
     /// The paths of the arguments whose objects a call of `function` can
@@ -452,7 +485,7 @@ impl Checker<'_> {
             .iter()
             .enumerate()
             .filter(move |(param, _)| self.flows.changed(function, *param).is_some());
-        changed.filter_map(|(_, argument)| self.lent_path(argument.value))
+        changed.filter_map(|(_, argument)| self.first_name_held(argument.value))
     }
 
     /// Reports a read of a variable that was declared without a value
@@ -497,7 +530,7 @@ impl Checker<'_> {
             self.changes_in_expr(part, &mut changes);
         }
         self.changes_in_stmt(inner, &mut changes);
-        body.known.retain(|fact| !fact.ends_with(&changes));
+        body.known.retain(|fact| !self.ends(&changes, fact));
         body.known.clone()
     }
 
@@ -510,7 +543,7 @@ impl Checker<'_> {
         for &test in tests {
             self.changes_in_expr(test, &mut changes);
         }
-        body.known.retain(|fact| !fact.ends_with(&changes));
+        body.known.retain(|fact| !self.ends(&changes, fact));
         body.known.clone()
     }
 
@@ -575,8 +608,8 @@ impl Checker<'_> {
             if assigns(right, &fact.path) {
                 return true;
             }
-            let after_left = assigns(left, &fact.path) || !by_left.reach(&fact.path);
-            after_left && !by_right.reach(&fact.path)
+            let after_left = assigns(left, &fact.path) || !self.reached(&by_left, &fact.path);
+            after_left && !self.reached(&by_right, &fact.path)
         });
     }
 
@@ -591,8 +624,12 @@ impl Checker<'_> {
         for &test in tests {
             self.changes_in_expr(test, &mut changes);
         }
-        shown.when_true.retain(|fact| !changes.reach(&fact.path));
-        shown.when_false.retain(|fact| !changes.reach(&fact.path));
+        shown
+            .when_true
+            .retain(|fact| !self.reached(&changes, &fact.path));
+        shown
+            .when_false
+            .retain(|fact| !self.reached(&changes, &fact.path));
         shown
     }
 
@@ -652,8 +689,10 @@ impl Checker<'_> {
         let mut after_left = Changes::default();
         self.changes_in_expr(right, &mut after_left);
         if !after_left.is_empty() {
-            left.when_true.retain(|fact| !after_left.reach(&fact.path));
-            left.when_false.retain(|fact| !after_left.reach(&fact.path));
+            left.when_true
+                .retain(|fact| !self.reached(&after_left, &fact.path));
+            left.when_false
+                .retain(|fact| !self.reached(&after_left, &fact.path));
         }
         let right = right_shown;
         let both = |mut first: Vec<Fact>, second: Vec<Fact>| {
@@ -955,7 +994,7 @@ impl Checker<'_> {
             Expr::Call { callee, args, .. } | Expr::New { callee, args, .. } => {
                 // A method can change the object it is called on.
                 if let Expr::Member { object, .. } = self.tree.expr(*callee) {
-                    changes.lent.extend(self.lent_path(*object));
+                    changes.lent.extend(self.first_name_held(*object));
                 }
                 self.changes_in_expr(*callee, changes);
                 match self.names.definition(*callee) {
@@ -963,7 +1002,9 @@ impl Checker<'_> {
                         changes.lent.extend(self.changed_by(function, args));
                     }
                     _ => {
-                        let lent = args.iter().filter_map(|arg| self.lent_path(arg.value));
+                        let lent = args
+                            .iter()
+                            .filter_map(|arg| self.first_name_held(arg.value));
                         changes.lent.extend(lent);
                     }
                 }
@@ -975,7 +1016,7 @@ impl Checker<'_> {
     }
 
     fn changes_in_target(&self, target: ExprId, changes: &mut Changes) {
-        changes.assigned.extend(self.lent_path(target));
+        changes.assigned.extend(self.first_name_held(target));
         self.changes_in_expr(target, changes);
     }
 

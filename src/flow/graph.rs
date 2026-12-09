@@ -28,8 +28,20 @@ pub(crate) struct Block {
 
 #[derive(Debug)]
 pub(crate) enum Step {
-    /// A variable is given a value as a whole.
-    Set(VariableId),
+    /// A variable is given a value as a whole: where it is declared, or
+    /// by the assignment to `at`.
+    Set {
+        variable: VariableId,
+        at: Option<ExprId>,
+    },
+    /// A `const` is declared with what the path holds: it is a second name
+    /// for an object, or the new owner of one, or holds a copy of any
+    /// other value.
+    Named {
+        name: VariableId,
+        path: Path,
+        at: ExprId,
+    },
     /// What the path holds is read by the expression `at`.
     Read { path: Path, at: ExprId },
     /// A field, which is what the path names, is given a new value.

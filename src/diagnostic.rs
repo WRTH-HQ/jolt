@@ -10,6 +10,7 @@ use crate::source::{SourceFile, Span};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorName {
     AssignToConst,
+    BorrowedWhileChanged,
     BreakOutsideLoop,
     BuiltInTypeName,
     ClassExtends,
@@ -38,6 +39,7 @@ pub enum ErrorName {
     MissingCase,
     MissingReturn,
     ModuleLevelLet,
+    MovedWhileBorrowed,
     NestedTooDeep,
     NeverNull,
     NoMain,
@@ -68,6 +70,7 @@ pub enum ErrorName {
     VariableNeedsType,
     UsedAfterMove,
     UsedBeforeAssigned,
+    UsedWhileBorrowed,
     UsedBeforeDeclared,
     WrongArgumentCount,
 }
@@ -76,6 +79,7 @@ impl ErrorName {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::AssignToConst => "assign-to-const",
+            Self::BorrowedWhileChanged => "borrowed-while-changed",
             Self::BreakOutsideLoop => "break-outside-loop",
             Self::BuiltInTypeName => "built-in-type-name",
             Self::ClassExtends => "class-extends",
@@ -103,6 +107,7 @@ impl ErrorName {
             Self::MissingField => "missing-field",
             Self::MissingCase => "missing-case",
             Self::MissingReturn => "missing-return",
+            Self::MovedWhileBorrowed => "moved-while-borrowed",
             Self::ModuleLevelLet => "module-level-let",
             Self::NestedTooDeep => "nested-too-deep",
             Self::NeverNull => "never-null",
@@ -133,6 +138,7 @@ impl ErrorName {
             Self::UnterminatedTemplate => "unterminated-template",
             Self::VariableNeedsType => "variable-needs-type",
             Self::UsedAfterMove => "used-after-move",
+            Self::UsedWhileBorrowed => "used-while-borrowed",
             Self::UsedBeforeAssigned => "used-before-assigned",
             Self::UsedBeforeDeclared => "used-before-declared",
             Self::WrongArgumentCount => "wrong-argument-count",

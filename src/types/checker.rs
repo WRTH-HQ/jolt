@@ -538,7 +538,7 @@ impl Checker<'_> {
             });
             body.known.retain(|fact| before.contains(fact));
             if fits {
-                self.takes(default, expected, Taker::Declaration);
+                self.takes(default, expected, Taker::Default);
             }
         }
     }

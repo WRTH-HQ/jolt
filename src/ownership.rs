@@ -1,27 +1,52 @@
-//! Whether every object is used only where it still has its owner.
+//! Whether every object is used only where it still has its owner, and
+//! which names borrow the object they are declared with.
 
+mod bits;
+mod borrows;
 mod calls;
 mod modes;
 mod moves;
 
+use std::collections::HashSet;
+
 use crate::diagnostic::Diagnostic;
 use crate::flow::Flows;
-use crate::names::Names;
+use crate::names::{Names, VariableId};
 use crate::syntax::Tree;
 use crate::types::Types;
 
-use modes::Kept;
+use modes::Modes;
 
-/// Every use of an object that the ownership rules forbid, in a file that
-/// has passed the type checker.
-pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Vec<Diagnostic> {
-    let kept = Kept::of(tree, types, flows);
+/// What the ownership rules say about one file.
+#[derive(Debug, Default)]
+pub struct Ownership {
+    /// Every use of an object that the rules forbid.
+    pub diagnostics: Vec<Diagnostic>,
+    borrowing: HashSet<VariableId>,
+}
+
+impl Ownership {
+    /// Whether `name` is a second name that borrows the object it is
+    /// declared with, where that object is kept.
+    // ownership #1
+    pub fn borrows(&self, name: VariableId) -> bool {
+        self.borrowing.contains(&name)
+    }
+}
+
+/// Checks a file that has passed the type checker against the ownership
+/// rules.
+pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Ownership {
+    let modes = Modes::of(tree, types, flows);
     let mut diagnostics = Vec::new();
     for (_, flow) in &flows.functions {
-        diagnostics.append(&mut moves::used_after_move(tree, names, types, &kept, flow));
-        let together = calls::passed_twice(tree, names, types, (flows, &kept), flow);
-        diagnostics.extend(together);
+        diagnostics.append(&mut moves::used_after_move(tree, names, &modes, flow));
+        diagnostics.extend(calls::passed_twice(tree, names, &modes, flow));
+        diagnostics.extend(borrows::protected(tree, names, &modes, flow));
     }
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
-    diagnostics
+    Ownership {
+        diagnostics,
+        borrowing: modes.borrowing(),
+    }
 }
