@@ -112,7 +112,7 @@ impl Checker<'_> {
                 Some(written) => {
                     let span = tree.expr_span(written);
                     let Some(value) = self.written_enum_value(written, false) else {
-                        return Err(self.unbuilt(span, UNBUILT_VALUE));
+                        return Err(self.no_enum_value(written));
                     };
                     (span, value)
                 }
@@ -156,7 +156,6 @@ impl Checker<'_> {
         stored_as: TypeId,
         members: &[Placed<EnumMember>],
     ) -> Result<Read, Type> {
-        let tree = self.tree;
         let integer = self.integer_stored_as(stored_as)?;
         let mut held: Vec<(Symbol, EnumValue)> = Vec::new();
         // `None` after a member with an error, which has no value to count
@@ -167,7 +166,7 @@ impl Checker<'_> {
             let whole = match value {
                 None => next.filter(|&whole| self.member_fits(name, None, whole, integer)),
                 Some(written) => match self.written_enum_value(written, true) {
-                    None => return Err(self.unbuilt(tree.expr_span(written), UNBUILT_VALUE)),
+                    None => return Err(self.no_enum_value(written)),
                     Some(EnumValue::Whole(whole)) => Some(whole)
                         .filter(|&whole| self.member_fits(name, Some(written), whole, integer)),
                     Some(other) => {
@@ -180,6 +179,27 @@ impl Checker<'_> {
             held.push((name.symbol, EnumValue::Whole(whole.unwrap_or(0))));
         }
         Ok((held, Type::Integer(integer)))
+    }
+
+    /// The error for a member whose value is not a number or a string
+    /// written out: one worked out, as in `1 << 2`, is not built, and any
+    /// other value is not one a member can have.
+    fn no_enum_value(&mut self, written: ExprId) -> Type {
+        let span = self.tree.expr_span(written);
+        let other_literal = matches!(
+            self.tree.expr(written),
+            Expr::Bool(_) | Expr::Null | Expr::Template { .. } | Expr::Array(_) | Expr::Object(_)
+        );
+        if !other_literal {
+            return self.unbuilt(span, UNBUILT_VALUE);
+        }
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::TypeMismatch,
+            "a member of an `enum` is a number or a string".to_owned(),
+            span,
+            "this is neither".to_owned(),
+        ));
+        Type::Error
     }
 
     /// The integer type written after the name of an enum, with an error

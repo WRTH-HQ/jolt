@@ -146,6 +146,8 @@ impl Checker<'_> {
         let ty = match &others[..] {
             [] => return self.unbuilt(span, "`null` as a type on its own"),
             _ if only_strings => Type::StringSet(self.string_sets.intern(strings)),
+            // `T | null` is `T?`, whatever `T` is.
+            &[(_, only)] => only,
             others => self.union_of(span, others),
         };
         if has_null { self.optional(ty) } else { ty }
