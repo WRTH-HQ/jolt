@@ -257,8 +257,7 @@ null`, `x` is a `number` only once `null` is ruled out too, and not yet a
 several, as `w !== "auto"` does on a `"auto" | "full" | number`, `w` keeps
 its type, and is not yet a `"full" | number`.
 
-Of the optional types, narrowing by an assignment inside a condition is
-not built, and `??=` does not take an object that has a name.
+Of the optional types, `??=` does not take an object that has a name.
 
 A `switch` on an object is not built.
 
