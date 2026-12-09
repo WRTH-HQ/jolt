@@ -1,0 +1,25 @@
+// ownership #5: an assignment through `!` ends what was shown about the field it changes
+type Tag = { label: string; note: string? };
+type User = { name: string; tag: Tag? };
+
+function clear(user: User) {
+  if (user.tag !== null && user.tag.note !== null) {
+    user.tag!.note = null;
+    // error: type-mismatch
+    const note: string = user.tag.note;
+  }
+}
+
+function clear_in_loop(user: User) {
+  let round = 0;
+  if (user.tag !== null && user.tag.note !== null) {
+    while (round < 2) {
+      // error: type-mismatch
+      const note: string = user.tag.note;
+      user.tag!.note = null;
+      round++;
+    }
+  }
+}
+
+function main() {}

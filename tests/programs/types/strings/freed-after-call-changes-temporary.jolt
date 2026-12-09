@@ -1,0 +1,19 @@
+// types #strings: a function changes the strings of an object made for the call, and each is freed once
+type Tag = { label: string; note: string? };
+
+function make(n: i32): Tag {
+  return { label: "tag " + n, note: "note " + n };
+}
+
+function relabel(tag: Tag): string {
+  tag.label = "new " + tag.label;
+  tag.note = null;
+  return tag.label;
+}
+
+function main() {
+  // prints: new tag 1
+  console.log(relabel(make(1)));
+  // prints: new made here
+  console.log(relabel({ label: "made " + "here", note: null }));
+}
