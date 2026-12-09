@@ -1,7 +1,7 @@
 # Jolt
 
-Status: early. Programs made of numbers, booleans, string literals,
-functions and loops compile to native code and run. Everything else is
+Status: early. Programs made of numbers, sized integers, booleans, string
+literals, functions and loops compile to native code and run. Everything else is
 still to come.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
@@ -175,6 +175,7 @@ Syntax highlighting for VS Code is in [`editors/vscode`](editors/vscode).
 
 `run` builds one file and runs it; `build` writes the program next to you.
 `check` reports what is wrong in each file: syntax, names and types. The
-compiler handles `number`, `boolean`, string literals, functions and loops
-so far, and says so when a file uses more. The tests are the Jolt programs under
-[`tests/`](tests), one folder per rule of the docs.
+compiler handles `number`, the sized integers, `boolean`, string literals,
+functions and loops so far, and says so when a file uses more. The tests
+are the Jolt programs under [`tests/`](tests), one folder per rule of the
+docs.
