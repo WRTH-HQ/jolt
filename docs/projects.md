@@ -51,6 +51,11 @@ my-app/
 | `jolt fmt`         | Format the code; there are no style options             |
 | `jolt add <pkg>`   | Add a dependency                                        |
 
+`jolt run` ends with the exit code of the program. A program that the
+system stopped, as it does after a memory fault, has no exit code: `jolt
+run` says so with the number of the signal, and ends with 128 plus that
+number.
+
 ## Formatting
 
 `jolt fmt` rewrites a file in one layout. There is nothing to configure, so
