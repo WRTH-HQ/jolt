@@ -216,7 +216,7 @@ ownership, is under way.
 | Parser for the grammar in these documents | Done. Every code sample in `docs/` is read without error |
 | Names | Done for one file: every name is looked up, following [names](basics.md#names) and the [module rules](projects.md#modules). Imports are not followed yet |
 | Type checking | Done for `number`, `f32`, the sized integers, `boolean`, `string`, object types and their fields, optional types with `null` and the checks that narrow them, types that are a fixed set of strings, unions of numbers, strings and booleans with the `typeof` checks that narrow them, unions of objects that a field tells apart, unions of objects and other types, enums, functions, `let` and `const`, module-level constants, operators, template strings, `if`, `switch` and the loops, following [basics](basics.md), [numbers](types.md#numbers), [strings](types.md#strings), [optionals](types.md#optional-t), [objects](objects.md#objects) and [conditions](types.md#conditions). Everything else is reported as `not-built-yet` |
-| Ownership | Started. A named object moves when it is stored in a field or a new object, returned, or passed to a function that keeps it, and a use after the move is reported. Which parameters a function changes and which it keeps is worked out from its body and the functions it calls, and one object passed for two parameters of a call is reported when the function changes or keeps either. A check of a field holds past a call that only reads the object. `clone` copies an object. Borrows are not tracked yet: see below |
+| Ownership | Started. A named object moves when it is stored in a field or a new object, returned, or passed to a function that keeps it, and a use after the move is reported. Which parameters a function changes and which it keeps is worked out from its body and the functions it calls, and one object passed for two parameters of a call is reported when the function changes or keeps either. A check of a field holds past a call that only reads the object. `clone` copies an object. A `const` can be a second name for an object or for a field of one: it borrows the object, which is protected from changes and moves while the name is in use, or owns it when the name is kept. What is not built is below |
 | LLVM output | Done for everything the type checker handles. A `number` is an `f64`, and an `f32` is LLVM's `float`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. An object is its fields side by side, and a function is passed a pointer to it. A `T?` is a `T` with a bit in front that says whether it is there, and a `string?` is a string whose address is zero for `null`. A value of a fixed set of strings is a number that stands for its string. A union is a number that says which type it holds, and then room for the largest of them. Integer arithmetic, `as` and `!` are checked, and a bug stops the program with a message that names the place; the stack trace is not built |
 | Runtime | Started, in `runtime/`: writing to the output, a number as text, `**`, strings and their counts, joining, stopping on a bug, and the [memory check](decisions.md#designer-decisions) the tests run with |
 | `jolt build <file>`, `jolt run <file>` | Build one file into a native program, with `--release` to optimize; `run` builds and runs it. One file only: no `jolt.json`, no imports |
@@ -235,13 +235,14 @@ What the type checker does not handle yet is valid Jolt, and it says so
 with a `not-built-yet` error at the exact place: arrays, classes, closures,
 `for...of`, imports, rest parameters.
 
-An object can be made, read, changed, compared, copied with `clone`, moved
-into a field, a new object or a function that keeps it, lent to a function
-and returned from the function that owns it. What is not built of the
-ownership rules: a second name for an object (`const b = a`), a function
-that returns a parameter or part of one, and picking the object that moves
-with `? :` or `??`. The same goes for a call or an assignment that uses an
-object and changes it in one step. `mut`, `own` and `ref` are read and not yet checked.
+An object can be made, read, changed, compared, copied with `clone`, given
+a second name with `const`, moved into a field, a new object or a function
+that keeps it, lent to a function and returned from the function that owns
+it. What is not built of the ownership rules: a second name declared with
+`let` or with a wider type than its object (`const b: User? = a`), a
+function that returns a parameter or part of one, and picking the object
+that moves with `? :` or `??`. The same goes for a call or an assignment
+that uses an object and changes it in one step. `mut`, `own` and `ref` are read and not yet checked.
 Spreading an object, passing one with extra fields and interfaces with
 methods are not built either.
 
