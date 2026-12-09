@@ -82,10 +82,12 @@ const sum = small + count;        // error: a u8 and an i32. Write `small as i32
   is part of it, and a literal its type cannot hold is a compile error:
   `const low: i8 = -128` is accepted and `const high: i8 = 128` is not.
 - **A variable started with a whole-number literal and no type takes its
-  type from how the variable is used.** The first use that needs one type
-  decides it. It is a `number` if nothing decides, and an `isize` if it has
-  to be an integer and nothing says which, as in `7.div(2)`. This is what
-  makes the ordinary counting loop work:
+  type from how the variable is used.** The first use that needs an integer
+  type decides it. A use as a `number` decides nothing, because any integer
+  can become one, and neither does `as`. It is a `number` if nothing
+  decides, and an `isize` if it has to be an integer and nothing says
+  which, as in `7.div(2)`. This is what makes the ordinary counting loop
+  work:
 
 ```ts
 for (let i = 0; i < items.length; i++) {    // `i` is an isize: compared with a length,
@@ -378,7 +380,9 @@ See [objects, interfaces, classes and generics](objects.md).
 ## Not supported
 
 `x as T ? a : b` is read as a conditional, as in TypeScript. After `as`, an
-optional type is always written in brackets: `x as (T?)`.
+optional type is always written in brackets: `x as (T?)`. `x as T < y` is
+read as a comparison; the `<` starts type arguments only when a list of
+types and a `>` follow it, as in `x as Map<string, number>`.
 
 These TypeScript features depend on a dynamic runtime:
 

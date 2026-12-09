@@ -145,7 +145,7 @@ principle it follows.
 | Number types together | The automatic conversions apply wherever a value meets a type: operators, assignment, arguments, `return`. Signed with unsigned always needs `as`. | One rule in every place (5). Mixing signs has no answer that is right for both (3). |
 | `isize` and `usize` | 64 bits wide on every system Jolt builds for. | A program does not change its behaviour between machines (2). Every system Jolt aims at is 64-bit. |
 | Whole-number literals | A literal with digits only takes the type its place needs; `5.0` and `1e3` are always a `number`. One that does not fit its type is a compile error. | A mistake that can be seen when compiling is not left for the running program (2). |
-| Literals no use decides | A `number`; an `isize` where only an integer will do, as in `7.div(2)`. The first use that needs one type decides. | `number` is what the same code means in TypeScript (1). Counters and lengths are `isize`. |
+| Literals no use decides | A `number`; an `isize` where only an integer will do, as in `7.div(2)`. The first use that needs an integer type decides; a use as a `number` decides nothing. | `number` is what the same code means in TypeScript (1). Counters and lengths are `isize`. |
 | `**` on integers | Gives an integer, checked like `*`. A power below zero stops the program. | `2 ** 10` on integers has to be an integer for `1 << n`-style code to work without `as`. |
 | `/=` on an integer | A compile error that points to `div`. | `/` gives a `number`, which the integer cannot hold. |
 | `-` on an unsigned integer | A compile error. | The answer could only be zero or a bug (3). |
