@@ -1,0 +1,13 @@
+// types #numbers: a whole-number literal takes the type its place needs
+function double(n: i32): i32 {
+  return n * 2;
+}
+
+function main() {
+  const count: i32 = 5;
+  const sum = count + 1;
+  let level: u8 = 0xff;
+  level = 0b11;
+  // prints: 6 10 3 true
+  console.log(sum, double(5), level, count === 5);
+}

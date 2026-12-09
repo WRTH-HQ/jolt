@@ -1,0 +1,16 @@
+// types #numbers: `.div` is for integers only
+function main() {
+  const ratio = 2.5;
+  // error: invalid-operand
+  ratio.div(2);
+  const count: i32 = 7;
+  // error: invalid-operand
+  count.div(2.5);
+  // error: wrong-argument-count
+  count.div();
+  // error: wrong-argument-count
+  count.div(1, 2);
+  const size: u32 = 2;
+  // error: type-mismatch
+  count.div(size);
+}

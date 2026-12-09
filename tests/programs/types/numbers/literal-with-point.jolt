@@ -1,0 +1,8 @@
+// types #numbers: a literal with a `.` or an exponent is always a `number`
+function main() {
+  // error: type-mismatch
+  const a: i32 = 5.0;
+  // error: type-mismatch
+  const b: i32 = 1e3;
+  const c: number = 5;
+}

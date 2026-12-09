@@ -1,0 +1,9 @@
+// types #numbers: `++` stops the program when the answer does not fit
+function main() {
+  let count: i8 = 126;
+  count++;
+  // prints: 127
+  console.log(count);
+  // stops: integer-overflow
+  count++;
+}

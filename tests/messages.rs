@@ -1,6 +1,7 @@
 //! The text of whole compiler messages.
 
 use std::path::Path;
+use std::process::Command;
 
 use jolt::compile::{self, BuildError};
 use jolt::source::SourceFile;
@@ -145,4 +146,50 @@ error[no-main]: a program starts in `main`, and this file has no `main`
 help: add `function main() { ... }`
 ";
     assert_eq!(found.join("\n"), expected);
+}
+
+// types #numbers
+#[test]
+fn two_integer_types_are_both_shown() {
+    let found = messages(
+        "\
+function main() {
+  const count: i32 = 5;
+  const size: u32 = 6;
+  console.log(count + size);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `+` works on two numbers of one type, and these are an `i32` and a `u32`
+ --> main.jolt:4:23
+  |
+4 |   console.log(count + size);
+  |               ----- this is an `i32`
+  |                       ^^^^ this is a `u32`
+  |
+help: convert one side with `as`, as in `count as i64`
+";
+    assert_eq!(found, expected);
+}
+
+// errors #errors-and-bugs-are-different-things
+#[test]
+fn a_bug_names_what_happened_and_where() {
+    let text = "\
+function main() {
+  let level: u8 = 250;
+  level += 10;
+}
+";
+    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("a-bug");
+    compile::build(&source, &program, false).expect("the program is correct");
+    let ran = Command::new(&program).output().expect("the program runs");
+    let expected = "\
+bug[integer-overflow]: `+` gave a number that does not fit in a `u8`
+ --> main.jolt:3:3
+";
+    assert_eq!(String::from_utf8_lossy(&ran.stderr), expected);
+    assert_eq!(ran.status.code(), Some(70));
 }

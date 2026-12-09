@@ -1,0 +1,6 @@
+// types #numbers: `**` stops the program when the answer does not fit
+function main() {
+  let base: i32 = 2;
+  // stops: integer-overflow
+  console.log(base ** 31);
+}

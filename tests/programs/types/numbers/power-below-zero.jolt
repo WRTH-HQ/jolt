@@ -1,0 +1,7 @@
+// types #numbers: an integer to a power below zero stops the program
+function main() {
+  let base: i32 = 2;
+  let power: i32 = -1;
+  // stops: integer-overflow
+  console.log(base ** power);
+}

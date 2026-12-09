@@ -1,0 +1,7 @@
+// types #numbers: the lowest value divided by -1 does not fit
+function main() {
+  const lowest: i8 = -128;
+  let minus: i8 = -1;
+  // stops: integer-overflow
+  console.log(lowest.div(minus));
+}

@@ -1,0 +1,14 @@
+// errors #errors-and-bugs-are-different-things: what was printed before a bug stays printed
+function fill(level: u8): u8 {
+  // stops: integer-overflow
+  return level + 200;
+}
+
+function main() {
+  // prints: 250
+  console.log(fill(50));
+  // prints: start
+  console.log("start");
+  console.log(fill(100));
+  console.log("never");
+}

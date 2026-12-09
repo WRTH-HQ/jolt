@@ -1,0 +1,6 @@
+// types #numbers: `as` to an integer stops the program on `NaN`
+function main() {
+  let zero = 0.0;
+  // stops: failed-conversion
+  console.log((zero / zero) as i64);
+}

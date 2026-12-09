@@ -1,0 +1,7 @@
+// low-level #integer-arithmetic: the ordinary operators are checked
+function main() {
+  const a: u8 = 250;
+  // stops: integer-overflow
+  const b = a + 10;
+  console.log(b);
+}

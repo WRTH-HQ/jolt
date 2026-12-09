@@ -1,0 +1,10 @@
+// types #numbers: `.div` rounds toward zero
+function main() {
+  const lo: isize = 3;
+  const hi: isize = 8;
+  const mid = (lo + hi).div(2);
+  const count: i32 = -7;
+  const small: u8 = 200;
+  // prints: 5 -3 3 66 2 -2
+  console.log(mid, count.div(2), count.div(-2), small.div(3), 5.div(2), (-5).div(2));
+}

@@ -1,0 +1,6 @@
+// types #numbers: `as` to an unsigned type stops the program on a value below zero
+function main() {
+  let count: i32 = -1;
+  // stops: failed-conversion
+  console.log(count as u64);
+}

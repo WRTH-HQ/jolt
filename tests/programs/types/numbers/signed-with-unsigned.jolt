@@ -1,0 +1,14 @@
+// types #numbers: signed and unsigned integers do not mix without `as`
+function main() {
+  const a: i32 = 5;
+  const b: u32 = 6;
+  // error: type-mismatch
+  const sum = a + b;
+  // error: type-mismatch
+  const less = a < b;
+  // error: type-mismatch
+  const same = a === b;
+  // error: type-mismatch
+  const c: i64 = b;
+  const fine = a as u32 + b;
+}

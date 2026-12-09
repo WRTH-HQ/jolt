@@ -1,0 +1,8 @@
+// types #numbers: `as` to an integer stops the program on a number that is not whole
+function main() {
+  let ratio = 2.5;
+  // prints: 2
+  console.log((ratio - 0.5) as i32);
+  // stops: failed-conversion
+  console.log(ratio as i32);
+}

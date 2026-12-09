@@ -1,0 +1,16 @@
+// types #numbers: a smaller integer becomes a larger one of the same kind
+function wide(n: i64): i64 {
+  return n;
+}
+
+function main() {
+  const small: u8 = 200;
+  const medium: u32 = small;
+  const large: u64 = medium;
+  const signed: i16 = -5;
+  const size: isize = signed;
+  // prints: 200 4294967695 -5 -5 -4
+  console.log(medium, large + 4294967295 + small, wide(signed), size, signed + 1);
+  // prints: true true
+  console.log(small < medium + 1, small === medium);
+}

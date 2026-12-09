@@ -1,0 +1,10 @@
+// types #numbers: a literal its type cannot hold
+function main() {
+  // error: literal-out-of-range
+  const high: i8 = 128;
+  // error: literal-out-of-range
+  const below: u8 = -1;
+  const low: i8 = -128;
+  // error: literal-out-of-range
+  const sum = low + 200;
+}

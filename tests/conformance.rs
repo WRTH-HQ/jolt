@@ -5,7 +5,8 @@
 //! compiler must reject. A program under `tests/syntax/` is a piece of code
 //! and is only read. One under `tests/programs/` is a whole program and
 //! goes through every check; with `// prints: text` lines it is also built
-//! and run, and must print exactly those lines.
+//! and run, and must print exactly those lines. A `// stops: name` line
+//! sits above the line a running program must stop at, with that bug.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -85,26 +86,37 @@ fn run_program(file: &Path, name: &str) -> Result<(), String> {
     let mut expected = Vec::new();
     let mut pending = Vec::new();
     let mut printed = Vec::new();
+    let mut pending_stop = None;
+    let mut stop = None;
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
         if let Some(output) = line.strip_prefix("// prints:") {
             printed.push(output.strip_prefix(' ').unwrap_or(output).to_owned());
         } else if let Some(error_name) = line.strip_prefix("// error: ") {
             pending.push(error_name.to_owned());
+        } else if let Some(bug_name) = line.strip_prefix("// stops: ") {
+            pending_stop = Some(bug_name.to_owned());
         } else {
             for error_name in pending.drain(..) {
                 expected.push((index + 1, error_name));
+            }
+            if let Some(bug_name) = pending_stop.take() {
+                stop = Some(Stop {
+                    line: index + 1,
+                    bug_name,
+                });
             }
         }
     }
 
     let source = SourceFile::new(name.to_owned(), text).expect("a test program is small");
-    let runs = stage == "programs" && expected.is_empty() && !printed.is_empty();
+    let runs =
+        stage == "programs" && expected.is_empty() && (!printed.is_empty() || stop.is_some());
     let diagnostics = if stage == "syntax" {
         parser::parse(&source).diagnostics
     } else if runs {
-        match output_of(&source) {
-            Ok(output) => return compare_output(&printed, &output),
+        match run_of(&source) {
+            Ok(run) => return compare_run(&source, &printed, stop.as_ref(), &run),
             Err(diagnostics) => diagnostics?,
         }
     } else {
@@ -138,10 +150,23 @@ fn run_program(file: &Path, name: &str) -> Result<(), String> {
     }
 }
 
-/// Builds and runs a program and returns what it printed. The outer error
-/// is the program being rejected; the inner one is anything else going
-/// wrong.
-fn output_of(source: &SourceFile) -> Result<String, Result<Vec<Diagnostic>, String>> {
+/// Where a running program must stop, and the name of the bug it must
+/// stop with.
+struct Stop {
+    line: usize,
+    bug_name: String,
+}
+
+/// What a program did when it was run.
+struct Run {
+    output: String,
+    error_output: String,
+    exit_code: Option<i32>,
+}
+
+/// Builds and runs a program. The outer error is the program being
+/// rejected; the inner one is anything else going wrong.
+fn run_of(source: &SourceFile) -> Result<Run, Result<Vec<Diagnostic>, String>> {
     let name = source.path().replace('/', "-");
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     match compile::build(source, &program, false) {
@@ -152,18 +177,55 @@ fn output_of(source: &SourceFile) -> Result<String, Result<Vec<Diagnostic>, Stri
     let ran = Command::new(&program).output();
     let _ = fs::remove_file(&program);
     let ran = ran.map_err(|error| Err(format!("  cannot be run: {error}\n")))?;
-    if !ran.status.success() {
-        return Err(Err(format!("  ended with {}\n", ran.status)));
-    }
-    Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+    Ok(Run {
+        output: String::from_utf8_lossy(&ran.stdout).into_owned(),
+        error_output: String::from_utf8_lossy(&ran.stderr).into_owned(),
+        exit_code: ran.status.code(),
+    })
 }
 
-fn compare_output(expected: &[String], found: &str) -> Result<(), String> {
-    let expected: String = expected.iter().map(|line| format!("{line}\n")).collect();
-    if expected == found {
-        return Ok(());
+/// The exit code of a program that stopped on a bug.
+const BUG_EXIT_CODE: i32 = 70;
+
+fn compare_run(
+    source: &SourceFile,
+    printed: &[String],
+    stop: Option<&Stop>,
+    run: &Run,
+) -> Result<(), String> {
+    let printed: String = printed.iter().map(|line| format!("{line}\n")).collect();
+    let mut problems = String::new();
+    if printed != run.output {
+        problems.push_str(&format!(
+            "  it must print:\n{printed}  and it printed:\n{}",
+            run.output
+        ));
     }
-    Err(format!(
-        "  it must print:\n{expected}  and it printed:\n{found}"
-    ))
+    match stop {
+        None if run.exit_code != Some(0) => {
+            problems.push_str(&format!(
+                "  it must run to its end, and it ended with {:?}:\n{}",
+                run.exit_code, run.error_output
+            ));
+        }
+        None => {}
+        Some(stop) => {
+            let bug = format!("bug[{}]", stop.bug_name);
+            let place = format!(" --> {}:{}:", source.path(), stop.line);
+            let stopped = run.exit_code == Some(BUG_EXIT_CODE)
+                && run.error_output.starts_with(&bug)
+                && run.error_output.contains(&place);
+            if !stopped {
+                problems.push_str(&format!(
+                    "  it must stop at line {} with `{}`, and it ended with {:?}:\n{}",
+                    stop.line, stop.bug_name, run.exit_code, run.error_output
+                ));
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
 }

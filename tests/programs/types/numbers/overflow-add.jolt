@@ -1,0 +1,10 @@
+// types #numbers: `+` stops the program when the answer does not fit
+function main() {
+  let level: u8 = 250;
+  level += 5;
+  // prints: 255
+  console.log(level);
+  // stops: integer-overflow
+  level += 1;
+  console.log(level);
+}

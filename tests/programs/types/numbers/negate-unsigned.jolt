@@ -1,0 +1,8 @@
+// types #numbers: `-` in front of an unsigned integer
+function main() {
+  const size: u32 = 5;
+  // error: invalid-operand
+  const below = -size;
+  const count: i32 = 5;
+  const fine = -count;
+}

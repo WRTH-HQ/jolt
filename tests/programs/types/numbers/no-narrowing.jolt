@@ -1,0 +1,18 @@
+// types #numbers: a larger integer does not become a smaller one
+function small(n: i32): i32 {
+  return n;
+}
+
+function main() {
+  const big: i64 = 5;
+  // error: type-mismatch
+  const a: i32 = big;
+  // error: type-mismatch
+  small(big);
+  const size: isize = 5;
+  // error: type-mismatch
+  const b: i64 = size;
+  const ratio = 2.5;
+  // error: type-mismatch
+  const c: i32 = ratio;
+}

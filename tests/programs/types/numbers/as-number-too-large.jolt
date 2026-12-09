@@ -1,0 +1,8 @@
+// types #numbers: `as` to an integer stops the program on a number past its range
+function main() {
+  let big = 9223372036854775808.0;
+  // prints: 9223372036854775808
+  console.log(big as u64);
+  // stops: failed-conversion
+  console.log(big as i64);
+}

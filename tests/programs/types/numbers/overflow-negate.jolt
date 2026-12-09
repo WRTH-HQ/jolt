@@ -1,0 +1,8 @@
+// types #numbers: `-` in front of the lowest value does not fit
+function main() {
+  let lowest: i16 = -32768;
+  // prints: 32767
+  console.log(-(lowest + 1));
+  // stops: integer-overflow
+  console.log(-lowest);
+}

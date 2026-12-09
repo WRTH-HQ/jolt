@@ -1,0 +1,8 @@
+// types #numbers: `*` stops the program when the answer does not fit
+function main() {
+  let size: i32 = 65536;
+  // prints: 2147418112
+  console.log(size * 32767);
+  // stops: integer-overflow
+  console.log(size * size);
+}

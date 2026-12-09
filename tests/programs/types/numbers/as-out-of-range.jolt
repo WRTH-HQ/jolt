@@ -1,0 +1,9 @@
+// types #numbers: `as` stops the program when the value does not fit
+function main() {
+  let count: i32 = 255;
+  // prints: 255
+  console.log(count as u8);
+  count += 1;
+  // stops: failed-conversion
+  console.log(count as u8);
+}

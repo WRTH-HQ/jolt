@@ -1,0 +1,9 @@
+// types #numbers: `.div` by zero stops the program
+function main() {
+  const count: i32 = 7;
+  let zero: i32 = 0;
+  // prints: 7
+  console.log(count.div(1));
+  // stops: division-by-zero
+  console.log(count.div(zero));
+}
