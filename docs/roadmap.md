@@ -214,8 +214,8 @@ Every part of step 0, syntax, is built. Step 1, core, is under way.
 | Lexer | Done |
 | Parser for the grammar in these documents | Done. Every code sample in `docs/` is read without error |
 | Names | Done for one file: every name is looked up, following [names](basics.md#names) and the [module rules](projects.md#modules). Imports are not followed yet |
-| Type checking | Done for `number`, the sized integers, `boolean`, `string`, functions, `let` and `const`, operators, template strings, `if` and the loops, following [basics](basics.md), [numbers](types.md#numbers), [strings](types.md#strings) and [conditions](types.md#conditions). Everything else is reported as `not-built-yet` |
-| LLVM output | Done for everything the type checker handles. A `number` is an `f64`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. Integer arithmetic and `as` are checked, and a bug stops the program with a message that names the place; the stack trace is not built |
+| Type checking | Done for `number`, the sized integers, `boolean`, `string`, object types and their fields, functions, `let` and `const`, operators, template strings, `if` and the loops, following [basics](basics.md), [numbers](types.md#numbers), [strings](types.md#strings), [objects](objects.md#objects) and [conditions](types.md#conditions). Everything else is reported as `not-built-yet` |
+| LLVM output | Done for everything the type checker handles. A `number` is an `f64`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. An object is its fields side by side, and a function is passed a pointer to it. Integer arithmetic and `as` are checked, and a bug stops the program with a message that names the place; the stack trace is not built |
 | Runtime | Started, in `runtime/`: writing to the output, a number as text, `**`, strings and their counts, joining, stopping on a bug, and the [memory check](decisions.md#designer-decisions) the tests run with |
 | `jolt build <file>`, `jolt run <file>` | Build one file into a native program, with `--release` to optimize; `run` builds and runs it. One file only: no `jolt.json`, no imports |
 | `jolt check <file>` | Reports syntax, name and type errors |
@@ -230,10 +230,16 @@ literals, `throw`, class expressions, arrow functions with their own type
 parameters, and `&` between types. Each is reported as an unexpected token.
 
 What the type checker does not handle yet is valid Jolt, and it says so
-with a `not-built-yet` error at the exact place: `f32`, objects, arrays, optionals, unions, classes,
-closures, `for...of`, `switch`, imports. A variable declared with no value
-is among them, until the compiler can prove it is given one before it is
-read.
+with a `not-built-yet` error at the exact place: `f32`, arrays, optionals, unions, classes, closures, `for...of`, `switch`,
+imports. A variable declared with no value is among them, until the
+compiler can prove it is given one before it is read.
+
+An object can be made, read, changed, compared, passed to a function and
+returned from the function that made it. What needs the ownership rules is
+not built: a second name for an object (`const b = a`), and moving an object
+that has a name into another variable, a field or a `return`. Printing an
+object, spreading one, a field written as a name alone (`{ x, y }`) and
+interfaces with methods are not built either.
 
 ## Versions
 
