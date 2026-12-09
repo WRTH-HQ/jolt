@@ -3,6 +3,29 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.9
+
+An object picked with `? :` or `??` between objects that have a name is
+now used from the side that is picked: it can be lent to a function that
+changes it, moved into a field, or returned as a borrow, and every
+ownership rule holds for each side. Before, such a pick was refused unless
+one side was a new object. A second name for a picked object is still not
+built.
+
+feat:
+- use an object picked with `? :` or `??` (f5d842e)
+
+fix:
+- let a result with no source be kept (028d724)
+
+test:
+- expect a picked object refused only when named (42f45a9)
+- objects picked with `? :` and `??` (f3c1f15)
+
+docs:
+- say how a picked object is used (39d9fd2)
+- note picked objects and what they leave out (be5fe3a)
+
 ## v0.2.8
 
 A borrowed result no longer needs a name before it is used. It can be
