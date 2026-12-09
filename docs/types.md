@@ -466,6 +466,23 @@ describe("up");                // error: expected an `Order`, found the string `
   case leaves it with `break` or reaches its end.
 - **It is stored as a small integer.** Comparing two is comparing two
   numbers, and no text is copied or counted.
+- **It can be one of the types of a union.** A `"auto" | number` holds the
+  string `"auto"` or a number, and `typeof` says `"string"` for the first.
+  `===` with one of the strings is a check too: where `size === "auto"` is
+  true, `size` is one of the strings, and where the only string of the set
+  is ruled out, it is one of the other types. Beside `string` the set adds
+  nothing: `"auto" | string` is `string`.
+
+  ```ts
+  type Size = "auto" | number;
+
+  function pixels(size: Size, whole: number): number {
+    if (size === "auto") {
+      return whole;
+    }
+    return size;                 // a number here
+  }
+  ```
 
 ## Arrays, `Map` and `Set`
 
