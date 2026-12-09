@@ -213,6 +213,15 @@ Bugs cannot be caught with `catch`. A task that has hit one is in a state its
 author did not plan for, and carrying on inside it is how memory-safe
 programs still corrupt data.
 
+The message names the bug and the place in the code, in the form the
+compiler's own messages have. It goes to the error output, and the program
+ends with exit code 70:
+
+```text
+bug[integer-overflow]: `+` gave a number that does not fit in a `u8`
+ --> src/main.jolt:4:3
+```
+
 ### Containing a bug to one task
 
 A server should not go down because one request hit a bug. `isolate` runs a

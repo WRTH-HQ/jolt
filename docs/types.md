@@ -39,7 +39,10 @@ const rest = count % 10;                    // remainder stays an integer
 
   `.div` and `%` on integers stop the program when the divisor is zero.
   `.div` rounds toward zero and `%` takes the sign of its left side, as
-  `Math.trunc(a / b)` and `%` do in JavaScript.
+  `Math.trunc(a / b)` and `%` do in JavaScript. `.div` is for integers
+  only; on a `number` it is a compile error. `count /= 2` on an integer is
+  a compile error too, because the result is a `number`: write
+  `count = count.div(2)`.
 
 - **Lengths and indices are signed.** `items.length` is an `isize`, so
   `items.length - 1` on an empty array is `-1`, a loop can count down to
@@ -48,19 +51,41 @@ const rest = count % 10;                    // remainder stays an integer
 - **An integer becomes a `number` automatically** when mixed with one, and a
   smaller integer becomes a larger one of the same kind (`u8` to `u32`,
   `i16` to `i64`). Integer to `number` is exact up to 2^53, the limit every
-  TypeScript number has. Every other conversion is written with `as`.
+  TypeScript number has. Every other conversion is written with `as`:
+  between signed and unsigned, to a smaller integer, and from a `number`
+  to an integer. This holds wherever a value meets a type: on the two
+  sides of an operator, in an assignment, an argument and a `return`.
+
+```ts
+const small: u8 = 200;
+const count: i32 = 7;
+const wide: u32 = small;          // u8 to u32: nothing to write
+const ratio = count * 0.5;        // i32 with a number: a number
+const sum = small + count;        // error: a u8 and an i32. Write `small as i32 + count`
+```
+
+- **`isize` and `usize` are 64 bits wide.** A smaller integer of the same
+  kind becomes one automatically. `isize` and `i64` are still two types,
+  and so are `usize` and `u64`: between them, write `as`.
 - **A `number` may be used as an index.** `items[n]`, `items.at(n)` and
   `items.slice(0, n)` accept a `number`, so signatures ported from
   TypeScript keep working. It must be a whole number; one that is not stops
   the program, like an index out of range.
 - **`as` is checked.** Converting to an integer type stops the program if
   the value is out of range or is not a whole number. Round first when that
-  is what you mean: `Math.floor(x) as i32`.
+  is what you mean: `Math.floor(x) as i32`. `as` converts between number
+  types only.
 - **A number literal takes the type the code needs.** `const n: i32 = 5`
-  makes it an `i32`. A variable started with a whole-number literal and no
-  type takes its type from how the variable is used, and is a `number` if
-  nothing decides otherwise. This is what makes the ordinary counting loop
-  work:
+  makes it an `i32`. This is for a whole-number literal, one written with
+  digits only: `5`, `1_000`, `0xff`. A literal with a `.` or an exponent,
+  such as `5.0` or `1e3`, is always a `number`. A `-` in front of a literal
+  is part of it, and a literal its type cannot hold is a compile error:
+  `const low: i8 = -128` is accepted and `const high: i8 = 128` is not.
+- **A variable started with a whole-number literal and no type takes its
+  type from how the variable is used.** The first use that needs one type
+  decides it. It is a `number` if nothing decides, and an `isize` if it has
+  to be an integer and nothing says which, as in `7.div(2)`. This is what
+  makes the ordinary counting loop work:
 
 ```ts
 for (let i = 0; i < items.length; i++) {    // `i` is an isize: compared with a length,
@@ -76,7 +101,11 @@ let total = 0;                              // a number: nothing asks for an int
   `0.30000000000000004`.
 - **`%` and `**` on a `number` give what they give in JavaScript.** `-7 %
   3` is `-1`, and `1 ** NaN` is `NaN`.
-- **Integer overflow is always checked.** See
+- **`**` on two integers gives an integer.** A power below zero stops the
+  program, because the answer is not a whole number.
+- **Integer overflow is always checked.** `+`, `-`, `*`, `**`, `++`, `--`
+  and `.div` stop the program when the answer does not fit the type. `-`
+  in front of an unsigned integer is a compile error. See
   [low-level programming](low-level.md) for arithmetic that wraps on purpose.
 - **Searches return `null`, not `-1`.** `items.indexOf(x)` is an `isize?`.
   Comparing it with `-1` is a compile error that suggests `=== null`.
