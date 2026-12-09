@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.3
+
+A `const` can now be a second name for an object or for a field of one:
+after `const cfg = app.config`, a change through `cfg` is a change to
+`app.config`, with no copy made. The object is protected while the name is
+in use: changing it, moving it or giving its variable a new object is an
+error that shows where the borrow starts and where it is next used. A
+second name that is kept takes the object over, and a check such as `if
+(a.nick !== null)` ends at a change through any name of the object.
+
+feat:
+- const second names with borrow checks (51c2d8f)
+
+test:
+- second names and borrows in use (35c8ef1)
+
+docs:
+- second names, and what protects their object (db04d24)
+- note const second names (10f1bbc)
+
 ## v0.2.2
 
 A check such as `if (user.nickname !== null)` now holds after `user` is
