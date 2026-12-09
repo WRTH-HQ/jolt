@@ -63,6 +63,9 @@ anywhere, and a declaration with the same name takes their place.
   given its value where it is declared and never gets another one.
 - **A variable has one type for its whole life.** It is the type written
   after the name, or the type of the first value when none is written.
+- **A `let` with a written type may be declared without a value.** It is
+  given one before it is read. The compiler follows every way the code can
+  reach the read, and one that arrives without a value is a compile error.
 - **Only a variable, a field or an element can be assigned.** A parameter
   is a variable too. One that holds an object cannot be given another
   object; see [ownership](ownership.md).
@@ -79,6 +82,20 @@ count = "many";               // error: expected a `number`, found a `string`
 
 const size: number = "big";   // error: expected a `number`, found a `string`
 const empty;                  // error: the constant `empty` has no value
+
+let label: string;
+if (count > 1) {
+  label = "many";
+} else {
+  label = "one";
+}
+console.log(label);           // ok: both branches give it a value
+
+let size: number;
+if (count > 1) {
+  size = 2;
+}
+console.log(size);            // error: `size` may have no value here
 ```
 
 ## Functions
