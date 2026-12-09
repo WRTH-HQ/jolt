@@ -443,8 +443,8 @@ impl Checker<'_> {
 
     /// The object type of a union that an object literal with these
     /// properties makes: the one object the union holds, or the one that
-    /// has the value the literal gives the field that tells its objects
-    /// apart.
+    /// has the value the literal writes out for a field that tells its
+    /// objects apart.
     // types #union-types
     pub(super) fn object_made_for(
         &self,
@@ -455,22 +455,22 @@ impl Checker<'_> {
         if let &[only] = &objects[..] {
             return Some(only);
         }
-        let told_by = self.told_by(expected)?;
-        let value = properties
-            .iter()
-            .find_map(|property| match &property.node {
-                Property::Field {
-                    name: PropertyName::Name(name),
-                    value,
-                } if name.symbol == told_by => Some(*value),
+        self.told_by(expected)?;
+        let made_with = |name: Symbol, value: ExprId| {
+            let value = self.literal_told(value)?;
+            let mut held = self.told_among(&objects, name)?.into_iter();
+            match held.find_map(|(member, told)| (told == value).then_some(member))? {
+                Type::Object(object) => Some(object),
                 _ => None,
-            })?;
-        let value = self.literal_told(value)?;
-        let mut held = self.told_among(&objects, told_by)?.into_iter();
-        match held.find_map(|(member, told)| (told == value).then_some(member))? {
-            Type::Object(object) => Some(object),
+            }
+        };
+        properties.iter().find_map(|property| match &property.node {
+            Property::Field {
+                name: PropertyName::Name(name),
+                value,
+            } => made_with(name.symbol, *value),
             _ => None,
-        }
+        })
     }
 
     /// The object of the union of objects `ty` that has the literal
