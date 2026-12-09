@@ -1106,6 +1106,7 @@ impl Checker<'_> {
         if let [first, _, ..] = args {
             self.no_format_in_log(first.value);
         }
+        self.read_when_printed(args);
         Type::Void
     }
 }

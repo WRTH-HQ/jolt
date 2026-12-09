@@ -96,6 +96,13 @@ impl Changes {
         let lent = |outer: &Path| path.is_within(outer) && path.fields.len() > outer.fields.len();
         assigned || self.lent.iter().any(lent)
     }
+
+    /// Whether the changes are to `path`, to what it is a part of or to a
+    /// part of it.
+    fn touch(&self, path: &Path) -> bool {
+        let mut changed = self.assigned.iter().chain(&self.lent);
+        changed.any(|other| path.is_within(other) || other.is_within(path))
+    }
 }
 
 impl Checker<'_> {
@@ -152,6 +159,21 @@ impl Checker<'_> {
             self.changes_in_expr(expr, &mut changes);
         }
         changes.reach(path)
+    }
+
+    /// Whether working out any of `exprs` can change what `path` holds or
+    /// any part of it.
+    // ownership #5
+    pub(super) fn can_change_within(
+        &self,
+        exprs: impl IntoIterator<Item = ExprId>,
+        path: &Path,
+    ) -> bool {
+        let mut changes = Changes::default();
+        for expr in exprs {
+            self.changes_in_expr(expr, &mut changes);
+        }
+        changes.touch(path)
     }
 
     /// A path as the program writes it: `user.nickname`.

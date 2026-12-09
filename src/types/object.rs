@@ -744,6 +744,34 @@ impl Checker<'_> {
         }
     }
 
+    /// Reports a `console.log` that prints an object which a later
+    /// argument changes the place of. An object that has a place is read
+    /// there once every argument is worked out, so it shows what a later
+    /// argument did to its fields. One that an argument assigns is read
+    /// right then, so no later argument may change it at all.
+    // projects #the-program-entry, ownership #5
+    pub(super) fn read_when_printed(&mut self, args: &[Argument]) {
+        for (index, argument) in args.iter().enumerate() {
+            let ty = self.exprs.get(&argument.value).copied();
+            if !ty.is_some_and(|ty| self.holds_object(ty)) {
+                continue;
+            }
+            let Some(path) = self.lent_path(argument.value) else {
+                continue;
+            };
+            let later = || args[index + 1..].iter().map(|later| later.value);
+            let is_assigned = matches!(self.tree.expr(argument.value), Expr::Assign { .. });
+            let changes = self.can_change(later(), &path)
+                || (is_assigned && self.can_change_within(later(), &path));
+            if changes {
+                self.unbuilt(
+                    self.tree.expr_span(argument.value),
+                    "printing an object that a later argument of the call changes",
+                );
+            }
+        }
+    }
+
     /// Reports `object.field = value` where working out the value changes
     /// `object`, which is found before the value is worked out.
     // ownership #5

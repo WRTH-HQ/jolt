@@ -587,16 +587,26 @@ impl<'ctx> Generator<'ctx, '_> {
         // call inside an argument prints its own line first.
         let mut values = Vec::new();
         for argument in args {
-            values.push((
-                self.value(argument.value)?,
-                self.types.used_as(argument.value),
-            ));
+            let ty = self.types.used_as(argument.value);
+            // An object that is kept somewhere is read once every
+            // argument is worked out, so that it is printed with what a
+            // later argument did to it.
+            let value = if self.is_lent(ty) && self.is_kept(argument.value) {
+                None
+            } else {
+                Some(self.value(argument.value)?)
+            };
+            values.push((argument.value, value, ty));
         }
-        for (index, (value, ty)) in values.into_iter().enumerate() {
+        for (index, (id, value, ty)) in values.into_iter().enumerate() {
             if index > 0 {
                 self.builder
                     .build_call(self.runtime.console_log_space, &[], "")?;
             }
+            let value = match value {
+                Some(value) => value,
+                None => self.value(id)?,
+            };
             self.log(value, ty)?;
             self.release(value, ty)?;
         }

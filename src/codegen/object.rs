@@ -117,6 +117,23 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
+    /// Whether an expression only names where an object is kept: a
+    /// variable, a field of one, or either with `!`. Reading it changes
+    /// nothing.
+    pub(super) fn is_kept(&self, id: ExprId) -> bool {
+        match self.tree.expr(id) {
+            Expr::Name(_) => self.constant_value(id).is_none(),
+            Expr::Member {
+                object, optional, ..
+            } => !optional && !self.stops_at_null(*object) && self.is_kept(*object),
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } => self.is_kept(*operand),
+            _ => false,
+        }
+    }
+
     /// Where the value of an expression is kept and the type that place is
     /// declared with, for a variable, a field or an assignment to one. With
     /// it comes what the caller lets go of when it is done.
