@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.7
+
+Optional types work: a `T?` holds a value or `null`, where both were
+`not-built-yet` before. A value that may be missing can now be declared,
+passed, stored in a field, compared and printed, and is used through
+`?.`, `??`, `!` or a check against `null`. After such a check the compiler
+treats the value as a plain `T` until it might have changed, and using a
+`T?` as a `T` without one is a compile error. A `T?` field or a last `T?`
+parameter that is left out is `null`.
+
+feat:
+- add optional types, `null` and narrowing (9ce81b0)
+
+test:
+- check optional values and narrowing (cec0628)
+
+docs:
+- say how a `T?` is checked, compared and printed (67ff32e)
+- list optional types as built (c2c965f)
+
 ## v0.1.6
 
 Object types work: a `type` or `interface` with fields can be declared,
