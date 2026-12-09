@@ -3,11 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::flow::{self, Done, Flows, Parameter, Source, Step, Taker};
-use crate::names::VariableId;
+use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::flow::{self, By, Done, Flows, Parameter, Source, Step, Taker};
+use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
-use crate::syntax::{ExprId, FunctionId, Tree};
+use crate::syntax::{ExprId, FunctionId, Mode, Tree};
 use crate::types::Types;
 
 #[derive(Debug)]
@@ -44,7 +45,7 @@ impl<'a> Modes<'a> {
         let mut modes = Self {
             types,
             flows,
-            kept: HashMap::new(),
+            kept: flows.marked(Mode::Own),
             owners: HashMap::new(),
             changing: HashSet::new(),
         };
@@ -126,9 +127,45 @@ impl<'a> Modes<'a> {
 
     /// Where `function` keeps what it is passed for its parameter number
     /// `param`: where it moves it, or passes it on to a function that
-    /// keeps it. `None` when it only borrows it.
+    /// keeps it. `None` when it only borrows it, as one written `mut`
+    /// does.
     pub(super) fn kept(&self, function: FunctionId, param: usize) -> Option<Done> {
-        self.kept.get(&(function, param)).copied()
+        let lent = self.flows.mode((function, param)) == Some(Mode::Mut);
+        self.kept.get(&(function, param)).copied().filter(|_| !lent)
+    }
+
+    /// Every parameter written `mut` that its function keeps: `mut` says
+    /// the function borrows it.
+    // ownership #2
+    pub(super) fn kept_though_lent(&self, tree: &Tree, names: &Names) -> Vec<Diagnostic> {
+        let lent = self.flows.marked(Mode::Mut).into_iter();
+        let kept = lent.filter_map(|(parameter, marked)| {
+            let kept = self.kept.get(&parameter)?;
+            let (function, index) = parameter;
+            let pattern = tree.function(function).params[index].pattern;
+            let name = names.binding(pattern).map(|name| names.variable(name).name);
+            let name = name.map_or("the parameter", |name| tree.text(name.symbol));
+            let function = tree.function(function).name;
+            let function = function.map_or("the function", |name| tree.text(name.symbol));
+            let label = match kept.by {
+                By::PassingOn => "passed on here, to a function that keeps it",
+                By::Code | By::Mode => "kept here",
+            };
+            let edit = Edit {
+                span: marked.at,
+                replacement: "own".to_owned(),
+            };
+            let diagnostic = Diagnostic::new(
+                ErrorName::MovedOutOfBorrow,
+                format!("`{name}` is written `mut`, so `{function}` borrows it, and a borrowed object cannot be kept"),
+                kept.at,
+                label.to_owned(),
+            )
+            .with_secondary(marked.at, format!("`{name}` is written `mut` here"))
+            .with_fix("to take the object over, write `own`".to_owned(), vec![edit]);
+            Some(diagnostic)
+        });
+        kept.collect()
     }
 
     /// Where `function` changes the object it is passed for its parameter
@@ -171,7 +208,7 @@ impl<'a> Modes<'a> {
     pub(super) fn is_of_parameter(&self, path: &Path) -> bool {
         let sources = self.first_places(path);
         let mut roots = sources.iter().map(|source| source.path.root);
-        roots.all(|root| self.flows.parameter(root).is_some())
+        roots.all(|root| self.flows.lent_parameter(root).is_some())
     }
 
     /// Whether `path` names a parameter that its function keeps, or a

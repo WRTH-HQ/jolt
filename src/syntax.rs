@@ -557,7 +557,7 @@ pub struct TypeParam {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     pub modifiers: Modifiers,
-    pub mode: Option<Mode>,
+    pub mode: Option<Placed<Mode>>,
     pub rest: bool,
     pub pattern: PatternId,
     pub ty: Option<TypeId>,

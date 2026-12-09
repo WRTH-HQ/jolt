@@ -850,8 +850,14 @@ impl Checker<'_> {
         ty: Type,
         variable: Option<VariableId>,
     ) {
-        let is_parameter = variable.is_some_and(|variable| self.parameters.contains(&variable));
-        if !is_parameter || !self.holds_object(ty) {
+        let parameter = variable.filter(|variable| self.parameters.contains(variable));
+        let Some(parameter) = parameter.filter(|_| self.holds_object(ty)) else {
+            return;
+        };
+        // ownership #2
+        if self.flows.lent_parameter(parameter).is_none() {
+            let span = self.tree.expr_span(target);
+            self.unbuilt(span, "giving an `own` parameter a new object");
             return;
         }
         self.diagnostics.push(

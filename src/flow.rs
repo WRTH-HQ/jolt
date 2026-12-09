@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
-use crate::syntax::{ExprId, FunctionId, ItemKind, Stmt, Tree};
+use crate::syntax::{ExprId, FunctionId, ItemKind, Mode, Stmt, Tree};
 
 pub(crate) use graph::{Call, Flow, Step, Taker};
 
@@ -18,9 +18,33 @@ pub(crate) use graph::{Call, Flow, Step, Taker};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Done {
     pub at: Span,
-    /// Whether it is done by a function the parameter is passed on to
-    /// there.
-    pub passed_on: bool,
+    pub by: By,
+}
+
+/// What shows that a function does something to a parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum By {
+    /// The function's own code does it.
+    Code,
+    /// A function the parameter is passed on to does it.
+    PassingOn,
+    /// The parameter is written with the mode that says so.
+    // ownership #2
+    Mode,
+}
+
+impl Done {
+    /// What to write where it is done: `function` is the function, and
+    /// `does` what it does to the parameter, as in "keeps".
+    pub(crate) fn label(&self, function: &str, does: &str) -> String {
+        match self.by {
+            By::Code => format!("`{function}` {does} it here"),
+            By::PassingOn => {
+                format!("`{function}` passes it on here, to a function that {does} it")
+            }
+            By::Mode => format!("`{function}` says here that it {does} it"),
+        }
+    }
 }
 
 /// A function and the number of one of its parameters.
@@ -53,6 +77,9 @@ pub(crate) struct Source {
 pub struct Flows {
     pub(crate) functions: Vec<(FunctionId, Flow)>,
     parameter_of: HashMap<VariableId, Parameter>,
+    /// The mode each parameter is written with, when it is written with
+    /// one, and where.
+    modes: HashMap<Parameter, (Mode, Span)>,
     /// What each `const` declared with a path or with a call is declared
     /// with.
     origins: HashMap<VariableId, Origin>,
@@ -86,6 +113,10 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
             if let Some(variable) = variable {
                 flows.parameter_of.insert(variable, (function, index));
             }
+            if let Some(mode) = &tree.function(function).params[index].mode {
+                let written = (mode.node, mode.place.0);
+                flows.modes.insert((function, index), written);
+            }
         }
         let flow = lower::flow_of(tree, names, function);
         flows.functions.push((function, flow));
@@ -94,7 +125,8 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
     flows.origins = origins(&flows);
     flows.result_from = result_from(&flows);
 
-    let mut changed = HashMap::new();
+    // ownership #2
+    let mut changed = flows.marked(Mode::Mut);
     let mut passed_from: HashMap<Parameter, Vec<(Parameter, ExprId, Span)>> = HashMap::new();
     for step in flows.steps() {
         match step {
@@ -177,7 +209,7 @@ fn result_from(flows: &Flows) -> HashMap<FunctionId, Vec<usize>> {
                 let mut sources = Vec::new();
                 flows.add_sources(&result_from, path.clone(), true, &|_| true, &mut sources);
                 for source in sources {
-                    let Some((of, param)) = flows.parameter(source.path.root) else {
+                    let Some((of, param)) = flows.lent_parameter(source.path.root) else {
                         continue;
                     };
                     let params = result_from.entry(*function).or_default();
@@ -197,10 +229,8 @@ fn result_from(flows: &Flows) -> HashMap<FunctionId, Vec<usize>> {
 /// Records that `parameter` has something done to it at `at`, unless an
 /// earlier place in the file is recorded already.
 pub(crate) fn first_done(done: &mut HashMap<Parameter, Done>, parameter: Parameter, at: Span) {
-    let here = Done {
-        at,
-        passed_on: false,
-    };
+    let by = By::Code;
+    let here = Done { at, by };
     let first = done.entry(parameter).or_insert(here);
     if at.start < first.at.start {
         *first = here;
@@ -323,6 +353,29 @@ impl Flows {
         self.parameter_of.get(&variable).copied()
     }
 
+    /// The parameter that `variable` is, when it is one whose object stays
+    /// the caller's: one that is not written `own`.
+    // ownership #2
+    pub(crate) fn lent_parameter(&self, variable: VariableId) -> Option<Parameter> {
+        let parameter = self.parameter(variable)?;
+        (self.mode(parameter) != Some(Mode::Own)).then_some(parameter)
+    }
+
+    /// The mode `parameter` is written with, when it is written with one.
+    pub(crate) fn mode(&self, parameter: Parameter) -> Option<Mode> {
+        self.modes.get(&parameter).map(|&(mode, _)| mode)
+    }
+
+    /// Every parameter written with `mode`, as done where the mode is
+    /// written.
+    pub(crate) fn marked(&self, mode: Mode) -> HashMap<Parameter, Done> {
+        let marked = self.modes.iter().filter(|(_, written)| written.0 == mode);
+        let by = By::Mode;
+        marked
+            .map(|(&parameter, &(_, at))| (parameter, Done { at, by }))
+            .collect()
+    }
+
     /// Where `function` changes the object it is passed for its parameter
     /// number `param`: where it gives a field of it a new value, or passes
     /// it on to a function that does. `None` when it does neither.
@@ -347,10 +400,8 @@ impl Flows {
             for &(from, _, at) in passed.filter(|(_, argument, _)| counts(*argument)) {
                 done.entry(from).or_insert_with(|| {
                     unfollowed.push(from);
-                    Done {
-                        at,
-                        passed_on: true,
-                    }
+                    let by = By::PassingOn;
+                    Done { at, by }
                 });
             }
         }

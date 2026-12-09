@@ -112,11 +112,7 @@ fn together(
         };
         format!("`{inner}` is inside `{outer}`, and `{function}` is passed both and {does} {which}")
     };
-    let here = if done.passed_on {
-        format!("`{function}` passes it on here, to a function that {does} it")
-    } else {
-        format!("`{function}` {does} it here")
-    };
+    let here = done.label(function, does);
     let diagnostic = Diagnostic::new(
         ErrorName::PassedTwice,
         message,

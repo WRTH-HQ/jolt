@@ -214,9 +214,10 @@ impl Parser<'_> {
             "own" if self.continues_param(1) => Some(Mode::Own),
             _ => None,
         };
-        if mode.is_some() {
-            self.bump();
-        }
+        let mode = mode.map(|node| {
+            let place = Place(self.bump().span);
+            Placed { place, node }
+        });
         let rest = self.eat(Punct::DotDotDot);
         let pattern = if self.at_keyword(Keyword::This) {
             let this = self.bump();

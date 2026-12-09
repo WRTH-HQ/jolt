@@ -48,7 +48,7 @@ impl Checker<'_> {
         // the caller's to keep using.
         let of_parameter = |path: Path| {
             let mut places = self.first_names(&path).into_iter();
-            places.all(|place| self.parameters.contains(&place.path.root))
+            places.all(|place| self.flows.lent_parameter(place.path.root).is_some())
         };
         let path = self.lent_path(value).filter(|_| self.holds_object(found));
         let is_local = path.is_some();
@@ -69,6 +69,9 @@ impl Checker<'_> {
         let first = first.map(|&(value, _)| value);
         self.borrowed_results.insert(function, first);
         let Some(borrowed) = first else {
+            if let Some(&owned) = returns.owned.first() {
+                self.owned_where_ref(function, owned);
+            }
             return;
         };
         if let Some(&owned) = returns.owned.first() {
@@ -83,6 +86,31 @@ impl Checker<'_> {
             };
             self.check_borrowed_return(value, kept_as);
         }
+    }
+
+    /// Reports `owned`, an object of its own that `function` returns, when
+    /// the result of `function` is written `ref`.
+    fn owned_where_ref(&mut self, function: FunctionId, owned: ExprId) {
+        let result = self.tree.function(function).result.as_ref();
+        let Some(result) = result.filter(|result| result.is_ref) else {
+            return;
+        };
+        let name = self.function_name(function).to_owned();
+        let diagnostic = Diagnostic::new(
+            ErrorName::MixedResult,
+            format!("`{name}` is written to return a borrow, and returns an object of its own"),
+            self.tree.expr_span(owned),
+            "the caller would own this".to_owned(),
+        )
+        .with_secondary(
+            self.tree.type_span(result.ty),
+            "`ref` before this says the result is borrowed".to_owned(),
+        )
+        .with_help(
+            "a borrow is a parameter or a part of one; for an object of its own, leave `ref` out"
+                .to_owned(),
+        );
+        self.diagnostics.push(diagnostic);
     }
 
     fn mixed_result(&mut self, function: FunctionId, borrowed: ExprId, owned: ExprId) {

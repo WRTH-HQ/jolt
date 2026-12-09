@@ -127,7 +127,7 @@ impl<'s> Formatter<'s> {
 
     fn param(&mut self, param: &Param) -> Doc {
         let mut parts = vec![doc::text(modifiers(param.modifiers).as_str())];
-        match param.mode {
+        match param.mode.as_ref().map(|mode| mode.node) {
             Some(Mode::Mut) => parts.push(doc::text("mut ")),
             Some(Mode::Own) => parts.push(doc::text("own ")),
             None => {}

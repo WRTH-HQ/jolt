@@ -457,9 +457,7 @@ impl Checker<'_> {
         let mut params = Vec::new();
         for param in &function.params {
             let span = self.tree.pattern_span(param.pattern);
-            let unbuilt = if param.mode.is_some() {
-                Some("`mut` and `own` parameters")
-            } else if param.rest {
+            let unbuilt = if param.rest {
                 Some("rest parameters")
             } else if !matches!(self.tree.pattern(param.pattern), Pattern::Name(_)) {
                 Some("parameters that take a value apart")
@@ -496,9 +494,6 @@ impl Checker<'_> {
         }
 
         let result = match &function.result {
-            Some(result) if result.is_ref => {
-                ResultState::Known(self.unbuilt(self.tree.type_span(result.ty), "`ref` results"))
-            }
             Some(result) => ResultState::Known(self.written_type(result.ty)),
             None => ResultState::Unknown,
         };

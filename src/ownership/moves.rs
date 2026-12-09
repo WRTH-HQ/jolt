@@ -367,7 +367,7 @@ impl<'a> Tracker<'a> {
             match &moved.into {
                 Into::Function(function, kept) => {
                     let function = self.function_name(*function);
-                    let keeps = format!("`{function}` keeps it here");
+                    let keeps = kept.label(function, "keeps");
                     diagnostic = diagnostic.with_secondary(kept.at, keeps);
                 }
                 Into::Name(to, moved_on) => {
@@ -523,12 +523,7 @@ impl<'a> Tracker<'a> {
             Into::Place(_) | Into::Object | Into::Caller => return diagnostic,
         };
         let function = self.function_name(*function);
-        let keeps = if kept.passed_on {
-            format!("`{function}` passes it on here, to a function that keeps it")
-        } else {
-            format!("`{function}` keeps it here")
-        };
-        diagnostic.with_secondary(kept.at, keeps)
+        diagnostic.with_secondary(kept.at, kept.label(function, "keeps"))
     }
 
     fn function_name(&self, function: FunctionId) -> &str {
