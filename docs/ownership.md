@@ -566,6 +566,14 @@ objects:
   Between two calls the variables are free: the code around the closure
   reads them, changes them and moves them as if the closure were not
   there, and each call is checked against what was done before it.
+- **A kept closure is held like any other object.** The variable it is
+  stored in owns it. It moves when it is returned or stored, a `const`
+  declared with it is a second name for it, and a function that takes it
+  as a callback borrows it for the call. A call of a `mut` closure changes
+  it, so the call is refused while a second name for the closure is in
+  use, as a change to any borrowed object is (rule 5).
+- **A function has no text and nothing to compare.** Printing one, joining
+  it into a string and `===` between two are errors.
 - **A closure that uses two names for one object is passed both.** A call
   of it is refused when the closure changes or keeps the object through
   either name, as a call that is passed one object twice is (rule 5). The
@@ -608,6 +616,20 @@ const same = user;
 const older = () => { same.age = user.age + 1; };
 older();                     // error: `same` and `user` name one object,
                              //        and `older` changes it through one
+```
+
+```ts
+function twice(make: () => number): number {
+  return make() + make();
+}
+
+const next = counter();
+console.log(next(), next());   // 1 2
+console.log(twice(next));      // 7: `next` is lent to `twice` for the call
+
+const same = next;             // a second name for the closure
+next();                        // error: `next` is called, which can change
+console.log(same());           //        what it holds, while `same` borrows it
 ```
 
 ```ts
