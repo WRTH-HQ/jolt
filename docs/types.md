@@ -363,12 +363,23 @@ function area(s: Shape): number {
   Anything else is a compile error that asks for the check.
 - **It is stored as a small number that says which type it holds, and room
   for the largest of them.**
+- **The objects of a union have a field that tells them apart.** Each of
+  them has it, with a type of one string, and no two have the same string:
+  `kind` in `Shape`. A union of objects with no such field is a compile
+  error. An object literal is the object whose string it gives the field.
+- **That field is read at any time, and a check on it narrows.** `s.kind
+  === "circle"`, `!==` and a `case` of `switch (s.kind)` show which object
+  `s` is, and its other fields can be read from there on. A `case` that the
+  one above runs on into shows nothing, and `default` shows that it is none
+  of the cases.
 - **The field that tells the cases apart cannot be assigned.** `s.kind =
   "square"` would leave a circle's data under a square's label. Assign a
   whole new value instead: `s = { kind: "square", side: 2 }`.
 - A `switch` over a union must cover every case, or the code does not
   compile. Adding a case to `Shape` points out every `switch` that needs
   updating.
+- **A union of objects is stored as that field's string and room for the
+  largest object.** A function is lent it like any object.
 - `enum` works as in TypeScript.
 
 ### A fixed set of strings
