@@ -1,0 +1,11 @@
+// types #optional: a `T?` does not fit a `U?` when a `T` does not fit a `U`
+function main() {
+  const wide: i64? = 1;
+  const none: i64? = null;
+  // error: type-mismatch
+  const a: i32? = none;
+  const ratio: number? = null;
+  // error: type-mismatch
+  const b: i64? = ratio;
+  console.log(wide, a, b);
+}

@@ -1,0 +1,39 @@
+// types #optional: a `T?` fits a `U?` when a `T` fits a `U`
+type Level = "low" | "high";
+type Row = { count: i64?; ratio: number?; label: string? };
+
+function half(value: number?): number? {
+  return value === null ? null : value / 2;
+}
+
+function pick(flag: boolean): i32? {
+  return flag ? 7 : null;
+}
+
+function level(flag: boolean): Level? {
+  return flag ? "high" : null;
+}
+
+function main() {
+  const a = pick(true);
+  const none = pick(false);
+  const b: number? = a;
+  const c: i64? = none;
+  // prints: 7 null
+  console.log(b, c);
+  // prints: false true true
+  console.log(a === c, none === c, a === b);
+  // prints: 3.5 null
+  console.log(half(a), half(none));
+  const text: string? = level(true);
+  const empty: string? = level(false);
+  // prints: high null
+  console.log(text, empty);
+  const row: Row = { count: a, ratio: none, label: level(true) };
+  // prints: 7 null high
+  console.log(row.count, row.ratio, row.label);
+  let id: string | number | null = null;
+  id = pick(true);
+  // prints: 7
+  console.log(id);
+}
