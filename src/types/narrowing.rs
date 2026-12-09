@@ -392,12 +392,42 @@ impl Checker<'_> {
     /// What `condition` shows once it has been worked out.
     // types #optional, types #union-types
     pub(super) fn shown(&self, condition: ExprId) -> Shown {
-        let mut shown = self.shown_by(condition);
-        let mut changes = Changes::default();
-        self.changes_in_expr(condition, &mut changes);
-        shown.when_true.retain(|fact| !changes.reach(&fact.path));
-        shown.when_false.retain(|fact| !changes.reach(&fact.path));
-        shown
+        self.shown_by(condition)
+    }
+
+    /// The path a check on the value of `id` is about: the one the
+    /// expression names, or the one it gives a new value, since
+    /// `(line = next()) !== null` is a check on what `line` holds from
+    /// then on.
+    pub(super) fn checked_path(&self, id: ExprId) -> Option<Path> {
+        match self.tree.expr(id) {
+            Expr::Assign { target, .. } => self.path(*target),
+            _ => self.path(id),
+        }
+    }
+
+    /// Drops from what `left === right` shows the facts that working out
+    /// the two sides ends. A fact about the path one side assigns holds
+    /// for the value given there, so only the other side's changes after
+    /// it count.
+    fn still_shown(&self, left: ExprId, right: ExprId, facts: &mut Vec<Fact>) {
+        let changes_in = |id: ExprId| {
+            let mut changes = Changes::default();
+            self.changes_in_expr(id, &mut changes);
+            changes
+        };
+        let assigns = |id: ExprId, path: &Path| {
+            matches!(self.tree.expr(id), Expr::Assign { .. })
+                && self.checked_path(id).as_ref() == Some(path)
+        };
+        let (by_left, by_right) = (changes_in(left), changes_in(right));
+        facts.retain(|fact| {
+            if assigns(right, &fact.path) {
+                return true;
+            }
+            let after_left = assigns(left, &fact.path) || !by_left.reach(&fact.path);
+            after_left && !by_right.reach(&fact.path)
+        });
     }
 
     /// What a `switch` on `subject` shows where the case for the value
@@ -423,7 +453,9 @@ impl Checker<'_> {
                 left,
                 right,
             } => {
-                let shown = self.shown_by_equal(*left, *right);
+                let mut shown = self.shown_by_equal(*left, *right);
+                self.still_shown(*left, *right, &mut shown.when_true);
+                self.still_shown(*left, *right, &mut shown.when_false);
                 if *op == BinaryOp::NotEqual {
                     Shown {
                         when_true: shown.when_false,
@@ -438,7 +470,13 @@ impl Checker<'_> {
                 left,
                 right,
             } => {
-                let (left, right) = (self.shown_by(*left), self.shown_by(*right));
+                // The right side is worked out after the left, and what
+                // it changes is no longer what the left side showed.
+                let mut after_left = Changes::default();
+                self.changes_in_expr(*right, &mut after_left);
+                let (mut left, right) = (self.shown_by(*left), self.shown_by(*right));
+                left.when_true.retain(|fact| !after_left.reach(&fact.path));
+                left.when_false.retain(|fact| !after_left.reach(&fact.path));
                 let either = |mut first: Vec<Fact>, second: Vec<Fact>| {
                     first.extend(second);
                     first
@@ -489,7 +527,7 @@ impl Checker<'_> {
         if let Some(shown) = self.shown_by_typeof(left, right) {
             return shown;
         }
-        let not_null = |id: ExprId| self.path(id).map(Fact::not_null);
+        let not_null = |id: ExprId| self.checked_path(id).map(Fact::not_null);
         let never_null = |id: ExprId| {
             let ty = self.exprs.get(&id).map(|&ty| self.resolve(ty));
             ty.is_some_and(|ty| !matches!(ty, Type::Optional(_) | Type::Null | Type::Error))
@@ -547,7 +585,7 @@ impl Checker<'_> {
     fn shown_by_typeof(&self, left: ExprId, right: ExprId) -> Option<Shown> {
         let asked = self.asked_which_type(left, right);
         let (value, equal, differ) = asked.or_else(|| self.asked_which_type(right, left))?;
-        let path = self.path(value)?;
+        let path = self.checked_path(value)?;
         let facts = |shown: Vec<Shows>| {
             let facts = shown.into_iter().map(|shows| Fact {
                 path: path.clone(),

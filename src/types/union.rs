@@ -705,7 +705,7 @@ impl Checker<'_> {
             _ => false,
         };
         let differ = has_one_value.then_some(Shows::IsNot(member));
-        Some((self.path(value)?, Shows::Is(member), differ))
+        Some((self.checked_path(value)?, Shows::Is(member), differ))
     }
 
     /// The one type of the two results of `? :` in a place that asks for
