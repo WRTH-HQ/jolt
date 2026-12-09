@@ -400,16 +400,33 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
         then: impl FnOnce(&mut Self, BasicValueEnum<'ctx>, Type) -> Built<()>,
     ) -> Built<()> {
+        self.by_presence(value, ty, then, |_| Ok(()))
+    }
+
+    /// Runs `then` on the value inside `value`, of the optional type `ty`,
+    /// when it is not `null`, and `otherwise` when it is.
+    pub(super) fn by_presence(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        then: impl FnOnce(&mut Self, BasicValueEnum<'ctx>, Type) -> Built<()>,
+        otherwise: impl FnOnce(&mut Self) -> Built<()>,
+    ) -> Built<()> {
         let function = self.function();
         let there = self.context.append_basic_block(function, "there");
+        let absent = self.context.append_basic_block(function, "absent");
         let after = self.context.append_basic_block(function, "after");
         let present = self.is_present(value, ty)?;
         self.builder
-            .build_conditional_branch(present, there, after)?;
+            .build_conditional_branch(present, there, absent)?;
 
         self.builder.position_at_end(there);
         let inside = self.unwrapped(value, ty)?;
         then(self, inside, self.inner(ty))?;
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(absent);
+        otherwise(self)?;
         self.builder.build_unconditional_branch(after)?;
 
         self.builder.position_at_end(after);

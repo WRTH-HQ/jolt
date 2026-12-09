@@ -9,19 +9,26 @@ mod console;
 mod integer;
 mod memory;
 mod number;
+mod show;
 mod string;
 
 pub use bug::jolt_bug;
 pub use console::{
-    jolt_console_log_boolean, jolt_console_log_end, jolt_console_log_integer,
-    jolt_console_log_number, jolt_console_log_space, jolt_console_log_string,
-    jolt_console_log_unsigned,
+    jolt_console_log_boolean, jolt_console_log_end, jolt_console_log_f32, jolt_console_log_integer,
+    jolt_console_log_number, jolt_console_log_shown, jolt_console_log_space,
+    jolt_console_log_string, jolt_console_log_unsigned,
 };
 pub use integer::jolt_integer_power;
 pub use memory::jolt_end;
 pub use number::jolt_number_power;
+pub use show::{
+    Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_hidden,
+    jolt_shown_add_integer, jolt_shown_add_null, jolt_shown_add_number, jolt_shown_add_string,
+    jolt_shown_add_unsigned, jolt_shown_close, jolt_shown_field, jolt_shown_new, jolt_shown_open,
+};
 pub use string::{
     JoltString, Text, jolt_string_compare, jolt_string_equal, jolt_string_release,
-    jolt_string_retain, jolt_text_add_boolean, jolt_text_add_integer, jolt_text_add_number,
-    jolt_text_add_string, jolt_text_add_unsigned, jolt_text_finish, jolt_text_new,
+    jolt_string_retain, jolt_text_add_boolean, jolt_text_add_f32, jolt_text_add_integer,
+    jolt_text_add_number, jolt_text_add_string, jolt_text_add_unsigned, jolt_text_finish,
+    jolt_text_new,
 };

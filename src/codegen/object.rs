@@ -275,6 +275,75 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
+    /// Prints `value`, which holds an object, as `console.log` writes it.
+    // objects #printing
+    pub(super) fn log_object(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+        let call = self
+            .builder
+            .build_call(self.runtime.shown_new, &[], "shown")?;
+        let shown = call
+            .try_as_basic_value()
+            .expect_basic("`jolt_shown_new` returns what is shown")
+            .into_pointer_value();
+        self.show(shown, value, ty, 0)?;
+        let print = self.runtime.console_log_shown;
+        self.builder.build_call(print, &[shown.into()], "")?;
+        Ok(())
+    }
+
+    /// Adds `value` to `shown`, an object field by field. `depth` is how
+    /// many objects are around it.
+    // objects #printing
+    fn show(
+        &mut self,
+        shown: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        depth: u32,
+    ) -> Built<()> {
+        let tell = |generator: &Self, function| {
+            generator
+                .builder
+                .build_call(function, &[shown.into()], "")
+                .map(|_| ())
+        };
+        match ty {
+            Type::Object(object) => {
+                let fields = self.types.fields(object).to_vec();
+                if depth > 2 && !fields.is_empty() {
+                    return tell(self, self.runtime.shown_add_hidden);
+                }
+                tell(self, self.runtime.shown_open)?;
+                for (index, field) in fields.into_iter().enumerate() {
+                    let name = self.string_constant(self.tree.text(field.name))?;
+                    let [start, length] = self.string_parts(name)?;
+                    let args = [shown.into(), start, length];
+                    self.builder
+                        .build_call(self.runtime.shown_field, &args, "")?;
+                    let object = value.into_struct_value();
+                    let inside =
+                        self.builder
+                            .build_extract_value(object, index as u32, "inside")?;
+                    self.show(shown, inside, field.ty, depth + 1)?;
+                }
+                tell(self, self.runtime.shown_close)
+            }
+            // types #optional
+            Type::Optional(_) => self.by_presence(
+                value,
+                ty,
+                |generator, inside, inner| generator.show(shown, inside, inner, depth),
+                |generator| tell(generator, generator.runtime.shown_add_null),
+            ),
+            Type::Null => tell(self, self.runtime.shown_add_null),
+            // types #union-types
+            Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {
+                generator.show(shown, inside, member, depth)
+            }),
+            _ => self.write(self.runtime.shown_add, &[shown.into()], value, ty),
+        }
+    }
+
     /// Whether two objects of one type hold equal fields.
     // objects #equality
     pub(super) fn objects_equal(

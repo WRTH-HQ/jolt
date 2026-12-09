@@ -597,7 +597,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_call(self.runtime.console_log_space, &[], "")?;
             }
-            self.write(self.runtime.console_log, &[], value, ty)?;
+            if self.is_lent(ty) {
+                self.log_object(value, ty)?;
+            } else {
+                self.write(self.runtime.console_log, &[], value, ty)?;
+            }
             self.release(value, ty)?;
         }
         self.builder

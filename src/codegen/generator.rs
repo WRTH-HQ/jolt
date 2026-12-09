@@ -82,8 +82,16 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
 /// The runtime's functions, by the names `runtime/src` gives them.
 pub(super) struct Runtime<'ctx> {
     pub console_log: Writers<'ctx>,
+    pub console_log_shown: FunctionValue<'ctx>,
     pub console_log_space: FunctionValue<'ctx>,
     pub console_log_end: FunctionValue<'ctx>,
+    pub shown_new: FunctionValue<'ctx>,
+    pub shown_open: FunctionValue<'ctx>,
+    pub shown_field: FunctionValue<'ctx>,
+    pub shown_close: FunctionValue<'ctx>,
+    pub shown_add: Writers<'ctx>,
+    pub shown_add_null: FunctionValue<'ctx>,
+    pub shown_add_hidden: FunctionValue<'ctx>,
     pub number_power: FunctionValue<'ctx>,
     pub integer_power: FunctionValue<'ctx>,
     pub string_equal: FunctionValue<'ctx>,
@@ -191,8 +199,20 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 string: taking("string", &string_params),
             }
         };
+        let one_pointer = nothing.fn_type(&[pointer.into()], false);
         let runtime = Runtime {
             console_log: writers("jolt_console_log", &[]),
+            console_log_shown: declare("jolt_console_log_shown", one_pointer),
+            shown_new: declare("jolt_shown_new", pointer.fn_type(&[], false)),
+            shown_open: declare("jolt_shown_open", one_pointer),
+            shown_field: declare(
+                "jolt_shown_field",
+                nothing.fn_type(&[pointer.into(), pointer.into(), size_type.into()], false),
+            ),
+            shown_close: declare("jolt_shown_close", one_pointer),
+            shown_add: writers("jolt_shown_add", &[pointer.into()]),
+            shown_add_null: declare("jolt_shown_add_null", one_pointer),
+            shown_add_hidden: declare("jolt_shown_add_hidden", one_pointer),
             console_log_space: declare("jolt_console_log_space", nothing.fn_type(&[], false)),
             console_log_end: declare("jolt_console_log_end", nothing.fn_type(&[], false)),
             number_power: declare(
@@ -205,14 +225,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_string_compare",
                 context.i32_type().fn_type(&two_strings, false),
             ),
-            string_retain: declare(
-                "jolt_string_retain",
-                nothing.fn_type(&[pointer.into()], false),
-            ),
-            string_release: declare(
-                "jolt_string_release",
-                nothing.fn_type(&[pointer.into()], false),
-            ),
+            string_retain: declare("jolt_string_retain", one_pointer),
+            string_release: declare("jolt_string_release", one_pointer),
             text_new: declare("jolt_text_new", pointer.fn_type(&[], false)),
             text_add: writers("jolt_text_add", &[pointer.into()]),
             text_finish: declare(

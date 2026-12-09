@@ -36,21 +36,40 @@ pub struct Objects {
 
 #[derive(Debug)]
 struct Shape {
-    /// In the order the type was first written with.
+    /// In the order of the place that outranks every other place the type
+    /// is written at.
     fields: Vec<Field>,
+    listed: Listed,
     /// The name of the first declaration that gave the type one.
     name: Option<Symbol>,
 }
 
+/// Where fields are listed, by where in the file the list starts. A type
+/// outranks an object, and of two of a kind the first in the file does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Listed {
+    Type(u32),
+    Object(u32),
+}
+
 impl Objects {
-    fn intern(&mut self, fields: Vec<Field>) -> Object {
+    fn intern(&mut self, fields: Vec<Field>, listed: Listed) -> Object {
         let mut sorted = fields.clone();
         sorted.sort_by_key(|field| field.name);
         if let Some(&object) = self.by_fields.get(&sorted) {
+            let shape = &mut self.shapes[object.index()];
+            if listed < shape.listed {
+                shape.fields = fields;
+                shape.listed = listed;
+            }
             return object;
         }
         let object = Object::new(self.shapes.len());
-        self.shapes.push(Shape { fields, name: None });
+        self.shapes.push(Shape {
+            fields,
+            listed,
+            name: None,
+        });
         self.by_fields.insert(sorted, object);
         object
     }
@@ -202,7 +221,8 @@ impl Checker<'_> {
             written.push(name.span);
         }
         if known {
-            Type::Object(self.objects.intern(fields))
+            let start = written.first().map_or(0, |name| name.start);
+            Type::Object(self.objects.intern(fields, Listed::Type(start)))
         } else {
             Type::Error
         }
@@ -277,7 +297,9 @@ impl Checker<'_> {
                 ty,
                 readonly: false,
             });
-            return Type::Object(self.objects.intern(fields.collect()));
+            let start = given.first().map_or(0, |(name, _)| name.span.start);
+            let listed = Listed::Object(start);
+            return Type::Object(self.objects.intern(fields.collect(), listed));
         };
         if known {
             self.check_every_field_given(id, expected, &given);

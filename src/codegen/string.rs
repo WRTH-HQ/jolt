@@ -305,28 +305,12 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<()> {
-        let function = self.function();
-        let absent = self.context.append_basic_block(function, "absent");
-        let after = self.context.append_basic_block(function, "after");
-        let present = self.is_present(value, ty)?;
-        let there = self.context.append_basic_block(function, "there");
-        self.builder
-            .build_conditional_branch(present, there, absent)?;
-
-        self.builder.position_at_end(there);
-        let inside = self.unwrapped(value, ty)?;
-        let Type::Optional(optional) = ty else {
-            unreachable!("called with an optional type");
-        };
-        self.write(writers, before, inside, self.types.inner(optional))?;
-        self.builder.build_unconditional_branch(after)?;
-
-        self.builder.position_at_end(absent);
-        self.write(writers, before, value, Type::Null)?;
-        self.builder.build_unconditional_branch(after)?;
-
-        self.builder.position_at_end(after);
-        Ok(())
+        self.by_presence(
+            value,
+            ty,
+            |generator, inside, inner| generator.write(writers, before, inside, inner),
+            |generator| generator.write(writers, before, value, Type::Null),
+        )
     }
 
     /// Hands `value` to the one of `writers` that takes a value of its

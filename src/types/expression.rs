@@ -1103,10 +1103,7 @@ impl Checker<'_> {
                 self.unbuilt(span, "arguments spread from an array");
                 continue;
             }
-            let ty = self.value(body, argument.value);
-            if self.holds_object(ty) {
-                self.unbuilt(span, "printing an object");
-            }
+            self.value(body, argument.value);
         }
         Type::Void
     }

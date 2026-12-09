@@ -2,11 +2,13 @@
 //!
 //! The compiler turns one `console.log(a, b)` into a call for each value
 //! with [`jolt_console_log_space`] between them and
-//! [`jolt_console_log_end`] after the last.
+//! [`jolt_console_log_end`] after the last. An object is put together
+//! first, as a [`Shown`].
 
 use std::io::{self, Write};
 
 use crate::number;
+use crate::show::{self, Shown};
 use crate::string;
 
 /// Writes to standard output. A program whose output is closed keeps
@@ -17,21 +19,12 @@ fn write(bytes: &[u8]) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_console_log_number(value: f64) {
-    // `console.log` is the one place that shows the sign of a zero.
-    if value == 0.0 && value.is_sign_negative() {
-        write(b"-0");
-    } else {
-        write(number::text(value).as_bytes());
-    }
+    write(number::printed(value).as_bytes());
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_console_log_f32(value: f32) {
-    if value == 0.0 && value.is_sign_negative() {
-        write(b"-0");
-    } else {
-        write(number::f32_text(value).as_bytes());
-    }
+    write(number::f32_printed(value).as_bytes());
 }
 
 /// Writes a signed integer of any size.
@@ -59,6 +52,18 @@ pub extern "C" fn jolt_console_log_boolean(value: u8) {
 pub unsafe extern "C" fn jolt_console_log_string(text: *const u8, length: usize) {
     // SAFETY: the caller promises it is a live string of that length.
     write(unsafe { string::bytes(text, length) });
+}
+
+/// Writes an object that was put together as a [`Shown`].
+///
+/// # Safety
+///
+/// `shown` must come from [`show::jolt_shown_new`] and not be finished
+/// before, with every object in it closed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_console_log_shown(shown: *mut Shown) {
+    // SAFETY: the caller promises all of it.
+    write(unsafe { show::finish(shown) }.as_bytes());
 }
 
 #[unsafe(no_mangle)]

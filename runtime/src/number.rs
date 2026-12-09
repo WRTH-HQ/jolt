@@ -13,6 +13,25 @@ pub(crate) fn f32_text(value: f32) -> String {
     written(value.into(), format!("{:e}", value.abs()))
 }
 
+/// A number as `console.log` writes it, which is the one place that shows
+/// the sign of a zero.
+pub(crate) fn printed(value: f64) -> String {
+    if value == 0.0 && value.is_sign_negative() {
+        "-0".to_owned()
+    } else {
+        text(value)
+    }
+}
+
+/// An `f32` as `console.log` writes it.
+pub(crate) fn f32_printed(value: f32) -> String {
+    if value == 0.0 && value.is_sign_negative() {
+        "-0".to_owned()
+    } else {
+        f32_text(value)
+    }
+}
+
 /// The text of `value`. `scientific` is its size written by `{:e}`.
 fn written(value: f64, scientific: String) -> String {
     if value.is_nan() {
