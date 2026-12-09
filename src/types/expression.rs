@@ -819,6 +819,14 @@ impl Checker<'_> {
     // objects #objects
     fn field_target(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
         let ty = self.object_of_field(body, object, name);
+        // ownership #3
+        if self.borrowed_call_in(object).is_some() {
+            let span = self.tree.expr_span(object);
+            return self.unbuilt(
+                span,
+                "changing an object through the result of a call that is given no name",
+            );
+        }
         // types #union-types
         if self.is_told_by(ty, name.symbol) {
             self.telling_field_assigned(object, ty, name);
@@ -1058,7 +1066,7 @@ impl Checker<'_> {
         }
 
         match self.result(function) {
-            Some(result) => result,
+            Some(result) => self.call_result(id, function, args, result),
             None if !used => {
                 self.calls_before_result.push((id, function));
                 Type::Error

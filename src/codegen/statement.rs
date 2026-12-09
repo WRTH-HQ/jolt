@@ -65,8 +65,12 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Stmt::Return(value) => {
                 let mut moved = None;
-                let value = match value {
-                    Some(value) if self.returns_a_variable(*value) => {
+                let value = match (value, self.borrowed_result) {
+                    // ownership #3
+                    (Some(value), Some(result)) => {
+                        Some(self.borrowed_place(*value, result)?.into())
+                    }
+                    (Some(value), None) if self.returns_a_variable(*value) => {
                         let (place, declared) = self.variable_place(*value);
                         moved = Some(place);
                         let llvm = self.llvm_type(declared);
@@ -75,8 +79,8 @@ impl<'ctx> Generator<'ctx, '_> {
                         let own = self.narrowed(held, declared, ty)?;
                         Some(self.widen(own, ty, self.types.used_as(*value))?)
                     }
-                    Some(value) => self.expr(*value)?,
-                    None => None,
+                    (Some(value), None) => self.expr(*value)?,
+                    (None, _) => None,
                 };
                 self.release_scopes(0, moved)?;
                 match value {

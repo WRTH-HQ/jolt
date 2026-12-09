@@ -38,7 +38,9 @@ pub enum ErrorName {
     MissingField,
     MissingCase,
     MissingReturn,
+    MixedResult,
     ModuleLevelLet,
+    MovedOutOfBorrow,
     MovedWhileBorrowed,
     NestedTooDeep,
     NeverNull,
@@ -107,6 +109,8 @@ impl ErrorName {
             Self::MissingField => "missing-field",
             Self::MissingCase => "missing-case",
             Self::MissingReturn => "missing-return",
+            Self::MixedResult => "mixed-result",
+            Self::MovedOutOfBorrow => "moved-out-of-borrow",
             Self::MovedWhileBorrowed => "moved-while-borrowed",
             Self::ModuleLevelLet => "module-level-let",
             Self::NestedTooDeep => "nested-too-deep",
@@ -184,6 +188,17 @@ impl Diagnostic {
             secondary: Vec::new(),
             help: None,
         }
+    }
+
+    /// Valid code that this version of the compiler does not compile.
+    /// `what` finishes "the compiler does not handle".
+    pub fn not_built(span: Span, what: &str) -> Self {
+        Self::new(
+            ErrorName::NotBuiltYet,
+            format!("the compiler does not handle {what} yet"),
+            span,
+            "not compiled by this version of `jolt`".to_owned(),
+        )
     }
 
     /// Adds another place the message shows.

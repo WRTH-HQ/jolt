@@ -263,9 +263,6 @@ impl Flows {
                 }
             }
             _ => {
-                if !exact {
-                    path.fields.clear();
-                }
                 let source = Source { path, exact };
                 if !sources.contains(&source) {
                     sources.push(source);
@@ -292,6 +289,15 @@ impl Flows {
                 args.map(|(_, path)| path.root).collect()
             }
             None => Vec::new(),
+        }
+    }
+
+    /// The function whose result `name` is declared with, when it is a
+    /// `const` declared with a call.
+    pub(crate) fn named_result_of(&self, name: VariableId) -> Option<FunctionId> {
+        match self.origins.get(&name) {
+            Some(Origin::Result { function, .. }) => Some(*function),
+            Some(Origin::Path(_)) | None => None,
         }
     }
 

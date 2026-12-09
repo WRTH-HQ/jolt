@@ -6,7 +6,7 @@ use inkwell::{FloatPredicate, IntPredicate};
 use crate::literal;
 use crate::names::{Definition, Global};
 use crate::source::Span;
-use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, PostfixOp, UnaryOp};
+use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, PostfixOp, UnaryOp};
 use crate::types::{EnumValue, Type};
 
 use super::generator::{Built, Generator};
@@ -559,37 +559,22 @@ impl<'ctx> Generator<'ctx, '_> {
                 let Some(Definition::Function(function)) = self.names.definition(callee) else {
                     unreachable!("the checker accepts only a call of a function");
                 };
-                let mut values = Vec::new();
-                let mut lent = Vec::new();
-                let params = self.param_types(function);
-                for (index, (_, ty)) in params.into_iter().enumerate() {
-                    // types #optional
-                    let Some(argument) = args.get(index) else {
-                        let null = self.null(ty);
-                        if self.is_lent(ty) {
-                            let place = self.room(ty)?;
-                            self.builder.build_store(place, null)?;
-                            values.push(place.into());
-                        } else {
-                            values.push(null.into());
-                        }
-                        continue;
-                    };
-                    if self.is_lent(ty) {
-                        let (place, argument) = self.lend(argument.value)?;
-                        values.push(place.into());
-                        lent.push(argument);
-                    } else {
-                        values.push(self.value(argument.value)?.into());
-                    }
+                let result = self.called(function, args)?;
+                // ownership #3
+                // The value of a borrowed result is a copy that holds its
+                // own strings, as the value of any place is.
+                if self.types.returns_borrow(function) {
+                    let place = result.expect("a borrowed result is a place");
+                    let ty = self.types.of(id);
+                    let held = self.builder.build_load(
+                        self.llvm_type(ty),
+                        place.into_pointer_value(),
+                        "value",
+                    )?;
+                    self.retain(held, ty)?;
+                    return Ok(Some(held));
                 }
-                let call = self
-                    .builder
-                    .build_call(self.functions[&function], &values, "")?;
-                for argument in lent {
-                    self.take_back(argument)?;
-                }
-                Ok(call.try_as_basic_value().basic())
+                Ok(result)
             }
             Expr::Member { object, name, .. } if self.names.definition(*object) == console => {
                 self.console_log(self.tree.text(name.symbol), args)?;
@@ -610,6 +595,46 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             _ => unreachable!("the checker accepts only a call of a function"),
         }
+    }
+
+    /// Writes a call of `function`. Gives what the function returns: its
+    /// value, or the place of a borrowed result.
+    pub(super) fn called(
+        &mut self,
+        function: FunctionId,
+        args: &[Argument],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let mut values = Vec::new();
+        let mut lent = Vec::new();
+        let params = self.param_types(function);
+        for (index, (_, ty)) in params.into_iter().enumerate() {
+            // types #optional
+            let Some(argument) = args.get(index) else {
+                let null = self.null(ty);
+                if self.is_lent(ty) {
+                    let place = self.room(ty)?;
+                    self.builder.build_store(place, null)?;
+                    values.push(place.into());
+                } else {
+                    values.push(null.into());
+                }
+                continue;
+            };
+            if self.is_lent(ty) {
+                let (place, argument) = self.lend(argument.value)?;
+                values.push(place.into());
+                lent.push(argument);
+            } else {
+                values.push(self.value(argument.value)?.into());
+            }
+        }
+        let call = self
+            .builder
+            .build_call(self.functions[&function], &values, "")?;
+        for argument in lent {
+            self.take_back(argument)?;
+        }
+        Ok(call.try_as_basic_value().basic())
     }
 
     /// Writes the line of `console.log(args)`, or of the call named

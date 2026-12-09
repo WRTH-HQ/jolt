@@ -16,6 +16,7 @@ use super::enums::{EnumValue, Enums};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
 use super::optional::{self, Optionals};
+use super::result::Returns;
 use super::string_set::StringSets;
 use super::ty::{Enum, Object, Optional, Type, Union};
 use super::undecided::Decisions;
@@ -50,6 +51,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         chains: HashMap::new(),
         declared: HashMap::new(),
         parameters: HashSet::new(),
+        borrowed_results: HashMap::new(),
+        borrowed_calls: HashSet::new(),
         main: None,
         diagnostics: Vec::new(),
     };
@@ -73,7 +76,11 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
     let params = params.collect();
     let variables = checker.variables.into_iter();
     let exprs = checker.exprs.into_iter();
+    let borrowed_results = checker.borrowed_results.into_iter();
     Types {
+        borrowed_results: borrowed_results
+            .filter_map(|(id, borrowed)| borrowed.map(|_| id))
+            .collect(),
         results: results.collect(),
         params,
         variables: variables
@@ -111,6 +118,7 @@ pub struct Types {
     string_sets: StringSets,
     unions: Unions,
     constants: HashMap<VariableId, Option<ExprId>>,
+    borrowed_results: HashSet<FunctionId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -221,6 +229,13 @@ impl Types {
     }
 
     /// The function a program starts in.
+    /// Whether what `function` returns is borrowed from what it is passed:
+    /// it returns a parameter or a part of one, which stays where it is.
+    // ownership #3
+    pub fn returns_borrow(&self, function: FunctionId) -> bool {
+        self.borrowed_results.contains(&function)
+    }
+
     pub fn main(&self) -> Option<FunctionId> {
         self.main
     }
@@ -277,6 +292,11 @@ pub(super) struct Checker<'t> {
     pub declared: HashMap<StmtId, Option<Type>>,
     /// The variables that are parameters.
     pub parameters: HashSet<VariableId>,
+    /// For each function whose body has been checked, the first `return`
+    /// that gives a borrow, when one does.
+    pub borrowed_results: HashMap<FunctionId, Option<ExprId>>,
+    /// The calls whose result is borrowed from their arguments.
+    pub borrowed_calls: HashSet<ExprId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -324,6 +344,7 @@ pub(super) struct Body {
     /// What the code has shown about its variables and fields at the
     /// statement being checked.
     pub known: Known,
+    pub returns: Returns,
 }
 
 impl Body {
@@ -336,6 +357,7 @@ impl Body {
             result_source: None,
             breakables: Vec::new(),
             known: Known::new(),
+            returns: Returns::default(),
         }
     }
 }
@@ -403,12 +425,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn unbuilt(&mut self, span: Span, what: &str) -> Type {
-        self.diagnostics.push(Diagnostic::new(
-            ErrorName::NotBuiltYet,
-            format!("the compiler does not handle {what} yet"),
-            span,
-            "not compiled by this version of `jolt`".to_owned(),
-        ));
+        self.diagnostics.push(Diagnostic::not_built(span, what));
         Type::Error
     }
 
@@ -599,7 +616,7 @@ impl Checker<'_> {
     }
 
     /// Checks the body of a function, once.
-    fn function(&mut self, id: FunctionId) {
+    pub(super) fn function(&mut self, id: FunctionId) {
         if !self.checked.insert(id) {
             return;
         }
@@ -627,6 +644,7 @@ impl Checker<'_> {
             result_source: result_type.map(|ty| self.tree.type_span(ty)),
             breakables: Vec::new(),
             known: Known::new(),
+            returns: Returns::default(),
         };
         let reaches_end = self.settled(|checker| {
             checker.defaults(&mut body, id);
@@ -637,6 +655,7 @@ impl Checker<'_> {
             self.missing_return(&body, block, result);
         }
         self.set_result(id, ResultState::Known(result));
+        self.result_kind(id, &body.returns, result);
         self.check_main(id, result);
     }
 

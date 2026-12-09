@@ -152,6 +152,9 @@ pub(super) struct Generator<'ctx, 'p> {
     pub string_of_set: Option<FunctionValue<'ctx>>,
     /// Where each variable of the function being written is kept.
     pub variables: HashMap<VariableId, PointerValue<'ctx>>,
+    /// The result type of the function being written, when it returns a
+    /// borrow.
+    pub borrowed_result: Option<Type>,
     /// The loops and `switch` statements around the statement being
     /// written, innermost last.
     pub breakables: Vec<Breakable<'ctx>>,
@@ -260,6 +263,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             functions: HashMap::new(),
             string_of_set: None,
             variables: HashMap::new(),
+            borrowed_result: None,
             breakables: Vec::new(),
             scopes: Vec::new(),
             module,
@@ -355,6 +359,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             .collect();
         let ty = match self.types.result(id) {
             Type::Void => self.context.void_type().fn_type(&params, false),
+            // ownership #3
+            // A borrowed result is where the object is kept.
+            _ if self.types.returns_borrow(id) => {
+                let pointer = self.context.ptr_type(AddressSpace::default());
+                pointer.fn_type(&params, false)
+            }
             result => self.llvm_type(result).fn_type(&params, false),
         };
         let name = self.tree.function(id).name;
@@ -376,6 +386,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.builder.position_at_end(entry);
         self.variables.clear();
         self.scopes.clear();
+        let returns_borrow = self.types.returns_borrow(id);
+        self.borrowed_result = returns_borrow.then(|| self.types.result(id));
         self.enter();
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
             let value = function.get_nth_param(index as u32);

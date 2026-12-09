@@ -15,7 +15,6 @@ use crate::syntax::{
 
 use super::checker::{Body, Checker};
 use super::ty::{Object, Type};
-use crate::path::Path;
 
 /// One field of an object type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -736,10 +735,12 @@ impl Checker<'_> {
             return;
         }
         let moved_from = self.lent_path(id);
-        let is_parameter = |path: &Path| {
-            let mut places = self.first_names(path).into_iter();
-            places.any(|place| self.parameters.contains(&place.path.root))
-        };
+        if moved_from.is_none()
+            && let Some(call) = self.borrowed_call_in(id)
+        {
+            self.takes_borrowed_result(id, call, ty, taker);
+            return;
+        }
         let what = match (taker, moved_from) {
             (_, None) => "picking the object that moves",
             (Taker::Declaration, Some(_)) => "a second name declared with `let`",
@@ -756,11 +757,8 @@ impl Checker<'_> {
                     return;
                 }
             }
-            (Taker::Return, Some(path)) if is_parameter(&path) => {
-                "returning a parameter or a part of one"
-            }
-            // Whether the object is there to move is a question for the
-            // ownership rules.
+            // Whether the object is there to move, or stays where it is
+            // and is borrowed, is a question for the ownership rules.
             (Taker::Place | Taker::Return, Some(_)) => return,
         };
         self.unbuilt(self.tree.expr_span(id), what);
@@ -779,7 +777,11 @@ impl Checker<'_> {
             }
             let span = self.tree.expr_span(argument.value);
             let Some(path) = self.lent_path(argument.value) else {
-                self.unbuilt(span, "passing an object picked with `?.`, `? :` or `??`");
+                let what = match self.borrowed_call_in(argument.value) {
+                    Some(_) => "passing on the result of a function that returns a borrow",
+                    None => "passing an object picked with `?.`, `? :` or `??`",
+                };
+                self.unbuilt(span, what);
                 continue;
             };
             let later = args[index + 1..].iter().map(|later| later.value);
@@ -815,13 +817,16 @@ impl Checker<'_> {
             if !ty.is_some_and(|ty| self.holds_object(ty)) {
                 continue;
             }
-            let Some(path) = self.lent_path(argument.value) else {
-                continue;
-            };
             let later = || args[index + 1..].iter().map(|later| later.value);
-            let is_assigned = matches!(self.tree.expr(argument.value), Expr::Assign { .. });
-            let changes = self.can_change(later(), &path)
-                || (is_assigned && self.can_change_within(later(), &path));
+            // A borrowed result is read right then, as an assigned object
+            // is.
+            let read_now = self.lent_path(argument.value).is_none()
+                || matches!(self.tree.expr(argument.value), Expr::Assign { .. });
+            let mut paths = self.read_from(argument.value).into_iter();
+            let changes = paths.any(|path| {
+                self.can_change(later(), &path)
+                    || (read_now && self.can_change_within(later(), &path))
+            });
             if changes {
                 self.unbuilt(
                     self.tree.expr_span(argument.value),
@@ -841,11 +846,12 @@ impl Checker<'_> {
         if !ty.is_some_and(|ty| self.holds_object(ty)) {
             return;
         }
-        let Some(path) = self.lent_path(compared) else {
-            return;
-        };
+        let paths = self.read_from(compared);
         for &value in values {
-            if self.can_change_within([value], &path) {
+            if paths
+                .iter()
+                .any(|path| self.can_change_within([value], path))
+            {
                 self.unbuilt(
                     self.tree.expr_span(value),
                     "comparing an object with a value that changes it",
@@ -936,7 +942,9 @@ impl Checker<'_> {
             return true;
         }
         match self.tree.expr(id) {
-            Expr::Object(_) | Expr::Call { .. } | Expr::Null => true,
+            // ownership #3
+            Expr::Call { .. } => !self.borrowed_calls.contains(&id),
+            Expr::Object(_) | Expr::Null => true,
             Expr::Conditional {
                 then: first,
                 otherwise: second,

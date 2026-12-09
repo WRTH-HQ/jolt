@@ -86,8 +86,15 @@ fn together(
         path_text(tree, names, second_path),
     );
     let both = first_done.is_some() && second_done.is_some();
+    // Which part of its arguments a borrowed result is, is not known here.
+    let part_known = |object: &Vec<Source>| object.iter().all(|place| place.exact);
     let message = if first_path == second_path {
         format!("`{first_text}` is passed to `{function}` twice, and `{function}` {does} it")
+    } else if !part_known(&objects[first]) || !part_known(&objects[second]) {
+        let which = if both { "both" } else { "one" };
+        format!(
+            "`{first_text}` and `{second_text}` can name one object, and `{function}` is passed both and {does} {which}"
+        )
     } else if objects[first] == objects[second] {
         let which = if both { "both" } else { "one" };
         format!(

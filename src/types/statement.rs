@@ -618,6 +618,7 @@ impl Checker<'_> {
             (None, Some(value)) => {
                 let ty = self.expr(body, value);
                 self.takes(value, ty, Taker::Return);
+                self.note_returned(body, value, ty);
                 body.result = Some(ty);
                 body.result_source = Some(tree.expr_span(value));
             }
@@ -651,6 +652,7 @@ impl Checker<'_> {
                 });
                 if fits {
                     self.takes(value, expected, Taker::Return);
+                    self.note_returned(body, value, expected);
                 }
             }
             (Some(Type::Void | Type::Error), None) => {}

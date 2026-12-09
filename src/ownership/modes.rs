@@ -58,7 +58,7 @@ impl<'a> Modes<'a> {
                 } if modes.is_of_parameter(path) => {}
                 Step::Take { path, at, .. } if modes.moves(*at) => {
                     let at = tree.expr_span(*at);
-                    for variable in modes.names_before(path.root) {
+                    for variable in modes.names_moved_with(path.root) {
                         if let Some(parameter) = flows.parameter(variable) {
                             flow::first_done(&mut modes.kept, parameter, at);
                         }
@@ -89,13 +89,12 @@ impl<'a> Modes<'a> {
             if !modes.moves(*at) {
                 continue;
             }
-            let names = modes.names_before(path.root);
             if modes.kept.contains_key(&(*function, *param)) {
-                for name in names {
+                for name in modes.names_moved_with(path.root) {
                     modes.owns(name, tree.expr_span(*at));
                 }
             } else if flows.changed(*function, *param).is_some() {
-                modes.changing.extend(names);
+                modes.changing.extend(modes.names_before(path.root));
             }
         }
         modes
@@ -108,6 +107,11 @@ impl<'a> Modes<'a> {
     }
 
     fn owns(&mut self, name: VariableId, moved_on: Span) {
+        // ownership #3
+        // The object of a borrowed result stays where it is.
+        if self.borrowed_result_name(name) == Some(name) {
+            return;
+        }
         let first = self.owners.entry(name).or_insert(moved_on);
         if moved_on.start < first.start {
             *first = moved_on;
@@ -153,13 +157,31 @@ impl<'a> Modes<'a> {
         self.flows.sources(path, borrows)
     }
 
+    /// The places `path` can name, each written from a variable that is
+    /// no second name: through every second name, the ones that take
+    /// their object over included.
+    pub(super) fn first_places(&self, path: &Path) -> Vec<Source> {
+        let is_second_name = |name| !self.named_from(name).is_empty();
+        self.flows.sources(path, is_second_name)
+    }
+
     /// Whether `path` names a parameter or a part of one, under any name.
     /// Returning it returns a borrow.
     // ownership #3
     pub(super) fn is_of_parameter(&self, path: &Path) -> bool {
-        let sources = self.flows.sources(path, |_| true);
+        let sources = self.first_places(path);
         let mut roots = sources.iter().map(|source| source.path.root);
         roots.any(|root| self.flows.parameter(root).is_some())
+    }
+
+    /// Whether `path` names a parameter that its function keeps, or a
+    /// part of one, under any name.
+    pub(super) fn is_of_kept_parameter(&self, path: &Path) -> bool {
+        let sources = self.owned_places(path);
+        let mut parameters = sources
+            .iter()
+            .filter_map(|source| self.flows.parameter(source.path.root));
+        parameters.any(|parameter| self.kept.contains_key(&parameter))
     }
 
     /// What `name`, a `const` declared with a path, is.
@@ -167,7 +189,7 @@ impl<'a> Modes<'a> {
     pub(super) fn second_name(&self, name: VariableId) -> SecondName {
         if !self.types.can_be_object(self.types.variable(name)) {
             SecondName::Copy
-        } else if self.flows.named_from(name).is_empty() {
+        } else if self.named_from(name).is_empty() {
             SecondName::Apart
         } else if self.owners.contains_key(&name) {
             SecondName::Owner
@@ -175,6 +197,18 @@ impl<'a> Modes<'a> {
             let changes = self.changing.contains(&name);
             SecondName::Borrow { changes }
         }
+    }
+
+    /// The variables the places of `name` are written from where it is
+    /// declared, when it is a `const` declared with a path or with a
+    /// borrowed result.
+    fn named_from(&self, name: VariableId) -> Vec<VariableId> {
+        let result_of = self.flows.named_result_of(name);
+        // ownership #3
+        if result_of.is_some_and(|function| !self.types.returns_borrow(function)) {
+            return Vec::new();
+        }
+        self.flows.named_from(name)
     }
 
     /// `variable`, then the variables it is declared from when it is a
@@ -185,7 +219,7 @@ impl<'a> Modes<'a> {
         let mut names = vec![variable];
         let mut followed = 0;
         while let Some(&name) = names.get(followed) {
-            for from in self.flows.named_from(name) {
+            for from in self.named_from(name) {
                 if !names.contains(&from) {
                     names.push(from);
                 }
@@ -193,5 +227,30 @@ impl<'a> Modes<'a> {
             followed += 1;
         }
         names
+    }
+
+    /// `variable`, then the variables it is declared from, as far as a
+    /// move of its object goes: to a name declared with a borrowed result,
+    /// whose object stays where it is.
+    // ownership #3
+    fn names_moved_with(&self, variable: VariableId) -> Vec<VariableId> {
+        let mut names = vec![variable];
+        let mut last = variable;
+        while self.flows.named_result_of(last).is_none()
+            && let [from] = self.named_from(last)[..]
+        {
+            names.push(from);
+            last = from;
+        }
+        names
+    }
+
+    /// The name declared with a borrowed result that `variable` is, or is
+    /// a second name of.
+    // ownership #3
+    pub(super) fn borrowed_result_name(&self, variable: VariableId) -> Option<VariableId> {
+        let &last = self.names_moved_with(variable).last()?;
+        let result_of = self.flows.named_result_of(last)?;
+        self.types.returns_borrow(result_of).then_some(last)
     }
 }

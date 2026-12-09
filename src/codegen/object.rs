@@ -4,8 +4,10 @@
 use inkwell::types::StructType;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
+use inkwell::module::Linkage;
+
 use crate::names::Definition;
-use crate::syntax::{Expr, ExprId, Name, Placed, PostfixOp, Property, PropertyName};
+use crate::syntax::{Expr, ExprId, FunctionId, Name, Placed, PostfixOp, Property, PropertyName};
 use crate::types::{Object, Type};
 
 use super::generator::{Built, Generator};
@@ -113,8 +115,39 @@ impl<'ctx> Generator<'ctx, '_> {
             } => !optional && !self.stops_at_null(*object),
             Expr::Postfix { op, .. } => *op == PostfixOp::NonNull,
             Expr::Assign { .. } => true,
+            Expr::Call { callee, .. } => self.lender(*callee).is_some(),
             _ => false,
         }
+    }
+
+    /// The function `callee` names, when a call of it gives a borrow: the
+    /// place its result is kept in, and not a value.
+    // ownership #3
+    pub(super) fn lender(&self, callee: ExprId) -> Option<FunctionId> {
+        let Some(Definition::Function(function)) = self.names.definition(callee) else {
+            return None;
+        };
+        self.types.returns_borrow(function).then_some(function)
+    }
+
+    /// Where the object that `id` gives is kept, for a function to return
+    /// as a borrow of the type `result`.
+    // ownership #3
+    pub(super) fn borrowed_place(&mut self, id: ExprId, result: Type) -> Built<PointerValue<'ctx>> {
+        let ty = self.types.of(id);
+        if ty == Type::Null {
+            let null = self.module.add_global(self.llvm_type(result), None, "null");
+            null.set_initializer(&self.null(result));
+            null.set_constant(true);
+            null.set_linkage(Linkage::Private);
+            return Ok(null.as_pointer_value());
+        }
+        if ty == result {
+            return Ok(self.object_place(id)?.0);
+        }
+        let place = self.declared_place(id)?;
+        let (place, _, _) = place.expect("the checker accepts only a place of the result type");
+        Ok(place)
     }
 
     /// Whether an expression only names where an object is kept: a
@@ -151,6 +184,15 @@ impl<'ctx> Generator<'ctx, '_> {
                 let (place, temporary) = self.object_place(*object)?;
                 let (field, declared) = self.field_place(place, self.types.of(*object), *name)?;
                 Ok(Some((field, declared, temporary)))
+            }
+            // ownership #3
+            Expr::Call { callee, args, .. } => {
+                let Some(function) = self.lender(*callee) else {
+                    return Ok(None);
+                };
+                let place = self.called(function, args)?;
+                let place = place.expect("a borrowed result is a place");
+                Ok(Some((place.into_pointer_value(), self.types.of(id), None)))
             }
             // The value is the one the target now holds, not a copy of it.
             Expr::Assign { op, target, value } => {

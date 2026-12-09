@@ -1,0 +1,283 @@
+//! Whether what a function returns is borrowed from what it is passed, and
+//! what a caller may do with a borrowed result.
+// ownership #3
+
+use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::names::Definition;
+use crate::path::Path;
+use crate::source::Span;
+use crate::syntax::{Argument, Expr, ExprId, FunctionId, PostfixOp};
+
+use super::checker::{Body, Checker};
+use super::object::Taker;
+use super::ty::Type;
+
+/// The objects the `return`s of one function give.
+#[derive(Debug, Default)]
+pub(super) struct Returns {
+    /// Each parameter, or part of one, that is returned.
+    borrowed: Vec<ExprId>,
+    /// Each returned object that the caller would own.
+    owned: Vec<ExprId>,
+}
+
+impl Checker<'_> {
+    /// Notes whether `value`, returned where the function's result is a
+    /// `result`, is a borrow or an object the caller would own.
+    pub(super) fn note_returned(&mut self, body: &mut Body, value: ExprId, result: Type) {
+        let found = self.exprs.get(&value).map(|&found| self.resolve(found));
+        let Some(found) = found.filter(|_| self.holds_object(result)) else {
+            return;
+        };
+        // `null` is no object, and fits a result of either kind.
+        if matches!(found, Type::Null | Type::Error) {
+            return;
+        }
+        let of_parameter = |path: Path| {
+            let mut places = self.first_names(&path).into_iter();
+            places.any(|place| self.parameters.contains(&place.path.root))
+        };
+        let path = self.lent_path(value).filter(|_| self.holds_object(found));
+        let is_local = path.is_some();
+        if path.is_some_and(of_parameter) {
+            body.returns.borrowed.push(value);
+        } else if is_local || self.is_new_object(value) {
+            body.returns.owned.push(value);
+        }
+    }
+
+    /// Records whether `function`, whose body has been checked, returns a
+    /// borrow, and reports a result that is not borrowed on every path or
+    /// owned on every path.
+    pub(super) fn result_kind(&mut self, function: FunctionId, returns: &Returns, result: Type) {
+        // A `return` the code cannot get to gives nothing.
+        let reached = !self.flows.result_from(function).is_empty();
+        let first = returns.borrowed.first().copied().filter(|_| reached);
+        self.borrowed_results.insert(function, first);
+        let Some(borrowed) = first else {
+            return;
+        };
+        if let Some(&owned) = returns.owned.first() {
+            self.mixed_result(function, borrowed, owned);
+            return;
+        }
+        for &value in &returns.borrowed {
+            self.check_borrowed_return(value, result);
+        }
+    }
+
+    fn mixed_result(&mut self, function: FunctionId, borrowed: ExprId, owned: ExprId) {
+        let name = self.function_name(function).to_owned();
+        let borrowed_span = self.tree.expr_span(borrowed);
+        let mut diagnostic = Diagnostic::new(
+            ErrorName::MixedResult,
+            format!("`{name}` returns a borrow on one path and an object of its own on another"),
+            self.tree.expr_span(owned),
+            "the caller would own this".to_owned(),
+        )
+        .with_secondary(
+            borrowed_span,
+            format!("this stays where it is: `{name}` was passed it"),
+        );
+        // A value that may be `null` has no `clone` to call.
+        let has_clone = !matches!(self.exprs.get(&borrowed), Some(Type::Optional(_)));
+        if has_clone {
+            let edit = Edit {
+                span: Span::new(borrowed_span.end, borrowed_span.end),
+                replacement: ".clone()".to_owned(),
+            };
+            let help = "to return an object of its own on every path, return a copy";
+            diagnostic = diagnostic.with_fix(help.to_owned(), vec![edit]);
+        }
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Reports a returned borrow that the caller cannot be given as a
+    /// place of the result type.
+    fn check_borrowed_return(&mut self, value: ExprId, result: Type) {
+        let span = self.tree.expr_span(value);
+        let result = self.resolve(result);
+        let found = self.exprs.get(&value).map(|&found| self.resolve(found));
+        if found != Some(result) && self.kept_as(value) != Some(result) {
+            self.unbuilt(
+                span,
+                "returning a parameter or a part of one as a wider type",
+            );
+            return;
+        }
+        let path = self.lent_path(value).expect("a borrow names a place");
+        let has_default = self.first_names(&path).into_iter().any(|place| {
+            let parameter = self.flows.parameter(place.path.root);
+            parameter.is_some_and(|(function, index)| {
+                self.tree.function(function).params[index].default.is_some()
+            })
+        });
+        if has_default {
+            self.unbuilt(span, "returning a parameter that has a default");
+        }
+    }
+
+    /// The type of the place `id` names, as it is declared: a variable's
+    /// type, or a field's type in its object.
+    fn kept_as(&self, id: ExprId) -> Option<Type> {
+        match self.tree.expr(id) {
+            Expr::Name(_) => {
+                let path = self.path(id)?;
+                let declared = self.variables.get(&path.root)?;
+                Some(self.resolve(*declared))
+            }
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => {
+                let Type::Object(of) = self.resolve(*self.exprs.get(object)?) else {
+                    return None;
+                };
+                let field = self.objects.field(of, name.symbol)?;
+                Some(self.resolve(field.ty))
+            }
+            _ => None,
+        }
+    }
+
+    /// The type of a call of `function`, which returns a `result`. Records
+    /// a call whose result is borrowed from its arguments, and reports an
+    /// argument the result cannot stay in.
+    pub(super) fn call_result(
+        &mut self,
+        id: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+        result: Type,
+    ) -> Type {
+        let from = self.flows.result_from(function);
+        if from.is_empty() || !self.holds_object(result) {
+            return result;
+        }
+        // The result type is written, and the body is further down.
+        self.function(function);
+        let Some(&borrowed) = self.borrowed_results.get(&function) else {
+            let span = self.tree.expr_span(id);
+            return self.unbuilt(span, "a function that returns a parameter and calls itself");
+        };
+        if borrowed.is_none() {
+            return result;
+        }
+        self.borrowed_calls.insert(id);
+        let params = self.signature(function).params.clone().unwrap_or_default();
+        for &param in from {
+            let (Some(argument), Some(&expected)) = (args.get(param), params.get(param)) else {
+                continue;
+            };
+            if !self.holds_object(expected) {
+                continue;
+            }
+            let span = self.tree.expr_span(argument.value);
+            if self.borrowed_call_in(argument.value).is_some() {
+                continue;
+            }
+            if self.lent_path(argument.value).is_none() {
+                self.unbuilt(span, "borrowing from an object made for the call");
+            } else if self.conversions.contains_key(&argument.value) {
+                self.unbuilt(span, "borrowing from an object lent as a wider type");
+            }
+        }
+        result
+    }
+
+    /// The call that `id` reads its object from, when that is a call
+    /// whose result is borrowed: `find(users)`, `find(users).home` and
+    /// `find(users)!`.
+    pub(super) fn borrowed_call_in(&self, id: ExprId) -> Option<ExprId> {
+        match self.tree.expr(id) {
+            Expr::Call { .. } => self.borrowed_calls.contains(&id).then_some(id),
+            Expr::Member {
+                object: inner,
+                optional: false,
+                ..
+            }
+            | Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand: inner,
+            } => self.borrowed_call_in(*inner),
+            _ => None,
+        }
+    }
+
+    /// The places whose objects the value of `id` is read from: the one it
+    /// names, or the arguments of a call it borrows its result from.
+    pub(super) fn read_from(&self, id: ExprId) -> Vec<Path> {
+        if let Some(path) = self.lent_path(id) {
+            return vec![path];
+        }
+        let call = self.borrowed_call_in(id).map(|call| self.tree.expr(call));
+        let Some(Expr::Call { args, .. }) = call else {
+            return Vec::new();
+        };
+        let paths = args.iter().filter_map(|arg| self.lent_path(arg.value));
+        paths.collect()
+    }
+
+    /// Checks the borrowed result of `call`, read by `id`, that `taker`
+    /// takes for good as a `ty`.
+    pub(super) fn takes_borrowed_result(
+        &mut self,
+        id: ExprId,
+        call: ExprId,
+        ty: Type,
+        taker: Taker,
+    ) {
+        let span = self.tree.expr_span(id);
+        let what = match taker {
+            Taker::Constant(_) if id == call => {
+                let found = self.exprs.get(&id).map(|&found| self.resolve(found));
+                if found == Some(self.resolve(ty)) {
+                    return;
+                }
+                "a second name of a wider type than its object"
+            }
+            Taker::Constant(_) => "a second name for a part of a borrowed result",
+            Taker::Declaration => "a second name declared with `let`",
+            Taker::Default => "a default that is an object with a name",
+            Taker::Return => "returning the result of a function that returns a borrow",
+            Taker::Place => {
+                self.moved_out_of_borrow(id, call);
+                return;
+            }
+        };
+        self.unbuilt(span, what);
+    }
+
+    fn moved_out_of_borrow(&mut self, id: ExprId, call: ExprId) {
+        let Expr::Call { callee, .. } = self.tree.expr(call) else {
+            unreachable!("a borrowed result is the result of a call");
+        };
+        let Some(Definition::Function(function)) = self.names.definition(*callee) else {
+            unreachable!("a borrowed result comes from a function of the file");
+        };
+        let name = self.function_name(function).to_owned();
+        let span = self.tree.expr_span(id);
+        let mut diagnostic = Diagnostic::new(
+            ErrorName::MovedOutOfBorrow,
+            format!("what `{name}` returns is borrowed, and a borrowed object cannot be kept"),
+            span,
+            "this would move it here".to_owned(),
+        );
+        if let Some(&Some(returned)) = self.borrowed_results.get(&function) {
+            diagnostic = diagnostic.with_secondary(
+                self.tree.expr_span(returned),
+                format!("`{name}` returns a part of what it is passed"),
+            );
+        }
+        // A value that may be `null` has no `clone` to call.
+        if !matches!(self.exprs.get(&id), Some(Type::Optional(_))) {
+            let edit = Edit {
+                span: Span::new(span.end, span.end),
+                replacement: ".clone()".to_owned(),
+            };
+            diagnostic = diagnostic.with_fix("keep a copy of it".to_owned(), vec![edit]);
+        }
+        self.diagnostics.push(diagnostic);
+    }
+}

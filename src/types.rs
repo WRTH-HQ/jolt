@@ -11,6 +11,7 @@ mod narrowing;
 mod number;
 mod object;
 mod optional;
+mod result;
 mod statement;
 mod string;
 mod string_set;

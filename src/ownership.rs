@@ -40,7 +40,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     let modes = Modes::of(tree, types, flows);
     let mut diagnostics = Vec::new();
     for (_, flow) in &flows.functions {
-        diagnostics.append(&mut moves::used_after_move(tree, names, &modes, flow));
+        diagnostics.extend(moves::wrong_moves(tree, names, &modes, flow));
         diagnostics.extend(calls::passed_twice(tree, names, &modes, flow));
         diagnostics.extend(borrows::protected(tree, names, &modes, flow));
     }
