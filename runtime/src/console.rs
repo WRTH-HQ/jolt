@@ -25,6 +25,18 @@ pub extern "C" fn jolt_console_log_number(value: f64) {
     }
 }
 
+/// Writes a signed integer of any size.
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_console_log_integer(value: i64) {
+    write(value.to_string().as_bytes());
+}
+
+/// Writes an unsigned integer of any size.
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_console_log_unsigned(value: u64) {
+    write(value.to_string().as_bytes());
+}
+
 /// `value` is 0 for `false` and 1 for `true`.
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_console_log_boolean(value: u8) {

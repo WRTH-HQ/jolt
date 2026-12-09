@@ -4,13 +4,18 @@
 //! the `jolt` tool. Compiled programs call the `jolt_` functions; nothing
 //! else here is visible to them.
 
+mod bug;
 mod console;
+mod integer;
 mod number;
 
+pub use bug::jolt_bug;
 pub use console::{
-    jolt_console_log_boolean, jolt_console_log_end, jolt_console_log_number,
-    jolt_console_log_space, jolt_console_log_string,
+    jolt_console_log_boolean, jolt_console_log_end, jolt_console_log_integer,
+    jolt_console_log_number, jolt_console_log_space, jolt_console_log_string,
+    jolt_console_log_unsigned,
 };
+pub use integer::jolt_integer_power;
 pub use number::jolt_number_power;
 
 use std::slice;
