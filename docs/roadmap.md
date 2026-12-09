@@ -259,6 +259,8 @@ owner.
 - Before `1.0.0` anything may change between releases.
 - Each release is a git tag, `v0.0.3`, and `jolt --version` prints the same
   number.
+- Every finished piece of progress is a release, however small. Its notes
+  are in [`CHANGELOG.md`](../CHANGELOG.md).
 
 This is the version of the `jolt` tool. It is separate from `"edition"` in
 `jolt.json`, which names the version of the language a package is written

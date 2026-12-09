@@ -32,5 +32,14 @@ Before writing a commit message, a tag message or release notes, read
 and follow its message rules. In this repository:
 
 - You make the commit yourself, with a message written to those rules.
-- Release notes for a version tag (`v0.M.R`, see `docs/roadmap.md`) are one
-  line per change in the same style, grouped by type.
+- Every finished piece of progress is a release. Do not let work pile up
+  for a later one. A release is four steps:
+  1. Raise the version in `Cargo.toml` to the next `0.M.R` (see
+     `docs/roadmap.md`).
+  2. Add the release notes at the top of `CHANGELOG.md`: one line per
+     change in the same style, grouped by type.
+  3. Commit both as `chore(release): v0.M.R`.
+  4. Tag that commit `v0.M.R`, annotated, with the same notes as the
+     message, and push the tag. If the tag cannot be pushed, say so in your
+     report with the commit to tag; do not look for another way to
+     publish it.
