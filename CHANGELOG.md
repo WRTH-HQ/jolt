@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.37
+
+`shape?.kind` now reads the field that tells the objects of a union apart
+from a value that may be `null`, and where `shape?.kind === "square"` is
+true the value is that object. Messages about assigning a field of a union
+before a check now say "assigned", and name the object in which the field
+is `readonly`.
+
+fix:
+- read the telling field through ?., and say what an assignment did (5dba0b0)
+
+test:
+- cover ?. on the telling field and assignment messages (ad83ddd)
+
+docs:
+- say ?. reads the field that tells objects apart (beb1ad4)
+
 ## v0.1.36
 
 A set of strings that has a name now keeps the types written beside it:
