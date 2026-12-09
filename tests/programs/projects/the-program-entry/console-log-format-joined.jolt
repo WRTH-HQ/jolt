@@ -1,0 +1,11 @@
+// projects #the-program-entry: a `%d` in text that the call joins or chooses
+function main() {
+  const count = 5;
+  // error: format-in-log
+  console.log("items: %" + "d", count);
+  // error: format-in-log
+  console.log(`%${"s"}`, count);
+  // error: format-in-log
+  console.log(count > 1 ? "many" : "one %i", count);
+  console.log("100%" + count + "d", count);
+}

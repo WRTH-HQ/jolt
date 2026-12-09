@@ -512,3 +512,25 @@ fn a_chain_of_thousands_of_operators_is_built() {
     let ran = Command::new(&program).output().expect("the program runs");
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "4000\n");
 }
+
+// projects #the-program-entry
+#[test]
+fn a_format_joined_from_two_texts_is_shown_across_both() {
+    let found = messages(
+        "\
+function main() {
+  console.log(\"items: %\" + \"d\", 3);
+}
+",
+    );
+    let expected = "\
+error[format-in-log]: `console.log` writes `%d` as it is, and no argument takes its place
+ --> main.jolt:2:15
+  |
+2 |   console.log(\"items: %\" + \"d\", 3);
+  |               ^^^^^^^^^^^^^^^^ joined, this text holds it
+  |
+help: put the value in the text with `${}`, between backticks: `${count} items`
+";
+    assert_eq!(found, expected);
+}

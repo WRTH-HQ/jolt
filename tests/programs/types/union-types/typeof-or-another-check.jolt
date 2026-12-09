@@ -1,0 +1,13 @@
+// types #union-types: `||` with a side that checks something else narrows nothing
+function show(v: string | number, loud: boolean): string {
+  if (typeof v === "string" || loud) {
+    // error: type-mismatch
+    const text: string = v;
+    return text;
+  }
+  return "";
+}
+
+function main() {
+  console.log(show(1, true));
+}

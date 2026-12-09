@@ -1,0 +1,13 @@
+// types #union-types: `||` of two `typeof` checks rules out the third type
+function half(v: string | number | boolean): number {
+  if (typeof v === "string" || typeof v === "boolean") {
+    // error: type-mismatch
+    const n: number = v;
+    return n;
+  }
+  return v / 2;
+}
+
+function main() {
+  console.log(half(4));
+}
