@@ -11,7 +11,7 @@ use crate::syntax::{ExprId, FunctionId, Tree};
 use crate::types::{Type, Types};
 
 use super::flow::{Flow, Step, Taker};
-use super::modes::{Kept, Modes};
+use super::modes::{Done, Modes};
 
 /// A step that moves what a variable holds.
 #[derive(Debug)]
@@ -26,7 +26,7 @@ enum Into {
     Place(Path),
     Object,
     Caller,
-    Function(FunctionId, Kept),
+    Function(FunctionId, Done),
 }
 
 /// What can have moved before a step.
@@ -115,7 +115,8 @@ pub(super) fn used_after_move(
         };
         for (index, step) in flow.blocks[block].steps.iter().enumerate() {
             let used = match step {
-                Step::Use { path, at }
+                Step::Read { path, at }
+                | Step::Change { path, at }
                 | Step::Move { path, at, .. }
                 | Step::Pass { path, at, .. } => Some((path, *at)),
                 Step::Set(_) => None,
@@ -182,7 +183,7 @@ impl<'a> Tracker<'a> {
         for (block, steps) in flow.blocks.iter().enumerate() {
             for (index, step) in steps.steps.iter().enumerate() {
                 let (path, at, into) = match step {
-                    Step::Set(_) | Step::Use { .. } => continue,
+                    Step::Set(_) | Step::Read { .. } | Step::Change { .. } => continue,
                     Step::Move { path, at, into } => {
                         let into = match into {
                             Taker::Place(place) => Into::Place(place.clone()),

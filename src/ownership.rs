@@ -1,5 +1,6 @@
 //! Whether every object is used only where it still has its owner.
 
+mod calls;
 mod flow;
 mod lower;
 mod modes;
@@ -36,6 +37,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types) -> Vec<Diagnostic> {
         diagnostics.append(&mut moves::used_after_move(
             tree, names, types, &modes, flow,
         ));
+        diagnostics.append(&mut calls::passed_twice(tree, names, &modes, flow));
     }
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
     diagnostics

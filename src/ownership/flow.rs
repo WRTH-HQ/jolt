@@ -8,6 +8,16 @@ use crate::syntax::{ExprId, FunctionId};
 #[derive(Debug, Default)]
 pub(super) struct Flow {
     pub blocks: Vec<Block>,
+    pub calls: Vec<Call>,
+}
+
+/// A call of a function, with the objects that have a place and are
+/// passed to it: the path of each, the argument that names it, and the
+/// number of its parameter.
+#[derive(Debug)]
+pub(super) struct Call {
+    pub function: FunctionId,
+    pub passed: Vec<(Path, ExprId, usize)>,
 }
 
 /// Steps that run one after the other, and the blocks that can run next.
@@ -21,8 +31,10 @@ pub(super) struct Block {
 pub(super) enum Step {
     /// A variable is given a value as a whole.
     Set(VariableId),
-    /// What the path holds is read or changed by the expression `at`.
-    Use { path: Path, at: ExprId },
+    /// What the path holds is read by the expression `at`.
+    Read { path: Path, at: ExprId },
+    /// A field, which is what the path names, is given a new value.
+    Change { path: Path, at: ExprId },
     /// What the path holds moves away for good.
     Move { path: Path, at: ExprId, into: Taker },
     /// What the path holds is passed to a parameter of a function, which

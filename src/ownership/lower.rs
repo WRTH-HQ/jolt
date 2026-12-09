@@ -8,7 +8,7 @@ use crate::syntax::{
 };
 use crate::types::Types;
 
-use super::flow::{Block, Flow, Step, Taker};
+use super::flow::{Block, Call, Flow, Step, Taker};
 
 /// A loop or a `switch`: the blocks a `continue` and a `break` go to.
 struct Breakable {
@@ -272,7 +272,7 @@ impl Lowering<'_> {
     fn value(&mut self, id: ExprId) {
         if let Some(path) = self.path(id) {
             self.place(id);
-            self.step(Step::Use { path, at: id });
+            self.step(Step::Read { path, at: id });
             return;
         }
         match self.tree.expr(id) {
@@ -419,7 +419,7 @@ impl Lowering<'_> {
         }
         match path {
             Some(path) if path.fields.is_empty() => self.step(Step::Set(path.root)),
-            Some(path) => self.step(Step::Use { path, at: target }),
+            Some(path) => self.step(Step::Change { path, at: target }),
             None => {
                 if let Expr::Member { object, .. } = self.tree.expr(target) {
                     self.value(*object);
@@ -436,13 +436,20 @@ impl Lowering<'_> {
         if let Expr::Member { object, .. } = self.tree.expr(callee) {
             self.value(*object);
         }
+        let Some(function) = function else {
+            for argument in args {
+                self.value(argument.value);
+            }
+            return;
+        };
+        let mut passed = Vec::new();
         for (param, argument) in args.iter().enumerate() {
-            let passed = function.zip(self.object_path(argument.value));
-            let Some((function, path)) = passed else {
+            let Some(path) = self.object_path(argument.value) else {
                 self.value(argument.value);
                 continue;
             };
             self.place(argument.value);
+            passed.push((path.clone(), argument.value, param));
             self.step(Step::Pass {
                 path,
                 at: argument.value,
@@ -450,6 +457,7 @@ impl Lowering<'_> {
                 param,
             });
         }
+        self.flow.calls.push(Call { function, passed });
     }
 }
 

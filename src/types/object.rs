@@ -745,13 +745,10 @@ impl Checker<'_> {
         self.unbuilt(self.tree.expr_span(id), what);
     }
 
-    /// Reports a call that lends an object in a way the ownership rules
-    /// have to judge: to two of its parameters, whole or in part, where
-    /// each could change what the other has checked, or with a later
-    /// argument that changes where the object is kept.
+    /// Reports a call that lends an object with a later argument that
+    /// changes where the object is kept.
     // ownership #5
     pub(super) fn lent_once(&mut self, args: &[Argument]) {
-        let mut lent: Vec<Path> = Vec::new();
         for (index, argument) in args.iter().enumerate() {
             let ty = self.exprs.get(&argument.value).copied();
             if !ty.is_some_and(|ty| self.holds_object(ty)) {
@@ -760,19 +757,13 @@ impl Checker<'_> {
             let Some(path) = self.lent_path(argument.value) else {
                 continue;
             };
-            let span = self.tree.expr_span(argument.value);
-            let overlaps = |earlier: &Path| path.is_within(earlier) || earlier.is_within(&path);
-            if lent.iter().any(overlaps) {
-                self.unbuilt(span, "lending one object to two parameters of a call");
-            }
             let later = args[index + 1..].iter().map(|later| later.value);
             if self.can_change(later, &path) {
                 self.unbuilt(
-                    span,
+                    self.tree.expr_span(argument.value),
                     "lending an object that a later argument of the call changes",
                 );
             }
-            lent.push(path);
         }
     }
 
