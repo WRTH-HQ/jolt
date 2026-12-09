@@ -3,6 +3,29 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.0
+
+First release of the ownership milestone. A named object can now be stored
+in a field or a new object, or passed to a function that keeps it: it
+moves there, and the compiler reports any use of the old name after the
+move, with the place it moved and a fix. Which parameters a function keeps
+is worked out from its body, and `clone` gives a separate copy of an
+object.
+
+feat:
+- add clone for objects (52b78bf)
+- track moves of named objects (b1b5676)
+
+refactor:
+- give the path an expression names its own module (a0e95f8)
+
+test:
+- moves, uses after them, clone (2bf494c)
+
+docs:
+- say where a moved object is gone (11e5eef)
+- close core, start ownership (e373472)
+
 ## v0.1.54
 
 Fixes what a review of the last releases found. A `%d` that `? :` puts
