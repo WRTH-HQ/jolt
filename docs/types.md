@@ -397,7 +397,9 @@ function area(s: Shape): number {
 - **`typeof null` is `"object"`**, as in JavaScript. For a value that may be
   `null`, `"object"` is one of the strings `typeof` can give. Where
   `typeof x === "string"` is true on a `string | number | null`, `x` is a
-  `string` and not `null`.
+  `string` and not `null`. Where it is false, `x` is a `number?`: what is
+  left of the union, or `null`. A check of one of a set of strings leaves
+  `null` in the same way.
 - **A check narrows.** Where `typeof x === "string"` is true, `x` is a
   `string`, and where it is false `x` is one of the other types. `!==`,
   `else`, `!`, `&&`, `||`, `? :` and leaving early with `return` all work
