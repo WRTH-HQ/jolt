@@ -1,0 +1,7 @@
+// types #enums: a member whose value is not a number or a string
+enum Flag {
+  // error: type-mismatch
+  On = true,
+}
+
+function main() {}
