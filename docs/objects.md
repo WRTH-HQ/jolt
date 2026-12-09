@@ -99,6 +99,9 @@ console.log("user", user, 1);   // user { name: 'ada', age: 36, nickname: null }
 - **Other values** are written as `console.log` writes them on their own. A
   `T?` that holds nothing is `null`, and a value of a union is written as
   the type it holds.
+- **An object is printed as it is once every argument is worked out.** In
+  `console.log(user, rename(user))` the call changes `user` before the line
+  is written, so the line shows the new name, as it does in TypeScript.
 - **A field's name** is written as it is. One that has anything but the
   letters `a` to `z` and `A` to `Z`, digits and `_` in it is put in quotes.
 - **Three objects deep.** An object, the objects in its fields and the
