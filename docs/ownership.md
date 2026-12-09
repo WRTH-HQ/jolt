@@ -236,8 +236,8 @@ Everywhere else they are inferred, and you do not write them:
 - **Functions and methods**, including the mode of `this`.
 - **Local variables.**
 - **Callbacks passed as arguments.** The callback's modes come from the
-  closure you pass, so one `forEach` serves closures that read, change or
-  keep each element.
+  closure you pass, so one `forEach` serves closures that read each element
+  and closures that change it.
 
 ```ts
 users.forEach((u) => console.log(u.name));     // reads each user
@@ -577,8 +577,18 @@ objects:
   promise still running the closure's body, keeps the closure in use, in the
   call's mode, until the result is finished with.
 - **A function that takes a callback is checked together with the closure
-  it is given**, the same way a generic function is compiled for the type it
-  is given. The error is reported at the call that passed the closure.
+  it is given.** What the function does to an object it hands to its
+  callback is what the callback does to it: `each` below changes `user`
+  when it is passed a closure that changes what it is handed, and only reads
+  `user` when the closure only reads. The error is reported at the call
+  that passed the closure. Inside `each` the callback can be any function,
+  so there an object handed to it counts as changed.
+- **A call that is passed a closure is passed the closure's variables
+  too.** The function can call the closure at any point, so an object that
+  the call lends to the function, and that the closure itself changes or
+  keeps, is one object passed twice (rule 5). Two closures passed to one
+  call can change the same object: the function runs one at a time and
+  holds nothing of theirs in between.
 
 ```ts
 let count = 0;
@@ -595,6 +605,21 @@ const same = user;
 const older = () => { same.age = user.age + 1; };
 older();                     // error: `same` and `user` name one object,
                              //        and `older` changes it through one
+```
+
+```ts
+function each(user: User, visit: (u: User) => void) {
+  visit(user);
+}
+
+const user = loadUser();
+const same = user;
+each(user, (u) => console.log(u.name));   // fine: this call only reads `user`
+each(user, (u) => { u.age += 1; });       // error: this call changes `user`
+console.log(same.age);                    //        while `same` borrows it
+
+each(user, () => { user.age += 1; });     // error: `each` is passed `user` with
+                                          //        a closure that changes `user`
 ```
 
 A closure runs later than the line that declares it, so what that line knew
