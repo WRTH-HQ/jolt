@@ -3,9 +3,10 @@
 Status: being built. The compiler lends an object to the function it is
 passed to, moves one that is returned or kept, and reports a use after a
 move. It works out which parameters a function changes, checks the
-arguments of a call against each other, and protects an object while a
-`const` that is a second name for it is in use; nothing else here is checked
-yet. See [where the work stands](roadmap.md#where-the-work-stands).
+arguments of a call against each other, lets a function return a borrow of
+what it is passed, and protects an object while a `const` that is a second
+name for it, or for a borrowed result, is in use; nothing else here is
+checked yet. See [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt has no garbage collector. Every object has one owner, and everything
 else that touches it holds a **borrow**: a pointer to the object where it
@@ -268,6 +269,23 @@ function older(a: User, b: User): User {
 
 - **The result borrows from the arguments it came from.** `u` borrows from
   `registry`; the result of `older(x, y)` borrows from both `x` and `y`.
+  A name for the result, as in `const u = older(x, y)`, is a second name
+  for a part of `x` or of `y`, and [rule 5](#rule-5-while-a-borrow-is-in-use-its-source-is-protected)
+  protects both while `u` is in use.
+- **Only an object is borrowed.** A string or a number read out of a
+  parameter, as in `return user.name`, is a copy. `null` is no object, so a
+  function can return `null` on one path and a borrow on another.
+- **A borrowed result cannot be kept.** Storing it in a field, putting it
+  in a new object, returning it from a function that owns its source or
+  passing it to a function that keeps it would move an object that is
+  still where it was. The error is `moved-out-of-borrow`, and its help is
+  `.clone()`:
+
+```ts
+cache.latest = older(x, y);           // error: what `older` returns is borrowed
+cache.latest = older(x, y).clone();   // ok: a copy
+```
+
 - **Changing through the result needs the right to change the source.**
   `u.age += 1` is allowed because `registry` may be changed here.
 - **To hand over ownership instead**, mark the parameter `own`, or return a
@@ -283,7 +301,7 @@ function older(a: User, b: User): User {
   assumed to borrow from every parameter that is not `own`, so all of them
   are protected while it is in use.
 - **A result is borrowed on every path or owned on every path.** Mixing the
-  two is a compile error that suggests `.clone()`:
+  two is the compile error `mixed-result`, which suggests `.clone()`:
 
 ```ts
 function getOrGuest(reg: Registry, id: u64): User {
