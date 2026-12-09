@@ -411,7 +411,8 @@ function area(s: Shape): number {
   each of them, so `i32 | number` could not be told apart.
 - **Before a check, a union can be compared with `===`, printed and joined
   into a string.** Each of those works for every type it can hold.
-  Anything else is a compile error that asks for the check.
+  Anything else is a compile error that asks for the check. A union that
+  holds an object is not joined into a string, as an object is not.
 - **It is stored as a small number that says which type it holds, and room
   for the largest of them.**
 - **The objects of a union have a field that tells them apart.** Each of
@@ -488,6 +489,28 @@ function area(s: Shape): number {
   any object. An object has the same number in every union that holds it,
   so a union is used as it is where another union of its objects is asked
   for.
+- **A union can hold objects beside other types**, as in `Point | string`.
+  `typeof` says `"object"` for each of its objects. Where
+  `typeof v === "object"` is true, `v` is the object, and where it is false
+  `v` is one of the other types. A field is read after that check: only an
+  object has fields.
+
+  ```ts
+  type Point = { x: number; y: number };
+
+  function show(v: Point | string): string {
+    if (typeof v === "object") {
+      return v.x + "," + v.y;
+    }
+    return v;
+  }
+  ```
+
+- **Where such a union holds more than one object, a field tells them
+  apart** as in a union of objects alone. Once `typeof v === "object"` is
+  true on a `Shape | string`, `v` is a `Shape`, and a check on `v.kind`
+  narrows it further. A function is lent a union that holds an object as it
+  is lent an object.
 - `enum` works as in TypeScript.
 
 ### A fixed set of strings
