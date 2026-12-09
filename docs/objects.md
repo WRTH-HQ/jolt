@@ -1,7 +1,7 @@
 # Objects, interfaces, classes and generics
 
-Status: object types, the objects written for them, their fields and `===`
-are checked and compiled. Everything from interfaces with methods on is a
+Status: object types, the objects written for them, their fields, `===` and
+printing are checked and compiled. Everything from interfaces with methods on is a
 design sketch. See [where the work stands](roadmap.md#where-the-work-stands).
 
 ## Objects
@@ -53,7 +53,58 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
   (`const { id, ...rest } = user`) works the same way. See "moving out of
   what you own" in [ownership](ownership.md).
 - **Field order in output.** `console.log` and JSON print fields in the
-  order the type declares them.
+  order the type lists them. See [printing](#printing).
+
+### Printing
+
+`console.log` writes an object with its fields. The text is the one Node
+writes for the same object.
+
+```ts
+type User = { name: string; age: number; nickname: string? };
+
+const user: User = { name: "ada", age: 36 };
+console.log(user);              // { name: 'ada', age: 36, nickname: null }
+console.log("user", user, 1);   // user { name: 'ada', age: 36, nickname: null } 1
+```
+
+- **One line while it is short.** An object is written on one line when
+  that takes at most 71 characters, less two for each object it is inside.
+  A longer one has each field on a line of its own, two spaces further in
+  than the line its `{` is on. An object with no fields is `{}`.
+
+  ```ts
+  console.log({ title: "The Left Hand of Darkness", author: { name: "ursula", born: 1929 }, pages: 304 });
+  // {
+  //   title: 'The Left Hand of Darkness',
+  //   author: { name: 'ursula', born: 1929 },
+  //   pages: 304
+  // }
+  ```
+
+- **A string is in quotes** inside an object, and has none when it is
+  printed on its own. The quotes are `'`. A string that holds a `'` is put
+  in `"`, and one that holds both in `` ` ``; one that holds all three keeps
+  `'` and has each `'` inside written `\'`. A `\` and what cannot be seen
+  are written as their escapes, such as `\\`, `\n` and `\x1B`.
+- **Other values** are written as `console.log` writes them on their own. A
+  `T?` that holds nothing is `null`, and a value of a union is written as
+  the type it holds.
+- **A field's name** is written as it is. One that has anything but the
+  letters `a` to `z` and `A` to `Z`, digits and `_` in it is put in quotes.
+- **Three objects deep.** An object, the objects in its fields and the
+  objects in theirs are written out. One further in is written as
+  `[Object]`, unless it has no fields.
+- **Long strings.** A string too long for its line that has line breaks in
+  it is written as one piece for each of its lines, joined by `+`. Of a
+  string of more than 10,000 characters, the first 10,000 are written, and
+  then how many more there are.
+- **Fields are in the order the type lists them.** Where the same fields
+  are listed in more than one order, the first type in the file that lists
+  them decides. Where no type lists them, the first object written with
+  them does.
+- **Lengths are counted as JavaScript counts them**, so that the text is the
+  same: a character outside its first 65,536 counts as two.
 
 ### Passing an object with extra fields
 
