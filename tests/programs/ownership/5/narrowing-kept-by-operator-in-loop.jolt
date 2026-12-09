@@ -1,0 +1,35 @@
+// ownership #5: an operator on a narrowed variable leaves it narrowed, in a loop as well
+type Stats = { total: number?; label: string? };
+
+function main() {
+  let count: i32? = null;
+  count = 0;
+  for (let i: i32 = 0; i < 3; i++) {
+    count += i;
+    count *= 2;
+    count--;
+  }
+  // prints: 1
+  console.log(count);
+
+  const stats: Stats = { total: 0, label: "x" };
+  if (stats.total !== null && stats.label !== null) {
+    let i = 0;
+    while (i < 3) {
+      stats.total += i;
+      stats.label += "!";
+      i++;
+    }
+    // prints: 3 x!!!
+    console.log(stats.total, stats.label);
+  }
+
+  let id: string | number = 1;
+  let turns = 0;
+  while (turns < 2) {
+    id += 1;
+    turns++;
+  }
+  // prints: 3
+  console.log(id);
+}

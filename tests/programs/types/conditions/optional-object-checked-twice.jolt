@@ -1,0 +1,27 @@
+// types #conditions: an optional object is a condition also where a check has shown it is there
+type Tag = { label: string };
+
+function find(id: i32): Tag? {
+  return id > 0 ? { label: "x" } : null;
+}
+
+function main() {
+  const tag = find(1);
+  if (tag !== null) {
+    if (tag) {
+      // prints: x
+      console.log(tag.label);
+    }
+    // prints: there
+    console.log(tag ? "there" : "gone");
+    if (!tag) {
+      console.log("never");
+    }
+  }
+  let flag: boolean? = null;
+  flag = true;
+  if (flag) {
+    // prints: flag
+    console.log("flag");
+  }
+}
