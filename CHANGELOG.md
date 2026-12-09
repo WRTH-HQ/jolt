@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.40
+
+A `switch` can now be on an object, on a union of objects and on an object
+that may be `null`. It compares contents with each `case`, as `===` does,
+and an object written as a `case` is checked as an object of the switched
+type.
+
+feat:
+- allow switch on an object (e0ea5c2)
+
+test:
+- switch on objects (f0b8eab)
+
+docs:
+- switch on an object compares contents (0ddb924)
+- switch on an object is built (66458bd)
+
 ## v0.1.39
 
 `jolt run` now says when the system stopped the program, as it does after
