@@ -3,6 +3,28 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.8
+
+A borrowed result no longer needs a name before it is used. It can be
+passed on to another function, changed through and returned where the call
+stands, as in `move(homeOf(user), "paris")`, `homeOf(user).city = "rome"`
+and `return homeOf(user)`, and a `const` can name a part of it. Until its
+one use, what it borrows from may be read and may not be changed, and a
+message writes such a result as its call, `homeOf(…)`.
+
+feat:
+- use a borrowed result where the call stands (c94f80f)
+
+refactor:
+- write a path in one place (765fe0d)
+
+test:
+- borrowed results used with no name (e5bef1b)
+
+docs:
+- say how a result with no name is borrowed (a73d83a)
+- drop the need to name a borrowed result (70b0c98)
+
 ## v0.2.7
 
 A function can now return a parameter or a part of one, and the caller
