@@ -188,10 +188,12 @@ place. A value goes into text with `${}`.
 Node would put the next argument in place of a `%s`, `%d`, `%i`, `%f`,
 `%j`, `%o`, `%O` or `%c` in the first argument, and write a `%%` there as
 one `%`. So where the first of several arguments is text written in the call
-and holds one of them, the call is rejected:
+and holds one of them, the call is rejected. The text may be joined in the
+call from written pieces, with `+` or `${}`, or chosen from them with `? :`:
 
 ```ts
 console.log("%d items", count);    // error: `%d` is written as it is
+console.log("%" + "d items", count); // error: the same text, joined
 console.log(`${count} items`);     // fine
 console.log("100%", count);        // fine: `%` and a quote is none of them
 ```
