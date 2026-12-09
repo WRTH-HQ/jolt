@@ -256,7 +256,8 @@ Of the optional types, `??=` does not take an object that has a name.
 
 Of the enums, a member whose value is worked out, as in `1 << 2`, an enum
 as one of the types of a union, and an enum used as a value, as in
-`Level[0]`, are not built.
+`Level[0]`, are not built. Nor is a checked way from a number to a value
+of an enum, which comes with the low-level work.
 
 ## Versions
 
