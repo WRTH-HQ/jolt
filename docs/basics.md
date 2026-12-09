@@ -66,6 +66,9 @@ anywhere, and a declaration with the same name takes their place.
 - **A `let` with a written type may be declared without a value.** It is
   given one before it is read. The compiler follows every way the code can
   reach the read, and one that arrives without a value is a compile error.
+  A `while` or a `for` may run no turn at all, so what its body gives does
+  not count after it. A `do` runs its body once at least, and a loop that
+  is only left by `break` is followed from each `break`.
 - **Only a variable, a field or an element can be assigned.** A parameter
   is a variable too. One that holds an object cannot be given another
   object; see [ownership](ownership.md).

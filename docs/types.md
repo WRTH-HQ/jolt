@@ -303,6 +303,8 @@ user!.name;                       // checked at run time; stops if null
   so the check holds after them, in a loop as well. A check on an
   assignment is a check on the variable it gives the value to: in
   `while ((line = next()) !== null)`, `line` is a string inside the loop.
+  After a loop, what was shown on every way out of it holds: at each
+  `break`, and where its condition was found false.
 - **A chain stops at the first `null`.** In `user?.address.city`, the `.`
   after the `?.` reads on only where there was a `user`, and the whole
   chain is `null` where there was none. A field that may itself be `null`
