@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.41
+
+A union can now hold objects beside other types, as in `Point | string`.
+`typeof` says `"object"` for the object and narrows to it, and the value
+is printed, compared, lent to functions and kept in fields like any other
+union.
+
+feat:
+- unions hold objects beside other types (4907e20)
+
+test:
+- objects beside other types (c7c6527)
+
+docs:
+- unions of objects and other types (b0cf2bf)
+- unions of objects and other types are built (3b9ea96)
+
 ## v0.1.40
 
 A `switch` can now be on an object, on a union of objects and on an object
