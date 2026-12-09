@@ -70,7 +70,7 @@ impl Checker<'_> {
                     self.condition(body, *condition, Asked::Test);
                 }
                 if let Some(step) = step {
-                    self.expr(body, *step);
+                    self.unused(body, *step);
                 }
                 let left = self.loop_body(body, *inner);
                 left || condition.is_some_and(|condition| !self.is_true(condition))

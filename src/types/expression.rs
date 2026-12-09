@@ -27,6 +27,7 @@ struct Call {
     span: Span,
     callee_span: Span,
     function: FunctionId,
+    id: ExprId,
     /// Whether anything uses the value the call gives.
     used: bool,
 }
@@ -586,6 +587,7 @@ impl Checker<'_> {
                             span,
                             callee_span,
                             function,
+                            id,
                             used,
                         };
                         self.call_function(body, call, args)
@@ -662,6 +664,7 @@ impl Checker<'_> {
             span,
             callee_span,
             function,
+            id,
             used,
         } = call;
         let tree = self.tree;
@@ -695,7 +698,10 @@ impl Checker<'_> {
 
         match self.result(function) {
             Some(result) => result,
-            None if !used => Type::Error,
+            None if !used => {
+                self.calls_before_result.push((id, function));
+                Type::Error
+            }
             None => {
                 self.diagnostics.push(
                     Diagnostic::new(

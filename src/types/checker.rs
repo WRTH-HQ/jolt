@@ -1,6 +1,7 @@
 //! The checker's tables, and the types of functions.
 
 use std::collections::{HashMap, HashSet};
+use std::mem;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::{Names, VariableId};
@@ -28,10 +29,16 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         unchecked_negations: Vec::new(),
         unchecked_bit_operands: Vec::new(),
         conversions: HashMap::new(),
+        calls_before_result: Vec::new(),
         main: None,
         diagnostics: Vec::new(),
     };
     checker.module();
+    for (call, function) in mem::take(&mut checker.calls_before_result) {
+        if let ResultState::Known(result) = checker.signature(function).result {
+            checker.exprs.insert(call, result);
+        }
+    }
     let decisions = &checker.decisions;
     let results = checker.signatures.iter().filter_map(|(&id, signature)| {
         let ResultState::Known(result) = signature.result else {
@@ -126,6 +133,9 @@ pub(super) struct Checker<'t> {
     pub unchecked_bit_operands: Vec<BitOperand>,
     /// The type each expression is converted to where it is used.
     pub conversions: HashMap<ExprId, Type>,
+    /// The calls whose value nothing uses, made while the result type of
+    /// the function they call was being found. Their type is that result.
+    pub calls_before_result: Vec<(ExprId, FunctionId)>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
