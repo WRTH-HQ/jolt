@@ -9,7 +9,7 @@ use crate::source::Span;
 use crate::syntax::{Expr, ExprId, Name, Placed, Property, PropertyName, Symbol, TypeId, UnaryOp};
 
 use super::checker::{Body, Checker};
-use super::narrowing::Shows;
+use super::narrowing::{Path, Shows};
 use super::object::Field;
 use super::string_set::quoted;
 use super::ty::{Object, StringSet, Type, Union};
@@ -164,18 +164,18 @@ impl Checker<'_> {
                     }
                     continue;
                 }
-                if Kind::of(part).is_none() || matches!(part, Type::StringSet(_)) {
-                    let what = match part {
-                        Type::StringSet(_) => "a union of a set of strings and other types",
-                        _ => "a union of these types",
-                    };
-                    return self.unbuilt(span, what);
+                if Kind::of(part).is_none() {
+                    return self.unbuilt(span, "a union of these types");
                 }
-                let same_kind = |&&(_, other): &&(TypeId, Type)| Kind::of(other) == Kind::of(part);
-                match held.iter().find(same_kind) {
-                    Some(&(_, other)) if other == part => {}
-                    Some(&(first, other)) => return self.same_kind(first, other, id, part),
-                    None => held.push((id, part)),
+                let same_kind = |&(_, other): &(TypeId, Type)| Kind::of(other) == Kind::of(part);
+                let Some(index) = held.iter().position(same_kind) else {
+                    held.push((id, part));
+                    continue;
+                };
+                let (first, other) = held[index];
+                match self.strings_together(other, part) {
+                    Some(together) => held[index].1 = together,
+                    None => return self.same_kind(first, other, id, part),
                 }
             }
         }
@@ -248,6 +248,22 @@ impl Checker<'_> {
         Type::Error
     }
 
+    /// The one type that holds every value of two types of one kind,
+    /// where there is one: two sets of strings are a set of all their
+    /// strings, and a set beside `string` is `string`.
+    fn strings_together(&mut self, first: Type, second: Type) -> Option<Type> {
+        match (first, second) {
+            _ if first == second => Some(first),
+            (Type::String, Type::StringSet(_)) | (Type::StringSet(_), Type::String) => {
+                Some(Type::String)
+            }
+            (Type::StringSet(first), Type::StringSet(second)) => {
+                Some(Type::StringSet(self.sets_together(first, second)))
+            }
+            _ => None,
+        }
+    }
+
     fn same_kind(
         &mut self,
         first: TypeId,
@@ -298,11 +314,18 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether every type of `part` is a type of `whole`.
+    /// Whether every type of `part` is a type of `whole`. Strings of a set
+    /// are strings of a larger set, and of `string`.
     pub(super) fn is_part_of_union(&self, part: Union, whole: Union) -> bool {
-        let whole = self.unions.members(whole);
+        let strings = self.unions.member_for(whole, Type::String);
         let mut part = self.unions.members(part).iter();
-        part.all(|member| whole.contains(member))
+        part.all(|&member| match (member, strings) {
+            (Type::StringSet(_), Some(Type::String)) => true,
+            (Type::StringSet(found), Some(Type::StringSet(expected))) => {
+                self.is_part_of(found, expected)
+            }
+            _ => self.unions.members(whole).contains(&member),
+        })
     }
 
     /// Whether a value of the type is one of the objects of a union.
@@ -602,6 +625,29 @@ impl Checker<'_> {
                 Type::Union(self.unions.intern(kept, members.told_by))
             }
         }
+    }
+
+    /// What `value === other` shows about the path `value`, a union,
+    /// when `other` has one of its types: that it holds that type when
+    /// they are equal and, where the type has one value only, that it
+    /// does not when they differ.
+    // types #union-types
+    pub(super) fn shown_by_equal_in_union(
+        &self,
+        value: ExprId,
+        other: ExprId,
+    ) -> Option<(Path, Shows, Option<Shows>)> {
+        let ty = |id: ExprId| self.exprs.get(&id).map(|&ty| self.resolve(ty));
+        let Type::Union(union) = self.without_null(ty(value)?) else {
+            return None;
+        };
+        let member = self.unions.member_for(union, ty(other)?)?;
+        let has_one_value = match member {
+            Type::StringSet(set) => self.string_sets.only_string(set).is_some(),
+            _ => false,
+        };
+        let differ = has_one_value.then_some(Shows::IsNot(member));
+        Some((self.path(value)?, Shows::Is(member), differ))
     }
 
     /// The one type of the two results of `? :` in a place that asks for

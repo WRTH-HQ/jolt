@@ -497,6 +497,18 @@ impl Checker<'_> {
             _ => {
                 when_true.extend(not_null(left).filter(|_| never_null(right)));
                 when_true.extend(not_null(right).filter(|_| never_null(left)));
+                for (value, other) in [(left, right), (right, left)] {
+                    let Some((path, equal, differ)) = self.shown_by_equal_in_union(value, other)
+                    else {
+                        continue;
+                    };
+                    let fact = |shows| Fact {
+                        path: path.clone(),
+                        shows,
+                    };
+                    when_true.push(fact(equal));
+                    when_false.extend(differ.map(fact));
+                }
             }
         }
         Shown {

@@ -93,9 +93,9 @@ impl Checker<'_> {
         }
         let (expected, found) = (self.resolve(expected), self.resolve(found));
         let (span, text) = because(&self.described(expected));
-        let found_described = match self.without_null(expected) {
-            Type::StringSet(_) => self.value_described(id, found),
-            _ => self.described(found),
+        let found_described = match self.set_in(expected) {
+            Some(_) => self.value_described(id, found),
+            None => self.described(found),
         };
         let mut diagnostic = Diagnostic::new(
             ErrorName::TypeMismatch,
@@ -108,8 +108,8 @@ impl Checker<'_> {
         )
         .with_secondary(span, text);
         // types #union-types
-        if let (Type::StringSet(set), Type::String) = (self.without_null(expected), found) {
-            diagnostic = self.with_strings_that_fit(diagnostic, id, set);
+        if found == Type::String {
+            diagnostic = self.with_strings_that_fit(diagnostic, id, expected);
         }
         if !matches!(self.without_null(expected), Type::Union(_)) {
             diagnostic = self.with_typeof_help(diagnostic, id, found, expected);

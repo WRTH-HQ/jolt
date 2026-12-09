@@ -131,12 +131,18 @@ impl<'ctx> Generator<'ctx, '_> {
         from: Type,
         union: Type,
     ) -> Built<BasicValueEnum<'ctx>> {
-        if let Type::Union(_) = from {
-            return self.resized(value, union);
-        }
         let Type::Union(to) = union else {
             unreachable!("the checker accepts only a union here");
         };
+        if let Type::Union(part) = from {
+            let strings = |union| self.types.member_for(union, Type::String);
+            return match (strings(part), strings(to)) {
+                (Some(set @ Type::StringSet(_)), Some(Type::String)) => {
+                    self.set_as_string_in_union(value, from, set, union)
+                }
+                _ => self.resized(value, union),
+            };
+        }
         let member = self.types.member_for(to, from);
         let member = member.expect("the checker accepts only a type the union holds");
         let value = self.widen(value, from, member)?;
@@ -147,6 +153,43 @@ impl<'ctx> Generator<'ctx, '_> {
         let inside = self.builder.build_struct_gep(ty, place, 1, "inside")?;
         self.builder.build_store(inside, value)?;
         self.builder.build_load(ty, place, "union")
+    }
+
+    /// `value`, of the union type `from`, as the union type `union`, which
+    /// holds a `string` where `from` holds the set of strings `set`. A
+    /// string of a set is kept as its number, and as a `string` it is its
+    /// text.
+    fn set_as_string_in_union(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        from: Type,
+        set: Type,
+        union: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let function = self.function();
+        let text = self.context.append_basic_block(function, "text");
+        let after = self.context.append_basic_block(function, "after");
+        let resized = self.resized(value, union)?;
+        let holds = self.builder.build_int_compare(
+            IntPredicate::EQ,
+            self.held_tag(value)?,
+            self.tag(from, set),
+            "holds",
+        )?;
+        let start = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_conditional_branch(holds, text, after)?;
+
+        self.builder.position_at_end(text);
+        let inside = self.out_of_union(value, from, set)?;
+        let string = self.string_of_set(inside)?;
+        let as_string = self.in_union(string, Type::String, union)?;
+        let text_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let result = self.builder.build_phi(self.llvm_type(union), "union")?;
+        result.add_incoming(&[(&resized, start), (&as_string, text_end)]);
+        Ok(result.as_basic_value())
     }
 
     /// `value`, of the union type `union`, as the type `ty` the checker

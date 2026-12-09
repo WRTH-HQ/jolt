@@ -146,12 +146,30 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the string literal `id` in a place that asks for an
-    /// `expected`, when that is a set of strings and holds the literal.
-    pub(super) fn literal_in_set(&self, id: ExprId, expected: Type) -> Option<Type> {
-        let Type::StringSet(set) = self.without_null(expected) else {
-            return None;
+    /// The set of every string of two sets.
+    pub(super) fn sets_together(&mut self, first: StringSet, second: StringSet) -> StringSet {
+        let mut members = self.string_sets.members(first).to_vec();
+        members.extend_from_slice(self.string_sets.members(second));
+        self.string_sets.intern(members)
+    }
+
+    /// The set of strings a value of type `ty` is one of: `ty` itself, or
+    /// the set that a union holds.
+    pub(super) fn set_in(&self, ty: Type) -> Option<StringSet> {
+        let ty = match self.without_null(ty) {
+            Type::Union(union) => self.unions.member_for(union, Type::String)?,
+            ty => ty,
         };
+        match ty {
+            Type::StringSet(set) => Some(set),
+            _ => None,
+        }
+    }
+
+    /// The type of the string literal `id` in a place that asks for an
+    /// `expected`, when that has a set of strings and it holds the literal.
+    pub(super) fn literal_in_set(&self, id: ExprId, expected: Type) -> Option<Type> {
+        let set = self.set_in(expected)?;
         let number = self.string_sets.number(&self.literal_text(id)?)?;
         let members = self.string_sets.members(set);
         members.contains(&number).then_some(Type::StringSet(set))
@@ -220,8 +238,7 @@ impl Checker<'_> {
         left: Side,
         right: Side,
     ) -> Option<(Type, Type)> {
-        let is_set =
-            |checker: &Self, side: Side| matches!(checker.without_null(side.1), Type::StringSet(_));
+        let is_set = |checker: &Self, side: Side| checker.set_in(side.1).is_some();
         let literal_is_left = if is_set(self, left) && self.literal_text(right.0).is_some() {
             false
         } else if is_set(self, right) && self.literal_text(left.0).is_some() {
@@ -261,10 +278,8 @@ impl Checker<'_> {
             "the two are never equal".to_owned(),
         )
         .with_secondary(self.tree.expr_span(set.0), format!("this is {described}"));
-        if let Type::StringSet(strings) = self.without_null(set.1) {
-            let diagnostic = self.with_strings_that_fit(diagnostic, literal, strings);
-            self.diagnostics.push(diagnostic);
-        }
+        let diagnostic = self.with_strings_that_fit(diagnostic, literal, set.1);
+        self.diagnostics.push(diagnostic);
         Type::Error
     }
 
@@ -279,15 +294,18 @@ impl Checker<'_> {
         ty
     }
 
-    /// Adds to a mismatch what would fit a place that takes a set of
-    /// strings. `id` is the value that does not fit.
+    /// Adds to a mismatch what would fit a place of the type `expected`,
+    /// which takes a set of strings. `id` is the value that does not fit.
     // types #union-types
     pub(super) fn with_strings_that_fit(
         &self,
         diagnostic: Diagnostic,
         id: ExprId,
-        set: StringSet,
+        expected: Type,
     ) -> Diagnostic {
+        let Some(set) = self.set_in(expected) else {
+            return diagnostic;
+        };
         let strings: Vec<String> = self.strings_of(set).map(quoted).collect();
         let listed = match &strings[..] {
             [only] => format!("`{only}`"),
@@ -297,11 +315,16 @@ impl Checker<'_> {
             }
             [] => return diagnostic,
         };
+        // A union takes values that are not strings as well.
+        let among = match self.without_null(expected) {
+            Type::Union(_) => "as a string, ",
+            _ => "",
+        };
         if self.literal_text(id).is_some() {
-            return diagnostic.with_help(format!("what fits here is {listed}"));
+            return diagnostic.with_help(format!("{among}what fits here is {listed}"));
         }
         diagnostic.with_help(format!(
-            "only the literal {listed} fits, or a value that already has this type"
+            "{among}only the literal {listed} fits, or a value that already has this type"
         ))
     }
 }
