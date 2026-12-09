@@ -277,6 +277,11 @@ user!.name;                       // checked at run time; stops if null
   A check holds until the value might have changed: see
   [rule 5](ownership.md#rule-5-while-a-borrow-is-in-use-its-source-is-protected).
   Giving a variable a value that is not `null` narrows it as a check does.
+  So does finding it equal to a value that is never `null`: `count` is a
+  number where `count === 3` is true, and in the `case 3:` of a
+  `switch (count)`. After a `case null:`, the `default` has a value that is
+  not `null`, and so does the code after the `switch` when that case
+  leaves the function.
 - **Giving a value when there is none.** `x ??= value` gives `x` the value
   only when `x` is `null`, and works the value out only then. After it `x`
   is narrowed, unless the value itself may be `null`.
