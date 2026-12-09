@@ -14,7 +14,11 @@ git log --reverse --format='%H %s' | while read -r commit subject; do
     continue
   fi
 
-  built_version=$(git show "$commit:Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
+  # Each filter reads its input to the end: one that stops early ends
+  # `git show` with a broken pipe once the file outgrows the pipe.
+  built_version=$(git show "$commit:Cargo.toml" | awk -F'"' '
+    /^version = "/ && !found { print $2; found = 1 }
+  ')
   if [[ "v$built_version" != "$tag" ]]; then
     echo "error: $commit is named $tag, and its Cargo.toml says $built_version" >&2
     exit 1
@@ -22,8 +26,8 @@ git log --reverse --format='%H %s' | while read -r commit subject; do
 
   notes=$(git show "$commit:CHANGELOG.md" | awk -v heading="## $tag" '
     $0 == heading { in_section = 1; next }
-    in_section && /^## / { exit }
-    in_section { print }
+    in_section && /^## / { past_section = 1 }
+    in_section && !past_section { print }
   ')
   if [[ -z ${notes//[[:space:]]/} ]]; then
     echo "error: CHANGELOG.md in $commit has no notes under \"## $tag\"" >&2
