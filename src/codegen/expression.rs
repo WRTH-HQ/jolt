@@ -610,13 +610,10 @@ impl<'ctx> Generator<'ctx, '_> {
         for (index, (_, ty)) in params.into_iter().enumerate() {
             // types #optional
             let Some(argument) = args.get(index) else {
-                let null = self.null(ty);
                 if self.is_lent(ty) {
-                    let place = self.room(ty)?;
-                    self.builder.build_store(place, null)?;
-                    values.push(place.into());
+                    values.push(self.null_place(ty).into());
                 } else {
-                    values.push(null.into());
+                    values.push(self.null(ty).into());
                 }
                 continue;
             };

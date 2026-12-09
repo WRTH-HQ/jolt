@@ -2,6 +2,7 @@
 //! value is there, and then the `T`. A `string?` has no bit: the address
 //! of a string is never zero, so zero stands for `null`.
 
+use inkwell::module::Linkage;
 use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
@@ -34,6 +35,19 @@ impl<'ctx> Generator<'ctx, '_> {
     /// `null` as a value of the type `ty`.
     pub(super) fn null(&self, ty: Type) -> BasicValueEnum<'ctx> {
         self.llvm_type(ty).const_zero()
+    }
+
+    /// A place that holds `null` as a `ty` for as long as the program
+    /// runs: what a borrow of no object points at. It is not constant,
+    /// for an object lent as a wider type is stored back where it came
+    /// from, and so is `null`. Nothing stores anything else: a place that
+    /// holds `null` has no field to change.
+    // ownership #3
+    pub(super) fn null_place(&self, ty: Type) -> PointerValue<'ctx> {
+        let null = self.module.add_global(self.llvm_type(ty), None, "null");
+        null.set_initializer(&self.null(ty));
+        null.set_linkage(Linkage::Private);
+        null.as_pointer_value()
     }
 
     /// `value` as a value of the optional type `ty`.

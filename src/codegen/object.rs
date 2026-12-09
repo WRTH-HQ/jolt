@@ -2,7 +2,6 @@
 //! function is lent the object it is passed, as a pointer to where it is.
 
 use inkwell::AddressSpace;
-use inkwell::module::Linkage;
 use inkwell::types::StructType;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
@@ -266,11 +265,8 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn borrowed_place(&mut self, id: ExprId, result: Type) -> Built<PointerValue<'ctx>> {
         let ty = self.types.of(id);
         if ty == Type::Null {
-            let null = self.module.add_global(self.llvm_type(result), None, "null");
-            null.set_initializer(&self.null(result));
-            null.set_constant(true);
-            null.set_linkage(Linkage::Private);
-            return Ok(null.as_pointer_value());
+            self.value(id)?;
+            return Ok(self.null_place(result));
         }
         if matches!(
             self.tree.expr(id),
@@ -398,6 +394,14 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn lend(&mut self, id: ExprId) -> Built<(PointerValue<'ctx>, Lent<'ctx>)> {
         let (ty, wider) = (self.types.of(id), self.types.used_as(id));
         let moved = None;
+        // ownership #3
+        // A result can borrow from what the call is passed, and outlast
+        // the function that makes the call.
+        if ty == Type::Null {
+            self.value(id)?;
+            let temporary = None;
+            return Ok((self.null_place(wider), Lent { temporary, moved }));
+        }
         if ty != wider && !self.has_place(id) {
             let value = self.value(id)?;
             let place = self.room(wider)?;
