@@ -1,0 +1,15 @@
+// types #optional: a field of a value that may be `null`
+type User = { name: string; nickname: string? };
+
+function find(id: i32): User? {
+  if (id === 1) {
+    return { name: "ada", nickname: "countess" };
+  }
+  return null;
+}
+
+function main() {
+  const user = find(1);
+  // error: may-be-null
+  console.log(user.name);
+}

@@ -1,0 +1,9 @@
+// types #optional: a `T?` takes what a `T` takes
+function main() {
+  const small: i8 = 3;
+  const wide: i32? = small;
+  const real: number? = small;
+  const literal: u8? = 200;
+  // prints: 3 3 200
+  console.log(wide, real, literal);
+}

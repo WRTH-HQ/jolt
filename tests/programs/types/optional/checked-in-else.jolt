@@ -1,0 +1,13 @@
+// types #optional: the `else` of an `=== null` check is narrowed
+function describe(name: string?): string {
+  if (name === null) {
+    return "nobody";
+  } else {
+    return name + "!";
+  }
+}
+
+function main() {
+  // prints: nobody ada!
+  console.log(describe(null), describe("ada"));
+}

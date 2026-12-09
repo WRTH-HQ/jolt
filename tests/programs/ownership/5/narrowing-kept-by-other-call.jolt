@@ -1,0 +1,15 @@
+// ownership #5: a call that is not passed the object leaves it narrowed
+type User = { name: string; nickname: string? };
+
+function shout(text: string): string {
+  return text + "!";
+}
+
+function main() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null) {
+    const loud = shout(user.name);
+    // prints: countess ada!
+    console.log(user.nickname + " " + loud);
+  }
+}

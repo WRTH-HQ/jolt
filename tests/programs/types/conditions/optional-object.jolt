@@ -1,0 +1,22 @@
+// types #conditions: an optional object as a condition means "is not null"
+type User = { name: string };
+
+function find(id: i32): User? {
+  if (id === 1) {
+    return { name: "ada" };
+  }
+  return null;
+}
+
+function name(id: i32): string {
+  const user = find(id);
+  if (user) {
+    return user.name;
+  }
+  return "nobody";
+}
+
+function main() {
+  // prints: ada nobody
+  console.log(name(1), name(2));
+}

@@ -1,0 +1,7 @@
+// types #optional: a `T?` does not fit a place that takes a `T`
+function main() {
+  const maybe: number? = null;
+  // error: type-mismatch
+  const count: number = maybe;
+  console.log(count);
+}

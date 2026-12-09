@@ -1,0 +1,9 @@
+// types #optional: a check does not reach past its `if`
+function main() {
+  const count: number? = null;
+  if (count !== null) {
+    console.log(count + 1);
+  }
+  // error: invalid-operand
+  console.log(count + 1);
+}

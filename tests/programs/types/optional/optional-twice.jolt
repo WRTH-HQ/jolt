@@ -1,0 +1,9 @@
+// types #optional: there is no optional of an optional
+type Maybe = number?;
+
+function main() {
+  // error: optional-twice
+  const count: number?? = null;
+  // error: optional-twice
+  const other: Maybe? = null;
+}

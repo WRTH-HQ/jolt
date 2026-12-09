@@ -1,0 +1,15 @@
+// ownership #5: a plain field is narrowed like a variable
+type Point = { x: number; y: number };
+type User = { name: string; home: Point? };
+
+function main() {
+  const user: User = { name: "ada", home: { x: 1, y: 2 } };
+  if (user.home !== null) {
+    user.home.x += 10;
+    // prints: 11 2
+    console.log(user.home.x, user.home.y);
+  }
+  user.home = null;
+  // prints: null
+  console.log(user.home?.x);
+}

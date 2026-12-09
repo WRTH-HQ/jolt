@@ -1,0 +1,9 @@
+// types #optional: `??` between two optionals gives an optional
+function first(one: string?, other: string?): string {
+  return one ?? other ?? "last";
+}
+
+function main() {
+  // prints: one other last
+  console.log(first("one", "other"), first(null, "other"), first(null, null));
+}

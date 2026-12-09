@@ -1,0 +1,14 @@
+// types #optional: a trailing `T?` parameter may be left out of a call
+function greet(name: string, title: string?): string {
+  if (title === null) {
+    return "hello " + name;
+  }
+  return "hello " + title + " " + name;
+}
+
+function main() {
+  // prints: hello ada
+  console.log(greet("ada"));
+  // prints: hello dr ada
+  console.log(greet("ada", "dr"));
+}

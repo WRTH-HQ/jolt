@@ -1,0 +1,20 @@
+// types #optional: an optional string is freed when it is replaced
+function next(round: i32): string? {
+  if (round % 2 === 0) {
+    return "round " + round;
+  }
+  return null;
+}
+
+function main() {
+  let last: string? = null;
+  let seen = "";
+  for (let round: i32 = 0; round < 4; round++) {
+    last = next(round);
+    seen += (last ?? "none") + ";";
+  }
+  // prints: round 0;none;round 2;none;
+  console.log(seen);
+  // prints: null
+  console.log(last);
+}

@@ -1,0 +1,9 @@
+// types #optional: the right side of `&&` runs after the check on its left
+function isLarge(count: number?): boolean {
+  return count !== null && count > 10;
+}
+
+function main() {
+  // prints: false false true
+  console.log(isLarge(null), isLarge(3), isLarge(30));
+}

@@ -1,0 +1,8 @@
+// objects #objects: a `T?` field that is left out is `null`
+type User = { name: string; nickname: string?; age: i32? };
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  // prints: ada null 36
+  console.log(user.name, user.nickname, user.age);
+}

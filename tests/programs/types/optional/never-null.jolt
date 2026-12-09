@@ -1,0 +1,15 @@
+// types #optional: the tools for `null` on a value that is never `null`
+type Point = { x: number; y: number };
+
+function main() {
+  const count = 5;
+  const point: Point = { x: 1, y: 2 };
+  // error: never-null
+  console.log(count!);
+  // error: never-null
+  console.log(count ?? 0);
+  // error: never-null
+  console.log(count === null);
+  // error: never-null
+  console.log(point?.x);
+}

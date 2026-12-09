@@ -1,0 +1,6 @@
+// types #optional: `null` fits only a `T?`
+function main() {
+  // error: type-mismatch
+  const name: string = null;
+  console.log(name);
+}

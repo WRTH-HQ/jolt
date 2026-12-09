@@ -1,0 +1,15 @@
+// types #optional: the right side of `??` runs only when the left is `null`
+function fallback(): number {
+  console.log("asked");
+  return 0;
+}
+
+function main() {
+  const some: number? = 3;
+  const none: number? = null;
+  // prints: 3
+  console.log(some ?? fallback());
+  // prints: asked
+  // prints: 0
+  console.log(none ?? fallback());
+}

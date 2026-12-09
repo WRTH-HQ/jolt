@@ -1,0 +1,16 @@
+// types #optional: `!` on `null` stops the program
+type User = { name: string; nickname: string? };
+
+function find(id: i32): User? {
+  if (id === 1) {
+    return { name: "ada", nickname: "countess" };
+  }
+  return null;
+}
+
+function main() {
+  // prints: start
+  console.log("start");
+  // stops: null-value
+  console.log(find(2)!.name);
+}

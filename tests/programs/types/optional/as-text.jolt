@@ -1,0 +1,8 @@
+// types #optional: a `T?` is not joined into a string
+function main() {
+  const name: string? = null;
+  // error: invalid-operand
+  console.log("hello " + name);
+  // error: invalid-operand
+  console.log(`hello ${name}`);
+}

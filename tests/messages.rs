@@ -246,3 +246,43 @@ error[missing-field]: a `Point` has `y`, and this object does not give it
 ";
     assert_eq!(found, expected);
 }
+
+// types #optional
+#[test]
+fn a_value_that_may_be_null_is_shown_with_the_ways_to_use_it() {
+    let found = messages(
+        "\
+type User = { name: string };
+
+function find(id: i32): User? {
+  return null;
+}
+
+function main() {
+  const user = find(1);
+  console.log(user.name);
+  const count: number? = null;
+  const total: number = count;
+}
+",
+    );
+    let expected = "\
+error[may-be-null]: `user` may be `null`, and `null` has no field `name`
+ --> main.jolt:9:15
+  |
+9 |   console.log(user.name);
+  |               ^^^^ this is a `User?`
+  |
+help: check it first, as in `if (user !== null)`, or read the field with `?.`
+
+error[type-mismatch]: expected a `number`, found a `number?`
+  --> main.jolt:11:25
+   |
+11 |   const total: number = count;
+   |                ------ `total` is declared as a `number`
+   |                         ^^^^^ this is a `number?`
+   |
+help: check it against `null` first, or give a value to use in its place with `??`
+";
+    assert_eq!(found, expected);
+}

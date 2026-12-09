@@ -1,0 +1,5 @@
+// types #optional: a variable that starts as `null` needs its type
+function main() {
+  // error: null-needs-type
+  let best = null;
+}
