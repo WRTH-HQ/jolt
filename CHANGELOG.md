@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.10
+
+A review of borrowed results found programs the compiler accepted and then
+ran wrongly, and this release closes them: a function no longer returns as
+a borrow a name that can stand for one of its own objects, a result
+borrowed from a `null` argument stays readable after the caller returns,
+and a call that changes a source is reported when it is also passed a
+number read through the borrow. A check on a result name now survives a
+change to one of that name's own fields.
+
+fix:
+- keep a borrow of `null` in a place that lasts (6282fc4)
+- return a borrow only of what was passed (504e558)
+- take a result for a borrow only when it is one (fc5094f)
+
+test:
+- borrowed results at their edges (6e4c9f2)
+
+docs:
+- say when a named result is returned as a borrow (3fe0077)
+
 ## v0.2.9
 
 An object picked with `? :` or `??` between objects that have a name is
