@@ -86,6 +86,7 @@ impl<'ctx> Generator<'ctx, '_> {
             (Type::StringSet(_), Type::String) => self.string_of_set(value),
             (_, Type::Union(_)) => self.in_union(value, from, to),
             (Type::Null, Type::Optional(_)) => Ok(self.null(to)),
+            (Type::Optional(_), Type::Optional(_)) => self.widen_optional(value, from, to),
             (_, Type::Optional(optional)) => {
                 let value = self.widen(value, from, self.types.inner(optional))?;
                 self.some(value, to)

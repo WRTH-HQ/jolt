@@ -362,6 +362,36 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value().into_int_value())
     }
 
+    /// `value`, of the optional type `from`, as the optional type `to`,
+    /// which holds every value that `from` does.
+    // types #optional
+    pub(super) fn widen_optional(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        from: Type,
+        to: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let function = self.function();
+        let there = self.context.append_basic_block(function, "there");
+        let after = self.context.append_basic_block(function, "after");
+        let present = self.is_present(value, from)?;
+        let start = self.builder.get_insert_block().expect("inside a function");
+        self.builder
+            .build_conditional_branch(present, there, after)?;
+
+        self.builder.position_at_end(there);
+        let inside = self.unwrapped(value, from)?;
+        let inside = self.widen(inside, self.inner(from), self.inner(to))?;
+        let wider = self.some(inside, to)?;
+        let there_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let result = self.builder.build_phi(self.llvm_type(to), "wider")?;
+        result.add_incoming(&[(&self.null(to), start), (&wider, there_end)]);
+        Ok(result.as_basic_value())
+    }
+
     /// Runs `then` on the value inside `value`, of the optional type `ty`,
     /// when it is not `null`.
     pub(super) fn when_present(
