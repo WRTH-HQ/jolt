@@ -1,6 +1,7 @@
 # Jolt
 
-Status: early. The parser and the formatter exist; nothing can be run yet.
+Status: early. The parser, the formatter and the first part of the type
+checker exist; nothing can be run yet.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
@@ -63,6 +64,7 @@ larger: no garbage collector runs, the file's memory is released the moment
 | Document | Covers |
 | -------- | ------ |
 | [Decisions](docs/decisions.md) | What is fixed, what was decided and why. Start here |
+| [Basics](docs/basics.md) | Names, variables, functions, operators |
 | [Types](docs/types.md) | `string`, `number`, sized integers, `T?`, unions, conditions |
 | [Objects](docs/objects.md) | Objects, interfaces, classes, generics, equality |
 | [Ownership](docs/ownership.md) | How memory is managed without a garbage collector |
@@ -131,7 +133,7 @@ Deadlocks and reference cycles between `Shared` objects are not prevented,
 as in Rust and Go.
 
 These are goals of a design that has been reviewed on paper three times.
-Only its syntax is built so far. Every review found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
+Only its syntax and the first type checks are built so far. Every review found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
 
 ## Building
 
@@ -155,5 +157,7 @@ cargo run -- fmt path/to/file.jolt
 
 Syntax highlighting for VS Code is in [`editors/vscode`](editors/vscode).
 
-`check` reads each file and reports its syntax errors. The tests are the
-Jolt programs under [`tests/`](tests), one folder per rule of the docs.
+`check` reports what is wrong in each file: syntax, names and types. The
+type checker handles `number`, `boolean`, `string` and functions so far, and
+says so when a file uses more. The tests are the Jolt programs under
+[`tests/`](tests), one folder per rule of the docs.
