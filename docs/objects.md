@@ -31,7 +31,9 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
 - **An object written where a type is asked for is checked against that
   type**, field by field, so `{ x: 1 }` for a `{ x: i32 }` makes `x` an
   `i32`. Where no type is asked for, the object's type is made from its
-  fields, and a whole-number literal in a field is a `number`.
+  fields, and a whole-number literal in a field is a `number`. A field
+  written as a name alone takes the value of that name: `{ x, y }` is
+  `{ x: x, y: y }`.
 - **Stored inline.** An object is its fields laid out side by side, with no
   hidden header and no heap allocation of its own. A `Point[]` of 1000
   elements is one block of 16,000 bytes.
