@@ -169,11 +169,10 @@ impl Checker<'_> {
                 self.conversions.insert(id, expected);
                 true
             }
-            // What may be `null` fits what may be `null` where the values
-            // fit. An object stays the type it is kept as.
+            // types #optional
             (Type::Optional(from), Type::Optional(to)) => {
                 let (from, to) = (self.optionals.inner(from), self.optionals.inner(to));
-                let fits = !self.holds_object(found) && self.fit(id, from, to);
+                let fits = self.fit(id, from, to);
                 if fits {
                     self.conversions.insert(id, expected);
                 }
