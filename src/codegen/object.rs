@@ -10,8 +10,9 @@ use crate::types::{Object, Type};
 
 use super::generator::{Built, Generator};
 
-/// An object made for one use, to let go of after it.
-pub(super) type Temporary<'ctx> = Option<(BasicValueEnum<'ctx>, Type)>;
+/// An object made for one use, to let go of after it: where it is kept,
+/// and its type.
+pub(super) type Temporary<'ctx> = Option<(PointerValue<'ctx>, Type)>;
 
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn object_type(&self, object: Object) -> StructType<'ctx> {
@@ -115,16 +116,19 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = self.value(id)?;
                 let place = self.room(ty)?;
                 self.builder.build_store(place, value)?;
-                Ok((place, Some((value, ty))))
+                Ok((place, Some((place, ty))))
             }
         }
     }
 
+    /// Lets go of what a temporary holds now, which a function that was
+    /// lent it may have changed.
     pub(super) fn release_temporary(&mut self, temporary: Temporary<'ctx>) -> Built<()> {
-        match temporary {
-            Some((value, ty)) => self.release(value, ty),
-            None => Ok(()),
-        }
+        let Some((place, ty)) = temporary else {
+            return Ok(());
+        };
+        let held = self.builder.build_load(self.llvm_type(ty), place, "held")?;
+        self.release(held, ty)
     }
 
     /// Where the object a function is lent as the argument `id` is kept.
@@ -142,7 +146,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let value = self.value(id)?;
         let place = self.room(ty)?;
         self.builder.build_store(place, value)?;
-        Ok((place, Some((value, ty))))
+        Ok((place, Some((place, ty))))
     }
 
     /// Where the variable named by `id` is kept, and its type.
