@@ -1,0 +1,9 @@
+// types #union-types: `===` with a string a union does not hold is an error
+type Size = "auto" | number;
+
+function is_none(size: Size): boolean {
+  // error: type-mismatch
+  return size === "none";
+}
+
+function main() {}

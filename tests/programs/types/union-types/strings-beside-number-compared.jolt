@@ -1,0 +1,11 @@
+// types #union-types: two unions with a set of strings are compared with `===`
+type Size = "auto" | number;
+
+function same(a: Size, b: Size): boolean {
+  return a === b;
+}
+
+function main() {
+  // prints: true false true false
+  console.log(same("auto", "auto"), same(3, "auto"), same(3, 3), same(3, 4));
+}

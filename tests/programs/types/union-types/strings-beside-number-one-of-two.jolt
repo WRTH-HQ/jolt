@@ -1,0 +1,13 @@
+// types #union-types: `===` with one of several strings shows a string and rules none out
+type Width = "auto" | "full" | number;
+
+function name(width: Width): string {
+  if (width === "auto") {
+    return width;
+  }
+  // error: type-mismatch
+  const pixels: number = width;
+  return "other";
+}
+
+function main() {}

@@ -1,0 +1,18 @@
+// types #union-types: a `switch` on a union has a case for a string of its set
+type Width = "auto" | "full" | number;
+
+function name(width: Width): string {
+  switch (width) {
+    case "auto":
+      return "automatic";
+    case "full":
+      return "all of it";
+    default:
+      return "some";
+  }
+}
+
+function main() {
+  // prints: automatic all of it some
+  console.log(name("auto"), name("full"), name(3));
+}

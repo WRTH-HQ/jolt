@@ -1,0 +1,23 @@
+// types #union-types: `===` with the only string of a union's set narrows both ways
+type Size = "auto" | number;
+
+function pixels(size: Size, whole: number): number {
+  if (size === "auto") {
+    return whole;
+  }
+  return size;
+}
+
+function text(size: Size): string {
+  if (size !== "auto") {
+    return `${size + 1}px`;
+  }
+  return size + "!";
+}
+
+function main() {
+  // prints: 100 40
+  console.log(pixels("auto", 100), pixels(40, 100));
+  // prints: auto! 42px
+  console.log(text("auto"), text(41));
+}

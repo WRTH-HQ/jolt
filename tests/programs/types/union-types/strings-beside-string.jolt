@@ -1,0 +1,12 @@
+// types #union-types: a set of strings beside `string` is `string`
+type Name = "auto" | string;
+
+function shout(name: Name): string {
+  return name + "!";
+}
+
+function main() {
+  const any = "any" + "thing";
+  // prints: auto! anything!
+  console.log(shout("auto"), shout(any));
+}

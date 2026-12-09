@@ -1,0 +1,10 @@
+// types #union-types: a string that is not one of a union's strings does not fit
+type Size = "auto" | number;
+
+function main() {
+  // error: type-mismatch
+  const size: Size = "full";
+  const text = "auto";
+  // error: type-mismatch
+  const other: Size = text;
+}
