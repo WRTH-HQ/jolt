@@ -188,6 +188,7 @@ principle it follows.
 | `readonly` in a type | A `readonly` field and one that is not are different fields, so the two object types differ. | Otherwise a function taking the plain type could write the field (3). |
 | Objects before the ownership rules | An object that has a name can be read, changed, compared, passed to a function, and returned by the function that declared it. A second name for it and every other move are reported as not built. | Nothing that is accepted can free an object twice or use it after it is freed, with no ownership checker to say so yet (3). |
 | The memory check | A program run with `JOLT_CHECK_MEMORY` set ends with exit code 71 when a string it made was never freed, or was used after it was freed. The tests run every program this way. | No memory bug is the compiler's promise, so its own tests look for one in every program they run (3). |
+| Deeply nested code | Read a few thousand levels deep. Past that it is the error `nested-too-deep`. | Every step of the compiler goes as deep as the code does. With no limit, long generated code would stop the compiler itself, with no place and no fix named. |
 | Compiler structure | Syntax trees and graphs live in arrays and refer to each other by index, not by pointer. | Rust asks for this anyway, and it is the shape `Pool` and `Handle` give in Jolt, so the later rewrite keeps the structure. |
 
 ## Adopted from other languages

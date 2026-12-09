@@ -56,6 +56,11 @@ system stopped, as it does after a memory fault, has no exit code: `jolt
 run` says so with the number of the signal, and ends with 128 plus that
 number.
 
+Code may nest a few thousand levels deep: blocks inside blocks, brackets
+inside brackets, and the operators of one long chain, which nest as well.
+Past that, every command reports `nested-too-deep` at the place where the
+code goes deeper, and none of them reads further.
+
 ## Formatting
 
 `jolt fmt` rewrites a file in one layout. There is nothing to configure, so
