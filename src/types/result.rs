@@ -39,7 +39,7 @@ impl Checker<'_> {
         };
         let path = self.lent_path(value).filter(|_| self.holds_object(found));
         let is_local = path.is_some();
-        if path.is_some_and(of_parameter) {
+        if path.is_some_and(of_parameter) || self.borrowed_call_in(value).is_some() {
             body.returns.borrowed.push(value);
         } else if is_local || self.is_new_object(value) {
             body.returns.owned.push(value);
@@ -105,7 +105,7 @@ impl Checker<'_> {
             );
             return;
         }
-        let path = self.lent_path(value).expect("a borrow names a place");
+        let path = self.read_path(value).expect("a borrow names a place");
         let has_default = self.first_names(&path).into_iter().any(|place| {
             let parameter = self.flows.parameter(place.path.root);
             parameter.is_some_and(|(function, index)| {
@@ -151,6 +151,9 @@ impl Checker<'_> {
         args: &[Argument],
         result: Type,
     ) -> Type {
+        if let Some(name) = self.names.result(id) {
+            self.variables.insert(name, result);
+        }
         let from = self.flows.result_from(function);
         if from.is_empty() || !self.holds_object(result) {
             return result;
@@ -174,13 +177,10 @@ impl Checker<'_> {
                 continue;
             }
             let span = self.tree.expr_span(argument.value);
-            if self.borrowed_call_in(argument.value).is_some() {
-                continue;
-            }
-            if self.lent_path(argument.value).is_none() {
-                self.unbuilt(span, "borrowing from an object made for the call");
-            } else if self.conversions.contains_key(&argument.value) {
+            if self.conversions.contains_key(&argument.value) {
                 self.unbuilt(span, "borrowing from an object lent as a wider type");
+            } else if self.read_from(argument.value).is_empty() {
+                self.unbuilt(span, "borrowing from an object made for the call");
             }
         }
         result
@@ -215,7 +215,7 @@ impl Checker<'_> {
         let Some(Expr::Call { args, .. }) = call else {
             return Vec::new();
         };
-        let paths = args.iter().filter_map(|arg| self.lent_path(arg.value));
+        let paths = args.iter().flat_map(|arg| self.read_from(arg.value));
         paths.collect()
     }
 
@@ -230,17 +230,21 @@ impl Checker<'_> {
     ) {
         let span = self.tree.expr_span(id);
         let what = match taker {
-            Taker::Constant(_) if id == call => {
+            Taker::Constant(name) => {
                 let found = self.exprs.get(&id).map(|&found| self.resolve(found));
-                if found == Some(self.resolve(ty)) {
+                if found != Some(self.resolve(ty)) {
+                    "a second name of a wider type than its object"
+                } else if !self.flows.has_origin(name) {
+                    "a second name declared outside a function"
+                } else {
                     return;
                 }
-                "a second name of a wider type than its object"
             }
-            Taker::Constant(_) => "a second name for a part of a borrowed result",
             Taker::Declaration => "a second name declared with `let`",
             Taker::Default => "a default that is an object with a name",
-            Taker::Return => "returning the result of a function that returns a borrow",
+            // Whether the function was passed what the result borrows
+            // from is a question for the ownership rules.
+            Taker::Return => return,
             Taker::Place => {
                 self.moved_out_of_borrow(id, call);
                 return;

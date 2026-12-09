@@ -22,9 +22,13 @@ impl Path {
     }
 
     /// The path as the program writes it: `order.customer`.
+    /// The result of a call that has no name is written `find(…)`.
     pub(crate) fn text(&self, tree: &Tree, names: &Names) -> String {
-        let root = names.variable(self.root).name.symbol;
-        let mut text = tree.text(root).to_owned();
+        let root = names.variable(self.root);
+        let mut text = tree.text(root.name.symbol).to_owned();
+        if root.is_result {
+            text.push_str("(…)");
+        }
         for &field in &self.fields {
             text.push('.');
             text.push_str(tree.text(field));
@@ -58,18 +62,33 @@ impl Path {
     /// holds.
     // ownership #2
     pub(crate) fn held_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
+        Self::reached_by(tree, names, id, false)
+    }
+
+    /// The path of the place an expression reads its value from: the one
+    /// it holds, or one in the result of a call, which has a variable to
+    /// stand for it.
+    // ownership #3
+    pub(crate) fn read_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
+        Self::reached_by(tree, names, id, true)
+    }
+
+    fn reached_by(tree: &Tree, names: &Names, id: ExprId, in_results: bool) -> Option<Self> {
         match tree.expr(id) {
+            Expr::Call { .. } if in_results => names.result(id).map(Self::variable),
             Expr::Postfix {
                 op: PostfixOp::NonNull,
                 operand: inner,
             }
-            | Expr::Assign { target: inner, .. } => Self::held_by(tree, names, *inner),
+            | Expr::Assign { target: inner, .. } => {
+                Self::reached_by(tree, names, *inner, in_results)
+            }
             Expr::Member {
                 object,
                 name,
                 optional: false,
             } => {
-                let mut path = Self::held_by(tree, names, *object)?;
+                let mut path = Self::reached_by(tree, names, *object, in_results)?;
                 path.fields.push(name.symbol);
                 Some(path)
             }

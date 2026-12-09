@@ -8,11 +8,16 @@ use crate::syntax::{ExprId, FunctionId, Name, PatternId, StmtId, TypeId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VariableId(u32);
 
-/// A `const`, a `let`, a parameter or any other name a pattern binds.
+/// A `const`, a `let`, a parameter or any other name a pattern binds, or
+/// the result of a call of a function, which is given the function's name
+/// so that its place can be followed as a variable's is.
 #[derive(Debug, Clone, Copy)]
 pub struct Variable {
     pub name: Name,
     pub is_const: bool,
+    /// Whether this is the result of a call and not a name the program
+    /// declares.
+    pub is_result: bool,
 }
 
 /// What a name in an expression refers to.
@@ -142,6 +147,7 @@ pub struct Names {
     uses: HashMap<ExprId, Definition>,
     type_uses: HashMap<TypeId, TypeDefinition>,
     bindings: HashMap<PatternId, VariableId>,
+    results: HashMap<ExprId, VariableId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -165,6 +171,13 @@ impl Names {
         self.bindings.get(&pattern).copied()
     }
 
+    /// The variable that stands for the result of the call `call`, when
+    /// it calls a function of the file by its name.
+    // ownership #3
+    pub fn result(&self, call: ExprId) -> Option<VariableId> {
+        self.results.get(&call).copied()
+    }
+
     pub fn variable(&self, id: VariableId) -> &Variable {
         &self.variables[id.0 as usize]
     }
@@ -172,6 +185,15 @@ impl Names {
     pub(super) fn add_variable(&mut self, variable: Variable) -> VariableId {
         self.variables.push(variable);
         VariableId(self.variables.len() as u32 - 1)
+    }
+
+    pub(super) fn name_result(&mut self, call: ExprId, function: Name) {
+        let variable = self.add_variable(Variable {
+            name: function,
+            is_const: true,
+            is_result: true,
+        });
+        self.results.insert(call, variable);
     }
 
     pub(super) fn bind(&mut self, pattern: PatternId, variable: VariableId) {

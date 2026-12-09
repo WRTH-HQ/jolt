@@ -117,6 +117,13 @@ impl Checker<'_> {
         Path::held_by(self.tree, self.names, id)
     }
 
+    /// The path of the place `id` reads its value from, where a call's
+    /// result stands for a place too.
+    // ownership #3
+    pub(super) fn read_path(&self, id: ExprId) -> Option<Path> {
+        Path::read_by(self.tree, self.names, id)
+    }
+
     /// The places `path` can name, each written from the variable its
     /// object was first named with: after `const home = user.home`,
     /// `home.city` is `user.home.city`. A change through one name is a
@@ -510,7 +517,7 @@ impl Checker<'_> {
             .iter()
             .enumerate()
             .filter(move |(param, _)| self.flows.changed(function, *param).is_some());
-        changed.filter_map(|(_, argument)| self.lent_path(argument.value))
+        changed.filter_map(|(_, argument)| self.read_path(argument.value))
     }
 
     /// Reports a read of a variable that was declared without a value
@@ -1058,7 +1065,7 @@ impl Checker<'_> {
     }
 
     fn changes_in_target(&self, target: ExprId, changes: &mut Changes) {
-        if let Some(path) = self.lent_path(target) {
+        if let Some(path) = self.read_path(target) {
             self.assigned(changes, &path);
         }
         self.changes_in_expr(target, changes);

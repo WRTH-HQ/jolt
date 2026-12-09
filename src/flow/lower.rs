@@ -93,7 +93,7 @@ impl Lowering<'_> {
     }
 
     fn path(&self, id: ExprId) -> Option<Path> {
-        Path::held_by(self.tree, self.names, id)
+        Path::read_by(self.tree, self.names, id)
     }
 
     fn stmt(&mut self, id: StmtId) {
@@ -117,6 +117,16 @@ impl Lowering<'_> {
                     let Some(init) = declarator.init else {
                         continue;
                     };
+                    if let (VariableKind::Const, Some(name), Expr::Call { callee, args, .. }) =
+                        (kind, variable, self.tree.expr(init))
+                    {
+                        if let Some(call) = self.call(*callee, args) {
+                            let at = init;
+                            self.step(Step::NamedResult { name, call, at });
+                        }
+                        self.declared(name);
+                        continue;
+                    }
                     if let (VariableKind::Const, Some(name), Some(path)) =
                         (kind, variable, self.path(init))
                     {
@@ -126,15 +136,6 @@ impl Lowering<'_> {
                             path,
                             at: init,
                         });
-                        self.declared(name);
-                        continue;
-                    }
-                    if let (VariableKind::Const, Some(name), Expr::Call { callee, args, .. }) =
-                        (kind, variable, self.tree.expr(init))
-                        && let Some(call) = self.call(*callee, args)
-                    {
-                        let at = init;
-                        self.step(Step::NamedResult { name, call, at });
                         self.declared(name);
                         continue;
                     }
@@ -352,7 +353,7 @@ impl Lowering<'_> {
             | Expr::Postfix {
                 op: PostfixOp::Increment | PostfixOp::Decrement,
                 operand,
-            } => self.assigned(*operand, None),
+            } => self.assigned(*operand, None, false),
             Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => self.value(*operand),
             Expr::Binary {
                 op: BinaryOp::And | BinaryOp::Or | BinaryOp::NullishOr,
@@ -444,16 +445,24 @@ impl Lowering<'_> {
             Expr::Postfix { operand: inner, .. } | Expr::Member { object: inner, .. } => {
                 self.place(*inner);
             }
+            // ownership #3
+            Expr::Call { callee, args, .. } => {
+                let call = self.call(*callee, args);
+                if let (Some(name), Some(call)) = (self.names.result(id), call) {
+                    self.step(Step::NamedResult { name, call, at: id });
+                    self.declared(name);
+                }
+            }
             Expr::Assign { op, target, value } => match op {
-                AssignOp::Assign => self.assigned(*target, Some(*value)),
+                AssignOp::Assign => self.assigned(*target, Some(*value), false),
                 AssignOp::Binary(BinaryOp::NullishOr | BinaryOp::And | BinaryOp::Or) => {
                     self.value(*target);
-                    self.maybe(|lowering| lowering.assigned(*target, Some(*value)));
+                    self.maybe(|lowering| lowering.assigned(*target, Some(*value), true));
                 }
                 AssignOp::Binary(_) => {
                     self.value(*target);
                     self.value(*value);
-                    self.assigned(*target, None);
+                    self.assigned(*target, None, true);
                 }
             },
             _ => {}
@@ -461,10 +470,11 @@ impl Lowering<'_> {
     }
 
     /// The steps of giving `target` a value: `value` when it is written,
-    /// and one worked out already when not.
-    fn assigned(&mut self, target: ExprId, value: Option<ExprId>) {
+    /// and one worked out already when not. `found` is whether the steps
+    /// that find the target's place are taken already.
+    fn assigned(&mut self, target: ExprId, value: Option<ExprId>, found: bool) {
         let path = self.path(target);
-        if path.is_some() {
+        if path.is_some() && !found {
             self.place(target);
         }
         if let Some(value) = value {
@@ -476,6 +486,7 @@ impl Lowering<'_> {
                 at: Some(target),
             }),
             Some(path) => self.step(Step::Change { path, at: target }),
+            None if found => {}
             None => {
                 if let Expr::Member { object, .. } = self.tree.expr(target) {
                     self.value(*object);

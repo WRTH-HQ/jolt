@@ -647,7 +647,7 @@ impl Checker<'_> {
                 if fits {
                     self.takes(value, target_ty, Taker::Place);
                 }
-                self.given(body, self.lent_path(target), declared, value);
+                self.given(body, self.read_path(target), declared, value);
             }
             AssignOp::Binary(op @ (BinaryOp::And | BinaryOp::Or)) => {
                 self.condition(body, target, Asked::Logical(op));
@@ -819,14 +819,6 @@ impl Checker<'_> {
     // objects #objects
     fn field_target(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
         let ty = self.object_of_field(body, object, name);
-        // ownership #3
-        if self.borrowed_call_in(object).is_some() {
-            let span = self.tree.expr_span(object);
-            return self.unbuilt(
-                span,
-                "changing an object through the result of a call that is given no name",
-            );
-        }
         // types #union-types
         if self.is_told_by(ty, name.symbol) {
             self.telling_field_assigned(object, ty, name);
@@ -835,7 +827,7 @@ impl Checker<'_> {
         let Some(field) = self.field_used(object, ty, name, Used::Assigned) else {
             return Type::Error;
         };
-        if !self.is_place(object) {
+        if !self.is_place(object) && self.borrowed_call_in(object).is_none() {
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::NotAssignable,
                 "a field of an object that has no name cannot be assigned".to_owned(),

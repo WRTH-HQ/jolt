@@ -358,12 +358,11 @@ impl<'a> Tracker<'a> {
                 Step::NamedResult { name, at, .. } if *name == result => Some(*at),
                 _ => None,
             });
-            if let Some(declared) = declared {
+            let declared = declared.map(|declared| self.tree.expr_span(declared));
+            if let Some(declared) = declared.filter(|&declared| declared != moved_at) {
                 let result = self.path_text(&Path::variable(result));
-                diagnostic = diagnostic.with_secondary(
-                    self.tree.expr_span(declared),
-                    format!("`{result}` borrows from {from} here"),
-                );
+                diagnostic = diagnostic
+                    .with_secondary(declared, format!("`{result}` borrows from {from} here"));
             }
             if let Into::Function(function, kept) = &moved.into {
                 let function = self.function_name(*function);

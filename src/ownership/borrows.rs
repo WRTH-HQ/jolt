@@ -256,7 +256,10 @@ impl Checker<'_> {
             .map(|number| &self.borrows[number])
             .find(|borrow| {
                 let allowed = through.contains(&borrow.name);
-                let harms = borrow.changes || !matches!(access, Access::Read);
+                // A result with no name is used once, and what is worked
+                // out before that may read what it borrows from.
+                let exclusive = borrow.changes && !self.names.variable(borrow.name).is_result;
+                let harms = exclusive || !matches!(access, Access::Read);
                 overlap(&places, &borrow.sources) && !allowed && harms
             })?;
         // Two names for one object in one call are reported as passed
@@ -333,9 +336,11 @@ impl Checker<'_> {
         let declared = self.tree.expr_span(borrow.declared_with);
         let mut diagnostic = Diagnostic::new(error, message, span, label.to_owned())
             .with_secondary(declared, format!("`{name}` {borrows} {source} here"));
+        let is_result = self.names.variable(borrow.name).is_result;
         let later = |&&used: &&ExprId| self.tree.expr_span(used).start > span.start;
         let used = borrow.uses.iter().find(later).or(borrow.uses.first());
-        if let Some(&used) = used {
+        // A result with no name is used where the call stands.
+        if let Some(&used) = used.filter(|_| !is_result) {
             let used = self.tree.expr_span(used);
             diagnostic = diagnostic.with_secondary(used, format!("`{name}` is used here"));
         }
@@ -347,7 +352,11 @@ impl Checker<'_> {
                 span: Span::new(declared.end, declared.end),
                 replacement: ".clone()".to_owned(),
             };
-            let help = format!("to keep `{name}` apart from {source}, declare it with a copy");
+            let help = if is_result {
+                format!("to keep `{name}` apart from {source}, use a copy of it")
+            } else {
+                format!("to keep `{name}` apart from {source}, declare it with a copy")
+            };
             diagnostic = diagnostic.with_fix(help, vec![edit]);
         } else if matches!(access, Access::Read | Access::Change)
             && let Some(replacement) = self.through(written, at, borrow)

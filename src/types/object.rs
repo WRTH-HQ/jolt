@@ -777,11 +777,13 @@ impl Checker<'_> {
             }
             let span = self.tree.expr_span(argument.value);
             let Some(path) = self.lent_path(argument.value) else {
-                let what = match self.borrowed_call_in(argument.value) {
-                    Some(_) => "passing on the result of a function that returns a borrow",
-                    None => "passing an object picked with `?.`, `? :` or `??`",
-                };
-                self.unbuilt(span, what);
+                // ownership #3
+                // What a borrowed result is protected from while the
+                // other arguments are worked out is a question for the
+                // ownership rules.
+                if self.borrowed_call_in(argument.value).is_none() {
+                    self.unbuilt(span, "passing an object picked with `?.`, `? :` or `??`");
+                }
                 continue;
             };
             let later = args[index + 1..].iter().map(|later| later.value);

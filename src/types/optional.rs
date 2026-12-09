@@ -274,7 +274,7 @@ impl Checker<'_> {
             return Type::Error;
         };
         self.takes(value, inner, Taker::Place);
-        self.given_if_null(body, self.lent_path(target), ty == inner);
+        self.given_if_null(body, self.read_path(target), ty == inner);
         ty
     }
 

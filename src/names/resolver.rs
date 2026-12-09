@@ -197,7 +197,11 @@ impl Resolver<'_> {
     }
 
     fn declare_variable(&mut self, name: Name, is_const: bool, declared: bool) {
-        let variable = self.names.add_variable(Variable { name, is_const });
+        let variable = self.names.add_variable(Variable {
+            name,
+            is_const,
+            is_result: false,
+        });
         self.declare(name, Definition::Variable(variable), declared);
     }
 
@@ -208,6 +212,7 @@ impl Resolver<'_> {
                 let variable = self.names.add_variable(Variable {
                     name: *name,
                     is_const,
+                    is_result: false,
                 });
                 self.names.bind(pattern, variable);
                 self.declare(*name, Definition::Variable(variable), declared);
@@ -752,6 +757,16 @@ impl Resolver<'_> {
                 args,
             } => {
                 self.expr(*callee);
+                // ownership #3
+                if let (Expr::Call { .. }, Expr::Name(symbol), Some(Definition::Function(_))) = (
+                    self.tree.expr(id),
+                    self.tree.expr(*callee),
+                    self.names.definition(*callee),
+                ) {
+                    let span = self.tree.expr_span(*callee);
+                    let symbol = *symbol;
+                    self.names.name_result(id, Name { symbol, span });
+                }
                 for &ty in type_args {
                     self.ty(ty);
                 }
