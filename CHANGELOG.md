@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.23
+
+A value that may be `null` now goes where a wider one is asked for: an
+`i32?` becomes a `number?` or an `i64?` as an `i32` becomes a `number` or
+an `i64`, and the two can be compared. Before, the value had to be checked
+for `null` first.
+
+feat:
+- optional fits a wider optional (cb819b3)
+
+test:
+- optional fits a wider optional (e1c3eeb)
+
+docs:
+- a T? fits a wider U? (3adea19)
+
 ## v0.1.22
 
 Three messages a review found inaccurate now say what is true: `<` on an
