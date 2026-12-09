@@ -319,6 +319,8 @@ name.length;                      // ok: `name` is a string here
   with `null` are compile errors when the type of `x` is not a `T?`. Each
   would do nothing. On a `T?` they are always allowed, narrowed or not,
   and so is `if (user)` on an object that may be `null`.
+- **Fitting.** A `T?` goes where a `U?` is asked for when a `T` goes where
+  a `U` is: an `i32?` becomes a `number?` as an `i32` becomes a `number`.
 - **Comparing.** `a === b` on two `T?` values is true when both are `null`,
   or when neither is and the two values are equal. A `T?` is compared with
   a `T` the same way.
