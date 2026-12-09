@@ -1,0 +1,7 @@
+// low-level #integer-arithmetic: shifting by a number below zero stops the program
+function main() {
+  let level: u64 = 256;
+  let places: i32 = -1;
+  // stops: shift-too-far
+  level >>= places;
+}

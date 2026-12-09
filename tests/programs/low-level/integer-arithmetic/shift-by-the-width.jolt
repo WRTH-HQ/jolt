@@ -1,0 +1,10 @@
+// low-level #integer-arithmetic: shifting by the width of the type stops the program
+function main() {
+  const size: u32 = 1;
+  let places: u8 = 31;
+  // prints: 2147483648
+  console.log(size << places);
+  places += 1;
+  // stops: shift-too-far
+  console.log(size << places);
+}

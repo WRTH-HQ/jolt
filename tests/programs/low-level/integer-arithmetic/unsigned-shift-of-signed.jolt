@@ -1,0 +1,11 @@
+// low-level #integer-arithmetic: `>>>` is for unsigned types only
+function main() {
+  const signed: i32 = -1;
+  // error: invalid-operand
+  const a = signed >>> 1;
+  let level: i8 = 4;
+  // error: invalid-operand
+  level >>>= 1;
+  const size: u32 = 8;
+  const fine = size >>> 1;
+}

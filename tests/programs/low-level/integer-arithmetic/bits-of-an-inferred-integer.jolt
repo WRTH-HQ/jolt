@@ -1,0 +1,19 @@
+// low-level #integer-arithmetic: a bit operator on a variable whose integer type was inferred
+function next(n: u32): u32 {
+  return n + 1;
+}
+
+function main() {
+  let i = 0;
+  i = next(i);
+  // error: invalid-operand
+  const a = i | 1;
+  let flags = 0;
+  const mask: u32 = 4;
+  // error: invalid-operand
+  flags |= mask;
+  const one = 1;
+  // error: invalid-operand
+  const b: u32 = one << 2;
+  const fine = (i as u32) | 1;
+}

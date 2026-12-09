@@ -1,0 +1,10 @@
+// low-level #integer-arithmetic: a shift drops the bits moved past either end
+function main() {
+  const mask: u8 = 0b1111_0000;
+  const signed: i32 = -16;
+  const size: usize = 1;
+  // prints: 192 15 15 -4 61440 4096
+  console.log(mask << 2, mask >> 4, mask >>> 4, signed >> 2, (mask as u32) << 8, size << 12);
+  // prints: 9223372036854775808 -128
+  console.log(1 as u64 << 63, 1 as i8 << 7);
+}
