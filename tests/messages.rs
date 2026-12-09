@@ -215,3 +215,34 @@ error[type-mismatch]: expected a `boolean`, found an integer
 ";
     assert_eq!(found, expected);
 }
+
+// objects #objects
+#[test]
+fn an_object_type_is_named_by_its_declaration_or_by_its_fields() {
+    let found = messages(
+        "\
+type Point = { x: number; y: number };
+
+function main() {
+  const p: Point = { x: 1, y: 2 };
+  const small: { x: number } = p;
+  const q: Point = { x: 1 };
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected an object `{ x: number }`, found a `Point`
+ --> main.jolt:5:32
+  |
+5 |   const small: { x: number } = p;
+  |                ------------- `small` is declared as an object `{ x: number }`
+  |                                ^ this is a `Point`
+
+error[missing-field]: a `Point` has `y`, and this object does not give it
+ --> main.jolt:6:20
+  |
+6 |   const q: Point = { x: 1 };
+  |                    ^^^^^^^^ `y` missing
+";
+    assert_eq!(found, expected);
+}
