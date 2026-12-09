@@ -1,0 +1,19 @@
+// ownership #6: a closure that keeps a copy of a variable is passed to a function that calls it in a loop
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function repeat(times: number, run: () => void) {
+  for (let i = 0; i < times; i += 1) {
+    run();
+  }
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  repeat(2, () => {
+    team.lead = ada.clone();
+  });
+  // prints: ada ada
+  console.log(team.lead?.name ?? "nobody", ada.name);
+}

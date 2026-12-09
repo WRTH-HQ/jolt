@@ -1,0 +1,18 @@
+// ownership #6: a closure that moves a variable away is not passed to a second call
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function once(run: () => void) {
+  run();
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  const hire = () => {
+    team.lead = ada;
+  };
+  once(hire);
+  // error: used-after-move
+  once(hire);
+}

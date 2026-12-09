@@ -2081,3 +2081,86 @@ error[type-mismatch]: expected a `(number) => void`, found a `(string) => void`
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #6
+#[test]
+fn a_keeping_closure_passed_where_it_runs_twice_shows_the_second_call() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function repeat(times: number, run: () => void) {
+  for (let i = 0; i < times; i += 1) {
+    run();
+  }
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: \"ada\", age: 36 };
+  repeat(1, () => {
+    team.lead = ada;
+  });
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: the function passed to `repeat` keeps `ada`, so it can run once, and `repeat` can call it more than once
+  --> main.jolt:13:13
+   |
+ 6 |     run();
+   |     --- `repeat` can call it again here
+  ...
+13 |   repeat(1, () => {
+   |             ^^^^^^^ passed here
+14 |     team.lead = ada;
+   |                 --- the function passed to `repeat` keeps it here
+   |
+help: to keep `ada`, have the function passed to `repeat` keep a copy of it
+   |
+14 |     team.lead = ada.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_use_after_a_keeping_closure_is_passed_is_fixed_in_the_closure() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function once(run: () => void) {
+  run();
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: \"ada\", age: 36 };
+  once(() => {
+    team.lead = ada;
+  });
+  console.log(ada.name);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `ada` is used after it moved into the function passed to `once`
+  --> main.jolt:14:15
+   |
+11 |   once(() => {
+   |        ------- `ada` moves here
+12 |     team.lead = ada;
+   |                 --- the function passed to `once` keeps it here
+  ...
+14 |   console.log(ada.name);
+   |               ^^^^^^^^ used after the move
+   |
+help: to keep `ada`, have the function passed to `once` keep a copy of it
+   |
+12 |     team.lead = ada.clone();
+";
+    assert_eq!(found, expected);
+}

@@ -1,0 +1,17 @@
+// ownership #6: a closure that moves a variable away is passed to a function that calls it once
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function once(run: () => void) {
+  run();
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  once(() => {
+    team.lead = ada;
+  });
+  // prints: ada
+  console.log(team.lead?.name ?? "nobody");
+}

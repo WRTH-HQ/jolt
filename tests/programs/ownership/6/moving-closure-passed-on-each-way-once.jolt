@@ -1,0 +1,25 @@
+// ownership #6: a function that calls its callback once on each way through its code calls it once
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function once(run: () => void) {
+  run();
+}
+
+function last(left: number, run: () => void) {
+  if (left > 0) {
+    last(left - 1, run);
+  } else {
+    once(run);
+  }
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  last(3, () => {
+    team.lead = ada;
+  });
+  // prints: ada
+  console.log(team.lead?.name ?? "nobody");
+}

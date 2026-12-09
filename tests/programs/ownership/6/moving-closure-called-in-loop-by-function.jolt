@@ -1,0 +1,18 @@
+// ownership #6: a closure that moves a variable away is not passed to a function that calls it in a loop
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function repeat(times: number, run: () => void) {
+  for (let i = 0; i < times; i += 1) {
+    run();
+  }
+}
+
+function main() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  // error: used-after-move
+  repeat(1, () => {
+    team.lead = ada;
+  });
+}
