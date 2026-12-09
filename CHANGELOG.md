@@ -3,6 +3,34 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.2
+
+The sized integers work: `i8` to `u64`, `isize` and `usize` can be declared,
+calculated with, compared, printed and converted with `as`, where they were
+`not-built-yet` before. A whole-number literal takes the type its place
+needs, a smaller integer becomes a larger one or a `number` by itself, and
+`div` divides whole numbers. Arithmetic or an `as` whose answer does not
+fit stops the program with a message that names the bug and the line, and
+tests can now say where a program must stop.
+
+feat:
+- print integers and stop on a bug (03cfd1e)
+- add the sized integer types (d1b555e)
+
+fix:
+- read `<` after `as T` as a comparison (a7a34ba)
+- decide a literal's type only by an integer use (806adeb)
+
+test:
+- add a mark for where a program stops (5a1b0b2)
+- check the integer rules and the bugs that stop a program (3722ee7)
+- cover late-decided literals and `as` beside `<` (1a60d4b)
+
+docs:
+- say how the integer types work together (bcdada0)
+- list the integer types as built (56ba1dc)
+- say what decides a literal's type and how `as T <` reads (f046ed1)
+
 ## v0.1.1
 
 Programs run. `jolt build` compiles one file to a native program through
