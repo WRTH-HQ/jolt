@@ -47,6 +47,8 @@ pub(super) enum Shows {
     // basics #variables
     Given,
     NotNull,
+    /// The value is `null`, which rules out everything else it can be.
+    Null,
     /// The value in a union is of this type.
     Is(Type),
     /// The value in a union is of another type than this.
@@ -282,6 +284,7 @@ impl Checker<'_> {
         let mut ruled_out = HashSet::new();
         let ty = self.without_null(ty);
         let set = self.set_in(ty);
+        let is_null = knows(Shows::Null);
         let mut is_one_string = false;
         if let Some(set) = set {
             let (gone, is_one) = self.strings_ruled_out(set, knows);
@@ -290,7 +293,10 @@ impl Checker<'_> {
         }
         if let Type::Union(union) = ty {
             let strings = set.map(|set| (Type::StringSet(set), is_one_string));
-            let kept = self.members_kept(union, strings, knows);
+            let kept = match is_null {
+                true => Vec::new(),
+                false => self.members_kept(union, strings, knows),
+            };
             let members = self.unions.members(union).iter();
             let gone = members.filter(|member| !kept.contains(member));
             ruled_out.extend(gone.map(|&member| Shows::IsNot(member)));
@@ -687,14 +693,24 @@ impl Checker<'_> {
             return shown;
         }
         let not_null = |id: ExprId| self.checked_path(id).map(Fact::not_null);
+        let null = |id: ExprId| {
+            let shows = Shows::Null;
+            self.checked_path(id).map(|path| Fact { path, shows })
+        };
         let never_null = |id: ExprId| {
             let ty = self.exprs.get(&id).map(|&ty| self.resolve(ty));
             ty.is_some_and(|ty| !matches!(ty, Type::Optional(_) | Type::Null | Type::Error))
         };
         let (mut when_true, mut when_false) = (Vec::new(), Vec::new());
         match (self.tree.expr(left), self.tree.expr(right)) {
-            (_, Expr::Null) => when_false.extend(not_null(left)),
-            (Expr::Null, _) => when_false.extend(not_null(right)),
+            (_, Expr::Null) => {
+                when_true.extend(null(left));
+                when_false.extend(not_null(left));
+            }
+            (Expr::Null, _) => {
+                when_true.extend(null(right));
+                when_false.extend(not_null(right));
+            }
             // What is equal to a value that is never `null` is not `null`.
             _ => {
                 when_true.extend(not_null(left).filter(|_| never_null(right)));

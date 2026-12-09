@@ -846,14 +846,15 @@ impl Checker<'_> {
                     members.iter().map(|&member| Shows::IsNot(member)).collect()
                 };
                 match named[..] {
-                    [] if null_too => (Vec::new(), Vec::new()),
+                    [] if null_too => (vec![Shows::Null], Vec::new()),
                     [] => return None,
                     [only] => (vec![Shows::Is(only)], vec![Shows::IsNot(only)]),
                     _ => (not(&others), not(&named)),
                 }
             }
             Type::Object(_) => return None,
-            _ if null_too || (may_be_null && name_of(inside) == name) => (Vec::new(), Vec::new()),
+            _ if null_too => (vec![Shows::Null], Vec::new()),
+            _ if may_be_null && name_of(inside) == name => (Vec::new(), Vec::new()),
             _ => return None,
         };
         if null_too {

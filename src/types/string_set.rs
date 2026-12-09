@@ -242,8 +242,9 @@ impl Checker<'_> {
         set: StringSet,
         knows: impl Fn(Shows) -> bool,
     ) -> (Vec<u32>, bool) {
+        let is_null = knows(Shows::Null);
         let (kept, is_one) = self.strings_kept(set, knows);
-        let kept: HashSet<u32> = kept.into_iter().collect();
+        let kept: HashSet<u32> = kept.into_iter().filter(|_| !is_null).collect();
         let mut gone = self.string_sets.members(set).to_vec();
         gone.retain(|string| !kept.contains(string));
         (gone, is_one)
