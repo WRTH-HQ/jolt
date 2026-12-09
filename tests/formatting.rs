@@ -90,6 +90,15 @@ fn members_are_one_per_line() {
 
 // projects #formatting
 #[test]
+fn the_type_an_enum_is_stored_as_follows_its_name() {
+    assert_formats(
+        "enum   Level :u8{Low,Mid=5}\n",
+        "enum Level: u8 {\n  Low,\n  Mid = 5,\n}\n",
+    );
+}
+
+// projects #formatting
+#[test]
 fn one_blank_line_is_kept() {
     assert_formats("a();\n\n\n\nb();\nc();\n", "a();\n\nb();\nc();\n");
 }

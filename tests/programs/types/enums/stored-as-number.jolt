@@ -1,0 +1,8 @@
+// types #enums: `number` written as the type an enum is stored as
+// error: type-mismatch
+enum Level: number {
+  Low,
+  High,
+}
+
+function main() {}

@@ -1,0 +1,14 @@
+// types #enums: an enum stored as an integer type, or `null`
+enum Level: u8 {
+  Low,
+  High,
+}
+
+function main() {
+  let level: Level? = null;
+  // prints: null
+  console.log(level);
+  level = Level.High;
+  // prints: 1
+  console.log(level);
+}

@@ -581,3 +581,52 @@ error[not-built-yet]: the compiler does not handle `? :` between objects that ha
 ";
     assert_eq!(found, expected);
 }
+
+// types #enums
+#[test]
+fn a_member_counted_past_the_largest_of_its_type_says_what_it_is() {
+    let found = messages(
+        "\
+enum Level: u8 {
+  Top = 255,
+  Over,
+}
+
+function main() {}
+",
+    );
+    let expected = "\
+error[literal-out-of-range]: `Over` is 256, which does not fit in a `u8`
+ --> main.jolt:3:3
+  |
+3 |   Over,
+  |   ^^^^ a `u8` holds 0 to 255
+  |
+help: a member with no value is one more than the member before it
+";
+    assert_eq!(found, expected);
+}
+
+// types #enums
+#[test]
+fn a_type_that_is_no_integer_for_an_enum_says_to_leave_it_out() {
+    let found = messages(
+        "\
+enum Level: number {
+  Low,
+}
+
+function main() {}
+",
+    );
+    let expected = "\
+error[type-mismatch]: the type written for an `enum` is an integer type
+ --> main.jolt:1:13
+  |
+1 | enum Level: number {
+  |             ^^^^^^ this is a `number`
+  |
+help: an `enum` with no type written is stored as a `number`: leave `: number` out
+";
+    assert_eq!(found, expected);
+}

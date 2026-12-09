@@ -1,0 +1,8 @@
+// types #enums: a member too large for the integer type the enum is stored as
+enum Level: u8 {
+  Low,
+  // error: literal-out-of-range
+  High = 300,
+}
+
+function main() {}

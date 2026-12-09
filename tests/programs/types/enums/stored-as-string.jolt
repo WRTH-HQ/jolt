@@ -1,0 +1,8 @@
+// types #enums: `string` written as the type an enum is stored as
+// error: type-mismatch
+enum Side: string {
+  Left = "left",
+  Right = "right",
+}
+
+function main() {}

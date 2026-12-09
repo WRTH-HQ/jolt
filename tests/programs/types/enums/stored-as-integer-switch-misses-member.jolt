@@ -1,0 +1,18 @@
+// types #enums: a `switch` on an enum stored as an integer type without a case for one member
+enum Level: u8 {
+  Low,
+  Mid = 5,
+  High,
+}
+
+function show(level: Level): string {
+  // error: missing-case
+  switch (level) {
+    case Level.Low:
+      return "low";
+    case Level.High:
+      return "high";
+  }
+}
+
+function main() {}

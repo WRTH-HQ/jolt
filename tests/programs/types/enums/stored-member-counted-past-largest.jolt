@@ -1,0 +1,8 @@
+// types #enums: a member with no value after one that is the largest of the type
+enum Level: u8 {
+  Top = 255,
+  // error: literal-out-of-range
+  Over,
+}
+
+function main() {}

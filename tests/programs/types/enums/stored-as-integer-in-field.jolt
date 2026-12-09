@@ -1,0 +1,21 @@
+// types #enums: an enum stored as an integer type as the type of a field
+enum Heat: i8 {
+  Cold = -1,
+  Mild,
+  Warm = 5,
+}
+
+interface Reading {
+  heat: Heat;
+  at: number;
+}
+
+function main() {
+  const first: Reading = { heat: Heat.Cold, at: 1.5 };
+  const second: Reading = { heat: Heat.Cold, at: 1.5 };
+  const third: Reading = { heat: Heat.Warm, at: 1.5 };
+  // prints: { heat: -1, at: 1.5 }
+  console.log(first);
+  // prints: true false true
+  console.log(first === second, first === third, third.heat === Heat.Warm);
+}

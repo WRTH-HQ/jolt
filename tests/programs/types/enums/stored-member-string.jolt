@@ -1,0 +1,8 @@
+// types #enums: a member that is a string in an enum stored as an integer type
+enum Level: u8 {
+  Low,
+  // error: type-mismatch
+  High = "high",
+}
+
+function main() {}

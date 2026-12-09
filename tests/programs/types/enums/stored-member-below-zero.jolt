@@ -1,0 +1,8 @@
+// types #enums: a member below zero in an enum stored as a `u8`
+enum Level: u8 {
+  // error: literal-out-of-range
+  Low = -1,
+  High,
+}
+
+function main() {}
