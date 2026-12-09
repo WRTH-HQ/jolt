@@ -618,7 +618,7 @@ function show(level: Level): string {
   `Level`, though TypeScript lets one through.
 - **A `Level` is used as a `number` where one is asked for**, and a `Side`
   as a `string`: it is given to a variable of that type, passed, returned,
-  and used with the operators of numbers. It is printed and joined into a
+  and used with the operators of numbers, `+=` and `as` among them. It is printed and joined into a
   string as that value, so `console.log(Level.High)` writes `10`. `typeof`
   says `"number"` for a `Level` and `"string"` for a `Side`.
 - **Two values of one `enum` are compared with `===`**, and two of an
@@ -655,7 +655,8 @@ interface Reading {
 - **A `Heat` is stored as an `i8`**, in a variable and in a field, **and
   used as an `i8` where a number is asked for**: `Heat.Warm + 1` is the
   arithmetic of an `i8`, and a `Heat` is given to an `i8`, and to whatever
-  an `i8` is given to without an `as`.
+  an `i8` is given to without an `as`. `Heat.Warm as u8` converts it as it
+  does an `i8`.
 - **Everything else is as for an `enum` with no type written.** A number is
   not a `Heat`, two of them are compared with `===` and with `<` and the
   like, and a `switch` on one has a case for each member.
