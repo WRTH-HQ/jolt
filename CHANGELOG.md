@@ -3,6 +3,36 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.6
+
+Object types work: a `type` or `interface` with fields can be declared,
+made with `{ x: 1, y: 2 }` or the short `{ x, y }`, read and written
+through `.`, nested, passed to functions, returned and compared with
+`===`, where all of it was `not-built-yet` before. A program can now keep
+several values together under one name. An object is stored inline with no
+allocation, and the strings in its fields are freed with it.
+
+feat:
+- add object types, their fields and `===` on them (ab0f218)
+- take `{ x, y }` as fields named after their values (59f5dc2)
+
+fix:
+- lend the assigned variable, not a copy of its object (8ca16b2)
+
+test:
+- check objects, their fields and equality (b4c5583)
+- check a field written as a name alone (eead4d8)
+- check an assignment passed to a function (53e45f9)
+- check how a message names an object type (460dd83)
+- check an unused call that gives an object (a184054)
+
+docs:
+- say how object fields are read, written and typed (b6acfcd)
+- list objects as built (f7563c4)
+- say what a field written as a name alone means (5c37e13)
+- take the short field form off the not-built list (bf3ca22)
+- list `? :` between named objects as not built (b431865)
+
 ## v0.1.5
 
 Two strings can be put in order: `<`, `>`, `<=` and `>=` compare them
