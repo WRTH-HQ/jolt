@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.1
+
+Programs run. `jolt build` compiles one file to a native program through
+LLVM, and `jolt run` builds and runs it, where `jolt check` could only say
+whether the file was correct. It covers what the type checker handles:
+numbers, booleans, string literals, functions, `if`, the loops and
+`console.log`. Tests can now say what a program prints, and are built and
+run to check it. Building `jolt` itself needs LLVM 18.1 and a C compiler.
+
+feat:
+- add the library programs are linked with (4eca806)
+- build and run programs through LLVM (2dd721a)
+
+test:
+- add a mark for what a program prints (6b2853f)
+- build and run programs that say what they print (e402da3)
+
+docs:
+- say what a program prints (eaa2c57)
+- say what jolt build and jolt run handle (08cbe21)
+
 ## v0.1.0
 
 `jolt check` now finds mistakes in names and types, where it found only
