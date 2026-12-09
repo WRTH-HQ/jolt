@@ -228,7 +228,7 @@ review and is probably not complete.
 
 | Code | TypeScript | Jolt | Why it is not an error |
 | ---- | ---------- | ---- | ---------------------- |
-| `a === b` on objects | Same object | Same contents | Agreed design: there is no object identity without `Shared` |
+| `a === b` on objects, `switch (a)` with `case b:` | Same object | Same contents | Agreed design: there is no object identity without `Shared` |
 | `map.get({ x: 1 })` | Never found | Found if a key has those contents | Follows from `===` |
 | `"a" < "b"`, `names.sort()`, `padStart`, `split("")` | Count and compare UTF-16 units | Count and compare characters | Differs only for emoji and rare scripts, where Jolt's answer is the correct one |
 | `arr[i]` out of range | `undefined` | Stops the program | There is no `undefined`; `arr.at(i)` gives `T?` |

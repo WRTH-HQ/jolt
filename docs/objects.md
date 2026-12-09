@@ -280,6 +280,9 @@ a === b;                   // true: same contents
   type is asked for is. So `p === { x: 1, y: 2 }` compares two `Point`
   objects, whatever the types of the fields of a `Point` are. One with other
   fields is an object of another type, and the comparison is rejected.
+- **A [`switch`](basics.md#switch) on an object compares it with each `case`
+  the same way.** An object written as a `case` is an object of the type
+  that is switched on, so it gives every field of that type.
 - **`Shared<T>` handles** are equal when they refer to the same object, which
   is the TypeScript meaning.
 - **Functions** cannot be compared.
