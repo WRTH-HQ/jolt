@@ -12,7 +12,7 @@ use crate::syntax::{
 
 use super::checker::{Body, Breakable, Checker};
 use super::expression::Asked;
-use super::narrowing::{NotNull, Path, Shown};
+use super::narrowing::{Fact, Known, Path, Shown};
 use super::object::Taker;
 use super::string_set::quoted;
 use super::ty::Type;
@@ -56,16 +56,16 @@ impl Checker<'_> {
             } => {
                 self.condition(body, *condition, Asked::Test);
                 let shown = self.shown(*condition);
-                let before = body.not_null.clone();
-                body.not_null.extend(shown.when_true);
+                let before = body.known.clone();
+                body.known.extend(shown.when_true);
                 let then_ends = self.stmt(body, *then);
-                let after_then = mem::replace(&mut body.not_null, before);
-                body.not_null.extend(shown.when_false);
+                let after_then = mem::replace(&mut body.known, before);
+                body.known.extend(shown.when_false);
                 let otherwise_ends = otherwise.is_none_or(|otherwise| self.stmt(body, otherwise));
                 // What follows runs after whichever branch reaches its end.
                 match (then_ends, otherwise_ends) {
-                    (true, true) => body.not_null.retain(|path| after_then.contains(path)),
-                    (true, false) => body.not_null = after_then,
+                    (true, true) => body.known.retain(|fact| after_then.contains(fact)),
+                    (true, false) => body.known = after_then,
                     (false, _) => {}
                 }
                 then_ends || otherwise_ends
@@ -77,7 +77,7 @@ impl Checker<'_> {
                 let known = self.before_loop(body, &[Some(*condition)], *inner);
                 self.condition(body, *condition, Asked::Test);
                 let shown = self.shown(*condition);
-                body.not_null.extend(shown.when_true);
+                body.known.extend(shown.when_true);
                 let left = self.loop_body(body, *inner);
                 Self::after_loop(body, known, left, shown.when_false);
                 left || !self.is_true(*condition)
@@ -89,7 +89,7 @@ impl Checker<'_> {
                 let known = self.before_loop(body, &[Some(*condition)], *inner);
                 let left = self.loop_body(body, *inner);
                 // A `continue` comes here from anywhere in the body.
-                body.not_null.clone_from(&known);
+                body.known.clone_from(&known);
                 self.condition(body, *condition, Asked::Test);
                 Self::after_loop(body, known, left, self.shown(*condition).when_false);
                 left || !self.is_true(*condition)
@@ -109,10 +109,10 @@ impl Checker<'_> {
                     self.condition(body, *condition, Asked::Test);
                     shown = self.shown(*condition);
                 }
-                body.not_null.extend(shown.when_true);
+                body.known.extend(shown.when_true);
                 let left = self.loop_body(body, *inner);
                 // A `continue` comes to the step from anywhere in the body.
-                body.not_null.clone_from(&known);
+                body.known.clone_from(&known);
                 if let Some(step) = step {
                     self.unused(body, *step);
                 }
@@ -175,10 +175,10 @@ impl Checker<'_> {
     /// change, and `when_false`, which its condition shows by being false,
     /// unless a `break` left the loop with the condition still true.
     // types #optional
-    fn after_loop(body: &mut Body, known: NotNull, left: bool, when_false: Vec<Path>) {
-        body.not_null = known;
+    fn after_loop(body: &mut Body, known: Known, left: bool, when_false: Vec<Fact>) {
+        body.known = known;
         if !left {
-            body.not_null.extend(when_false);
+            body.known.extend(when_false);
         }
     }
 
@@ -232,13 +232,13 @@ impl Checker<'_> {
                     }
                 }
             }
-            body.not_null.clone_from(&known);
+            body.known.clone_from(&known);
             runs_off_end = true;
             for &stmt in &case.body {
                 runs_off_end &= self.stmt(body, stmt);
             }
         }
-        body.not_null = known;
+        body.known = known;
         let left = body.breakables.pop().expect("pushed above").left;
         let covered = default.is_some() || self.covers_every_value(subject, subject_ty, &values);
         left || runs_off_end || !covered

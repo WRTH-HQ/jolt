@@ -12,5 +12,6 @@ mod optional;
 mod scope;
 mod statement;
 mod string;
+mod union;
 
 pub use generator::{Program, write_object};

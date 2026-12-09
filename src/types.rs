@@ -15,6 +15,8 @@ mod string;
 mod string_set;
 mod ty;
 mod undecided;
+mod union;
 
 pub use checker::{Types, check};
-pub use ty::{Integer, Object, Optional, Type};
+pub use ty::{Integer, Object, Optional, Type, Union};
+pub use union::Kind;

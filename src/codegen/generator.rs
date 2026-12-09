@@ -272,6 +272,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Optional(optional) => self.optional_type(optional),
             // types #union-types
             Type::StringSet(_) => self.context.i32_type().into(),
+            Type::Union(union) => self.union_type(union).into(),
             // A `null` that no optional type takes in is a bit nothing reads.
             Type::Null => self.context.bool_type().into(),
             Type::Void | Type::Error | Type::Undecided(_) => {

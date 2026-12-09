@@ -147,6 +147,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 fields.any(|field| self.holds_string(field.ty))
             }
             Type::Optional(optional) => self.holds_string(self.types.inner(optional)),
+            Type::Union(union) => {
+                let mut members = self.types.members(union).iter();
+                members.any(|&member| self.holds_string(member))
+            }
             _ => false,
         }
     }
@@ -190,6 +194,14 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             return self.when_present(value, ty, |generator, inside, inner| {
                 generator.count(change, inside, inner)
+            });
+        }
+        if let Type::Union(_) = ty {
+            if !self.holds_string(ty) {
+                return Ok(());
+            }
+            return self.count_in_union(value, ty, |generator, inside, member| {
+                generator.count(change, inside, member)
             });
         }
         if ty != Type::String {
@@ -356,6 +368,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 return self.write(writers, before, null, Type::String);
             }
             Type::Optional(_) => return self.write_optional(writers, before, value, ty),
+            Type::Union(_) => {
+                return self.write_union(value, ty, |generator, inside, member| {
+                    generator.write(writers, before, inside, member)
+                });
+            }
             Type::Object(_) | Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker accepts only a value that has a text here")
             }

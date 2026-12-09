@@ -54,7 +54,8 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Turns `value` into the type it is used as: an integer into a
-    /// `number` or a wider integer, and a value or `null` into an optional.
+    /// `number` or a wider integer, a value into a union that holds its
+    /// type, and a value or `null` into an optional.
     /// None of these can fail.
     pub(super) fn widen(
         &self,
@@ -73,13 +74,16 @@ impl<'ctx> Generator<'ctx, '_> {
             // types #union-types
             (Type::StringSet(_), Type::StringSet(_)) => Ok(value),
             (Type::StringSet(_), Type::String) => self.string_of_set(value),
+            (_, Type::Union(_)) => self.in_union(value, from, to),
             (Type::Null, Type::Optional(_)) => Ok(self.null(to)),
             (_, Type::Optional(optional)) => {
                 let value = self.widen(value, from, self.types.inner(optional))?;
                 self.some(value, to)
             }
             _ => {
-                unreachable!("the checker widens only integers, sets of strings and into optionals")
+                unreachable!(
+                    "the checker widens only integers, sets of strings and into unions and optionals"
+                )
             }
         }
     }

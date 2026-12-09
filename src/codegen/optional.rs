@@ -91,9 +91,17 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
     ) -> Built<BasicValueEnum<'ctx>> {
         if declared == ty {
+            return Ok(value);
+        }
+        let (value, inside) = match declared {
+            Type::Optional(_) => (self.unwrapped(value, declared)?, self.inner(declared)),
+            _ => (value, declared),
+        };
+        // types #union-types
+        if inside == ty {
             Ok(value)
         } else {
-            self.unwrapped(value, declared)
+            self.out_of_union(value, inside, ty)
         }
     }
 

@@ -1,0 +1,290 @@
+//! LLVM code for unions of values. A union is a number that says which of
+//! its types the value has, and then room for the largest of them.
+
+use inkwell::IntPredicate;
+use inkwell::types::StructType;
+use inkwell::values::{BasicValueEnum, IntValue};
+
+use crate::syntax::ExprId;
+use crate::types::{Kind, Type, Union};
+
+use super::generator::{Built, Generator};
+
+impl<'ctx> Generator<'ctx, '_> {
+    pub(super) fn union_type(&self, union: Union) -> StructType<'ctx> {
+        let members = self.types.members(union).iter();
+        let words = members.map(|&member| Self::words(member)).max();
+        let room = self.context.i64_type().array_type(words.unwrap_or(1));
+        let fields = [self.context.i32_type().into(), room.into()];
+        self.context.struct_type(&fields, false)
+    }
+
+    /// How many words of eight bytes a value in a union takes.
+    fn words(member: Type) -> u32 {
+        match member {
+            Type::String => 2,
+            _ => 1,
+        }
+    }
+
+    fn tag(&self, member: Type) -> IntValue<'ctx> {
+        let kind = Kind::of(member).expect("the checker puts only these types in a union");
+        self.context.i32_type().const_int(kind.tag(), false)
+    }
+
+    fn held_tag(&self, value: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
+        let tag = self
+            .builder
+            .build_extract_value(value.into_struct_value(), 0, "tag")?;
+        Ok(tag.into_int_value())
+    }
+
+    /// The types of the union type `ty`.
+    fn members(&self, ty: Type) -> Vec<Type> {
+        let Type::Union(union) = ty else {
+            unreachable!("the checker accepts only a union here");
+        };
+        self.types.members(union).to_vec()
+    }
+
+    /// `value` as a value of the union type `union`. `from` is its type:
+    /// a type that becomes one of the union's, or a smaller union.
+    pub(super) fn in_union(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        from: Type,
+        union: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        if let Type::Union(_) = from {
+            return self.resized(value, union);
+        }
+        let Type::Union(to) = union else {
+            unreachable!("the checker accepts only a union here");
+        };
+        let member = self.types.member_for(to, from);
+        let member = member.expect("the checker accepts only a type the union holds");
+        let value = self.widen(value, from, member)?;
+        let place = self.room(union)?;
+        let ty = self.union_type(to);
+        let tag = self.builder.build_struct_gep(ty, place, 0, "tag")?;
+        self.builder.build_store(tag, self.tag(member))?;
+        let inside = self.builder.build_struct_gep(ty, place, 1, "inside")?;
+        self.builder.build_store(inside, value)?;
+        self.builder.build_load(ty, place, "union")
+    }
+
+    /// `value`, of the union type `union`, as the type `ty` the checker
+    /// has shown it to hold: one of the union's types, or a smaller union.
+    pub(super) fn out_of_union(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        union: Type,
+        ty: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        if let Type::Union(_) = ty {
+            return self.resized(value, ty);
+        }
+        let place = self.room(union)?;
+        self.builder.build_store(place, value)?;
+        let llvm = self.llvm_type(union).into_struct_type();
+        let inside = self.builder.build_struct_gep(llvm, place, 1, "inside")?;
+        self.builder.build_load(self.llvm_type(ty), inside, "held")
+    }
+
+    /// A union value as the union type `to`, which holds the type the
+    /// value has. Only the room differs.
+    fn resized(&self, value: BasicValueEnum<'ctx>, to: Type) -> Built<BasicValueEnum<'ctx>> {
+        let from = value.into_struct_value();
+        let to = self.llvm_type(to).into_struct_type();
+        if from.get_type() == to {
+            return Ok(value);
+        }
+        let room = |ty: StructType<'ctx>| {
+            let room = ty.get_field_type_at_index(1);
+            room.expect("a union has room").into_array_type()
+        };
+        let (from_room, to_room) = (room(from.get_type()), room(to));
+        let words = self.builder.build_extract_value(from, 1, "words")?;
+        let mut kept = to_room.get_undef();
+        for index in 0..from_room.len().min(to_room.len()) {
+            let word = self
+                .builder
+                .build_extract_value(words.into_array_value(), index, "word")?;
+            let filled = self.builder.build_insert_value(kept, word, index, "kept")?;
+            kept = filled.into_array_value();
+        }
+        let tagged =
+            self.builder
+                .build_insert_value(to.get_undef(), self.held_tag(value)?, 0, "tagged")?;
+        let resized = self
+            .builder
+            .build_insert_value(tagged, kept, 1, "resized")?;
+        Ok(resized.into_struct_value().into())
+    }
+
+    /// Runs `then` on the value inside the union `value`, for the type it
+    /// holds. `skip` says which types `then` is not run for. With a
+    /// `result`, which is a type and the value to give for a skipped
+    /// type, the value `then` gave is returned.
+    fn by_member(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        result: Option<(Type, BasicValueEnum<'ctx>)>,
+        skip: impl Fn(&Self, Type) -> bool,
+        mut then: impl FnMut(
+            &mut Self,
+            BasicValueEnum<'ctx>,
+            Type,
+        ) -> Built<Option<BasicValueEnum<'ctx>>>,
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let function = self.function();
+        let after = self.context.append_basic_block(function, "after");
+        let tag = self.held_tag(value)?;
+        let start = self.builder.get_insert_block().expect("inside a function");
+        let mut cases = Vec::new();
+        let mut incoming = Vec::new();
+        for member in self.members(ty) {
+            if skip(self, member) {
+                continue;
+            }
+            let block = self.context.append_basic_block(function, "holds");
+            cases.push((self.tag(member), block));
+            self.builder.position_at_end(block);
+            let inside = self.out_of_union(value, ty, member)?;
+            let given = then(self, inside, member)?;
+            let end = self.builder.get_insert_block().expect("inside a function");
+            incoming.extend(given.map(|given| (given, end)));
+            self.builder.build_unconditional_branch(after)?;
+        }
+        self.builder.position_at_end(start);
+        self.builder.build_switch(tag, after, &cases)?;
+        self.builder.position_at_end(after);
+        let Some((result, other)) = result else {
+            return Ok(None);
+        };
+        let phi = self.builder.build_phi(self.llvm_type(result), "result")?;
+        phi.add_incoming(&[(&other, start)]);
+        for (given, end) in &incoming {
+            phi.add_incoming(&[(given, *end)]);
+        }
+        Ok(Some(phi.as_basic_value()))
+    }
+
+    /// Changes the count of the string a union holds, when it holds one.
+    pub(super) fn count_in_union(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        mut count: impl FnMut(&mut Self, BasicValueEnum<'ctx>, Type) -> Built<()>,
+    ) -> Built<()> {
+        let skip = |generator: &Self, member| !generator.holds_string(member);
+        self.by_member(value, ty, None, skip, |generator, inside, member| {
+            count(generator, inside, member)?;
+            Ok(None)
+        })?;
+        Ok(())
+    }
+
+    /// Whether two values of the union type `ty` hold the same type and
+    /// equal values of it.
+    // types #union-types
+    pub(super) fn unions_equal(
+        &mut self,
+        ty: Type,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+    ) -> Built<IntValue<'ctx>> {
+        let function = self.function();
+        let compare = self.context.append_basic_block(function, "compare");
+        let after = self.context.append_basic_block(function, "after");
+        let (left_tag, right_tag) = (self.held_tag(left)?, self.held_tag(right)?);
+        let same_type =
+            self.builder
+                .build_int_compare(IntPredicate::EQ, left_tag, right_tag, "same_type")?;
+        let start = self.builder.get_insert_block().expect("inside a function");
+        self.builder
+            .build_conditional_branch(same_type, compare, after)?;
+
+        self.builder.position_at_end(compare);
+        let differ = self.context.bool_type().const_zero();
+        let result = Some((Type::Boolean, differ.into()));
+        let same = self.by_member(
+            left,
+            ty,
+            result,
+            |_, _| false,
+            |generator, inside, member| {
+                let other = generator.out_of_union(right, ty, member)?;
+                let same = generator.equal(member, inside, other, true)?;
+                Ok(Some(same.into()))
+            },
+        )?;
+        let same = same.expect("asked for a result").into_int_value();
+        let compare_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let result = self.builder.build_phi(self.context.bool_type(), "equal")?;
+        result.add_incoming(&[(&differ, start), (&same, compare_end)]);
+        Ok(result.as_basic_value().into_int_value())
+    }
+
+    /// Runs `write` on the value a union holds, with its type.
+    pub(super) fn write_union(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        mut write: impl FnMut(&mut Self, BasicValueEnum<'ctx>, Type) -> Built<()>,
+    ) -> Built<()> {
+        self.by_member(
+            value,
+            ty,
+            None,
+            |_, _| false,
+            |generator, inside, member| {
+                write(generator, inside, member)?;
+                Ok(None)
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Writes `typeof operand`: the string for the type the value has, as
+    /// one of the set of strings `typeof` gives here.
+    // types #union-types
+    pub(super) fn type_of(&mut self, operand: ExprId) -> Built<BasicValueEnum<'ctx>> {
+        let ty = self.types.used_as(operand);
+        let value = self.value(operand)?;
+        let name = |generator: &Self, ty: Type| {
+            let name = match Kind::of(ty) {
+                Some(kind) => kind.name(),
+                None => "object",
+            };
+            generator.string_in_set(&format!("{name:?}"))
+        };
+        let result = match ty {
+            Type::Union(_) => {
+                let members = self.members(ty);
+                let mut result = name(self, members[0]);
+                let tag = self.held_tag(value)?;
+                for &member in &members[1..] {
+                    let holds = self.builder.build_int_compare(
+                        IntPredicate::EQ,
+                        tag,
+                        self.tag(member),
+                        "holds",
+                    )?;
+                    let named =
+                        self.builder
+                            .build_select(holds, name(self, member), result, "name")?;
+                    result = named.into_int_value();
+                }
+                result
+            }
+            _ => name(self, ty),
+        };
+        self.release(value, ty)?;
+        Ok(result.into())
+    }
+}

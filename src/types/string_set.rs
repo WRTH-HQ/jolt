@@ -62,6 +62,13 @@ impl StringSets {
         &self.sets[set.index()].members
     }
 
+    /// The set of `texts`.
+    pub(super) fn set_of(&mut self, texts: &[&str]) -> StringSet {
+        let numbers = texts.iter().map(|&text| self.number_of(text.to_owned()));
+        let numbers = numbers.collect();
+        self.intern(numbers)
+    }
+
     /// Every string, at the number that stands for it.
     pub(super) fn texts(&self) -> &[String] {
         &self.texts
@@ -98,18 +105,22 @@ impl Checker<'_> {
             }
             match self.written_type(member) {
                 Type::Error => return Type::Error,
-                Type::StringSet(set) => strings.extend_from_slice(self.string_sets.members(set)),
-                other => others.push(other),
+                Type::Optional(optional) => {
+                    has_null = true;
+                    others.push((member, self.optionals.inner(optional)));
+                }
+                ty => others.push((member, ty)),
             }
         }
-        let ty = match (strings.is_empty(), &others[..]) {
-            (false, []) => Type::StringSet(self.string_sets.intern(strings)),
-            (true, &[other]) if has_null => other,
-            (true, []) => return self.unbuilt(span, "`null` as a type on its own"),
-            _ => {
-                let what = "unions other than a set of strings and `T | null`";
-                return self.unbuilt(span, what);
+        for &(_, other) in &others {
+            if let Type::StringSet(set) = other {
+                strings.extend_from_slice(self.string_sets.members(set));
             }
+        }
+        let ty = match &others[..] {
+            [] => return self.unbuilt(span, "`null` as a type on its own"),
+            _ if strings.len() >= others.len() => Type::StringSet(self.string_sets.intern(strings)),
+            others => self.union_of(span, others),
         };
         if has_null { self.optional(ty) } else { ty }
     }

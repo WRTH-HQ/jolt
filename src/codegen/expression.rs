@@ -89,7 +89,8 @@ impl<'ctx> Generator<'ctx, '_> {
                     let operand = self.value(*operand)?.into_int_value();
                     self.builder.build_not(operand, "flipped")?.into()
                 }
-                UnaryOp::Typeof | UnaryOp::Await | UnaryOp::Try | UnaryOp::Unsafe => {
+                UnaryOp::Typeof => self.type_of(*operand)?,
+                UnaryOp::Await | UnaryOp::Try | UnaryOp::Unsafe => {
                     unreachable!("the checker reports this operator")
                 }
             },
@@ -398,9 +399,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_int_compare(predicate, same.into_int_value(), zero, "equal")
             }
-            Type::Object(_) | Type::Optional(_) => {
+            Type::Object(_) | Type::Optional(_) | Type::Union(_) => {
                 let same = match ty {
                     Type::Object(object) => self.objects_equal(object, left, right)?,
+                    Type::Union(_) => self.unions_equal(ty, left, right)?,
                     _ => self.optionals_equal(ty, left, right)?,
                 };
                 if equal {

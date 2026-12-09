@@ -11,12 +11,13 @@ use crate::syntax::{
 };
 
 use super::bits::BitOperand;
-use super::narrowing::NotNull;
+use super::narrowing::Known;
 use super::object::{Field, Objects};
 use super::optional::Optionals;
 use super::string_set::StringSets;
-use super::ty::{Object, Optional, Type};
+use super::ty::{Object, Optional, Type, Union};
 use super::undecided::Decisions;
+use super::union::Unions;
 
 /// Checks every function in `tree`.
 pub fn check(tree: &Tree, names: &Names) -> Types {
@@ -37,6 +38,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         objects: Objects::default(),
         optionals: Optionals::default(),
         string_sets: StringSets::default(),
+        unions: Unions::default(),
         constants: HashMap::new(),
         declared: HashMap::new(),
         parameters: HashSet::new(),
@@ -69,6 +71,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         objects: checker.objects,
         optionals: checker.optionals,
         string_sets: checker.string_sets,
+        unions: checker.unions,
         constants: checker.constants,
         main: checker.main,
         diagnostics: checker.diagnostics,
@@ -87,6 +90,7 @@ pub struct Types {
     objects: Objects,
     optionals: Optionals,
     string_sets: StringSets,
+    unions: Unions,
     constants: HashMap<VariableId, Option<ExprId>>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
@@ -141,6 +145,16 @@ impl Types {
         self.string_sets.number(text)
     }
 
+    /// The types a union holds, ordered by kind.
+    pub fn members(&self, union: Union) -> &[Type] {
+        self.unions.members(union)
+    }
+
+    /// The type of a union that a value of type `found` is held as.
+    pub fn member_for(&self, union: Union, found: Type) -> Option<Type> {
+        self.unions.member_for(union, found)
+    }
+
     /// The value of a module-level constant. `None` for any other
     /// variable.
     pub fn constant(&self, variable: VariableId) -> Option<ExprId> {
@@ -186,6 +200,7 @@ pub(super) struct Checker<'t> {
     pub objects: Objects,
     pub optionals: Optionals,
     pub string_sets: StringSets,
+    pub unions: Unions,
     /// The value of each module-level constant, when it has one with no
     /// error.
     pub constants: HashMap<VariableId, Option<ExprId>>,
@@ -234,9 +249,9 @@ pub(super) struct Body {
     /// The loops and `switch` statements around the current statement,
     /// the innermost last.
     pub breakables: Vec<Breakable>,
-    /// The variables and fields that are not `null` at the statement being
-    /// checked.
-    pub not_null: NotNull,
+    /// What the code has shown about its variables and fields at the
+    /// statement being checked.
+    pub known: Known,
 }
 
 impl Body {
@@ -248,7 +263,7 @@ impl Body {
             result: None,
             result_source: None,
             breakables: Vec::new(),
-            not_null: NotNull::new(),
+            known: Known::new(),
         }
     }
 }
@@ -481,7 +496,7 @@ impl Checker<'_> {
             result: written,
             result_source: result_type.map(|ty| self.tree.type_span(ty)),
             breakables: Vec::new(),
-            not_null: NotNull::new(),
+            known: Known::new(),
         };
         let reaches_end = self.settled(|checker| checker.stmt(&mut body, block));
         let result = self.decisions.resolve(body.result.unwrap_or(Type::Void));

@@ -118,6 +118,7 @@ impl Checker<'_> {
         };
         self.name_object(ty, name.symbol);
         self.name_string_set(ty, name.symbol);
+        self.name_union(ty, name.symbol);
         ty
     }
 
@@ -548,9 +549,11 @@ impl Checker<'_> {
             Type::Void => "void".to_owned(),
             Type::Null => "null".to_owned(),
             Type::StringSet(set) => self.string_set_text(set),
-            Type::Optional(optional) => {
-                format!("{}?", self.type_text(self.optionals.inner(optional)))
-            }
+            Type::Union(union) => self.union_text(union),
+            Type::Optional(optional) => match self.optionals.inner(optional) {
+                Type::Union(union) => self.union_or_null_text(union),
+                inner => format!("{}?", self.type_text(inner)),
+            },
             Type::Error => "?".to_owned(),
             Type::Object(object) => {
                 let shape = &self.objects.shapes[object.index()];

@@ -168,9 +168,9 @@ impl Checker<'_> {
             }
         };
         // The right side runs only when the left one is `null`.
-        let before = body.not_null.clone();
+        let before = body.known.clone();
         let right_ty = self.value_for(body, right, inner);
-        body.not_null.retain(|path| before.contains(path));
+        body.known.retain(|fact| before.contains(fact));
         let Some(inner) = inner else {
             return Type::Error;
         };

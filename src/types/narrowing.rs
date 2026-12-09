@@ -1,6 +1,6 @@
-//! What a function's code has shown about its optional values: which
-//! variables and fields are not `null` at one point, what shows it, and
-//! what ends it.
+//! What a function's code has shown about its values: which variables
+//! and fields are not `null` at one point, which type of its union each
+//! holds, what shows it, and what ends it.
 
 use std::collections::HashSet;
 
@@ -32,16 +32,37 @@ impl Path {
     }
 }
 
-/// The paths known not to hold `null` at one point.
-pub(super) type NotNull = HashSet<Path>;
+/// One thing the code has shown about what a path holds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Fact {
+    path: Path,
+    shows: Shows,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Shows {
+    NotNull,
+    /// The value in a union is of this type.
+    Is(Type),
+    /// The value in a union is of another type than this.
+    IsNot(Type),
+}
+
+impl Fact {
+    fn not_null(path: Path) -> Self {
+        let shows = Shows::NotNull;
+        Self { path, shows }
+    }
+}
+
+/// What is known at one point.
+pub(super) type Known = HashSet<Fact>;
 
 /// What a condition shows about the paths in it.
 #[derive(Debug, Default)]
 pub(super) struct Shown {
-    /// Not `null` where the condition is true.
-    pub when_true: Vec<Path>,
-    /// Not `null` where the condition is false.
-    pub when_false: Vec<Path>,
+    pub when_true: Vec<Fact>,
+    pub when_false: Vec<Fact>,
 }
 
 /// What a piece of code can change when it runs.
@@ -135,15 +156,29 @@ impl Checker<'_> {
 
     /// The type that reading `id` gives where it stands. `declared` is the
     /// type of the variable or the field it names.
-    // types #optional
-    pub(super) fn narrowed(&self, body: &Body, id: ExprId, declared: Type) -> Type {
-        let Type::Optional(optional) = self.resolve(declared) else {
+    // types #optional, types #union-types
+    pub(super) fn narrowed(&mut self, body: &Body, id: ExprId, declared: Type) -> Type {
+        let Some(path) = self.path(id) else {
             return declared;
         };
-        match self.path(id) {
-            Some(path) if body.not_null.contains(&path) => self.optionals.inner(optional),
-            _ => declared,
+        let knows = |shows: Shows| {
+            let path = path.clone();
+            body.known.contains(&Fact { path, shows })
+        };
+        let mut ty = declared;
+        if let Type::Optional(optional) = self.resolve(ty)
+            && knows(Shows::NotNull)
+        {
+            ty = self.optionals.inner(optional);
         }
+        if let Type::Union(union) = self.resolve(ty) {
+            let members = self.unions.members(union);
+            let is_one = members.iter().any(|&member| knows(Shows::Is(member)));
+            ty = self.union_narrowed(union, |member| {
+                !knows(Shows::IsNot(member)) && (!is_one || knows(Shows::Is(member)))
+            });
+        }
+        ty
     }
 
     /// The type of the value of `id` as its variable or its field is
@@ -151,27 +186,56 @@ impl Checker<'_> {
     /// about `null` take this type, so that asking again is not an error.
     // types #optional
     pub(super) fn value_as_declared(&mut self, body: &mut Body, id: ExprId) -> Type {
-        let shown = self.path(id).filter(|path| body.not_null.remove(path));
+        self.value_without(body, id, |_| true)
+    }
+
+    /// The type of the operand of `typeof`: its union, whichever of its
+    /// types it has been shown to hold, so that asking again is not an
+    /// error.
+    // types #union-types
+    pub(super) fn value_before_typeof(&mut self, body: &mut Body, id: ExprId) -> Type {
+        self.value_without(body, id, |shows| shows != Shows::NotNull)
+    }
+
+    fn value_without(&mut self, body: &mut Body, id: ExprId, left_out: fn(Shows) -> bool) -> Type {
+        let Some(path) = self.path(id) else {
+            return self.value(body, id);
+        };
+        let is_left_out = |fact: &Fact| fact.path == path && left_out(fact.shows);
+        let shown: Vec<Fact> = body
+            .known
+            .iter()
+            .filter(|fact| is_left_out(fact))
+            .cloned()
+            .collect();
+        body.known.retain(|fact| !is_left_out(fact));
         let ty = self.value(body, id);
-        body.not_null.extend(shown);
+        body.known.extend(shown);
         ty
     }
 
     /// Records that `path`, declared as `declared`, now holds the value of
     /// the expression `value`.
-    // types #optional
+    // types #optional, types #union-types
     pub(super) fn given(&self, body: &mut Body, path: Option<Path>, declared: Type, value: ExprId) {
         let Some(path) = path else {
             return;
         };
-        body.not_null.retain(|known| !known.is_within(&path));
+        body.known.retain(|fact| !fact.path.is_within(&path));
         let found = self.exprs.get(&value).map(|&ty| self.resolve(ty));
-        let may_be_null = matches!(
-            found,
-            None | Some(Type::Optional(_) | Type::Null | Type::Error)
-        );
-        if !may_be_null && matches!(self.resolve(declared), Type::Optional(_)) {
-            body.not_null.insert(path);
+        let found = match found {
+            None | Some(Type::Optional(_) | Type::Null | Type::Error) => return,
+            Some(found) => found,
+        };
+        if let Type::Union(union) = self.without_null(declared)
+            && let Some(member) = self.unions.member_for(union, found)
+        {
+            let shows = Shows::Is(member);
+            let path = path.clone();
+            body.known.insert(Fact { path, shows });
+        }
+        if matches!(self.resolve(declared), Type::Optional(_)) {
+            body.known.insert(Fact::not_null(path));
         }
     }
 
@@ -186,7 +250,7 @@ impl Checker<'_> {
             assigned: Vec::new(),
             lent: lent.collect(),
         };
-        body.not_null.retain(|path| !changes.reach(path));
+        body.known.retain(|fact| !changes.reach(&fact.path));
     }
 
     /// Forgets, in front of a loop, what any part of the loop can change:
@@ -198,61 +262,67 @@ impl Checker<'_> {
         body: &mut Body,
         parts: &[Option<ExprId>],
         inner: StmtId,
-    ) -> NotNull {
+    ) -> Known {
         let mut changes = Changes::default();
         for &part in parts.iter().flatten() {
             self.changes_in_expr(part, &mut changes);
         }
         self.changes_in_stmt(inner, &mut changes);
-        body.not_null.retain(|path| !changes.reach(path));
-        body.not_null.clone()
+        body.known.retain(|fact| !changes.reach(&fact.path));
+        body.known.clone()
     }
 
     /// Forgets, in front of a `switch`, what any part of it can change: a
     /// case can start after any of the others. Returns what is still
     /// known, which holds at every point of the `switch` and after it.
     // ownership #5
-    pub(super) fn before_switch(&self, body: &mut Body, switch: StmtId) -> NotNull {
+    pub(super) fn before_switch(&self, body: &mut Body, switch: StmtId) -> Known {
         let mut changes = Changes::default();
         self.changes_in_stmt(switch, &mut changes);
-        body.not_null.retain(|path| !changes.reach(path));
-        body.not_null.clone()
+        body.known.retain(|fact| !changes.reach(&fact.path));
+        body.known.clone()
     }
 
     /// What `condition` shows once it has been worked out.
-    // types #optional
+    // types #optional, types #union-types
     pub(super) fn shown(&self, condition: ExprId) -> Shown {
         let mut shown = self.shown_by(condition);
         let mut changes = Changes::default();
         self.changes_in_expr(condition, &mut changes);
-        shown.when_true.retain(|path| !changes.reach(path));
-        shown.when_false.retain(|path| !changes.reach(path));
+        shown.when_true.retain(|fact| !changes.reach(&fact.path));
+        shown.when_false.retain(|fact| !changes.reach(&fact.path));
         shown
     }
 
     fn shown_by(&self, id: ExprId) -> Shown {
-        let paths = |path: Option<Path>| path.into_iter().collect::<Vec<_>>();
+        let not_null = |path: Option<Path>| path.map(Fact::not_null).into_iter().collect();
         match self.tree.expr(id) {
             Expr::Binary {
                 op: op @ (BinaryOp::Equal | BinaryOp::NotEqual),
                 left,
                 right,
             } => {
-                let compared = match (self.tree.expr(*left), self.tree.expr(*right)) {
-                    (_, Expr::Null) => self.path(*left),
-                    (Expr::Null, _) => self.path(*right),
-                    _ => None,
+                let shown = match self.shown_by_typeof(*left, *right) {
+                    Some(shown) => shown,
+                    None => {
+                        let compared = match (self.tree.expr(*left), self.tree.expr(*right)) {
+                            (_, Expr::Null) => self.path(*left),
+                            (Expr::Null, _) => self.path(*right),
+                            _ => None,
+                        };
+                        Shown {
+                            when_true: Vec::new(),
+                            when_false: not_null(compared),
+                        }
+                    }
                 };
                 if *op == BinaryOp::NotEqual {
                     Shown {
-                        when_true: paths(compared),
-                        when_false: Vec::new(),
+                        when_true: shown.when_false,
+                        when_false: shown.when_true,
                     }
                 } else {
-                    Shown {
-                        when_true: Vec::new(),
-                        when_false: paths(compared),
-                    }
+                    shown
                 }
             }
             Expr::Binary {
@@ -261,12 +331,12 @@ impl Checker<'_> {
                 right,
             } => {
                 let (left, right) = (self.shown_by(*left), self.shown_by(*right));
-                let either = |mut first: Vec<Path>, second: Vec<Path>| {
+                let either = |mut first: Vec<Fact>, second: Vec<Fact>| {
                     first.extend(second);
                     first
                 };
-                let both = |mut first: Vec<Path>, second: Vec<Path>| {
-                    first.retain(|path| second.contains(path));
+                let both = |mut first: Vec<Fact>, second: Vec<Fact>| {
+                    first.retain(|fact| second.contains(fact));
                     first
                 };
                 if *op == BinaryOp::And {
@@ -293,11 +363,28 @@ impl Checker<'_> {
             }
             // types #conditions
             Expr::Name(_) | Expr::Member { .. } => Shown {
-                when_true: paths(self.path(id)),
+                when_true: not_null(self.path(id)),
                 when_false: Vec::new(),
             },
             _ => Shown::default(),
         }
+    }
+
+    /// What `left === right` shows when one side is `typeof` of a path
+    /// and the other the name of a type.
+    // types #union-types
+    fn shown_by_typeof(&self, left: ExprId, right: ExprId) -> Option<Shown> {
+        let asked = self.asked_by_typeof(left, right);
+        let (operand, member) = asked.or_else(|| self.asked_by_typeof(right, left))?;
+        let path = self.path(operand)?;
+        let fact = |shows| {
+            let path = path.clone();
+            vec![Fact { path, shows }]
+        };
+        Some(Shown {
+            when_true: fact(Shows::Is(member)),
+            when_false: fact(Shows::IsNot(member)),
+        })
     }
 
     fn changes_in_stmt(&self, id: StmtId, changes: &mut Changes) {

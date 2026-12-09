@@ -99,6 +99,9 @@ impl Checker<'_> {
         if let (Type::StringSet(set), Type::String) = (self.without_null(expected), found) {
             diagnostic = self.with_strings_that_fit(diagnostic, id, set);
         }
+        if !matches!(self.without_null(expected), Type::Union(_)) {
+            diagnostic = self.with_typeof_help(diagnostic, id, found, expected);
+        }
         // types #numbers
         if let (Type::Integer(integer), true) = (expected, found.is_number()) {
             diagnostic = diagnostic.with_help(format!(
@@ -226,17 +229,20 @@ impl Checker<'_> {
         let [condition, then, otherwise] = parts;
         self.condition(body, condition, Asked::Test);
         let shown = self.shown(condition);
-        let before = body.not_null.clone();
-        body.not_null.extend(shown.when_true);
+        let before = body.known.clone();
+        body.known.extend(shown.when_true);
         let then = (then, self.value_for(body, then, expected));
-        let after_then = mem::replace(&mut body.not_null, before);
-        body.not_null.extend(shown.when_false);
+        let after_then = mem::replace(&mut body.known, before);
+        body.known.extend(shown.when_false);
         let otherwise = (otherwise, self.value_for(body, otherwise, expected));
-        body.not_null.retain(|path| after_then.contains(path));
+        body.known.retain(|fact| after_then.contains(fact));
 
         let common = match self.common(then, otherwise) {
             Some(ty) => Some(ty),
-            None => self.common_with_null(then, otherwise, expected),
+            None => match self.common_with_null(then, otherwise, expected) {
+                Some(ty) => Some(ty),
+                None => self.common_in_union(then, otherwise, expected),
+            },
         };
         match common {
             Some(ty) if self.holds_object(ty) && !self.is_new_object(id) => self.unbuilt(
@@ -304,7 +310,7 @@ impl Checker<'_> {
             }
             UnaryOp::Increment => self.step(body, operand, "++"),
             UnaryOp::Decrement => self.step(body, operand, "--"),
-            UnaryOp::Typeof => self.unbuilt(span, "`typeof`"),
+            UnaryOp::Typeof => self.type_of(body, span, operand),
             UnaryOp::Await => self.unbuilt(span, "`await`"),
             UnaryOp::Try => self.unbuilt(span, "`try`"),
             UnaryOp::Unsafe => self.unbuilt(span, "`unsafe`"),
@@ -325,14 +331,14 @@ impl Checker<'_> {
                 // The right side runs only when the left one has not
                 // decided the answer.
                 let shown = self.shown(left);
-                let before = body.not_null.clone();
-                body.not_null.extend(if op == BinaryOp::And {
+                let before = body.known.clone();
+                body.known.extend(if op == BinaryOp::And {
                     shown.when_true
                 } else {
                     shown.when_false
                 });
                 self.condition(body, right, Asked::Logical(op));
-                body.not_null.retain(|path| before.contains(path));
+                body.known.retain(|fact| before.contains(fact));
                 return Type::Boolean;
             }
             BinaryOp::NullishOr => return self.nullish_or(body, left, right),
@@ -442,7 +448,7 @@ impl Checker<'_> {
         if ty.is_number() {
             return true;
         }
-        self.diagnostics.push(Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             ErrorName::InvalidOperand,
             format!(
                 "`{op}` works on numbers, and this is {}",
@@ -450,7 +456,9 @@ impl Checker<'_> {
             ),
             self.tree.expr_span(id),
             format!("this is {}", self.described(ty)),
-        ));
+        );
+        let diagnostic = self.with_typeof_help(diagnostic, id, ty, Type::Number);
+        self.diagnostics.push(diagnostic);
         false
     }
 
@@ -498,6 +506,7 @@ impl Checker<'_> {
             Type::Boolean
             | Type::Object(_)
             | Type::StringSet(_)
+            | Type::Union(_)
             | Type::Null
             | Type::Void
             | Type::Error => {

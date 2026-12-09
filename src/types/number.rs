@@ -20,7 +20,7 @@ impl Checker<'_> {
             Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer".to_owned(),
             Type::Object(object) => self.object_described(object),
             Type::StringSet(set) => self.string_set_described(set),
-            ty @ Type::Optional(_) => Self::with_article(&self.type_text(ty)),
+            ty @ (Type::Optional(_) | Type::Union(_)) => Self::with_article(&self.type_text(ty)),
             ty => ty.described().to_owned(),
         }
     }
@@ -153,6 +153,10 @@ impl Checker<'_> {
                 self.conversions.insert(id, expected);
                 true
             }
+            (Type::Union(part), Type::Union(whole)) if self.is_part_of_union(part, whole) => {
+                self.conversions.insert(id, expected);
+                true
+            }
             (Type::Optional(_), Type::Optional(_)) => found == expected,
             (Type::Null, Type::Optional(_)) => {
                 self.conversions.insert(id, expected);
@@ -160,6 +164,15 @@ impl Checker<'_> {
             }
             (_, Type::Optional(optional)) => {
                 let fits = self.fit(id, found, self.optionals.inner(optional));
+                if fits {
+                    self.conversions.insert(id, expected);
+                }
+                fits
+            }
+            // types #union-types
+            (_, Type::Union(union)) => {
+                let member = self.unions.member_for(union, found);
+                let fits = member.is_some_and(|member| self.fit(id, found, member));
                 if fits {
                     self.conversions.insert(id, expected);
                 }
