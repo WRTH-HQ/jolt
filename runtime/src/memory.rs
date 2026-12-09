@@ -1,0 +1,54 @@
+//! A check on the compiler's own work: that every string a program makes
+//! is freed once, and not used after that.
+//!
+//! The check is off unless the program runs with `JOLT_CHECK_MEMORY` set,
+//! which the compiler's tests do. With it on, a freed string is kept and
+//! marked, so that a later use is seen and not left to chance.
+
+use std::env;
+use std::io::{self, Write};
+use std::process;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+/// The exit code of a program that failed the check.
+const EXIT_CODE: i32 = 71;
+
+/// How many strings are made and not yet freed.
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+
+pub(crate) fn is_checked() -> bool {
+    static CHECKED: OnceLock<bool> = OnceLock::new();
+    *CHECKED.get_or_init(|| env::var_os("JOLT_CHECK_MEMORY").is_some())
+}
+
+pub(crate) fn made() {
+    LIVE.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn freed() {
+    LIVE.fetch_sub(1, Ordering::Relaxed);
+}
+
+fn fail(message: &str) -> ! {
+    let _ = io::stdout().flush();
+    let _ = writeln!(io::stderr(), "memory check: {message}");
+    process::exit(EXIT_CODE)
+}
+
+pub(crate) fn used_after_free() -> ! {
+    fail("a string was used after it was freed")
+}
+
+/// Called when `main` has returned. Ends the program with an error when
+/// the check is on and a string was never freed.
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_end() {
+    if !is_checked() {
+        return;
+    }
+    let live = LIVE.load(Ordering::Relaxed);
+    if live != 0 {
+        fail(&format!("{live} strings were made and never freed"));
+    }
+}

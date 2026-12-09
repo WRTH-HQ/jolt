@@ -7,7 +7,9 @@
 mod bug;
 mod console;
 mod integer;
+mod memory;
 mod number;
+mod string;
 
 pub use bug::jolt_bug;
 pub use console::{
@@ -16,29 +18,10 @@ pub use console::{
     jolt_console_log_unsigned,
 };
 pub use integer::jolt_integer_power;
+pub use memory::jolt_end;
 pub use number::jolt_number_power;
-
-use std::slice;
-
-/// Whether two strings hold the same bytes.
-///
-/// # Safety
-///
-/// `left` must point to `left_length` readable bytes and `right` to
-/// `right_length` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_string_equal(
-    left: *const u8,
-    left_length: usize,
-    right: *const u8,
-    right_length: usize,
-) -> u8 {
-    // SAFETY: the caller promises both ranges are readable.
-    let (left, right) = unsafe {
-        (
-            slice::from_raw_parts(left, left_length),
-            slice::from_raw_parts(right, right_length),
-        )
-    };
-    u8::from(left == right)
-}
+pub use string::{
+    JoltString, Text, jolt_string_equal, jolt_string_release, jolt_string_retain,
+    jolt_text_add_boolean, jolt_text_add_integer, jolt_text_add_number, jolt_text_add_string,
+    jolt_text_add_unsigned, jolt_text_finish, jolt_text_new,
+};

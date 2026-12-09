@@ -1,0 +1,277 @@
+//! Strings: text that is shared by counting who holds it.
+//!
+//! A string is the address of its first byte and its length. In front of
+//! the bytes sits a [`Header`] with the count. A string that is part of the
+//! program, such as a literal, has a count of zero and is never freed.
+
+use std::alloc::{self, Layout};
+use std::mem;
+use std::ptr;
+use std::slice;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::memory;
+use crate::number;
+
+/// A string as compiled code holds it.
+#[repr(C)]
+pub struct JoltString {
+    start: *const u8,
+    length: usize,
+}
+
+/// What sits in front of a string's bytes.
+#[repr(C)]
+struct Header {
+    /// How many places hold the string. Zero for a string that is part of
+    /// the program.
+    count: AtomicUsize,
+    /// How many bytes follow the header.
+    size: usize,
+}
+
+/// The count of a string that the memory check has freed.
+const FREED: usize = usize::MAX;
+
+/// The text for a string with no bytes, so that none is ever made at run
+/// time.
+static EMPTY: Header = Header {
+    count: AtomicUsize::new(0),
+    size: 0,
+};
+
+fn layout(size: usize) -> Layout {
+    let size = mem::size_of::<Header>() + size;
+    Layout::from_size_align(size, mem::align_of::<Header>()).expect("a string fits in memory")
+}
+
+/// Makes a string that one place holds.
+fn new(bytes: &[u8]) -> JoltString {
+    if bytes.is_empty() {
+        // SAFETY: one past a `Header` is a valid address to hold, and with
+        // a length of zero nothing is read from it.
+        let start = unsafe { ptr::from_ref(&EMPTY).add(1) };
+        return JoltString {
+            start: start.cast(),
+            length: 0,
+        };
+    }
+    let layout = layout(bytes.len());
+    // SAFETY: the layout is larger than a `Header`, so it is not empty.
+    let block = unsafe { alloc::alloc(layout) };
+    if block.is_null() {
+        alloc::handle_alloc_error(layout);
+    }
+    let header = block.cast::<Header>();
+    // SAFETY: the block is large enough for the header and the bytes, and
+    // nothing else has its address yet.
+    unsafe {
+        header.write(Header {
+            count: AtomicUsize::new(1),
+            size: bytes.len(),
+        });
+        let start = header.add(1).cast::<u8>();
+        ptr::copy_nonoverlapping(bytes.as_ptr(), start, bytes.len());
+        memory::made();
+        JoltString {
+            start,
+            length: bytes.len(),
+        }
+    }
+}
+
+/// The header of the string that starts at `start`.
+///
+/// # Safety
+///
+/// `start` must be the start of a string made by the compiler or by
+/// [`new`].
+unsafe fn header<'a>(start: *const u8) -> &'a Header {
+    // SAFETY: every such string has a header in front of its bytes.
+    unsafe { &*start.cast::<Header>().sub(1) }
+}
+
+/// Records one more place that holds the string.
+///
+/// # Safety
+///
+/// `start` must be the start of a string that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_retain(start: *const u8) {
+    // SAFETY: the caller promises `start` is the start of a string.
+    let header = unsafe { header(start) };
+    match header.count.load(Ordering::Relaxed) {
+        0 => {}
+        FREED => memory::used_after_free(),
+        _ => {
+            header.count.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Records one place fewer that holds the string, and frees the string
+/// when that was the last.
+///
+/// # Safety
+///
+/// `start` must be the start of a string that has not been freed, and the
+/// caller must not use it again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_release(start: *const u8) {
+    // SAFETY: the caller promises `start` is the start of a string.
+    let header = unsafe { header(start) };
+    match header.count.load(Ordering::Relaxed) {
+        0 => return,
+        FREED => memory::used_after_free(),
+        _ => {}
+    }
+    if header.count.fetch_sub(1, Ordering::Release) != 1 {
+        return;
+    }
+    // Another thread that let go just before must be done with the bytes
+    // before they are freed.
+    header.count.load(Ordering::Acquire);
+    memory::freed();
+    if memory::is_checked() {
+        header.count.store(FREED, Ordering::Relaxed);
+        return;
+    }
+    let layout = layout(header.size);
+    // SAFETY: the block was made by `new` with this layout, and no place
+    // holds it any more.
+    unsafe { alloc::dealloc(ptr::from_ref(header).cast_mut().cast(), layout) };
+}
+
+/// Whether two strings hold the same bytes.
+///
+/// # Safety
+///
+/// `left` must point to `left_length` readable bytes and `right` to
+/// `right_length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_equal(
+    left: *const u8,
+    left_length: usize,
+    right: *const u8,
+    right_length: usize,
+) -> u8 {
+    // SAFETY: the caller promises both ranges are readable.
+    let (left, right) = unsafe {
+        (
+            slice::from_raw_parts(left, left_length),
+            slice::from_raw_parts(right, right_length),
+        )
+    };
+    u8::from(left == right)
+}
+
+/// The pieces of a string that is being put together, by `+` or by a
+/// template string.
+pub struct Text(Vec<u8>);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_text_new() -> *mut Text {
+    Box::into_raw(Box::new(Text(Vec::new())))
+}
+
+/// # Safety
+///
+/// `text` must come from [`jolt_text_new`] and not be finished, and
+/// `start` must point to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_text_add_string(text: *mut Text, start: *const u8, length: usize) {
+    // SAFETY: the caller promises both.
+    unsafe {
+        (*text)
+            .0
+            .extend_from_slice(slice::from_raw_parts(start, length))
+    };
+}
+
+/// # Safety
+///
+/// `text` must come from [`jolt_text_new`] and not be finished.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_text_add_number(text: *mut Text, value: f64) {
+    // SAFETY: the caller promises `text` is live.
+    unsafe { (*text).0.extend_from_slice(number::text(value).as_bytes()) };
+}
+
+/// # Safety
+///
+/// `text` must come from [`jolt_text_new`] and not be finished.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_text_add_integer(text: *mut Text, value: i64) {
+    // SAFETY: the caller promises `text` is live.
+    unsafe { (*text).0.extend_from_slice(value.to_string().as_bytes()) };
+}
+
+/// # Safety
+///
+/// `text` must come from [`jolt_text_new`] and not be finished.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_text_add_unsigned(text: *mut Text, value: u64) {
+    // SAFETY: the caller promises `text` is live.
+    unsafe { (*text).0.extend_from_slice(value.to_string().as_bytes()) };
+}
+
+/// `value` is 0 for `false` and 1 for `true`.
+///
+/// # Safety
+///
+/// `text` must come from [`jolt_text_new`] and not be finished.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_text_add_boolean(text: *mut Text, value: u8) {
+    let word: &[u8] = if value == 0 { b"false" } else { b"true" };
+    // SAFETY: the caller promises `text` is live.
+    unsafe { (*text).0.extend_from_slice(word) };
+}
+
+/// Writes the finished string to `result`, held by one place.
+///
+/// # Safety
+///
+/// `text` must come from [`jolt_text_new`] and not be finished before, and
+/// `result` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_text_finish(text: *mut Text, result: *mut JoltString) {
+    // SAFETY: the caller promises `text` is live and gives it up here.
+    let text = unsafe { Box::from_raw(text) };
+    // SAFETY: the caller promises `result` is writable.
+    unsafe { result.write(new(&text.0)) };
+}
+
+#[cfg(test)]
+mod tests {
+    use std::slice;
+
+    use super::{jolt_string_release, jolt_string_retain, new};
+
+    // types #strings
+    #[test]
+    fn a_string_lives_until_its_last_holder_lets_go() {
+        let string = new(b"shared");
+        // SAFETY: the string is live until the second release.
+        unsafe {
+            jolt_string_retain(string.start);
+            jolt_string_release(string.start);
+            assert_eq!(
+                slice::from_raw_parts(string.start, string.length),
+                b"shared"
+            );
+            jolt_string_release(string.start);
+        }
+    }
+
+    // types #strings
+    #[test]
+    fn an_empty_string_is_never_freed() {
+        let string = new(b"");
+        assert_eq!(string.length, 0);
+        // SAFETY: the empty string is part of the program.
+        unsafe {
+            jolt_string_release(string.start);
+            jolt_string_release(string.start);
+        }
+    }
+}
