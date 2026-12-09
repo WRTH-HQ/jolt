@@ -3,6 +3,31 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.52
+
+An `enum` may now name the integer type its values are stored as, as in
+`enum Level: u8 { Low, Mid = 5, High }`. A `Level` then takes one byte in
+a variable and in a field and is used as a `u8` where a number is asked
+for, and a member that does not fit the type is a compile error. A value
+of any `enum` of numbers is now also taken by `as` and by `+=` and the
+like.
+
+feat:
+- store an enum as its written integer type (46c9a1a)
+
+fix:
+- take an enum's value under as and op= (fe9bb38)
+
+test:
+- cover enums stored as an integer type (425a0bc)
+- cover as and op= on an enum value (6d56576)
+
+docs:
+- say what compiles today (2c3bfbe)
+- let an enum name its integer type (361b776)
+- say an enum value takes as and += (8837f94)
+- note the way from a number to an enum (4d8906a)
+
 ## v0.1.51
 
 The right side of `??` may now be a string or a type that a check has
