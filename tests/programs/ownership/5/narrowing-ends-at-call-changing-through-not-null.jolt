@@ -1,0 +1,16 @@
+// ownership #5: a function that changes a field reached with `!` changes its parameter
+type Home = { city: string; zip: string? };
+type User = { name: string; home: Home? };
+
+function forget(user: User) {
+  user.home!.zip = null;
+}
+
+function main() {
+  const user: User = { name: "ada", home: { city: "london", zip: "n1" } };
+  if (user.home !== null && user.home.zip !== null) {
+    forget(user);
+    // error: may-be-null
+    console.log(user.home.zip + "!");
+  }
+}

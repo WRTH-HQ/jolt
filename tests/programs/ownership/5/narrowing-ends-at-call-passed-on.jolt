@@ -1,0 +1,19 @@
+// ownership #5: narrowing of a field ends when its object is passed to a function that passes it on to one that changes it
+type User = { name: string; nickname: string? };
+
+function rename(user: User) {
+  user.nickname = null;
+}
+
+function reset(user: User) {
+  rename(user);
+}
+
+function main() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null) {
+    reset(user);
+    // error: invalid-operand
+    console.log(user.nickname + "!");
+  }
+}
