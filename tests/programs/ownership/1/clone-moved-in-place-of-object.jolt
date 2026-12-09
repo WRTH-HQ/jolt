@@ -1,0 +1,16 @@
+// ownership #1: moving a clone leaves the object with its owner
+type User = { name: string; age: number };
+type Cache = { latest: User };
+
+function remember(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+
+function main() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  remember(cache, user.clone());
+  user.age += 1;
+  // prints: 45 46
+  console.log(cache.latest.age, user.age);
+}

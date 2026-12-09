@@ -1,0 +1,13 @@
+// ownership #2: one field of an object cannot move into another field of it
+type User = { name: string; age: number };
+type Pair = { first: User; second: User };
+
+function main() {
+  const pair: Pair = {
+    first: { name: "ada", age: 36 },
+    second: { name: "grace", age: 45 },
+  };
+  // error: used-after-move
+  pair.first = pair.second;
+  pair.first = pair.second.clone();
+}

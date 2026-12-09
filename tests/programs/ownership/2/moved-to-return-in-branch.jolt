@@ -1,0 +1,17 @@
+// ownership #2: an object returned on one way through a function is usable on the others
+type User = { name: string; age: number };
+
+function pick(first: boolean): User {
+  const one: User = { name: "ada", age: 36 };
+  const two: User = { name: "grace", age: 45 };
+  if (first) {
+    return one;
+  }
+  two.age += one.age;
+  return two;
+}
+
+function main() {
+  // prints: ada grace 81
+  console.log(pick(true).name, pick(false).name, pick(false).age);
+}

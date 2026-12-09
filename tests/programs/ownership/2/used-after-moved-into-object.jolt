@@ -1,0 +1,11 @@
+// ownership #2: an object given to a field of a new object is no longer usable by its name
+type User = { name: string; age: number };
+type Cache = { latest: User };
+
+function main() {
+  const user: User = { name: "grace", age: 45 };
+  const cache: Cache = { latest: user };
+  // error: used-after-move
+  user.age += 1;
+  console.log(cache.latest.age);
+}

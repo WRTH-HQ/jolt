@@ -1,0 +1,13 @@
+// ownership #2: a function returns a field of an object it owns
+type User = { name: string; age: number };
+type Order = { id: number; customer: User };
+
+function customer(id: number): User {
+  const order: Order = { id, customer: { name: "grace " + id, age: 45 } };
+  return order.customer;
+}
+
+function main() {
+  // prints: grace 7
+  console.log(customer(7).name);
+}

@@ -1,0 +1,14 @@
+// ownership #1: `clone` copies whichever object a union holds
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function main() {
+  const shape: Shape = { kind: "square", side: 3 };
+  const copy = shape.clone();
+  if (copy.kind === "square") {
+    copy.side += 1;
+  }
+  // prints: { kind: 'square', side: 3 } { kind: 'square', side: 4 }
+  console.log(shape, copy);
+}

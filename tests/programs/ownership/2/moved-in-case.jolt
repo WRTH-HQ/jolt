@@ -1,0 +1,22 @@
+// ownership #2: an object moved in one case of a `switch` is usable in the others, and not after
+type User = { name: string; age: number };
+type Cache = { latest: User };
+
+function store(cache: Cache, how: "keep" | "show"): void {
+  const user: User = { name: "grace", age: 45 };
+  switch (how) {
+    case "keep":
+      cache.latest = user;
+      break;
+    case "show":
+      console.log(user.name);
+      break;
+  }
+  // error: used-after-move
+  console.log(user.age);
+}
+
+function main() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  store(cache, "show");
+}

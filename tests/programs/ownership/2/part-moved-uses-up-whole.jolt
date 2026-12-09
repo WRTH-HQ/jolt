@@ -1,0 +1,12 @@
+// ownership #2: moving a field out of an object uses the object up
+type User = { name: string; age: number };
+type Order = { id: number; customer: User };
+type Cache = { latest: User };
+
+function main() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const order: Order = { id: 7, customer: { name: "grace", age: 45 } };
+  cache.latest = order.customer;
+  // error: used-after-move
+  console.log(order.id);
+}

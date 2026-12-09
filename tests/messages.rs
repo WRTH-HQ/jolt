@@ -704,3 +704,76 @@ fn a_long_chain_of_checks_leaves_the_one_object_not_named() {
     );
     assert_eq!(messages(&text), "");
 }
+
+// ownership #2
+#[test]
+fn a_use_after_a_move_shows_the_move_and_where_the_function_keeps_it() {
+    let found = messages(
+        "\
+type User = { name: string };
+type Cache = { latest: User };
+
+function remember(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+
+function main() {
+  const cache: Cache = { latest: { name: \"ada\" } };
+  const user: User = { name: \"grace\" };
+  remember(cache, user);
+  console.log(user.name);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `user` is used after it moved into `remember`
+  --> main.jolt:12:15
+   |
+ 5 |   cache.latest = user;
+   |                  ---- `remember` keeps it here
+  ...
+11 |   remember(cache, user);
+   |                   ---- `user` moves here
+12 |   console.log(user.name);
+   |               ^^^^^^^^^ used after the move
+   |
+help: to keep `user`, move a copy of it
+   |
+11 |   remember(cache, user.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #2
+#[test]
+fn a_part_moved_in_a_loop_says_the_loop_comes_round() {
+    let found = messages(
+        "\
+type User = { name: string };
+type Order = { id: number; customer: User };
+type Cache = { latest: User };
+
+function main() {
+  const cache: Cache = { latest: { name: \"ada\" } };
+  const order: Order = { id: 7, customer: { name: \"grace\" } };
+  while (order.id < 9) {
+    cache.latest = order.customer;
+  }
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `order` is used where `order.customer` may have moved into `cache.latest`
+ --> main.jolt:8:10
+  |
+8 |   while (order.id < 9) {
+  |          ^^^^^^^^ used here
+9 |     cache.latest = order.customer;
+  |                    -------------- this uses up `order`, and the loop comes round to the use
+  |
+help: to keep `order`, move a copy of `order.customer`
+  |
+9 |     cache.latest = order.customer.clone();
+";
+    assert_eq!(found, expected);
+}

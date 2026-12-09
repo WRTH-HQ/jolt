@@ -1,0 +1,14 @@
+// ownership #1: a value that may be `null` has no `clone` until it is checked
+type User = { name: string; age: number };
+
+function copy(user: User?): User {
+  if (user !== null) {
+    return user.clone();
+  }
+  // error: may-be-null
+  return user.clone();
+}
+
+function main() {
+  console.log(copy({ name: "ada", age: 36 }).name);
+}

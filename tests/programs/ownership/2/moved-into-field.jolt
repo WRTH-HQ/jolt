@@ -1,0 +1,12 @@
+// ownership #2: an object stored in a field moves there
+type User = { name: string; age: number };
+type Cache = { latest: User };
+
+function main() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  cache.latest = user;
+  cache.latest.age += 1;
+  // prints: grace 46
+  console.log(cache.latest.name, cache.latest.age);
+}
