@@ -252,10 +252,7 @@ impl Checker<'_> {
     fn switch(&mut self, body: &mut Body, id: StmtId, subject: ExprId, cases: &[Case]) -> bool {
         let tree = self.tree;
         let subject_span = tree.expr_span(subject);
-        let mut subject_ty = self.value(body, subject);
-        if self.holds_object(self.resolve(subject_ty)) {
-            subject_ty = self.unbuilt(subject_span, "`switch` on an object");
-        }
+        let subject_ty = self.value(body, subject);
         // A case starts after any of the values, and after the case in
         // front of it or straight from the top.
         let known = self.before_switch(body, id);
