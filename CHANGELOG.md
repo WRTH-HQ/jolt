@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.15
+
+A closure passed to a function can now return a number whose type is still
+open, such as a counter declared with `let total = 0`. The function type
+it is passed as decides the number's type, the way any other use does.
+Before, such a closure was refused with a message that named the same type
+twice.
+
+fix:
+- let a wanted result decide a passed function's number (7c51803)
+
+test:
+- a callback's result decides a number (5a6d72a)
+
 ## v0.2.14
 
 A closure that gives a variable away can now be passed to a function. The
