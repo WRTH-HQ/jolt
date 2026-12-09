@@ -467,9 +467,10 @@ impl Checker<'_> {
     }
 
     /// The union and the numbers that `id` can be, where it reads the
-    /// number that tells the objects of the union apart.
+    /// number that tells the objects of the union apart: one for each
+    /// object that the checks have left.
     // types #union-types
-    pub(super) fn numbers_told_by(&self, id: ExprId) -> Option<(Type, Vec<u32>)> {
+    pub(super) fn numbers_told_by(&mut self, body: &Body, id: ExprId) -> Option<(Type, Vec<u32>)> {
         let Expr::Member {
             object,
             name,
@@ -478,16 +479,23 @@ impl Checker<'_> {
         else {
             return None;
         };
-        let ty = self.exprs.get(object).map(|&ty| self.resolve(ty))?;
-        let numbers: Option<Vec<u32>> = self
-            .told_by_field(ty, name.symbol)?
-            .iter()
-            .map(|&(_, told)| match told {
-                Told::Always(Always::Number(number)) => Some(number),
+        let union = self.exprs.get(object).map(|&ty| self.resolve(ty))?;
+        self.told_by_field(union, name.symbol)?;
+        let left = match self.narrowed(body, *object, union) {
+            Type::Union(left) => self.unions.members(left).to_vec(),
+            only => vec![only],
+        };
+        let number = |&member: &Type| {
+            let Type::Object(object) = member else {
+                return None;
+            };
+            match self.objects.field(object, name.symbol)?.always {
+                Some(Always::Number(number)) => Some(number),
                 _ => None,
-            })
-            .collect();
-        Some((ty, numbers?))
+            }
+        };
+        let numbers: Option<Vec<u32>> = left.iter().map(number).collect();
+        Some((union, numbers?))
     }
 
     /// What `id` shows as a condition when it reads the `true` or `false`

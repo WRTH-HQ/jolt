@@ -511,8 +511,16 @@ impl Checker<'_> {
             return self.optional_member_of(id, object, reached, name);
         }
         // types #union-types
-        if let Some(told) = self.type_told_by(ty, name.symbol) {
-            return told;
+        if self.is_told_by(ty, name.symbol) {
+            // The field holds the value of one of the objects the checks
+            // have left.
+            let told = match self.narrowed(body, object, ty) {
+                Type::Object(only) => self.objects.field(only, name.symbol).map(|field| field.ty),
+                left => self.type_told_by(left, name.symbol),
+            };
+            if let Some(told) = told {
+                return told;
+            }
         }
         match self.field(object, ty, name) {
             Some(field) => self.narrowed(body, id, field.ty),

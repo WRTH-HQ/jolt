@@ -310,7 +310,8 @@ impl Checker<'_> {
         }
         let at_end = mem::replace(&mut body.known, known);
         let switch = body.breakables.pop().expect("pushed above");
-        let covered = default.is_some() || self.covers_every_value(subject, subject_ty, &values);
+        let covered =
+            default.is_some() || self.covers_every_value(body, subject, subject_ty, &values);
         // What follows comes after a `break`, after the last case, or
         // after no case at all, and what all of those have shown still
         // holds.
@@ -335,6 +336,7 @@ impl Checker<'_> {
     // types #union-types
     fn covers_every_value(
         &mut self,
+        body: &Body,
         subject: ExprId,
         ty: Type,
         values: &[(CaseValue, Span)],
@@ -344,7 +346,7 @@ impl Checker<'_> {
         let inner = self.without_null(ty);
         let has_null = inner == ty || has(CaseValue::Null);
         let mut label = format!("this is {}", self.described(ty));
-        let mut missing: Vec<String> = match (inner, self.numbers_told_by(subject)) {
+        let mut missing: Vec<String> = match (inner, self.numbers_told_by(body, subject)) {
             (Type::StringSet(set), _) => self
                 .strings_of(set)
                 .filter(|text| !has(CaseValue::String((*text).to_owned())))
