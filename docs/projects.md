@@ -163,9 +163,15 @@ function main(): Result<void, IoError> {
 }
 ```
 
+A program starts in `main`. A file with no `main` can be checked, and
+cannot be built into a program.
+
 `main` takes no parameters. It may be `async`, and may return `void` or a
 `Result`. An `Err` from `main` prints the error and exits with a failure
 code.
+
+`console.log` writes its arguments on one line of the program's output,
+with a space between them.
 
 `console`, `process.argv`, `process.env` and `process.exit` are available
 in the application's own code without an import, as in Node. A dependency

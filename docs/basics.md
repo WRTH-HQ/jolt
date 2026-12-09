@@ -138,6 +138,10 @@ const nothing = log("x");                 // error: this call returns nothing
 | `=` `+=` `-=` and the rest, `++` `--` | A variable, a field or an element | The new value |
 | `&` `\|` `^` `~` `<<` `>>` `>>>` | Sized integers | The same sized integer |
 
+- **The right side of `&&` and `||` runs only when the left side does not
+  decide the answer.**
+- **`count++` gives the value from before the change, and `++count` the
+  value after it.**
 - **Nothing is converted without being asked.** A string is never read as
   a number and a number is never used as a `boolean`: `"5" * 2`, `1 ===
   "1"` and `if (count)` are compile errors.

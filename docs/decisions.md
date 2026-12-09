@@ -142,6 +142,8 @@ principle it follows.
 | Result type of a function | May be left out, and is then the type of the first `return`. A function called while that type is being worked out needs it written. | TypeScript code leaves it out (1). The compiler already works out modes the same way. Asking for the type in a circle is simpler than guessing it (5). |
 | A function that returns nothing | Its call is not a value: it cannot be stored, passed or compared. | TypeScript stores `undefined` there, which Jolt does not have (2). |
 | `main` | Takes no parameters. | The command line is in `process.argv`, and there is one way to reach it (5). |
+| A number as text | Written the way JavaScript writes it: `2.5`, `100`, `0.30000000000000004`, `1e+21`, `NaN`. `%` and `**` on numbers give what they give there. | The same code prints the same text (2). |
+| `console.log` | Writes its arguments on one line, with a space between them. | What it does in Node (1). |
 | Compiler structure | Syntax trees and graphs live in arrays and refer to each other by index, not by pointer. | Rust asks for this anyway, and it is the shape `Pool` and `Handle` give in Jolt, so the later rewrite keeps the structure. |
 
 ## Adopted from other languages

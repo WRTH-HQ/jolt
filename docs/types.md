@@ -70,6 +70,12 @@ for (let i = 0; i < items.length; i++) {    // `i` is an isize: compared with a 
 let total = 0;                              // a number: nothing asks for an integer
 ```
 
+- **A number is written as text the way JavaScript writes it:** the fewest
+  digits that read back as the same number, and an exponent only from
+  `1e+21` up and from `1e-7` down. `console.log(0.1 + 0.2)` prints
+  `0.30000000000000004`.
+- **`%` and `**` on a `number` give what they give in JavaScript.** `-7 %
+  3` is `-1`, and `1 ** NaN` is `NaN`.
 - **Integer overflow is always checked.** See
   [low-level programming](low-level.md) for arithmetic that wraps on purpose.
 - **Searches return `null`, not `-1`.** `items.indexOf(x)` is an `isize?`.
@@ -123,6 +129,11 @@ s.first(3);                       // "hél": the first three characters
 - A position belongs to the string it came from. Using it on a different
   string where it does not land on a character is a bug and stops the
   program, like an index out of range.
+
+A string literal is written between `"` or `'`, with the escapes of
+JavaScript: `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, two hex digits after
+`\x`, and a code point as `\u00e9` or `\u{1F600}`. An escape that stands
+for no character is a compile error.
 
 The methods that take no positions behave as in JavaScript: `includes`,
 `startsWith`, `endsWith`, `split`, `trim`, `replace`, `toUpperCase`,
