@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.8
+
+`switch` works, where it was `not-built-yet` before: on a number, a
+string, a `boolean` or a value that may be `null`, with cases that run on
+into the next, `break`, and a `default` anywhere. A program can now pick
+one of several paths by a value without a chain of `if`s. Each case is a
+block of its own, and two cases with the same literal are a compile error.
+
+feat:
+- add `switch` (fc31789)
+
+test:
+- check `switch`, its cases and what it frees (baffc06)
+
+docs:
+- say how `switch` picks a case and what a case holds (4726628)
+- list `switch` as built (a1d29df)
+
 ## v0.1.7
 
 Optional types work: a `T?` holds a value or `null`, where both were
