@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.27
+
+Two objects of a union can now be told apart by `true` and `false`, as in
+`{ ok: true; text: string } | { ok: false; reason: string }`. `if
+(result.ok)` then shows which object it is, the way a check on a `kind`
+string does. A field typed `true` or `false` is a `boolean` that always
+holds that value.
+
+feat:
+- fields typed true or false, and unions told apart by them (8953149)
+
+test:
+- cover true and false fields (f1af478)
+
+docs:
+- tell two objects of a union apart by true and false (eb1b541)
+- mark unions told apart by a boolean built (fa6dcf3)
+
 ## v0.1.26
 
 A union can now hold a set of strings beside other types, as in `type Size
