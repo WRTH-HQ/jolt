@@ -1,0 +1,5 @@
+// projects #modules: a `let` at the top of a module
+// error: module-level-let
+let requests = 0;
+
+function main() {}

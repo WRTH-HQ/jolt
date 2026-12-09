@@ -1,0 +1,9 @@
+// basics #names: a variable ends with its block
+function main() {
+  {
+    const total = 3;
+    console.log(total);
+  }
+  // error: unknown-name
+  console.log(total);
+}

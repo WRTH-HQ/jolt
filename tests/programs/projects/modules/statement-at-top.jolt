@@ -1,0 +1,5 @@
+// projects #modules: a statement at the top of a module
+// error: top-level-statement
+console.log("loaded");
+
+function main() {}

@@ -1,0 +1,5 @@
+// basics #names: a type that nothing declares
+// error: unknown-type
+function show(count: nubmer) {
+  console.log(count);
+}

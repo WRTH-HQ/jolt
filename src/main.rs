@@ -2,8 +2,8 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
+use jolt::compile;
 use jolt::format::{self, FormatError};
-use jolt::parser;
 use jolt::source::SourceFile;
 
 const USAGE: &str = "\
@@ -62,7 +62,7 @@ fn check(paths: &[&str]) -> ExitCode {
             error_count += 1;
             continue;
         };
-        for diagnostic in parser::parse(&source).diagnostics {
+        for diagnostic in compile::check(&source) {
             eprintln!("{}", diagnostic.render(&source));
             error_count += 1;
         }

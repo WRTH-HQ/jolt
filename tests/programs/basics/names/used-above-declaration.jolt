@@ -1,0 +1,6 @@
+// basics #names: a variable is used above its declaration
+function main() {
+  // error: used-before-declared
+  console.log(total);
+  const total = 3;
+}

@@ -1,0 +1,6 @@
+// basics #names: a parameter and the body share one block
+function show(text: string) {
+  // error: duplicate-name
+  const text = "other";
+  console.log(text);
+}

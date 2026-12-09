@@ -1,0 +1,782 @@
+//! The walk over a syntax tree that looks up every name.
+
+use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::source::Span;
+use crate::syntax::{
+    ArrayLength, CatchHandler, Class, ClassMember, Expr, ExprId, FunctionBody, FunctionId,
+    FunctionKind, Import, ImportNames, Item, ItemKind, Name, Pattern, PatternId, Placed, Property,
+    PropertyName, Stmt, StmtId, Symbol, Tree, Type, TypeId, TypeMember, TypeParam, VariableKind,
+};
+
+use super::scope::{Found, Scopes};
+use super::table::{Definition, Global, GlobalType, Names, TypeDefinition, Variable};
+
+/// Looks up every name in `tree`.
+pub fn resolve(tree: &Tree) -> Names {
+    let mut resolver = Resolver {
+        tree,
+        scopes: Scopes::default(),
+        names: Names::default(),
+    };
+    resolver.module();
+    resolver.names
+}
+
+struct Resolver<'t> {
+    tree: &'t Tree,
+    scopes: Scopes,
+    names: Names,
+}
+
+impl Resolver<'_> {
+    fn module(&mut self) {
+        let root = self.tree.root();
+        self.scopes.push();
+        self.declare_ahead(root);
+        for &stmt in root {
+            self.check_top_level(stmt);
+            self.stmt(stmt);
+        }
+        self.scopes.pop();
+    }
+
+    // projects #modules
+    fn check_top_level(&mut self, stmt: StmtId) {
+        let span = self.tree.stmt_span(stmt);
+        let diagnostic = match self.tree.stmt(stmt) {
+            Stmt::Item(item) => {
+                let ItemKind::Variable {
+                    kind: VariableKind::Let,
+                    ..
+                } = item.kind
+                else {
+                    return;
+                };
+                Diagnostic::new(
+                    ErrorName::ModuleLevelLet,
+                    "a module cannot hold a `let`".to_owned(),
+                    span,
+                    "every part of the program could change this at any time".to_owned(),
+                )
+                .with_help(
+                    "use `const` for a value known when compiling, or make the value in a \
+                     function and pass it to what needs it"
+                        .to_owned(),
+                )
+            }
+            Stmt::Error | Stmt::Empty | Stmt::Import(_) | Stmt::ExportList { .. } => return,
+            _ => Diagnostic::new(
+                ErrorName::TopLevelStatement,
+                "the top of a module holds only declarations".to_owned(),
+                span,
+                "nothing runs when a module is loaded, so this would never run".to_owned(),
+            )
+            .with_help("move it into a function, such as `main`".to_owned()),
+        };
+        self.names.diagnostics.push(diagnostic);
+    }
+
+    /// Declares what the statements of one block declare, before any of them
+    /// is walked: a function or a type may be used above the line that
+    /// declares it.
+    fn declare_ahead(&mut self, stmts: &[StmtId]) {
+        for &stmt in stmts {
+            match self.tree.stmt(stmt) {
+                Stmt::Item(item) => self.declare_item(stmt, item),
+                Stmt::Import(import) => self.declare_import(stmt, import),
+                _ => {}
+            }
+        }
+    }
+
+    fn declare_item(&mut self, stmt: StmtId, item: &Item) {
+        match &item.kind {
+            ItemKind::Variable { kind, declarators } => {
+                for declarator in declarators {
+                    self.declare_pattern(declarator.pattern, *kind == VariableKind::Const, false);
+                }
+            }
+            ItemKind::Function { function, .. } => {
+                if let Some(name) = self.tree.function(*function).name {
+                    self.declare(name, Definition::Function(*function), true);
+                }
+            }
+            ItemKind::Class(Class { name, .. }) | ItemKind::Enum { name, .. } => {
+                self.declare(*name, Definition::Item(stmt), true);
+                self.declare_type(*name, TypeDefinition::Item(stmt));
+            }
+            ItemKind::Interface { name, .. } | ItemKind::TypeAlias { name, .. } => {
+                self.declare_type(*name, TypeDefinition::Item(stmt));
+            }
+        }
+    }
+
+    fn declare_import(&mut self, stmt: StmtId, import: &Import) {
+        let mut declare = |name: Name| {
+            self.declare(name, Definition::Item(stmt), true);
+            self.declare_type(name, TypeDefinition::Item(stmt));
+        };
+        match &import.names {
+            ImportNames::Named(names) => {
+                for imported in names {
+                    declare(imported.alias.unwrap_or(imported.name));
+                }
+            }
+            ImportNames::Namespace(name) | ImportNames::Default(name) => declare(*name),
+        }
+    }
+
+    fn declare(&mut self, name: Name, definition: Definition, declared: bool) {
+        if let Some(earlier) = self.scopes.declare(name, definition, declared) {
+            self.duplicate(name, earlier);
+        }
+    }
+
+    fn declare_type(&mut self, name: Name, definition: TypeDefinition) {
+        if let Some(earlier) = self.scopes.declare_type(name, definition) {
+            self.duplicate(name, earlier);
+        }
+    }
+
+    fn duplicate(&mut self, name: Name, earlier: Span) {
+        // A class or an import is declared as a value and as a type, and
+        // one error is enough for it.
+        let reported = self.names.diagnostics.last().is_some_and(|last| {
+            last.name == ErrorName::DuplicateName && last.primary.span == name.span
+        });
+        if reported {
+            return;
+        }
+        let text = self.tree.text(name.symbol);
+        let diagnostic = Diagnostic::new(
+            ErrorName::DuplicateName,
+            format!("`{text}` is declared twice in the same scope"),
+            name.span,
+            "the second declaration".to_owned(),
+        )
+        .with_secondary(earlier, "the first declaration".to_owned());
+        self.names.diagnostics.push(diagnostic);
+    }
+
+    fn declare_variable(&mut self, name: Name, is_const: bool, declared: bool) {
+        let variable = self.names.add_variable(Variable { name, is_const });
+        self.declare(name, Definition::Variable(variable), declared);
+    }
+
+    fn declare_pattern(&mut self, pattern: PatternId, is_const: bool, declared: bool) {
+        match self.tree.pattern(pattern) {
+            Pattern::Error | Pattern::This => {}
+            Pattern::Name(name) => {
+                let variable = self.names.add_variable(Variable {
+                    name: *name,
+                    is_const,
+                });
+                self.names.bind(pattern, variable);
+                self.declare(*name, Definition::Variable(variable), declared);
+            }
+            Pattern::Object { fields, rest } => {
+                for field in fields {
+                    match field.value {
+                        Some(value) => self.declare_pattern(value, is_const, declared),
+                        None => self.declare_variable(field.key, is_const, declared),
+                    }
+                }
+                if let Some(rest) = rest {
+                    self.declare_variable(*rest, is_const, declared);
+                }
+            }
+            Pattern::Array { elements, rest } => {
+                for element in elements.iter().flatten() {
+                    self.declare_pattern(element.pattern, is_const, declared);
+                }
+                if let Some(rest) = rest {
+                    self.declare_pattern(*rest, is_const, declared);
+                }
+            }
+        }
+    }
+
+    fn pattern_symbols(&self, pattern: PatternId, symbols: &mut Vec<Symbol>) {
+        match self.tree.pattern(pattern) {
+            Pattern::Error | Pattern::This => {}
+            Pattern::Name(name) => symbols.push(name.symbol),
+            Pattern::Object { fields, rest } => {
+                for field in fields {
+                    match field.value {
+                        Some(value) => self.pattern_symbols(value, symbols),
+                        None => symbols.push(field.key.symbol),
+                    }
+                }
+                symbols.extend(rest.map(|rest| rest.symbol));
+            }
+            Pattern::Array { elements, rest } => {
+                for element in elements.iter().flatten() {
+                    self.pattern_symbols(element.pattern, symbols);
+                }
+                if let Some(rest) = rest {
+                    self.pattern_symbols(*rest, symbols);
+                }
+            }
+        }
+    }
+
+    fn pattern_defaults(&mut self, pattern: PatternId) {
+        match self.tree.pattern(pattern) {
+            Pattern::Error | Pattern::This | Pattern::Name(_) => {}
+            Pattern::Object { fields, .. } => {
+                for field in fields {
+                    if let Some(value) = field.value {
+                        self.pattern_defaults(value);
+                    }
+                    if let Some(default) = field.default {
+                        self.expr(default);
+                    }
+                }
+            }
+            Pattern::Array { elements, rest } => {
+                for element in elements.iter().flatten() {
+                    self.pattern_defaults(element.pattern);
+                    if let Some(default) = element.default {
+                        self.expr(default);
+                    }
+                }
+                if let Some(rest) = rest {
+                    self.pattern_defaults(*rest);
+                }
+            }
+        }
+    }
+
+    fn block(&mut self, stmts: &[StmtId]) {
+        self.scopes.push();
+        self.statements(stmts);
+        self.scopes.pop();
+    }
+
+    fn statements(&mut self, stmts: &[StmtId]) {
+        self.declare_ahead(stmts);
+        for &stmt in stmts {
+            self.stmt(stmt);
+        }
+    }
+
+    /// Walks the body of a loop or a branch, which is a block of its own
+    /// even when it is written without braces.
+    fn body(&mut self, stmt: StmtId) {
+        self.block(&[stmt]);
+    }
+
+    /// Walks a block whose statements share a scope the caller has opened,
+    /// as a function's body shares one with its parameters.
+    fn open_block(&mut self, stmt: StmtId) {
+        match self.tree.stmt(stmt) {
+            Stmt::Block(stmts) => self.statements(stmts),
+            _ => self.statements(&[stmt]),
+        }
+    }
+
+    fn stmt(&mut self, id: StmtId) {
+        match self.tree.stmt(id) {
+            Stmt::Error | Stmt::Empty | Stmt::Break | Stmt::Continue | Stmt::Import(_) => {}
+            Stmt::Expr(expr) => self.expr(*expr),
+            Stmt::Block(stmts) | Stmt::Unsafe(stmts) => self.block(stmts),
+            Stmt::Item(item) => self.item(item),
+            Stmt::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.expr(*condition);
+                self.body(*then);
+                if let Some(otherwise) = otherwise {
+                    self.body(*otherwise);
+                }
+            }
+            Stmt::For {
+                init,
+                condition,
+                step,
+                body,
+            } => {
+                self.scopes.push();
+                if let Some(init) = init {
+                    self.statements(&[*init]);
+                }
+                for expr in [condition, step].into_iter().flatten() {
+                    self.expr(*expr);
+                }
+                self.body(*body);
+                self.scopes.pop();
+            }
+            Stmt::ForOf {
+                kind,
+                pattern,
+                iterable,
+                body,
+                ..
+            } => {
+                self.expr(*iterable);
+                self.scopes.push();
+                self.declare_pattern(*pattern, *kind == VariableKind::Const, true);
+                self.pattern_defaults(*pattern);
+                self.body(*body);
+                self.scopes.pop();
+            }
+            Stmt::While { condition, body } => {
+                self.expr(*condition);
+                self.body(*body);
+            }
+            Stmt::DoWhile { body, condition } => {
+                self.body(*body);
+                self.expr(*condition);
+            }
+            Stmt::Switch { subject, cases } => {
+                self.expr(*subject);
+                self.scopes.push();
+                for case in cases {
+                    self.declare_ahead(&case.body);
+                }
+                for case in cases {
+                    if let Some(test) = case.test {
+                        self.expr(test);
+                    }
+                    for &stmt in &case.body {
+                        self.stmt(stmt);
+                    }
+                }
+                self.scopes.pop();
+            }
+            Stmt::Return(value) => {
+                if let Some(value) = value {
+                    self.expr(*value);
+                }
+            }
+            Stmt::ExportList { names, source } => {
+                if source.is_some() {
+                    return;
+                }
+                for exported in names {
+                    let name = exported.name;
+                    if self.scopes.ty(name.symbol).is_none() {
+                        self.value(name);
+                    }
+                }
+            }
+        }
+    }
+
+    fn item(&mut self, item: &Item) {
+        for attribute in &item.attributes {
+            for argument in &attribute.args {
+                self.expr(argument.value);
+            }
+        }
+        match &item.kind {
+            ItemKind::Variable { declarators, .. } => {
+                for declarator in declarators {
+                    if let Some(ty) = declarator.ty {
+                        self.ty(ty);
+                    }
+                    self.pattern_defaults(declarator.pattern);
+                    if let Some(init) = declarator.init {
+                        self.expr(init);
+                    }
+                    let mut symbols = Vec::new();
+                    self.pattern_symbols(declarator.pattern, &mut symbols);
+                    for symbol in symbols {
+                        self.scopes.mark_declared(symbol);
+                    }
+                }
+            }
+            ItemKind::Function { function, .. } => self.function(*function),
+            ItemKind::Class(class) => self.class(class),
+            ItemKind::Interface {
+                type_params,
+                extends,
+                members,
+                ..
+            } => {
+                self.scopes.push();
+                self.type_params(type_params);
+                for &ty in extends {
+                    self.ty(ty);
+                }
+                self.type_members(members);
+                self.scopes.pop();
+            }
+            ItemKind::TypeAlias {
+                type_params, ty, ..
+            } => {
+                self.scopes.push();
+                self.type_params(type_params);
+                self.ty(*ty);
+                self.scopes.pop();
+            }
+            ItemKind::Enum { members, .. } => {
+                self.scopes.push();
+                for member in members {
+                    if let Some(value) = member.node.value {
+                        self.expr(value);
+                    }
+                    self.declare_variable(member.node.name, true, true);
+                }
+                self.scopes.pop();
+            }
+        }
+    }
+
+    fn class(&mut self, class: &Class) {
+        self.scopes.push();
+        self.type_params(&class.type_params);
+        for &ty in &class.implements {
+            self.ty(ty);
+        }
+        for member in &class.members {
+            match &member.node {
+                ClassMember::Field { name, ty, init, .. } => {
+                    self.property_name(name);
+                    if let Some(ty) = ty {
+                        self.ty(*ty);
+                    }
+                    if let Some(init) = init {
+                        self.expr(*init);
+                    }
+                }
+                ClassMember::Method { name, function, .. } => {
+                    self.property_name(name);
+                    self.function(*function);
+                }
+            }
+        }
+        self.scopes.pop();
+    }
+
+    fn type_params(&mut self, type_params: &[TypeParam]) {
+        for type_param in type_params {
+            self.declare_type(type_param.name, TypeDefinition::Parameter);
+        }
+        for type_param in type_params {
+            for ty in [type_param.constraint, type_param.default]
+                .into_iter()
+                .flatten()
+            {
+                self.ty(ty);
+            }
+        }
+    }
+
+    fn function(&mut self, id: FunctionId) {
+        let function = self.tree.function(id);
+        self.scopes.push_function();
+        if function.kind == FunctionKind::Expression
+            && let Some(name) = function.name
+        {
+            self.declare(name, Definition::Function(id), true);
+            self.scopes.push();
+        }
+        self.type_params(&function.type_params);
+        for param in &function.params {
+            if let Some(ty) = param.ty {
+                self.ty(ty);
+            }
+            self.declare_pattern(param.pattern, false, true);
+            self.pattern_defaults(param.pattern);
+            if let Some(default) = param.default {
+                self.expr(default);
+            }
+        }
+        if let Some(result) = &function.result {
+            self.ty(result.ty);
+        }
+        match function.body {
+            FunctionBody::None => {}
+            FunctionBody::Block(body) => self.open_block(body),
+            FunctionBody::Expr(body) => self.expr(body),
+        }
+        if function.kind == FunctionKind::Expression && function.name.is_some() {
+            self.scopes.pop();
+        }
+        self.scopes.pop();
+    }
+
+    fn ty(&mut self, id: TypeId) {
+        match self.tree.ty(id) {
+            Type::Error | Type::Null | Type::Bool(_) | Type::Number(_) | Type::String(_) => {}
+            Type::Name { path, args } => {
+                self.type_name(id, path);
+                for &arg in args {
+                    self.ty(arg);
+                }
+            }
+            Type::Object(members) => self.type_members(members),
+            Type::Tuple(types) | Type::Union(types) => {
+                for &ty in types {
+                    self.ty(ty);
+                }
+            }
+            Type::Array(element) | Type::Optional(element) => self.ty(*element),
+            Type::FixedArray { element, length } => {
+                self.ty(*element);
+                if let ArrayLength::Name(name) = length {
+                    self.value(*name);
+                }
+            }
+            Type::Function { params, result, .. } => {
+                for param in params {
+                    if let Some(ty) = param.ty {
+                        self.ty(ty);
+                    }
+                }
+                self.ty(result.ty);
+            }
+        }
+    }
+
+    fn type_name(&mut self, id: TypeId, path: &[Name]) {
+        let [first, rest @ ..] = path else {
+            return;
+        };
+        if !rest.is_empty() {
+            // `fs.File`: the first name is an imported module.
+            self.value(*first);
+            return;
+        }
+        let tree = self.tree;
+        let text = tree.text(first.symbol);
+        let definition = self.scopes.ty(first.symbol);
+        let definition =
+            definition.or_else(|| GlobalType::from_text(text).map(TypeDefinition::Global));
+        match definition {
+            Some(definition) => self.names.record_type(id, definition),
+            None => {
+                let declared = self.scopes.type_symbols().map(|symbol| tree.text(symbol));
+                let similar = closest(text, declared.chain(GlobalType::names()));
+                let diagnostic = Diagnostic::new(
+                    ErrorName::UnknownType,
+                    format!("there is no type named `{text}`"),
+                    first.span,
+                    "not declared in this file and not imported".to_owned(),
+                );
+                self.names
+                    .diagnostics
+                    .push(with_similar(diagnostic, first.span, similar));
+            }
+        }
+    }
+
+    fn type_members(&mut self, members: &[Placed<TypeMember>]) {
+        for member in members {
+            match &member.node {
+                TypeMember::Field { name, ty, .. } => {
+                    self.property_name(name);
+                    self.ty(*ty);
+                }
+                TypeMember::Method { name, function } => {
+                    self.property_name(name);
+                    self.function(*function);
+                }
+            }
+        }
+    }
+
+    fn property_name(&mut self, name: &PropertyName) {
+        if let PropertyName::Computed(expr) = name {
+            self.expr(*expr);
+        }
+    }
+
+    /// Looks up a name used as a value and reports it when it has no
+    /// declaration it may use.
+    fn value(&mut self, name: Name) -> Option<Definition> {
+        let tree = self.tree;
+        let text = tree.text(name.symbol);
+        match self.scopes.value(name.symbol) {
+            Found::Value(definition) => Some(definition),
+            Found::NotYetDeclared(declaration) => {
+                let diagnostic = Diagnostic::new(
+                    ErrorName::UsedBeforeDeclared,
+                    format!("`{text}` is used before it is declared"),
+                    name.span,
+                    "used here".to_owned(),
+                )
+                .with_secondary(declaration, "declared here".to_owned());
+                self.names.diagnostics.push(diagnostic);
+                None
+            }
+            Found::Nothing => {
+                if let Some(global) = Global::from_text(text) {
+                    return Some(Definition::Global(global));
+                }
+                let declared = self.scopes.value_symbols().map(|symbol| tree.text(symbol));
+                let similar = closest(text, declared.chain(Global::names()));
+                let diagnostic = Diagnostic::new(
+                    ErrorName::UnknownName,
+                    format!("`{text}` is not declared"),
+                    name.span,
+                    "no variable, function or import has this name here".to_owned(),
+                );
+                self.names
+                    .diagnostics
+                    .push(with_similar(diagnostic, name.span, similar));
+                None
+            }
+        }
+    }
+
+    fn expr(&mut self, id: ExprId) {
+        match self.tree.expr(id) {
+            Expr::Error
+            | Expr::This
+            | Expr::Null
+            | Expr::Bool(_)
+            | Expr::Number(_)
+            | Expr::String(_) => {}
+            Expr::Name(symbol) => {
+                let name = Name {
+                    symbol: *symbol,
+                    span: self.tree.expr_span(id),
+                };
+                if let Some(definition) = self.value(name) {
+                    self.names.record(id, definition);
+                }
+            }
+            Expr::Template { values, .. } => {
+                for &value in values {
+                    self.expr(value);
+                }
+            }
+            Expr::Array(elements) => {
+                for element in elements {
+                    self.expr(element.value);
+                }
+            }
+            Expr::Object(properties) => {
+                for property in properties {
+                    self.property(&property.node);
+                }
+            }
+            Expr::Function(function) => self.function(*function),
+            Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => self.expr(*operand),
+            Expr::Binary { left, right, .. } => {
+                self.expr(*left);
+                self.expr(*right);
+            }
+            Expr::Assign { target, value, .. } => {
+                self.expr(*target);
+                self.expr(*value);
+            }
+            Expr::Conditional {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.expr(*condition);
+                self.expr(*then);
+                self.expr(*otherwise);
+            }
+            Expr::As { value, ty } => {
+                self.expr(*value);
+                self.ty(*ty);
+            }
+            Expr::Catch { call, handler } => {
+                self.expr(*call);
+                self.catch_handler(handler);
+            }
+            Expr::Member { object, .. } => self.expr(*object),
+            Expr::Index { object, index, .. } => {
+                self.expr(*object);
+                self.expr(*index);
+            }
+            Expr::Call {
+                callee,
+                type_args,
+                args,
+                ..
+            }
+            | Expr::New {
+                callee,
+                type_args,
+                args,
+            } => {
+                self.expr(*callee);
+                for &ty in type_args {
+                    self.ty(ty);
+                }
+                for argument in args {
+                    self.expr(argument.value);
+                }
+            }
+        }
+    }
+
+    fn property(&mut self, property: &Property) {
+        match property {
+            Property::Field { name, value } => {
+                self.property_name(name);
+                self.expr(*value);
+            }
+            Property::Shorthand(name) => {
+                self.value(*name);
+            }
+            Property::Spread(value) => self.expr(*value),
+            Property::Method { name, function } => {
+                self.property_name(name);
+                self.function(*function);
+            }
+        }
+    }
+
+    fn catch_handler(&mut self, handler: &CatchHandler) {
+        match handler {
+            CatchHandler::Fallback(value) => self.expr(*value),
+            CatchHandler::Block { binding, body } => {
+                self.scopes.push();
+                if let Some(binding) = binding {
+                    self.declare_variable(*binding, false, true);
+                }
+                self.open_block(*body);
+                self.scopes.pop();
+            }
+            CatchHandler::Arrow(function) => self.function(*function),
+        }
+    }
+}
+
+fn with_similar(diagnostic: Diagnostic, span: Span, similar: Option<&str>) -> Diagnostic {
+    match similar {
+        Some(similar) => {
+            let edit = Edit {
+                span,
+                replacement: similar.to_owned(),
+            };
+            diagnostic.with_fix(format!("`{similar}` has a similar name"), vec![edit])
+        }
+        None => diagnostic,
+    }
+}
+
+/// The candidate that `text` is most likely a misspelling of.
+fn closest<'c>(text: &str, candidates: impl Iterator<Item = &'c str>) -> Option<&'c str> {
+    let length = text.chars().count();
+    let limit = if length < 3 { 0 } else { length.div_ceil(3) };
+    let scored = candidates.map(|candidate| (edit_distance(text, candidate), candidate));
+    let (distance, candidate) = scored.min()?;
+    (distance <= limit).then_some(candidate)
+}
+
+/// How many letters must be added, removed or replaced to turn `from` into
+/// `to`.
+fn edit_distance(from: &str, to: &str) -> usize {
+    let to: Vec<char> = to.chars().collect();
+    let mut row: Vec<usize> = (0..=to.len()).collect();
+    for (i, from_char) in from.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &to_char) in to.iter().enumerate() {
+            let replaced = diagonal + usize::from(from_char != to_char);
+            diagonal = row[j + 1];
+            row[j + 1] = replaced.min(diagonal + 1).min(row[j] + 1);
+        }
+    }
+    row[to.len()]
+}

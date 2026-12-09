@@ -3,11 +3,13 @@
 //! Each program follows `.agents/skills/test-guard/SKILL.md`: its first line
 //! names its rule, and an `// error: name` line sits above each line the
 //! compiler must reject. A program under `tests/syntax/` is a piece of code
-//! and is only read.
+//! and is only read. One under `tests/programs/` is a whole program and
+//! goes through every check.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use jolt::compile;
 use jolt::parser;
 use jolt::source::SourceFile;
 
@@ -62,13 +64,15 @@ fn collect_programs(directory: &Path, files: &mut Vec<PathBuf>) {
 }
 
 /// `name` is the program's path under `tests/`:
-/// `syntax/<doc>/<rule>/<file>.jolt`.
+/// `<syntax or programs>/<doc>/<rule>/<file>.jolt`.
 fn run_program(file: &Path, name: &str) -> Result<(), String> {
     let text = fs::read_to_string(file).map_err(|error| format!("  cannot be read: {error}"))?;
 
     let parts: Vec<&str> = name.split('/').collect();
-    let ["syntax", doc, rule, _] = parts[..] else {
-        return Err("  must be at tests/syntax/<doc>/<rule>/<file>.jolt".to_owned());
+    let [stage @ ("syntax" | "programs"), doc, rule, _] = parts[..] else {
+        return Err("  must be at tests/syntax/<doc>/<rule>/<file>.jolt or \
+             tests/programs/<doc>/<rule>/<file>.jolt"
+            .to_owned());
     };
     let header = format!("// {doc} #{rule}: ");
     if !text.starts_with(&header) {
@@ -89,7 +93,11 @@ fn run_program(file: &Path, name: &str) -> Result<(), String> {
     }
 
     let source = SourceFile::new(name.to_owned(), text).expect("a test program is small");
-    let diagnostics = parser::parse(&source).diagnostics;
+    let diagnostics = if stage == "syntax" {
+        parser::parse(&source).diagnostics
+    } else {
+        compile::check(&source)
+    };
     let mut problems = String::new();
     for diagnostic in &diagnostics {
         let found = (
