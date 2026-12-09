@@ -686,3 +686,21 @@ error[wrong-argument-count]: `area` takes 1 to 3 arguments, and 0 are given
 ";
     assert_eq!(found, expected);
 }
+
+// types #union-types
+#[test]
+fn a_long_chain_of_checks_leaves_the_one_object_not_named() {
+    let kinds: Vec<String> = (0..200)
+        .map(|kind| format!("{{ kind: \"k{kind}\"; v{kind}: number }}"))
+        .collect();
+    let checks: Vec<String> = (0..199)
+        .map(|kind| format!("shape.kind === \"k{kind}\""))
+        .collect();
+    let text = format!(
+        "type Shape = {};\n\nfunction last(shape: Shape): number {{\n  if ({}) {{\n    \
+         return 0;\n  }}\n  return shape.v199;\n}}\n\nfunction main() {{}}\n",
+        kinds.join(" | "),
+        checks.join(" || ")
+    );
+    assert_eq!(messages(&text), "");
+}
