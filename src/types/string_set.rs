@@ -1,7 +1,7 @@
 //! Types that are a fixed set of strings, such as `"asc" | "desc"`, and
 //! unions as they are written.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::literal;
@@ -212,6 +212,17 @@ impl Checker<'_> {
         set: StringSet,
         knows: impl Fn(Shows) -> bool,
     ) -> StringsLeft {
+        let (left, is_one) = self.strings_kept(set, knows);
+        let left = match left.len() {
+            0 => None,
+            _ => Some(Type::StringSet(self.string_sets.set_of_numbers(left))),
+        };
+        StringsLeft { left, is_one }
+    }
+
+    /// The numbers of the strings of `set` that a value can still be, and
+    /// whether a check has shown it to be one of them.
+    fn strings_kept(&self, set: StringSet, knows: impl Fn(Shows) -> bool) -> (Vec<u32>, bool) {
         let strings = self.string_sets.members(set);
         let shown: Vec<u32> = strings
             .iter()
@@ -221,11 +232,21 @@ impl Checker<'_> {
         let is_one = !shown.is_empty();
         let mut left = if is_one { shown } else { strings.to_vec() };
         left.retain(|&string| !knows(Shows::IsNotString(string)));
-        let left = match left.len() {
-            0 => None,
-            _ => Some(Type::StringSet(self.string_sets.set_of_numbers(left))),
-        };
-        StringsLeft { left, is_one }
+        (left, is_one)
+    }
+
+    /// The numbers of the strings of `set` that a value can no longer be,
+    /// and whether a check has shown it to be one of the others.
+    pub(super) fn strings_ruled_out(
+        &self,
+        set: StringSet,
+        knows: impl Fn(Shows) -> bool,
+    ) -> (Vec<u32>, bool) {
+        let (kept, is_one) = self.strings_kept(set, knows);
+        let kept: HashSet<u32> = kept.into_iter().collect();
+        let mut gone = self.string_sets.members(set).to_vec();
+        gone.retain(|string| !kept.contains(string));
+        (gone, is_one)
     }
 
     /// The text of `id` when it is a string literal.

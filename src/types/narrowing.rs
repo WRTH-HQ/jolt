@@ -11,7 +11,7 @@ use crate::syntax::{
 };
 
 use super::checker::{Body, Checker};
-use super::ty::Type;
+use super::ty::{Type, Union};
 use crate::diagnostic::{Diagnostic, ErrorName};
 
 /// A variable, or a field reached from one through plain fields.
@@ -78,6 +78,20 @@ pub(super) type Known = HashSet<Fact>;
 pub(super) struct Shown {
     pub when_true: Vec<Fact>,
     pub when_false: Vec<Fact>,
+    /// Each path a check of the condition is about, with the type of the
+    /// value checked.
+    checked: Vec<(Path, Type)>,
+}
+
+impl Shown {
+    /// What the condition shows with a `!` before it.
+    fn reversed(self) -> Self {
+        Self {
+            when_true: self.when_false,
+            when_false: self.when_true,
+            checked: self.checked,
+        }
+    }
 }
 
 /// What a piece of code can change when it runs.
@@ -227,28 +241,94 @@ impl Checker<'_> {
     fn left_by_checks(&mut self, ty: Type, knows: impl Fn(Shows) -> bool + Copy) -> Type {
         let strings = self
             .set_in(ty)
-            .map(|set| (set, self.strings_left(set, knows)));
+            .map(|set| (Type::StringSet(set), self.strings_left(set, knows)));
         match (self.resolve(ty), strings) {
             (Type::StringSet(_), Some((_, strings))) => strings.left.unwrap_or(ty),
             (Type::Union(union), strings) => {
-                let strings = strings.map(|(set, strings)| (Type::StringSet(set), strings));
-                let is = |member: Type| match strings {
-                    Some((set, strings)) if set == member && strings.is_one => true,
-                    _ => knows(Shows::Is(member)),
-                };
-                let is_one = self.unions.members(union).iter().any(|&member| is(member));
-                self.union_narrowed(union, |member| {
-                    if knows(Shows::IsNot(member)) || (is_one && !is(member)) {
-                        return None;
-                    }
-                    match strings {
-                        Some((set, strings)) if set == member => strings.left,
-                        _ => Some(member),
-                    }
+                let is_one = strings.map(|(set, strings)| (set, strings.is_one));
+                let kept = self.members_kept(union, is_one, knows);
+                self.union_narrowed(union, |member| match strings {
+                    _ if !kept.contains(&member) => None,
+                    Some((set, strings)) if set == member => strings.left,
+                    _ => Some(member),
                 })
             }
             _ => ty,
         }
+    }
+
+    /// The types of `union` that the checks leave. `strings` is its set of
+    /// strings, with whether a check has shown the value to be one of
+    /// them.
+    fn members_kept(
+        &self,
+        union: Union,
+        strings: Option<(Type, bool)>,
+        knows: impl Fn(Shows) -> bool,
+    ) -> Vec<Type> {
+        let is = |member: Type| match strings {
+            Some((set, true)) if set == member => true,
+            _ => knows(Shows::Is(member)),
+        };
+        let members = self.unions.members(union);
+        let is_one = members.iter().any(|&member| is(member));
+        let left = |member: &Type| !knows(Shows::IsNot(*member)) && (!is_one || is(*member));
+        members.iter().copied().filter(left).collect()
+    }
+
+    /// What the checks rule out of the type `ty`, a union or a set of
+    /// strings: each type and each string the value can no longer be.
+    fn ruled_out(&self, ty: Type, knows: impl Fn(Shows) -> bool + Copy) -> HashSet<Shows> {
+        let mut ruled_out = HashSet::new();
+        let ty = self.without_null(ty);
+        let set = self.set_in(ty);
+        let mut is_one_string = false;
+        if let Some(set) = set {
+            let (gone, is_one) = self.strings_ruled_out(set, knows);
+            is_one_string = is_one;
+            ruled_out.extend(gone.into_iter().map(Shows::IsNotString));
+        }
+        if let Type::Union(union) = ty {
+            let strings = set.map(|set| (Type::StringSet(set), is_one_string));
+            let kept = self.members_kept(union, strings, knows);
+            let members = self.unions.members(union).iter();
+            let gone = members.filter(|member| !kept.contains(member));
+            ruled_out.extend(gone.map(|&member| Shows::IsNot(member)));
+        }
+        ruled_out
+    }
+
+    /// What holds where one of two conditions does: what both show, and
+    /// what both rule out of a path, as `v === "a" || v === "b"` rules out
+    /// every other string. `checked` has the type of each path a check is
+    /// about.
+    // types #union-types
+    fn shown_by_either(
+        &self,
+        first: Vec<Fact>,
+        second: &[Fact],
+        checked: &[(Path, Type)],
+    ) -> Vec<Fact> {
+        let mut shown = first.clone();
+        shown.retain(|fact| second.contains(fact));
+        for (path, ty) in checked {
+            let fact = |shows: Shows| Fact {
+                path: path.clone(),
+                shows,
+            };
+            let by_first = self.ruled_out(*ty, |shows| first.contains(&fact(shows)));
+            if by_first.is_empty() {
+                continue;
+            }
+            let by_second = self.ruled_out(*ty, |shows| second.contains(&fact(shows)));
+            let by_both = by_first.intersection(&by_second).map(|&shows| fact(shows));
+            for fact in by_both {
+                if !shown.contains(&fact) {
+                    shown.push(fact);
+                }
+            }
+        }
+        shown
     }
 
     /// The type of a value that is asked whether it is `null`: its type
@@ -517,10 +597,7 @@ impl Checker<'_> {
                 self.still_shown(*left, *right, &mut shown.when_true);
                 self.still_shown(*left, *right, &mut shown.when_false);
                 if *op == BinaryOp::NotEqual {
-                    Shown {
-                        when_true: shown.when_false,
-                        when_false: shown.when_true,
-                    }
+                    shown.reversed()
                 } else {
                     shown
                 }
@@ -537,36 +614,43 @@ impl Checker<'_> {
                 let (mut left, right) = (self.shown_by(*left), self.shown_by(*right));
                 left.when_true.retain(|fact| !after_left.reach(&fact.path));
                 left.when_false.retain(|fact| !after_left.reach(&fact.path));
-                let either = |mut first: Vec<Fact>, second: Vec<Fact>| {
-                    first.extend(second);
-                    first
-                };
                 let both = |mut first: Vec<Fact>, second: Vec<Fact>| {
-                    first.retain(|fact| second.contains(fact));
+                    for fact in second {
+                        if !first.contains(&fact) {
+                            first.push(fact);
+                        }
+                    }
                     first
                 };
-                if *op == BinaryOp::And {
-                    Shown {
-                        when_true: either(left.when_true, right.when_true),
-                        when_false: both(left.when_false, right.when_false),
+                let mut checked = left.checked;
+                for (path, ty) in right.checked {
+                    if checked.iter().all(|(earlier, _)| *earlier != path) {
+                        checked.push((path, ty));
                     }
+                }
+                let either =
+                    |first, second: Vec<Fact>| self.shown_by_either(first, &second, &checked);
+                let (when_true, when_false) = if *op == BinaryOp::And {
+                    (
+                        both(left.when_true, right.when_true),
+                        either(left.when_false, right.when_false),
+                    )
                 } else {
-                    Shown {
-                        when_true: both(left.when_true, right.when_true),
-                        when_false: either(left.when_false, right.when_false),
-                    }
+                    (
+                        either(left.when_true, right.when_true),
+                        both(left.when_false, right.when_false),
+                    )
+                };
+                Shown {
+                    when_true,
+                    when_false,
+                    checked,
                 }
             }
             Expr::Unary {
                 op: UnaryOp::Not,
                 operand,
-            } => {
-                let operand = self.shown_by(*operand);
-                Shown {
-                    when_true: operand.when_false,
-                    when_false: operand.when_true,
-                }
-            }
+            } => self.shown_by(*operand).reversed(),
             // types #conditions
             Expr::Name(_) | Expr::Member { .. } => {
                 if let Some(shown) = self.shown_by_boolean_field(id) {
@@ -574,7 +658,7 @@ impl Checker<'_> {
                 }
                 Shown {
                     when_true: self.path(id).map(Fact::not_null).into_iter().collect(),
-                    when_false: Vec::new(),
+                    ..Shown::default()
                 }
             }
             _ => Shown::default(),
@@ -623,9 +707,14 @@ impl Checker<'_> {
                 }
             }
         }
+        let checked = [left, right].into_iter().filter_map(|value| {
+            let ty = *self.exprs.get(&value)?;
+            Some((self.checked_path(value)?, ty))
+        });
         Shown {
             when_true,
             when_false,
+            checked: checked.collect(),
         }
     }
 
@@ -645,6 +734,7 @@ impl Checker<'_> {
         Some(Shown {
             when_true: facts(when_true),
             when_false: facts(when_false),
+            checked: vec![(path.clone(), *self.exprs.get(&value)?)],
         })
     }
 
@@ -665,6 +755,7 @@ impl Checker<'_> {
         Some(Shown {
             when_true: facts(equal),
             when_false: facts(differ),
+            checked: vec![(path.clone(), *self.exprs.get(&value)?)],
         })
     }
 
