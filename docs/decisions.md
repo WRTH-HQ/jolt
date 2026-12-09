@@ -117,6 +117,7 @@ principle it follows.
 | `null` checks on a plain `T` | `x!`, `x?.y`, `x ?? y` and `x === null` are compile errors when the type of `x` is not a `T?`. | Code that can never run hides a mistake about what `x` is (3). TypeScript rejects the comparison and leaves the rest to a lint rule. |
 | A `T?` as text | `console.log` prints `null`. `+` beside a string and `${}` do not take a `T?`. | `"Hello " + name` printing `Hello null` is a bug nobody asked for (2). |
 | `null` as a first value | `let x = null` is an error; the type is written, as in `let x: number? = null`. | `null` alone gives the variable no type, and every type has a fixed layout. |
+| `switch` cases | Each case is a block of its own, so a `let` in one case is not visible in the next. | A case that is jumped to would read a variable that never got its value (3). The error is at compile time, so nothing differs silently (2). |
 | Unions | The field that tells the cases apart cannot be assigned. | Assigning it would relabel the data without changing it (3). |
 | Views | `view(a, b)` gives a `View<T>`, a window that can change the original and cannot grow. | Zero-copy access to part of a buffer without confusing it with an array. |
 | `Map` and `Set` | Keep insertion order, as in JavaScript. Keys match by contents. | Iteration order is something programs come to depend on (2). Content keys follow from `===`. |

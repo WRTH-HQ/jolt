@@ -153,9 +153,43 @@ const nothing = log("x");                 // error: this call returns nothing
 
 ## Loops
 
-`if`, `while`, `do...while`, `for`, `for...of`, `switch`, `break` and
-`continue` work as in TypeScript.
+`if`, `while`, `do...while`, `for`, `for...of`, `break` and `continue` work
+as in TypeScript.
 
 - **`break` and `continue` stand inside a loop.** `break` also ends a
-  `switch` case.
+  [`switch`](#switch).
 - There are no labels on loops.
+
+## Switch
+
+`switch` works as in TypeScript.
+
+```ts
+switch (status) {
+  case 200:
+    console.log("ok");
+    break;
+  case 301:
+  case 302:
+    console.log("moved");
+    break;
+  default:
+    console.log("failed");
+}
+```
+
+- **The value is compared with each `case` in turn**, the way `===`
+  compares, and the program runs on from the first case that is equal.
+  When none is, it runs on from `default`, wherever that stands, and
+  without a `default` it skips the `switch`.
+- **A case runs on into the next one** until a `break` ends the `switch`.
+  A `continue` belongs to the loop around the `switch`.
+- **A `case` holds a value of the type that is switched on.** It is checked
+  the way a value given to a variable of that type is, so a literal takes
+  that type.
+- **No two cases hold the same literal, and there is one `default`.** A
+  second one could never run.
+- **Each case is a block of its own.** A `let` or `const` in a case ends
+  with that case, and the next case cannot use it. In TypeScript the whole
+  `switch` is one block, so a case can read a variable that was never
+  given a value.
