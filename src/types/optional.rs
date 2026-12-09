@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::source::Span;
-use crate::syntax::{BinaryOp, Expr, ExprId, Name, TypeId};
+use crate::syntax::{BinaryOp, ExprId, Name, TypeId};
 
 use super::checker::{Body, Checker};
 use super::expression::Side;
@@ -237,7 +237,13 @@ impl Checker<'_> {
 
     /// The type of `object?.name`.
     // types #optional
-    pub(super) fn optional_member(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
+    pub(super) fn optional_member(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        object: ExprId,
+        name: Name,
+    ) -> Type {
         let ty = self.value_as_declared(body, object);
         let inner = match self.resolve(ty) {
             Type::Optional(optional) => self.optionals.inner(optional),
@@ -247,8 +253,25 @@ impl Checker<'_> {
                 return self.never_null(object, ty, rule, "write `.` in place of `?.`");
             }
         };
-        match self.field(object, inner, name) {
-            Some(field) => self.optional(field.ty),
+        self.optional_member_of(id, object, inner, name)
+    }
+
+    /// The type of `id`, the field `name` of `object` in a chain that
+    /// stops at a `null`. `reached` is the type of the object where the
+    /// chain has not stopped.
+    // types #optional
+    pub(super) fn optional_member_of(
+        &mut self,
+        id: ExprId,
+        object: ExprId,
+        reached: Type,
+        name: Name,
+    ) -> Type {
+        match self.field(object, reached, name) {
+            Some(field) => {
+                self.chains.insert(id, field.ty);
+                self.optional(field.ty)
+            }
             None => Type::Error,
         }
     }
@@ -296,10 +319,6 @@ impl Checker<'_> {
     /// Reports `object.name` where `object`, a `ty`, may be `null`.
     // types #optional
     pub(super) fn may_be_null(&mut self, object: ExprId, ty: Type, name: Name) {
-        if let Expr::Member { optional: true, .. } = self.tree.expr(object) {
-            self.unbuilt(name.span, "a `.` after a `?.`");
-            return;
-        }
         let described = self.described(ty);
         let (subject, help) = match self.path_text(object) {
             Some(path) => (

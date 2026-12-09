@@ -93,11 +93,20 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(made.into())
     }
 
+    /// Whether `object`, in `object.name`, is part of a chain that a `?.`
+    /// stops at a `null`, so that there may be no object to read.
+    // types #optional
+    pub(super) fn stops_at_null(&self, object: ExprId) -> bool {
+        matches!(self.types.of(object), Type::Optional(_))
+    }
+
     /// Whether the object an expression gives is kept somewhere already.
     fn has_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => self.constant_value(id).is_none(),
-            Expr::Member { optional, .. } => !optional,
+            Expr::Member {
+                object, optional, ..
+            } => !optional && !self.stops_at_null(*object),
             Expr::Postfix { op, .. } => *op == PostfixOp::NonNull,
             Expr::Assign { .. } => true,
             _ => false,
@@ -121,7 +130,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 object,
                 name,
                 optional: false,
-            } => {
+            } if !self.stops_at_null(*object) => {
                 let (place, temporary) = self.object_place(*object)?;
                 let (field, declared) = self.field_place(place, self.types.of(*object), *name)?;
                 Ok((self.narrowed_place(field, declared, ty)?, temporary))

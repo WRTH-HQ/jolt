@@ -147,6 +147,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 name,
                 optional: true,
             } => self.optional_member(id, *object, *name)?,
+            // A `.` after a `?.` goes on only where the chain has not
+            // stopped.
+            // types #optional
+            Expr::Member { object, name, .. } if self.stops_at_null(*object) => {
+                self.optional_member(id, *object, *name)?
+            }
             Expr::Member { object, name, .. } => self.member(id, *object, *name)?,
             Expr::Conditional {
                 condition,

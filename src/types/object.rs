@@ -351,6 +351,12 @@ impl Checker<'_> {
         name: Name,
     ) -> Type {
         let ty = self.object_of_field(body, object, name);
+        // types #optional
+        if let Some(&reached) = self.chains.get(&object)
+            && !matches!(self.resolve(reached), Type::Optional(_))
+        {
+            return self.optional_member_of(id, object, reached, name);
+        }
         // types #union-types
         if let Some(told_by) = self.told_by(ty)
             && told_by.field == name.symbol

@@ -226,7 +226,7 @@ impl Checker<'_> {
                 object,
                 name,
                 optional: true,
-            } => self.optional_member(body, *object, *name),
+            } => self.optional_member(body, id, *object, *name),
             Expr::Member { object, name, .. } => self.member(body, id, *object, *name),
             Expr::Index { .. } => self.unbuilt(span, "indexing"),
             Expr::New { .. } => self.unbuilt(span, "`new`"),

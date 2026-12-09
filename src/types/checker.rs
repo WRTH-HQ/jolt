@@ -41,6 +41,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         unions: Unions::default(),
         constants: HashMap::new(),
         unset: HashSet::new(),
+        chains: HashMap::new(),
         declared: HashMap::new(),
         parameters: HashSet::new(),
         main: None,
@@ -219,6 +220,10 @@ pub(super) struct Checker<'t> {
     pub constants: HashMap<VariableId, Option<ExprId>>,
     /// The variables declared without a value.
     pub unset: HashSet<VariableId>,
+    /// For each expression after a `?.` in its chain, the type it has
+    /// when the chain did not stop at a `null`.
+    // types #optional
+    pub chains: HashMap<ExprId, Type>,
     /// The type each `type` and `interface` declaration stands for. `None`
     /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,
