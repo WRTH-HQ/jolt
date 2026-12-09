@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.7
+
+A function can now return a parameter or a part of one, and the caller
+gets a borrow of the object where it is kept, with no copy made. The
+result is read where the call stands or given a name with `const`, and
+that name protects every argument it can come from while it is in use.
+Keeping a borrowed result is the new error `moved-out-of-borrow`, and a
+result that is a borrow on one path and a new object on another is
+`mixed-result`; both show `.clone()` as the fix.
+
+feat:
+- let a function return a borrow (1b96c64)
+
+test:
+- functions that return a borrow (aac9297)
+
+docs:
+- say what a borrowed result is and may do (2dd8deb)
+- note borrowed results and what they leave out (ec734fc)
+
 ## v0.2.6
 
 Comparing an object with a value that changes it as it is worked out, as
