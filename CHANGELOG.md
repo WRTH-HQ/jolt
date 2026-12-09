@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.32
+
+A check on a fixed set of strings now narrows it: where `order === "asc"`
+is true, `order` is an `"asc"`, and where it is false it is one of the
+other strings. A `switch` after such a check needs cases only for the
+strings that are left, and in a union such as `"auto" | "full" | number`,
+ruling out `"auto"` leaves a `"full" | number`.
+
+feat:
+- narrow a set of strings by a check (d09a05b)
+
+test:
+- cover checks on a set of strings (cdd8d93)
+- reword first line of one-of-two test (46eb60c)
+
+docs:
+- say what a check leaves of a set of strings (0b953af)
+- drop ruled-out strings from not built (dc8e201)
+
 ## v0.1.31
 
 `console.log` writes a `%d` as it is, and the compiler now says so: a call
