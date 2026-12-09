@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.36
+
+A set of strings that has a name now keeps the types written beside it:
+with `type Order = "asc" | "desc"`, an `Order | number` holds a number
+too. Before, it was read as `Order` alone, and a number was rejected.
+
+fix:
+- keep other types beside a named set of strings (5d5ec5d)
+
+test:
+- cover a named set of strings in a union (807e96b)
+
 ## v0.1.35
 
 Fixes a memory-safety bug: a union of objects used as another union of the
