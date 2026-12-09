@@ -176,6 +176,11 @@ impl Checker<'_> {
         let Some(inner) = inner else {
             return Type::Error;
         };
+        // ownership #1
+        if self.holds_object(inner) && !(self.is_new_object(left) && self.is_new_object(right)) {
+            let both = self.tree.expr_span(left).to(self.tree.expr_span(right));
+            return self.unbuilt(both, "`??` between objects that have a name");
+        }
         if self.fit(right, right_ty, inner) {
             return inner;
         }

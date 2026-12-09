@@ -105,8 +105,9 @@ impl Checker<'_> {
     }
 
     /// The path whose object a function is lent when it is passed the
-    /// expression. `user.home!` and `user.home = home` both lend what
-    /// `user.home` holds.
+    /// expression, and the path an assignment to the expression changes.
+    /// `user.home!` and `user.home = home` both stand for what `user.home`
+    /// holds.
     // ownership #2
     pub(super) fn lent_path(&self, id: ExprId) -> Option<Path> {
         match self.tree.expr(id) {
@@ -574,10 +575,8 @@ impl Checker<'_> {
     }
 
     fn changes_in_target(&self, target: ExprId, changes: &mut Changes) {
-        match self.path(target) {
-            Some(path) => changes.assigned.push(path),
-            None => self.changes_in_expr(target, changes),
-        }
+        changes.assigned.extend(self.lent_path(target));
+        self.changes_in_expr(target, changes);
     }
 
     fn changes_in_function(&self, function: FunctionId, changes: &mut Changes) {

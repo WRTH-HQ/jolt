@@ -583,14 +583,18 @@ impl Checker<'_> {
                 if fits {
                     self.takes(value, target_ty, Taker::Place);
                 }
-                self.given(body, self.path(target), declared, value);
+                self.given(body, self.lent_path(target), declared, value);
             }
             AssignOp::Binary(BinaryOp::NullishOr) => {
                 self.unbuilt(span, "`??=`");
             }
             AssignOp::Binary(op @ (BinaryOp::And | BinaryOp::Or)) => {
                 self.condition(body, target, Asked::Logical(op));
+                // The value is worked out only when the target has not
+                // decided the answer.
+                let before = body.known.clone();
                 self.condition(body, value, Asked::Logical(op));
+                body.known.retain(|fact| before.contains(fact));
                 if self.holds_object(target_ty) {
                     self.unbuilt(span, "`&&=` and `||=` on an object");
                 }
