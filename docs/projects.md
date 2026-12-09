@@ -51,6 +51,56 @@ my-app/
 | `jolt fmt`         | Format the code; there are no style options             |
 | `jolt add <pkg>`   | Add a dependency                                        |
 
+## Formatting
+
+`jolt fmt` rewrites a file in one layout. There is nothing to configure, so
+all Jolt code looks the same.
+
+```ts
+// before
+import {readFile} from "std/fs"
+function total(items:Item[],tax:number):number{
+  let sum=0
+  for(const item of items){sum+=item.price*(item.count)}
+  return sum*(1+tax)   // with tax
+}
+
+// after
+import { readFile } from "std/fs";
+function total(items: Item[], tax: number): number {
+  let sum = 0;
+  for (const item of items) {
+    sum += item.price * item.count;
+  }
+  return sum * (1 + tax); // with tax
+}
+```
+
+- **Lines.** Two spaces for each level, and at most 80 columns where the
+  code can be broken.
+- **Statements** end with `;`.
+- **Lists** (arguments, parameters, array elements, fields) stay on one line
+  when they fit. A list that does not fit gets one item per line, with a
+  comma after the last. An object whose first field starts on a new line
+  stays one field per line.
+- **Members** of classes, interfaces and enums are always one per line.
+- **Blank lines** between statements and members are kept, at most one at a
+  time.
+- **Strings, numbers and template strings** are written as they were.
+- **Brackets** that change nothing are removed. They are kept, or added,
+  where a reader could take the line two ways: `(a - b) as usize`,
+  `(a && b) || c`, `(-a) ** b`.
+- **Comments are never lost.** A comment on a line of its own stays above
+  what it was above, and a comment at the end of a line stays at the end of
+  that line. A comment in the middle of an expression has no place in the
+  layout: the file is left as it is and the comment is reported.
+- **The program never changes.** The formatter reads its own output and
+  compares it with what it was given. A file with syntax errors is not
+  formatted. Formatting a formatted file changes nothing.
+
+`jolt fmt --check` changes no file. It lists the files that `jolt fmt` would
+change, and fails when there is one.
+
 ## Modules
 
 Modules are ES modules.

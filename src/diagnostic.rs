@@ -10,6 +10,7 @@ use crate::source::{SourceFile, Span};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorName {
     ClassExtends,
+    CommentNotKept,
     DefaultExport,
     IndexSignature,
     IndexedAccessType,
@@ -28,6 +29,7 @@ impl ErrorName {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ClassExtends => "class-extends",
+            Self::CommentNotKept => "comment-not-kept",
             Self::DefaultExport => "default-export",
             Self::IndexSignature => "index-signature",
             Self::IndexedAccessType => "indexed-access-type",
