@@ -1,0 +1,8 @@
+// objects #objects: reading a field the type does not have
+type Point = { x: number; y: number };
+
+function main() {
+  const p: Point = { x: 1, y: 2 };
+  // error: unknown-member
+  console.log(p.z);
+}

@@ -1,0 +1,14 @@
+// objects #objects: an `interface` declares an object type
+interface User {
+  name: string;
+  age: u8;
+  readonly id: u64;
+}
+
+function main() {
+  const u: User = { name: "ada", age: 36, id: 1 };
+  u.age += 1;
+  u.name += "!";
+  // prints: ada! 37 1
+  console.log(u.name, u.age, u.id);
+}

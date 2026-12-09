@@ -1,0 +1,5 @@
+// objects #objects: a field of its own type needs a `Box`
+// error: recursive-type
+type Node = { value: number; next: Node };
+
+function main() {}

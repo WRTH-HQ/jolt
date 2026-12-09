@@ -1,0 +1,8 @@
+// objects #objects: a literal that does not fit its field
+type Pixel = { alpha: u8 };
+
+function main() {
+  // error: literal-out-of-range
+  const p: Pixel = { alpha: 256 };
+  console.log(p.alpha);
+}

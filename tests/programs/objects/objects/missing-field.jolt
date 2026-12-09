@@ -1,0 +1,8 @@
+// objects #objects: every field must be given
+type Point = { x: number; y: number };
+
+function main() {
+  // error: missing-field
+  const p: Point = { x: 1 };
+  console.log(p.x);
+}

@@ -1,0 +1,16 @@
+// objects #objects: an object inside another is part of it
+type Point = { x: number; y: number };
+type Line = { from: Point; to: Point; label: string };
+
+function length(line: Line): number {
+  return (line.to.x - line.from.x) + (line.to.y - line.from.y);
+}
+
+function main() {
+  const line: Line = { from: { x: 0, y: 0 }, to: { x: 3, y: 4 }, label: "a" + 1 };
+  line.to.x += 1;
+  line.from = { x: 1, y: 1 };
+  line.label += "!";
+  // prints: 6 a1!
+  console.log(length(line), line.label);
+}

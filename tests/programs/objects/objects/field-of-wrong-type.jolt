@@ -1,0 +1,9 @@
+// objects #objects: a field given a value of another type
+type Point = { x: number; y: number };
+
+function main() {
+  // error: type-mismatch
+  const p: Point = { x: 1, y: "two" };
+  // error: type-mismatch
+  p.x = "one";
+}

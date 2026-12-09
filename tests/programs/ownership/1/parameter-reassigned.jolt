@@ -1,0 +1,12 @@
+// ownership #1: a parameter that holds an object cannot be reassigned
+type Point = { x: number; y: number };
+
+function reset(p: Point): void {
+  // error: not-assignable
+  p = { x: 0, y: 0 };
+}
+
+function main() {
+  const p: Point = { x: 1, y: 2 };
+  reset(p);
+}

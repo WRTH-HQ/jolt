@@ -1,0 +1,40 @@
+// objects #objects: strings held by an object are freed with it
+type Name = { first: string; last: string };
+type Person = { name: Name; nick: string };
+
+function person(first: string, count: i32): Person {
+  const made: Person = { name: { first: first, last: "of " + first }, nick: "" };
+  for (let i: i32 = 0; i < count; i++) {
+    made.nick += first;
+    if (i === 1) {
+      return made;
+    }
+  }
+  return made;
+}
+
+function main() {
+  let p = person("al" + 1, 5);
+  // prints: al1 of al1 al1al1
+  console.log(p.name.first, p.name.last, p.nick);
+  p = person("bo", 1);
+  p.name = { first: "Bo", last: p.name.last + "!" };
+  // prints: Bo of bo! bo
+  console.log(p.name.first, p.name.last, p.nick);
+  person("unused", 0);
+  // prints: of x
+  console.log(person("x", 0).name.last);
+  let n = 0;
+  while (true) {
+    const each = person("p" + n, n);
+    n++;
+    if (each.nick === "") {
+      continue;
+    }
+    if (n > 2) {
+      break;
+    }
+    // prints: p1
+    console.log(each.nick);
+  }
+}

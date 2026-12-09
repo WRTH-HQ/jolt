@@ -1,0 +1,9 @@
+// objects #objects: a `readonly` field is not assigned after the object is made
+type User = { readonly id: u64; name: string };
+
+function main() {
+  const u: User = { id: 1, name: "ada" };
+  u.name = "Ada";
+  // error: readonly-field
+  u.id = 2;
+}

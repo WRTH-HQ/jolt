@@ -1,0 +1,14 @@
+// objects #equality: `===` on objects compares every field
+type Point = { x: number; y: number };
+type Tagged = { at: Point; tag: string };
+
+function main() {
+  const a: Point = { x: 1, y: 2 };
+  const b: Point = { x: 1, y: 2 };
+  const c: Point = { x: 1, y: 3 };
+  // prints: true false false true
+  console.log(a === b, a === c, a !== b, a !== c);
+  const t: Tagged = { at: { x: 1, y: 2 }, tag: "t" + 1 };
+  // prints: true false true
+  console.log(t === { at: { x: 1, y: 2 }, tag: "t1" }, t === { at: { x: 1, y: 3 }, tag: "t1" }, t.at === a);
+}

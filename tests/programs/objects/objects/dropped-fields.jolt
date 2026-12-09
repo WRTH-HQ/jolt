@@ -1,0 +1,8 @@
+// objects #objects: an object with more fields is another type
+type User = { name: string; age: number };
+
+function main() {
+  const u: User = { name: "ada", age: 36 };
+  // error: type-mismatch
+  const small: { name: string } = u;
+}

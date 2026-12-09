@@ -1,0 +1,10 @@
+// objects #equality: `===` between an object and another type
+type Point = { x: number; y: number };
+
+function main() {
+  const p: Point = { x: 1, y: 2 };
+  // error: type-mismatch
+  console.log(p === 1);
+  // error: type-mismatch
+  console.log(p === { x: 1 });
+}
