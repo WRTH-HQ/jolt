@@ -76,6 +76,18 @@ impl Checker<'_> {
         because: impl FnOnce(&str) -> (Span, String),
     ) -> bool {
         let found = self.value_for(body, id, Some(expected));
+        self.expect_found(id, found, expected, because)
+    }
+
+    /// Checks that the value of `id`, a `found`, has the type its place
+    /// asks for, as [`Self::expect`] does.
+    fn expect_found(
+        &mut self,
+        id: ExprId,
+        found: Type,
+        expected: Type,
+        because: impl FnOnce(&str) -> (Span, String),
+    ) -> bool {
         if self.fit(id, found, expected) {
             return true;
         }
@@ -486,14 +498,18 @@ impl Checker<'_> {
 
     // types #conditions
     pub(super) fn condition(&mut self, body: &mut Body, id: ExprId, asked: Asked) {
-        let ty = self.value(body, id);
-        let ty = self.resolve(ty);
-        if matches!(ty, Type::Boolean | Type::Error) {
+        // An object or `null` is asked whether it is there, also where a
+        // check has shown that already.
+        let declared = self.value_as_declared(body, id);
+        if let Type::Optional(_) = self.resolve(declared)
+            && self.holds_object(declared)
+        {
             return;
         }
-        if let Type::Optional(_) = ty
-            && self.holds_object(ty)
-        {
+        let ty = self.narrowed(body, id, declared);
+        self.exprs.insert(id, ty);
+        let ty = self.resolve(ty);
+        if matches!(ty, Type::Boolean | Type::Error) {
             return;
         }
         let span = self.tree.expr_span(id);
@@ -961,7 +977,14 @@ impl Checker<'_> {
                 });
                 self.lent_as_union(argument.value);
             } else {
-                self.expect(body, argument.value, expected, because);
+                let found = self.value_for(body, argument.value, Some(expected));
+                // objects #passing-an-object-with-extra-fields
+                if self.has_extra_fields(found, expected) {
+                    let span = tree.expr_span(argument.value);
+                    self.unbuilt(span, "passing an object with extra fields");
+                } else {
+                    self.expect_found(argument.value, found, expected, because);
+                }
             }
         }
         self.lent_once(args);

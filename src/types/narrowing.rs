@@ -6,8 +6,8 @@ use std::collections::HashSet;
 
 use crate::names::{Definition, VariableId};
 use crate::syntax::{
-    Argument, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind, PostfixOp,
-    Property, PropertyName, Stmt, StmtId, Symbol, UnaryOp,
+    Argument, AssignOp, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind,
+    PostfixOp, Property, PropertyName, Stmt, StmtId, Symbol, UnaryOp,
 };
 
 use super::checker::{Body, Checker};
@@ -619,7 +619,7 @@ impl Checker<'_> {
             | Expr::Postfix {
                 op: PostfixOp::Increment | PostfixOp::Decrement,
                 operand,
-            } => self.changes_in_target(*operand, changes),
+            } => self.changes_in_expr(*operand, changes),
             Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => {
                 self.changes_in_expr(*operand, changes);
             }
@@ -627,8 +627,15 @@ impl Checker<'_> {
                 self.changes_in_expr(*left, changes);
                 self.changes_in_expr(*right, changes);
             }
-            Expr::Assign { target, value, .. } => {
-                self.changes_in_target(*target, changes);
+            Expr::Assign { op, target, value } => {
+                // An operator leaves the target with a value of the type
+                // it was shown to hold, as `++` and `--` do.
+                let keeps_type = matches!(op, AssignOp::Binary(op) if *op != BinaryOp::NullishOr);
+                if keeps_type {
+                    self.changes_in_expr(*target, changes);
+                } else {
+                    self.changes_in_target(*target, changes);
+                }
                 self.changes_in_expr(*value, changes);
             }
             Expr::Conditional {

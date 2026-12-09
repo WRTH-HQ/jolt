@@ -436,6 +436,21 @@ impl Checker<'_> {
         ));
     }
 
+    /// Whether `found` is an object type with every field of the object
+    /// type `expected`, and with others besides.
+    // objects #passing-an-object-with-extra-fields
+    pub(super) fn has_extra_fields(&self, found: Type, expected: Type) -> bool {
+        let both = (self.resolve(found), self.resolve(expected));
+        let (Type::Object(found), Type::Object(expected)) = both else {
+            return false;
+        };
+        let has = |field: &Field| {
+            let held = self.objects.field(found, field.name);
+            held.is_some_and(|held| held.ty == field.ty && (field.readonly || !held.readonly))
+        };
+        found != expected && self.objects.fields(expected).iter().all(has)
+    }
+
     /// Checks a value that `taker` takes for good. An object that already
     /// has a name would have to move there, and whether it may is a
     /// question for the ownership rules.
