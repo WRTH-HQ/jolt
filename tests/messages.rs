@@ -659,3 +659,30 @@ help: compare it with `Level.High`
 ";
     assert_eq!(found, expected);
 }
+
+// basics #functions
+#[test]
+fn a_call_with_too_few_arguments_counts_only_the_needed_ones() {
+    let found = messages(
+        "\
+function area(width: number, height = 1, unit: string = \"m\"): number {
+  return width * height;
+}
+
+function main() {
+  area();
+}
+",
+    );
+    let expected = "\
+error[wrong-argument-count]: `area` takes 1 to 3 arguments, and 0 are given
+ --> main.jolt:6:8
+  |
+1 | function area(width: number, height = 1, unit: string = \"m\"): number {
+  |          ---- `area` is declared with 3 parameters, and the last 2 may be left out
+ ...
+6 |   area();
+  |        ^ 1 argument is missing
+";
+    assert_eq!(found, expected);
+}

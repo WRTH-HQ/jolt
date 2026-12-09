@@ -1,0 +1,9 @@
+// basics #functions: a call that leaves out a parameter whose default gives no type
+// error: parameter-needs-type
+function greet(name = `you`): string {
+  return name;
+}
+
+function main() {
+  console.log(greet());
+}
