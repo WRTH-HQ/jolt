@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.14
+
+A closure that gives a variable away can now be passed to a function. The
+variable moves at that call, and the function must call its callback once
+at most on every way through its code. A function that calls it twice,
+calls it in a loop or passes it on to one that does is reported, with the
+second call shown.
+
+feat:
+- pass a closure that keeps a variable (cc6114a)
+
+test:
+- closures that keep, passed to functions (8eae9cc)
+
+docs:
+- say where a closure that keeps is passed (1428404)
+- closures that keep are passed to functions (48e9f98)
+
 ## v0.2.13
 
 A closure can now be passed to a function. A parameter is written with a
