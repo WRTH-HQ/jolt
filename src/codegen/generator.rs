@@ -137,9 +137,9 @@ pub(super) struct Generator<'ctx, 'p> {
     pub variables: HashMap<VariableId, PointerValue<'ctx>>,
     /// The loops around the statement being written, innermost last.
     pub loops: Vec<Loop<'ctx>>,
-    /// The open scopes, innermost last, each with the places of its
-    /// variables that hold a string.
-    pub scopes: Vec<Vec<PointerValue<'ctx>>>,
+    /// The open scopes, innermost last, each with the places and types of
+    /// its variables that hold a string.
+    pub scopes: Vec<Vec<(PointerValue<'ctx>, Type)>>,
 }
 
 impl<'ctx, 'p> Generator<'ctx, 'p> {
@@ -262,13 +262,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Integer(integer) => self.integer_type(integer).into(),
             Type::Boolean => self.context.bool_type().into(),
             Type::String => self.string_type.into(),
+            Type::Object(object) => self.object_type(object).into(),
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }
         }
     }
 
-    fn param_types(&self, function: FunctionId) -> Vec<(VariableId, Type)> {
+    pub(super) fn param_types(&self, function: FunctionId) -> Vec<(VariableId, Type)> {
         let params = &self.tree.function(function).params;
         let variables = params.iter().map(|param| {
             let variable = self.names.binding(param.pattern);
@@ -279,11 +280,21 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             .collect()
     }
 
+    /// The type a function takes a parameter of type `ty` as. An object is
+    /// lent: the function gets a pointer to where the caller keeps it.
+    // ownership #2
+    fn param_type(&self, ty: Type) -> BasicMetadataTypeEnum<'ctx> {
+        match ty {
+            Type::Object(_) => self.context.ptr_type(AddressSpace::default()).into(),
+            _ => self.llvm_type(ty).into(),
+        }
+    }
+
     fn declare(&mut self, id: FunctionId) {
         let params: Vec<BasicMetadataTypeEnum> = self
             .param_types(id)
             .iter()
-            .map(|&(_, ty)| self.llvm_type(ty).into())
+            .map(|&(_, ty)| self.param_type(ty))
             .collect();
         let ty = match self.types.result(id) {
             Type::Void => self.context.void_type().fn_type(&params, false),
@@ -310,10 +321,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.scopes.clear();
         self.enter();
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
-            let place = self.builder.build_alloca(self.llvm_type(ty), "param")?;
             let value = function.get_nth_param(index as u32);
-            self.builder
-                .build_store(place, value.expect("declared with this parameter"))?;
+            let value = value.expect("declared with this parameter");
+            if let Type::Object(_) = ty {
+                self.variables.insert(variable, value.into_pointer_value());
+                continue;
+            }
+            let place = self.builder.build_alloca(self.llvm_type(ty), "param")?;
+            self.builder.build_store(place, value)?;
             self.variables.insert(variable, place);
             self.own(place, ty);
         }

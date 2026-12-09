@@ -3,9 +3,12 @@
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::names::{Definition, Global, VariableId};
 use crate::source::Span;
-use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, PostfixOp, UnaryOp};
+use crate::syntax::{
+    Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, Name, PostfixOp, UnaryOp,
+};
 
 use super::checker::{Body, Checker};
+use super::object::Taker;
 use super::ty::Type;
 
 /// Where a condition is written, which decides the help its error gives.
@@ -35,7 +38,13 @@ struct Call {
 impl Checker<'_> {
     /// The type of an expression whose value is used.
     pub(super) fn value(&mut self, body: &mut Body, id: ExprId) -> Type {
-        let ty = self.expr(body, id);
+        self.value_for(body, id, None)
+    }
+
+    /// The type of an expression whose value goes to a place that asks for
+    /// an `expected`, when the place asks for a type.
+    fn value_for(&mut self, body: &mut Body, id: ExprId, expected: Option<Type>) -> Type {
+        let ty = self.expr_for(body, id, expected);
         if ty != Type::Void {
             return ty;
         }
@@ -48,22 +57,23 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Checks that an expression has the type its place asks for. `because`
-    /// gives the place that asks, and is called only for a message, with
-    /// the expected type as the message names it.
+    /// Checks that an expression has the type its place asks for, and
+    /// returns whether it has. `because` gives the place that asks, and is
+    /// called only for a message, with the expected type as the message
+    /// names it.
     pub(super) fn expect(
         &mut self,
         body: &mut Body,
         id: ExprId,
         expected: Type,
         because: impl FnOnce(&str) -> (Span, String),
-    ) {
-        let found = self.value(body, id);
+    ) -> bool {
+        let found = self.value_for(body, id, Some(expected));
         if self.fit(id, found, expected) {
-            return;
+            return true;
         }
         let (expected, found) = (self.resolve(expected), self.resolve(found));
-        let (span, text) = because(self.described(expected));
+        let (span, text) = because(&self.described(expected));
         let mut diagnostic = Diagnostic::new(
             ErrorName::TypeMismatch,
             format!(
@@ -83,6 +93,7 @@ impl Checker<'_> {
             ));
         }
         self.diagnostics.push(diagnostic);
+        false
     }
 
     /// Checks an expression that stands as a statement, so that nothing
@@ -101,8 +112,19 @@ impl Checker<'_> {
 
     /// The type of an expression. Only a call can give [`Type::Void`].
     pub(super) fn expr(&mut self, body: &mut Body, id: ExprId) -> Type {
+        self.expr_for(body, id, None)
+    }
+
+    fn expr_for(&mut self, body: &mut Body, id: ExprId, expected: Option<Type>) -> Type {
         let ty = match self.tree.expr(id) {
             Expr::Call { .. } => self.call(body, id, true),
+            Expr::Object(properties) => {
+                let expected = match expected.map(|expected| self.resolve(expected)) {
+                    Some(Type::Object(object)) => Some(object),
+                    _ => None,
+                };
+                self.object_literal(body, id, properties, expected)
+            }
             _ => self.expr_type(body, id),
         };
         self.exprs.insert(id, ty);
@@ -119,8 +141,8 @@ impl Checker<'_> {
             Expr::Name(_) => self.name(id),
             Expr::Unary { op, operand } => self.unary(body, id, *op, *operand),
             Expr::Postfix { op, operand } => match op {
-                PostfixOp::Increment => self.step(*operand, "++"),
-                PostfixOp::Decrement => self.step(*operand, "--"),
+                PostfixOp::Increment => self.step(body, *operand, "++"),
+                PostfixOp::Decrement => self.step(body, *operand, "--"),
                 PostfixOp::NonNull => self.unbuilt(span, "`!` after a value"),
             },
             Expr::Binary { op, left, right } => self.binary(body, span, *op, *left, *right),
@@ -141,16 +163,16 @@ impl Checker<'_> {
                     }
                 }
             }
-            Expr::Call { .. } => Type::Error,
+            Expr::Call { .. } | Expr::Object(_) => Type::Error,
             Expr::Null => self.unbuilt(span, "`null`"),
             Expr::This => self.unbuilt(span, "`this`"),
             Expr::Template { strings, values } => self.template(body, strings, values),
             Expr::Array(_) => self.unbuilt(span, "arrays"),
-            Expr::Object(_) => self.unbuilt(span, "objects"),
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
             Expr::As { value, ty } => self.conversion(body, *value, *ty),
             Expr::Catch { .. } => self.unbuilt(span, "`catch`"),
-            Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
+            Expr::Member { optional: true, .. } => self.unbuilt(span, "`?.`"),
+            Expr::Member { object, name, .. } => self.member(body, *object, *name),
             Expr::Index { .. } => self.unbuilt(span, "indexing"),
             Expr::New { .. } => self.unbuilt(span, "`new`"),
         }
@@ -205,8 +227,8 @@ impl Checker<'_> {
                 let side = (operand, self.value(body, operand));
                 self.bit_not(side)
             }
-            UnaryOp::Increment => self.step(operand, "++"),
-            UnaryOp::Decrement => self.step(operand, "--"),
+            UnaryOp::Increment => self.step(body, operand, "++"),
+            UnaryOp::Decrement => self.step(body, operand, "--"),
             UnaryOp::Typeof => self.unbuilt(span, "`typeof`"),
             UnaryOp::Await => self.unbuilt(span, "`await`"),
             UnaryOp::Try => self.unbuilt(span, "`try`"),
@@ -249,7 +271,7 @@ impl Checker<'_> {
             | BinaryOp::Remainder
             | BinaryOp::Power => {
                 if op == BinaryOp::Add && Self::joins(both) {
-                    return Type::String;
+                    return self.joined("`+` beside a string", &[left, right]);
                 }
                 let left_fits = self.is_number(op.text(), left);
                 let right_fits = self.is_number(op.text(), right);
@@ -362,7 +384,7 @@ impl Checker<'_> {
         let empty = match ty {
             Type::Number | Type::Integer(_) | Type::Undecided(_) => "0",
             Type::String => "\"\"",
-            Type::Boolean | Type::Void | Type::Error => {
+            Type::Boolean | Type::Object(_) | Type::Void | Type::Error => {
                 self.diagnostics.push(diagnostic);
                 return;
             }
@@ -405,12 +427,13 @@ impl Checker<'_> {
         target: ExprId,
         value: ExprId,
     ) -> Type {
-        let (target_ty, variable) = self.assign_target(target);
+        let (target_ty, variable) = self.assign_target(body, target);
         match op {
             AssignOp::Assign => {
+                self.keeps_its_object(target, target_ty, variable);
                 let names = self.names;
                 let tree = self.tree;
-                self.expect(body, value, target_ty, |described| {
+                let fits = self.expect(body, value, target_ty, |described| {
                     let name = variable.map(|variable| names.variable(variable).name);
                     match name {
                         Some(name) => {
@@ -420,6 +443,9 @@ impl Checker<'_> {
                         None => (tree.expr_span(target), format!("this is {described}")),
                     }
                 });
+                if fits {
+                    self.takes(value, target_ty, Taker::Place);
+                }
             }
             AssignOp::Binary(BinaryOp::NullishOr) => {
                 self.unbuilt(span, "`??=`");
@@ -468,6 +494,8 @@ impl Checker<'_> {
         if op == BinaryOp::Add && Self::joins(both) {
             if !matches!(both.0, Type::String | Type::Error) {
                 self.joined_into_other_type(target);
+            } else {
+                self.joined("`+=` on a string", &[value]);
             }
             return;
         }
@@ -499,7 +527,7 @@ impl Checker<'_> {
     /// The type of what an assignment changes, and the variable when it is
     /// one.
     // basics #variables
-    fn assign_target(&mut self, target: ExprId) -> (Type, Option<VariableId>) {
+    fn assign_target(&mut self, body: &mut Body, target: ExprId) -> (Type, Option<VariableId>) {
         let span = self.tree.expr_span(target);
         let not_assignable = |what: String| {
             Diagnostic::new(
@@ -543,9 +571,13 @@ impl Checker<'_> {
                     Some(Definition::Item(_)) | None => return (Type::Error, None),
                 }
             }
-            Expr::Member { .. } | Expr::Index { .. } => {
-                return (self.unbuilt(span, "assigning to fields and elements"), None);
-            }
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => return (self.field_target(body, *object, *name), None),
+            Expr::Member { .. } => return (self.unbuilt(span, "`?.`"), None),
+            Expr::Index { .. } => return (self.unbuilt(span, "assigning to elements"), None),
             Expr::Error => return (Type::Error, None),
             _ => not_assignable("this".to_owned()),
         };
@@ -553,9 +585,57 @@ impl Checker<'_> {
         (Type::Error, None)
     }
 
+    /// The type of the field `object.name` as the target of an assignment.
+    // objects #objects
+    fn field_target(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
+        let ty = self.value(body, object);
+        let Some(field) = self.field(ty, name) else {
+            return Type::Error;
+        };
+        if field.readonly {
+            self.readonly_field(name);
+        }
+        if !self.is_place(object) {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::NotAssignable,
+                "a field of an object that has no name cannot be assigned".to_owned(),
+                self.tree.expr_span(object),
+                "nothing holds this object, so the change would be lost".to_owned(),
+            ));
+        }
+        field.ty
+    }
+
+    /// Whether the expression is a variable or a field reached from one.
+    fn is_place(&self, id: ExprId) -> bool {
+        match self.tree.expr(id) {
+            Expr::Name(_) => true,
+            Expr::Member { object, .. } => self.is_place(*object),
+            _ => false,
+        }
+    }
+
+    /// Reports `parameter = ...` for a parameter that holds an object.
+    // ownership #1
+    fn keeps_its_object(&mut self, target: ExprId, ty: Type, variable: Option<VariableId>) {
+        let is_parameter = variable.is_some_and(|variable| self.parameters.contains(&variable));
+        if !is_parameter || !matches!(self.resolve(ty), Type::Object(_)) {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::NotAssignable,
+                "a parameter that holds an object cannot be given a new one".to_owned(),
+                self.tree.expr_span(target),
+                "the object belongs to the caller".to_owned(),
+            )
+            .with_help("change its fields, or return the new object".to_owned()),
+        );
+    }
+
     /// `++` and `--`, before or after a variable.
-    fn step(&mut self, operand: ExprId, op: &str) -> Type {
-        let (ty, _) = self.assign_target(operand);
+    fn step(&mut self, body: &mut Body, operand: ExprId, op: &str) -> Type {
+        let (ty, _) = self.assign_target(body, operand);
         if self.is_number(op, (operand, ty)) {
             ty
         } else {
@@ -600,7 +680,8 @@ impl Checker<'_> {
                     Some(Definition::Variable(variable)) => {
                         let ty = self.resolve(self.variable_type(variable));
                         if ty != Type::Error {
-                            self.not_a_function(callee_span, text, self.described(ty));
+                            let described = self.described(ty);
+                            self.not_a_function(callee_span, text, &described);
                         }
                         Type::Error
                     }
@@ -782,11 +863,14 @@ impl Checker<'_> {
 
     fn console_log(&mut self, body: &mut Body, args: &[Argument]) -> Type {
         for argument in args {
+            let span = self.tree.expr_span(argument.value);
             if argument.spread {
-                let span = self.tree.expr_span(argument.value);
                 self.unbuilt(span, "arguments spread from an array");
-            } else {
-                self.value(body, argument.value);
+                continue;
+            }
+            let ty = self.value(body, argument.value);
+            if let Type::Object(_) = self.resolve(ty) {
+                self.unbuilt(span, "printing an object");
             }
         }
         Type::Void

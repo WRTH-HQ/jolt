@@ -8,6 +8,7 @@ use crate::syntax::{
 
 use super::checker::{Body, Checker};
 use super::expression::Asked;
+use super::object::Taker;
 use super::ty::Type;
 
 impl Checker<'_> {
@@ -28,7 +29,7 @@ impl Checker<'_> {
                 reaches_end
             }
             Stmt::Item(item) => {
-                self.local_item(body, item);
+                self.local_item(body, id, item);
                 true
             }
             Stmt::If {
@@ -128,7 +129,7 @@ impl Checker<'_> {
         ));
     }
 
-    fn local_item(&mut self, body: &mut Body, item: &Item) {
+    fn local_item(&mut self, body: &mut Body, stmt: StmtId, item: &Item) {
         if let Some(attribute) = item.attributes.first() {
             self.unbuilt(attribute.name.span, "attributes");
             return;
@@ -142,6 +143,9 @@ impl Checker<'_> {
             ItemKind::Function { function, .. } => {
                 let span = self.function_span(*function);
                 self.unbuilt(span, "functions declared inside a function");
+            }
+            ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => {
+                self.declared_type(stmt, name.span);
             }
             _ => self.unbuilt_item(item),
         }
@@ -165,13 +169,17 @@ impl Checker<'_> {
         });
         let ty = match (written, declarator.init) {
             (Some((expected, type_span)), Some(init)) => {
-                self.expect(body, init, expected, |described| {
+                let fits = self.expect(body, init, expected, |described| {
                     (type_span, format!("`{name}` is declared as {described}"))
                 });
+                if fits {
+                    self.takes(init, expected, Taker::Declaration);
+                }
                 expected
             }
             (None, Some(init)) => {
                 let ty = self.value(body, init);
+                self.takes(init, ty, Taker::Declaration);
                 if let Type::Undecided(open) = self.resolve(ty) {
                     self.decisions.mark_for_variable(open);
                 }
@@ -208,7 +216,9 @@ impl Checker<'_> {
             .map(|(source, result)| (source, self.result_source_label(body, result)));
         match (body.result, value) {
             (None, Some(value)) => {
-                body.result = Some(self.expr(body, value));
+                let ty = self.expr(body, value);
+                self.takes(value, ty, Taker::Return);
+                body.result = Some(ty);
                 body.result_source = Some(tree.expr_span(value));
             }
             (None, None) => {
@@ -236,9 +246,12 @@ impl Checker<'_> {
                 self.diagnostics.push(diagnostic);
             }
             (Some(expected), Some(value)) => {
-                self.expect(body, value, expected, |described| {
+                let fits = self.expect(body, value, expected, |described| {
                     source.unwrap_or((span, format!("`{name}` returns {described}")))
                 });
+                if fits {
+                    self.takes(value, expected, Taker::Return);
+                }
             }
             (Some(Type::Void | Type::Error), None) => {}
             (Some(expected), None) => {

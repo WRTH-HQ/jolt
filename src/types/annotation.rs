@@ -19,10 +19,13 @@ impl Checker<'_> {
                 let text = self.tree.text(name.symbol);
                 let global = match self.names.type_definition(id) {
                     Some(TypeDefinition::Global(global)) => global,
-                    // The declaration behind the name has the error.
-                    Some(TypeDefinition::Item(_) | TypeDefinition::Parameter) | None => {
-                        return Type::Error;
+                    Some(TypeDefinition::Item(stmt)) => {
+                        let ty = self.declared_type(stmt, span);
+                        self.takes_no_type_arguments(text, args);
+                        return ty;
                     }
+                    // The declaration behind the name has the error.
+                    Some(TypeDefinition::Parameter) | None => return Type::Error,
                 };
                 let ty = match global {
                     GlobalType::Number => Type::Number,
@@ -37,23 +40,14 @@ impl Checker<'_> {
                         return self.unbuilt(span, &format!("`{text}`"));
                     }
                 };
-                if let Some(&first) = args.first() {
-                    let last = args.last().copied().unwrap_or(first);
-                    let args_span = self.tree.type_span(first).to(self.tree.type_span(last));
-                    self.diagnostics.push(Diagnostic::new(
-                        ErrorName::TypeArguments,
-                        format!("`{text}` takes no type arguments"),
-                        args_span,
-                        "remove these".to_owned(),
-                    ));
-                }
+                self.takes_no_type_arguments(text, args);
                 return ty;
             }
             syntax::Type::Null | syntax::Type::Optional(_) => "optional types",
             syntax::Type::Bool(_) | syntax::Type::Number(_) | syntax::Type::String(_) => {
                 "types that are one value"
             }
-            syntax::Type::Object(_) => "object types",
+            syntax::Type::Object(members) => return self.object_type(members),
             syntax::Type::Tuple(_) => "tuples",
             syntax::Type::Array(_) => "arrays",
             syntax::Type::FixedArray { .. } => "fixed-size arrays",
@@ -61,5 +55,19 @@ impl Checker<'_> {
             syntax::Type::Function { .. } => "function types",
         };
         self.unbuilt(span, what)
+    }
+
+    fn takes_no_type_arguments(&mut self, name: &str, args: &[TypeId]) {
+        let Some(&first) = args.first() else {
+            return;
+        };
+        let last = args.last().copied().unwrap_or(first);
+        let args_span = self.tree.type_span(first).to(self.tree.type_span(last));
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::TypeArguments,
+            format!("`{name}` takes no type arguments"),
+            args_span,
+            "remove these".to_owned(),
+        ));
     }
 }

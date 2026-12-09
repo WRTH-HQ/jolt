@@ -15,10 +15,11 @@ impl Checker<'_> {
     }
 
     /// The type as a message names it.
-    pub(super) fn described(&self, ty: Type) -> &'static str {
+    pub(super) fn described(&self, ty: Type) -> String {
         match self.resolve(ty) {
-            Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer",
-            ty => ty.described(),
+            Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer".to_owned(),
+            Type::Object(object) => self.object_described(object),
+            ty => ty.described().to_owned(),
         }
     }
 
@@ -176,16 +177,19 @@ impl Checker<'_> {
                 ErrorName::InvalidConversion,
                 format!(
                     "`as` gives a number type, and this asks for {}",
-                    target.described()
+                    self.described(target)
                 ),
                 self.tree.type_span(ty),
                 "not a number type".to_owned(),
             ),
             _ => Diagnostic::new(
                 ErrorName::InvalidConversion,
-                format!("`as` converts a number, and this is {}", found.described()),
+                format!(
+                    "`as` converts a number, and this is {}",
+                    self.described(found)
+                ),
                 self.tree.expr_span(value),
-                format!("this is {}", found.described()),
+                format!("this is {}", self.described(found)),
             ),
         };
         self.diagnostics.push(wrong);
@@ -235,10 +239,10 @@ impl Checker<'_> {
                 ErrorName::InvalidOperand,
                 format!(
                     "`div` divides by a whole number, and this is {}",
-                    right.described()
+                    self.described(right)
                 ),
                 self.tree.expr_span(argument.value),
-                format!("this is {}", right.described()),
+                format!("this is {}", self.described(right)),
             );
             self.diagnostics.push(diagnostic);
             return Type::Error;

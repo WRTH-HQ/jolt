@@ -1,0 +1,485 @@
+//! Object types: the fields each has, and the rules for writing one, making
+//! an object and reaching its fields.
+
+use std::collections::HashMap;
+
+use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::names::Definition;
+use crate::source::Span;
+use crate::syntax::{
+    Expr, ExprId, ItemKind, Name, Placed, Property, PropertyName, Stmt, StmtId, Symbol, TypeMember,
+};
+
+use super::checker::{Body, Checker};
+use super::ty::{Object, Type};
+
+/// One field of an object type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Field {
+    pub name: Symbol,
+    pub ty: Type,
+    pub readonly: bool,
+}
+
+/// Every object type of a program. Two that list the same fields are one
+/// type, in whatever order they list them.
+// objects #objects
+#[derive(Debug, Default)]
+pub struct Objects {
+    shapes: Vec<Shape>,
+    /// Each type by its fields, sorted by name.
+    by_fields: HashMap<Vec<Field>, Object>,
+}
+
+#[derive(Debug)]
+struct Shape {
+    /// In the order the type was first written with.
+    fields: Vec<Field>,
+    /// The name of the first declaration that gave the type one.
+    name: Option<Symbol>,
+}
+
+impl Objects {
+    fn intern(&mut self, fields: Vec<Field>) -> Object {
+        let mut sorted = fields.clone();
+        sorted.sort_by_key(|field| field.name);
+        if let Some(&object) = self.by_fields.get(&sorted) {
+            return object;
+        }
+        let object = Object::new(self.shapes.len());
+        self.shapes.push(Shape { fields, name: None });
+        self.by_fields.insert(sorted, object);
+        object
+    }
+
+    pub(super) fn fields(&self, object: Object) -> &[Field] {
+        &self.shapes[object.index()].fields
+    }
+
+    fn field(&self, object: Object, name: Symbol) -> Option<Field> {
+        let mut fields = self.fields(object).iter();
+        fields.find(|field| field.name == name).copied()
+    }
+}
+
+/// What takes a value for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Taker {
+    /// A variable being declared.
+    Declaration,
+    /// A variable or a field that is assigned, or a field of an object
+    /// being made.
+    Place,
+    Return,
+}
+
+impl Checker<'_> {
+    /// The type a `type` or an `interface` declaration gives its name.
+    /// `used` is where the name is written.
+    pub(super) fn declared_type(&mut self, stmt: StmtId, used: Span) -> Type {
+        match self.declared.get(&stmt) {
+            Some(Some(ty)) => return *ty,
+            Some(None) => return self.part_of_itself(stmt, used),
+            None => {}
+        }
+        self.declared.insert(stmt, None);
+        let ty = self.read_declared_type(stmt);
+        self.declared.insert(stmt, Some(ty));
+        ty
+    }
+
+    fn read_declared_type(&mut self, stmt: StmtId) -> Type {
+        let Stmt::Item(item) = self.tree.stmt(stmt) else {
+            return Type::Error;
+        };
+        let (name, type_params) = match &item.kind {
+            ItemKind::TypeAlias {
+                name, type_params, ..
+            }
+            | ItemKind::Interface {
+                name, type_params, ..
+            } => (name, type_params),
+            // The declaration behind the name has the error.
+            _ => return Type::Error,
+        };
+        if let Some(type_param) = type_params.first() {
+            return self.unbuilt(type_param.name.span, "types with type parameters");
+        }
+        let ty = match &item.kind {
+            ItemKind::Interface { extends, .. } if !extends.is_empty() => {
+                let span = self.tree.type_span(extends[0]);
+                self.unbuilt(span, "interfaces that extend another")
+            }
+            ItemKind::Interface { members, .. } => self.object_type(members),
+            ItemKind::TypeAlias { ty, .. } => self.written_type(*ty),
+            _ => Type::Error,
+        };
+        self.name_object(ty, name.symbol);
+        ty
+    }
+
+    /// Gives an object type the name of its declaration, for messages. The
+    /// first name a type gets stays.
+    fn name_object(&mut self, ty: Type, name: Symbol) {
+        if let Type::Object(object) = ty {
+            let shape = &mut self.objects.shapes[object.index()];
+            shape.name.get_or_insert(name);
+        }
+    }
+
+    // objects #objects
+    fn part_of_itself(&mut self, stmt: StmtId, used: Span) -> Type {
+        let name = match self.tree.stmt(stmt) {
+            Stmt::Item(item) => match &item.kind {
+                ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => Some(*name),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(name) = name else {
+            return Type::Error;
+        };
+        let text = self.tree.text(name.symbol);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::RecursiveType,
+                format!("`{text}` is a part of itself"),
+                used,
+                format!("a `{text}` would hold another `{text}` without end"),
+            )
+            .with_secondary(name.span, format!("`{text}` is declared here"))
+            .with_help(format!(
+                "a field that refers back to its own type goes in a `Box`, as in `Box<{text}>?`"
+            )),
+        );
+        Type::Error
+    }
+
+    /// The type written as `{ name: T; ... }`, or by the members of an
+    /// `interface`.
+    // objects #objects
+    pub(super) fn object_type(&mut self, members: &[Placed<TypeMember>]) -> Type {
+        let mut fields: Vec<Field> = Vec::new();
+        let mut written: Vec<Span> = Vec::new();
+        let mut known = true;
+        for member in members {
+            let (readonly, name, ty) = match &member.node {
+                TypeMember::Field {
+                    readonly,
+                    name: PropertyName::Name(name),
+                    ty,
+                } => (*readonly, *name, *ty),
+                TypeMember::Field { .. } => {
+                    self.unbuilt(member.place.0, "fields whose name is not a plain word");
+                    known = false;
+                    continue;
+                }
+                TypeMember::Method { .. } => {
+                    self.unbuilt(member.place.0, "methods in an object type");
+                    known = false;
+                    continue;
+                }
+            };
+            let ty = match self.written_type(ty) {
+                Type::Void => self.no_value_type(self.tree.type_span(ty)),
+                ty => ty,
+            };
+            let first = fields.iter().position(|field| field.name == name.symbol);
+            if let Some(first) = first {
+                self.duplicate_field(name, written[first]);
+                continue;
+            }
+            fields.push(Field {
+                name: name.symbol,
+                ty,
+                readonly,
+            });
+            written.push(name.span);
+        }
+        if known {
+            Type::Object(self.objects.intern(fields))
+        } else {
+            Type::Error
+        }
+    }
+
+    fn duplicate_field(&mut self, name: Name, first: Span) {
+        let text = self.tree.text(name.symbol);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::DuplicateField,
+                format!("the field `{text}` is written twice"),
+                name.span,
+                "written again here".to_owned(),
+            )
+            .with_secondary(first, format!("`{text}` is first written here")),
+        );
+    }
+
+    /// The type of `{ name: value, ... }`. `expected` is the object type
+    /// the place around it asks for, when it asks for one: each value is
+    /// then checked against the field it fills.
+    // objects #objects
+    pub(super) fn object_literal(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        properties: &[Placed<Property>],
+        expected: Option<Object>,
+    ) -> Type {
+        let mut given: Vec<(Name, Type)> = Vec::new();
+        let mut known = true;
+        for property in properties {
+            let (name, value) = match &property.node {
+                Property::Field {
+                    name: PropertyName::Name(name),
+                    value,
+                } => (*name, *value),
+                Property::Field { value, .. } => {
+                    self.value(body, *value);
+                    self.unbuilt(property.place.0, "fields whose name is not a plain word");
+                    known = false;
+                    continue;
+                }
+                Property::Shorthand(name) => {
+                    self.unbuilt(name.span, "a field written as a name alone");
+                    known = false;
+                    continue;
+                }
+                Property::Spread(value) => {
+                    self.value(body, *value);
+                    self.unbuilt(property.place.0, "spreading into an object");
+                    known = false;
+                    continue;
+                }
+                Property::Method { .. } => {
+                    self.unbuilt(property.place.0, "methods in an object");
+                    known = false;
+                    continue;
+                }
+            };
+            let ty = self.field_value(body, name, value, expected);
+            self.takes(value, ty, Taker::Place);
+            let first = given.iter().find(|(first, _)| first.symbol == name.symbol);
+            if let Some(&(first, _)) = first {
+                self.duplicate_field(name, first.span);
+                continue;
+            }
+            given.push((name, ty));
+        }
+        let Some(expected) = expected else {
+            if !known {
+                return Type::Error;
+            }
+            let fields = given.iter().map(|&(name, ty)| Field {
+                name: name.symbol,
+                ty,
+                readonly: false,
+            });
+            return Type::Object(self.objects.intern(fields.collect()));
+        };
+        if known {
+            self.check_every_field_given(id, expected, &given);
+        }
+        Type::Object(expected)
+    }
+
+    /// The type of the value a new object gives its field `name`.
+    fn field_value(
+        &mut self,
+        body: &mut Body,
+        name: Name,
+        value: ExprId,
+        expected: Option<Object>,
+    ) -> Type {
+        let Some(expected) = expected else {
+            let ty = self.value(body, value);
+            // A field has one type from the start, so a literal that no
+            // field type decides is a `number`.
+            if let Type::Undecided(_) = self.resolve(ty) {
+                self.fit(value, ty, Type::Number);
+                return Type::Number;
+            }
+            return self.resolve(ty);
+        };
+        let text = self.tree.text(name.symbol);
+        let object = self.described(Type::Object(expected));
+        let Some(field) = self.objects.field(expected, name.symbol) else {
+            self.value(body, value);
+            self.no_such_field(expected, name);
+            return Type::Error;
+        };
+        let fits = self.expect(body, value, field.ty, |described| {
+            (name.span, format!("`{text}` is {described} in {object}"))
+        });
+        if fits { field.ty } else { Type::Error }
+    }
+
+    // objects #objects
+    fn check_every_field_given(&mut self, id: ExprId, expected: Object, given: &[(Name, Type)]) {
+        let missing: Vec<String> = self
+            .objects
+            .fields(expected)
+            .iter()
+            .filter(|field| !given.iter().any(|(name, _)| name.symbol == field.name))
+            .map(|field| format!("`{}`", self.tree.text(field.name)))
+            .collect();
+        let (list, them) = match &missing[..] {
+            [] => return,
+            [one] => (one.clone(), "it"),
+            [first @ .., last] => (format!("{} and {last}", first.join(", ")), "them"),
+        };
+        let object = self.described(Type::Object(expected));
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::MissingField,
+            format!("{object} has {list}, and this object does not give {them}"),
+            self.tree.expr_span(id),
+            format!("{list} missing"),
+        ));
+    }
+
+    /// The type of `object.name`.
+    // objects #objects
+    pub(super) fn member(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
+        let ty = self.value(body, object);
+        self.field(ty, name).map_or(Type::Error, |field| field.ty)
+    }
+
+    /// The field `name` of a value of type `ty`, with an error when there
+    /// is none.
+    pub(super) fn field(&mut self, ty: Type, name: Name) -> Option<Field> {
+        let object = match self.resolve(ty) {
+            Type::Object(object) => object,
+            Type::Error => return None,
+            _ => {
+                self.unbuilt(name.span, "fields and methods");
+                return None;
+            }
+        };
+        let field = self.objects.field(object, name.symbol);
+        if field.is_none() {
+            self.no_such_field(object, name);
+        }
+        field
+    }
+
+    fn no_such_field(&mut self, object: Object, name: Name) {
+        let text = self.tree.text(name.symbol);
+        let described = self.described(Type::Object(object));
+        let mut diagnostic = Diagnostic::new(
+            ErrorName::UnknownMember,
+            format!("{described} has no field `{text}`"),
+            name.span,
+            format!("not a field of {described}"),
+        );
+        let fields: Vec<String> = self
+            .objects
+            .fields(object)
+            .iter()
+            .map(|field| format!("`{}`", self.tree.text(field.name)))
+            .collect();
+        if !fields.is_empty() {
+            diagnostic = diagnostic.with_help(format!("its fields are {}", fields.join(", ")));
+        }
+        self.diagnostics.push(diagnostic);
+    }
+
+    // objects #objects
+    pub(super) fn readonly_field(&mut self, name: Name) {
+        let text = self.tree.text(name.symbol);
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::ReadonlyField,
+            format!("the field `{text}` is `readonly` and cannot be given a new value"),
+            name.span,
+            "changed here".to_owned(),
+        ));
+    }
+
+    /// Checks a value that `taker` takes for good. An object that already
+    /// has a name would have to move there, and whether it may is a
+    /// question for the ownership rules.
+    // ownership #1
+    pub(super) fn takes(&mut self, id: ExprId, ty: Type, taker: Taker) {
+        if !matches!(self.resolve(ty), Type::Object(_)) || self.is_new_object(id) {
+            return;
+        }
+        if taker == Taker::Return && self.is_local(id) {
+            return;
+        }
+        let what = match taker {
+            Taker::Declaration => "a second name for an object",
+            Taker::Place | Taker::Return => "moving an object that has a name",
+        };
+        self.unbuilt(self.tree.expr_span(id), what);
+    }
+
+    /// Whether the expression makes its object, so that nothing else holds
+    /// it.
+    fn is_new_object(&self, id: ExprId) -> bool {
+        match self.tree.expr(id) {
+            Expr::Object(_) | Expr::Call { .. } => true,
+            Expr::Conditional {
+                then, otherwise, ..
+            } => self.is_new_object(*then) && self.is_new_object(*otherwise),
+            _ => false,
+        }
+    }
+
+    /// Whether the expression names a variable declared in the function
+    /// being checked, which a `return` ends the life of.
+    fn is_local(&self, id: ExprId) -> bool {
+        match self.names.definition(id) {
+            Some(Definition::Variable(variable)) => !self.parameters.contains(&variable),
+            _ => false,
+        }
+    }
+
+    /// An object type as a message names it: "a `Point`", or its fields
+    /// when no declaration names it.
+    pub(super) fn object_described(&self, object: Object) -> String {
+        let shape = &self.objects.shapes[object.index()];
+        match shape.name {
+            Some(name) => {
+                let name = self.tree.text(name);
+                let article = match name.chars().next() {
+                    Some('A' | 'E' | 'I' | 'O' | 'U' | 'a' | 'e' | 'i' | 'o' | 'u') => "an",
+                    _ => "a",
+                };
+                format!("{article} `{name}`")
+            }
+            None => format!("an object `{}`", self.type_text(Type::Object(object))),
+        }
+    }
+
+    /// The type as it is written in code.
+    fn type_text(&self, ty: Type) -> String {
+        match self.resolve(ty) {
+            Type::Number | Type::Undecided(_) => "number".to_owned(),
+            Type::Integer(integer) => integer.name().to_owned(),
+            Type::Boolean => "boolean".to_owned(),
+            Type::String => "string".to_owned(),
+            Type::Void => "void".to_owned(),
+            Type::Error => "?".to_owned(),
+            Type::Object(object) => {
+                let shape = &self.objects.shapes[object.index()];
+                if let Some(name) = shape.name {
+                    return self.tree.text(name).to_owned();
+                }
+                let fields: Vec<String> = shape
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let readonly = if field.readonly { "readonly " } else { "" };
+                        let name = self.tree.text(field.name);
+                        format!("{readonly}{name}: {}", self.type_text(field.ty))
+                    })
+                    .collect();
+                if fields.is_empty() {
+                    "{}".to_owned()
+                } else {
+                    format!("{{ {} }}", fields.join("; "))
+                }
+            }
+        }
+    }
+}

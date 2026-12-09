@@ -61,10 +61,10 @@ impl Checker<'_> {
                     ErrorName::InvalidOperand,
                     format!(
                         "`{op}` shifts by a whole number, and this is {}",
-                        ty.described()
+                        self.described(ty)
                     ),
                     self.tree.expr_span(right.0),
-                    format!("this is {}", ty.described()),
+                    format!("this is {}", self.described(ty)),
                 ));
                 false
             }
@@ -101,10 +101,10 @@ impl Checker<'_> {
             ErrorName::InvalidOperand,
             format!(
                 "`{op}` works on sized integers such as `u32`, and this is {}",
-                ty.described()
+                self.described(ty)
             ),
             self.tree.expr_span(id),
-            format!("this is {}", ty.described()),
+            format!("this is {}", self.described(ty)),
         );
         let help = "name the size the bits are in, as in `flags as u32`";
         self.diagnostics.push(diagnostic.with_help(help.to_owned()));

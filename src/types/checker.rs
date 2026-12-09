@@ -11,7 +11,8 @@ use crate::syntax::{
 };
 
 use super::bits::BitOperand;
-use super::ty::Type;
+use super::object::{Field, Objects};
+use super::ty::{Object, Type};
 use super::undecided::Decisions;
 
 /// Checks every function in `tree`.
@@ -30,6 +31,9 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         unchecked_bit_operands: Vec::new(),
         conversions: HashMap::new(),
         calls_before_result: Vec::new(),
+        objects: Objects::default(),
+        declared: HashMap::new(),
+        parameters: HashSet::new(),
         main: None,
         diagnostics: Vec::new(),
     };
@@ -56,6 +60,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         exprs: exprs.map(|(id, ty)| (id, decisions.resolve(ty))).collect(),
         literals: checker.literals,
         conversions: checker.conversions,
+        objects: checker.objects,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -70,6 +75,7 @@ pub struct Types {
     exprs: HashMap<ExprId, Type>,
     literals: HashMap<ExprId, i128>,
     conversions: HashMap<ExprId, Type>,
+    objects: Objects,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -98,6 +104,12 @@ impl Types {
             .get(&variable)
             .copied()
             .unwrap_or(Type::Error)
+    }
+
+    /// The fields of an object type, in the order it was first written
+    /// with.
+    pub fn fields(&self, object: Object) -> &[Field] {
+        self.objects.fields(object)
     }
 
     /// The type a call to `function` gives.
@@ -136,6 +148,12 @@ pub(super) struct Checker<'t> {
     /// The calls whose value nothing uses, made while the result type of
     /// the function they call was being found. Their type is that result.
     pub calls_before_result: Vec<(ExprId, FunctionId)>,
+    pub objects: Objects,
+    /// The type each `type` and `interface` declaration stands for. `None`
+    /// while the declaration is being read.
+    pub declared: HashMap<StmtId, Option<Type>>,
+    /// The variables that are parameters.
+    pub parameters: HashSet<VariableId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -174,7 +192,7 @@ impl Checker<'_> {
     fn module(&mut self) {
         for &stmt in self.tree.root() {
             match self.tree.stmt(stmt) {
-                Stmt::Item(item) => self.module_item(item),
+                Stmt::Item(item) => self.module_item(stmt, item),
                 Stmt::Import(_) => {
                     self.unbuilt(self.tree.stmt_span(stmt), "imports");
                 }
@@ -188,7 +206,7 @@ impl Checker<'_> {
         }
     }
 
-    fn module_item(&mut self, item: &Item) {
+    fn module_item(&mut self, stmt: StmtId, item: &Item) {
         if let Some(attribute) = item.attributes.first() {
             self.unbuilt(attribute.name.span, "attributes");
             return;
@@ -198,6 +216,9 @@ impl Checker<'_> {
                 declared: false,
                 function,
             } => self.function(*function),
+            ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => {
+                self.declared_type(stmt, name.span);
+            }
             _ => self.unbuilt_item(item),
         }
     }
@@ -226,9 +247,8 @@ impl Checker<'_> {
                 (name.span, "functions declared outside Jolt")
             }
             ItemKind::Class(class) => (class.name.span, "classes"),
-            ItemKind::Interface { name, .. } => (name.span, "interfaces"),
-            ItemKind::TypeAlias { name, .. } => (name.span, "type aliases"),
             ItemKind::Enum { name, .. } => (name.span, "enums"),
+            ItemKind::Interface { .. } | ItemKind::TypeAlias { .. } => return,
         };
         self.unbuilt(span, what);
     }
@@ -294,6 +314,7 @@ impl Checker<'_> {
             };
             if let Some(variable) = self.names.binding(param.pattern) {
                 self.variables.insert(variable, ty);
+                self.parameters.insert(variable);
             }
             params.push(ty);
         }
@@ -427,7 +448,7 @@ impl Checker<'_> {
             ErrorName::MissingReturn,
             format!(
                 "`{name}` returns {}, and its end can be reached without a `return`",
-                result.described()
+                self.described(result)
             ),
             Span::new(end.saturating_sub(1), end),
             "the function can end here with no value to return".to_owned(),
@@ -476,7 +497,7 @@ impl Checker<'_> {
                 ErrorName::InvalidMain,
                 format!(
                     "`main` returns nothing or a `Result`, and this one returns {}",
-                    result.described()
+                    self.described(result)
                 ),
                 span,
                 "nothing uses a value returned by `main`".to_owned(),

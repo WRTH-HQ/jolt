@@ -2,12 +2,15 @@
 
 use super::undecided::Undecided;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
     Number,
     Integer(Integer),
     Boolean,
     String,
+    /// An object with fixed fields. [`Types::fields`](super::Types::fields)
+    /// lists them.
+    Object(Object),
     /// What a call gives when the function returns nothing.
     Void,
     /// The type of something that already has an error. It fits everywhere,
@@ -20,13 +23,15 @@ pub enum Type {
 }
 
 impl Type {
-    /// The type as a message names it: "a `number`".
+    /// The type as a message names it: "a `number`". An object type is
+    /// named in full by [`Checker::described`](super::checker::Checker).
     pub(super) fn described(self) -> &'static str {
         match self {
             Self::Number | Self::Undecided(_) => "a `number`",
             Self::Integer(integer) => integer.described(),
             Self::Boolean => "a `boolean`",
             Self::String => "a `string`",
+            Self::Object(_) => "an object",
             Self::Void => "nothing",
             Self::Error => "unknown",
         }
@@ -40,8 +45,22 @@ impl Type {
     }
 }
 
+/// An object type, as the checker's table of them knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Object(u32);
+
+impl Object {
+    pub(super) fn new(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// An integer type with a size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Integer {
     I8,
     I16,

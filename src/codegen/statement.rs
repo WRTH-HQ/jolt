@@ -1,6 +1,7 @@
 //! LLVM code for statements.
 
-use crate::syntax::{Declarator, ExprId, ItemKind, Stmt, StmtId};
+use crate::syntax::{Declarator, Expr, ExprId, ItemKind, Stmt, StmtId};
+use crate::types::Type;
 
 use super::generator::{Built, Generator, Loop};
 
@@ -57,11 +58,18 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.leave()?;
             }
             Stmt::Return(value) => {
+                let mut moved = None;
                 let value = match value {
+                    Some(value) if self.returns_a_variable(*value) => {
+                        let (place, ty) = self.variable_place(*value);
+                        moved = Some(place);
+                        let llvm = self.llvm_type(ty);
+                        Some(self.builder.build_load(llvm, place, "returned")?)
+                    }
                     Some(value) => self.expr(*value)?,
                     None => None,
                 };
-                self.release_scopes_from(0)?;
+                self.release_scopes(0, moved)?;
                 match value {
                     Some(value) => self.builder.build_return(Some(&value))?,
                     None => self.builder.build_return(None)?,
@@ -91,6 +99,15 @@ impl<'ctx> Generator<'ctx, '_> {
     fn innermost_loop(&self) -> &Loop<'ctx> {
         let innermost = self.loops.last();
         innermost.expect("the checker accepts `break` and `continue` only in a loop")
+    }
+
+    /// Whether a `return` gives the object a variable of the function
+    /// holds. The object then moves to the caller, and the variable does
+    /// not let go of it.
+    // ownership #2
+    fn returns_a_variable(&self, value: ExprId) -> bool {
+        let is_object = matches!(self.types.of(value), Type::Object(_));
+        is_object && matches!(self.tree.expr(value), Expr::Name(_))
     }
 
     /// Writes a statement that is the whole of a branch or of a loop's

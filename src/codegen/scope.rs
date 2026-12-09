@@ -25,19 +25,34 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Records that the innermost scope has a new variable, kept at
     /// `place`, which holds the value it was given.
     pub(super) fn own(&mut self, place: PointerValue<'ctx>, ty: Type) {
-        if ty == Type::String {
+        if self.holds_string(ty) {
             let scope = self.scopes.last_mut();
-            scope.expect("inside a function").push(place);
+            scope.expect("inside a function").push((place, ty));
         }
     }
 
     /// Lets go of what the variables of every scope from `depth` inwards
     /// hold, which is what a jump out of those scopes has to do first.
     pub(super) fn release_scopes_from(&mut self, depth: usize) -> Built<()> {
-        let places: Vec<PointerValue> = self.scopes[depth..].iter().flatten().copied().collect();
-        for place in places.into_iter().rev() {
-            let value = self.builder.build_load(self.string_type, place, "held")?;
-            self.release(value, Type::String)?;
+        self.release_scopes(depth, None)
+    }
+
+    /// Lets go of what the variables of every scope from `depth` inwards
+    /// hold, apart from the variable kept at `moved`, whose value goes
+    /// somewhere else.
+    pub(super) fn release_scopes(
+        &mut self,
+        depth: usize,
+        moved: Option<PointerValue<'ctx>>,
+    ) -> Built<()> {
+        let held: Vec<(PointerValue, Type)> =
+            self.scopes[depth..].iter().flatten().copied().collect();
+        for (place, ty) in held.into_iter().rev() {
+            if Some(place) == moved {
+                continue;
+            }
+            let value = self.builder.build_load(self.llvm_type(ty), place, "held")?;
+            self.release(value, ty)?;
         }
         Ok(())
     }
@@ -50,11 +65,11 @@ impl<'ctx> Generator<'ctx, '_> {
         new: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<()> {
-        if ty != Type::String {
+        if !self.holds_string(ty) {
             self.builder.build_store(place, new)?;
             return Ok(());
         }
-        let old = self.builder.build_load(self.string_type, place, "old")?;
+        let old = self.builder.build_load(self.llvm_type(ty), place, "old")?;
         self.builder.build_store(place, new)?;
         self.release(old, ty)
     }

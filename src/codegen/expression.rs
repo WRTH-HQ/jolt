@@ -1,6 +1,6 @@
 //! LLVM code for expressions.
 
-use inkwell::values::{BasicValueEnum, FloatValue, IntValue, PointerValue};
+use inkwell::values::{BasicValueEnum, FloatValue, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::literal;
@@ -43,7 +43,7 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Expr::String(symbol) => self.string_literal(self.tree.text(*symbol))?,
             Expr::Name(_) => {
-                let (place, ty) = self.place(id);
+                let (place, ty) = self.variable_place(id);
                 let value = self
                     .builder
                     .build_load(self.llvm_type(ty), place, "value")?;
@@ -120,6 +120,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 new
             }
             Expr::Template { .. } => self.joined(id)?,
+            Expr::Object(properties) => self.object_literal(id, properties)?,
+            Expr::Member { object, name, .. } => self.member(*object, *name)?,
             Expr::Conditional {
                 condition,
                 then,
@@ -135,10 +137,8 @@ impl<'ctx> Generator<'ctx, '_> {
             | Expr::This
             | Expr::Null
             | Expr::Array(_)
-            | Expr::Object(_)
             | Expr::Function(_)
             | Expr::Catch { .. }
-            | Expr::Member { .. }
             | Expr::Index { .. }
             | Expr::New { .. } => unreachable!("the checker reports this expression"),
         };
@@ -173,14 +173,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(self.value(id)?.into_int_value())
     }
 
-    /// Where the variable named by `id` is kept, and its type.
-    fn place(&self, id: ExprId) -> (PointerValue<'ctx>, Type) {
-        let Some(Definition::Variable(variable)) = self.names.definition(id) else {
-            unreachable!("the checker accepts only a variable here");
-        };
-        (self.variables[&variable], self.types.variable(variable))
-    }
-
     /// Writes `++` or `--` on a variable. Returns its value before and
     /// after.
     fn step(
@@ -189,7 +181,7 @@ impl<'ctx> Generator<'ctx, '_> {
         op: &str,
         span: Span,
     ) -> Built<(BasicValueEnum<'ctx>, BasicValueEnum<'ctx>)> {
-        let (place, ty) = self.place(operand);
+        let (place, ty) = self.place(operand)?;
         let before = self
             .builder
             .build_load(self.llvm_type(ty), place, "before")?;
@@ -316,7 +308,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Writes `===` when `equal`, and `!==` when not.
-    fn equal(
+    pub(super) fn equal(
         &mut self,
         ty: Type,
         left: BasicValueEnum<'ctx>,
@@ -365,6 +357,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_int_compare(predicate, same.into_int_value(), zero, "equal")
             }
+            Type::Object(object) => {
+                let same = self.objects_equal(object, left, right)?;
+                if equal {
+                    Ok(same)
+                } else {
+                    self.builder.build_not(same, "differ")
+                }
+            }
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives both sides a type")
             }
@@ -380,7 +380,7 @@ impl<'ctx> Generator<'ctx, '_> {
         value: ExprId,
         span: Span,
     ) -> Built<BasicValueEnum<'ctx>> {
-        let (place, ty) = self.place(target);
+        let (place, ty) = self.place(target)?;
         let new = match op {
             AssignOp::Assign => self.value(value)?,
             AssignOp::Binary(BinaryOp::Add) if ty == Type::String => {
@@ -456,12 +456,23 @@ impl<'ctx> Generator<'ctx, '_> {
                     unreachable!("the checker accepts only a call of a function");
                 };
                 let mut values = Vec::new();
-                for argument in args {
-                    values.push(self.value(argument.value)?.into());
+                let mut lent = Vec::new();
+                let params = self.param_types(function);
+                for (argument, (_, ty)) in args.iter().zip(params) {
+                    if let Type::Object(_) = ty {
+                        let (place, temporary) = self.object_place(argument.value)?;
+                        values.push(place.into());
+                        lent.push(temporary);
+                    } else {
+                        values.push(self.value(argument.value)?.into());
+                    }
                 }
                 let call = self
                     .builder
                     .build_call(self.functions[&function], &values, "")?;
+                for temporary in lent {
+                    self.release_temporary(temporary)?;
+                }
                 Ok(call.try_as_basic_value().basic())
             }
             Expr::Member { object, .. } if self.names.definition(*object) == console => {

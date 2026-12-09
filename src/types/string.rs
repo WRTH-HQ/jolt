@@ -32,8 +32,12 @@ impl Checker<'_> {
                 ty = self.invalid_escape(piece.span, &escape);
             }
         }
-        for &value in values {
-            self.value(body, value);
+        let values: Vec<Side> = values
+            .iter()
+            .map(|&value| (value, self.value(body, value)))
+            .collect();
+        if self.joined("a `${}`", &values) == Type::Error {
+            ty = Type::Error;
         }
         ty
     }
@@ -75,11 +79,32 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Whether `+` between these two types joins them into a string. Every
-    /// value that has a type so far has a text, so one string is enough.
+    /// Whether `+` between these two types joins them into a string.
     // types #strings
     pub(super) fn joins(both: (Type, Type)) -> bool {
         matches!(both, (Type::String, _) | (_, Type::String))
+    }
+
+    /// The type of the string that `parts` are joined into, with an error
+    /// for each part that has no text. `place` is what joins them, as a
+    /// message names it.
+    // types #strings
+    pub(super) fn joined(&mut self, place: &str, parts: &[Side]) -> Type {
+        let mut ty = Type::String;
+        for &(id, part) in parts {
+            if !matches!(self.resolve(part), Type::Object(_)) {
+                continue;
+            }
+            let described = self.described(part);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!("{place} takes a string, a number or a `boolean`, and this is {described}"),
+                self.tree.expr_span(id),
+                format!("this is {described}"),
+            ));
+            ty = Type::Error;
+        }
+        ty
     }
 
     /// Reports `target += value` where the two are joined into a string

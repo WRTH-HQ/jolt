@@ -84,14 +84,27 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_int_compare(predicate, order.into_int_value(), zero, "ordered")
     }
 
+    /// Whether a value of the type is a string or has one inside it.
+    pub(super) fn holds_string(&self, ty: Type) -> bool {
+        match ty {
+            Type::String => true,
+            Type::Object(object) => {
+                let mut fields = self.types.fields(object).iter();
+                fields.any(|field| self.holds_string(field.ty))
+            }
+            _ => false,
+        }
+    }
+
     /// Records one more place that holds `value`. Only a string is
-    /// counted.
+    /// counted, on its own or inside an object.
     pub(super) fn retain(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(self.runtime.string_retain, value, ty)
     }
 
     /// Records one place fewer that holds `value`, which frees it when
-    /// that was the last. Only a string is counted.
+    /// that was the last. Only a string is counted, on its own or inside
+    /// an object.
     pub(super) fn release(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(self.runtime.string_release, value, ty)
     }
@@ -102,6 +115,20 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<()> {
+        if let Type::Object(object) = ty {
+            let fields = self.types.fields(object).to_vec();
+            for (index, field) in fields.into_iter().enumerate() {
+                if !self.holds_string(field.ty) {
+                    continue;
+                }
+                let object = value.into_struct_value();
+                let inside = self
+                    .builder
+                    .build_extract_value(object, index as u32, "inside")?;
+                self.count(change, inside, field.ty)?;
+            }
+            return Ok(());
+        }
         if ty != Type::String {
             return Ok(());
         }
@@ -223,8 +250,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 (writers.boolean, vec![value.into()])
             }
             Type::String => (writers.string, self.string_parts(value)?.to_vec()),
-            Type::Void | Type::Error | Type::Undecided(_) => {
-                unreachable!("the checker gives every value a type")
+            Type::Object(_) | Type::Void | Type::Error | Type::Undecided(_) => {
+                unreachable!("the checker accepts only a value that has a text here")
             }
         };
         let args = [before, &value].concat();

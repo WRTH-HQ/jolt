@@ -24,7 +24,7 @@ pub struct FunctionId(u32);
 
 /// A piece of source text kept once per tree: a name, or a literal exactly
 /// as it is written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Symbol(u32);
 
 /// A name where it is written. Two names are equal when their text is.
