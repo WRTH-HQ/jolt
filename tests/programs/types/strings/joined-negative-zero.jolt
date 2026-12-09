@@ -1,0 +1,5 @@
+// types #strings: `-0` joined to a string
+function main() {
+  // prints: 0 0
+  console.log("" + -0, `${-0}`);
+}

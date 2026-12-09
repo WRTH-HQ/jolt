@@ -1,0 +1,12 @@
+// basics #functions: a function that calls itself as the step of a loop
+function walk(n: number) {
+  for (let left = n; left > 0; walk(left)) {
+    left -= 1;
+  }
+  return "walked " + n;
+}
+
+function main() {
+  // prints: walked 2
+  console.log(walk(2));
+}

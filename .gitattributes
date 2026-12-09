@@ -1,3 +1,6 @@
 # GitHub does not know Jolt. Its syntax is TypeScript's, so that colouring
 # fits, and the files stay out of the repository's language count.
 *.jolt linguist-language=TypeScript linguist-detectable=false
+
+# These tests are about carriage returns, which must stay as written.
+tests/programs/**/*carriage-return*.jolt -text

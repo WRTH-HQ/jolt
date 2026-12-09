@@ -1,0 +1,10 @@
+// types #strings: line ends with a carriage return in a template string
+function main() {
+  // prints: one
+  // prints: two
+  console.log(`one
+two`);
+  // prints: true
+  console.log(`a
+b` === "a\nb");
+}

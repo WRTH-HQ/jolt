@@ -1,0 +1,9 @@
+// types #strings: one half of a character without the other
+function main() {
+  // error: invalid-escape
+  console.log("\uD83D");
+  // error: invalid-escape
+  console.log("\uDE00\uD83D");
+  // error: invalid-escape
+  console.log("\uD83DA");
+}

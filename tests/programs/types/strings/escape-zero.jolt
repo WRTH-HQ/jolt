@@ -1,0 +1,5 @@
+// types #strings: `\0` with no digit behind it
+function main() {
+  // prints: true
+  console.log("a\0b" === "a\x00b");
+}

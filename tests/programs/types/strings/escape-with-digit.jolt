@@ -1,0 +1,11 @@
+// types #strings: a digit after `\`
+function main() {
+  // error: invalid-escape
+  console.log("\1");
+  // error: invalid-escape
+  console.log("\101");
+  // error: invalid-escape
+  console.log("\01");
+  // error: invalid-escape
+  console.log(`\8`);
+}
