@@ -7,12 +7,12 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::{Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
-    ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree,
+    Expr, ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree,
 };
 
 use super::bits::BitOperand;
 use super::narrowing::Known;
-use super::object::{Field, Objects};
+use super::object::{Field, Objects, Taker};
 use super::optional::Optionals;
 use super::string_set::StringSets;
 use super::ty::{Object, Optional, Type, Union};
@@ -60,10 +60,16 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         };
         Some((id, decisions.resolve(result)))
     });
+    let params = checker.signatures.iter().filter_map(|(&id, signature)| {
+        let params = signature.params.as_ref()?.iter();
+        Some((id, params.map(|&param| decisions.resolve(param)).collect()))
+    });
+    let params = params.collect();
     let variables = checker.variables.into_iter();
     let exprs = checker.exprs.into_iter();
     Types {
         results: results.collect(),
+        params,
         variables: variables
             .map(|(id, ty)| (id, decisions.resolve(ty)))
             .collect(),
@@ -85,6 +91,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
 #[derive(Debug)]
 pub struct Types {
     results: HashMap<FunctionId, Type>,
+    params: HashMap<FunctionId, Vec<Type>>,
     variables: HashMap<VariableId, Type>,
     exprs: HashMap<ExprId, Type>,
     literals: HashMap<ExprId, i128>,
@@ -173,6 +180,13 @@ impl Types {
     /// variable.
     pub fn constant(&self, variable: VariableId) -> Option<ExprId> {
         self.constants.get(&variable).copied().flatten()
+    }
+
+    /// The type a call gives each parameter of `function` as. For a
+    /// parameter with a default it has `null`, which the variable of the
+    /// parameter has not.
+    pub fn params(&self, function: FunctionId) -> &[Type] {
+        self.params.get(&function).map_or(&[], Vec::as_slice)
     }
 
     /// The type a call to `function` gives.
@@ -389,8 +403,6 @@ impl Checker<'_> {
                 Some("`mut` and `own` parameters")
             } else if param.rest {
                 Some("rest parameters")
-            } else if param.default.is_some() {
-                Some("parameters with a default")
             } else if !matches!(self.tree.pattern(param.pattern), Pattern::Name(_)) {
                 Some("parameters that take a value apart")
             } else {
@@ -401,9 +413,10 @@ impl Checker<'_> {
                 handled = false;
                 continue;
             }
-            let ty = match param.ty {
-                Some(ty) => self.written_type(ty),
-                None => self.parameter_needs_type(span),
+            let ty = match (param.ty, param.default) {
+                (Some(ty), _) => self.written_type(ty),
+                (None, Some(default)) => self.type_of_default(span, default),
+                (None, None) => self.parameter_needs_type(span),
             };
             let ty = if ty == Type::Void {
                 self.no_value_type(param.ty.map_or(span, |ty| self.tree.type_span(ty)))
@@ -414,7 +427,14 @@ impl Checker<'_> {
                 self.variables.insert(variable, ty);
                 self.parameters.insert(variable);
             }
-            params.push(ty);
+            // A call may leave the argument out or give `null`, and the
+            // default takes its place.
+            // types #optional
+            let taken = match param.default {
+                Some(_) => self.optional(ty),
+                None => ty,
+            };
+            params.push(taken);
         }
 
         let result = match &function.result {
@@ -427,6 +447,62 @@ impl Checker<'_> {
         Signature {
             params: handled.then_some(params),
             result,
+        }
+    }
+
+    /// The type of a parameter that is written with a default and no
+    /// type: the type of the default, when that is a literal.
+    // basics #functions
+    fn type_of_default(&mut self, span: Span, default: ExprId) -> Type {
+        match self.tree.expr(default) {
+            Expr::String(_) => return Type::String,
+            Expr::Bool(_) => return Type::Boolean,
+            _ if self.is_number_literal(default) => return Type::Number,
+            _ => {}
+        }
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::ParameterNeedsType,
+                "a parameter needs a type".to_owned(),
+                span,
+                "no type is written for this parameter".to_owned(),
+            )
+            .with_secondary(
+                self.tree.expr_span(default),
+                "only a number, a string, `true` or `false` gives its type".to_owned(),
+            )
+            .with_help("write the type after the name, as in `count: number = 3`".to_owned()),
+        );
+        Type::Error
+    }
+
+    /// Checks the default of each parameter that has one, as the value a
+    /// variable of the parameter's type is given.
+    // basics #functions
+    fn defaults(&mut self, body: &mut Body, id: FunctionId) {
+        let tree = self.tree;
+        for param in &tree.function(id).params {
+            let Some(default) = param.default else {
+                continue;
+            };
+            let (Some(variable), Pattern::Name(name)) = (
+                self.names.binding(param.pattern),
+                tree.pattern(param.pattern),
+            ) else {
+                continue;
+            };
+            let expected = self.variables.get(&variable).copied();
+            let expected = expected.unwrap_or(Type::Error);
+            let (span, name) = (name.span, tree.text(name.symbol));
+            // The default runs for some calls only.
+            let before = body.known.clone();
+            let fits = self.expect(body, default, expected, |described| {
+                (span, format!("`{name}` is declared as {described}"))
+            });
+            body.known.retain(|fact| before.contains(fact));
+            if fits {
+                self.takes(default, expected, Taker::Declaration);
+            }
         }
     }
 
@@ -515,7 +591,10 @@ impl Checker<'_> {
             breakables: Vec::new(),
             known: Known::new(),
         };
-        let reaches_end = self.settled(|checker| checker.stmt(&mut body, block));
+        let reaches_end = self.settled(|checker| {
+            checker.defaults(&mut body, id);
+            checker.stmt(&mut body, block)
+        });
         let result = self.decisions.resolve(body.result.unwrap_or(Type::Void));
         if reaches_end && !matches!(result, Type::Void | Type::Error) {
             self.missing_return(&body, block, result);

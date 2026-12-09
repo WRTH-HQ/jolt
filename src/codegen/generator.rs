@@ -14,11 +14,11 @@ use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetData, TargetMachine,
 };
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, StructType};
-use inkwell::values::{FunctionValue, PointerValue};
+use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
 
 use crate::names::{Names, VariableId};
 use crate::source::SourceFile;
-use crate::syntax::{FunctionBody, FunctionId, ItemKind, Stmt, Tree};
+use crate::syntax::{ExprId, FunctionBody, FunctionId, ItemKind, Stmt, Tree};
 use crate::types::{Type, Types};
 
 /// A checked program and the function it starts in.
@@ -302,15 +302,16 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         }
     }
 
+    /// The variable of each parameter of a function, and the type a call
+    /// gives it as.
     pub(super) fn param_types(&self, function: FunctionId) -> Vec<(VariableId, Type)> {
         let params = &self.tree.function(function).params;
         let variables = params.iter().map(|param| {
             let variable = self.names.binding(param.pattern);
             variable.expect("the checker accepts only named parameters")
         });
-        variables
-            .map(|variable| (variable, self.types.variable(variable)))
-            .collect()
+        let taken = self.types.params(function).iter().copied();
+        variables.zip(taken).collect()
     }
 
     /// The type a function takes a parameter of type `ty` as. An object is
@@ -369,6 +370,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
             let value = function.get_nth_param(index as u32);
             let value = value.expect("declared with this parameter");
+            if let Some(default) = self.tree.function(id).params[index].default {
+                self.parameter_or_default(variable, value, ty, default)?;
+                continue;
+            }
             if self.is_lent(ty) {
                 self.variables.insert(variable, value.into_pointer_value());
                 continue;
@@ -388,6 +393,69 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 _ => self.builder.build_unreachable()?,
             };
         }
+        Ok(())
+    }
+
+    /// Sets up a parameter that has a default: it holds the argument,
+    /// and the value of `default` where the call gave none or `null`.
+    /// `taken` is the type the call gives the argument as.
+    // types #optional
+    fn parameter_or_default(
+        &mut self,
+        variable: VariableId,
+        argument: BasicValueEnum<'ctx>,
+        taken: Type,
+        default: ExprId,
+    ) -> Built<()> {
+        let kept = self.types.variable(variable);
+        let function = self.function();
+        let absent = self.context.append_basic_block(function, "absent");
+        let after = self.context.append_basic_block(function, "after");
+        // An object stays where the caller keeps it. The one a default
+        // makes is kept by the function, which lets go of it at its end.
+        let lent = self.is_lent(taken);
+        let (given, place) = if lent {
+            let own = self.room(taken)?;
+            self.builder.build_store(own, self.null(taken))?;
+            self.own(own, taken);
+            let caller = argument.into_pointer_value();
+            let given = self
+                .builder
+                .build_load(self.llvm_type(taken), caller, "given")?;
+            (given, own)
+        } else {
+            let place = self.builder.build_alloca(self.llvm_type(kept), "param")?;
+            let inside = self.narrowed(argument, taken, kept)?;
+            self.builder.build_store(place, inside)?;
+            self.own(place, kept);
+            (argument, place)
+        };
+        let present = self.is_present(given, taken)?;
+        let start = self.builder.get_insert_block().expect("inside a function");
+        self.builder
+            .build_conditional_branch(present, after, absent)?;
+
+        self.builder.position_at_end(absent);
+        let value = self.value(default)?;
+        let value = match (lent, kept == taken) {
+            (true, false) => self.some(value, taken)?,
+            _ => value,
+        };
+        self.builder.build_store(place, value)?;
+        let absent_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        if !lent {
+            self.variables.insert(variable, place);
+            return Ok(());
+        }
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let chosen = self.builder.build_phi(pointer, "kept")?;
+        chosen.add_incoming(&[(&argument, start), (&place, absent_end)]);
+        let chosen = chosen.as_basic_value().into_pointer_value();
+        let kept = self.narrowed_place(chosen, taken, kept)?;
+        self.variables.insert(variable, kept);
         Ok(())
     }
 

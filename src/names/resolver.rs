@@ -473,10 +473,20 @@ impl Resolver<'_> {
             if let Some(ty) = param.ty {
                 self.ty(ty);
             }
-            self.declare_pattern(param.pattern, false, true);
+            self.declare_pattern(param.pattern, false, false);
+        }
+        // A default is worked out after the parameters before it, and may
+        // use those.
+        // basics #functions
+        for param in &function.params {
             self.pattern_defaults(param.pattern);
             if let Some(default) = param.default {
                 self.expr(default);
+            }
+            let mut symbols = Vec::new();
+            self.pattern_symbols(param.pattern, &mut symbols);
+            for symbol in symbols {
+                self.scopes.mark_declared(symbol);
             }
         }
         if let Some(result) = &function.result {

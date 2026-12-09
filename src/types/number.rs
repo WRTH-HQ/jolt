@@ -203,7 +203,7 @@ impl Checker<'_> {
 
     /// Whether the expression is a number written out, with or without a
     /// `-` in front.
-    fn is_number_literal(&self, id: ExprId) -> bool {
+    pub(super) fn is_number_literal(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Number(_) => true,
             Expr::Unary {
