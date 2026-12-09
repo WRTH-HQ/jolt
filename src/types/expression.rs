@@ -228,7 +228,7 @@ impl Checker<'_> {
             }
             UnaryOp::BitNot => {
                 let side = (operand, self.value(body, operand));
-                self.bit_operator(span, "~", &[side])
+                self.bit_not(side)
             }
             UnaryOp::Increment => self.step(operand, "++"),
             UnaryOp::Decrement => self.step(operand, "--"),
@@ -306,12 +306,12 @@ impl Checker<'_> {
                 }
                 Type::Boolean
             }
-            BinaryOp::BitOr
-            | BinaryOp::BitXor
-            | BinaryOp::BitAnd
-            | BinaryOp::ShiftLeft
-            | BinaryOp::ShiftRight
-            | BinaryOp::ShiftRightUnsigned => self.bit_operator(span, op.text(), &[left, right]),
+            BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::BitAnd => {
+                self.bit_operator(op.text(), left, right)
+            }
+            BinaryOp::ShiftLeft | BinaryOp::ShiftRight | BinaryOp::ShiftRightUnsigned => {
+                self.shift(op.text(), left, right)
+            }
             BinaryOp::And | BinaryOp::Or | BinaryOp::NullishOr | BinaryOp::Instanceof => {
                 Type::Error
             }
@@ -347,28 +347,6 @@ impl Checker<'_> {
             format!("this is {}", self.described(ty)),
         ));
         false
-    }
-
-    fn bit_operator(&mut self, span: Span, op: &str, sides: &[Side]) -> Type {
-        let types: Vec<Type> = sides.iter().map(|&(_, ty)| self.resolve(ty)).collect();
-        if types.iter().any(|ty| matches!(ty, Type::Integer(_))) {
-            return self.unbuilt(span, &format!("`{op}`"));
-        }
-        let wrong = sides.iter().zip(types).find(|(_, ty)| *ty != Type::Error);
-        if let Some((&(id, _), ty)) = wrong {
-            let diagnostic = Diagnostic::new(
-                ErrorName::InvalidOperand,
-                format!(
-                    "`{op}` works on sized integers such as `u32`, and this is {}",
-                    self.described(ty)
-                ),
-                self.tree.expr_span(id),
-                format!("this is {}", self.described(ty)),
-            );
-            let help = "name the size the bits are in, as in `flags as u32`";
-            self.diagnostics.push(diagnostic.with_help(help.to_owned()));
-        }
-        Type::Error
     }
 
     /// Reports two places that must have one type and do not.
@@ -493,8 +471,19 @@ impl Checker<'_> {
             | BinaryOp::Divide
             | BinaryOp::Remainder
             | BinaryOp::Power => {}
+            BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::BitAnd => {
+                // The result goes back into the target, so the value has
+                // to become the target's type and not the other way round.
+                if self.sized(&text, target, false)
+                    && self.sized(&text, value, true)
+                    && !self.fit(value.0, value.1, target.1)
+                {
+                    self.two_number_types(&text, target, value);
+                }
+                return;
+            }
             _ => {
-                self.bit_operator(span, &text, &[target, value]);
+                self.shift(&text, target, value);
                 return;
             }
         }

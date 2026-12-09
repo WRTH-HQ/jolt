@@ -242,6 +242,9 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok(result.into());
         }
         let predicate = match op {
+            BinaryOp::BitAnd => return Ok(self.builder.build_and(left, right, "and")?.into()),
+            BinaryOp::BitOr => return Ok(self.builder.build_or(left, right, "or")?.into()),
+            BinaryOp::BitXor => return Ok(self.builder.build_xor(left, right, "xor")?.into()),
             BinaryOp::Remainder => {
                 return Ok(self.remainder(written, integer, left, right, span)?.into());
             }
@@ -264,6 +267,38 @@ impl<'ctx> Generator<'ctx, '_> {
             .builder
             .build_int_compare(predicate, left, right, "compared")?;
         Ok(compared.into())
+    }
+
+    /// Writes `<<`, `>>` or `>>>` on an integer. `amount` is an integer of
+    /// any type, and the program stops when it is the width or more.
+    // low-level #integer-arithmetic
+    pub(super) fn shift(
+        &mut self,
+        op: BinaryOp,
+        written: &str,
+        integer: Integer,
+        left: IntValue<'ctx>,
+        (amount, amount_type): (IntValue<'ctx>, Integer),
+        span: Span,
+    ) -> Built<IntValue<'ctx>> {
+        // Read as unsigned, an amount below zero is past every width.
+        let width = self.integer_constant(amount_type, integer.bits().into());
+        let fine = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, amount, width, "fine")?;
+        let what = format!(
+            "`{written}` was asked to move the bits of {} by {} places or more",
+            integer.described(),
+            integer.bits()
+        );
+        self.guard(fine, Bug::ShiftTooFar, span, &what)?;
+        let amount = self.resize(amount, amount_type, integer)?;
+        if op == BinaryOp::ShiftLeft {
+            self.builder.build_left_shift(left, amount, "shifted")
+        } else {
+            self.builder
+                .build_right_shift(left, amount, integer.is_signed(), "shifted")
+        }
     }
 
     fn overflow(op: &str, integer: Integer) -> String {

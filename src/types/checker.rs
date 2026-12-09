@@ -9,6 +9,7 @@ use crate::syntax::{
     ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree, VariableKind,
 };
 
+use super::bits::BitOperand;
 use super::ty::Type;
 use super::undecided::Decisions;
 
@@ -25,6 +26,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         literals: HashMap::new(),
         unchecked_literals: Vec::new(),
         unchecked_negations: Vec::new(),
+        unchecked_bit_operands: Vec::new(),
         conversions: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
@@ -119,6 +121,9 @@ pub(super) struct Checker<'t> {
     /// The operands of `-` not yet checked against the type they ended up
     /// with.
     pub unchecked_negations: Vec<ExprId>,
+    /// The sides of bit operators not yet checked against the type they
+    /// ended up with.
+    pub unchecked_bit_operands: Vec<BitOperand>,
     /// The type each expression is converted to where it is used.
     pub conversions: HashMap<ExprId, Type>,
     main: Option<FunctionId>,
@@ -383,10 +388,12 @@ impl Checker<'_> {
         let first_undecided = self.decisions.count();
         let first_literal = self.unchecked_literals.len();
         let first_negation = self.unchecked_negations.len();
+        let first_bit_operand = self.unchecked_bit_operands.len();
         let reaches_end = self.stmt(&mut body, block);
         self.decisions.settle(first_undecided);
         self.check_literals(first_literal);
         self.check_negations(first_negation);
+        self.check_bit_operands(first_bit_operand);
         let result = self.decisions.resolve(body.result.unwrap_or(Type::Void));
         if reaches_end && !matches!(result, Type::Void | Type::Error) {
             self.missing_return(&body, block, result);

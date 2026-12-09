@@ -170,7 +170,13 @@ impl Checker<'_> {
                 });
                 expected
             }
-            (None, Some(init)) => self.value(body, init),
+            (None, Some(init)) => {
+                let ty = self.value(body, init);
+                if let Type::Undecided(open) = self.resolve(ty) {
+                    self.decisions.mark_for_variable(open);
+                }
+                ty
+            }
             (_, None) if kind == VariableKind::Const => {
                 self.diagnostics.push(
                     Diagnostic::new(

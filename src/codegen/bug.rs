@@ -9,6 +9,7 @@ pub(super) enum Bug {
     IntegerOverflow,
     DivisionByZero,
     FailedConversion,
+    ShiftTooFar,
 }
 
 impl Bug {
@@ -18,6 +19,7 @@ impl Bug {
             Self::IntegerOverflow => "integer-overflow",
             Self::DivisionByZero => "division-by-zero",
             Self::FailedConversion => "failed-conversion",
+            Self::ShiftTooFar => "shift-too-far",
         }
     }
 

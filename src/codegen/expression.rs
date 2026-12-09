@@ -70,11 +70,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 UnaryOp::Plus => self.value(*operand)?,
                 UnaryOp::Increment => self.step(*operand, "++", span)?.1,
                 UnaryOp::Decrement => self.step(*operand, "--", span)?.1,
-                UnaryOp::BitNot
-                | UnaryOp::Typeof
-                | UnaryOp::Await
-                | UnaryOp::Try
-                | UnaryOp::Unsafe => unreachable!("the checker reports this operator"),
+                UnaryOp::BitNot => {
+                    let operand = self.value(*operand)?.into_int_value();
+                    self.builder.build_not(operand, "flipped")?.into()
+                }
+                UnaryOp::Typeof | UnaryOp::Await | UnaryOp::Try | UnaryOp::Unsafe => {
+                    unreachable!("the checker reports this operator")
+                }
             },
             Expr::Postfix { op, operand } => match op {
                 PostfixOp::Increment => self.step(*operand, "++", span)?.0,
@@ -85,6 +87,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 BinaryOp::And | BinaryOp::Or => {
                     let left = self.boolean(*left)?;
                     self.logical(*op, left, *right)?.into()
+                }
+                BinaryOp::ShiftLeft | BinaryOp::ShiftRight | BinaryOp::ShiftRightUnsigned => {
+                    let left = self.value(*left)?;
+                    self.shifted(*op, op.text(), ty, left, *right, span)?
                 }
                 // types #numbers
                 BinaryOp::Divide => {
@@ -295,6 +301,25 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
+    /// Writes a shift of `left`, a `ty`, by the value of `amount`.
+    fn shifted(
+        &mut self,
+        op: BinaryOp,
+        written: &str,
+        ty: Type,
+        left: BasicValueEnum<'ctx>,
+        amount: ExprId,
+        span: Span,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let (Type::Integer(integer), Type::Integer(amount_type)) = (ty, self.types.used_as(amount))
+        else {
+            unreachable!("the checker accepts a shift only of an integer by an integer");
+        };
+        let amount = (self.value(amount)?.into_int_value(), amount_type);
+        let shifted = self.shift(op, written, integer, left.into_int_value(), amount, span)?;
+        Ok(shifted.into())
+    }
+
     /// Writes `===` when `equal`, and `!==` when not.
     fn equal(
         &mut self,
@@ -366,6 +391,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 match op {
                     BinaryOp::And | BinaryOp::Or => {
                         self.logical(op, old.into_int_value(), value)?.into()
+                    }
+                    BinaryOp::ShiftLeft | BinaryOp::ShiftRight | BinaryOp::ShiftRightUnsigned => {
+                        let written = format!("{}=", op.text());
+                        self.shifted(op, &written, ty, old, value, span)?
                     }
                     _ => {
                         let value = self.value(value)?;

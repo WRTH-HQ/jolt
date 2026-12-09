@@ -2,6 +2,7 @@
 //! used in.
 
 mod annotation;
+mod bits;
 mod checker;
 mod expression;
 mod number;
