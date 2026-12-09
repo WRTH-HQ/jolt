@@ -5,9 +5,9 @@
 //! [`jolt_console_log_end`] after the last.
 
 use std::io::{self, Write};
-use std::slice;
 
 use crate::number;
+use crate::string;
 
 /// Writes to standard output. A program whose output is closed keeps
 /// running, as it does when it prints nothing.
@@ -45,11 +45,11 @@ pub extern "C" fn jolt_console_log_boolean(value: u8) {
 
 /// # Safety
 ///
-/// `text` must point to `length` readable bytes.
+/// `text` must be a live string of `length` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_console_log_string(text: *const u8, length: usize) {
-    // SAFETY: the caller promises the range is readable.
-    write(unsafe { slice::from_raw_parts(text, length) });
+    // SAFETY: the caller promises it is a live string of that length.
+    write(unsafe { string::bytes(text, length) });
 }
 
 #[unsafe(no_mangle)]

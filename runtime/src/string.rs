@@ -91,6 +91,23 @@ unsafe fn header<'a>(start: *const u8) -> &'a Header {
     unsafe { &*start.cast::<Header>().sub(1) }
 }
 
+/// The bytes of a string. With the memory check on, ends the program when
+/// the string was freed.
+///
+/// # Safety
+///
+/// `start` must be the start of a string of `length` bytes that has not
+/// been freed, made by the compiler or by [`new`].
+pub(crate) unsafe fn bytes<'a>(start: *const u8, length: usize) -> &'a [u8] {
+    // SAFETY: the caller promises `start` is the start of a string, and
+    // the check keeps the header of one that was freed.
+    if memory::is_checked() && unsafe { header(start) }.count.load(Ordering::Relaxed) == FREED {
+        memory::used_after_free();
+    }
+    // SAFETY: the caller promises the string has `length` bytes.
+    unsafe { slice::from_raw_parts(start, length) }
+}
+
 /// Records one more place that holds the string.
 ///
 /// # Safety
@@ -146,8 +163,8 @@ pub unsafe extern "C" fn jolt_string_release(start: *const u8) {
 ///
 /// # Safety
 ///
-/// `left` must point to `left_length` readable bytes and `right` to
-/// `right_length` readable bytes.
+/// `left` must be a live string of `left_length` bytes and `right` one of
+/// `right_length` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_string_equal(
     left: *const u8,
@@ -155,13 +172,8 @@ pub unsafe extern "C" fn jolt_string_equal(
     right: *const u8,
     right_length: usize,
 ) -> u8 {
-    // SAFETY: the caller promises both ranges are readable.
-    let (left, right) = unsafe {
-        (
-            slice::from_raw_parts(left, left_length),
-            slice::from_raw_parts(right, right_length),
-        )
-    };
+    // SAFETY: the caller promises both are live strings of those lengths.
+    let (left, right) = unsafe { (bytes(left, left_length), bytes(right, right_length)) };
     u8::from(left == right)
 }
 
@@ -177,15 +189,11 @@ pub extern "C" fn jolt_text_new() -> *mut Text {
 /// # Safety
 ///
 /// `text` must come from [`jolt_text_new`] and not be finished, and
-/// `start` must point to `length` readable bytes.
+/// `start` must be a live string of `length` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_text_add_string(text: *mut Text, start: *const u8, length: usize) {
     // SAFETY: the caller promises both.
-    unsafe {
-        (*text)
-            .0
-            .extend_from_slice(slice::from_raw_parts(start, length))
-    };
+    unsafe { (*text).0.extend_from_slice(bytes(start, length)) };
 }
 
 /// # Safety
