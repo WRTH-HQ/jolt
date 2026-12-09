@@ -769,19 +769,34 @@ impl Checker<'_> {
     /// Reports a call that lends an object with a later argument that
     /// changes where the object is kept.
     // ownership #5
-    pub(super) fn lent_once(&mut self, args: &[Argument]) {
+    pub(super) fn lent_once(&mut self, args: &[Argument], params: &[Type]) {
         for (index, argument) in args.iter().enumerate() {
-            let ty = self.exprs.get(&argument.value).copied();
-            if !ty.is_some_and(|ty| self.holds_object(ty)) {
+            let Some(&found) = self.exprs.get(&argument.value) else {
+                continue;
+            };
+            if !self.holds_object(found) || self.is_new_object(argument.value) {
                 continue;
             }
+            let span = self.tree.expr_span(argument.value);
             let Some(path) = self.lent_path(argument.value) else {
+                self.unbuilt(span, "passing an object picked with `?.`, `? :` or `??`");
                 continue;
             };
             let later = args[index + 1..].iter().map(|later| later.value);
-            if self.can_change(later, &path) {
+            // An object lent as a wider type is moved out for the call and
+            // back after it, so nothing may change even its fields in
+            // between.
+            let widened = params
+                .get(index)
+                .is_some_and(|&param| self.resolve(param) != self.resolve(found));
+            let changes = if widened {
+                self.can_change_within(later, &path)
+            } else {
+                self.can_change(later, &path)
+            };
+            if changes {
                 self.unbuilt(
-                    self.tree.expr_span(argument.value),
+                    span,
                     "lending an object that a later argument of the call changes",
                 );
             }
