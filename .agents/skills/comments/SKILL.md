@@ -82,8 +82,8 @@ for token in tokens {
 Tests follow this skill like all other code, Rust tests and Jolt test
 programs alike.
 
-A Jolt test program has two marks the test runner reads: its first line,
-which names the rule and what the test checks, and an `// error:` line above
-each line that must be rejected. Both are data and both stay, each on its
-own line. See [test-guard](../test-guard/SKILL.md). Apart from those the
+A Jolt test program has three marks the test runner reads: its first line,
+which names the rule and what the test checks, an `// error:` line above
+each line that must be rejected, and a `// prints:` line for each line the
+program prints. All are data and all stay, each on its own line. See [test-guard](../test-guard/SKILL.md). Apart from those the
 default is no comment: the first line already says what the test is for.

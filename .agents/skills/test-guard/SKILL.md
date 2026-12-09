@@ -11,7 +11,7 @@ to obey it. A change flows down that line and never up it.
 
 ## Every test
 
-A test is a small Jolt program with two kinds of mark and nothing else:
+A test is a small Jolt program with three kinds of mark and nothing else:
 
 ```ts
 // ownership #5: push while an element is borrowed
@@ -27,8 +27,21 @@ console.log(first.name);
   `types #strings`.
 - **An `// error:` line** sits on its own line above the line the compiler
   must reject, and names the error.
+- **A `// prints:` line** gives one line the program prints when it runs.
+  It sits above the statement that prints it.
+
+  ```ts
+  // types #numbers: `/` between whole numbers
+  function main() {
+    // prints: 2.5
+    console.log(10 / 4);
+  }
+  ```
+
 - **The verdict follows from the marks.** A test with `// error:` lines must
   be rejected with exactly those errors. A test with none must be accepted.
+  A test with `// prints:` lines must also build, run to its end, and print
+  exactly those lines in that order.
 - Every other comment follows the [comments](../comments/SKILL.md) skill, so
   the program carries no narration.
 - It makes one point, with the smallest program that shows it.
@@ -39,7 +52,7 @@ console.log(first.name);
   | Folder | Holds | The compiler takes it through |
   | ------ | ----- | ----------------------------- |
   | `tests/syntax/` | A piece of code that shows how a line is read. It may use names nothing declares | The parser |
-  | `tests/programs/` | A whole program: declarations only at the top, every name declared | Every check it has |
+  | `tests/programs/` | A whole program: declarations only at the top, every name declared | Every check it has, and a run when it has `// prints:` lines |
 
   A new test is a whole program unless its point is how a line is read.
 
@@ -64,8 +77,9 @@ console.log(first.name);
 - **Test changes get their own commit**, apart from compiler changes. A
   commit that changes the compiler may add tests.
 - **Weakening needs a second opinion.** Removing or loosening an `// error:`
-  line, which turns "must be rejected" into "must be accepted", or deleting
-  a test, goes to a fresh agent that is given only the test, the doc rule
+  line, which turns "must be rejected" into "must be accepted", changing a
+  `// prints:` line to what the program happens to print, or deleting a
+  test, goes to a fresh agent that is given only the test, the doc rule
   and the proposed change. Make the
   change when it agrees. Treat the test as disputed when it disagrees or no
   second agent is available.
