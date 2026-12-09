@@ -1,0 +1,13 @@
+// ownership #2: keeping a second name for a field uses up the object the field is in
+type User = { name: string; age: number };
+type Order = { id: number; customer: User };
+type Cache = { latest: User };
+
+function main() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const order: Order = { id: 7, customer: { name: "grace", age: 45 } };
+  const customer = order.customer;
+  cache.latest = customer;
+  // error: used-after-move
+  console.log(order.id);
+}

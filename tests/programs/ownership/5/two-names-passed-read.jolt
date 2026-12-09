@@ -1,0 +1,13 @@
+// ownership #5: two names for one object can be passed to a function that only reads them
+type Account = { balance: number };
+
+function total(first: Account, second: Account): number {
+  return first.balance + second.balance;
+}
+
+function main() {
+  const a: Account = { balance: 10 };
+  const b = a;
+  // prints: 20
+  console.log(total(a, b));
+}

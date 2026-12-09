@@ -1,0 +1,11 @@
+// ownership #5: a second name does not change the object while a name declared from it is in use
+type Point = { x: number; y: number };
+
+function main() {
+  const a: Point = { x: 1, y: 2 };
+  const b = a;
+  const c = b;
+  // error: borrowed-while-changed
+  b.x = 5;
+  console.log(c.x);
+}

@@ -1,0 +1,21 @@
+// ownership #1: a second name for an object in a union is that object
+type Circle = { kind: "circle"; radius: number };
+type Square = { kind: "square"; side: number };
+type Shape = Circle | Square;
+
+function size(shape: Shape): number {
+  if (shape.kind === "circle") {
+    return shape.radius;
+  }
+  return shape.side;
+}
+
+function main() {
+  const shape: Shape = { kind: "circle", radius: 2 };
+  if (shape.kind === "circle") {
+    const circle = shape;
+    circle.radius = circle.radius * 2;
+  }
+  // prints: 4
+  console.log(size(shape));
+}

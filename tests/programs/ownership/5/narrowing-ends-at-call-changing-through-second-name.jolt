@@ -1,0 +1,16 @@
+// ownership #5: narrowing ends at a call whose function changes the object through a second name
+type User = { name: string; nickname: string? };
+
+function rename(user: User): void {
+  const same = user;
+  same.nickname = null;
+}
+
+function main() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null) {
+    rename(user);
+    // error: invalid-operand
+    console.log(user.nickname + "!");
+  }
+}

@@ -1,0 +1,12 @@
+// ownership #5: an object is not used while a second name that changes it is in use
+type Config = { retries: number };
+type App = { name: string; config: Config };
+
+function main() {
+  const app: App = { name: "api", config: { retries: 1 } };
+  const cfg = app.config;
+  cfg.retries += 1;
+  // error: used-while-borrowed
+  console.log(app.config.retries);
+  cfg.retries += 1;
+}

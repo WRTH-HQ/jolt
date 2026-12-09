@@ -1,0 +1,12 @@
+// ownership #5: a change through one name ends the narrowing made through another
+type User = { name: string; nickname: string? };
+
+function main() {
+  const user: User = { name: "ada", nickname: "countess" };
+  const same = user;
+  if (user.nickname !== null) {
+    same.nickname = null;
+    // error: invalid-operand
+    console.log(user.nickname + "!");
+  }
+}

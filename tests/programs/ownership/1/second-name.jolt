@@ -1,0 +1,16 @@
+// ownership #1: a second name is the same object, and numbers and strings are copied
+type User = { name: string; age: number };
+
+function main() {
+  const a: User = { name: "ada", age: 36 };
+  const b = a;
+  b.age += 1;
+  // prints: 37
+  console.log(a.age);
+  const n = a.age;
+  const s = a.name;
+  a.age = 40;
+  a.name = "grace";
+  // prints: 37 ada
+  console.log(n, s);
+}

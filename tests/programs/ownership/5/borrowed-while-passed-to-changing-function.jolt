@@ -1,0 +1,14 @@
+// ownership #5: an object is not passed to a function that changes it while a second name is in use
+type Point = { x: number; y: number };
+
+function nudge(point: Point): void {
+  point.x += 1;
+}
+
+function main() {
+  const a: Point = { x: 1, y: 2 };
+  const b = a;
+  // error: borrowed-while-changed
+  nudge(a);
+  console.log(b.x);
+}

@@ -809,3 +809,176 @@ error[passed-twice]: `bank.savings` is inside `bank`, and `audit` is passed both
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #5
+#[test]
+fn a_field_changed_while_a_second_name_borrows_it_shows_the_borrow_and_its_use() {
+    let found = messages(
+        "\
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function main() {
+  const user: User = { name: \"ada\", home: { city: \"london\" } };
+  const home = user.home;
+  user.home = { city: \"oslo\" };
+  console.log(home.city);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `user.home` is changed while `home` borrows it
+ --> main.jolt:7:3
+  |
+6 |   const home = user.home;
+  |                --------- `home` borrows `user.home` here
+7 |   user.home = { city: \"oslo\" };
+  |   ^^^^^^^^^ changed here
+8 |   console.log(home.city);
+  |               --------- `home` is used here
+  |
+help: to keep `home` apart from `user.home`, declare it with a copy
+  |
+6 |   const home = user.home.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #5
+#[test]
+fn a_use_while_a_second_name_changes_the_object_offers_to_go_through_the_name() {
+    let found = messages(
+        "\
+type Config = { retries: number };
+type App = { name: string; config: Config };
+
+function main() {
+  const app: App = { name: \"api\", config: { retries: 1 } };
+  const cfg = app.config;
+  cfg.retries += 1;
+  console.log(app.config.retries);
+  cfg.retries += 1;
+}
+",
+    );
+    let expected = "\
+error[used-while-borrowed]: `app.config.retries` is used while `cfg` borrows `app.config` to change it
+ --> main.jolt:8:15
+  |
+6 |   const cfg = app.config;
+  |               ---------- `cfg` borrows `app.config` here
+ ...
+8 |   console.log(app.config.retries);
+  |               ^^^^^^^^^^^^^^^^^^ used here
+9 |   cfg.retries += 1;
+  |   ----------- `cfg` is used here
+  |
+help: to reach it while `cfg` is in use, go through `cfg`
+  |
+8 |   console.log(cfg.retries);
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #2
+#[test]
+fn a_move_to_a_second_name_shows_where_the_name_is_kept() {
+    let found = messages(
+        "\
+type Job = { id: number; title: string };
+type Queue = { waiting: Job };
+
+function main() {
+  const queue: Queue = { waiting: { id: 1, title: \"first\" } };
+  const job: Job = { id: 2, title: \"second\" };
+  const next = job;
+  queue.waiting = next;
+  console.log(job.id);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `job` is used after it moved into `next`
+ --> main.jolt:9:15
+  |
+7 |   const next = job;
+  |                --- `job` moves here
+8 |   queue.waiting = next;
+  |                   ---- `next` moves here, so it owns the object
+9 |   console.log(job.id);
+  |               ^^^^^^ used after the move
+  |
+help: to keep `job`, move a copy of it
+  |
+7 |   const next = job.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #5
+#[test]
+fn a_move_while_a_second_name_borrows_shows_the_borrow_and_its_use() {
+    let found = messages(
+        "\
+type Point = { x: number; y: number };
+type Box = { held: Point };
+
+function main() {
+  const box: Box = { held: { x: 0, y: 0 } };
+  const a: Point = { x: 1, y: 2 };
+  const b = a;
+  box.held = a;
+  console.log(b.x);
+}
+",
+    );
+    let expected = "\
+error[moved-while-borrowed]: `a` is moved while `b` borrows it
+ --> main.jolt:8:14
+  |
+7 |   const b = a;
+  |             - `b` borrows `a` here
+8 |   box.held = a;
+  |              ^ moved here
+9 |   console.log(b.x);
+  |               --- `b` is used here
+  |
+help: to keep `b` apart from `a`, declare it with a copy
+  |
+7 |   const b = a.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #5
+#[test]
+fn two_names_for_one_object_in_a_call_are_named_as_one_object() {
+    let found = messages(
+        "\
+type Account = { balance: number };
+
+function transfer(from: Account, to: Account, amount: number): void {
+  from.balance -= amount;
+  to.balance += amount;
+}
+
+function main() {
+  const a: Account = { balance: 10 };
+  const b = a;
+  transfer(a, b, 5);
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `a` and `b` name one object, and `transfer` is passed both and changes both
+  --> main.jolt:11:15
+   |
+ 4 |   from.balance -= amount;
+   |   ------------ `transfer` changes it here
+  ...
+11 |   transfer(a, b, 5);
+   |            - first passed here
+   |               ^ passed again here
+";
+    assert_eq!(found, expected);
+}

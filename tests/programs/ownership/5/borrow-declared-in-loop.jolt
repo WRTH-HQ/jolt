@@ -1,0 +1,14 @@
+// ownership #5: a second name declared in a loop is over when the turn ends
+type Point = { x: number; y: number };
+
+function main() {
+  const a: Point = { x: 1, y: 2 };
+  let total = 0;
+  for (let turn = 0; turn < 3; turn++) {
+    const b = a;
+    total += b.x;
+    a.x += 1;
+  }
+  // prints: 6 4
+  console.log(total, a.x);
+}

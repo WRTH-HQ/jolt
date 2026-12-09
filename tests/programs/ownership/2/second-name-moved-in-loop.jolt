@@ -1,0 +1,13 @@
+// ownership #2: a second name declared in a loop that keeps it moves the object in the first turn
+type User = { name: string; age: number };
+type Cache = { latest: User };
+
+function main() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  for (let turn = 0; turn < 2; turn++) {
+    // error: used-after-move
+    const same = user;
+    cache.latest = same;
+  }
+}

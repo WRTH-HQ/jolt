@@ -1,0 +1,12 @@
+// ownership #5: an object does not move while a second name for it is in use
+type Point = { x: number; y: number };
+type Box = { held: Point };
+
+function main() {
+  const box: Box = { held: { x: 0, y: 0 } };
+  const a: Point = { x: 1, y: 2 };
+  const b = a;
+  // error: moved-while-borrowed
+  box.held = a;
+  console.log(b.x);
+}
