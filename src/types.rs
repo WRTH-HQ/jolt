@@ -5,12 +5,14 @@ mod annotation;
 mod bits;
 mod checker;
 mod expression;
+mod narrowing;
 mod number;
 mod object;
+mod optional;
 mod statement;
 mod string;
 mod ty;
 mod undecided;
 
 pub use checker::{Types, check};
-pub use ty::{Integer, Object, Type};
+pub use ty::{Integer, Object, Optional, Type};

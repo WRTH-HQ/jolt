@@ -61,10 +61,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 let mut moved = None;
                 let value = match value {
                     Some(value) if self.returns_a_variable(*value) => {
-                        let (place, ty) = self.variable_place(*value);
+                        let (place, declared) = self.variable_place(*value);
                         moved = Some(place);
-                        let llvm = self.llvm_type(ty);
-                        Some(self.builder.build_load(llvm, place, "returned")?)
+                        let llvm = self.llvm_type(declared);
+                        let held = self.builder.build_load(llvm, place, "returned")?;
+                        let ty = self.types.of(*value);
+                        let own = self.narrowed(held, declared, ty)?;
+                        Some(self.widen(own, ty, self.types.used_as(*value))?)
                     }
                     Some(value) => self.expr(*value)?,
                     None => None,
@@ -106,8 +109,12 @@ impl<'ctx> Generator<'ctx, '_> {
     /// not let go of it.
     // ownership #2
     fn returns_a_variable(&self, value: ExprId) -> bool {
-        let is_object = matches!(self.types.of(value), Type::Object(_));
-        is_object && matches!(self.tree.expr(value), Expr::Name(_))
+        let holds_object = match self.types.of(value) {
+            Type::Object(_) => true,
+            Type::Optional(optional) => matches!(self.types.inner(optional), Type::Object(_)),
+            _ => false,
+        };
+        holds_object && matches!(self.tree.expr(value), Expr::Name(_))
     }
 
     /// Writes a statement that is the whole of a branch or of a loop's

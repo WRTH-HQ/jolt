@@ -1,0 +1,324 @@
+//! LLVM code for optional values. A `T?` is a bit that says whether the
+//! value is there, and then the `T`. A `string?` has no bit: the address
+//! of a string is never zero, so zero stands for `null`.
+
+use inkwell::types::BasicTypeEnum;
+use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
+
+use crate::source::Span;
+use crate::syntax::{BinaryOp, Expr, ExprId, Name};
+use crate::types::{Optional, Type};
+
+use super::bug::Bug;
+use super::generator::{Built, Generator};
+
+impl<'ctx> Generator<'ctx, '_> {
+    pub(super) fn optional_type(&self, optional: Optional) -> BasicTypeEnum<'ctx> {
+        match self.types.inner(optional) {
+            Type::String => self.string_type.into(),
+            inner => {
+                let fields = [self.context.bool_type().into(), self.llvm_type(inner)];
+                self.context.struct_type(&fields, false).into()
+            }
+        }
+    }
+
+    /// The type an optional type `ty` adds `null` to.
+    fn inner(&self, ty: Type) -> Type {
+        let Type::Optional(optional) = ty else {
+            unreachable!("the checker accepts only an optional value here");
+        };
+        self.types.inner(optional)
+    }
+
+    /// `null` as a value of the type `ty`.
+    pub(super) fn null(&self, ty: Type) -> BasicValueEnum<'ctx> {
+        self.llvm_type(ty).const_zero()
+    }
+
+    /// `value` as a value of the optional type `ty`.
+    pub(super) fn some(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        if self.inner(ty) == Type::String {
+            return Ok(value);
+        }
+        let there = self.context.bool_type().const_all_ones();
+        let empty = self.llvm_type(ty).into_struct_type().get_undef();
+        let marked = self.builder.build_insert_value(empty, there, 0, "marked")?;
+        let filled = self.builder.build_insert_value(marked, value, 1, "some")?;
+        Ok(filled.into_struct_value().into())
+    }
+
+    /// Whether `value`, of the optional type `ty`, is not `null`.
+    pub(super) fn is_present(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<IntValue<'ctx>> {
+        let value = value.into_struct_value();
+        let first = self.builder.build_extract_value(value, 0, "first")?;
+        if self.inner(ty) == Type::String {
+            return self
+                .builder
+                .build_is_not_null(first.into_pointer_value(), "present");
+        }
+        Ok(first.into_int_value())
+    }
+
+    /// The value inside `value`, of the optional type `ty`, which is not
+    /// `null`.
+    pub(super) fn unwrapped(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        if self.inner(ty) == Type::String {
+            return Ok(value);
+        }
+        self.builder
+            .build_extract_value(value.into_struct_value(), 1, "inside")
+    }
+
+    /// `value`, read from a place declared as `declared`, as the type `ty`
+    /// that the checker has shown it to have there.
+    pub(super) fn narrowed(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        declared: Type,
+        ty: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        if declared == ty {
+            Ok(value)
+        } else {
+            self.unwrapped(value, declared)
+        }
+    }
+
+    /// Where the value of type `ty` is, inside a place declared as
+    /// `declared`.
+    pub(super) fn narrowed_place(
+        &self,
+        place: PointerValue<'ctx>,
+        declared: Type,
+        ty: Type,
+    ) -> Built<PointerValue<'ctx>> {
+        if declared == ty || self.inner(declared) == Type::String {
+            return Ok(place);
+        }
+        let optional = self.llvm_type(declared).into_struct_type();
+        self.builder.build_struct_gep(optional, place, 1, "inside")
+    }
+
+    /// Whether the optional value of an expression is not `null`. A value
+    /// that has a place is looked at where it is, and not held.
+    // types #optional
+    pub(super) fn present(&mut self, id: ExprId) -> Built<IntValue<'ctx>> {
+        let ty = self.types.of(id);
+        let (place, temporary) = self.object_place(id)?;
+        let value = self
+            .builder
+            .build_load(self.llvm_type(ty), place, "value")?;
+        let present = self.is_present(value, ty)?;
+        self.release_temporary(temporary)?;
+        Ok(present)
+    }
+
+    /// The side of `===` or `!==` that is compared with a `null` written
+    /// on the other side.
+    pub(super) fn compared_with_null(&self, left: ExprId, right: ExprId) -> Option<ExprId> {
+        let is_optional = |id| matches!(self.types.of(id), Type::Optional(_));
+        match (self.tree.expr(left), self.tree.expr(right)) {
+            (_, Expr::Null) if is_optional(left) => Some(left),
+            (Expr::Null, _) if is_optional(right) => Some(right),
+            _ => None,
+        }
+    }
+
+    /// Writes `value === null`, or `value !== null` for [`BinaryOp::NotEqual`].
+    // types #optional
+    pub(super) fn is_null(&mut self, op: BinaryOp, value: ExprId) -> Built<IntValue<'ctx>> {
+        let present = self.present(value)?;
+        if op == BinaryOp::NotEqual {
+            Ok(present)
+        } else {
+            self.builder.build_not(present, "absent")
+        }
+    }
+
+    /// Stops the program unless `present`, at the `!` that ends `span`.
+    fn guard_present(&mut self, present: IntValue<'ctx>, span: Span) -> Built<()> {
+        let mark = Span::new(span.end.saturating_sub(1), span.end);
+        self.guard(present, Bug::NullValue, mark, "`!` was given `null`")
+    }
+
+    /// Writes `operand!`: the value inside, held by the caller.
+    // types #optional
+    pub(super) fn non_null(&mut self, id: ExprId, operand: ExprId) -> Built<BasicValueEnum<'ctx>> {
+        let ty = self.types.used_as(operand);
+        let value = self.value(operand)?;
+        let present = self.is_present(value, ty)?;
+        self.guard_present(present, self.tree.expr_span(id))?;
+        self.unwrapped(value, ty)
+    }
+
+    /// Where the value inside `operand!` is kept, for an `operand` kept at
+    /// `place`.
+    pub(super) fn non_null_place(
+        &mut self,
+        id: ExprId,
+        operand: ExprId,
+        place: PointerValue<'ctx>,
+    ) -> Built<PointerValue<'ctx>> {
+        let ty = self.types.of(operand);
+        let value = self
+            .builder
+            .build_load(self.llvm_type(ty), place, "value")?;
+        let present = self.is_present(value, ty)?;
+        self.guard_present(present, self.tree.expr_span(id))?;
+        self.narrowed_place(place, ty, self.types.of(id))
+    }
+
+    /// Writes `left ?? right`. The right side runs only when the left one
+    /// is `null`.
+    // types #optional
+    pub(super) fn nullish_or(
+        &mut self,
+        id: ExprId,
+        left: ExprId,
+        right: ExprId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let (ty, left_ty) = (self.types.of(id), self.types.of(left));
+        let function = self.function();
+        let there = self.context.append_basic_block(function, "there");
+        let absent = self.context.append_basic_block(function, "absent");
+        let after = self.context.append_basic_block(function, "after");
+
+        let value = self.value(left)?;
+        let present = self.is_present(value, left_ty)?;
+        self.builder
+            .build_conditional_branch(present, there, absent)?;
+
+        self.builder.position_at_end(there);
+        let kept = self.narrowed(value, left_ty, ty)?;
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(absent);
+        let other = self.value(right)?;
+        let absent_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let result = self.builder.build_phi(self.llvm_type(ty), "result")?;
+        result.add_incoming(&[(&kept, there), (&other, absent_end)]);
+        Ok(result.as_basic_value())
+    }
+
+    /// Writes `object?.name`: the field, or `null` when there is no
+    /// object.
+    // types #optional
+    pub(super) fn optional_member(
+        &mut self,
+        id: ExprId,
+        object: ExprId,
+        name: Name,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let (ty, object_ty) = (self.types.of(id), self.types.of(object));
+        let inner = self.inner(object_ty);
+        let function = self.function();
+        let there = self.context.append_basic_block(function, "there");
+        let after = self.context.append_basic_block(function, "after");
+
+        let (place, temporary) = self.object_place(object)?;
+        let held = self
+            .builder
+            .build_load(self.llvm_type(object_ty), place, "object")?;
+        let present = self.is_present(held, object_ty)?;
+        let start = self.builder.get_insert_block().expect("inside a function");
+        self.builder
+            .build_conditional_branch(present, there, after)?;
+
+        self.builder.position_at_end(there);
+        let inside = self.narrowed_place(place, object_ty, inner)?;
+        let (field, field_ty) = self.field_place(inside, inner, name)?;
+        let value = self
+            .builder
+            .build_load(self.llvm_type(field_ty), field, "value")?;
+        self.retain(value, field_ty)?;
+        let value = self.widen(value, field_ty, ty)?;
+        let there_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let result = self.builder.build_phi(self.llvm_type(ty), "result")?;
+        result.add_incoming(&[(&self.null(ty), start), (&value, there_end)]);
+        self.release_temporary(temporary)?;
+        Ok(result.as_basic_value())
+    }
+
+    /// Whether two values of the optional type `ty` are both `null`, or
+    /// both there and equal.
+    // types #optional
+    pub(super) fn optionals_equal(
+        &mut self,
+        ty: Type,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+    ) -> Built<IntValue<'ctx>> {
+        let function = self.function();
+        let compare = self.context.append_basic_block(function, "compare");
+        let after = self.context.append_basic_block(function, "after");
+
+        let left_present = self.is_present(left, ty)?;
+        let right_present = self.is_present(right, ty)?;
+        let both = self
+            .builder
+            .build_and(left_present, right_present, "both")?;
+        let neither = self
+            .builder
+            .build_or(left_present, right_present, "either")?;
+        let neither = self.builder.build_not(neither, "neither")?;
+        let start = self.builder.get_insert_block().expect("inside a function");
+        self.builder
+            .build_conditional_branch(both, compare, after)?;
+
+        self.builder.position_at_end(compare);
+        let inner = self.inner(ty);
+        let left = self.unwrapped(left, ty)?;
+        let right = self.unwrapped(right, ty)?;
+        let same = self.equal(inner, left, right, true)?;
+        let compare_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let result = self.builder.build_phi(self.context.bool_type(), "equal")?;
+        result.add_incoming(&[(&neither, start), (&same, compare_end)]);
+        Ok(result.as_basic_value().into_int_value())
+    }
+
+    /// Runs `then` on the value inside `value`, of the optional type `ty`,
+    /// when it is not `null`.
+    pub(super) fn when_present(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        then: impl FnOnce(&mut Self, BasicValueEnum<'ctx>, Type) -> Built<()>,
+    ) -> Built<()> {
+        let function = self.function();
+        let there = self.context.append_basic_block(function, "there");
+        let after = self.context.append_basic_block(function, "after");
+        let present = self.is_present(value, ty)?;
+        self.builder
+            .build_conditional_branch(present, there, after)?;
+
+        self.builder.position_at_end(there);
+        let inside = self.unwrapped(value, ty)?;
+        then(self, inside, self.inner(ty))?;
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        Ok(())
+    }
+}

@@ -11,8 +11,10 @@ use crate::syntax::{
 };
 
 use super::bits::BitOperand;
+use super::narrowing::NotNull;
 use super::object::{Field, Objects};
-use super::ty::{Object, Type};
+use super::optional::Optionals;
+use super::ty::{Object, Optional, Type};
 use super::undecided::Decisions;
 
 /// Checks every function in `tree`.
@@ -32,6 +34,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         conversions: HashMap::new(),
         calls_before_result: Vec::new(),
         objects: Objects::default(),
+        optionals: Optionals::default(),
         declared: HashMap::new(),
         parameters: HashSet::new(),
         main: None,
@@ -61,6 +64,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         literals: checker.literals,
         conversions: checker.conversions,
         objects: checker.objects,
+        optionals: checker.optionals,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -76,6 +80,7 @@ pub struct Types {
     literals: HashMap<ExprId, i128>,
     conversions: HashMap<ExprId, Type>,
     objects: Objects,
+    optionals: Optionals,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -110,6 +115,11 @@ impl Types {
     /// with.
     pub fn fields(&self, object: Object) -> &[Field] {
         self.objects.fields(object)
+    }
+
+    /// The type an optional type adds `null` to.
+    pub fn inner(&self, optional: Optional) -> Type {
+        self.optionals.inner(optional)
     }
 
     /// The type a call to `function` gives.
@@ -149,6 +159,7 @@ pub(super) struct Checker<'t> {
     /// the function they call was being found. Their type is that result.
     pub calls_before_result: Vec<(ExprId, FunctionId)>,
     pub objects: Objects,
+    pub optionals: Optionals,
     /// The type each `type` and `interface` declaration stands for. `None`
     /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,
@@ -186,6 +197,9 @@ pub(super) struct Body {
     /// One entry per loop around the current statement: whether a `break`
     /// leaves it.
     pub loops: Vec<bool>,
+    /// The variables and fields that are not `null` at the statement being
+    /// checked.
+    pub not_null: NotNull,
 }
 
 impl Checker<'_> {
@@ -312,6 +326,13 @@ impl Checker<'_> {
             } else {
                 ty
             };
+            if let Type::Optional(_) = ty
+                && self.holds_object(ty)
+            {
+                self.unbuilt(span, "parameters that take an object or `null`");
+                handled = false;
+                continue;
+            }
             if let Some(variable) = self.names.binding(param.pattern) {
                 self.variables.insert(variable, ty);
                 self.parameters.insert(variable);
@@ -415,6 +436,7 @@ impl Checker<'_> {
             result: written,
             result_source: result_type.map(|ty| self.tree.type_span(ty)),
             loops: Vec::new(),
+            not_null: NotNull::new(),
         };
         let first_undecided = self.decisions.count();
         let first_literal = self.unchecked_literals.len();

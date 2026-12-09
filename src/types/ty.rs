@@ -11,6 +11,11 @@ pub enum Type {
     /// An object with fixed fields. [`Types::fields`](super::Types::fields)
     /// lists them.
     Object(Object),
+    /// A value of another type, or `null`.
+    /// [`Types::inner`](super::Types::inner) gives the other type.
+    Optional(Optional),
+    /// The type of `null` where nothing says what else the place holds.
+    Null,
     /// What a call gives when the function returns nothing.
     Void,
     /// The type of something that already has an error. It fits everywhere,
@@ -23,8 +28,9 @@ pub enum Type {
 }
 
 impl Type {
-    /// The type as a message names it: "a `number`". An object type is
-    /// named in full by [`Checker::described`](super::checker::Checker).
+    /// The type as a message names it: "a `number`". An object type and an
+    /// optional type are named in full by
+    /// [`Checker::described`](super::checker::Checker).
     pub(super) fn described(self) -> &'static str {
         match self {
             Self::Number | Self::Undecided(_) => "a `number`",
@@ -32,6 +38,8 @@ impl Type {
             Self::Boolean => "a `boolean`",
             Self::String => "a `string`",
             Self::Object(_) => "an object",
+            Self::Optional(_) => "a value that may be `null`",
+            Self::Null => "`null`",
             Self::Void => "nothing",
             Self::Error => "unknown",
         }
@@ -50,6 +58,20 @@ impl Type {
 pub struct Object(u32);
 
 impl Object {
+    pub(super) fn new(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// An optional type, as the checker's table of them knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Optional(u32);
+
+impl Optional {
     pub(super) fn new(index: usize) -> Self {
         Self(index as u32)
     }

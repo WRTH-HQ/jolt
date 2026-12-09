@@ -42,11 +42,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.context.bool_type().const_int(value, false).into()
             }
             Expr::String(symbol) => self.string_literal(self.tree.text(*symbol))?,
+            Expr::Null => self.null(Type::Null),
             Expr::Name(_) => {
-                let (place, ty) = self.variable_place(id);
-                let value = self
+                let (place, declared) = self.variable_place(id);
+                let held = self
                     .builder
-                    .build_load(self.llvm_type(ty), place, "value")?;
+                    .build_load(self.llvm_type(declared), place, "value")?;
+                let value = self.narrowed(held, declared, ty)?;
                 self.retain(value, ty)?;
                 value
             }
@@ -84,7 +86,7 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Postfix { op, operand } => match op {
                 PostfixOp::Increment => self.step(*operand, "++", span)?.0,
                 PostfixOp::Decrement => self.step(*operand, "--", span)?.0,
-                PostfixOp::NonNull => unreachable!("the checker reports this operator"),
+                PostfixOp::NonNull => self.non_null(id, *operand)?,
             },
             Expr::Binary { op, left, right } => match op {
                 BinaryOp::And | BinaryOp::Or => {
@@ -96,6 +98,13 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.shifted(*op, op.text(), ty, left, *right, span)?
                 }
                 BinaryOp::Add if ty == Type::String => self.joined(id)?,
+                BinaryOp::NullishOr => self.nullish_or(id, *left, *right)?,
+                BinaryOp::Equal | BinaryOp::NotEqual
+                    if self.compared_with_null(*left, *right).is_some() =>
+                {
+                    let value = self.compared_with_null(*left, *right);
+                    self.is_null(*op, value.expect("checked above"))?.into()
+                }
                 // types #numbers
                 BinaryOp::Divide => {
                     let left = self.as_number(*left)?;
@@ -121,7 +130,12 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Expr::Template { .. } => self.joined(id)?,
             Expr::Object(properties) => self.object_literal(id, properties)?,
-            Expr::Member { object, name, .. } => self.member(*object, *name)?,
+            Expr::Member {
+                object,
+                name,
+                optional: true,
+            } => self.optional_member(id, *object, *name)?,
+            Expr::Member { object, name, .. } => self.member(id, *object, *name)?,
             Expr::Conditional {
                 condition,
                 then,
@@ -135,7 +149,6 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Expr::Error
             | Expr::This
-            | Expr::Null
             | Expr::Array(_)
             | Expr::Function(_)
             | Expr::Catch { .. }
@@ -169,7 +182,12 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
+    /// Writes a condition. An optional object stands for "is not `null`".
+    // types #conditions
     pub(super) fn boolean(&mut self, id: ExprId) -> Built<IntValue<'ctx>> {
+        if let Type::Optional(_) = self.types.of(id) {
+            return self.present(id);
+        }
         Ok(self.value(id)?.into_int_value())
     }
 
@@ -181,10 +199,12 @@ impl<'ctx> Generator<'ctx, '_> {
         op: &str,
         span: Span,
     ) -> Built<(BasicValueEnum<'ctx>, BasicValueEnum<'ctx>)> {
-        let (place, ty) = self.place(operand)?;
-        let before = self
+        let (place, declared) = self.place(operand)?;
+        let ty = self.types.of(operand);
+        let held = self
             .builder
-            .build_load(self.llvm_type(ty), place, "before")?;
+            .build_load(self.llvm_type(declared), place, "before")?;
+        let before = self.narrowed(held, declared, ty)?;
         let after: BasicValueEnum = match ty {
             Type::Integer(integer) => {
                 let one = self.integer_type(integer).const_int(1, false);
@@ -200,7 +220,8 @@ impl<'ctx> Generator<'ctx, '_> {
                     .into()
             }
         };
-        self.builder.build_store(place, after)?;
+        let stored = self.widen(after, ty, declared)?;
+        self.builder.build_store(place, stored)?;
         Ok((before, after))
     }
 
@@ -357,13 +378,20 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_int_compare(predicate, same.into_int_value(), zero, "equal")
             }
-            Type::Object(object) => {
-                let same = self.objects_equal(object, left, right)?;
+            Type::Object(_) | Type::Optional(_) => {
+                let same = match ty {
+                    Type::Object(object) => self.objects_equal(object, left, right)?,
+                    _ => self.optionals_equal(ty, left, right)?,
+                };
                 if equal {
                     Ok(same)
                 } else {
                     self.builder.build_not(same, "differ")
                 }
+            }
+            Type::Null => {
+                let same = self.context.bool_type().const_int(u64::from(equal), false);
+                Ok(same)
             }
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives both sides a type")
@@ -380,15 +408,26 @@ impl<'ctx> Generator<'ctx, '_> {
         value: ExprId,
         span: Span,
     ) -> Built<BasicValueEnum<'ctx>> {
-        let (place, ty) = self.place(target)?;
+        let (place, declared) = self.place(target)?;
+        // An operator works on the value the checker has shown the target
+        // to hold, which a target that may be `null` has inside it.
+        let ty = match op {
+            AssignOp::Assign => declared,
+            AssignOp::Binary(_) => self.types.of(target),
+        };
+        let old = |generator: &Self| {
+            let llvm = generator.llvm_type(declared);
+            let held = generator.builder.build_load(llvm, place, "old")?;
+            generator.narrowed(held, declared, ty)
+        };
         let new = match op {
             AssignOp::Assign => self.value(value)?,
             AssignOp::Binary(BinaryOp::Add) if ty == Type::String => {
-                let old = self.builder.build_load(self.llvm_type(ty), place, "old")?;
+                let old = old(self)?;
                 self.joined_onto(old, value)?
             }
             AssignOp::Binary(op) => {
-                let old = self.builder.build_load(self.llvm_type(ty), place, "old")?;
+                let old = old(self)?;
                 match op {
                     BinaryOp::And | BinaryOp::Or => {
                         self.logical(op, old.into_int_value(), value)?.into()
@@ -405,7 +444,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
             }
         };
-        self.replace(place, new, ty)?;
+        let stored = self.widen(new, ty, declared)?;
+        self.replace(place, stored, declared)?;
         Ok(new)
     }
 
@@ -458,7 +498,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 let mut values = Vec::new();
                 let mut lent = Vec::new();
                 let params = self.param_types(function);
-                for (argument, (_, ty)) in args.iter().zip(params) {
+                for (index, (_, ty)) in params.into_iter().enumerate() {
+                    // types #optional
+                    let Some(argument) = args.get(index) else {
+                        values.push(self.null(ty).into());
+                        continue;
+                    };
                     if let Type::Object(_) = ty {
                         let (place, temporary) = self.object_place(argument.value)?;
                         values.push(place.into());

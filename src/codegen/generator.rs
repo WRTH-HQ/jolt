@@ -263,6 +263,9 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Boolean => self.context.bool_type().into(),
             Type::String => self.string_type.into(),
             Type::Object(object) => self.object_type(object).into(),
+            Type::Optional(optional) => self.optional_type(optional),
+            // A `null` that no optional type takes in is a bit nothing reads.
+            Type::Null => self.context.bool_type().into(),
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }

@@ -1,5 +1,7 @@
 //! The type of each expression.
 
+use std::mem;
+
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::names::{Definition, Global, VariableId};
 use crate::source::Span;
@@ -43,7 +45,12 @@ impl Checker<'_> {
 
     /// The type of an expression whose value goes to a place that asks for
     /// an `expected`, when the place asks for a type.
-    fn value_for(&mut self, body: &mut Body, id: ExprId, expected: Option<Type>) -> Type {
+    pub(super) fn value_for(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        expected: Option<Type>,
+    ) -> Type {
         let ty = self.expr_for(body, id, expected);
         if ty != Type::Void {
             return ty;
@@ -92,6 +99,28 @@ impl Checker<'_> {
                 integer.name()
             ));
         }
+        // types #optional
+        let takes_null = matches!(expected, Type::Optional(_) | Type::Null);
+        match found {
+            Type::Optional(_) if !takes_null => {
+                let help = "check it against `null` first, or give a value to use in its place \
+                            with `??`";
+                diagnostic = diagnostic.with_help(help.to_owned());
+            }
+            Type::Null if !takes_null => {
+                diagnostic = diagnostic.with_help(format!(
+                    "a place that holds `null` has a type written with `?`, as in `{}?`",
+                    self.type_text(expected)
+                ));
+            }
+            found if expected == Type::Null && found != Type::Error => {
+                diagnostic = diagnostic.with_help(format!(
+                    "a place that holds both has a type written with `?`, as in `{}?`",
+                    self.type_text(self.without_null(found))
+                ));
+            }
+            _ => {}
+        }
         self.diagnostics.push(diagnostic);
         false
     }
@@ -119,12 +148,17 @@ impl Checker<'_> {
         let ty = match self.tree.expr(id) {
             Expr::Call { .. } => self.call(body, id, true),
             Expr::Object(properties) => {
-                let expected = match expected.map(|expected| self.resolve(expected)) {
+                let expected = match expected.map(|expected| self.without_null(expected)) {
                     Some(Type::Object(object)) => Some(object),
                     _ => None,
                 };
                 self.object_literal(body, id, properties, expected)
             }
+            Expr::Conditional {
+                condition,
+                then,
+                otherwise,
+            } => self.conditional(body, id, [*condition, *then, *otherwise], expected),
             _ => self.expr_type(body, id),
         };
         self.exprs.insert(id, ty);
@@ -138,53 +172,79 @@ impl Checker<'_> {
             Expr::Number(symbol) => self.number_literal(id, self.tree.text(*symbol)),
             Expr::String(symbol) => self.string_literal(span, self.tree.text(*symbol)),
             Expr::Bool(_) => Type::Boolean,
-            Expr::Name(_) => self.name(id),
+            Expr::Name(_) => self.name(body, id),
             Expr::Unary { op, operand } => self.unary(body, id, *op, *operand),
             Expr::Postfix { op, operand } => match op {
                 PostfixOp::Increment => self.step(body, *operand, "++"),
                 PostfixOp::Decrement => self.step(body, *operand, "--"),
-                PostfixOp::NonNull => self.unbuilt(span, "`!` after a value"),
+                PostfixOp::NonNull => self.non_null(body, *operand),
             },
             Expr::Binary { op, left, right } => self.binary(body, span, *op, *left, *right),
             Expr::Assign { op, target, value } => self.assign(body, span, *op, *target, *value),
-            Expr::Conditional {
-                condition,
-                then,
-                otherwise,
-            } => {
-                self.condition(body, *condition, Asked::Test);
-                let then = (*then, self.value(body, *then));
-                let otherwise = (*otherwise, self.value(body, *otherwise));
-                match self.common(then, otherwise) {
-                    Some(Type::Object(_)) if !self.is_new_object(id) => {
-                        self.unbuilt(span, "`? :` between objects that have a name")
-                    }
-                    Some(ty) => ty,
-                    None => {
-                        self.two_types("both results of `? :` have one type", then, otherwise);
-                        Type::Error
-                    }
-                }
-            }
-            Expr::Call { .. } | Expr::Object(_) => Type::Error,
-            Expr::Null => self.unbuilt(span, "`null`"),
+            Expr::Call { .. } | Expr::Object(_) | Expr::Conditional { .. } => Type::Error,
+            Expr::Null => Type::Null,
             Expr::This => self.unbuilt(span, "`this`"),
             Expr::Template { strings, values } => self.template(body, strings, values),
             Expr::Array(_) => self.unbuilt(span, "arrays"),
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
             Expr::As { value, ty } => self.conversion(body, *value, *ty),
             Expr::Catch { .. } => self.unbuilt(span, "`catch`"),
-            Expr::Member { optional: true, .. } => self.unbuilt(span, "`?.`"),
-            Expr::Member { object, name, .. } => self.member(body, *object, *name),
+            Expr::Member {
+                object,
+                name,
+                optional: true,
+            } => self.optional_member(body, *object, *name),
+            Expr::Member { object, name, .. } => self.member(body, id, *object, *name),
             Expr::Index { .. } => self.unbuilt(span, "indexing"),
             Expr::New { .. } => self.unbuilt(span, "`new`"),
         }
     }
 
-    fn name(&mut self, id: ExprId) -> Type {
+    /// The type of `condition ? then : otherwise`, with the three in
+    /// `parts`. `expected` is the type the place around it asks for, when
+    /// it asks for one.
+    // basics #operators
+    fn conditional(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        parts: [ExprId; 3],
+        expected: Option<Type>,
+    ) -> Type {
+        let [condition, then, otherwise] = parts;
+        self.condition(body, condition, Asked::Test);
+        let shown = self.shown(condition);
+        let before = body.not_null.clone();
+        body.not_null.extend(shown.when_true);
+        let then = (then, self.value_for(body, then, expected));
+        let after_then = mem::replace(&mut body.not_null, before);
+        body.not_null.extend(shown.when_false);
+        let otherwise = (otherwise, self.value_for(body, otherwise, expected));
+        body.not_null.retain(|path| after_then.contains(path));
+
+        let common = match self.common(then, otherwise) {
+            Some(ty) => Some(ty),
+            None => self.common_with_null(then, otherwise, expected),
+        };
+        match common {
+            Some(ty) if self.holds_object(ty) && !self.is_new_object(id) => self.unbuilt(
+                self.tree.expr_span(id),
+                "`? :` between objects that have a name",
+            ),
+            Some(ty) => ty,
+            None => {
+                self.two_types("both results of `? :` have one type", then, otherwise);
+                Type::Error
+            }
+        }
+    }
+
+    fn name(&mut self, body: &Body, id: ExprId) -> Type {
         let span = self.tree.expr_span(id);
         match self.names.definition(id) {
-            Some(Definition::Variable(variable)) => self.variable_type(variable),
+            Some(Definition::Variable(variable)) => {
+                self.narrowed(body, id, self.variable_type(variable))
+            }
             Some(Definition::Function(_)) => self.unbuilt(span, "functions used as values"),
             Some(Definition::Global(Global::Console)) => {
                 self.unbuilt(span, "`console` used as a value")
@@ -250,16 +310,36 @@ impl Checker<'_> {
         match op {
             BinaryOp::And | BinaryOp::Or => {
                 self.condition(body, left, Asked::Logical(op));
+                // The right side runs only when the left one has not
+                // decided the answer.
+                let shown = self.shown(left);
+                let before = body.not_null.clone();
+                body.not_null.extend(if op == BinaryOp::And {
+                    shown.when_true
+                } else {
+                    shown.when_false
+                });
                 self.condition(body, right, Asked::Logical(op));
+                body.not_null.retain(|path| before.contains(path));
                 return Type::Boolean;
             }
-            BinaryOp::NullishOr => return self.unbuilt(span, "`??`"),
+            BinaryOp::NullishOr => return self.nullish_or(body, left, right),
             BinaryOp::Instanceof => return self.unbuilt(span, "`instanceof`"),
             _ => {}
         }
-        let left = (left, self.value(body, left));
-        let right = (right, self.value(body, right));
-        self.operator(op, left, right)
+        // types #optional
+        let asks_about_null = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual)
+            && [left, right]
+                .iter()
+                .any(|&side| matches!(self.tree.expr(side), Expr::Null));
+        let (left_ty, right_ty) = if asks_about_null {
+            let left_ty = self.value_as_declared(body, left);
+            (left_ty, self.value_as_declared(body, right))
+        } else {
+            let left_ty = self.value(body, left);
+            (left_ty, self.value(body, right))
+        };
+        self.operator(op, (left, left_ty), (right, right_ty))
     }
 
     /// The type an operator gives for two sides that are already checked.
@@ -303,6 +383,7 @@ impl Checker<'_> {
             BinaryOp::Equal | BinaryOp::NotEqual => {
                 if both.0.is_number() && both.1.is_number() {
                     self.one_number_type(op, left, right);
+                } else if self.never_equals_null(op, left, right) {
                 } else if self.common(left, right).is_none() {
                     let rule = format!("`{}` compares two values of one type", op.text());
                     self.two_types(&rule, left, right);
@@ -353,7 +434,7 @@ impl Checker<'_> {
     }
 
     /// Reports two places that must have one type and do not.
-    fn two_types(&mut self, rule: &str, first: Side, second: Side) {
+    pub(super) fn two_types(&mut self, rule: &str, first: Side, second: Side) {
         let (first_described, second_described) =
             (self.described(first.1), self.described(second.1));
         let diagnostic = Diagnostic::new(
@@ -374,6 +455,11 @@ impl Checker<'_> {
         if matches!(ty, Type::Boolean | Type::Error) {
             return;
         }
+        if let Type::Optional(_) = ty
+            && self.holds_object(ty)
+        {
+            return;
+        }
         let span = self.tree.expr_span(id);
         let diagnostic = Diagnostic::new(
             ErrorName::NotACondition,
@@ -387,7 +473,8 @@ impl Checker<'_> {
         let empty = match ty {
             Type::Number | Type::Integer(_) | Type::Undecided(_) => "0",
             Type::String => "\"\"",
-            Type::Boolean | Type::Object(_) | Type::Void | Type::Error => {
+            Type::Optional(_) => "null",
+            Type::Boolean | Type::Object(_) | Type::Null | Type::Void | Type::Error => {
                 self.diagnostics.push(diagnostic);
                 return;
             }
@@ -430,7 +517,17 @@ impl Checker<'_> {
         target: ExprId,
         value: ExprId,
     ) -> Type {
-        let (target_ty, variable) = self.assign_target(body, target);
+        let (declared, variable) = self.assign_target(body, target);
+        // An operator works on the value the target holds where it stands.
+        let target_ty = match op {
+            AssignOp::Assign => declared,
+            AssignOp::Binary(_) => {
+                let ty = self.narrowed(body, target, declared);
+                self.exprs.insert(target, ty);
+                ty
+            }
+        };
+        self.kept_while_assigned(target, value);
         match op {
             AssignOp::Assign => {
                 self.keeps_its_object(target, target_ty, variable);
@@ -449,6 +546,7 @@ impl Checker<'_> {
                 if fits {
                     self.takes(value, target_ty, Taker::Place);
                 }
+                self.given(body, self.path(target), declared, value);
             }
             AssignOp::Binary(BinaryOp::NullishOr) => {
                 self.unbuilt(span, "`??=`");
@@ -456,6 +554,9 @@ impl Checker<'_> {
             AssignOp::Binary(op @ (BinaryOp::And | BinaryOp::Or)) => {
                 self.condition(body, target, Asked::Logical(op));
                 self.condition(body, value, Asked::Logical(op));
+                if self.holds_object(target_ty) {
+                    self.unbuilt(span, "`&&=` and `||=` on an object");
+                }
             }
             AssignOp::Binary(op) => {
                 let found = self.value(body, value);
@@ -592,7 +693,7 @@ impl Checker<'_> {
     // objects #objects
     fn field_target(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
         let ty = self.value(body, object);
-        let Some(field) = self.field(ty, name) else {
+        let Some(field) = self.field(object, ty, name) else {
             return Type::Error;
         };
         if field.readonly {
@@ -609,11 +710,16 @@ impl Checker<'_> {
         field.ty
     }
 
-    /// Whether the expression is a variable or a field reached from one.
+    /// Whether the expression is a variable or a field reached from one,
+    /// with or without a `!` on the way.
     fn is_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => true,
             Expr::Member { object, .. } => self.is_place(*object),
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } => self.is_place(*operand),
             _ => false,
         }
     }
@@ -638,7 +744,9 @@ impl Checker<'_> {
 
     /// `++` and `--`, before or after a variable.
     fn step(&mut self, body: &mut Body, operand: ExprId, op: &str) -> Type {
-        let (ty, _) = self.assign_target(body, operand);
+        let (declared, _) = self.assign_target(body, operand);
+        let ty = self.narrowed(body, operand, declared);
+        self.exprs.insert(operand, ty);
         if self.is_number(op, (operand, ty)) {
             ty
         } else {
@@ -781,7 +889,14 @@ impl Checker<'_> {
                 (span, format!("`{name}` takes {described} here"))
             });
         }
-        if args.len() != params.len() {
+        self.lent_once(args);
+        self.lent(body, args);
+        // types #optional
+        let left_out = params.get(args.len()..).unwrap_or_default();
+        let may_be_left_out = left_out
+            .iter()
+            .all(|&param| matches!(self.resolve(param), Type::Optional(_)));
+        if args.len() > params.len() || !may_be_left_out {
             self.wrong_argument_count(span, function, args, params.len());
         }
 
@@ -872,7 +987,7 @@ impl Checker<'_> {
                 continue;
             }
             let ty = self.value(body, argument.value);
-            if let Type::Object(_) = self.resolve(ty) {
+            if self.holds_object(ty) {
                 self.unbuilt(span, "printing an object");
             }
         }

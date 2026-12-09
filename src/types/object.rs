@@ -7,10 +7,12 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::Definition;
 use crate::source::Span;
 use crate::syntax::{
-    Expr, ExprId, ItemKind, Name, Placed, Property, PropertyName, Stmt, StmtId, Symbol, TypeMember,
+    Argument, BinaryOp, Expr, ExprId, ItemKind, Name, Placed, PostfixOp, Property, PropertyName,
+    Stmt, StmtId, Symbol, TypeMember,
 };
 
 use super::checker::{Body, Checker};
+use super::narrowing::Path;
 use super::ty::{Object, Type};
 
 /// One field of an object type.
@@ -317,6 +319,8 @@ impl Checker<'_> {
             .objects
             .fields(expected)
             .iter()
+            // types #optional
+            .filter(|field| !matches!(field.ty, Type::Optional(_)))
             .filter(|field| !given.iter().any(|(name, _)| name.symbol == field.name))
             .map(|field| format!("`{}`", self.tree.text(field.name)))
             .collect();
@@ -334,19 +338,32 @@ impl Checker<'_> {
         ));
     }
 
-    /// The type of `object.name`.
+    /// The type of `id`, which is `object.name`.
     // objects #objects
-    pub(super) fn member(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
+    pub(super) fn member(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        object: ExprId,
+        name: Name,
+    ) -> Type {
         let ty = self.value(body, object);
-        self.field(ty, name).map_or(Type::Error, |field| field.ty)
+        match self.field(object, ty, name) {
+            Some(field) => self.narrowed(body, id, field.ty),
+            None => Type::Error,
+        }
     }
 
-    /// The field `name` of a value of type `ty`, with an error when there
-    /// is none.
-    pub(super) fn field(&mut self, ty: Type, name: Name) -> Option<Field> {
+    /// The field `name` of `object`, a value of type `ty`, with an error
+    /// when there is none.
+    pub(super) fn field(&mut self, object: ExprId, ty: Type, name: Name) -> Option<Field> {
         let object = match self.resolve(ty) {
             Type::Object(object) => object,
             Type::Error => return None,
+            ty @ Type::Optional(_) => {
+                self.may_be_null(object, ty, name);
+                return None;
+            }
             _ => {
                 self.unbuilt(name.span, "fields and methods");
                 return None;
@@ -396,7 +413,7 @@ impl Checker<'_> {
     /// question for the ownership rules.
     // ownership #1
     pub(super) fn takes(&mut self, id: ExprId, ty: Type, taker: Taker) {
-        if !matches!(self.resolve(ty), Type::Object(_)) || self.is_new_object(id) {
+        if !self.holds_object(ty) || self.is_new_object(id) {
             return;
         }
         if taker == Taker::Return && self.is_local(id) {
@@ -409,14 +426,74 @@ impl Checker<'_> {
         self.unbuilt(self.tree.expr_span(id), what);
     }
 
+    /// Reports a call that lends an object in a way the ownership rules
+    /// have to judge: to two of its parameters, whole or in part, where
+    /// each could change what the other has checked, or with a later
+    /// argument that changes where the object is kept.
+    // ownership #5
+    pub(super) fn lent_once(&mut self, args: &[Argument]) {
+        let mut lent: Vec<Path> = Vec::new();
+        for (index, argument) in args.iter().enumerate() {
+            let ty = self.exprs.get(&argument.value).copied();
+            if !matches!(ty.map(|ty| self.resolve(ty)), Some(Type::Object(_))) {
+                continue;
+            }
+            let Some(path) = self.lent_path(argument.value) else {
+                continue;
+            };
+            let span = self.tree.expr_span(argument.value);
+            let overlaps = |earlier: &Path| path.is_within(earlier) || earlier.is_within(&path);
+            if lent.iter().any(overlaps) {
+                self.unbuilt(span, "lending one object to two parameters of a call");
+            }
+            let later = args[index + 1..].iter().map(|later| later.value);
+            if self.can_change(later, &path) {
+                self.unbuilt(
+                    span,
+                    "lending an object that a later argument of the call changes",
+                );
+            }
+            lent.push(path);
+        }
+    }
+
+    /// Reports `object.field = value` where working out the value changes
+    /// `object`, which is found before the value is worked out.
+    // ownership #5
+    pub(super) fn kept_while_assigned(&mut self, target: ExprId, value: ExprId) {
+        let Expr::Member { object, .. } = self.tree.expr(target) else {
+            return;
+        };
+        let Some(path) = self.lent_path(*object) else {
+            return;
+        };
+        if self.can_change([value], &path) {
+            self.unbuilt(
+                self.tree.expr_span(value),
+                "a value that changes the object it is assigned into",
+            );
+        }
+    }
+
     /// Whether the expression makes its object, so that nothing else holds
     /// it.
     pub(super) fn is_new_object(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
-            Expr::Object(_) | Expr::Call { .. } => true,
+            Expr::Object(_) | Expr::Call { .. } | Expr::Null => true,
             Expr::Conditional {
-                then, otherwise, ..
-            } => self.is_new_object(*then) && self.is_new_object(*otherwise),
+                then: first,
+                otherwise: second,
+                ..
+            }
+            | Expr::Binary {
+                op: BinaryOp::NullishOr,
+                left: first,
+                right: second,
+            } => self.is_new_object(*first) && self.is_new_object(*second),
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } => self.is_new_object(*operand),
             _ => false,
         }
     }
@@ -435,26 +512,43 @@ impl Checker<'_> {
     pub(super) fn object_described(&self, object: Object) -> String {
         let shape = &self.objects.shapes[object.index()];
         match shape.name {
-            Some(name) => {
-                let name = self.tree.text(name);
-                let article = match name.chars().next() {
-                    Some('A' | 'E' | 'I' | 'O' | 'U' | 'a' | 'e' | 'i' | 'o' | 'u') => "an",
-                    _ => "a",
-                };
-                format!("{article} `{name}`")
-            }
+            Some(name) => Self::with_article(self.tree.text(name)),
             None => format!("an object `{}`", self.type_text(Type::Object(object))),
         }
     }
 
+    /// A type written as `text`, as a message names it: "an `i32?`".
+    pub(super) fn with_article(text: &str) -> String {
+        let is_vowel = |letter: char| "aeiou".contains(letter.to_ascii_lowercase());
+        let is_consonant = |letter: char| letter.is_ascii_alphabetic() && !is_vowel(letter);
+        let mut letters = text.chars();
+        let article = match (letters.next(), letters.next(), letters.next()) {
+            // "a `User`" and "a `u8`", but "an `Update`".
+            (Some('U' | 'u'), second, third) => {
+                if second.is_some_and(is_consonant) && third.is_some_and(is_consonant) {
+                    "an"
+                } else {
+                    "a"
+                }
+            }
+            (Some(first), ..) if is_vowel(first) => "an",
+            _ => "a",
+        };
+        format!("{article} `{text}`")
+    }
+
     /// The type as it is written in code.
-    fn type_text(&self, ty: Type) -> String {
+    pub(super) fn type_text(&self, ty: Type) -> String {
         match self.resolve(ty) {
             Type::Number | Type::Undecided(_) => "number".to_owned(),
             Type::Integer(integer) => integer.name().to_owned(),
             Type::Boolean => "boolean".to_owned(),
             Type::String => "string".to_owned(),
             Type::Void => "void".to_owned(),
+            Type::Null => "null".to_owned(),
+            Type::Optional(optional) => {
+                format!("{}?", self.type_text(self.optionals.inner(optional)))
+            }
             Type::Error => "?".to_owned(),
             Type::Object(object) => {
                 let shape = &self.objects.shapes[object.index()];

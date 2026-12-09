@@ -8,6 +8,7 @@ mod expression;
 mod generator;
 mod number;
 mod object;
+mod optional;
 mod scope;
 mod statement;
 mod string;

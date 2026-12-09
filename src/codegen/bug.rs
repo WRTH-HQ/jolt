@@ -10,6 +10,7 @@ pub(super) enum Bug {
     DivisionByZero,
     FailedConversion,
     ShiftTooFar,
+    NullValue,
 }
 
 impl Bug {
@@ -20,6 +21,7 @@ impl Bug {
             Self::DivisionByZero => "division-by-zero",
             Self::FailedConversion => "failed-conversion",
             Self::ShiftTooFar => "shift-too-far",
+            Self::NullValue => "null-value",
         }
     }
 

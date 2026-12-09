@@ -43,7 +43,8 @@ impl Checker<'_> {
                 self.takes_no_type_arguments(text, args);
                 return ty;
             }
-            syntax::Type::Null | syntax::Type::Optional(_) => "optional types",
+            syntax::Type::Optional(inner) => return self.optional_type(id, *inner),
+            syntax::Type::Null => "`null` as a type on its own",
             syntax::Type::Bool(_) | syntax::Type::Number(_) | syntax::Type::String(_) => {
                 "types that are one value"
             }

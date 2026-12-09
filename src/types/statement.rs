@@ -1,5 +1,7 @@
 //! The checks on statements.
 
+use std::mem;
+
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::source::Span;
 use crate::syntax::{
@@ -8,6 +10,7 @@ use crate::syntax::{
 
 use super::checker::{Body, Checker};
 use super::expression::Asked;
+use super::narrowing::{NotNull, Path, Shown};
 use super::object::Taker;
 use super::ty::Type;
 
@@ -38,24 +41,43 @@ impl Checker<'_> {
                 otherwise,
             } => {
                 self.condition(body, *condition, Asked::Test);
+                let shown = self.shown(*condition);
+                let before = body.not_null.clone();
+                body.not_null.extend(shown.when_true);
                 let then_ends = self.stmt(body, *then);
+                let after_then = mem::replace(&mut body.not_null, before);
+                body.not_null.extend(shown.when_false);
                 let otherwise_ends = otherwise.is_none_or(|otherwise| self.stmt(body, otherwise));
+                // What follows runs after whichever branch reaches its end.
+                match (then_ends, otherwise_ends) {
+                    (true, true) => body.not_null.retain(|path| after_then.contains(path)),
+                    (true, false) => body.not_null = after_then,
+                    (false, _) => {}
+                }
                 then_ends || otherwise_ends
             }
             Stmt::While {
                 condition,
                 body: inner,
             } => {
+                let known = self.before_loop(body, &[Some(*condition)], *inner);
                 self.condition(body, *condition, Asked::Test);
+                let shown = self.shown(*condition);
+                body.not_null.extend(shown.when_true);
                 let left = self.loop_body(body, *inner);
+                Self::after_loop(body, known, left, shown.when_false);
                 left || !self.is_true(*condition)
             }
             Stmt::DoWhile {
                 body: inner,
                 condition,
             } => {
+                let known = self.before_loop(body, &[Some(*condition)], *inner);
                 let left = self.loop_body(body, *inner);
+                // A `continue` comes here from anywhere in the body.
+                body.not_null.clone_from(&known);
                 self.condition(body, *condition, Asked::Test);
+                Self::after_loop(body, known, left, self.shown(*condition).when_false);
                 left || !self.is_true(*condition)
             }
             Stmt::For {
@@ -67,13 +89,20 @@ impl Checker<'_> {
                 if let Some(init) = init {
                     self.stmt(body, *init);
                 }
+                let known = self.before_loop(body, &[*condition, *step], *inner);
+                let mut shown = Shown::default();
                 if let Some(condition) = condition {
                     self.condition(body, *condition, Asked::Test);
+                    shown = self.shown(*condition);
                 }
+                body.not_null.extend(shown.when_true);
+                let left = self.loop_body(body, *inner);
+                // A `continue` comes to the step from anywhere in the body.
+                body.not_null.clone_from(&known);
                 if let Some(step) = step {
                     self.unused(body, *step);
                 }
-                let left = self.loop_body(body, *inner);
+                Self::after_loop(body, known, left, shown.when_false);
                 left || condition.is_some_and(|condition| !self.is_true(condition))
             }
             Stmt::Return(value) => {
@@ -113,6 +142,17 @@ impl Checker<'_> {
         body.loops.push(false);
         self.stmt(body, inner);
         body.loops.pop().expect("pushed above")
+    }
+
+    /// Sets what is known after a loop: `known`, which the loop cannot
+    /// change, and `when_false`, which its condition shows by being false,
+    /// unless a `break` left the loop with the condition still true.
+    // types #optional
+    fn after_loop(body: &mut Body, known: NotNull, left: bool, when_false: Vec<Path>) {
+        body.not_null = known;
+        if !left {
+            body.not_null.extend(when_false);
+        }
     }
 
     fn is_true(&self, condition: ExprId) -> bool {
@@ -180,10 +220,14 @@ impl Checker<'_> {
             (None, Some(init)) => {
                 let ty = self.value(body, init);
                 self.takes(init, ty, Taker::Declaration);
-                if let Type::Undecided(open) = self.resolve(ty) {
-                    self.decisions.mark_for_variable(open);
+                match self.resolve(ty) {
+                    Type::Undecided(open) => {
+                        self.decisions.mark_for_variable(open);
+                        ty
+                    }
+                    Type::Null => self.null_needs_type(span, name),
+                    _ => ty,
                 }
-                ty
             }
             (_, None) if kind == VariableKind::Const => {
                 self.diagnostics.push(
@@ -203,6 +247,9 @@ impl Checker<'_> {
         };
         if let Some(variable) = self.names.binding(declarator.pattern) {
             self.variables.insert(variable, ty);
+            if let Some(init) = declarator.init {
+                self.given(body, Some(Path::variable(variable)), ty, init);
+            }
         }
     }
 

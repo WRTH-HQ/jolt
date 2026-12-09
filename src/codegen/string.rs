@@ -92,19 +92,20 @@ impl<'ctx> Generator<'ctx, '_> {
                 let mut fields = self.types.fields(object).iter();
                 fields.any(|field| self.holds_string(field.ty))
             }
+            Type::Optional(optional) => self.holds_string(self.types.inner(optional)),
             _ => false,
         }
     }
 
     /// Records one more place that holds `value`. Only a string is
-    /// counted, on its own or inside an object.
+    /// counted, on its own, inside an object or as an optional.
     pub(super) fn retain(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(self.runtime.string_retain, value, ty)
     }
 
     /// Records one place fewer that holds `value`, which frees it when
-    /// that was the last. Only a string is counted, on its own or inside
-    /// an object.
+    /// that was the last. Only a string is counted, on its own, inside an
+    /// object or as an optional.
     pub(super) fn release(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(self.runtime.string_release, value, ty)
     }
@@ -128,6 +129,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.count(change, inside, field.ty)?;
             }
             return Ok(());
+        }
+        if let Type::Optional(_) = ty {
+            if !self.holds_string(ty) || value.into_struct_value().is_const() {
+                return Ok(());
+            }
+            return self.when_present(value, ty, |generator, inside, inner| {
+                generator.count(change, inside, inner)
+            });
         }
         if ty != Type::String {
             return Ok(());
@@ -220,6 +229,40 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_load(self.string_type, result, "joined")
     }
 
+    /// Hands the value inside an optional to the one of `writers` that
+    /// takes it, or the text `null` when there is none.
+    // types #optional
+    fn write_optional(
+        &mut self,
+        writers: Writers<'ctx>,
+        before: &[BasicMetadataValueEnum<'ctx>],
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<()> {
+        let function = self.function();
+        let absent = self.context.append_basic_block(function, "absent");
+        let after = self.context.append_basic_block(function, "after");
+        let present = self.is_present(value, ty)?;
+        let there = self.context.append_basic_block(function, "there");
+        self.builder
+            .build_conditional_branch(present, there, absent)?;
+
+        self.builder.position_at_end(there);
+        let inside = self.unwrapped(value, ty)?;
+        let Type::Optional(optional) = ty else {
+            unreachable!("called with an optional type");
+        };
+        self.write(writers, before, inside, self.types.inner(optional))?;
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(absent);
+        self.write(writers, before, value, Type::Null)?;
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        Ok(())
+    }
+
     /// Hands `value` to the one of `writers` that takes a value of its
     /// type, after the arguments in `before`.
     pub(super) fn write(
@@ -250,6 +293,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 (writers.boolean, vec![value.into()])
             }
             Type::String => (writers.string, self.string_parts(value)?.to_vec()),
+            Type::Null => {
+                let null = self.string_constant("null")?;
+                return self.write(writers, before, null, Type::String);
+            }
+            Type::Optional(_) => return self.write_optional(writers, before, value, ty),
             Type::Object(_) | Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker accepts only a value that has a text here")
             }

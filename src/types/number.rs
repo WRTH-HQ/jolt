@@ -19,6 +19,7 @@ impl Checker<'_> {
         match self.resolve(ty) {
             Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer".to_owned(),
             Type::Object(object) => self.object_described(object),
+            ty @ Type::Optional(_) => Self::with_article(&self.type_text(ty)),
             ty => ty.described().to_owned(),
         }
     }
@@ -116,7 +117,7 @@ impl Checker<'_> {
     ///
     /// A literal used as a `number` stays undecided, because whatever it
     /// is decided as later can still become that `number`.
-    // types #numbers
+    // types #numbers, types #optional
     pub(super) fn fit(&mut self, id: ExprId, found: Type, expected: Type) -> bool {
         let (found, expected) = (self.resolve(found), self.resolve(expected));
         match (found, expected) {
@@ -141,6 +142,18 @@ impl Checker<'_> {
             (Type::Integer(smaller), Type::Integer(wider)) if smaller.widens_to(wider) => {
                 self.conversions.insert(id, expected);
                 true
+            }
+            (Type::Optional(_), Type::Optional(_)) => found == expected,
+            (Type::Null, Type::Optional(_)) => {
+                self.conversions.insert(id, expected);
+                true
+            }
+            (_, Type::Optional(optional)) => {
+                let fits = self.fit(id, found, self.optionals.inner(optional));
+                if fits {
+                    self.conversions.insert(id, expected);
+                }
+                fits
             }
             _ => found == expected,
         }

@@ -5,7 +5,7 @@ use inkwell::types::StructType;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
 use crate::names::Definition;
-use crate::syntax::{Expr, ExprId, Name, Placed, Property, PropertyName};
+use crate::syntax::{Expr, ExprId, Name, Placed, PostfixOp, Property, PropertyName};
 use crate::types::{Object, Type};
 
 use super::generator::{Built, Generator};
@@ -48,6 +48,16 @@ impl<'ctx> Generator<'ctx, '_> {
             unreachable!("the checker gives an object literal an object type");
         };
         let mut made = self.object_type(object).get_undef();
+        // types #optional
+        for (index, field) in self.types.fields(object).iter().enumerate() {
+            if let Type::Optional(_) = field.ty {
+                let null = self.null(field.ty);
+                let with_field =
+                    self.builder
+                        .build_insert_value(made, null, index as u32, "made")?;
+                made = with_field.into_struct_value();
+            }
+        }
         for property in properties {
             let (name, value) = match &property.node {
                 Property::Field {
@@ -74,15 +84,27 @@ impl<'ctx> Generator<'ctx, '_> {
         &mut self,
         id: ExprId,
     ) -> Built<(PointerValue<'ctx>, Temporary<'ctx>)> {
+        let ty = self.types.of(id);
         match self.tree.expr(id) {
-            Expr::Name(_) => Ok((self.variable_place(id).0, None)),
-            Expr::Member { object, name, .. } => {
+            Expr::Name(_) => {
+                let (place, declared) = self.variable_place(id);
+                Ok((self.narrowed_place(place, declared, ty)?, None))
+            }
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => {
                 let (place, temporary) = self.object_place(*object)?;
-                let (object_type, index, _) = self.field(self.types.of(*object), *name);
-                let field = self
-                    .builder
-                    .build_struct_gep(object_type, place, index, "field")?;
-                Ok((field, temporary))
+                let (field, declared) = self.field_place(place, self.types.of(*object), *name)?;
+                Ok((self.narrowed_place(field, declared, ty)?, temporary))
+            }
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } => {
+                let (place, temporary) = self.object_place(*operand)?;
+                Ok((self.non_null_place(id, *operand, place)?, temporary))
             }
             // The object is the one the target now holds, not a copy of it.
             Expr::Assign { op, target, value } => {
@@ -90,7 +112,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 Ok((self.place(*target)?.0, None))
             }
             _ => {
-                let ty = self.types.of(id);
                 let value = self.value(id)?;
                 let place = self.room(ty)?;
                 self.builder.build_store(place, value)?;
@@ -121,24 +142,40 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok(self.variable_place(id));
         };
         let (place, _) = self.object_place(*object)?;
-        let (object_type, index, ty) = self.field(self.types.of(*object), *name);
-        let field = self
-            .builder
-            .build_struct_gep(object_type, place, index, "field")?;
-        Ok((field, ty))
+        self.field_place(place, self.types.of(*object), *name)
     }
 
-    /// Writes `object.name`: the value of the field, held by the caller.
-    // objects #objects
-    pub(super) fn member(&mut self, object: ExprId, name: Name) -> Built<BasicValueEnum<'ctx>> {
-        let (place, temporary) = self.object_place(object)?;
-        let (object_type, index, ty) = self.field(self.types.of(object), name);
+    /// Where the field `name` is kept in the object of type `ty` kept at
+    /// `place`, and the field's type.
+    pub(super) fn field_place(
+        &self,
+        place: PointerValue<'ctx>,
+        ty: Type,
+        name: Name,
+    ) -> Built<(PointerValue<'ctx>, Type)> {
+        let (object_type, index, field_ty) = self.field(ty, name);
         let field = self
             .builder
             .build_struct_gep(object_type, place, index, "field")?;
-        let value = self
+        Ok((field, field_ty))
+    }
+
+    /// Writes `id`, which is `object.name`: the value of the field, held
+    /// by the caller.
+    // objects #objects
+    pub(super) fn member(
+        &mut self,
+        id: ExprId,
+        object: ExprId,
+        name: Name,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let ty = self.types.of(id);
+        let (place, temporary) = self.object_place(object)?;
+        let (field, declared) = self.field_place(place, self.types.of(object), name)?;
+        let held = self
             .builder
-            .build_load(self.llvm_type(ty), field, "value")?;
+            .build_load(self.llvm_type(declared), field, "value")?;
+        let value = self.narrowed(held, declared, ty)?;
         self.retain(value, ty)?;
         self.release_temporary(temporary)?;
         Ok(value)

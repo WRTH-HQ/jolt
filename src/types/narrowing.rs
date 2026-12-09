@@ -1,0 +1,472 @@
+//! What a function's code has shown about its optional values: which
+//! variables and fields are not `null` at one point, what shows it, and
+//! what ends it.
+
+use std::collections::HashSet;
+
+use crate::names::{Definition, VariableId};
+use crate::syntax::{
+    Argument, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind, PostfixOp,
+    Property, PropertyName, Stmt, StmtId, Symbol, UnaryOp,
+};
+
+use super::checker::{Body, Checker};
+use super::ty::Type;
+
+/// A variable, or a field reached from one through plain fields.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Path {
+    root: VariableId,
+    fields: Vec<Symbol>,
+}
+
+impl Path {
+    pub(super) fn variable(root: VariableId) -> Self {
+        let fields = Vec::new();
+        Self { root, fields }
+    }
+
+    /// Whether this is `outer` or a field somewhere inside it.
+    pub(super) fn is_within(&self, outer: &Path) -> bool {
+        self.root == outer.root && self.fields.starts_with(&outer.fields)
+    }
+}
+
+/// The paths known not to hold `null` at one point.
+pub(super) type NotNull = HashSet<Path>;
+
+/// What a condition shows about the paths in it.
+#[derive(Debug, Default)]
+pub(super) struct Shown {
+    /// Not `null` where the condition is true.
+    pub when_true: Vec<Path>,
+    /// Not `null` where the condition is false.
+    pub when_false: Vec<Path>,
+}
+
+/// What a piece of code can change when it runs.
+#[derive(Debug, Default)]
+struct Changes {
+    /// Given a new value.
+    assigned: Vec<Path>,
+    /// Lent to a function, which can give its fields new values.
+    lent: Vec<Path>,
+}
+
+impl Changes {
+    /// Whether what `path` holds can differ after the changes.
+    fn reach(&self, path: &Path) -> bool {
+        let assigned = self.assigned.iter().any(|outer| path.is_within(outer));
+        let lent = |outer: &Path| path.is_within(outer) && path.fields.len() > outer.fields.len();
+        assigned || self.lent.iter().any(lent)
+    }
+}
+
+impl Checker<'_> {
+    /// The path an expression names, when it names one.
+    pub(super) fn path(&self, id: ExprId) -> Option<Path> {
+        match self.tree.expr(id) {
+            Expr::Name(_) => match self.names.definition(id) {
+                Some(Definition::Variable(variable)) => Some(Path::variable(variable)),
+                _ => None,
+            },
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => {
+                let mut path = self.path(*object)?;
+                path.fields.push(name.symbol);
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
+    /// The path whose object a function is lent when it is passed the
+    /// expression. `user.home!` and `user.home = home` both lend what
+    /// `user.home` holds.
+    // ownership #2
+    pub(super) fn lent_path(&self, id: ExprId) -> Option<Path> {
+        match self.tree.expr(id) {
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand: inner,
+            }
+            | Expr::Assign { target: inner, .. } => self.lent_path(*inner),
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => {
+                let mut path = self.lent_path(*object)?;
+                path.fields.push(name.symbol);
+                Some(path)
+            }
+            _ => self.path(id),
+        }
+    }
+
+    /// Whether working out any of `exprs` can change what `path` holds.
+    // ownership #5
+    pub(super) fn can_change(&self, exprs: impl IntoIterator<Item = ExprId>, path: &Path) -> bool {
+        let mut changes = Changes::default();
+        for expr in exprs {
+            self.changes_in_expr(expr, &mut changes);
+        }
+        changes.reach(path)
+    }
+
+    /// A path as the program writes it: `user.nickname`.
+    pub(super) fn path_text(&self, id: ExprId) -> Option<String> {
+        match self.tree.expr(id) {
+            Expr::Name(symbol) => Some(self.tree.text(*symbol).to_owned()),
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => {
+                let object = self.path_text(*object)?;
+                Some(format!("{object}.{}", self.tree.text(name.symbol)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The type that reading `id` gives where it stands. `declared` is the
+    /// type of the variable or the field it names.
+    // types #optional
+    pub(super) fn narrowed(&self, body: &Body, id: ExprId, declared: Type) -> Type {
+        let Type::Optional(optional) = self.resolve(declared) else {
+            return declared;
+        };
+        match self.path(id) {
+            Some(path) if body.not_null.contains(&path) => self.optionals.inner(optional),
+            _ => declared,
+        }
+    }
+
+    /// The type of the value of `id` as its variable or its field is
+    /// declared, whatever has been shown about it. The operators that ask
+    /// about `null` take this type, so that asking again is not an error.
+    // types #optional
+    pub(super) fn value_as_declared(&mut self, body: &mut Body, id: ExprId) -> Type {
+        let shown = self.path(id).filter(|path| body.not_null.remove(path));
+        let ty = self.value(body, id);
+        body.not_null.extend(shown);
+        ty
+    }
+
+    /// Records that `path`, declared as `declared`, now holds the value of
+    /// the expression `value`.
+    // types #optional
+    pub(super) fn given(&self, body: &mut Body, path: Option<Path>, declared: Type, value: ExprId) {
+        let Some(path) = path else {
+            return;
+        };
+        body.not_null.retain(|known| !known.is_within(&path));
+        let found = self.exprs.get(&value).map(|&ty| self.resolve(ty));
+        let may_be_null = matches!(
+            found,
+            None | Some(Type::Optional(_) | Type::Null | Type::Error)
+        );
+        if !may_be_null && matches!(self.resolve(declared), Type::Optional(_)) {
+            body.not_null.insert(path);
+        }
+    }
+
+    /// Records that a call was given `args`. The function can change the
+    /// fields of each object it is lent.
+    // ownership #5
+    pub(super) fn lent(&self, body: &mut Body, args: &[Argument]) {
+        let lent = args
+            .iter()
+            .filter_map(|argument| self.lent_path(argument.value));
+        let changes = Changes {
+            assigned: Vec::new(),
+            lent: lent.collect(),
+        };
+        body.not_null.retain(|path| !changes.reach(path));
+    }
+
+    /// Forgets, in front of a loop, what any part of the loop can change:
+    /// each part can run after all the others have. Returns what is still
+    /// known, which holds at every point of the loop and after it.
+    // ownership #5
+    pub(super) fn before_loop(
+        &self,
+        body: &mut Body,
+        parts: &[Option<ExprId>],
+        inner: StmtId,
+    ) -> NotNull {
+        let mut changes = Changes::default();
+        for &part in parts.iter().flatten() {
+            self.changes_in_expr(part, &mut changes);
+        }
+        self.changes_in_stmt(inner, &mut changes);
+        body.not_null.retain(|path| !changes.reach(path));
+        body.not_null.clone()
+    }
+
+    /// What `condition` shows once it has been worked out.
+    // types #optional
+    pub(super) fn shown(&self, condition: ExprId) -> Shown {
+        let mut shown = self.shown_by(condition);
+        let mut changes = Changes::default();
+        self.changes_in_expr(condition, &mut changes);
+        shown.when_true.retain(|path| !changes.reach(path));
+        shown.when_false.retain(|path| !changes.reach(path));
+        shown
+    }
+
+    fn shown_by(&self, id: ExprId) -> Shown {
+        let paths = |path: Option<Path>| path.into_iter().collect::<Vec<_>>();
+        match self.tree.expr(id) {
+            Expr::Binary {
+                op: op @ (BinaryOp::Equal | BinaryOp::NotEqual),
+                left,
+                right,
+            } => {
+                let compared = match (self.tree.expr(*left), self.tree.expr(*right)) {
+                    (_, Expr::Null) => self.path(*left),
+                    (Expr::Null, _) => self.path(*right),
+                    _ => None,
+                };
+                if *op == BinaryOp::NotEqual {
+                    Shown {
+                        when_true: paths(compared),
+                        when_false: Vec::new(),
+                    }
+                } else {
+                    Shown {
+                        when_true: Vec::new(),
+                        when_false: paths(compared),
+                    }
+                }
+            }
+            Expr::Binary {
+                op: op @ (BinaryOp::And | BinaryOp::Or),
+                left,
+                right,
+            } => {
+                let (left, right) = (self.shown_by(*left), self.shown_by(*right));
+                let either = |mut first: Vec<Path>, second: Vec<Path>| {
+                    first.extend(second);
+                    first
+                };
+                let both = |mut first: Vec<Path>, second: Vec<Path>| {
+                    first.retain(|path| second.contains(path));
+                    first
+                };
+                if *op == BinaryOp::And {
+                    Shown {
+                        when_true: either(left.when_true, right.when_true),
+                        when_false: both(left.when_false, right.when_false),
+                    }
+                } else {
+                    Shown {
+                        when_true: both(left.when_true, right.when_true),
+                        when_false: either(left.when_false, right.when_false),
+                    }
+                }
+            }
+            Expr::Unary {
+                op: UnaryOp::Not,
+                operand,
+            } => {
+                let operand = self.shown_by(*operand);
+                Shown {
+                    when_true: operand.when_false,
+                    when_false: operand.when_true,
+                }
+            }
+            // types #conditions
+            Expr::Name(_) | Expr::Member { .. } => Shown {
+                when_true: paths(self.path(id)),
+                when_false: Vec::new(),
+            },
+            _ => Shown::default(),
+        }
+    }
+
+    fn changes_in_stmt(&self, id: StmtId, changes: &mut Changes) {
+        match self.tree.stmt(id) {
+            Stmt::Error
+            | Stmt::Empty
+            | Stmt::Break
+            | Stmt::Continue
+            | Stmt::Import(_)
+            | Stmt::ExportList { .. } => {}
+            Stmt::Expr(expr) => self.changes_in_expr(*expr, changes),
+            Stmt::Block(stmts) | Stmt::Unsafe(stmts) => {
+                for &stmt in stmts {
+                    self.changes_in_stmt(stmt, changes);
+                }
+            }
+            Stmt::Item(item) => {
+                if let ItemKind::Variable { declarators, .. } = &item.kind {
+                    for init in declarators.iter().filter_map(|declarator| declarator.init) {
+                        self.changes_in_expr(init, changes);
+                    }
+                }
+            }
+            Stmt::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.changes_in_expr(*condition, changes);
+                self.changes_in_stmt(*then, changes);
+                if let Some(otherwise) = otherwise {
+                    self.changes_in_stmt(*otherwise, changes);
+                }
+            }
+            Stmt::For {
+                init,
+                condition,
+                step,
+                body,
+            } => {
+                if let Some(init) = init {
+                    self.changes_in_stmt(*init, changes);
+                }
+                for &part in [condition, step].into_iter().flatten() {
+                    self.changes_in_expr(part, changes);
+                }
+                self.changes_in_stmt(*body, changes);
+            }
+            Stmt::ForOf { iterable, body, .. } => {
+                self.changes_in_expr(*iterable, changes);
+                self.changes_in_stmt(*body, changes);
+            }
+            Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
+                self.changes_in_expr(*condition, changes);
+                self.changes_in_stmt(*body, changes);
+            }
+            Stmt::Switch { subject, cases } => {
+                self.changes_in_expr(*subject, changes);
+                for case in cases {
+                    if let Some(test) = case.test {
+                        self.changes_in_expr(test, changes);
+                    }
+                    for &stmt in &case.body {
+                        self.changes_in_stmt(stmt, changes);
+                    }
+                }
+            }
+            Stmt::Return(value) => {
+                if let Some(value) = value {
+                    self.changes_in_expr(*value, changes);
+                }
+            }
+        }
+    }
+
+    fn changes_in_expr(&self, id: ExprId, changes: &mut Changes) {
+        match self.tree.expr(id) {
+            Expr::Error
+            | Expr::Name(_)
+            | Expr::This
+            | Expr::Null
+            | Expr::Bool(_)
+            | Expr::Number(_)
+            | Expr::String(_) => {}
+            Expr::Template { values, .. } => {
+                for &value in values {
+                    self.changes_in_expr(value, changes);
+                }
+            }
+            Expr::Array(elements) => {
+                for element in elements {
+                    self.changes_in_expr(element.value, changes);
+                }
+            }
+            Expr::Object(properties) => {
+                for property in properties {
+                    match &property.node {
+                        Property::Field { name, value } => {
+                            if let PropertyName::Computed(name) = name {
+                                self.changes_in_expr(*name, changes);
+                            }
+                            self.changes_in_expr(*value, changes);
+                        }
+                        Property::Spread(value) => self.changes_in_expr(*value, changes),
+                        Property::Shorthand { .. } => {}
+                        Property::Method { function, .. } => {
+                            self.changes_in_function(*function, changes);
+                        }
+                    }
+                }
+            }
+            Expr::Function(function) => self.changes_in_function(*function, changes),
+            Expr::Unary {
+                op: UnaryOp::Increment | UnaryOp::Decrement,
+                operand,
+            }
+            | Expr::Postfix {
+                op: PostfixOp::Increment | PostfixOp::Decrement,
+                operand,
+            } => self.changes_in_target(*operand, changes),
+            Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => {
+                self.changes_in_expr(*operand, changes);
+            }
+            Expr::Binary { left, right, .. } => {
+                self.changes_in_expr(*left, changes);
+                self.changes_in_expr(*right, changes);
+            }
+            Expr::Assign { target, value, .. } => {
+                self.changes_in_target(*target, changes);
+                self.changes_in_expr(*value, changes);
+            }
+            Expr::Conditional {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.changes_in_expr(*condition, changes);
+                self.changes_in_expr(*then, changes);
+                self.changes_in_expr(*otherwise, changes);
+            }
+            Expr::As { value, .. } => self.changes_in_expr(*value, changes),
+            Expr::Catch { call, handler } => {
+                self.changes_in_expr(*call, changes);
+                match handler {
+                    CatchHandler::Fallback(value) => self.changes_in_expr(*value, changes),
+                    CatchHandler::Block { body, .. } => self.changes_in_stmt(*body, changes),
+                    CatchHandler::Arrow(function) => self.changes_in_function(*function, changes),
+                }
+            }
+            Expr::Member { object, .. } => self.changes_in_expr(*object, changes),
+            Expr::Index { object, index, .. } => {
+                self.changes_in_expr(*object, changes);
+                self.changes_in_expr(*index, changes);
+            }
+            Expr::Call { callee, args, .. } | Expr::New { callee, args, .. } => {
+                // A method can change the object it is called on.
+                if let Expr::Member { object, .. } = self.tree.expr(*callee) {
+                    changes.lent.extend(self.lent_path(*object));
+                }
+                self.changes_in_expr(*callee, changes);
+                for argument in args {
+                    changes.lent.extend(self.lent_path(argument.value));
+                    self.changes_in_expr(argument.value, changes);
+                }
+            }
+        }
+    }
+
+    fn changes_in_target(&self, target: ExprId, changes: &mut Changes) {
+        match self.path(target) {
+            Some(path) => changes.assigned.push(path),
+            None => self.changes_in_expr(target, changes),
+        }
+    }
+
+    fn changes_in_function(&self, function: FunctionId, changes: &mut Changes) {
+        match self.tree.function(function).body {
+            FunctionBody::Block(body) => self.changes_in_stmt(body, changes),
+            FunctionBody::Expr(body) => self.changes_in_expr(body, changes),
+            FunctionBody::None => {}
+        }
+    }
+}

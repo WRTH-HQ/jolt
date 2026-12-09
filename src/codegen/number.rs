@@ -30,7 +30,13 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Stops the program with `bug` unless `fine` holds. `what` is the
     /// first line of the message.
-    fn guard(&mut self, fine: IntValue<'ctx>, bug: Bug, span: Span, what: &str) -> Built<()> {
+    pub(super) fn guard(
+        &mut self,
+        fine: IntValue<'ctx>,
+        bug: Bug,
+        span: Span,
+        what: &str,
+    ) -> Built<()> {
         let function = self.function();
         let stop = self.context.append_basic_block(function, "stop");
         let go = self.context.append_basic_block(function, "go");
@@ -48,7 +54,8 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Turns `value` into the type it is used as: an integer into a
-    /// `number` or a wider integer. Neither can fail.
+    /// `number` or a wider integer, and a value or `null` into an optional.
+    /// None of these can fail.
     pub(super) fn widen(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -63,7 +70,12 @@ impl<'ctx> Generator<'ctx, '_> {
             (Type::Integer(from), Type::Integer(to)) => {
                 Ok(self.resize(value.into_int_value(), from, to)?.into())
             }
-            _ => unreachable!("the checker widens only integers"),
+            (Type::Null, Type::Optional(_)) => Ok(self.null(to)),
+            (_, Type::Optional(optional)) => {
+                let value = self.widen(value, from, self.types.inner(optional))?;
+                self.some(value, to)
+            }
+            _ => unreachable!("the checker widens only integers and into optionals"),
         }
     }
 

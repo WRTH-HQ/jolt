@@ -92,16 +92,24 @@ impl Checker<'_> {
     pub(super) fn joined(&mut self, place: &str, parts: &[Side]) -> Type {
         let mut ty = Type::String;
         for &(id, part) in parts {
-            if !matches!(self.resolve(part), Type::Object(_)) {
+            let part = self.resolve(part);
+            if !matches!(part, Type::Object(_) | Type::Optional(_) | Type::Null) {
                 continue;
             }
             let described = self.described(part);
-            self.diagnostics.push(Diagnostic::new(
+            let mut diagnostic = Diagnostic::new(
                 ErrorName::InvalidOperand,
                 format!("{place} takes a string, a number or a `boolean`, and this is {described}"),
                 self.tree.expr_span(id),
                 format!("this is {described}"),
-            ));
+            );
+            // types #optional
+            if let Type::Optional(_) = part {
+                let help =
+                    "`??` gives a value to use in place of `null`, as in `name ?? \"nobody\"`";
+                diagnostic = diagnostic.with_help(help.to_owned());
+            }
+            self.diagnostics.push(diagnostic);
             ty = Type::Error;
         }
         ty
