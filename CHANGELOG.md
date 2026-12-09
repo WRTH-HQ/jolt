@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.49
+
+A `? :` or `??` between two objects that have a name is now reported once
+where it is assigned or returned. It was reported a second time as a move
+of the same value.
+
+fix:
+- report a moved value with an error once (56a3699)
+
+test:
+- one error for a choice between named objects (dbbae1d)
+
 ## v0.1.48
 
 `console.error`, `console.warn`, `console.info` and `console.debug` are
