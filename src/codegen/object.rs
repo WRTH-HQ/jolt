@@ -307,7 +307,12 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Prints `value`, which holds an object, as `console.log` writes it.
     // objects #printing
-    pub(super) fn log_object(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+    pub(super) fn log_object(
+        &mut self,
+        stream: IntValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<()> {
         let call = self
             .builder
             .build_call(self.runtime.shown_new, &[], "shown")?;
@@ -317,7 +322,8 @@ impl<'ctx> Generator<'ctx, '_> {
             .into_pointer_value();
         self.show(shown, value, ty, 0)?;
         let print = self.runtime.console_log_shown;
-        self.builder.build_call(print, &[shown.into()], "")?;
+        self.builder
+            .build_call(print, &[stream.into(), shown.into()], "")?;
         Ok(())
     }
 

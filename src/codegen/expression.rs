@@ -582,8 +582,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
                 Ok(call.try_as_basic_value().basic())
             }
-            Expr::Member { object, .. } if self.names.definition(*object) == console => {
-                self.console_log(args)?;
+            Expr::Member { object, name, .. } if self.names.definition(*object) == console => {
+                self.console_log(self.tree.text(name.symbol), args)?;
                 Ok(None)
             }
             Expr::Member { object, .. } => {
@@ -599,7 +599,15 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    fn console_log(&mut self, args: &[Argument]) -> Built<()> {
+    /// Writes the line of `console.log(args)`, or of the call named
+    /// `method` that writes one as it does.
+    // projects #the-program-entry
+    fn console_log(&mut self, method: &str, args: &[Argument]) -> Built<()> {
+        let stream = match method {
+            "error" | "warn" => 2,
+            _ => 1,
+        };
+        let stream = self.context.i32_type().const_int(stream, false);
         // Every argument is worked out before anything is printed, so a
         // call inside an argument prints its own line first.
         let mut values = Vec::new();
@@ -618,35 +626,35 @@ impl<'ctx> Generator<'ctx, '_> {
         for (index, (id, value, ty)) in values.into_iter().enumerate() {
             if index > 0 {
                 self.builder
-                    .build_call(self.runtime.console_log_space, &[], "")?;
+                    .build_call(self.runtime.console_log_space, &[stream.into()], "")?;
             }
             let value = match value {
                 Some(value) => value,
                 None => self.value(id)?,
             };
-            self.log(value, ty)?;
+            self.log(stream, value, ty)?;
             self.release(value, ty)?;
         }
         self.builder
-            .build_call(self.runtime.console_log_end, &[], "")?;
+            .build_call(self.runtime.console_log_end, &[stream.into()], "")?;
         Ok(())
     }
 
-    /// Prints one argument of `console.log`. What a union holds is
-    /// printed as a value of that type on its own is.
-    fn log(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+    /// Prints one argument of `console.log` to `stream`. What a union
+    /// holds is printed as a value of that type on its own is.
+    fn log(&mut self, stream: IntValue<'ctx>, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         match ty {
-            Type::Object(_) => self.log_object(value, ty),
+            Type::Object(_) => self.log_object(stream, value, ty),
             Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {
-                generator.log(inside, member)
+                generator.log(stream, inside, member)
             }),
             Type::Optional(_) if self.is_lent(ty) => self.by_presence(
                 value,
                 ty,
-                |generator, inside, inner| generator.log(inside, inner),
-                |generator| generator.log(value, Type::Null),
+                |generator, inside, inner| generator.log(stream, inside, inner),
+                |generator| generator.log(stream, value, Type::Null),
             ),
-            _ => self.write(self.runtime.console_log, &[], value, ty),
+            _ => self.write(self.runtime.console_log, &[stream.into()], value, ty),
         }
     }
 }

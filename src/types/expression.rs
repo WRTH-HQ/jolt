@@ -940,9 +940,8 @@ impl Checker<'_> {
                 optional: false,
             } if self.names.definition(*object) == Some(Definition::Global(Global::Console)) => {
                 match self.tree.text(name.symbol) {
-                    "log" => self.console_log(body, args),
-                    member @ ("debug" | "error" | "info" | "warn") => {
-                        self.unbuilt(name.span, &format!("`console.{member}`"))
+                    method @ ("log" | "debug" | "error" | "info" | "warn") => {
+                        self.console_log(body, method, args)
                     }
                     member => {
                         self.diagnostics.push(Diagnostic::new(
@@ -1113,7 +1112,10 @@ impl Checker<'_> {
             .push(diagnostic.with_secondary(self.function_span(function), declared));
     }
 
-    fn console_log(&mut self, body: &mut Body, args: &[Argument]) -> Type {
+    /// Checks `console.log(args)`, or the call named `method` that takes
+    /// what it does.
+    // projects #the-program-entry
+    fn console_log(&mut self, body: &mut Body, method: &str, args: &[Argument]) -> Type {
         for argument in args {
             let span = self.tree.expr_span(argument.value);
             if argument.spread {
@@ -1123,7 +1125,7 @@ impl Checker<'_> {
             self.value(body, argument.value);
         }
         if let [first, _, ..] = args {
-            self.no_format_in_log(first.value);
+            self.no_format_in_log(method, first.value);
         }
         self.read_when_printed(args);
         Type::Void

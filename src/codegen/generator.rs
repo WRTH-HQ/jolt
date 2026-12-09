@@ -200,9 +200,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             }
         };
         let one_pointer = nothing.fn_type(&[pointer.into()], false);
+        let stream = context.i32_type();
+        let to_stream = nothing.fn_type(&[stream.into()], false);
         let runtime = Runtime {
-            console_log: writers("jolt_console_log", &[]),
-            console_log_shown: declare("jolt_console_log_shown", one_pointer),
+            console_log: writers("jolt_console_log", &[stream.into()]),
+            console_log_shown: declare(
+                "jolt_console_log_shown",
+                nothing.fn_type(&[stream.into(), pointer.into()], false),
+            ),
             shown_new: declare("jolt_shown_new", pointer.fn_type(&[], false)),
             shown_open: declare("jolt_shown_open", one_pointer),
             shown_field: declare(
@@ -213,8 +218,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             shown_add: writers("jolt_shown_add", &[pointer.into()]),
             shown_add_null: declare("jolt_shown_add_null", one_pointer),
             shown_add_hidden: declare("jolt_shown_add_hidden", one_pointer),
-            console_log_space: declare("jolt_console_log_space", nothing.fn_type(&[], false)),
-            console_log_end: declare("jolt_console_log_end", nothing.fn_type(&[], false)),
+            console_log_space: declare("jolt_console_log_space", to_stream),
+            console_log_end: declare("jolt_console_log_end", to_stream),
             number_power: declare(
                 "jolt_number_power",
                 number.fn_type(&[number.into(), number.into()], false),

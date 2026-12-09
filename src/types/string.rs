@@ -48,15 +48,15 @@ impl Checker<'_> {
     /// The text may be joined from pieces written in the call, and each
     /// result of a `? :` is looked at as the first argument would be.
     // projects #the-program-entry
-    pub(super) fn no_format_in_log(&mut self, first: ExprId) {
+    pub(super) fn no_format_in_log(&mut self, method: &str, first: ExprId) {
         let mut pieces = Vec::new();
-        self.written_text(first, &mut pieces);
+        self.written_text(method, first, &mut pieces);
         let mut run: Vec<WrittenText> = Vec::new();
         for piece in pieces.into_iter().chain([None]) {
             match piece {
                 Some(piece) => run.push(piece),
                 None => {
-                    if self.format_in_run(&run) {
+                    if self.format_in_run(method, &run) {
                         return;
                     }
                     run.clear();
@@ -67,7 +67,7 @@ impl Checker<'_> {
 
     /// The pieces of text that `id` joins, in order, with `None` where a
     /// value that is not written out comes between them.
-    fn written_text(&mut self, id: ExprId, pieces: &mut Vec<Option<WrittenText>>) {
+    fn written_text(&mut self, method: &str, id: ExprId, pieces: &mut Vec<Option<WrittenText>>) {
         match self.tree.expr(id) {
             Expr::String(symbol) => {
                 let written = self.tree.text(*symbol).to_owned();
@@ -90,7 +90,7 @@ impl Checker<'_> {
                         text,
                     }));
                     if let Some(&value) = values.get(index) {
-                        self.written_text(value, pieces);
+                        self.written_text(method, value, pieces);
                     }
                 }
             }
@@ -100,15 +100,15 @@ impl Checker<'_> {
                 right,
             } => {
                 let (left, right) = (*left, *right);
-                self.written_text(left, pieces);
-                self.written_text(right, pieces);
+                self.written_text(method, left, pieces);
+                self.written_text(method, right, pieces);
             }
             Expr::Conditional {
                 then, otherwise, ..
             } => {
                 let (then, otherwise) = (*then, *otherwise);
-                self.no_format_in_log(then);
-                self.no_format_in_log(otherwise);
+                self.no_format_in_log(method, then);
+                self.no_format_in_log(method, otherwise);
                 pieces.push(None);
             }
             _ => pieces.push(None),
@@ -117,7 +117,7 @@ impl Checker<'_> {
 
     /// Reports the first `%d` or the like in the text that `run` joins.
     /// Returns whether there is one.
-    fn format_in_run(&mut self, run: &[WrittenText]) -> bool {
+    fn format_in_run(&mut self, method: &str, run: &[WrittenText]) -> bool {
         let joined: String = run.iter().map(|piece| piece.text.as_str()).collect();
         let Some(at) = format_at(&joined) else {
             return false;
@@ -146,17 +146,19 @@ impl Checker<'_> {
             }
         };
         let help = if format == "%%" {
-            "write one `%`: `console.log` writes each `%` of the text"
+            format!("write one `%`: `console.{method}` writes each `%` of the text")
         } else {
-            "put the value in the text with `${}`, between backticks: `${count} items`"
+            "put the value in the text with `${}`, between backticks: `${count} items`".to_owned()
         };
         let diagnostic = Diagnostic::new(
             ErrorName::FormatInLog,
-            format!("`console.log` writes `{format}` as it is, and no argument takes its place"),
+            format!(
+                "`console.{method}` writes `{format}` as it is, and no argument takes its place"
+            ),
             span,
             label.to_owned(),
         );
-        self.diagnostics.push(diagnostic.with_help(help.to_owned()));
+        self.diagnostics.push(diagnostic.with_help(help));
         true
     }
 
