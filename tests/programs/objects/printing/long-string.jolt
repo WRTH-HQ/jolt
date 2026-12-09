@@ -1,0 +1,13 @@
+// objects #printing: a string too long for its line is cut at its line breaks
+function main() {
+  const text = "the first line of a text that is too long for one line\nits second line\nand the last";
+  // prints: {
+  // prints:   text: 'the first line of a text that is too long for one line\n' +
+  // prints:     'its second line\n' +
+  // prints:     'and the last',
+  // prints:   pages: 1
+  // prints: }
+  console.log({ text, pages: 1 });
+  // prints: { text: 'short\nlines' }
+  console.log({ text: "short\nlines" });
+}

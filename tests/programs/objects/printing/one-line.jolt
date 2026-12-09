@@ -1,0 +1,14 @@
+// objects #printing: a short object is written on one line
+type User = { name: string; age: number; nickname: string? };
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  // prints: { name: 'ada', age: 36, nickname: null }
+  console.log(user);
+  // prints: user { name: 'ada', age: 36, nickname: null } 1
+  console.log("user", user, 1);
+  // prints: { at: { x: 1, y: 2 }, visible: true }
+  console.log({ at: { x: 1, y: 2 }, visible: true });
+  // prints: {}
+  console.log({});
+}

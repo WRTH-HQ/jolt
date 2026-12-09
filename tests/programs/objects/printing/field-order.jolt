@@ -1,0 +1,15 @@
+// objects #printing: fields are in the order the first type in the file lists them
+function early() {
+  console.log({ y: 2, x: 1 });
+}
+
+type Flipped = { y: number; x: number };
+type Point = { x: number; y: number };
+
+function main() {
+  // prints: { y: 2, x: 1 }
+  early();
+  const point: Point = { x: 3, y: 4 };
+  // prints: { y: 4, x: 3 }
+  console.log(point);
+}
