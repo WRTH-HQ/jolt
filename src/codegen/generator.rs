@@ -108,13 +108,13 @@ pub(super) struct Writers<'ctx> {
     pub string: FunctionValue<'ctx>,
 }
 
-/// A loop around the statement being written.
-pub(super) struct Loop<'ctx> {
-    /// Where a `continue` jumps to.
-    pub next: inkwell::basic_block::BasicBlock<'ctx>,
+/// A loop or a `switch` around the statement being written.
+pub(super) struct Breakable<'ctx> {
+    /// Where a `continue` jumps to. `None` for a `switch`.
+    pub next: Option<inkwell::basic_block::BasicBlock<'ctx>>,
     /// Where a `break` jumps to.
     pub end: inkwell::basic_block::BasicBlock<'ctx>,
-    /// How many scopes are open around the loop's body.
+    /// How many scopes are open around it.
     pub depth: usize,
 }
 
@@ -135,8 +135,9 @@ pub(super) struct Generator<'ctx, 'p> {
     pub functions: HashMap<FunctionId, FunctionValue<'ctx>>,
     /// Where each variable of the function being written is kept.
     pub variables: HashMap<VariableId, PointerValue<'ctx>>,
-    /// The loops around the statement being written, innermost last.
-    pub loops: Vec<Loop<'ctx>>,
+    /// The loops and `switch` statements around the statement being
+    /// written, innermost last.
+    pub breakables: Vec<Breakable<'ctx>>,
     /// The open scopes, innermost last, each with the places and types of
     /// its variables that hold a string.
     pub scopes: Vec<Vec<(PointerValue<'ctx>, Type)>>,
@@ -226,7 +227,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             string_type: context.struct_type(&[pointer.into(), size_type.into()], false),
             functions: HashMap::new(),
             variables: HashMap::new(),
-            loops: Vec::new(),
+            breakables: Vec::new(),
             scopes: Vec::new(),
             module,
         }

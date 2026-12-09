@@ -1,9 +1,9 @@
 //! LLVM code for statements.
 
-use crate::syntax::{Declarator, Expr, ExprId, ItemKind, Stmt, StmtId};
+use crate::syntax::{Case, Declarator, Expr, ExprId, ItemKind, Stmt, StmtId};
 use crate::types::Type;
 
-use super::generator::{Built, Generator, Loop};
+use super::generator::{Breakable, Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn stmt(&mut self, id: StmtId) -> Built<()> {
@@ -78,30 +78,27 @@ impl<'ctx> Generator<'ctx, '_> {
                     None => self.builder.build_return(None)?,
                 };
             }
+            Stmt::Switch { subject, cases } => self.switch(*subject, cases)?,
             Stmt::Break => {
-                let Loop { end, depth, .. } = *self.innermost_loop();
+                let innermost = self.breakables.last();
+                let innermost = innermost.expect("the checker accepts `break` only inside one");
+                let (end, depth) = (innermost.end, innermost.depth);
                 self.release_scopes_from(depth)?;
                 self.builder.build_unconditional_branch(end)?;
             }
             Stmt::Continue => {
-                let Loop { next, depth, .. } = *self.innermost_loop();
+                let mut loops = self.breakables.iter().rev();
+                let innermost = loops.find_map(|around| Some((around.next?, around.depth)));
+                let (next, depth) =
+                    innermost.expect("the checker accepts `continue` only in a loop");
                 self.release_scopes_from(depth)?;
                 self.builder.build_unconditional_branch(next)?;
             }
-            Stmt::Unsafe(_)
-            | Stmt::ForOf { .. }
-            | Stmt::Switch { .. }
-            | Stmt::Import(_)
-            | Stmt::ExportList { .. } => {
+            Stmt::Unsafe(_) | Stmt::ForOf { .. } | Stmt::Import(_) | Stmt::ExportList { .. } => {
                 unreachable!("the checker reports this statement as not built")
             }
         }
         Ok(())
-    }
-
-    fn innermost_loop(&self) -> &Loop<'ctx> {
-        let innermost = self.loops.last();
-        innermost.expect("the checker accepts `break` and `continue` only in a loop")
     }
 
     /// Whether a `return` gives the object a variable of the function
@@ -204,13 +201,13 @@ impl<'ctx> Generator<'ctx, '_> {
         }
 
         self.builder.position_at_end(body_block);
-        self.loops.push(Loop {
-            next: step_block,
+        self.breakables.push(Breakable {
+            next: Some(step_block),
             end,
             depth: self.scopes.len(),
         });
         self.scoped(body)?;
-        self.loops.pop();
+        self.breakables.pop();
         if !self.ended() {
             self.builder.build_unconditional_branch(step_block)?;
         }
@@ -221,6 +218,69 @@ impl<'ctx> Generator<'ctx, '_> {
         }
         self.builder.build_unconditional_branch(test_block)?;
 
+        self.builder.position_at_end(end);
+        Ok(())
+    }
+
+    // basics #switch
+    fn switch(&mut self, subject: ExprId, cases: &[Case]) -> Built<()> {
+        let function = self.function();
+        let ty = self.types.used_as(subject);
+        let llvm = self.llvm_type(ty);
+        let depth = self.scopes.len();
+        // The value lives in a scope of its own, so that every way out of
+        // the `switch` lets go of it.
+        self.enter();
+        let value = self.value(subject)?;
+        let place = self.room(ty)?;
+        self.builder.build_store(place, value)?;
+        self.own(place, ty);
+
+        let bodies: Vec<_> = cases
+            .iter()
+            .map(|_| self.context.append_basic_block(function, "case"))
+            .collect();
+        let after = self.context.append_basic_block(function, "after");
+        let end = self.context.append_basic_block(function, "end");
+
+        for (case, &body) in cases.iter().zip(&bodies) {
+            let Some(test) = case.test else {
+                continue;
+            };
+            let tested = self.value(test)?;
+            let switched = self.builder.build_load(llvm, place, "switched")?;
+            let equal = self.equal(ty, switched, tested, true)?;
+            self.release(tested, ty)?;
+            let next = self.context.append_basic_block(function, "next");
+            self.builder.build_conditional_branch(equal, body, next)?;
+            self.builder.position_at_end(next);
+        }
+        let default = cases.iter().position(|case| case.test.is_none());
+        let unmatched = default.map_or(after, |index| bodies[index]);
+        self.builder.build_unconditional_branch(unmatched)?;
+
+        self.breakables.push(Breakable {
+            next: None,
+            end,
+            depth,
+        });
+        for (index, case) in cases.iter().enumerate() {
+            self.builder.position_at_end(bodies[index]);
+            self.enter();
+            for &stmt in &case.body {
+                self.stmt(stmt)?;
+            }
+            self.leave()?;
+            if !self.ended() {
+                let following = bodies.get(index + 1).copied().unwrap_or(after);
+                self.builder.build_unconditional_branch(following)?;
+            }
+        }
+        self.breakables.pop();
+
+        self.builder.position_at_end(after);
+        self.leave()?;
+        self.builder.build_unconditional_branch(end)?;
         self.builder.position_at_end(end);
         Ok(())
     }

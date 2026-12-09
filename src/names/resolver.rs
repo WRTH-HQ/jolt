@@ -330,21 +330,15 @@ impl Resolver<'_> {
                 self.body(*body);
                 self.expr(*condition);
             }
+            // basics #switch
             Stmt::Switch { subject, cases } => {
                 self.expr(*subject);
-                self.scopes.push();
-                for case in cases {
-                    self.declare_ahead(&case.body);
-                }
                 for case in cases {
                     if let Some(test) = case.test {
                         self.expr(test);
                     }
-                    for &stmt in &case.body {
-                        self.stmt(stmt);
-                    }
+                    self.block(&case.body);
                 }
-                self.scopes.pop();
             }
             Stmt::Return(value) => {
                 if let Some(value) = value {

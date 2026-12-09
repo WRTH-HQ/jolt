@@ -3,16 +3,29 @@
 use std::mem;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::literal;
 use crate::source::Span;
 use crate::syntax::{
-    Declarator, Expr, ExprId, Item, ItemKind, Pattern, Stmt, StmtId, VariableKind,
+    Case, Declarator, Expr, ExprId, Item, ItemKind, Pattern, Place, Stmt, StmtId, UnaryOp,
+    VariableKind,
 };
 
-use super::checker::{Body, Checker};
+use super::checker::{Body, Breakable, Checker};
 use super::expression::Asked;
 use super::narrowing::{NotNull, Path, Shown};
 use super::object::Taker;
 use super::ty::Type;
+
+/// What a `case` written as a literal holds.
+#[derive(PartialEq)]
+enum CaseValue {
+    Whole(i128),
+    /// The bits of a number that is not whole.
+    Fraction(u64),
+    String(String),
+    Boolean(bool),
+    Null,
+}
 
 impl Checker<'_> {
     /// Checks a statement. Returns whether the statement after it can run.
@@ -110,21 +123,31 @@ impl Checker<'_> {
                 false
             }
             Stmt::Break => {
-                match body.loops.last_mut() {
-                    Some(left) => *left = true,
-                    None => self.outside_loop(ErrorName::BreakOutsideLoop, span, "break"),
+                match body.breakables.last_mut() {
+                    Some(innermost) => innermost.left = true,
+                    None => self.outside(
+                        ErrorName::BreakOutsideLoop,
+                        span,
+                        "`break` is used outside a loop or a `switch`",
+                        "there is no loop or `switch` around this",
+                    ),
                 }
                 false
             }
             Stmt::Continue => {
-                if body.loops.is_empty() {
-                    self.outside_loop(ErrorName::ContinueOutsideLoop, span, "continue");
+                if !body.breakables.iter().any(|around| around.is_loop) {
+                    self.outside(
+                        ErrorName::ContinueOutsideLoop,
+                        span,
+                        "`continue` is used outside a loop",
+                        "there is no loop around this",
+                    );
                 }
                 false
             }
             Stmt::Unsafe(_) => self.unbuilt_statement(span, "unsafe", "`unsafe` blocks"),
             Stmt::ForOf { .. } => self.unbuilt_statement(span, "for", "`for...of` loops"),
-            Stmt::Switch { .. } => self.unbuilt_statement(span, "switch", "`switch`"),
+            Stmt::Switch { subject, cases } => self.switch(body, id, *subject, cases),
             Stmt::Import(_) => self.unbuilt_statement(span, "import", "imports"),
             Stmt::ExportList { .. } => self.unbuilt_statement(span, "export", "export lists"),
         }
@@ -139,9 +162,12 @@ impl Checker<'_> {
 
     /// Checks the body of a loop. Returns whether a `break` leaves the loop.
     fn loop_body(&mut self, body: &mut Body, inner: StmtId) -> bool {
-        body.loops.push(false);
+        body.breakables.push(Breakable {
+            is_loop: true,
+            left: false,
+        });
         self.stmt(body, inner);
-        body.loops.pop().expect("pushed above")
+        body.breakables.pop().expect("pushed above").left
     }
 
     /// Sets what is known after a loop: `known`, which the loop cannot
@@ -160,13 +186,131 @@ impl Checker<'_> {
     }
 
     // basics #loops
-    fn outside_loop(&mut self, name: ErrorName, span: Span, word: &str) {
+    fn outside(&mut self, name: ErrorName, span: Span, message: &str, label: &str) {
         self.diagnostics.push(Diagnostic::new(
             name,
-            format!("`{word}` is used outside a loop"),
+            message.to_owned(),
             span,
-            "there is no loop around this".to_owned(),
+            label.to_owned(),
         ));
+    }
+
+    /// Checks a `switch`. Returns whether the statement after it can run.
+    // basics #switch
+    fn switch(&mut self, body: &mut Body, id: StmtId, subject: ExprId, cases: &[Case]) -> bool {
+        let tree = self.tree;
+        let subject_span = tree.expr_span(subject);
+        let mut subject_ty = self.value(body, subject);
+        if self.holds_object(self.resolve(subject_ty)) {
+            subject_ty = self.unbuilt(subject_span, "`switch` on an object");
+        }
+        // A case starts after any of the values, and after the case in
+        // front of it or straight from the top.
+        let known = self.before_switch(body, id);
+        body.breakables.push(Breakable {
+            is_loop: false,
+            left: false,
+        });
+        let mut values: Vec<(CaseValue, Span)> = Vec::new();
+        let mut default = None;
+        let mut runs_off_end = true;
+        for case in cases {
+            match case.test {
+                Some(test) => {
+                    let fits = self.expect(body, test, subject_ty, |described| {
+                        (subject_span, format!("the `switch` is on {described}"))
+                    });
+                    if fits {
+                        self.check_case_is_new(test, &mut values);
+                    }
+                }
+                None => {
+                    let Place(span) = case.place;
+                    if let Some(first) = default.replace(span) {
+                        self.second_default(span, first);
+                    }
+                }
+            }
+            body.not_null.clone_from(&known);
+            runs_off_end = true;
+            for &stmt in &case.body {
+                runs_off_end &= self.stmt(body, stmt);
+            }
+        }
+        body.not_null = known;
+        let left = body.breakables.pop().expect("pushed above").left;
+        left || runs_off_end || default.is_none()
+    }
+
+    /// Reports a `case` whose literal an earlier case of the `switch`
+    /// holds, and remembers the literal of any other.
+    // basics #switch
+    fn check_case_is_new(&mut self, test: ExprId, values: &mut Vec<(CaseValue, Span)>) {
+        let Some(value) = self.case_value(test) else {
+            return;
+        };
+        let span = self.tree.expr_span(test);
+        let Some(&(_, first)) = values.iter().find(|(earlier, _)| *earlier == value) else {
+            values.push((value, span));
+            return;
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::DuplicateCase,
+                "this `case` holds the value of an earlier one".to_owned(),
+                span,
+                "this case can never run".to_owned(),
+            )
+            .with_secondary(first, "the first case with this value".to_owned()),
+        );
+    }
+
+    /// The value of a `case` that is written as a literal.
+    fn case_value(&self, test: ExprId) -> Option<CaseValue> {
+        let tree = self.tree;
+        if let Some(&whole) = self.literals.get(&test) {
+            return Some(CaseValue::Whole(whole));
+        }
+        let (negative, written) = match tree.expr(test) {
+            Expr::Unary {
+                op: UnaryOp::Negate,
+                operand,
+            } => (true, *operand),
+            _ => (false, test),
+        };
+        match tree.expr(written) {
+            Expr::Number(symbol) => {
+                let value = literal::number(tree.text(*symbol));
+                let value = if negative { -value } else { value };
+                // `1.0` and `1` are one value, and so are `0` and `-0`.
+                let whole = value as i128;
+                Some(if whole as f64 == value {
+                    CaseValue::Whole(whole)
+                } else {
+                    CaseValue::Fraction(value.to_bits())
+                })
+            }
+            Expr::String(symbol) if !negative => {
+                let text = literal::string(tree.text(*symbol)).ok()?;
+                Some(CaseValue::String(text))
+            }
+            Expr::Bool(value) if !negative => Some(CaseValue::Boolean(*value)),
+            Expr::Null if !negative => Some(CaseValue::Null),
+            _ => None,
+        }
+    }
+
+    // basics #switch
+    fn second_default(&mut self, span: Span, first: Span) {
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::DuplicateCase,
+                "this `switch` has a second `default`".to_owned(),
+                span,
+                "a `switch` has one `default`".to_owned(),
+            )
+            .with_secondary(first, "the first `default`".to_owned()),
+        );
     }
 
     fn local_item(&mut self, body: &mut Body, stmt: StmtId, item: &Item) {

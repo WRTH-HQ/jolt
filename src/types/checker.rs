@@ -186,6 +186,13 @@ enum ResultState {
     Known(Type),
 }
 
+/// A loop or a `switch`: what a `break` leaves.
+pub(super) struct Breakable {
+    pub is_loop: bool,
+    /// Whether a `break` leaves it.
+    pub left: bool,
+}
+
 /// What the checker knows about the function whose body it is in.
 pub(super) struct Body {
     pub function: FunctionId,
@@ -194,9 +201,9 @@ pub(super) struct Body {
     pub result: Option<Type>,
     /// Where `result` comes from: the written type, or the first `return`.
     pub result_source: Option<Span>,
-    /// One entry per loop around the current statement: whether a `break`
-    /// leaves it.
-    pub loops: Vec<bool>,
+    /// The loops and `switch` statements around the current statement,
+    /// the innermost last.
+    pub breakables: Vec<Breakable>,
     /// The variables and fields that are not `null` at the statement being
     /// checked.
     pub not_null: NotNull,
@@ -435,7 +442,7 @@ impl Checker<'_> {
             function: id,
             result: written,
             result_source: result_type.map(|ty| self.tree.type_span(ty)),
-            loops: Vec::new(),
+            breakables: Vec::new(),
             not_null: NotNull::new(),
         };
         let first_undecided = self.decisions.count();

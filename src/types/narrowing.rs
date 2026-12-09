@@ -208,6 +208,17 @@ impl Checker<'_> {
         body.not_null.clone()
     }
 
+    /// Forgets, in front of a `switch`, what any part of it can change: a
+    /// case can start after any of the others. Returns what is still
+    /// known, which holds at every point of the `switch` and after it.
+    // ownership #5
+    pub(super) fn before_switch(&self, body: &mut Body, switch: StmtId) -> NotNull {
+        let mut changes = Changes::default();
+        self.changes_in_stmt(switch, &mut changes);
+        body.not_null.retain(|path| !changes.reach(path));
+        body.not_null.clone()
+    }
+
     /// What `condition` shows once it has been worked out.
     // types #optional
     pub(super) fn shown(&self, condition: ExprId) -> Shown {
