@@ -252,8 +252,6 @@ Of the unions, one that holds objects beside other types is not built.
 
 Of the optional types, `??=` does not take an object that has a name.
 
-A `switch` on an object is not built.
-
 ## Versions
 
 A version is three numbers, `0.M.R`. This scheme was set by the project
