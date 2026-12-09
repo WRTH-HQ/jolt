@@ -370,8 +370,8 @@ impl Checker<'_> {
                 .iter()
                 .any(|&side| matches!(self.tree.expr(side), Expr::Null));
         let (left_ty, right_ty) = if asks_about_null {
-            let left_ty = self.value_as_declared(body, left);
-            (left_ty, self.value_as_declared(body, right))
+            let left_ty = self.value_before_null_check(body, left);
+            (left_ty, self.value_before_null_check(body, right))
         } else {
             let left_ty = self.value(body, left);
             let compares = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual);
@@ -510,7 +510,7 @@ impl Checker<'_> {
     pub(super) fn condition(&mut self, body: &mut Body, id: ExprId, asked: Asked) {
         // An object or `null` is asked whether it is there, also where a
         // check has shown that already.
-        let declared = self.value_as_declared(body, id);
+        let declared = self.value_before_null_check(body, id);
         if let Type::Optional(_) = self.resolve(declared)
             && self.holds_object(declared)
         {

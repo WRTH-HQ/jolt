@@ -14,6 +14,10 @@ use super::generator::{Built, Generator};
 /// and its type.
 pub(super) type Temporary<'ctx> = Option<(PointerValue<'ctx>, Type)>;
 
+/// Where a value is kept, the type that place is declared with, and what
+/// to let go of after the place has been used.
+pub(super) type Kept<'ctx> = (PointerValue<'ctx>, Type, Temporary<'ctx>);
+
 /// What a call does, once it is over, with an argument it lent.
 pub(super) struct Lent<'ctx> {
     temporary: Temporary<'ctx>,
@@ -113,18 +117,14 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Where the object an expression gives is kept. An object that has no
-    /// place yet is put in one, and is returned for the caller to let go
-    /// of when it is done.
-    pub(super) fn object_place(
-        &mut self,
-        id: ExprId,
-    ) -> Built<(PointerValue<'ctx>, Temporary<'ctx>)> {
-        let ty = self.types.of(id);
+    /// Where the value of an expression is kept and the type that place is
+    /// declared with, for a variable, a field or an assignment to one. With
+    /// it comes what the caller lets go of when it is done.
+    pub(super) fn declared_place(&mut self, id: ExprId) -> Built<Option<Kept<'ctx>>> {
         match self.tree.expr(id) {
             Expr::Name(_) if self.constant_value(id).is_none() => {
                 let (place, declared) = self.variable_place(id);
-                Ok((self.narrowed_place(place, declared, ty)?, None))
+                Ok(Some((place, declared, None)))
             }
             Expr::Member {
                 object,
@@ -133,21 +133,36 @@ impl<'ctx> Generator<'ctx, '_> {
             } if !self.stops_at_null(*object) => {
                 let (place, temporary) = self.object_place(*object)?;
                 let (field, declared) = self.field_place(place, self.types.of(*object), *name)?;
-                Ok((self.narrowed_place(field, declared, ty)?, temporary))
+                Ok(Some((field, declared, temporary)))
             }
+            // The value is the one the target now holds, not a copy of it.
+            Expr::Assign { op, target, value } => {
+                self.assign(id, *op, *target, *value)?;
+                let (place, declared) = self.place(*target)?;
+                Ok(Some((place, declared, None)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Where the object an expression gives is kept. An object that has no
+    /// place yet is put in one, and is returned for the caller to let go
+    /// of when it is done.
+    pub(super) fn object_place(
+        &mut self,
+        id: ExprId,
+    ) -> Built<(PointerValue<'ctx>, Temporary<'ctx>)> {
+        let ty = self.types.of(id);
+        if let Some((place, declared, temporary)) = self.declared_place(id)? {
+            return Ok((self.narrowed_place(place, declared, ty)?, temporary));
+        }
+        match self.tree.expr(id) {
             Expr::Postfix {
                 op: PostfixOp::NonNull,
                 operand,
             } => {
                 let (place, temporary) = self.object_place(*operand)?;
                 Ok((self.non_null_place(id, *operand, place)?, temporary))
-            }
-            // The object is the one the target now holds, not a copy of it.
-            Expr::Assign { op, target, value } => {
-                self.assign(id, *op, *target, *value)?;
-                let (place, declared) = self.place(*target)?;
-                let ty = self.types.of(id);
-                Ok((self.narrowed_place(place, declared, ty)?, None))
             }
             _ => {
                 let value = self.value(id)?;

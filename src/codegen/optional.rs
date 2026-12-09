@@ -93,6 +93,14 @@ impl<'ctx> Generator<'ctx, '_> {
         if declared == ty {
             return Ok(value);
         }
+        // types #optional
+        if let (Type::Optional(_), Type::Optional(_)) = (declared, ty) {
+            let inside = self.unwrapped(value, declared)?;
+            let left = self.narrowed(inside, self.inner(declared), self.inner(ty))?;
+            let present = self.is_present(value, declared)?;
+            let (some, null) = (self.some(left, ty)?, self.null(ty));
+            return self.builder.build_select(present, some, null, "left");
+        }
         let (value, inside) = match declared {
             Type::Optional(_) => (self.unwrapped(value, declared)?, self.inner(declared)),
             _ => (value, declared),
@@ -139,8 +147,14 @@ impl<'ctx> Generator<'ctx, '_> {
     /// that has a place is looked at where it is, and not held.
     // types #optional
     pub(super) fn present(&mut self, id: ExprId) -> Built<IntValue<'ctx>> {
-        let ty = self.types.of(id);
-        let (place, temporary) = self.object_place(id)?;
+        // What the checks have left of a value is not kept as that type.
+        let (place, ty, temporary) = match self.declared_place(id)? {
+            Some(kept) => kept,
+            None => {
+                let (place, temporary) = self.object_place(id)?;
+                (place, self.types.of(id), temporary)
+            }
+        };
         let value = self
             .builder
             .build_load(self.llvm_type(ty), place, "value")?;

@@ -144,7 +144,7 @@ impl Checker<'_> {
     /// The type of `operand!`.
     // types #optional
     pub(super) fn non_null(&mut self, body: &mut Body, operand: ExprId) -> Type {
-        let ty = self.value_as_declared(body, operand);
+        let ty = self.value_before_null_check(body, operand);
         match self.resolve(ty) {
             Type::Optional(optional) => self.optionals.inner(optional),
             Type::Error => Type::Error,
@@ -160,7 +160,7 @@ impl Checker<'_> {
     /// The type of `left ?? right`.
     // types #optional
     pub(super) fn nullish_or(&mut self, body: &mut Body, left: ExprId, right: ExprId) -> Type {
-        let left_ty = self.value_as_declared(body, left);
+        let left_ty = self.value_before_null_check(body, left);
         let inner = match self.resolve(left_ty) {
             Type::Optional(optional) => Some(self.optionals.inner(optional)),
             Type::Error => None,
@@ -244,7 +244,7 @@ impl Checker<'_> {
         object: ExprId,
         name: Name,
     ) -> Type {
-        let ty = self.value_as_declared(body, object);
+        let ty = self.value_before_null_check(body, object);
         let inner = match self.resolve(ty) {
             Type::Optional(optional) => self.optionals.inner(optional),
             Type::Error => return Type::Error,

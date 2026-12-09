@@ -181,12 +181,28 @@ impl Checker<'_> {
             let path = path.clone();
             body.known.contains(&Fact { path, shows })
         };
-        let mut ty = declared;
-        if let Type::Optional(optional) = self.resolve(ty)
-            && knows(Shows::NotNull)
-        {
-            ty = self.optionals.inner(optional);
+        let Type::Optional(optional) = self.resolve(declared) else {
+            return self.left_by_checks(declared, knows);
+        };
+        let inside = self.optionals.inner(optional);
+        if knows(Shows::NotNull) {
+            return self.left_by_checks(inside, knows);
         }
+        // An object is read in the place that keeps it, and what is left
+        // of a union has no place of its own inside a `T?`.
+        if self.holds_object(inside) {
+            return declared;
+        }
+        match self.left_by_checks(inside, knows) {
+            left if left == inside => declared,
+            left => self.optional(left),
+        }
+    }
+
+    /// What the checks leave of the type `ty`, a union or a set of strings,
+    /// where `knows` says what they have shown about the value.
+    // types #union-types
+    fn left_by_checks(&mut self, ty: Type, knows: impl Fn(Shows) -> bool + Copy) -> Type {
         let strings = self
             .set_in(ty)
             .map(|set| (set, self.strings_left(set, knows)));
@@ -213,15 +229,13 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the value of `id` as its variable or its field is
-    /// declared, whatever has been shown about it. The operators that ask
-    /// about `null` take this type, so that asking again is not an error.
+    /// The type of a value that is asked whether it is `null`: its type
+    /// with `null` where its variable or its field is declared with it,
+    /// whatever has been shown, so that asking again is not an error.
     // types #optional
-    pub(super) fn value_as_declared(&mut self, body: &mut Body, id: ExprId) -> Type {
-        let about_value = |shows| shows != Shows::Given;
-        self.without(body, id, about_value, |checker, body| {
-            checker.value(body, id)
-        })
+    pub(super) fn value_before_null_check(&mut self, body: &mut Body, id: ExprId) -> Type {
+        let not_null = |shows| shows == Shows::NotNull;
+        self.without(body, id, not_null, |checker, body| checker.value(body, id))
     }
 
     /// The type of a value that is asked which type of its union it
