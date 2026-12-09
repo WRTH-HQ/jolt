@@ -1720,3 +1720,32 @@ error[passed-twice]: `user` and `same` name one object, and `older` uses both it
 ";
     assert_eq!(found, expected);
 }
+// ownership #5
+#[test]
+fn a_new_value_for_a_borrowed_place_is_not_given_through_the_name() {
+    let found = messages(
+        "\
+type Tag = { label: string };
+type User = { name: string; tag: Tag? };
+
+function main() {
+  const user: User = { name: \"ada\", tag: { label: \"new\" } };
+  const tag = user.tag;
+  user.tag = null;
+  console.log(tag?.label ?? \"none\");
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `user.tag` is changed while `tag` borrows it
+ --> main.jolt:7:3
+  |
+6 |   const tag = user.tag;
+  |               -------- `tag` borrows `user.tag` here
+7 |   user.tag = null;
+  |   ^^^^^^^^ changed here
+8 |   console.log(tag?.label ?? \"none\");
+  |               --- `tag` is used here
+";
+    assert_eq!(found, expected);
+}
