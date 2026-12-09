@@ -4,6 +4,7 @@
 mod annotation;
 mod bits;
 mod checker;
+mod constant;
 mod expression;
 mod narrowing;
 mod number;

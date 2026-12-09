@@ -46,15 +46,22 @@ impl<'ctx> Generator<'ctx, '_> {
                 _ => self.string_literal(self.tree.text(*symbol))?,
             },
             Expr::Null => self.null(Type::Null),
-            Expr::Name(_) => {
-                let (place, declared) = self.variable_place(id);
-                let held = self
-                    .builder
-                    .build_load(self.llvm_type(declared), place, "value")?;
-                let value = self.narrowed(held, declared, ty)?;
-                self.retain(value, ty)?;
-                value
-            }
+            Expr::Name(_) => match self.constant_value(id) {
+                // projects #modules
+                Some(constant) => {
+                    let value = self.value(constant)?;
+                    self.narrowed(value, self.types.used_as(constant), ty)?
+                }
+                None => {
+                    let (place, declared) = self.variable_place(id);
+                    let held = self
+                        .builder
+                        .build_load(self.llvm_type(declared), place, "value")?;
+                    let value = self.narrowed(held, declared, ty)?;
+                    self.retain(value, ty)?;
+                    value
+                }
+            },
             Expr::Unary { op, operand } => match op {
                 UnaryOp::Not => {
                     let operand = self.boolean(*operand)?;
@@ -169,6 +176,16 @@ impl<'ctx> Generator<'ctx, '_> {
             self.release(value, self.types.used_as(id))?;
         }
         Ok(())
+    }
+
+    /// The value of the module-level constant that `name` names, when it
+    /// names one. A constant has no place of its own: its value is worked
+    /// out where it is used.
+    pub(super) fn constant_value(&self, name: ExprId) -> Option<ExprId> {
+        match self.names.definition(name) {
+            Some(Definition::Variable(variable)) => self.types.constant(variable),
+            _ => None,
+        }
     }
 
     pub(super) fn value(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {

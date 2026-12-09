@@ -86,7 +86,7 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<(PointerValue<'ctx>, Temporary<'ctx>)> {
         let ty = self.types.of(id);
         match self.tree.expr(id) {
-            Expr::Name(_) => {
+            Expr::Name(_) if self.constant_value(id).is_none() => {
                 let (place, declared) = self.variable_place(id);
                 Ok((self.narrowed_place(place, declared, ty)?, None))
             }

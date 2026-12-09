@@ -674,6 +674,14 @@ impl Checker<'_> {
                     Some(Definition::Variable(variable)) => {
                         let declared = self.names.variable(variable);
                         if declared.is_const {
+                            // projects #modules
+                            let help = if self.constants.contains_key(&variable) {
+                                "a value that changes is kept in a function, in a `let`, and \
+                                 passed to the functions that use it"
+                                    .to_owned()
+                            } else {
+                                format!("declare `{text}` with `let` if its value has to change")
+                            };
                             self.diagnostics.push(
                                 Diagnostic::new(
                                     ErrorName::AssignToConst,
@@ -687,9 +695,7 @@ impl Checker<'_> {
                                     declared.name.span,
                                     "declared with `const`".to_owned(),
                                 )
-                                .with_help(format!(
-                                    "declare `{text}` with `let` if its value has to change"
-                                )),
+                                .with_help(help),
                             );
                         }
                         return (self.variable_type(variable), Some(variable));

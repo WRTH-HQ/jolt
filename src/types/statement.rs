@@ -385,7 +385,12 @@ impl Checker<'_> {
     }
 
     // basics #variables
-    fn declarator(&mut self, body: &mut Body, kind: VariableKind, declarator: &Declarator) {
+    pub(super) fn declarator(
+        &mut self,
+        body: &mut Body,
+        kind: VariableKind,
+        declarator: &Declarator,
+    ) {
         let tree = self.tree;
         let span = tree.pattern_span(declarator.pattern);
         let Pattern::Name(name) = tree.pattern(declarator.pattern) else {
@@ -423,6 +428,12 @@ impl Checker<'_> {
                 }
             }
             (_, None) if kind == VariableKind::Const => {
+                // projects #modules
+                let help = if body.function.is_some() {
+                    format!("write `const {name} = ...`, or declare it with `let`")
+                } else {
+                    format!("write `const {name} = ...`")
+                };
                 self.diagnostics.push(
                     Diagnostic::new(
                         ErrorName::ConstWithoutValue,
@@ -430,9 +441,7 @@ impl Checker<'_> {
                         span,
                         "a `const` is given its value where it is declared".to_owned(),
                     )
-                    .with_help(format!(
-                        "write `const {name} = ...`, or declare it with `let`"
-                    )),
+                    .with_help(help),
                 );
                 Type::Error
             }
@@ -449,7 +458,8 @@ impl Checker<'_> {
     // basics #functions
     fn returned(&mut self, body: &mut Body, span: Span, value: Option<ExprId>) {
         let tree = self.tree;
-        let name = self.function_name(body.function).to_owned();
+        let function = body.function.expect("a `return` stands in a function");
+        let name = self.function_name(function).to_owned();
         let source = body
             .result_source
             .zip(body.result)

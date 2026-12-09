@@ -7,7 +7,7 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::{Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
-    ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree, VariableKind,
+    ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree,
 };
 
 use super::bits::BitOperand;
@@ -37,6 +37,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         objects: Objects::default(),
         optionals: Optionals::default(),
         string_sets: StringSets::default(),
+        constants: HashMap::new(),
         declared: HashMap::new(),
         parameters: HashSet::new(),
         main: None,
@@ -68,6 +69,7 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         objects: checker.objects,
         optionals: checker.optionals,
         string_sets: checker.string_sets,
+        constants: checker.constants,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -85,6 +87,7 @@ pub struct Types {
     objects: Objects,
     optionals: Optionals,
     string_sets: StringSets,
+    constants: HashMap<VariableId, Option<ExprId>>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -138,6 +141,12 @@ impl Types {
         self.string_sets.number(text)
     }
 
+    /// The value of a module-level constant. `None` for any other
+    /// variable.
+    pub fn constant(&self, variable: VariableId) -> Option<ExprId> {
+        self.constants.get(&variable).copied().flatten()
+    }
+
     /// The type a call to `function` gives.
     pub fn result(&self, function: FunctionId) -> Type {
         self.results.get(&function).copied().unwrap_or(Type::Error)
@@ -177,6 +186,9 @@ pub(super) struct Checker<'t> {
     pub objects: Objects,
     pub optionals: Optionals,
     pub string_sets: StringSets,
+    /// The value of each module-level constant, when it has one with no
+    /// error.
+    pub constants: HashMap<VariableId, Option<ExprId>>,
     /// The type each `type` and `interface` declaration stands for. `None`
     /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,
@@ -212,7 +224,8 @@ pub(super) struct Breakable {
 
 /// What the checker knows about the function whose body it is in.
 pub(super) struct Body {
-    pub function: FunctionId,
+    /// `None` for the value of a module-level constant.
+    pub function: Option<FunctionId>,
     /// `None` until the first `return` of a function whose result type is
     /// not written.
     pub result: Option<Type>,
@@ -226,8 +239,23 @@ pub(super) struct Body {
     pub not_null: NotNull,
 }
 
+impl Body {
+    /// What the checker knows where a module-level constant gets its
+    /// value, outside every function.
+    pub(super) fn of_module() -> Self {
+        Self {
+            function: None,
+            result: None,
+            result_source: None,
+            breakables: Vec::new(),
+            not_null: NotNull::new(),
+        }
+    }
+}
+
 impl Checker<'_> {
     fn module(&mut self) {
+        self.module_constants();
         for &stmt in self.tree.root() {
             match self.tree.stmt(stmt) {
                 Stmt::Item(item) => self.module_item(stmt, item),
@@ -257,6 +285,9 @@ impl Checker<'_> {
             ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => {
                 self.declared_type(stmt, name.span);
             }
+            // A `const` is checked with the constants, and a `let` is
+            // reported with the names.
+            ItemKind::Variable { .. } => {}
             _ => self.unbuilt_item(item),
         }
     }
@@ -265,18 +296,8 @@ impl Checker<'_> {
     /// are then left alone.
     pub(super) fn unbuilt_item(&mut self, item: &Item) {
         let (span, what) = match &item.kind {
-            // A `let` at the top of a module is reported with the names.
-            ItemKind::Variable {
-                kind: VariableKind::Let,
-                ..
-            } => return,
-            ItemKind::Variable { declarators, .. } => {
-                let pattern = declarators.first().map(|declarator| declarator.pattern);
-                let Some(pattern) = pattern else {
-                    return;
-                };
-                (self.tree.pattern_span(pattern), "module-level constants")
-            }
+            // A variable is checked where it is declared.
+            ItemKind::Variable { .. } => return,
             ItemKind::Function { function, .. } => {
                 let name = self.tree.function(*function).name;
                 let Some(name) = name else {
@@ -456,27 +477,34 @@ impl Checker<'_> {
 
         let result_type = function.result.as_ref().map(|result| result.ty);
         let mut body = Body {
-            function: id,
+            function: Some(id),
             result: written,
             result_source: result_type.map(|ty| self.tree.type_span(ty)),
             breakables: Vec::new(),
             not_null: NotNull::new(),
         };
-        let first_undecided = self.decisions.count();
-        let first_literal = self.unchecked_literals.len();
-        let first_negation = self.unchecked_negations.len();
-        let first_bit_operand = self.unchecked_bit_operands.len();
-        let reaches_end = self.stmt(&mut body, block);
-        self.decisions.settle(first_undecided);
-        self.check_literals(first_literal);
-        self.check_negations(first_negation);
-        self.check_bit_operands(first_bit_operand);
+        let reaches_end = self.settled(|checker| checker.stmt(&mut body, block));
         let result = self.decisions.resolve(body.result.unwrap_or(Type::Void));
         if reaches_end && !matches!(result, Type::Void | Type::Error) {
             self.missing_return(&body, block, result);
         }
         self.set_result(id, ResultState::Known(result));
         self.check_main(id, result);
+    }
+
+    /// Runs `check`, then decides every number type it left open and
+    /// checks the literals against the types they ended up with.
+    pub(super) fn settled<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
+        let first_undecided = self.decisions.count();
+        let first_literal = self.unchecked_literals.len();
+        let first_negation = self.unchecked_negations.len();
+        let first_bit_operand = self.unchecked_bit_operands.len();
+        let checked = check(self);
+        self.decisions.settle(first_undecided);
+        self.check_literals(first_literal);
+        self.check_negations(first_negation);
+        self.check_bit_operands(first_bit_operand);
+        checked
     }
 
     fn set_result(&mut self, id: FunctionId, result: ResultState) {
@@ -488,7 +516,8 @@ impl Checker<'_> {
 
     // basics #functions
     fn missing_return(&mut self, body: &Body, block: StmtId, result: Type) {
-        let name = self.function_name(body.function);
+        let function = body.function.expect("a function's own body");
+        let name = self.function_name(function);
         let end = self.tree.stmt_span(block).end;
         let mut diagnostic = Diagnostic::new(
             ErrorName::MissingReturn,
@@ -507,9 +536,10 @@ impl Checker<'_> {
 
     /// The label for the place a function's result type comes from.
     pub(super) fn result_source_label(&self, body: &Body, result: Type) -> String {
-        let name = self.function_name(body.function);
+        let function = body.function.expect("a `return` stands in a function");
+        let name = self.function_name(function);
         let result = self.described(result);
-        if self.tree.function(body.function).result.is_some() {
+        if self.tree.function(function).result.is_some() {
             format!("`{name}` is declared to return {result}")
         } else {
             format!("this `return` makes the result of `{name}` {result}")
