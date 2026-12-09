@@ -259,8 +259,9 @@ and a type of its own is not lent as a union: `area(circle)` with a
 `circle: Circle` waits for the ownership rules, and `circle: Shape` works.
 
 Of the optional types, these are not built: a parameter that takes an
-object or `null`, a `.` after a `?.` in one chain, `??=`, and narrowing by
-an assignment inside a condition.
+object or `null`, a `.` after a `?.` in one chain, and narrowing by an
+assignment inside a condition. `??=` does not take an object that has a
+name.
 
 A `switch` on an object is not built, and a `case null` does not narrow
 the value in the cases after it.
