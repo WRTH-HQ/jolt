@@ -43,7 +43,8 @@ and follow its message rules. In this repository:
        style, grouped by type, with the commit's short ref at the end:
        `- add jolt fmt (ec60822)`. No commit is left out.
   3. Commit both as `chore(release): v0.M.R`.
-  4. Tag that commit `v0.M.R`, annotated, with the same notes as the
-     message, and push the tag with `git push origin v0.M.R`. If the push
-     is refused, say so in your report and give the command that creates
-     and pushes the tag; do not look for another way to publish it.
+  4. Push to `main`. The `Tag releases` workflow
+     (`.github/workflows/tag-releases.yml`) then tags that commit
+     `v0.M.R`, with the notes as the tag's message. Do not make the tag
+     yourself. Check with `git ls-remote --tags origin` that it appeared,
+     and say so in your report if it did not.
