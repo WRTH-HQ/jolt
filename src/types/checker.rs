@@ -262,8 +262,10 @@ pub(super) struct Breakable {
     pub is_loop: bool,
     /// Whether a `break` leaves it.
     pub left: bool,
-    /// What is known at each `break` that leaves a `switch`.
+    /// What is known at each `break` that leaves it.
     pub known_where_left: Vec<Known>,
+    /// What is known at each `continue` that starts a loop's next turn.
+    pub known_where_continued: Vec<Known>,
 }
 
 /// What the checker knows about the function whose body it is in.

@@ -77,9 +77,15 @@ impl Checker<'_> {
                 let known = self.before_loop(body, &[Some(*condition)], *inner);
                 self.condition(body, *condition, Asked::Test);
                 let shown = self.shown(*condition);
+                let mut ways_out = Vec::new();
+                if !self.is_true(*condition) {
+                    ways_out.push(Self::with_facts(&body.known, shown.when_false));
+                }
                 body.known.extend(shown.when_true);
-                let left = self.loop_body(body, *inner);
-                Self::after_loop(body, known, left, shown.when_false);
+                let (_, around) = self.loop_body(body, *inner);
+                let left = around.left;
+                ways_out.extend(around.known_where_left);
+                Self::after_loop(body, known, ways_out);
                 left || !self.is_true(*condition)
             }
             Stmt::DoWhile {
@@ -87,11 +93,23 @@ impl Checker<'_> {
                 condition,
             } => {
                 let known = self.before_loop(body, &[Some(*condition)], *inner);
-                let left = self.loop_body(body, *inner);
-                // A `continue` comes here from anywhere in the body.
-                body.known.clone_from(&known);
+                let (ends, around) = self.loop_body(body, *inner);
+                let left = around.left;
+                // The condition comes after the end of the body and after
+                // each `continue`.
+                let mut ways_to_condition = around.known_where_continued;
+                if ends {
+                    ways_to_condition.push(body.known.clone());
+                }
+                let reached = !ways_to_condition.is_empty();
+                body.known = Self::known_on_every_way(ways_to_condition).unwrap_or(known.clone());
                 self.condition(body, *condition, Asked::Test);
-                Self::after_loop(body, known, left, self.shown(*condition).when_false);
+                let mut ways_out = around.known_where_left;
+                if reached && !self.is_true(*condition) {
+                    let when_false = self.shown(*condition).when_false;
+                    ways_out.push(Self::with_facts(&body.known, when_false));
+                }
+                Self::after_loop(body, known, ways_out);
                 left || !self.is_true(*condition)
             }
             Stmt::For {
@@ -109,15 +127,22 @@ impl Checker<'_> {
                     self.condition(body, *condition, Asked::Test);
                     shown = self.shown(*condition);
                 }
+                let ends_by_condition = condition.is_some_and(|condition| !self.is_true(condition));
+                let mut ways_out = Vec::new();
+                if ends_by_condition {
+                    ways_out.push(Self::with_facts(&body.known, shown.when_false));
+                }
                 body.known.extend(shown.when_true);
-                let left = self.loop_body(body, *inner);
+                let (_, around) = self.loop_body(body, *inner);
+                let left = around.left;
+                ways_out.extend(around.known_where_left);
                 // A `continue` comes to the step from anywhere in the body.
                 body.known.clone_from(&known);
                 if let Some(step) = step {
                     self.unused(body, *step);
                 }
-                Self::after_loop(body, known, left, shown.when_false);
-                left || condition.is_some_and(|condition| !self.is_true(condition))
+                Self::after_loop(body, known, ways_out);
+                left || ends_by_condition
             }
             Stmt::Return(value) => {
                 self.returned(body, span, *value);
@@ -128,9 +153,7 @@ impl Checker<'_> {
                 match body.breakables.last_mut() {
                     Some(innermost) => {
                         innermost.left = true;
-                        if !innermost.is_loop {
-                            innermost.known_where_left.push(known);
-                        }
+                        innermost.known_where_left.push(known);
                     }
                     None => self.outside(
                         ErrorName::BreakOutsideLoop,
@@ -142,13 +165,16 @@ impl Checker<'_> {
                 false
             }
             Stmt::Continue => {
-                if !body.breakables.iter().any(|around| around.is_loop) {
-                    self.outside(
+                let known = body.known.clone();
+                let mut around = body.breakables.iter_mut().rev();
+                match around.find(|around| around.is_loop) {
+                    Some(innermost) => innermost.known_where_continued.push(known),
+                    None => self.outside(
                         ErrorName::ContinueOutsideLoop,
                         span,
                         "`continue` is used outside a loop",
                         "there is no loop around this",
-                    );
+                    ),
                 }
                 false
             }
@@ -167,26 +193,44 @@ impl Checker<'_> {
         true
     }
 
-    /// Checks the body of a loop. Returns whether a `break` leaves the loop.
-    fn loop_body(&mut self, body: &mut Body, inner: StmtId) -> bool {
+    /// Checks the body of a loop. Returns whether its end is reached, and
+    /// what was noted of the ways that leave it and that start its next
+    /// turn.
+    fn loop_body(&mut self, body: &mut Body, inner: StmtId) -> (bool, Breakable) {
         body.breakables.push(Breakable {
             is_loop: true,
             left: false,
             known_where_left: Vec::new(),
+            known_where_continued: Vec::new(),
         });
-        self.stmt(body, inner);
-        body.breakables.pop().expect("pushed above").left
+        let ends = self.stmt(body, inner);
+        (ends, body.breakables.pop().expect("pushed above"))
     }
 
     /// Sets what is known after a loop: `known`, which the loop cannot
-    /// change, and `when_false`, which its condition shows by being false,
-    /// unless a `break` left the loop with the condition still true.
+    /// change, and what is known on every one of the `ways_out` of it,
+    /// each a `break` or the condition being false.
     // types #optional
-    fn after_loop(body: &mut Body, known: Known, left: bool, when_false: Vec<Fact>) {
+    fn after_loop(body: &mut Body, known: Known, ways_out: Vec<Known>) {
         body.known = known;
-        if !left {
-            body.known.extend(when_false);
+        body.known
+            .extend(Self::known_on_every_way(ways_out).unwrap_or_default());
+    }
+
+    /// What is known whichever of `ways` the code came by. `None` when
+    /// there is no way.
+    fn known_on_every_way(mut ways: Vec<Known>) -> Option<Known> {
+        let mut known = ways.pop()?;
+        for way in &ways {
+            known.retain(|fact| way.contains(fact));
         }
+        Some(known)
+    }
+
+    fn with_facts(known: &Known, facts: Vec<Fact>) -> Known {
+        let mut known = known.clone();
+        known.extend(facts);
+        known
     }
 
     fn is_true(&self, condition: ExprId) -> bool {
@@ -219,6 +263,7 @@ impl Checker<'_> {
             is_loop: false,
             left: false,
             known_where_left: Vec::new(),
+            known_where_continued: Vec::new(),
         });
         let mut values: Vec<(CaseValue, Span)> = Vec::new();
         let mut default = None;
@@ -278,12 +323,8 @@ impl Checker<'_> {
             passed_over.extend(no_case);
             ways_out.push(passed_over);
         }
-        if let Some(mut shown) = ways_out.pop() {
-            for way_out in &ways_out {
-                shown.retain(|fact| way_out.contains(fact));
-            }
-            body.known.extend(shown);
-        }
+        body.known
+            .extend(Self::known_on_every_way(ways_out).unwrap_or_default());
         switch.left || runs_off_end || cases.is_empty() || !covered
     }
 
