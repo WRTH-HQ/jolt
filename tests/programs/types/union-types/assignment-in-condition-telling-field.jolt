@@ -1,0 +1,31 @@
+// types #union-types: a check on the telling field of an assignment narrows the variable
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function next(i: number): Shape {
+  return i % 2 === 0
+    ? { kind: "circle", radius: i }
+    : { kind: "square", side: i };
+}
+
+function maybe(i: number): Shape? {
+  return i === 0 ? null : { kind: "circle", radius: 3 };
+}
+
+function main() {
+  let s: Shape = next(1);
+  let total = 0;
+  let i = 0;
+  while ((s = next(i)).kind === "circle" && i < 6) {
+    total += s.radius;
+    i += 2;
+  }
+  // prints: 6 6
+  console.log(total, i);
+  let o: Shape? = null;
+  if ((o = maybe(1))?.kind === "circle") {
+    // prints: 3
+    console.log(o.radius);
+  }
+}

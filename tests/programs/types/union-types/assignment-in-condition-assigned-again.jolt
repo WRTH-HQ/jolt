@@ -1,0 +1,13 @@
+// types #union-types: a check on an assignment ends where the variable is assigned again
+function text(i: number): string | number {
+  return i % 2 === 0 ? "even" : i;
+}
+
+function main() {
+  let x: string | number = 0;
+  if (typeof (x = text(0)) === "string" || typeof (x = text(1)) === "number") {
+    // error: type-mismatch
+    const t: string = x;
+    console.log(t);
+  }
+}
