@@ -135,7 +135,9 @@ import { Server } from "http";
 - **Relative paths** import from the same package, **`std/...`** from the
   standard library, and **a bare name** from a dependency.
 - **Named exports only.** There is no `export default`. The one default
-  import is for an embedded file, described below.
+  import is for an embedded file, described below. An `export` is written
+  at the top of a module: on a declaration inside a function it is a
+  compile error.
 - **No import cycles.** Two modules cannot import each other.
 - **Nothing runs on import.** A module's top level holds only declarations:
   `function`, `class`, `type`, `interface`, `enum`, and `const` with a value

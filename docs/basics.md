@@ -35,6 +35,9 @@ function main() {
   the name means the inner one.
 - **A type is looked up apart from a value,** so a type and a function may
   share a name.
+- **The types of the language keep their names.** A `type`, an `interface`,
+  a `class` or an `enum` named `number`, `string`, `boolean`, `void`,
+  `never`, `f32`, `f64` or as one of the integer types is a compile error.
 
 ```ts
 function main() {
