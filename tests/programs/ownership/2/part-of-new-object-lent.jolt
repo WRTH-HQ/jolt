@@ -1,0 +1,18 @@
+// ownership #2: a function is lent a field of an object that a call or a literal has just made
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function load(city: string): User {
+  return { name: "ada", home: { city } };
+}
+
+function show(home: Home): void {
+  console.log(home.city);
+}
+
+function main() {
+  // prints: london
+  show(load("london").home);
+  // prints: paris
+  show({ name: "grace", home: { city: "paris" } }.home);
+}
