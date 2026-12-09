@@ -10,6 +10,7 @@ use crate::syntax::{
 };
 
 use super::ty::Type;
+use super::undecided::Decisions;
 
 /// Checks every function in `tree`.
 pub fn check(tree: &Tree, names: &Names) -> Types {
@@ -20,20 +21,31 @@ pub fn check(tree: &Tree, names: &Names) -> Types {
         checked: HashSet::new(),
         variables: HashMap::new(),
         exprs: HashMap::new(),
+        decisions: Decisions::default(),
+        literals: HashMap::new(),
+        unchecked_literals: Vec::new(),
+        conversions: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
     };
     checker.module();
+    let decisions = &checker.decisions;
     let results = checker.signatures.iter().filter_map(|(&id, signature)| {
         let ResultState::Known(result) = signature.result else {
             return None;
         };
-        Some((id, result))
+        Some((id, decisions.resolve(result)))
     });
+    let variables = checker.variables.into_iter();
+    let exprs = checker.exprs.into_iter();
     Types {
         results: results.collect(),
-        variables: checker.variables,
-        exprs: checker.exprs,
+        variables: variables
+            .map(|(id, ty)| (id, decisions.resolve(ty)))
+            .collect(),
+        exprs: exprs.map(|(id, ty)| (id, decisions.resolve(ty))).collect(),
+        literals: checker.literals,
+        conversions: checker.conversions,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -46,13 +58,29 @@ pub struct Types {
     results: HashMap<FunctionId, Type>,
     variables: HashMap<VariableId, Type>,
     exprs: HashMap<ExprId, Type>,
+    literals: HashMap<ExprId, i128>,
+    conversions: HashMap<ExprId, Type>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Types {
+    /// The type of an expression's own value.
     pub fn of(&self, expr: ExprId) -> Type {
         self.exprs.get(&expr).copied().unwrap_or(Type::Error)
+    }
+
+    /// The type the value of an expression has where it is used. It
+    /// differs from [`Types::of`] where an integer is used as a `number` or
+    /// as a larger integer.
+    pub fn used_as(&self, expr: ExprId) -> Type {
+        let converted = self.conversions.get(&expr).copied();
+        converted.unwrap_or_else(|| self.of(expr))
+    }
+
+    /// The value of a whole-number literal, with its `-` when it has one.
+    pub fn literal(&self, expr: ExprId) -> Option<i128> {
+        self.literals.get(&expr).copied()
     }
 
     pub fn variable(&self, variable: VariableId) -> Type {
@@ -82,6 +110,13 @@ pub(super) struct Checker<'t> {
     /// The type of each variable whose declaration has been checked.
     pub variables: HashMap<VariableId, Type>,
     pub exprs: HashMap<ExprId, Type>,
+    pub decisions: Decisions,
+    /// The value of each whole-number literal.
+    pub literals: HashMap<ExprId, i128>,
+    /// The literals not yet checked against the type they ended up with.
+    pub unchecked_literals: Vec<ExprId>,
+    /// The type each expression is converted to where it is used.
+    pub conversions: HashMap<ExprId, Type>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -341,8 +376,12 @@ impl Checker<'_> {
             result_source: result_type.map(|ty| self.tree.type_span(ty)),
             loops: Vec::new(),
         };
+        let first_undecided = self.decisions.count();
+        let first_literal = self.unchecked_literals.len();
         let reaches_end = self.stmt(&mut body, block);
-        let result = body.result.unwrap_or(Type::Void);
+        self.decisions.settle(first_undecided);
+        self.check_literals(first_literal);
+        let result = self.decisions.resolve(body.result.unwrap_or(Type::Void));
         if reaches_end && !matches!(result, Type::Void | Type::Error) {
             self.missing_return(&body, block, result);
         }
@@ -379,13 +418,11 @@ impl Checker<'_> {
     /// The label for the place a function's result type comes from.
     pub(super) fn result_source_label(&self, body: &Body, result: Type) -> String {
         let name = self.function_name(body.function);
+        let result = self.described(result);
         if self.tree.function(body.function).result.is_some() {
-            format!("`{name}` is declared to return {}", result.described())
+            format!("`{name}` is declared to return {result}")
         } else {
-            format!(
-                "this `return` makes the result of `{name}` {}",
-                result.described()
-            )
+            format!("this `return` makes the result of `{name}` {result}")
         }
     }
 

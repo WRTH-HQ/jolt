@@ -20,8 +20,8 @@ pub(super) enum Asked {
     Logical(BinaryOp),
 }
 
-/// One side of an operator: where it is written and its type.
-type Side = (Span, Type);
+/// One side of an operator and its type.
+type Side = (ExprId, Type);
 
 /// A call of a declared function.
 struct Call {
@@ -49,20 +49,22 @@ impl Checker<'_> {
     }
 
     /// Checks that an expression has the type its place asks for. `because`
-    /// gives the place that asks, and is called only for a message.
+    /// gives the place that asks, and is called only for a message, with
+    /// the expected type as the message names it.
     pub(super) fn expect(
         &mut self,
         body: &mut Body,
         id: ExprId,
         expected: Type,
-        because: impl FnOnce() -> (Span, String),
+        because: impl FnOnce(&str) -> (Span, String),
     ) {
         let found = self.value(body, id);
-        if found.fits(expected) {
+        if self.fit(id, found, expected) {
             return;
         }
-        let (span, text) = because();
-        let diagnostic = Diagnostic::new(
+        let (expected, found) = (self.resolve(expected), self.resolve(found));
+        let (span, text) = because(expected.described());
+        let mut diagnostic = Diagnostic::new(
             ErrorName::TypeMismatch,
             format!(
                 "expected {}, found {}",
@@ -71,8 +73,16 @@ impl Checker<'_> {
             ),
             self.tree.expr_span(id),
             format!("this is {}", found.described()),
-        );
-        self.diagnostics.push(diagnostic.with_secondary(span, text));
+        )
+        .with_secondary(span, text);
+        // types #numbers
+        if let (Type::Integer(integer), true) = (expected, found.is_number()) {
+            diagnostic = diagnostic.with_help(format!(
+                "`as {}` converts it, and stops the program when the value does not fit",
+                integer.name()
+            ));
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     /// Checks an expression that stands as a statement, so that nothing
@@ -128,11 +138,11 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         match self.tree.expr(id) {
             Expr::Error => Type::Error,
-            Expr::Number(_) => Type::Number,
+            Expr::Number(symbol) => self.number_literal(id, self.tree.text(*symbol)),
             Expr::String(symbol) => self.string(span, self.tree.text(*symbol)),
             Expr::Bool(_) => Type::Boolean,
             Expr::Name(_) => self.name(id),
-            Expr::Unary { op, operand } => self.unary(body, span, *op, *operand),
+            Expr::Unary { op, operand } => self.unary(body, id, *op, *operand),
             Expr::Postfix { op, operand } => match op {
                 PostfixOp::Increment => self.step(*operand, "++"),
                 PostfixOp::Decrement => self.step(*operand, "--"),
@@ -146,16 +156,15 @@ impl Checker<'_> {
                 otherwise,
             } => {
                 self.condition(body, *condition, Asked::Test);
-                let then_ty = self.value(body, *then);
-                let otherwise_ty = self.value(body, *otherwise);
-                if !then_ty.fits(otherwise_ty) {
-                    self.two_types(
-                        "both results of `? :` have one type",
-                        (self.tree.expr_span(*then), then_ty),
-                        (self.tree.expr_span(*otherwise), otherwise_ty),
-                    );
+                let then = (*then, self.value(body, *then));
+                let otherwise = (*otherwise, self.value(body, *otherwise));
+                match self.common(then, otherwise) {
+                    Some(ty) => ty,
+                    None => {
+                        self.two_types("both results of `? :` have one type", then, otherwise);
+                        Type::Error
+                    }
                 }
-                then_ty
             }
             Expr::Call { .. } => Type::Error,
             Expr::Null => self.unbuilt(span, "`null`"),
@@ -164,7 +173,7 @@ impl Checker<'_> {
             Expr::Array(_) => self.unbuilt(span, "arrays"),
             Expr::Object(_) => self.unbuilt(span, "objects"),
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
-            Expr::As { .. } => self.unbuilt(span, "`as`"),
+            Expr::As { value, ty } => self.conversion(body, *value, *ty),
             Expr::Catch { .. } => self.unbuilt(span, "`catch`"),
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
             Expr::Index { .. } => self.unbuilt(span, "indexing"),
@@ -196,7 +205,8 @@ impl Checker<'_> {
             .unwrap_or(Type::Error)
     }
 
-    fn unary(&mut self, body: &mut Body, span: Span, op: UnaryOp, operand: ExprId) -> Type {
+    fn unary(&mut self, body: &mut Body, id: ExprId, op: UnaryOp, operand: ExprId) -> Type {
+        let span = self.tree.expr_span(id);
         match op {
             UnaryOp::Not => {
                 self.condition(body, operand, Asked::Not);
@@ -204,16 +214,21 @@ impl Checker<'_> {
             }
             UnaryOp::Negate | UnaryOp::Plus => {
                 let text = if op == UnaryOp::Negate { "-" } else { "+" };
-                let side = (self.tree.expr_span(operand), self.value(body, operand));
-                if self.is_number(text, side) {
-                    side.1
-                } else {
-                    Type::Error
+                let side = (operand, self.value(body, operand));
+                if !self.is_number(text, side) {
+                    return Type::Error;
                 }
+                if op == UnaryOp::Negate {
+                    if self.is_unsigned(side) {
+                        return Type::Error;
+                    }
+                    self.negated_literal(id, operand);
+                }
+                side.1
             }
             UnaryOp::BitNot => {
-                let side = (self.tree.expr_span(operand), self.value(body, operand));
-                self.bit_operator("~", &[side])
+                let side = (operand, self.value(body, operand));
+                self.bit_operator(span, "~", &[side])
             }
             UnaryOp::Increment => self.step(operand, "++"),
             UnaryOp::Decrement => self.step(operand, "--"),
@@ -242,15 +257,15 @@ impl Checker<'_> {
             BinaryOp::Instanceof => return self.unbuilt(span, "`instanceof`"),
             _ => {}
         }
-        let left = (self.tree.expr_span(left), self.value(body, left));
-        let right = (self.tree.expr_span(right), self.value(body, right));
+        let left = (left, self.value(body, left));
+        let right = (right, self.value(body, right));
         self.operator(span, op, left, right)
     }
 
     /// The type an operator gives for two sides that are already checked.
     // basics #operators
     fn operator(&mut self, span: Span, op: BinaryOp, left: Side, right: Side) -> Type {
-        let both = (left.1, right.1);
+        let both = (self.resolve(left.1), self.resolve(right.1));
         match op {
             BinaryOp::Add
             | BinaryOp::Subtract
@@ -258,32 +273,34 @@ impl Checker<'_> {
             | BinaryOp::Divide
             | BinaryOp::Remainder
             | BinaryOp::Power => {
-                let joins = matches!(
-                    both,
-                    (Type::String, Type::String | Type::Number) | (Type::Number, Type::String)
-                );
+                let joins = matches!(both, (Type::String, other) | (other, Type::String)
+                    if other == Type::String || other.is_number());
                 if op == BinaryOp::Add && joins {
                     return self.unbuilt(span, "joining strings with `+`");
                 }
                 let left_fits = self.is_number(op.text(), left);
                 let right_fits = self.is_number(op.text(), right);
-                if left_fits && right_fits && both == (Type::Number, Type::Number) {
-                    Type::Number
-                } else {
-                    Type::Error
+                if !left_fits || !right_fits {
+                    return Type::Error;
                 }
+                // types #numbers
+                if op == BinaryOp::Divide {
+                    return Type::Number;
+                }
+                self.one_number_type(op, left, right)
             }
             BinaryOp::Less | BinaryOp::Greater | BinaryOp::LessEqual | BinaryOp::GreaterEqual => {
                 if both == (Type::String, Type::String) {
                     self.unbuilt(span, "comparing strings by order");
-                } else {
-                    self.is_number(op.text(), left);
-                    self.is_number(op.text(), right);
+                } else if self.is_number(op.text(), left) & self.is_number(op.text(), right) {
+                    self.one_number_type(op, left, right);
                 }
                 Type::Boolean
             }
             BinaryOp::Equal | BinaryOp::NotEqual => {
-                if !left.1.fits(right.1) {
+                if both.0.is_number() && both.1.is_number() {
+                    self.one_number_type(op, left, right);
+                } else if self.common(left, right).is_none() {
                     let rule = format!("`{}` compares two values of one type", op.text());
                     self.two_types(&rule, left, right);
                 }
@@ -294,8 +311,19 @@ impl Checker<'_> {
             | BinaryOp::BitAnd
             | BinaryOp::ShiftLeft
             | BinaryOp::ShiftRight
-            | BinaryOp::ShiftRightUnsigned => self.bit_operator(op.text(), &[left, right]),
+            | BinaryOp::ShiftRightUnsigned => self.bit_operator(span, op.text(), &[left, right]),
             BinaryOp::And | BinaryOp::Or | BinaryOp::NullishOr | BinaryOp::Instanceof => {
+                Type::Error
+            }
+        }
+    }
+
+    /// The type two numbers are used as by the operator between them.
+    fn one_number_type(&mut self, op: BinaryOp, left: Side, right: Side) -> Type {
+        match self.common(left, right) {
+            Some(ty) => ty,
+            None => {
+                self.two_number_types(op.text(), left, right);
                 Type::Error
             }
         }
@@ -304,29 +332,55 @@ impl Checker<'_> {
     /// Whether one side of an arithmetic operator is a number, with an error
     /// when it is not.
     fn is_number(&mut self, op: &str, side: Side) -> bool {
-        let (span, ty) = side;
-        if ty.fits(Type::Number) {
+        let (id, ty) = side;
+        let ty = self.resolve(ty);
+        if ty.is_number() {
             return true;
         }
         self.diagnostics.push(Diagnostic::new(
             ErrorName::InvalidOperand,
             format!("`{op}` works on numbers, and this is {}", ty.described()),
-            span,
+            self.tree.expr_span(id),
             format!("this is {}", ty.described()),
         ));
         false
     }
 
-    fn bit_operator(&mut self, op: &str, sides: &[Side]) -> Type {
-        let wrong = sides.iter().find(|(_, ty)| *ty != Type::Error);
-        if let Some(&(span, ty)) = wrong {
+    /// Whether the operand of `-` is an unsigned integer, with an error
+    /// when it is.
+    // types #numbers
+    fn is_unsigned(&mut self, side: Side) -> bool {
+        let (id, ty) = side;
+        let Type::Integer(integer) = self.resolve(ty) else {
+            return false;
+        };
+        if integer.is_signed() {
+            return false;
+        }
+        let described = integer.described();
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::InvalidOperand,
+            format!("`-` gives a number below zero, and {described} cannot hold one"),
+            self.tree.expr_span(id),
+            format!("this is {described}"),
+        ));
+        true
+    }
+
+    fn bit_operator(&mut self, span: Span, op: &str, sides: &[Side]) -> Type {
+        let types: Vec<Type> = sides.iter().map(|&(_, ty)| self.resolve(ty)).collect();
+        if types.iter().any(|ty| matches!(ty, Type::Integer(_))) {
+            return self.unbuilt(span, &format!("`{op}`"));
+        }
+        let wrong = sides.iter().zip(types).find(|(_, ty)| *ty != Type::Error);
+        if let Some((&(id, _), ty)) = wrong {
             let diagnostic = Diagnostic::new(
                 ErrorName::InvalidOperand,
                 format!(
                     "`{op}` works on sized integers such as `u32`, and this is {}",
                     ty.described()
                 ),
-                span,
+                self.tree.expr_span(id),
                 format!("this is {}", ty.described()),
             );
             let help = "name the size the bits are in, as in `flags as u32`";
@@ -337,21 +391,24 @@ impl Checker<'_> {
 
     /// Reports two places that must have one type and do not.
     fn two_types(&mut self, rule: &str, first: Side, second: Side) {
-        let (first_described, second_described) = (first.1.described(), second.1.described());
+        let (first_described, second_described) =
+            (self.described(first.1), self.described(second.1));
         let diagnostic = Diagnostic::new(
             ErrorName::TypeMismatch,
             format!("{rule}, and these are {first_described} and {second_described}"),
-            second.0,
+            self.tree.expr_span(second.0),
             format!("this is {second_described}"),
         );
+        let first_span = self.tree.expr_span(first.0);
         self.diagnostics
-            .push(diagnostic.with_secondary(first.0, format!("this is {first_described}")));
+            .push(diagnostic.with_secondary(first_span, format!("this is {first_described}")));
     }
 
     // types #conditions
     pub(super) fn condition(&mut self, body: &mut Body, id: ExprId, asked: Asked) {
         let ty = self.value(body, id);
-        if ty.fits(Type::Boolean) {
+        let ty = self.resolve(ty);
+        if matches!(ty, Type::Boolean | Type::Error) {
             return;
         }
         let span = self.tree.expr_span(id);
@@ -362,7 +419,7 @@ impl Checker<'_> {
             format!("this is {}", ty.described()),
         );
         let empty = match ty {
-            Type::Number => "0",
+            Type::Number | Type::Integer(_) | Type::Undecided(_) => "0",
             Type::String => "\"\"",
             Type::Boolean | Type::Void | Type::Error => {
                 self.diagnostics.push(diagnostic);
@@ -408,19 +465,18 @@ impl Checker<'_> {
         value: ExprId,
     ) -> Type {
         let (target_ty, variable) = self.assign_target(target);
-        let target_side = (self.tree.expr_span(target), target_ty);
         match op {
             AssignOp::Assign => {
                 let names = self.names;
                 let tree = self.tree;
-                self.expect(body, value, target_ty, || {
+                self.expect(body, value, target_ty, |described| {
                     let name = variable.map(|variable| names.variable(variable).name);
                     match name {
                         Some(name) => {
                             let text = tree.text(name.symbol);
-                            (name.span, format!("`{text}` is {}", target_ty.described()))
+                            (name.span, format!("`{text}` is {described}"))
                         }
-                        None => (target_side.0, format!("this is {}", target_ty.described())),
+                        None => (tree.expr_span(target), format!("this is {described}")),
                     }
                 });
             }
@@ -432,11 +488,60 @@ impl Checker<'_> {
                 self.condition(body, value, Asked::Logical(op));
             }
             AssignOp::Binary(op) => {
-                let value_side = (self.tree.expr_span(value), self.value(body, value));
-                self.operator(span, op, target_side, value_side);
+                let found = self.value(body, value);
+                self.assign_with_operator(span, op, (target, target_ty), (value, found));
             }
         }
         target_ty
+    }
+
+    /// Checks `target op= value`, where the result goes back into `target`
+    /// and so has to be of its type.
+    // basics #operators
+    fn assign_with_operator(&mut self, span: Span, op: BinaryOp, target: Side, value: Side) {
+        let text = format!("{}=", op.text());
+        let both = (self.resolve(target.1), self.resolve(value.1));
+        match op {
+            BinaryOp::Add
+            | BinaryOp::Subtract
+            | BinaryOp::Multiply
+            | BinaryOp::Divide
+            | BinaryOp::Remainder
+            | BinaryOp::Power => {}
+            _ => {
+                self.bit_operator(span, &text, &[target, value]);
+                return;
+            }
+        }
+        let joins = matches!(both, (Type::String, other) | (other, Type::String)
+            if other == Type::String || other.is_number());
+        if op == BinaryOp::Add && joins {
+            self.unbuilt(span, "joining strings with `+`");
+            return;
+        }
+        if !(self.is_number(&text, target) & self.is_number(&text, value)) {
+            return;
+        }
+        // types #numbers
+        if op == BinaryOp::Divide {
+            if self.fit(value.0, Type::Number, target.1) {
+                self.fit(value.0, value.1, Type::Number);
+                return;
+            }
+            let described = self.described(target.1);
+            let diagnostic = Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!("`/` gives a `number`, and this is {described}"),
+                self.tree.expr_span(target.0),
+                format!("{described} cannot hold the result"),
+            );
+            let help = "to divide whole numbers, use `div`, as in `count = count.div(2)`";
+            self.diagnostics.push(diagnostic.with_help(help.to_owned()));
+            return;
+        }
+        if !self.fit(value.0, value.1, target.1) {
+            self.two_number_types(&text, target, value);
+        }
     }
 
     /// The type of what an assignment changes, and the variable when it is
@@ -499,7 +604,7 @@ impl Checker<'_> {
     /// `++` and `--`, before or after a variable.
     fn step(&mut self, operand: ExprId, op: &str) -> Type {
         let (ty, _) = self.assign_target(operand);
-        if self.is_number(op, (self.tree.expr_span(operand), ty)) {
+        if self.is_number(op, (operand, ty)) {
             ty
         } else {
             Type::Error
@@ -540,7 +645,7 @@ impl Checker<'_> {
                         self.call_function(body, call, args)
                     }
                     Some(Definition::Variable(variable)) => {
-                        let ty = self.variable_type(variable);
+                        let ty = self.resolve(self.variable_type(variable));
                         if ty != Type::Error {
                             self.not_a_function(callee_span, text, ty.described());
                         }
@@ -585,6 +690,11 @@ impl Checker<'_> {
                     }
                 }
             }
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if self.tree.text(name.symbol) == "div" => self.div(body, span, *object, *name, args),
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
             Expr::Error => Type::Error,
             _ => self.unbuilt(callee_span, "calling a value that is not a named function"),
@@ -626,14 +736,11 @@ impl Checker<'_> {
                 self.value(body, argument.value);
                 continue;
             };
-            self.expect(body, argument.value, expected, || {
+            self.expect(body, argument.value, expected, |described| {
                 let span = param
                     .ty
                     .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
-                (
-                    span,
-                    format!("`{name}` takes {} here", expected.described()),
-                )
+                (span, format!("`{name}` takes {described} here"))
             });
         }
         if args.len() != params.len() {

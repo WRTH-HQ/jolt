@@ -17,11 +17,13 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, S
 use inkwell::values::{FunctionValue, PointerValue};
 
 use crate::names::{Names, VariableId};
+use crate::source::SourceFile;
 use crate::syntax::{FunctionBody, FunctionId, ItemKind, Stmt, Tree};
 use crate::types::{Type, Types};
 
 /// A checked program and the function it starts in.
 pub struct Program<'p> {
+    pub source: &'p SourceFile,
     pub tree: &'p Tree,
     pub names: &'p Names,
     pub types: &'p Types,
@@ -32,14 +34,8 @@ pub struct Program<'p> {
 /// generator, never in the program being compiled.
 pub(super) type Built<T> = Result<T, BuilderError>;
 
-/// Writes the object file of `program` to `object`. `name` names the module
-/// in LLVM's own messages.
-pub fn write_object(
-    program: &Program,
-    name: &str,
-    object: &Path,
-    optimize: bool,
-) -> Result<(), String> {
+/// Writes the object file of `program` to `object`.
+pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<(), String> {
     Target::initialize_native(&InitializationConfig::default())?;
     let triple = TargetMachine::get_default_triple();
     let target = Target::from_triple(&triple).map_err(|error| error.to_string())?;
@@ -60,7 +56,7 @@ pub fn write_object(
         .ok_or("LLVM cannot make code for this computer")?;
 
     let context = Context::create();
-    let module = context.create_module(name);
+    let module = context.create_module(program.source.path());
     module.set_triple(&triple);
     module.set_data_layout(&machine.get_target_data().get_data_layout());
 
@@ -86,12 +82,16 @@ pub fn write_object(
 /// The runtime's functions, by the names `runtime/src` gives them.
 pub(super) struct Runtime<'ctx> {
     pub console_log_number: FunctionValue<'ctx>,
+    pub console_log_integer: FunctionValue<'ctx>,
+    pub console_log_unsigned: FunctionValue<'ctx>,
     pub console_log_boolean: FunctionValue<'ctx>,
     pub console_log_string: FunctionValue<'ctx>,
     pub console_log_space: FunctionValue<'ctx>,
     pub console_log_end: FunctionValue<'ctx>,
     pub number_power: FunctionValue<'ctx>,
+    pub integer_power: FunctionValue<'ctx>,
     pub string_equal: FunctionValue<'ctx>,
+    pub bug: FunctionValue<'ctx>,
 }
 
 /// The two blocks a `break` and a `continue` jump to.
@@ -104,6 +104,7 @@ pub(super) struct Generator<'ctx, 'p> {
     pub context: &'ctx Context,
     pub module: Module<'ctx>,
     pub builder: Builder<'ctx>,
+    pub source: &'p SourceFile,
     pub tree: &'p Tree,
     pub names: &'p Names,
     pub types: &'p Types,
@@ -130,7 +131,15 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         let pointer = context.ptr_type(AddressSpace::default());
         let number = context.f64_type();
         let byte = context.i8_type();
+        let widest = context.i64_type();
         let nothing = context.void_type();
+        let power_params = [
+            widest.into(),
+            widest.into(),
+            context.i32_type().into(),
+            byte.into(),
+            pointer.into(),
+        ];
         let declare = |name: &str, ty| module.add_function(name, ty, None);
         let string_params = [pointer.into(), size_type.into()];
         let two_strings = [
@@ -143,6 +152,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             console_log_number: declare(
                 "jolt_console_log_number",
                 nothing.fn_type(&[number.into()], false),
+            ),
+            console_log_integer: declare(
+                "jolt_console_log_integer",
+                nothing.fn_type(&[widest.into()], false),
+            ),
+            console_log_unsigned: declare(
+                "jolt_console_log_unsigned",
+                nothing.fn_type(&[widest.into()], false),
             ),
             console_log_boolean: declare(
                 "jolt_console_log_boolean",
@@ -158,11 +175,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_number_power",
                 number.fn_type(&[number.into(), number.into()], false),
             ),
+            integer_power: declare("jolt_integer_power", byte.fn_type(&power_params, false)),
             string_equal: declare("jolt_string_equal", byte.fn_type(&two_strings, false)),
+            bug: declare("jolt_bug", nothing.fn_type(&string_params, false)),
         };
         Self {
             context,
             builder: context.create_builder(),
+            source: program.source,
             tree: program.tree,
             names: program.names,
             types: program.types,
@@ -204,9 +224,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     pub(super) fn llvm_type(&self, ty: Type) -> BasicTypeEnum<'ctx> {
         match ty {
             Type::Number => self.context.f64_type().into(),
+            Type::Integer(integer) => self.integer_type(integer).into(),
             Type::Boolean => self.context.bool_type().into(),
             Type::String => self.string_type.into(),
-            Type::Void | Type::Error => unreachable!("the checker gives every value a type"),
+            Type::Void | Type::Error | Type::Undecided(_) => {
+                unreachable!("the checker gives every value a type")
+            }
         }
     }
 

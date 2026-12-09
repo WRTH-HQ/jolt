@@ -1,0 +1,275 @@
+//! The rules between the number types: which literal is which type, which
+//! type becomes which without being asked, and what `as` and `.div` take.
+
+use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::literal;
+use crate::source::Span;
+use crate::syntax::{Argument, Expr, ExprId, Name, TypeId};
+
+use super::checker::{Body, Checker};
+use super::ty::{Integer, Type};
+
+impl Checker<'_> {
+    pub(super) fn resolve(&self, ty: Type) -> Type {
+        self.decisions.resolve(ty)
+    }
+
+    /// The type as a message names it.
+    pub(super) fn described(&self, ty: Type) -> &'static str {
+        self.resolve(ty).described()
+    }
+
+    /// The type of a number literal. A whole number is left for the code
+    /// around it to decide.
+    // types #numbers
+    pub(super) fn number_literal(&mut self, id: ExprId, text: &str) -> Type {
+        let Some(value) = literal::whole(text) else {
+            return Type::Number;
+        };
+        self.literals.insert(id, value);
+        self.unchecked_literals.push(id);
+        Type::Undecided(self.decisions.open())
+    }
+
+    /// Makes `-` in front of a whole-number literal part of the literal, so
+    /// that `-128` fits an `i8` although `128` does not.
+    pub(super) fn negated_literal(&mut self, id: ExprId, operand: ExprId) {
+        if !matches!(self.tree.expr(operand), Expr::Number(_)) {
+            return;
+        }
+        let Some(&value) = self.literals.get(&operand) else {
+            return;
+        };
+        self.literals.insert(id, -value);
+        if let Some(last) = self.unchecked_literals.last_mut()
+            && *last == operand
+        {
+            *last = id;
+        }
+    }
+
+    /// Checks the literals from `first` on against the types they ended up
+    /// with.
+    // types #numbers
+    pub(super) fn check_literals(&mut self, first: usize) {
+        for id in self.unchecked_literals.split_off(first) {
+            let ty = self.exprs.get(&id).map(|&ty| self.resolve(ty));
+            let Some(Type::Integer(integer)) = ty else {
+                continue;
+            };
+            let value = self.literals[&id];
+            if (integer.min()..=integer.max()).contains(&value) {
+                continue;
+            }
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::LiteralOutOfRange,
+                format!("`{value}` does not fit in {}", integer.described()),
+                self.tree.expr_span(id),
+                format!(
+                    "{} holds {} to {}",
+                    integer.described(),
+                    integer.min(),
+                    integer.max()
+                ),
+            ));
+        }
+    }
+
+    /// Makes the value of `id`, a `found`, fit a place that takes an
+    /// `expected`: decides a literal's type, or turns an integer into a
+    /// `number` or a larger integer. Returns whether it fits.
+    // types #numbers
+    pub(super) fn fit(&mut self, id: ExprId, found: Type, expected: Type) -> bool {
+        let (found, expected) = (self.resolve(found), self.resolve(expected));
+        match (found, expected) {
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Undecided(found), Type::Undecided(expected)) => {
+                self.decisions.join(found, expected);
+                true
+            }
+            (Type::Undecided(open), Type::Number) if self.decisions.needs_integer(open) => {
+                self.decisions.decide(open, Type::Integer(Integer::Isize));
+                self.conversions.insert(id, Type::Number);
+                true
+            }
+            (Type::Undecided(open), Type::Number | Type::Integer(_)) => {
+                self.decisions.decide(open, expected);
+                true
+            }
+            (Type::Number, Type::Undecided(open)) if self.decisions.needs_integer(open) => {
+                self.decisions.decide(open, Type::Integer(Integer::Isize));
+                false
+            }
+            (Type::Number | Type::Integer(_), Type::Undecided(open)) => {
+                self.decisions.decide(open, found);
+                true
+            }
+            (Type::Integer(_), Type::Number) => {
+                self.conversions.insert(id, expected);
+                true
+            }
+            (Type::Integer(smaller), Type::Integer(wider)) if smaller.widens_to(wider) => {
+                self.conversions.insert(id, expected);
+                true
+            }
+            _ => found == expected,
+        }
+    }
+
+    /// The one type both sides of an operator are used as, when there is
+    /// one.
+    pub(super) fn common(&mut self, left: (ExprId, Type), right: (ExprId, Type)) -> Option<Type> {
+        if self.fit(left.0, left.1, right.1) {
+            Some(self.resolve(right.1))
+        } else if self.fit(right.0, right.1, left.1) {
+            Some(self.resolve(left.1))
+        } else {
+            None
+        }
+    }
+
+    // types #numbers
+    pub(super) fn conversion(&mut self, body: &mut Body, value: ExprId, ty: TypeId) -> Type {
+        let target = self.written_type(ty);
+        let found = self.value(body, value);
+        let found = self.resolve(found);
+        let wrong = match (found, target) {
+            (Type::Error, _) | (_, Type::Error) => return target,
+            (Type::Undecided(_), Type::Number | Type::Integer(_)) => {
+                self.fit(value, found, target);
+                return target;
+            }
+            (Type::Number | Type::Integer(_), Type::Number | Type::Integer(_)) => return target,
+            (Type::Number | Type::Integer(_) | Type::Undecided(_), _) => Diagnostic::new(
+                ErrorName::InvalidConversion,
+                format!(
+                    "`as` gives a number type, and this asks for {}",
+                    target.described()
+                ),
+                self.tree.type_span(ty),
+                "not a number type".to_owned(),
+            ),
+            _ => Diagnostic::new(
+                ErrorName::InvalidConversion,
+                format!("`as` converts a number, and this is {}", found.described()),
+                self.tree.expr_span(value),
+                format!("this is {}", found.described()),
+            ),
+        };
+        self.diagnostics.push(wrong);
+        Type::Error
+    }
+
+    /// `left.div(right)`, the division that gives a whole number.
+    // types #numbers
+    pub(super) fn div(
+        &mut self,
+        body: &mut Body,
+        span: Span,
+        object: ExprId,
+        name: Name,
+        args: &[Argument],
+    ) -> Type {
+        let left = self.value(body, object);
+        let left = self.resolve(left);
+        if !left.is_number() {
+            return self.unbuilt(name.span, "fields and methods");
+        }
+        let mut whole = self.whole(object, left);
+        if let Some(spread) = args.iter().find(|argument| argument.spread) {
+            let span = self.tree.expr_span(spread.value);
+            return self.unbuilt(span, "arguments spread from an array");
+        }
+        let [argument] = args else {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            let given = match args.len() {
+                0 => "none is".to_owned(),
+                count => format!("{count} are"),
+            };
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!("`div` takes 1 argument, and {given} given"),
+                Span::new(name.span.end, span.end),
+                "`div` takes the number to divide by".to_owned(),
+            ));
+            return Type::Error;
+        };
+        let right = self.value(body, argument.value);
+        let right = self.resolve(right);
+        if !right.is_number() {
+            let diagnostic = Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!(
+                    "`div` divides by a whole number, and this is {}",
+                    right.described()
+                ),
+                self.tree.expr_span(argument.value),
+                format!("this is {}", right.described()),
+            );
+            self.diagnostics.push(diagnostic);
+            return Type::Error;
+        }
+        whole &= self.whole(argument.value, right);
+        if !whole {
+            return Type::Error;
+        }
+        match self.common((object, left), (argument.value, right)) {
+            Some(ty) => ty,
+            None => {
+                self.two_number_types("div", (object, left), (argument.value, right));
+                Type::Error
+            }
+        }
+    }
+
+    /// Whether one side of `div` is a whole number, with an error when it
+    /// is a `number`. A literal that could be either becomes an integer.
+    fn whole(&mut self, id: ExprId, ty: Type) -> bool {
+        match ty {
+            Type::Number => {
+                let diagnostic = Diagnostic::new(
+                    ErrorName::InvalidOperand,
+                    "`div` divides whole numbers, and this is a `number`".to_owned(),
+                    self.tree.expr_span(id),
+                    "this is a `number`".to_owned(),
+                );
+                let help = "`/` divides a `number`; to divide whole numbers, give this an \
+                            integer type such as `i32`";
+                self.diagnostics.push(diagnostic.with_help(help.to_owned()));
+                false
+            }
+            Type::Undecided(open) => {
+                self.decisions.need_integer(open);
+                true
+            }
+            _ => true,
+        }
+    }
+
+    /// Reports two number types that no operator can mix.
+    pub(super) fn two_number_types(
+        &mut self,
+        op: &str,
+        left: (ExprId, Type),
+        right: (ExprId, Type),
+    ) {
+        let (left_described, right_described) = (self.described(left.1), self.described(right.1));
+        let diagnostic = Diagnostic::new(
+            ErrorName::TypeMismatch,
+            format!(
+                "`{op}` works on two numbers of one type, and these are {left_described} and \
+                 {right_described}"
+            ),
+            self.tree.expr_span(right.0),
+            format!("this is {right_described}"),
+        )
+        .with_secondary(
+            self.tree.expr_span(left.0),
+            format!("this is {left_described}"),
+        )
+        .with_help("convert one side with `as`, as in `count as i64`".to_owned());
+        self.diagnostics.push(diagnostic);
+    }
+}

@@ -5,7 +5,7 @@ use crate::names::{GlobalType, TypeDefinition};
 use crate::syntax::{self, TypeId};
 
 use super::checker::Checker;
-use super::ty::Type;
+use super::ty::{Integer, Type};
 
 impl Checker<'_> {
     pub(super) fn written_type(&mut self, id: TypeId) -> Type {
@@ -29,7 +29,11 @@ impl Checker<'_> {
                     GlobalType::Boolean => Type::Boolean,
                     GlobalType::String => Type::String,
                     GlobalType::Void => Type::Void,
-                    GlobalType::Never | GlobalType::SizedNumber | GlobalType::Library => {
+                    GlobalType::SizedNumber => match Integer::named(text) {
+                        Some(integer) => Type::Integer(integer),
+                        None => return self.unbuilt(span, &format!("`{text}`")),
+                    },
+                    GlobalType::Never | GlobalType::Library => {
                         return self.unbuilt(span, &format!("`{text}`"));
                     }
                 };

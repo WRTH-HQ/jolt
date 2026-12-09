@@ -165,9 +165,8 @@ impl Checker<'_> {
         });
         let ty = match (written, declarator.init) {
             (Some((expected, type_span)), Some(init)) => {
-                self.expect(body, init, expected, || {
-                    let text = format!("`{name}` is declared as {}", expected.described());
-                    (type_span, text)
+                self.expect(body, init, expected, |described| {
+                    (type_span, format!("`{name}` is declared as {described}"))
                 });
                 expected
             }
@@ -212,9 +211,10 @@ impl Checker<'_> {
             }
             (Some(Type::Void), Some(value)) => {
                 let found = self.expr(body, value);
-                if found.fits(Type::Void) {
+                if matches!(found, Type::Void | Type::Error) {
                     return;
                 }
+                let found = self.resolve(found);
                 let mut diagnostic = Diagnostic::new(
                     ErrorName::TypeMismatch,
                     format!(
@@ -230,12 +230,13 @@ impl Checker<'_> {
                 self.diagnostics.push(diagnostic);
             }
             (Some(expected), Some(value)) => {
-                self.expect(body, value, expected, || {
-                    source.unwrap_or((span, format!("`{name}` returns {}", expected.described())))
+                self.expect(body, value, expected, |described| {
+                    source.unwrap_or((span, format!("`{name}` returns {described}")))
                 });
             }
             (Some(Type::Void | Type::Error), None) => {}
             (Some(expected), None) => {
+                let expected = self.resolve(expected);
                 let mut diagnostic = Diagnostic::new(
                     ErrorName::MissingReturn,
                     format!(

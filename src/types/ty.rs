@@ -1,8 +1,11 @@
 //! The types the checker gives to expressions.
 
+use super::undecided::Undecided;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Number,
+    Integer(Integer),
     Boolean,
     String,
     /// What a call gives when the function returns nothing.
@@ -10,13 +13,18 @@ pub enum Type {
     /// The type of something that already has an error. It fits everywhere,
     /// so one mistake is reported once.
     Error,
+    /// The type of a whole-number literal until the code around it decides
+    /// between `number` and an integer type. No [`Types`](super::Types)
+    /// holds one.
+    Undecided(Undecided),
 }
 
 impl Type {
     /// The type as a message names it: "a `number`".
     pub(super) fn described(self) -> &'static str {
         match self {
-            Self::Number => "a `number`",
+            Self::Number | Self::Undecided(_) => "a `number`",
+            Self::Integer(integer) => integer.described(),
             Self::Boolean => "a `boolean`",
             Self::String => "a `string`",
             Self::Void => "nothing",
@@ -24,7 +32,115 @@ impl Type {
         }
     }
 
-    pub(super) fn fits(self, expected: Type) -> bool {
-        self == expected || self == Self::Error || expected == Self::Error
+    pub(super) fn is_number(self) -> bool {
+        matches!(
+            self,
+            Self::Number | Self::Integer(_) | Self::Undecided(_) | Self::Error
+        )
+    }
+}
+
+/// An integer type with a size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Integer {
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+}
+
+impl Integer {
+    pub(super) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "i8" => Self::I8,
+            "i16" => Self::I16,
+            "i32" => Self::I32,
+            "i64" => Self::I64,
+            "isize" => Self::Isize,
+            "u8" => Self::U8,
+            "u16" => Self::U16,
+            "u32" => Self::U32,
+            "u64" => Self::U64,
+            "usize" => Self::Usize,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::I8 => "i8",
+            Self::I16 => "i16",
+            Self::I32 => "i32",
+            Self::I64 => "i64",
+            Self::Isize => "isize",
+            Self::U8 => "u8",
+            Self::U16 => "u16",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
+            Self::Usize => "usize",
+        }
+    }
+
+    /// The type as a message names it: "an `i8`".
+    pub fn described(self) -> &'static str {
+        match self {
+            Self::I8 => "an `i8`",
+            Self::I16 => "an `i16`",
+            Self::I32 => "an `i32`",
+            Self::I64 => "an `i64`",
+            Self::Isize => "an `isize`",
+            Self::U8 => "a `u8`",
+            Self::U16 => "a `u16`",
+            Self::U32 => "a `u32`",
+            Self::U64 => "a `u64`",
+            Self::Usize => "a `usize`",
+        }
+    }
+
+    pub fn bits(self) -> u32 {
+        match self {
+            Self::I8 | Self::U8 => 8,
+            Self::I16 | Self::U16 => 16,
+            Self::I32 | Self::U32 => 32,
+            Self::I64 | Self::U64 | Self::Isize | Self::Usize => 64,
+        }
+    }
+
+    pub fn is_signed(self) -> bool {
+        matches!(
+            self,
+            Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::Isize
+        )
+    }
+
+    /// The smallest value the type holds.
+    pub fn min(self) -> i128 {
+        if self.is_signed() {
+            -(1 << (self.bits() - 1))
+        } else {
+            0
+        }
+    }
+
+    /// The largest value the type holds.
+    pub fn max(self) -> i128 {
+        if self.is_signed() {
+            (1 << (self.bits() - 1)) - 1
+        } else {
+            (1 << self.bits()) - 1
+        }
+    }
+
+    /// Whether every value of this type is a value of the larger `wider`,
+    /// so that no `as` is needed between them.
+    // types #numbers
+    pub(super) fn widens_to(self, wider: Integer) -> bool {
+        self.is_signed() == wider.is_signed() && self.bits() < wider.bits()
     }
 }

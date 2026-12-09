@@ -4,8 +4,10 @@
 mod annotation;
 mod checker;
 mod expression;
+mod number;
 mod statement;
 mod ty;
+mod undecided;
 
 pub use checker::{Types, check};
-pub use ty::Type;
+pub use ty::{Integer, Type};

@@ -20,6 +20,22 @@ pub fn number(text: &str) -> f64 {
     value
 }
 
+/// The value of a number literal written as a whole number: digits only,
+/// in any base. `None` for one with a `.` or an exponent, and for one too
+/// large for any integer type.
+// types #numbers
+pub fn whole(text: &str) -> Option<i128> {
+    let digits: String = text.chars().filter(|c| *c != '_').collect();
+    let (radix, digits) = match digits.get(..2) {
+        Some("0x" | "0X") => (16, &digits[2..]),
+        Some("0b" | "0B") => (2, &digits[2..]),
+        Some("0o" | "0O") => (8, &digits[2..]),
+        _ => (10, &digits[..]),
+    };
+    let value = u64::from_str_radix(digits, radix).ok()?;
+    Some(i128::from(value))
+}
+
 /// An escape that stands for no character, as a range of bytes in the
 /// literal.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,7 +105,7 @@ fn short_escape(escape: char) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::{InvalidEscape, number, string};
+    use super::{InvalidEscape, number, string, whole};
 
     // types #primitive-types
     #[test]
@@ -109,6 +125,22 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(number(text), expected, "{text}");
         }
+    }
+
+    // types #numbers
+    #[test]
+    fn whole_numbers_are_told_from_the_rest() {
+        assert_eq!(whole("42"), Some(42));
+        assert_eq!(
+            whole("18_446_744_073_709_551_615"),
+            Some(i128::from(u64::MAX))
+        );
+        assert_eq!(whole("0xFF"), Some(255));
+        assert_eq!(whole("0b1010"), Some(10));
+        assert_eq!(whole("18446744073709551616"), None);
+        assert_eq!(whole("1.0"), None);
+        assert_eq!(whole("1e3"), None);
+        assert_eq!(whole(".5"), None);
     }
 
     // types #strings

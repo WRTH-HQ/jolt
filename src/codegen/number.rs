@@ -1,0 +1,419 @@
+//! LLVM code for integers: arithmetic that stops the program when the
+//! answer does not fit, and the conversions between the number types.
+
+use inkwell::intrinsics::Intrinsic;
+use inkwell::types::IntType;
+use inkwell::values::{BasicValueEnum, FloatValue, IntValue};
+use inkwell::{FloatPredicate, IntPredicate};
+
+use crate::source::Span;
+use crate::syntax::BinaryOp;
+use crate::types::{Integer, Type};
+
+use super::bug::Bug;
+use super::generator::{Built, Generator};
+
+impl<'ctx> Generator<'ctx, '_> {
+    pub(super) fn integer_type(&self, integer: Integer) -> IntType<'ctx> {
+        match integer.bits() {
+            8 => self.context.i8_type(),
+            16 => self.context.i16_type(),
+            32 => self.context.i32_type(),
+            _ => self.context.i64_type(),
+        }
+    }
+
+    pub(super) fn integer_constant(&self, integer: Integer, value: i128) -> IntValue<'ctx> {
+        self.integer_type(integer)
+            .const_int(value as u64, integer.is_signed())
+    }
+
+    /// Stops the program with `bug` unless `fine` holds. `what` is the
+    /// first line of the message.
+    fn guard(&mut self, fine: IntValue<'ctx>, bug: Bug, span: Span, what: &str) -> Built<()> {
+        let function = self.function();
+        let stop = self.context.append_basic_block(function, "stop");
+        let go = self.context.append_basic_block(function, "go");
+        self.builder.build_conditional_branch(fine, go, stop)?;
+
+        self.builder.position_at_end(stop);
+        let message = bug.message(self.source, span, what);
+        let message = self.string_constant(&message);
+        let parts = self.string_parts(message)?;
+        self.builder.build_call(self.runtime.bug, &parts, "")?;
+        self.builder.build_unreachable()?;
+
+        self.builder.position_at_end(go);
+        Ok(())
+    }
+
+    /// Turns `value` into the type it is used as: an integer into a
+    /// `number` or a wider integer. Neither can fail.
+    pub(super) fn widen(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        from: Type,
+        to: Type,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        match (from, to) {
+            _ if from == to => Ok(value),
+            (Type::Integer(from), Type::Number) => {
+                Ok(self.to_number(value.into_int_value(), from)?.into())
+            }
+            (Type::Integer(from), Type::Integer(to)) => {
+                Ok(self.resize(value.into_int_value(), from, to)?.into())
+            }
+            _ => unreachable!("the checker widens only integers"),
+        }
+    }
+
+    pub(super) fn to_number(
+        &self,
+        value: IntValue<'ctx>,
+        from: Integer,
+    ) -> Built<FloatValue<'ctx>> {
+        let number = self.context.f64_type();
+        if from.is_signed() {
+            self.builder
+                .build_signed_int_to_float(value, number, "number")
+        } else {
+            self.builder
+                .build_unsigned_int_to_float(value, number, "number")
+        }
+    }
+
+    /// The same value in an integer type of another width.
+    fn resize(&self, value: IntValue<'ctx>, from: Integer, to: Integer) -> Built<IntValue<'ctx>> {
+        let ty = self.integer_type(to);
+        if to.bits() < from.bits() {
+            self.builder.build_int_truncate(value, ty, "narrowed")
+        } else if to.bits() == from.bits() {
+            Ok(value)
+        } else if from.is_signed() {
+            self.builder.build_int_s_extend(value, ty, "widened")
+        } else {
+            self.builder.build_int_z_extend(value, ty, "widened")
+        }
+    }
+
+    /// Writes `value as to`. Stops the program when `to` cannot hold the
+    /// value.
+    // types #numbers
+    pub(super) fn convert(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        from: Type,
+        to: Type,
+        span: Span,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        match (from, to) {
+            _ if from == to => Ok(value),
+            (Type::Integer(from), Type::Number) => {
+                Ok(self.to_number(value.into_int_value(), from)?.into())
+            }
+            (Type::Number, Type::Integer(to)) => Ok(self
+                .number_to_integer(value.into_float_value(), to, span)?
+                .into()),
+            (Type::Integer(from), Type::Integer(to)) => {
+                let value = value.into_int_value();
+                self.guard_range(value, from, to, span)?;
+                Ok(self.resize(value, from, to)?.into())
+            }
+            _ => unreachable!("the checker accepts `as` only between number types"),
+        }
+    }
+
+    fn failed_conversion(to: Integer) -> String {
+        format!(
+            "`as {}` was given a number that {} cannot hold",
+            to.name(),
+            to.described()
+        )
+    }
+
+    fn number_to_integer(
+        &mut self,
+        value: FloatValue<'ctx>,
+        to: Integer,
+        span: Span,
+    ) -> Built<IntValue<'ctx>> {
+        let number = self.context.f64_type();
+        let trunc = Intrinsic::find("llvm.trunc").expect("LLVM has `llvm.trunc`");
+        let trunc = trunc.get_declaration(&self.module, &[number.into()]);
+        let trunc = trunc.expect("`llvm.trunc` takes a number");
+        let whole_part = self.builder.build_call(trunc, &[value.into()], "whole")?;
+        let whole_part = whole_part
+            .try_as_basic_value()
+            .expect_basic("`llvm.trunc` returns a number")
+            .into_float_value();
+        let is_whole =
+            self.builder
+                .build_float_compare(FloatPredicate::OEQ, value, whole_part, "is_whole")?;
+        // Both limits are powers of two, which a `number` holds exactly.
+        let low = number.const_float(to.min() as f64);
+        let above = number.const_float((to.max() + 1) as f64);
+        let not_below =
+            self.builder
+                .build_float_compare(FloatPredicate::OGE, value, low, "not_below")?;
+        let not_above =
+            self.builder
+                .build_float_compare(FloatPredicate::OLT, value, above, "not_above")?;
+        let in_range = self.builder.build_and(not_below, not_above, "in_range")?;
+        let fine = self.builder.build_and(is_whole, in_range, "fine")?;
+        self.guard(
+            fine,
+            Bug::FailedConversion,
+            span,
+            &Self::failed_conversion(to),
+        )?;
+
+        let ty = self.integer_type(to);
+        if to.is_signed() {
+            self.builder.build_float_to_signed_int(value, ty, "integer")
+        } else {
+            self.builder
+                .build_float_to_unsigned_int(value, ty, "integer")
+        }
+    }
+
+    /// Stops the program unless `value`, a `from`, is a value of `to`.
+    fn guard_range(
+        &mut self,
+        value: IntValue<'ctx>,
+        from: Integer,
+        to: Integer,
+        span: Span,
+    ) -> Built<()> {
+        let (at_least, at_most) = if from.is_signed() {
+            (IntPredicate::SGE, IntPredicate::SLE)
+        } else {
+            (IntPredicate::UGE, IntPredicate::ULE)
+        };
+        let mut fine = None;
+        if to.min() > from.min() {
+            let low = self.integer_constant(from, to.min());
+            fine = Some(
+                self.builder
+                    .build_int_compare(at_least, value, low, "not_below")?,
+            );
+        }
+        if to.max() < from.max() {
+            let high = self.integer_constant(from, to.max());
+            let not_above = self
+                .builder
+                .build_int_compare(at_most, value, high, "not_above")?;
+            fine = Some(match fine {
+                Some(not_below) => self.builder.build_and(not_below, not_above, "fine")?,
+                None => not_above,
+            });
+        }
+        match fine {
+            Some(fine) => self.guard(
+                fine,
+                Bug::FailedConversion,
+                span,
+                &Self::failed_conversion(to),
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// Writes an operator on two integers of one type.
+    // types #numbers
+    pub(super) fn integer_operator(
+        &mut self,
+        op: BinaryOp,
+        integer: Integer,
+        left: IntValue<'ctx>,
+        right: IntValue<'ctx>,
+        span: Span,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let signed = integer.is_signed();
+        let predicate = match op {
+            BinaryOp::Add => {
+                return Ok(self.checked("add", "+", integer, left, right, span)?.into());
+            }
+            BinaryOp::Subtract => {
+                return Ok(self.checked("sub", "-", integer, left, right, span)?.into());
+            }
+            BinaryOp::Multiply => {
+                return Ok(self.checked("mul", "*", integer, left, right, span)?.into());
+            }
+            BinaryOp::Remainder => return Ok(self.remainder(integer, left, right, span)?.into()),
+            BinaryOp::Power => return Ok(self.integer_power(integer, left, right, span)?.into()),
+            BinaryOp::Less if signed => IntPredicate::SLT,
+            BinaryOp::Less => IntPredicate::ULT,
+            BinaryOp::Greater if signed => IntPredicate::SGT,
+            BinaryOp::Greater => IntPredicate::UGT,
+            BinaryOp::LessEqual if signed => IntPredicate::SLE,
+            BinaryOp::LessEqual => IntPredicate::ULE,
+            BinaryOp::GreaterEqual if signed => IntPredicate::SGE,
+            BinaryOp::GreaterEqual => IntPredicate::UGE,
+            _ => unreachable!("the checker reports this operator"),
+        };
+        let compared = self
+            .builder
+            .build_int_compare(predicate, left, right, "compared")?;
+        Ok(compared.into())
+    }
+
+    fn overflow(op: &str, integer: Integer) -> String {
+        format!(
+            "`{op}` gave a number that does not fit in {}",
+            integer.described()
+        )
+    }
+
+    /// Writes `+`, `-` or `*`, named by `instruction`. `op` is the operator
+    /// as the program wrote it, which can also be `++` or `--`.
+    pub(super) fn checked(
+        &mut self,
+        instruction: &str,
+        op: &str,
+        integer: Integer,
+        left: IntValue<'ctx>,
+        right: IntValue<'ctx>,
+        span: Span,
+    ) -> Built<IntValue<'ctx>> {
+        let sign = if integer.is_signed() { 's' } else { 'u' };
+        let name = format!("llvm.{sign}{instruction}.with.overflow");
+        let intrinsic = Intrinsic::find(&name).expect("LLVM has the overflow intrinsics");
+        let ty = self.integer_type(integer);
+        let function = intrinsic.get_declaration(&self.module, &[ty.into()]);
+        let function = function.expect("the overflow intrinsics take any integer");
+        let call = self
+            .builder
+            .build_call(function, &[left.into(), right.into()], "checked")?;
+        let both = call
+            .try_as_basic_value()
+            .expect_basic("an overflow intrinsic returns two values")
+            .into_struct_value();
+        let result = self.builder.build_extract_value(both, 0, "result")?;
+        let overflowed = self.builder.build_extract_value(both, 1, "overflowed")?;
+        let fine = self
+            .builder
+            .build_not(overflowed.into_int_value(), "fine")?;
+        let what = Self::overflow(op, integer);
+        self.guard(fine, Bug::IntegerOverflow, span, &what)?;
+        Ok(result.into_int_value())
+    }
+
+    fn guard_divisor(&mut self, op: &str, right: IntValue<'ctx>, span: Span) -> Built<()> {
+        let zero = right.get_type().const_zero();
+        let fine = self
+            .builder
+            .build_int_compare(IntPredicate::NE, right, zero, "not_zero")?;
+        let what = format!("`{op}` was given zero to divide by");
+        self.guard(fine, Bug::DivisionByZero, span, &what)
+    }
+
+    fn remainder(
+        &mut self,
+        integer: Integer,
+        left: IntValue<'ctx>,
+        right: IntValue<'ctx>,
+        span: Span,
+    ) -> Built<IntValue<'ctx>> {
+        self.guard_divisor("%", right, span)?;
+        if !integer.is_signed() {
+            return self
+                .builder
+                .build_int_unsigned_rem(left, right, "remainder");
+        }
+        // The lowest value divided by -1 has no answer for the machine,
+        // though its remainder is zero like any other.
+        let ty = self.integer_type(integer);
+        let minus_one = self.integer_constant(integer, -1);
+        let by_minus_one =
+            self.builder
+                .build_int_compare(IntPredicate::EQ, right, minus_one, "by_minus_one")?;
+        let divisor =
+            self.builder
+                .build_select(by_minus_one, ty.const_int(1, false), right, "divisor")?;
+        let remainder =
+            self.builder
+                .build_int_signed_rem(left, divisor.into_int_value(), "remainder")?;
+        let result =
+            self.builder
+                .build_select(by_minus_one, ty.const_zero(), remainder, "result")?;
+        Ok(result.into_int_value())
+    }
+
+    /// Writes `left.div(right)`.
+    pub(super) fn divide(
+        &mut self,
+        integer: Integer,
+        left: IntValue<'ctx>,
+        right: IntValue<'ctx>,
+        span: Span,
+    ) -> Built<IntValue<'ctx>> {
+        self.guard_divisor("div", right, span)?;
+        if !integer.is_signed() {
+            return self.builder.build_int_unsigned_div(left, right, "quotient");
+        }
+        let lowest = self.integer_constant(integer, integer.min());
+        let minus_one = self.integer_constant(integer, -1);
+        let is_lowest =
+            self.builder
+                .build_int_compare(IntPredicate::NE, left, lowest, "not_lowest")?;
+        let not_by_minus_one = self.builder.build_int_compare(
+            IntPredicate::NE,
+            right,
+            minus_one,
+            "not_by_minus_one",
+        )?;
+        let fine = self.builder.build_or(is_lowest, not_by_minus_one, "fine")?;
+        let what = Self::overflow("div", integer);
+        self.guard(fine, Bug::IntegerOverflow, span, &what)?;
+        self.builder.build_int_signed_div(left, right, "quotient")
+    }
+
+    fn integer_power(
+        &mut self,
+        integer: Integer,
+        left: IntValue<'ctx>,
+        right: IntValue<'ctx>,
+        span: Span,
+    ) -> Built<IntValue<'ctx>> {
+        let widest = if integer.is_signed() {
+            Integer::I64
+        } else {
+            Integer::U64
+        };
+        let left = self.resize(left, integer, widest)?;
+        let right = self.resize(right, integer, widest)?;
+        let bits = self
+            .context
+            .i32_type()
+            .const_int(integer.bits().into(), false);
+        let signed = self.context.i8_type();
+        let signed = signed.const_int(integer.is_signed().into(), false);
+        let result = self.room(Type::Integer(widest))?;
+        let args = [
+            left.into(),
+            right.into(),
+            bits.into(),
+            signed.into(),
+            result.into(),
+        ];
+        let call = self
+            .builder
+            .build_call(self.runtime.integer_power, &args, "fits")?;
+        let fits = call
+            .try_as_basic_value()
+            .expect_basic("`jolt_integer_power` returns a byte")
+            .into_int_value();
+        let fine = self.builder.build_int_compare(
+            IntPredicate::NE,
+            fits,
+            fits.get_type().const_zero(),
+            "fine",
+        )?;
+        let what = Self::overflow("**", integer);
+        self.guard(fine, Bug::IntegerOverflow, span, &what)?;
+        let power = self
+            .builder
+            .build_load(self.integer_type(widest), result, "power")?;
+        self.resize(power.into_int_value(), widest, integer)
+    }
+}

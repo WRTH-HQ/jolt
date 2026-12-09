@@ -41,6 +41,7 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
     let program = Program {
+        source,
         tree: &tree,
         names: &names,
         types: &types,
@@ -49,7 +50,7 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
 
     let directory = scratch_directory().map_err(BuildError::Failed)?;
     let object = directory.join("program.o");
-    let built = codegen::write_object(&program, source.path(), &object, optimize)
+    let built = codegen::write_object(&program, &object, optimize)
         .and_then(|()| link::link(&object, &directory, output));
     let _ = fs::remove_dir_all(&directory);
     built.map_err(BuildError::Failed)

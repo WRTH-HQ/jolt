@@ -1,0 +1,36 @@
+//! The bugs a running program stops on, and the message each one prints.
+
+use crate::source::{SourceFile, Span};
+
+/// A mistake that only shows when the program runs.
+// errors #errors-and-bugs-are-different-things
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Bug {
+    IntegerOverflow,
+    DivisionByZero,
+    FailedConversion,
+}
+
+impl Bug {
+    /// The name in the message, which tests name in `// stops:` lines.
+    fn name(self) -> &'static str {
+        match self {
+            Self::IntegerOverflow => "integer-overflow",
+            Self::DivisionByZero => "division-by-zero",
+            Self::FailedConversion => "failed-conversion",
+        }
+    }
+
+    /// The whole message for this bug at `span`. `what` says what went
+    /// wrong there.
+    pub fn message(self, source: &SourceFile, span: Span, what: &str) -> String {
+        let position = source.position(span.start);
+        format!(
+            "bug[{}]: {what}\n --> {}:{}:{}\n",
+            self.name(),
+            source.path(),
+            position.line,
+            position.column
+        )
+    }
+}

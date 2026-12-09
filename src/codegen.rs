@@ -3,8 +3,10 @@
 //! The generator trusts the checker: it asks [`Types`](crate::types::Types)
 //! for each type and never decides one itself.
 
+mod bug;
 mod expression;
 mod generator;
+mod number;
 mod statement;
 
 pub use generator::{Program, write_object};

@@ -5,6 +5,7 @@ use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::literal;
 use crate::names::{Definition, Global};
+use crate::source::Span;
 use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, PostfixOp, UnaryOp};
 use crate::types::Type;
 
@@ -14,11 +15,28 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Writes the code of an expression. `None` is the value of a call to
     /// a function that returns nothing.
     pub(super) fn expr(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let Some(value) = self.own_value(id)? else {
+            return Ok(None);
+        };
+        let value = self.widen(value, self.types.of(id), self.types.used_as(id))?;
+        Ok(Some(value))
+    }
+
+    /// The value of an expression before it is turned into the type it is
+    /// used as.
+    fn own_value(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let span = self.tree.expr_span(id);
+        let ty = self.types.of(id);
         let value: BasicValueEnum = match self.tree.expr(id) {
-            Expr::Number(symbol) => {
-                let value = literal::number(self.tree.text(*symbol));
-                self.context.f64_type().const_float(value).into()
-            }
+            Expr::Number(symbol) => match (ty, self.types.literal(id)) {
+                (Type::Integer(integer), Some(value)) => {
+                    self.integer_constant(integer, value).into()
+                }
+                _ => {
+                    let value = literal::number(self.tree.text(*symbol));
+                    self.context.f64_type().const_float(value).into()
+                }
+            },
             Expr::Bool(value) => {
                 let value = u64::from(*value);
                 self.context.bool_type().const_int(value, false).into()
@@ -34,13 +52,24 @@ impl<'ctx> Generator<'ctx, '_> {
                     let operand = self.boolean(*operand)?;
                     self.builder.build_not(operand, "not")?.into()
                 }
-                UnaryOp::Negate => {
-                    let operand = self.number(*operand)?;
-                    self.builder.build_float_neg(operand, "negated")?.into()
-                }
-                UnaryOp::Plus => self.number(*operand)?.into(),
-                UnaryOp::Increment => self.step(*operand, 1.0)?.1.into(),
-                UnaryOp::Decrement => self.step(*operand, -1.0)?.1.into(),
+                UnaryOp::Negate => match (ty, self.types.literal(id)) {
+                    (Type::Integer(integer), Some(value)) => {
+                        self.integer_constant(integer, value).into()
+                    }
+                    (Type::Integer(integer), None) => {
+                        let zero = self.integer_type(integer).const_zero();
+                        let operand = self.value(*operand)?.into_int_value();
+                        self.checked("sub", "-", integer, zero, operand, span)?
+                            .into()
+                    }
+                    _ => {
+                        let operand = self.value(*operand)?.into_float_value();
+                        self.builder.build_float_neg(operand, "negated")?.into()
+                    }
+                },
+                UnaryOp::Plus => self.value(*operand)?,
+                UnaryOp::Increment => self.step(*operand, "++", span)?.1,
+                UnaryOp::Decrement => self.step(*operand, "--", span)?.1,
                 UnaryOp::BitNot
                 | UnaryOp::Typeof
                 | UnaryOp::Await
@@ -48,8 +77,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 | UnaryOp::Unsafe => unreachable!("the checker reports this operator"),
             },
             Expr::Postfix { op, operand } => match op {
-                PostfixOp::Increment => self.step(*operand, 1.0)?.0.into(),
-                PostfixOp::Decrement => self.step(*operand, -1.0)?.0.into(),
+                PostfixOp::Increment => self.step(*operand, "++", span)?.0,
+                PostfixOp::Decrement => self.step(*operand, "--", span)?.0,
                 PostfixOp::NonNull => unreachable!("the checker reports this operator"),
             },
             Expr::Binary { op, left, right } => match op {
@@ -57,20 +86,33 @@ impl<'ctx> Generator<'ctx, '_> {
                     let left = self.boolean(*left)?;
                     self.logical(*op, left, *right)?.into()
                 }
+                // types #numbers
+                BinaryOp::Divide => {
+                    let left = self.as_number(*left)?;
+                    let right = self.as_number(*right)?;
+                    self.builder
+                        .build_float_div(left, right, "quotient")?
+                        .into()
+                }
                 _ => {
-                    let ty = self.types.of(*left);
+                    let ty = self.types.used_as(*left);
                     let left = self.value(*left)?;
                     let right = self.value(*right)?;
-                    self.operator(*op, ty, left, right)?
+                    self.operator(*op, ty, left, right, span)?
                 }
             },
-            Expr::Assign { op, target, value } => self.assign(*op, *target, *value)?,
+            Expr::Assign { op, target, value } => self.assign(*op, *target, *value, span)?,
             Expr::Conditional {
                 condition,
                 then,
                 otherwise,
             } => self.conditional(id, *condition, *then, *otherwise)?,
-            Expr::Call { callee, args, .. } => return self.call(*callee, args),
+            Expr::Call { callee, args, .. } => return self.call(id, *callee, args),
+            Expr::As { value, .. } => {
+                let from = self.types.used_as(*value);
+                let value = self.value(*value)?;
+                self.convert(value, from, ty, span)?
+            }
             Expr::Error
             | Expr::This
             | Expr::Null
@@ -78,7 +120,6 @@ impl<'ctx> Generator<'ctx, '_> {
             | Expr::Array(_)
             | Expr::Object(_)
             | Expr::Function(_)
-            | Expr::As { .. }
             | Expr::Catch { .. }
             | Expr::Member { .. }
             | Expr::Index { .. }
@@ -92,8 +133,13 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value.expect("the checker accepts only a value here"))
     }
 
-    fn number(&mut self, id: ExprId) -> Built<FloatValue<'ctx>> {
-        Ok(self.value(id)?.into_float_value())
+    /// The value of a number of any type as a `number`.
+    fn as_number(&mut self, id: ExprId) -> Built<FloatValue<'ctx>> {
+        let value = self.value(id)?;
+        match self.types.used_as(id) {
+            Type::Integer(integer) => self.to_number(value.into_int_value(), integer),
+            _ => Ok(value.into_float_value()),
+        }
     }
 
     pub(super) fn boolean(&mut self, id: ExprId) -> Built<IntValue<'ctx>> {
@@ -110,6 +156,11 @@ impl<'ctx> Generator<'ctx, '_> {
 
     fn string(&mut self, literal: &str) -> Built<BasicValueEnum<'ctx>> {
         let text = literal::string(literal).expect("the checker reports a wrong escape");
+        Ok(self.string_constant(&text))
+    }
+
+    /// A string that is part of the program.
+    pub(super) fn string_constant(&mut self, text: &str) -> BasicValueEnum<'ctx> {
         let bytes = self.context.const_string(text.as_bytes(), false);
         let global = self.module.add_global(bytes.get_type(), None, "string");
         global.set_initializer(&bytes);
@@ -118,11 +169,11 @@ impl<'ctx> Generator<'ctx, '_> {
         global.set_unnamed_addr(true);
         let length = self.size_type.const_int(text.len() as u64, false);
         let fields = [global.as_pointer_value().into(), length.into()];
-        Ok(self.string_type.const_named_struct(&fields).into())
+        self.string_type.const_named_struct(&fields).into()
     }
 
     /// The two parts of a string, as the runtime's functions take them.
-    fn string_parts(
+    pub(super) fn string_parts(
         &mut self,
         string: BasicValueEnum<'ctx>,
     ) -> Built<[BasicMetadataValueEnum<'ctx>; 2]> {
@@ -132,21 +183,33 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok([start.into(), length.into()])
     }
 
-    /// Adds `change` to a variable. Returns its value before and after.
+    /// Writes `++` or `--` on a variable. Returns its value before and
+    /// after.
     fn step(
         &mut self,
         operand: ExprId,
-        change: f64,
-    ) -> Built<(FloatValue<'ctx>, FloatValue<'ctx>)> {
-        let (place, _) = self.place(operand);
-        let number = self.context.f64_type();
+        op: &str,
+        span: Span,
+    ) -> Built<(BasicValueEnum<'ctx>, BasicValueEnum<'ctx>)> {
+        let (place, ty) = self.place(operand);
         let before = self
             .builder
-            .build_load(number, place, "before")?
-            .into_float_value();
-        let after = self
-            .builder
-            .build_float_add(before, number.const_float(change), "after")?;
+            .build_load(self.llvm_type(ty), place, "before")?;
+        let after: BasicValueEnum = match ty {
+            Type::Integer(integer) => {
+                let one = self.integer_type(integer).const_int(1, false);
+                let instruction = if op == "++" { "add" } else { "sub" };
+                self.checked(instruction, op, integer, before.into_int_value(), one, span)?
+                    .into()
+            }
+            _ => {
+                let change = if op == "++" { 1.0 } else { -1.0 };
+                let change = self.context.f64_type().const_float(change);
+                self.builder
+                    .build_float_add(before.into_float_value(), change, "after")?
+                    .into()
+            }
+        };
         self.builder.build_store(place, after)?;
         Ok((before, after))
     }
@@ -190,6 +253,7 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
         left: BasicValueEnum<'ctx>,
         right: BasicValueEnum<'ctx>,
+        span: Span,
     ) -> Built<BasicValueEnum<'ctx>> {
         let equality = match op {
             BinaryOp::Equal => Some(true),
@@ -198,6 +262,10 @@ impl<'ctx> Generator<'ctx, '_> {
         };
         if let Some(equal) = equality {
             return Ok(self.equal(ty, left, right, equal)?.into());
+        }
+        if let Type::Integer(integer) = ty {
+            let (left, right) = (left.into_int_value(), right.into_int_value());
+            return self.integer_operator(op, integer, left, right, span);
         }
 
         let (left, right) = (left.into_float_value(), right.into_float_value());
@@ -245,7 +313,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_float_compare(predicate, left, right, "equal")
             }
-            Type::Boolean => {
+            Type::Boolean | Type::Integer(_) => {
                 let predicate = if equal {
                     IntPredicate::EQ
                 } else {
@@ -275,7 +343,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_int_compare(predicate, same.into_int_value(), zero, "equal")
             }
-            Type::Void | Type::Error => unreachable!("the checker gives both sides a type"),
+            Type::Void | Type::Error | Type::Undecided(_) => {
+                unreachable!("the checker gives both sides a type")
+            }
         }
     }
 
@@ -284,6 +354,7 @@ impl<'ctx> Generator<'ctx, '_> {
         op: AssignOp,
         target: ExprId,
         value: ExprId,
+        span: Span,
     ) -> Built<BasicValueEnum<'ctx>> {
         let (place, ty) = self.place(target);
         let new = match op {
@@ -296,7 +367,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     }
                     _ => {
                         let value = self.value(value)?;
-                        self.operator(op, ty, old, value)?
+                        self.operator(op, ty, old, value, span)?
                     }
                 }
             }
@@ -339,7 +410,13 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value())
     }
 
-    fn call(&mut self, callee: ExprId, args: &[Argument]) -> Built<Option<BasicValueEnum<'ctx>>> {
+    fn call(
+        &mut self,
+        id: ExprId,
+        callee: ExprId,
+        args: &[Argument],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let console = Some(Definition::Global(Global::Console));
         match self.tree.expr(callee) {
             Expr::Name(_) => {
                 let Some(Definition::Function(function)) = self.names.definition(callee) else {
@@ -354,14 +431,18 @@ impl<'ctx> Generator<'ctx, '_> {
                     .build_call(self.functions[&function], &values, "")?;
                 Ok(call.try_as_basic_value().basic())
             }
-            Expr::Member { object, .. } => {
-                let console = Some(Definition::Global(Global::Console));
-                assert!(
-                    self.names.definition(*object) == console,
-                    "the checker accepts only `console.log` as a method"
-                );
+            Expr::Member { object, .. } if self.names.definition(*object) == console => {
                 self.console_log(args)?;
                 Ok(None)
+            }
+            Expr::Member { object, .. } => {
+                let (Type::Integer(integer), [divisor]) = (self.types.of(id), args) else {
+                    unreachable!("the checker accepts only `div` as a method of a value");
+                };
+                let left = self.value(*object)?.into_int_value();
+                let right = self.value(divisor.value)?.into_int_value();
+                let span = self.tree.expr_span(id);
+                Ok(Some(self.divide(integer, left, right, span)?.into()))
             }
             _ => unreachable!("the checker accepts only a call of a function"),
         }
@@ -372,7 +453,10 @@ impl<'ctx> Generator<'ctx, '_> {
         // call inside an argument prints its own line first.
         let mut values = Vec::new();
         for argument in args {
-            values.push((self.value(argument.value)?, self.types.of(argument.value)));
+            values.push((
+                self.value(argument.value)?,
+                self.types.used_as(argument.value),
+            ));
         }
         for (index, (value, ty)) in values.into_iter().enumerate() {
             if index > 0 {
@@ -382,6 +466,18 @@ impl<'ctx> Generator<'ctx, '_> {
             match ty {
                 Type::Number => {
                     let log = self.runtime.console_log_number;
+                    self.builder.build_call(log, &[value.into()], "")?;
+                }
+                Type::Integer(integer) => {
+                    let widest = self.context.i64_type();
+                    let value = value.into_int_value();
+                    let (value, log) = if integer.is_signed() {
+                        let value = self.builder.build_int_s_extend(value, widest, "wide")?;
+                        (value, self.runtime.console_log_integer)
+                    } else {
+                        let value = self.builder.build_int_z_extend(value, widest, "wide")?;
+                        (value, self.runtime.console_log_unsigned)
+                    };
                     self.builder.build_call(log, &[value.into()], "")?;
                 }
                 Type::Boolean => {
@@ -397,7 +493,9 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.builder
                         .build_call(self.runtime.console_log_string, &parts, "")?;
                 }
-                Type::Void | Type::Error => unreachable!("the checker gives every value a type"),
+                Type::Void | Type::Error | Type::Undecided(_) => {
+                    unreachable!("the checker gives every value a type")
+                }
             }
         }
         self.builder
