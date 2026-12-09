@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.24
+
+`console.log` now prints objects. `console.log(user)` writes `{ name:
+'ada', age: 36 }`, on one line while that is short and with a field on
+each line when it is not, with the same text Node writes for the same
+object. Fields are printed in the order the first type in the file lists
+them.
+
+feat:
+- print objects with console.log (b8261a9)
+
+test:
+- cover printing objects (9092ad5)
+
+docs:
+- say how console.log writes an object (f18cce1)
+- mark object printing built (81a8eb2)
+
 ## v0.1.23
 
 A value that may be `null` now goes where a wider one is asked for: an
