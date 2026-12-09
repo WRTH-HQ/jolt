@@ -1,0 +1,23 @@
+// types #optional: a check on an assignment narrows the variable it gives the value to
+function next(n: number): string? {
+  return n < 2 ? `line ${n}` : null;
+}
+
+function main() {
+  let n = 0;
+  let line: string? = null;
+  // prints: line 0!
+  // prints: line 1!
+  while ((line = next(n)) !== null) {
+    console.log(line + "!");
+    n++;
+  }
+  // prints: null
+  console.log(line);
+  if (null === (line = next(1))) {
+    console.log("none");
+  } else {
+    // prints: line 1?
+    console.log(line + "?");
+  }
+}
