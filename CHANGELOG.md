@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.29
+
+A loop can now give a variable its value and its checks. `let total:
+number` set in the body of a `do` loop can be read after it, and so can
+one set before each `break` of a `while (true)`. A value checked against
+`null` on every way out of a loop is narrowed after the loop.
+
+feat:
+- follow every way out of a loop (be37d24)
+
+test:
+- cover values and checks carried out of loops (6d30d9e)
+
+docs:
+- say what holds after a loop (ad7b7f6)
+- mark values given by loops built (70c3c11)
+
 ## v0.1.28
 
 A check on an assignment now narrows the variable that was assigned. In
