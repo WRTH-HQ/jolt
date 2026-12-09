@@ -131,7 +131,7 @@ const nothing = log("x");                 // error: this call returns nothing
 | --------- | ------- | ---- |
 | `+` `-` `*` `/` `%` `**` | Two numbers | A number. [Numbers](types.md#numbers) says what each sized type gives |
 | `+` | A string, with a string, a number or a `boolean` on its other side | A string: the two [joined](types.md#strings) |
-| `<` `>` `<=` `>=` | Two numbers | A `boolean` |
+| `<` `>` `<=` `>=` | Two numbers, or two strings | A `boolean`. [Strings](types.md#strings) says which string comes first |
 | `===` `!==` | Two values of one type | A `boolean`. They compare contents; see [equality](objects.md#equality) |
 | `&&` `\|\|` `!` | [Conditions](types.md#conditions) | A `boolean` |
 | `? :` | A condition, then two values of one type | That type |

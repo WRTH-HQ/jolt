@@ -177,6 +177,11 @@ from the left, as in JavaScript, so `"n: " + 1 + 2` is `"n: 12"` and
 `1 + 2 + " is n"` is `"3 is n"`. `text += more` puts the joined string back
 in `text`.
 
+`<`, `>`, `<=` and `>=` compare two strings character by character. The
+first character that differs decides, the one with the lower code point
+coming first, and a string that is the start of another comes before it:
+`"Zoo" < "apple"`, `"apple" < "apply"` and `"app" < "apple"` are all true.
+
 A template string is written between backticks, and each `${}` in it holds
 a value of those same kinds. It may run over several lines, and a line
 break in it is one `\n` however the file ends its lines. It takes the
