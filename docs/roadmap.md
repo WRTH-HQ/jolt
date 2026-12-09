@@ -241,8 +241,12 @@ that keeps it, lent to a function and returned from the function that owns
 it. What is not built of the ownership rules: a second name declared with
 `let` or with a wider type than its object (`const b: User? = a`), a
 function that returns a parameter or part of one, and picking the object
-that moves with `? :` or `??`. The same goes for a call or an assignment
-that uses an object and changes it in one step. `mut`, `own` and `ref` are read and not yet checked.
+that moves, or the object that is passed, with `?.`, `? :` or `??`. The
+same goes for a call or an assignment that uses an object and changes it
+in one step. A `switch` with no `default` counts as one that may match no
+case, also where its cases cover every value, so a name given a new object
+in each case still counts as moved after it. `mut`, `own` and `ref` are
+read and not yet checked.
 Spreading an object, passing one with extra fields and interfaces with
 methods are not built either.
 
@@ -255,8 +259,6 @@ compile error, and stops the program where `BIG` is read.
 
 Of the unions, one that holds an object and may be `null` is narrowed by
 a check only where another check has ruled `null` out.
-
-Of the optional types, `??=` does not take an object that has a name.
 
 Of the enums, a member whose value is worked out, as in `1 << 2`, an enum
 as one of the types of a union, and an enum used as a value, as in
