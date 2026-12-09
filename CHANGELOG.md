@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.12
+
+A union can hold objects that a field tells apart, such as a `Shape` that
+is a circle or a square by its `kind`. Reading `s.kind` works at any time,
+and `s.kind === "circle"` or a `case` of `switch (s.kind)` shows which
+object it is, so its other fields can be read. A `switch` on `typeof` now
+narrows in its cases too, and `default` takes whatever no case named.
+
+feat:
+- unions of objects told apart by a field (d901abc)
+
+test:
+- unions of objects (5519182)
+
+docs:
+- unions of objects told apart by a field (db7bc0b)
+- unions of objects built (98fe82b)
+
 ## v0.1.11
 
 A type can be a union of numbers, strings and booleans, such as `string |
