@@ -270,6 +270,20 @@ user?.nickname ?? "anonymous";    // string
 user!.name;                       // checked at run time; stops if null
 ```
 
+  A check holds until the value might have changed: see
+  [rule 5](ownership.md#rule-5-while-a-borrow-is-in-use-its-source-is-protected).
+  Giving a variable a value that is not `null` narrows it as a check does.
+- **Only on a `T?`.** `x!`, `x?.y`, `x ?? y` and a comparison with `null`
+  are compile errors when the type of `x` is not a `T?`. Each would do
+  nothing. On a `T?` they are always allowed, narrowed or not.
+- **Comparing.** `a === b` on two `T?` values is true when both are `null`,
+  or when neither is and the two values are equal. A `T?` is compared with
+  a `T` the same way.
+- **Starting as `null`.** `null` alone does not say what else a variable
+  holds, so its type is written: `let best: Point? = null;`.
+- **As text.** `console.log` prints `null` for a `null`. `+` beside a string
+  and `${}` do not take a `T?`, so that no `null` gets into a text unseen:
+  write `name ?? "nobody"`.
 - **Cost.** `T?` of an array, string, `Box` or handle is the same size as
   `T`. For numbers and plain objects it adds a one-byte tag.
 
