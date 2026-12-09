@@ -3,6 +3,21 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.53
+
+`div`, the division that gives a whole number, now takes a value of an
+`enum` stored as an integer type on either side, as in `Heat.Warm.div(2)`.
+Before, the call was reported as not built.
+
+fix:
+- take an enum's value under div (ce8e89a)
+
+test:
+- cover div on an enum value (3190c57)
+
+docs:
+- say div takes an enum stored as an integer (71d3f2e)
+
 ## v0.1.52
 
 An `enum` may now name the integer type its values are stored as, as in
