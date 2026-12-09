@@ -1,0 +1,10 @@
+// basics #operators: `<` compares numbers and strings, and not objects
+type Tag = { label: string };
+
+function main() {
+  const tag: Tag = { label: "a" };
+  // error: invalid-operand
+  // error: invalid-operand
+  console.log(tag < tag);
+  console.log("a" < "b");
+}

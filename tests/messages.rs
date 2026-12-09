@@ -321,3 +321,26 @@ help: `typeof` tells which type it holds, as in `if (typeof x === \"number\")`
 ";
     assert_eq!(found, expected);
 }
+
+// types #optional
+#[test]
+fn a_value_given_by_a_null_tool_is_shown_with_what_to_assign_to() {
+    let found = messages(
+        "\
+function main() {
+  let count: i32? = 1;
+  count! = 2;
+}
+",
+    );
+    let expected = "\
+error[not-assignable]: the value that `!` gives cannot be assigned
+ --> main.jolt:3:3
+  |
+3 |   count! = 2;
+  |   ^^^^^^ only a variable or a field can be given a new value
+  |
+help: remove the `!`: the variable or the field itself is given the value
+";
+    assert_eq!(found, expected);
+}
