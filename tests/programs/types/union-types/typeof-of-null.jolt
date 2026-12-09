@@ -1,0 +1,17 @@
+// types #union-types: `typeof` gives "object" for `null`
+type Point = { x: number; y: number };
+
+function main() {
+  // prints: object
+  console.log(typeof null);
+  let count: number? = 3;
+  // prints: number
+  console.log(typeof count);
+  const none: number? = null;
+  count = none;
+  // prints: object
+  console.log(typeof count);
+  const point: Point? = null;
+  // prints: object
+  console.log(typeof point);
+}

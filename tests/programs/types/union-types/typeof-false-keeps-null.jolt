@@ -1,0 +1,12 @@
+// types #union-types: where a `typeof` check is false, the value may still be `null`
+function show(id: string | number | null): number {
+  if (typeof id === "string") {
+    return 0;
+  }
+  // error: invalid-operand
+  return id + 1;
+}
+
+function main() {
+  console.log(show(null));
+}

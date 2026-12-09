@@ -1,0 +1,30 @@
+// types #union-types: a `typeof` check on a value that may be `null` shows it is not `null`
+function show(id: string | number | null): string {
+  if (typeof id === "string") {
+    return "text " + id;
+  }
+  if (typeof id === "object") {
+    return "nothing";
+  }
+  return "number " + (id + 1);
+}
+
+function name(value: string?): string {
+  if (typeof value !== "string") {
+    return "none";
+  }
+  return value + "!";
+}
+
+function main() {
+  // prints: text a
+  console.log(show("a"));
+  // prints: number 5
+  console.log(show(4));
+  // prints: nothing
+  console.log(show(null));
+  // prints: x!
+  console.log(name("x"));
+  // prints: none
+  console.log(name(null));
+}
