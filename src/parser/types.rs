@@ -15,6 +15,8 @@ impl Parser<'_> {
 
     /// The type after `as`. A `?` after it is left alone, so that
     /// `x as T ? a : b` is a conditional; `x as (T?)` gives the optional.
+    /// A `<` after it is a comparison unless a list of types and a `>`
+    /// follow.
     pub(super) fn parse_type_after_as(&mut self) -> TypeId {
         self.parse_union_type(false)
     }
@@ -92,7 +94,7 @@ impl Parser<'_> {
 
     fn parse_postfix_type(&mut self, allow_optional: bool) -> TypeId {
         let start = self.start();
-        let mut ty = self.parse_primary_type();
+        let mut ty = self.parse_primary_type(!allow_optional);
         loop {
             let token = self.peek();
             let node = match token.kind {
@@ -155,7 +157,9 @@ impl Parser<'_> {
         None
     }
 
-    fn parse_primary_type(&mut self) -> TypeId {
+    /// `in_expression` is whether the type is the one after `as`, where a
+    /// `<` can also be the operator.
+    fn parse_primary_type(&mut self, in_expression: bool) -> TypeId {
         let start = self.start();
         let token = self.peek();
         let ty = match token.kind {
@@ -165,10 +169,12 @@ impl Parser<'_> {
                 while self.eat(Punct::Dot) {
                     path.push(self.name("a type name"));
                 }
-                let args = if self.at(Punct::Lt) {
-                    self.parse_type_args()
-                } else {
+                let args = if !self.at(Punct::Lt) {
                     Vec::new()
+                } else if in_expression {
+                    self.parse_type_args_or_nothing()
+                } else {
+                    self.parse_type_args()
                 };
                 Type::Name { path, args }
             }
@@ -211,6 +217,19 @@ impl Parser<'_> {
             }
         };
         self.tree.add_type(ty, self.span_from(start))
+    }
+
+    /// Reads `<A, B>`, or nothing when what follows the `<` is not that.
+    // types #not-supported
+    fn parse_type_args_or_nothing(&mut self) -> Vec<TypeId> {
+        let checkpoint = self.checkpoint();
+        let args = self.parse_type_args();
+        if self.failed_since(&checkpoint) {
+            self.rewind(checkpoint);
+            return Vec::new();
+        }
+        self.commit(checkpoint);
+        args
     }
 
     /// Reads `<A, B>`.
