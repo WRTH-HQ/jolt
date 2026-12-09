@@ -1,0 +1,16 @@
+// types #union-types: a `switch` without a case for a string that the checks have left
+type Order = "asc" | "desc" | "none";
+
+function place(order: Order): number {
+  if (order === "asc") {
+    return 1;
+  }
+  // error: missing-case
+  switch (order) {
+    case "desc":
+      return 2;
+  }
+  return 3;
+}
+
+function main() {}

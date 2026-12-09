@@ -1,0 +1,24 @@
+// types #union-types: an assignment ends what a check showed about a string of a set
+type Order = "asc" | "desc" | "none";
+
+function steps(): number {
+  let order: Order = "asc";
+  let count = 0;
+  while (order !== "none") {
+    if (order === "asc") {
+      order = "desc";
+    } else {
+      order = "none";
+    }
+    count += 1;
+  }
+  const last: "none" = order;
+  console.log(last);
+  return count;
+}
+
+function main() {
+  // prints: none
+  // prints: 2
+  console.log(steps());
+}

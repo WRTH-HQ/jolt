@@ -1,0 +1,12 @@
+// types #union-types: a check that leaves two strings of a set does not leave one
+type Order = "asc" | "desc" | "none";
+
+function down(order: Order): "desc" {
+  if (order !== "asc") {
+    // error: type-mismatch
+    return order;
+  }
+  return "desc";
+}
+
+function main() {}

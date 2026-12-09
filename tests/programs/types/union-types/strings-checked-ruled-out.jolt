@@ -1,0 +1,12 @@
+// types #union-types: `===` with a string that a check ruled out
+type Order = "asc" | "desc" | "none";
+
+function first(order: Order): boolean {
+  if (order === "asc") {
+    return true;
+  }
+  // error: type-mismatch
+  return order === "asc";
+}
+
+function main() {}

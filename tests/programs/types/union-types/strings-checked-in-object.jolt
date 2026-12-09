@@ -1,0 +1,18 @@
+// types #union-types: a check of a field that is one of a set of strings
+type Order = "asc" | "desc" | "none";
+type Query = { order: Order; limit: number };
+
+function describe(query: Query): string {
+  if (query.order === "none") {
+    return "as stored";
+  }
+  const order: "asc" | "desc" = query.order;
+  return order + " " + query.limit;
+}
+
+function main() {
+  // prints: as stored
+  console.log(describe({ order: "none", limit: 1 }));
+  // prints: desc 5
+  console.log(describe({ order: "desc", limit: 5 }));
+}

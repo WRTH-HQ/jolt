@@ -1,0 +1,24 @@
+// types #union-types: `===` with one string of a set leaves that string, or the others
+type Order = "asc" | "desc" | "none";
+
+function describe(order: Order): string {
+  if (order === "asc") {
+    const only: "asc" = order;
+    return "up " + only;
+  }
+  const rest: "desc" | "none" = order;
+  if (rest !== "desc") {
+    const none: "none" = rest;
+    return "nothing " + none;
+  }
+  return "down " + rest;
+}
+
+function main() {
+  // prints: up asc
+  console.log(describe("asc"));
+  // prints: down desc
+  console.log(describe("desc"));
+  // prints: nothing none
+  console.log(describe("none"));
+}
