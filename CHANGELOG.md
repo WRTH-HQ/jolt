@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.5
+
+A field of an object that a call or a literal has just made can be passed
+to a function again, as in `show(load().home)`. v0.2.4 refused it together
+with the objects picked with `?.`, which it was right to refuse.
+
+fix:
+- lend a part of a new object again (2837400)
+
+test:
+- field of a new object lent (19cfda6)
+
 ## v0.2.4
 
 A review of the ownership checks found programs that were accepted and
