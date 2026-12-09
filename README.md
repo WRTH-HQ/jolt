@@ -1,7 +1,8 @@
 # Jolt
 
-Status: early. The parser, the formatter and the first part of the type
-checker exist; nothing can be run yet.
+Status: early. Programs made of numbers, booleans, string literals,
+functions and loops compile to native code and run. Everything else is
+still to come.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
@@ -133,11 +134,18 @@ Deadlocks and reference cycles between `Shared` objects are not prevented,
 as in Rust and Go.
 
 These are goals of a design that has been reviewed on paper three times.
-Only its syntax and the first type checks are built so far. Every review found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
+Only its syntax, the first type checks and the first code generation are built so far. Every review found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
 
 ## Building
 
-The compiler is a Rust project. With Rust installed:
+The compiler is a Rust project. It needs Rust, LLVM 18 and a C compiler.
+On Debian or Ubuntu, LLVM comes from:
+
+```bash
+sudo apt-get install llvm-18-dev libpolly-18-dev libzstd-dev
+```
+
+Then:
 
 ```bash
 cargo build
@@ -145,6 +153,14 @@ cargo build
 
 ```bash
 cargo test
+```
+
+```bash
+cargo run -- run path/to/file.jolt
+```
+
+```bash
+cargo run -- build --release path/to/file.jolt
 ```
 
 ```bash
@@ -157,7 +173,8 @@ cargo run -- fmt path/to/file.jolt
 
 Syntax highlighting for VS Code is in [`editors/vscode`](editors/vscode).
 
+`run` builds one file and runs it; `build` writes the program next to you.
 `check` reports what is wrong in each file: syntax, names and types. The
-type checker handles `number`, `boolean`, `string` and functions so far, and
-says so when a file uses more. The tests are the Jolt programs under
+compiler handles `number`, `boolean`, string literals, functions and loops
+so far, and says so when a file uses more. The tests are the Jolt programs under
 [`tests/`](tests), one folder per rule of the docs.
