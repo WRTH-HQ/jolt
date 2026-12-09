@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.13
+
+A closure can now be passed to a function. A parameter is written with a
+function type, as in `visit: (user: User) => void`, and a call passes it a
+function written in place, a closure by its name, a declared function or a
+callback of its own. The function changes an object it hands to its
+callback only when the callback does, so one `each` serves closures that
+read and closures that change, and a closure that changes or keeps an
+object the same call lends to the function is reported.
+
+feat:
+- pass a closure to a function (272c772)
+
+test:
+- closures passed to functions (1e9b9f6)
+
+docs:
+- say how a function with a callback is checked (00406a3)
+- closures passed to functions are built (6317e5e)
+
 ## v0.2.12
 
 A `const` declared with a function inside a function is now a closure that
