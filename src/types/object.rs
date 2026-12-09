@@ -831,6 +831,29 @@ impl Checker<'_> {
         }
     }
 
+    /// Reports each of `values` that changes the object `compared` names
+    /// as it is worked out, where the two are then compared. The object
+    /// is read before the value is worked out, and compared as it is
+    /// after.
+    // objects #equality, ownership #5
+    pub(super) fn compared_as_it_is(&mut self, compared: ExprId, values: &[ExprId]) {
+        let ty = self.exprs.get(&compared).copied();
+        if !ty.is_some_and(|ty| self.holds_object(ty)) {
+            return;
+        }
+        let Some(path) = self.lent_path(compared) else {
+            return;
+        };
+        for &value in values {
+            if self.can_change_within([value], &path) {
+                self.unbuilt(
+                    self.tree.expr_span(value),
+                    "comparing an object with a value that changes it",
+                );
+            }
+        }
+    }
+
     /// Reports `object.field = value` where working out the value changes
     /// `object`, which is found before the value is worked out.
     // ownership #5

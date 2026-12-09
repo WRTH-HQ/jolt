@@ -393,6 +393,7 @@ impl Checker<'_> {
             (left_ty, self.value_for(body, right, asked_for))
         };
         if matches!(op, BinaryOp::Equal | BinaryOp::NotEqual) {
+            self.compared_as_it_is(left, &[right]);
             let (left, right) = ((left, left_ty), (right, right_ty));
             if let Some(types) = self.compared_with_string_set(op, left, right) {
                 let (left_ty, right_ty) = types;

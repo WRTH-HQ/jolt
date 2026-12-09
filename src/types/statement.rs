@@ -268,6 +268,7 @@ impl Checker<'_> {
         let subject_span = tree.expr_span(subject);
         let subject_ty = self.value(body, subject);
         let tests: Vec<ExprId> = cases.iter().filter_map(|case| case.test).collect();
+        self.compared_as_it_is(subject, &tests);
         // A case starts from the top, after any of the values, or after
         // the case in front of it.
         let from_top = self.before_cases(body, &tests);
