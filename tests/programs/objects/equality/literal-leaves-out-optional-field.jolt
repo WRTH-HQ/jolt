@@ -1,0 +1,23 @@
+// objects #equality: an object written after `===` may leave out a field that may be `null`
+type User = { name: string; nick: string? };
+type Shape = { kind: "square"; side: u8; label: string? } | { kind: "dot" };
+
+function shape(): Shape {
+  return { kind: "square", side: 3 };
+}
+
+function main() {
+  const u: User = { name: "ada" };
+  const named: User = { name: "ada", nick: "a" };
+  // prints: true false false
+  console.log(
+    u === { name: "ada" },
+    named === { name: "ada" },
+    u !== { name: "ada" },
+  );
+  // prints: true false
+  console.log(
+    shape() === { kind: "square", side: 3 },
+    shape() === { kind: "dot" },
+  );
+}
