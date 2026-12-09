@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.45
+
+Code nested thousands of levels deep, such as one chain of 4,000 `+` or
+2,000 blocks inside one another, is now compiled and formatted where it
+stopped the compiler before. Past 5,000 levels the compiler reports
+`nested-too-deep` at the place and says how to split the code.
+
+fix:
+- report code nested too deep (211801b)
+
+test:
+- nesting limit and long chains (6e53c37)
+
+docs:
+- limit how deep code nests (980932e)
+
 ## v0.1.44
 
 An `enum` can now be declared, with members that are numbers or strings. A
