@@ -78,6 +78,59 @@ struct Tracker<'a> {
     out_of_borrow: Vec<Site>,
     /// What the function does that is not compiled yet.
     not_built: Vec<Diagnostic>,
+    /// Each function passed where it can be called more than once, that
+    /// moves a variable away.
+    // ownership #6
+    run_again: Vec<Diagnostic>,
+}
+
+/// A function that is passed where it can be called more than once.
+// ownership #6
+struct Runs {
+    /// The argument that passes the function.
+    passed: ExprId,
+    function: FunctionId,
+    /// The function it is passed to.
+    taker: FunctionId,
+    /// Where that one can call it for a second time.
+    again: ExprId,
+}
+
+/// The report of a function that keeps `path`, which is a variable it uses
+/// from around it, and is passed where it can be called more than once:
+/// the second call would use what the first moved.
+// ownership #6
+fn moved_by_each_run(
+    tree: &Tree,
+    names: &Names,
+    modes: &Modes,
+    path: &Path,
+    runs: Runs,
+    kept: Done,
+) -> Diagnostic {
+    let name = path.text(tree, names);
+    let function = names.function_name(tree, runs.function);
+    let taker = names.function_name(tree, runs.taker);
+    let mut diagnostic = Diagnostic::new(
+        ErrorName::UsedAfterMove,
+        format!(
+            "{function} keeps `{name}`, so it can run once, and {taker} can call it more than once"
+        ),
+        tree.expr_span(runs.passed),
+        "passed here".to_owned(),
+    )
+    .with_secondary(kept.at, kept.label(&function, "keeps"))
+    .with_secondary(
+        tree.expr_span(runs.again),
+        format!("{taker} can call it again here"),
+    );
+    if let By::Code(value) = kept.by
+        && let Some(edits) = modes.copied(value)
+    {
+        let help = format!("to keep `{name}`, have {function} keep a copy of it");
+        diagnostic = diagnostic.with_fix(help, edits);
+    }
+    diagnostic
 }
 
 /// Every use, in one function, of an object that has moved away, and every
@@ -91,6 +144,7 @@ pub(super) fn wrong_moves(
 ) -> Vec<Diagnostic> {
     let mut tracker = Tracker::new(tree, names, modes, (function, flow));
     let mut diagnostics = std::mem::take(&mut tracker.not_built);
+    diagnostics.append(&mut tracker.run_again);
     diagnostics.extend(tracker.moved_out_of_borrow(modes, flow));
     diagnostics.extend(tracker.used_after_move(modes, flow));
     diagnostics
@@ -148,6 +202,7 @@ impl<'a> Tracker<'a> {
         (function, flow): (FunctionId, &Flow),
     ) -> Self {
         let (mut sites, mut out_of_borrow, mut not_built) = (Vec::new(), Vec::new(), Vec::new());
+        let mut run_again = Vec::new();
         for (block, steps) in flow.blocks.iter().enumerate() {
             for (index, step) in steps.steps.iter().enumerate() {
                 let (path, at, into) = match step {
@@ -155,7 +210,8 @@ impl<'a> Tracker<'a> {
                     | Step::Read { .. }
                     | Step::Change { .. }
                     | Step::NamedResult { .. }
-                    | Step::Called { .. } => continue,
+                    | Step::Called { .. }
+                    | Step::Runs { .. } => continue,
                     Step::Take { at, .. } if !modes.moves(*at) => continue,
                     Step::Pass { path, at, .. } if !modes.passes_object(path, *at) => continue,
                     // ownership #3
@@ -193,9 +249,18 @@ impl<'a> Tracker<'a> {
                             continue;
                         };
                         // ownership #6
-                        if modes.flows.closure_passed(*at).is_some() {
-                            let what = "passing a function that gives away a variable it uses";
-                            not_built.push(Diagnostic::not_built(tree.expr_span(*at), what));
+                        // A function that moves a variable away runs once.
+                        let taker = modes.flows.passed_for(*at);
+                        let again =
+                            taker.and_then(|taker| Some((taker, modes.flows.run_again(taker)?)));
+                        if let Some(((taker, _), again)) = again {
+                            let runs = Runs {
+                                passed: *at,
+                                function,
+                                taker,
+                                again,
+                            };
+                            run_again.push(moved_by_each_run(tree, names, modes, path, runs, kept));
                             continue;
                         }
                         (path, *at, Into::Function(function, kept))
@@ -248,6 +313,7 @@ impl<'a> Tracker<'a> {
             call_of,
             out_of_borrow,
             not_built,
+            run_again,
         }
     }
 
@@ -298,7 +364,10 @@ impl<'a> Tracker<'a> {
                         let moved = self.moved_outside_call(&state, path.root, *at);
                         moved.zip(Some(*at))
                     }
-                    Step::Set { .. } | Step::NamedResult { .. } | Step::Called { .. } => None,
+                    Step::Set { .. }
+                    | Step::NamedResult { .. }
+                    | Step::Called { .. }
+                    | Step::Runs { .. } => None,
                 };
                 if let Some(((site, surely), at)) = moved {
                     let (moved_in, moved_at) = self.sites[site].step;
@@ -407,7 +476,7 @@ impl<'a> Tracker<'a> {
     /// `clone` can be written.
     fn copy_in_place(&self, modes: &Modes, moved: &Site) -> Option<(Option<String>, Vec<Edit>)> {
         // ownership #6
-        let (closure, value) = match (self.names.closure_called(moved.at), &moved.into) {
+        let (closure, value) = match (modes.flows.closure_used(moved.at), &moved.into) {
             (None, _) => (None, moved.at),
             (Some(closure), Into::Function(_, kept)) => match kept.by {
                 By::Code(value) => (Some(self.function_name(closure)), value),

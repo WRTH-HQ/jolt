@@ -72,7 +72,11 @@ enum Role {
 fn role(tree: &Tree, call: &Call, to: To) -> Role {
     match to {
         To::Parameter(function, param) if param >= tree.function(function).params.len() => {
-            if call.functions.iter().any(|&(_, passed)| passed == function) {
+            if call
+                .functions
+                .iter()
+                .any(|&(_, passed, _)| passed == function)
+            {
                 Role::UsedByPassed(function)
             } else {
                 Role::Used

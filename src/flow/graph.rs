@@ -21,9 +21,9 @@ pub(crate) struct Call {
     pub function: Option<FunctionId>,
     pub passed: Vec<(Path, ExprId, To)>,
     /// The functions of the file that the call is passed, each with the
-    /// argument that passes it.
+    /// argument that passes it and the number of its parameter.
     // ownership #6
-    pub functions: Vec<(ExprId, FunctionId)>,
+    pub functions: Vec<(ExprId, FunctionId, usize)>,
     /// Whether the call is passed a function that the function around it
     /// was passed itself.
     pub passes_on: bool,
@@ -87,6 +87,15 @@ pub(crate) enum Step {
     /// is worked out. A function that borrows the object uses it from
     /// here.
     Called { path: Path, at: ExprId, to: To },
+    /// The function that the parameter `callback` holds is called by the
+    /// call `at` names, or is passed on by the argument `at` to the
+    /// parameter `through`, whose function can call it.
+    // ownership #6
+    Runs {
+        callback: VariableId,
+        at: ExprId,
+        through: Option<(FunctionId, usize)>,
+    },
 }
 
 /// What a value is taken into.

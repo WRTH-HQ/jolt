@@ -193,7 +193,7 @@ impl<'a> Modes<'a> {
             .flat_map(|(_, flow)| &flow.calls);
         let mut diagnostics = Vec::new();
         for call in calls {
-            for &(at, passed) in &call.functions {
+            for &(at, passed, _) in &call.functions {
                 let params = tree.function(passed).params.iter().enumerate();
                 let kept =
                     params.filter_map(|(index, param)| Some((param, self.kept(passed, index)?)));

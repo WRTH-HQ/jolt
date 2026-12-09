@@ -548,15 +548,31 @@ impl Lowering<'_> {
             // A function that is passed can be called, so the call is
             // passed the variables it uses as well.
             if let Some(passed) = self.names.function_passed(self.tree, argument.value) {
-                call.functions.push((argument.value, passed));
+                call.functions.push((argument.value, passed, param));
                 self.uses(passed, argument.value, &mut call.passed);
                 continue;
             }
-            call.passes_on |= self.callback(argument.value).is_some();
+            if let Some(callback) = self.callback(argument.value) {
+                call.passes_on = true;
+                let (at, through) = (argument.value, function.map(|function| (function, param)));
+                self.step(Step::Runs {
+                    callback,
+                    at,
+                    through,
+                });
+            }
             self.pass(argument.value, to(param), &mut call.passed);
         }
         if let Some(function) = function {
             self.uses(function, callee, &mut call.passed);
+        }
+        if let (None, Some(callback)) = (function, callback) {
+            let (at, through) = (callee, None);
+            self.step(Step::Runs {
+                callback,
+                at,
+                through,
+            });
         }
         for (path, at, to) in call.passed.clone() {
             self.step(Step::Called { path, at, to });

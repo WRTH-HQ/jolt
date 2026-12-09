@@ -117,9 +117,13 @@ pub struct Flows {
     /// parameters: a call of the function is passed them as well.
     // ownership #6
     captured: HashMap<(FunctionId, VariableId), usize>,
-    /// Each closure where a call names it or is passed it, and whether
-    /// it is passed.
-    closures_used: HashMap<ExprId, (FunctionId, bool)>,
+    /// Each closure where a call names it or is passed it, and the
+    /// parameter it is passed for when it is passed.
+    closures_used: HashMap<ExprId, (FunctionId, Option<Parameter>)>,
+    /// Each parameter that holds a function which its own function can
+    /// call more than once, with a place where it can be a second call.
+    // ownership #6
+    run_again: HashMap<Parameter, ExprId>,
     /// For each parameter, the parameters passed on to it.
     passed_from: HashMap<Parameter, Vec<Passed>>,
     /// What each function changes of what it is passed, for each of the
@@ -172,8 +176,11 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
         for call in &flow.calls {
             for (_, at, _) in &call.passed {
                 if let Some(closure) = names.function_passed(tree, *at) {
-                    let is_passed = call.functions.contains(&(*at, closure));
-                    flows.closures_used.insert(*at, (closure, is_passed));
+                    let mut passed = call.functions.iter();
+                    let taker = passed.find(|(argument, _, _)| argument == at);
+                    let taker = taker.zip(call.function);
+                    let taker = taker.map(|(&(_, _, param), function)| (function, param));
+                    flows.closures_used.insert(*at, (closure, taker));
                 }
             }
         }
@@ -220,9 +227,11 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
             | Step::Take { .. }
             | Step::Named { .. }
             | Step::NamedResult { .. }
-            | Step::Called { .. } => {}
+            | Step::Called { .. }
+            | Step::Runs { .. } => {}
         }
     }
+    flows.run_again = run_again(&flows, tree);
     flows.passed_from = passed_from;
     flows.passed_on(&mut given, |_, _| true);
     flows.given = given;
@@ -296,6 +305,68 @@ fn result_from(flows: &Flows) -> HashMap<FunctionId, Vec<usize>> {
         }
         if !added {
             return result_from;
+        }
+    }
+}
+
+/// Each parameter that holds a function which its own function can call
+/// more than once: twice on one way through its code, in a loop, or by
+/// passing it on to a function that can. A function can pass its callback
+/// on to itself, so this goes round until nothing is added.
+// ownership #6
+fn run_again(flows: &Flows, tree: &Tree) -> HashMap<Parameter, ExprId> {
+    let mut run_again: HashMap<Parameter, ExprId> = HashMap::new();
+    loop {
+        let mut added = false;
+        for (_, flow) in &flows.functions {
+            // How many times each callback has run at the start of each
+            // block, on the way there that runs it most. Two stands for
+            // any number above one.
+            let mut before: Vec<HashMap<VariableId, u8>> = vec![HashMap::new(); flow.blocks.len()];
+            let mut reached = vec![false; flow.blocks.len()];
+            let mut unfinished = vec![0];
+            reached[0] = true;
+            while let Some(block) = unfinished.pop() {
+                let mut runs = before[block].clone();
+                for step in &flow.blocks[block].steps {
+                    let Step::Runs {
+                        callback,
+                        at,
+                        through,
+                    } = step
+                    else {
+                        continue;
+                    };
+                    let again = through.is_some_and(|through| run_again.contains_key(&through));
+                    let count = runs.entry(*callback).or_default();
+                    *count = (*count + if again { 2 } else { 1 }).min(2);
+                    let parameter = flows.written_parameter(*callback);
+                    if let (2, Some(parameter)) = (*count, parameter) {
+                        let first = run_again.entry(parameter).or_insert_with(|| {
+                            added = true;
+                            *at
+                        });
+                        if tree.expr_span(*at).start < tree.expr_span(*first).start {
+                            *first = *at;
+                        }
+                    }
+                }
+                for &next in &flow.blocks[block].next {
+                    let mut grew = false;
+                    for (&callback, &count) in &runs {
+                        let known = before[next].entry(callback).or_default();
+                        grew |= count > *known;
+                        *known = (*known).max(count);
+                    }
+                    if grew || !reached[next] {
+                        reached[next] = true;
+                        unfinished.push(next);
+                    }
+                }
+            }
+        }
+        if !added {
+            return run_again;
         }
     }
 }
@@ -475,8 +546,23 @@ impl Flows {
     // ownership #6
     pub(crate) fn closure_passed(&self, at: ExprId) -> Option<FunctionId> {
         let used = self.closures_used.get(&at);
-        used.filter(|(_, is_passed)| *is_passed)
-            .map(|&(closure, _)| closure)
+        let passed = used.filter(|(_, taker)| taker.is_some());
+        passed.map(|&(closure, _)| closure)
+    }
+
+    /// The parameter that the closure `at` is passed for, where a call is
+    /// passed it.
+    // ownership #6
+    pub(crate) fn passed_for(&self, at: ExprId) -> Option<Parameter> {
+        self.closures_used.get(&at).and_then(|&(_, taker)| taker)
+    }
+
+    /// A place where `parameter`, which holds a function, can be called
+    /// for a second time by its own function. `None` when the function
+    /// calls it once at most.
+    // ownership #6
+    pub(crate) fn run_again(&self, parameter: Parameter) -> Option<ExprId> {
+        self.run_again.get(&parameter).copied()
     }
 
     /// The parameter that `variable` is written as, when it is one.
@@ -565,7 +651,7 @@ impl Flows {
         let callbacks = |changed: &[HashMap<Parameter, Done>; 2], at, around| {
             let call: &Call = call_of[&at];
             let mut passed = call.functions.iter();
-            let changing = passed.any(|&(_, function)| {
+            let changing = passed.any(|&(_, function, _)| {
                 let of = &changed[Callbacks::Change as usize];
                 written(function).any(|param| of.contains_key(&(function, param)))
             });

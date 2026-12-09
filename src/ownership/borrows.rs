@@ -88,7 +88,7 @@ fn used_by(step: &Step) -> Option<(&Path, ExprId)> {
         | Step::Named { path, at, .. }
         | Step::Pass { path, at, .. }
         | Step::Called { path, at, .. } => Some((path, *at)),
-        Step::Set { .. } | Step::NamedResult { .. } => None,
+        Step::Set { .. } | Step::NamedResult { .. } | Step::Runs { .. } => None,
     }
 }
 
@@ -202,7 +202,7 @@ impl Checker<'_> {
     fn access(&self, step: &Step) -> Option<(Path, ExprId, Access)> {
         let (path, at, access) = match step {
             Step::Set { variable, at } => (Path::variable(*variable), (*at)?, Access::GivenNew),
-            Step::NamedResult { .. } | Step::Called { .. } => return None,
+            Step::NamedResult { .. } | Step::Called { .. } | Step::Runs { .. } => return None,
             Step::Read { path, at } => (path.clone(), *at, Access::Read),
             Step::Change { path, at } => (path.clone(), *at, Access::Change),
             Step::Take { path, at, .. } => {
