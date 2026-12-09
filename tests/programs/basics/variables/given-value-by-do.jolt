@@ -1,0 +1,11 @@
+// basics #variables: a `do` loop gives a variable its value
+function main() {
+  let total: number;
+  let n = 0;
+  do {
+    total = n * 10;
+    n++;
+  } while (n < 3);
+  // prints: 20
+  console.log(total);
+}

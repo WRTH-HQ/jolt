@@ -1,0 +1,26 @@
+// types #optional: what every way out of a loop has shown holds after it
+function next(n: number): string? {
+  return n >= 2 ? `line ${n}` : null;
+}
+
+function main() {
+  let found: string? = null;
+  let n = 0;
+  while (true) {
+    found = next(n);
+    if (found !== null) {
+      break;
+    }
+    n++;
+  }
+  // prints: line 2!
+  console.log(found + "!");
+  let last: string? = null;
+  do {
+    last = next(n);
+    n++;
+  } while (last === null);
+  const text: string = last;
+  // prints: line 2
+  console.log(text);
+}

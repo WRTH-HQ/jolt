@@ -1,0 +1,17 @@
+// basics #variables: what a `while` or a `for` gives a variable does not count after it
+function main() {
+  let last: number;
+  let n = 0;
+  while (n < 3) {
+    last = n;
+    n++;
+  }
+  // error: used-before-assigned
+  console.log(last);
+  let square: number;
+  for (let i = 0; i < 3; i++) {
+    square = i * i;
+  }
+  // error: used-before-assigned
+  console.log(square);
+}

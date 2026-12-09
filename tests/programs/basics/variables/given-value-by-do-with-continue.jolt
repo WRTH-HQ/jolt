@@ -1,0 +1,24 @@
+// basics #variables: a `continue` that skips the value leaves a `do` loop without it
+function main() {
+  let value: number;
+  let n = 0;
+  do {
+    n++;
+    if (n > 5) {
+      continue;
+    }
+    value = n;
+  } while (n < 9);
+  // error: used-before-assigned
+  console.log(value);
+  let other: number;
+  do {
+    n++;
+    if (n > 50) {
+      break;
+    }
+    other = n;
+  } while (n < 90);
+  // error: used-before-assigned
+  console.log(other);
+}
