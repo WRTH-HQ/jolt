@@ -2,7 +2,8 @@
 //!
 //! Each program follows `.agents/skills/test-guard/SKILL.md`: its first line
 //! names its rule, and an `// error: name` line sits above each line the
-//! compiler must reject.
+//! compiler must reject. A program under `tests/syntax/` is a piece of code
+//! and is only read.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,13 +61,14 @@ fn collect_programs(directory: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// `name` is the program's path under `tests/`: `<doc>/<rule>/<file>.jolt`.
+/// `name` is the program's path under `tests/`:
+/// `syntax/<doc>/<rule>/<file>.jolt`.
 fn run_program(file: &Path, name: &str) -> Result<(), String> {
     let text = fs::read_to_string(file).map_err(|error| format!("  cannot be read: {error}"))?;
 
     let parts: Vec<&str> = name.split('/').collect();
-    let [doc, rule, _] = parts[..] else {
-        return Err("  must be at tests/<doc>/<rule>/<file>.jolt".to_owned());
+    let ["syntax", doc, rule, _] = parts[..] else {
+        return Err("  must be at tests/syntax/<doc>/<rule>/<file>.jolt".to_owned());
     };
     let header = format!("// {doc} #{rule}: ");
     if !text.starts_with(&header) {

@@ -32,8 +32,16 @@ console.log(first.name);
 - Every other comment follows the [comments](../comments/SKILL.md) skill, so
   the program carries no narration.
 - It makes one point, with the smallest program that shows it.
-- It lives in the folder for its rule. Read that folder first and add only
-  the case that is missing.
+- It lives in the folder for its rule, `<doc>/<rule>/`, under one of two
+  folders. Read the rule's folder in both first and add only the case that
+  is missing.
+
+  | Folder | Holds | The compiler takes it through |
+  | ------ | ----- | ----------------------------- |
+  | `tests/syntax/` | A piece of code that shows how a line is read. It may use names nothing declares | The parser |
+  | `tests/programs/` | A whole program: declarations only at the top, every name declared | Every check it has |
+
+  A new test is a whole program unless its point is how a line is read.
 
 ## When a test fails
 
