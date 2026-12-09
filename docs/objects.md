@@ -271,6 +271,11 @@ a === b;                   // true: same contents
 
 - **Objects** are equal when every field is equal. **Arrays** are equal when
   they have the same length and equal elements.
+- **An object written after `===` or `!==` that has the fields of the value
+  before it is checked against that value's type**, as one written where a
+  type is asked for is. So `p === { x: 1, y: 2 }` compares two `Point`
+  objects, whatever the types of the fields of a `Point` are. One with other
+  fields is an object of another type, and the comparison is rejected.
 - **`Shared<T>` handles** are equal when they refer to the same object, which
   is the TypeScript meaning.
 - **Functions** cannot be compared.
