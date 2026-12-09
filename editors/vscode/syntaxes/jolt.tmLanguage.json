@@ -1,0 +1,415 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Jolt",
+  "scopeName": "source.jolt",
+  "fileTypes": [
+    "jolt"
+  ],
+  "patterns": [
+    {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "code": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#attributes"
+        },
+        {
+          "include": "#declarations"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#names"
+        },
+        {
+          "include": "#operators"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.documentation.jolt",
+          "begin": "/\\*\\*(?!/)",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.block.jolt",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.line.double-slash.jolt",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.jolt",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.jolt",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.template.jolt",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            {
+              "include": "#escapes"
+            },
+            {
+              "name": "meta.template.expression.jolt",
+              "contentName": "meta.embedded.line.jolt",
+              "begin": "\\$\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.definition.template-expression.begin.jolt"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.definition.template-expression.end.jolt"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#braces"
+                },
+                {
+                  "include": "#code"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "#code"
+        }
+      ]
+    },
+    "escapes": {
+      "name": "constant.character.escape.jolt",
+      "match": "\\\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\}|.)"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.jolt",
+          "match": "\\b0[xX][0-9A-Fa-f_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.jolt",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.jolt",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.decimal.jolt",
+          "match": "(?<![\\w$])(?:\\d[\\d_]*(?:\\.\\d[\\d_]*)?|\\.\\d[\\d_]*)(?:[eE][+-]?\\d[\\d_]*)?"
+        }
+      ]
+    },
+    "attributes": {
+      "match": "(@)([A-Za-z_$][\\w$]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.decorator.jolt"
+        },
+        "2": {
+          "name": "entity.name.function.decorator.jolt"
+        }
+      }
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(function)\\s+([A-Za-z_$][\\w$]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.jolt"
+            },
+            "2": {
+              "name": "entity.name.function.jolt"
+            }
+          }
+        },
+        {
+          "match": "\\b(class|enum)\\s+([A-Za-z_$][\\w$]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.jolt"
+            },
+            "2": {
+              "name": "entity.name.type.jolt"
+            }
+          }
+        },
+        {
+          "match": "\\b(interface)\\s+([A-Za-z_$][\\w$]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.jolt"
+            },
+            "2": {
+              "name": "entity.name.type.jolt"
+            }
+          }
+        },
+        {
+          "match": "\\b(type)\\s+([A-Za-z_$][\\w$]*)(?=\\s*[=<])",
+          "captures": {
+            "1": {
+              "name": "storage.type.jolt"
+            },
+            "2": {
+              "name": "entity.name.type.jolt"
+            }
+          }
+        },
+        {
+          "match": "\\b(new)\\s+([A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.new.jolt"
+            },
+            "2": {
+              "name": "entity.name.type.jolt"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.import.jolt",
+          "match": "\\b(import|export)\\b"
+        },
+        {
+          "name": "keyword.control.import.jolt",
+          "match": "\\bfrom\\b(?=\\s*[\\\"'])"
+        },
+        {
+          "name": "keyword.control.import.jolt",
+          "match": "\\bwith\\b(?=\\s*\\{)"
+        },
+        {
+          "name": "keyword.control.jolt",
+          "match": "\\b(if|else|for|while|do|switch|case|default|break|continue|return)\\b"
+        },
+        {
+          "name": "keyword.control.jolt",
+          "match": "\\b(try|catch|await)\\b"
+        },
+        {
+          "name": "keyword.control.jolt",
+          "match": "(?<=\\s)of(?=\\s)"
+        },
+        {
+          "name": "keyword.control.as.jolt",
+          "match": "(?<=[\\s)\\]])as(?=\\s)"
+        },
+        {
+          "name": "keyword.other.unsafe.jolt",
+          "match": "\\bunsafe\\b"
+        },
+        {
+          "name": "storage.type.jolt",
+          "match": "\\b(const|let|function|class|enum)\\b"
+        },
+        {
+          "name": "storage.type.jolt",
+          "match": "\\bdeclare\\b(?=\\s+function\\b)"
+        },
+        {
+          "name": "storage.type.jolt",
+          "match": "\\bconstructor\\b(?=\\s*\\()"
+        },
+        {
+          "name": "storage.modifier.jolt",
+          "match": "\\bextends\\b"
+        },
+        {
+          "name": "storage.modifier.jolt",
+          "match": "\\bimplements\\b(?=\\s+[A-Za-z_$])"
+        },
+        {
+          "name": "storage.modifier.async.jolt",
+          "match": "\\basync\\b(?=\\s*(?:function\\b|\\(|[A-Za-z_$]))"
+        },
+        {
+          "name": "storage.modifier.jolt",
+          "match": "\\b(public|private|protected|static|readonly)\\b(?=\\s+[A-Za-z_$\\[\\\"'{.])"
+        },
+        {
+          "name": "storage.modifier.jolt",
+          "match": "\\b(get|set)\\b(?=\\s+[A-Za-z_$\\[\\\"'][^(=:;,]*\\()"
+        },
+        {
+          "name": "storage.modifier.mode.jolt",
+          "match": "\\b(mut|own)\\b(?=\\s+(?:this\\b|[A-Za-z_$\\[{]|\\.\\.\\.)|\\s*\\()"
+        },
+        {
+          "name": "storage.modifier.mode.jolt",
+          "match": "(?<=[:>]\\s)ref\\b(?=\\s+[A-Za-z_$(\\[{\\\"'])"
+        },
+        {
+          "name": "keyword.operator.expression.jolt",
+          "match": "\\b(new|typeof|instanceof)\\b"
+        },
+        {
+          "name": "constant.language.boolean.jolt",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.null.jolt",
+          "match": "\\bnull\\b"
+        },
+        {
+          "name": "variable.language.this.jolt",
+          "match": "\\bthis\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.jolt",
+          "match": "\\b(string|number|boolean|void|never|i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f32|f64)\\b"
+        }
+      ]
+    },
+    "names": {
+      "patterns": [
+        {
+          "name": "entity.name.function.jolt",
+          "match": "(?<![\\w$])[A-Za-z_$][\\w$]*(?=\\s*(?:<[^<>()=;]*>)?\\()"
+        },
+        {
+          "name": "variable.other.constant.jolt",
+          "match": "\\b[A-Z][A-Z0-9_]+\\b"
+        },
+        {
+          "name": "entity.name.type.jolt",
+          "match": "\\b[A-Z][\\w$]*\\b"
+        },
+        {
+          "name": "variable.other.property.jolt",
+          "match": "(?<=[^.]\\.)[A-Za-z_$][\\w$]*"
+        },
+        {
+          "name": "variable.other.jolt",
+          "match": "[A-Za-z_$][\\w$]*"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "storage.type.function.arrow.jolt",
+          "match": "=>"
+        },
+        {
+          "name": "keyword.operator.spread.jolt",
+          "match": "\\.\\.\\."
+        },
+        {
+          "name": "keyword.operator.assignment.compound.jolt",
+          "match": "(\\*\\*|>>>|>>|<<|&&|\\|\\||\\?\\?|[-+*/%&|^])="
+        },
+        {
+          "name": "keyword.operator.comparison.jolt",
+          "match": "===|!==|==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.logical.jolt",
+          "match": "&&|\\|\\||\\?\\?|!"
+        },
+        {
+          "name": "keyword.operator.optional.jolt",
+          "match": "\\?\\.|\\?"
+        },
+        {
+          "name": "keyword.operator.assignment.jolt",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.arithmetic.jolt",
+          "match": "\\*\\*|\\+\\+|--|[-+*/%]"
+        },
+        {
+          "name": "keyword.operator.bitwise.jolt",
+          "match": "<<|>>>|>>|[&|^~]"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.terminator.statement.jolt",
+          "match": ";"
+        },
+        {
+          "name": "punctuation.separator.comma.jolt",
+          "match": ","
+        },
+        {
+          "name": "punctuation.accessor.jolt",
+          "match": "\\."
+        },
+        {
+          "name": "punctuation.separator.colon.jolt",
+          "match": ":"
+        }
+      ]
+    }
+  }
+}

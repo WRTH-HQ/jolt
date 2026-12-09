@@ -69,42 +69,46 @@ pub(crate) enum Keyword {
     While,
 }
 
+/// Every keyword with its spelling.
+pub(crate) const KEYWORDS: &[(&str, Keyword)] = &[
+    ("await", Keyword::Await),
+    ("break", Keyword::Break),
+    ("case", Keyword::Case),
+    ("catch", Keyword::Catch),
+    ("class", Keyword::Class),
+    ("const", Keyword::Const),
+    ("continue", Keyword::Continue),
+    ("default", Keyword::Default),
+    ("do", Keyword::Do),
+    ("else", Keyword::Else),
+    ("enum", Keyword::Enum),
+    ("export", Keyword::Export),
+    ("extends", Keyword::Extends),
+    ("false", Keyword::False),
+    ("for", Keyword::For),
+    ("function", Keyword::Function),
+    ("if", Keyword::If),
+    ("import", Keyword::Import),
+    ("instanceof", Keyword::Instanceof),
+    ("let", Keyword::Let),
+    ("new", Keyword::New),
+    ("null", Keyword::Null),
+    ("return", Keyword::Return),
+    ("switch", Keyword::Switch),
+    ("this", Keyword::This),
+    ("true", Keyword::True),
+    ("try", Keyword::Try),
+    ("typeof", Keyword::Typeof),
+    ("unsafe", Keyword::Unsafe),
+    ("while", Keyword::While),
+];
+
 impl Keyword {
     pub fn from_text(text: &str) -> Option<Self> {
-        let keyword = match text {
-            "await" => Self::Await,
-            "break" => Self::Break,
-            "case" => Self::Case,
-            "catch" => Self::Catch,
-            "class" => Self::Class,
-            "const" => Self::Const,
-            "continue" => Self::Continue,
-            "default" => Self::Default,
-            "do" => Self::Do,
-            "else" => Self::Else,
-            "enum" => Self::Enum,
-            "export" => Self::Export,
-            "extends" => Self::Extends,
-            "false" => Self::False,
-            "for" => Self::For,
-            "function" => Self::Function,
-            "if" => Self::If,
-            "import" => Self::Import,
-            "instanceof" => Self::Instanceof,
-            "let" => Self::Let,
-            "new" => Self::New,
-            "null" => Self::Null,
-            "return" => Self::Return,
-            "switch" => Self::Switch,
-            "this" => Self::This,
-            "true" => Self::True,
-            "try" => Self::Try,
-            "typeof" => Self::Typeof,
-            "unsafe" => Self::Unsafe,
-            "while" => Self::While,
-            _ => return None,
-        };
-        Some(keyword)
+        KEYWORDS
+            .iter()
+            .find(|(spelling, _)| *spelling == text)
+            .map(|&(_, keyword)| keyword)
     }
 }
 
@@ -232,3 +236,28 @@ pub(crate) const PUNCTUATION: &[(&str, Punct)] = &[
     ("^", Punct::Caret),
     ("~", Punct::Tilde),
 ];
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::KEYWORDS;
+
+    // The editor grammar holds a second list of the keywords, which nothing
+    // else keeps the same as this one.
+    #[test]
+    fn editor_grammar_names_every_keyword() {
+        let grammar = include_str!("../editors/vscode/syntaxes/jolt.tmLanguage.json");
+        // A word boundary is written `\\b`, whose `b` would join the word after it.
+        let grammar = grammar.replace(r"\\b", " ");
+        let words: HashSet<&str> = grammar
+            .split(|character: char| !character.is_ascii_alphabetic())
+            .collect();
+        for (spelling, _) in KEYWORDS {
+            assert!(
+                words.contains(spelling),
+                "the editor grammar has no rule for `{spelling}`"
+            );
+        }
+    }
+}

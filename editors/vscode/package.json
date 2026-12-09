@@ -1,0 +1,34 @@
+{
+  "name": "jolt",
+  "displayName": "Jolt",
+  "description": "Syntax highlighting for the Jolt language",
+  "version": "0.0.1",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "jolt",
+        "aliases": [
+          "Jolt"
+        ],
+        "extensions": [
+          ".jolt"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "jolt",
+        "scopeName": "source.jolt",
+        "path": "./syntaxes/jolt.tmLanguage.json"
+      }
+    ]
+  }
+}

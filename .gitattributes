@@ -1,0 +1,3 @@
+# GitHub does not know Jolt. Its syntax is TypeScript's, so that colouring
+# fits, and the files stay out of the repository's language count.
+*.jolt linguist-language=TypeScript linguist-detectable=false
