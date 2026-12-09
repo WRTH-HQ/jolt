@@ -1,0 +1,16 @@
+// ownership #5: a check of a field ends where the object is changed through a result with no name
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+
+function same(cache: Cache): Cache {
+  return cache;
+}
+
+function main() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  if (cache.latest !== null) {
+    same(cache).latest = null;
+    // error: may-be-null
+    console.log(cache.latest.age);
+  }
+}

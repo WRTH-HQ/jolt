@@ -1176,3 +1176,85 @@ help: to return an object of its own on every path, return a copy
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #5
+#[test]
+fn a_change_before_a_result_with_no_name_is_used_writes_the_result_as_its_call() {
+    let found = messages(
+        "\
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function rehome(user: User): number {
+  user.home = { city: \"paris\" };
+  return 1;
+}
+
+function show(home: Home, count: number): void {
+  console.log(`${home.city} ${count}`);
+}
+
+function main() {
+  const user: User = { name: \"ada\", home: { city: \"london\" } };
+  show(homeOf(user), rehome(user));
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `user` is passed to `rehome`, which changes it, while `homeOf(…)` borrows from `user`
+  --> main.jolt:19:29
+   |
+19 |   show(homeOf(user), rehome(user));
+   |        ------------ `homeOf(…)` borrows from `user` here
+   |                             ^^^^ passed here
+   |
+help: to keep `homeOf(…)` apart from `user`, use a copy of it
+   |
+19 |   show(homeOf(user).clone(), rehome(user));
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #3
+#[test]
+fn a_result_with_no_name_passed_to_a_function_that_keeps_it_shows_where() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User };
+
+function same(user: User): User {
+  return user;
+}
+
+function lead(team: Team, user: User): void {
+  team.lead = user;
+}
+
+function main() {
+  const user: User = { name: \"ada\", age: 36 };
+  const team: Team = { lead: { name: \"nobody\", age: 0 } };
+  lead(team, same(user));
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `same(…)` is borrowed from `user`, and a borrowed object cannot be kept
+  --> main.jolt:15:14
+   |
+ 9 |   team.lead = user;
+   |               ---- `lead` keeps it here
+  ...
+15 |   lead(team, same(user));
+   |              ^^^^^^^^^^ this would move it into `lead`
+   |
+help: keep a copy of it
+   |
+15 |   lead(team, same(user).clone());
+";
+    assert_eq!(found, expected);
+}

@@ -1,0 +1,18 @@
+// ownership #3: a borrowed result is not passed to a function that keeps it
+type User = { name: string; age: number };
+type Team = { lead: User };
+
+function same(user: User): User {
+  return user;
+}
+
+function lead(team: Team, user: User): void {
+  team.lead = user;
+}
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: { name: "nobody", age: 0 } };
+  // error: moved-out-of-borrow
+  lead(team, same(user));
+}

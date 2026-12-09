@@ -1,0 +1,20 @@
+// ownership #3: a field is changed through a borrowed result where the call stands
+type Home = { city: string };
+type User = { name: string; age: number; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function same(user: User): User {
+  return user;
+}
+
+function main() {
+  const user: User = { name: "ada", age: 36, home: { city: "london" } };
+  homeOf(user).city = "rome";
+  same(user).age += 1;
+  same(user).age++;
+  // prints: rome 38
+  console.log(`${user.home.city} ${user.age}`);
+}

@@ -1,0 +1,24 @@
+// ownership #3: a borrowed result is passed on to a function where the call stands
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function move(home: Home, city: string): void {
+  home.city = city;
+}
+
+function show(home: Home): void {
+  console.log(home.city);
+}
+
+function main() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  // prints: london
+  show(homeOf(user));
+  move(homeOf(user), "paris");
+  // prints: paris
+  console.log(user.home.city);
+}

@@ -1,0 +1,16 @@
+// ownership #3: a result borrowed from a local is not returned
+type User = { name: string; age: number };
+
+function same(user: User): User {
+  return user;
+}
+
+function make(): User {
+  const user: User = { name: "ada", age: 36 };
+  // error: moved-out-of-borrow
+  return same(user);
+}
+
+function main() {
+  console.log(make().age);
+}

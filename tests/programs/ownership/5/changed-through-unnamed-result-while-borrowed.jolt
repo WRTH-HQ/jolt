@@ -1,0 +1,15 @@
+// ownership #5: an object is not changed through a result with no name while a second name borrows it
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function main() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const other = user;
+  // error: borrowed-while-changed
+  homeOf(user).city = "paris";
+  console.log(other.home.city);
+}

@@ -1,0 +1,18 @@
+// ownership #3: a borrowed result is borrowed from a borrowed result
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function same(user: User): User {
+  return user;
+}
+
+function main() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  homeOf(same(user)).city = "paris";
+  // prints: paris
+  console.log(homeOf(same(same(user))).city);
+}

@@ -1,0 +1,21 @@
+// ownership #5: what a result with no name borrows from is read before the result is changed through
+type Home = { city: string };
+type User = { name: string; home: Home };
+
+function homeOf(user: User): Home {
+  return user.home;
+}
+
+function move(home: Home, city: string): void {
+  home.city = city;
+}
+
+function main() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  homeOf(user).city = user.name;
+  // prints: ada
+  console.log(user.home.city);
+  move(homeOf(user), user.name + "!");
+  // prints: ada!
+  console.log(user.home.city);
+}
