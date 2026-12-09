@@ -1112,6 +1112,9 @@ impl Checker<'_> {
             }
             self.value(body, argument.value);
         }
+        if let [first, _, ..] = args {
+            self.no_format_in_log(first.value);
+        }
         Type::Void
     }
 }

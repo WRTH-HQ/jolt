@@ -4,7 +4,7 @@
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::literal::{self, EscapeKind, InvalidEscape};
 use crate::source::Span;
-use crate::syntax::{ExprId, Name};
+use crate::syntax::{Expr, ExprId, Name};
 
 use super::checker::{Body, Checker};
 use super::expression::Side;
@@ -40,6 +40,59 @@ impl Checker<'_> {
             ty = Type::Error;
         }
         ty
+    }
+
+    /// Reports a `%d` or the like in text written as the first of several
+    /// arguments of `console.log`: it is written as it is, and the same
+    /// call written for Node would put the next argument in its place.
+    // projects #the-program-entry
+    pub(super) fn no_format_in_log(&mut self, first: ExprId) {
+        let pieces: Vec<(Span, &str, Result<String, InvalidEscape>)> = match self.tree.expr(first) {
+            Expr::String(symbol) => {
+                let written = self.tree.text(*symbol);
+                vec![(
+                    self.tree.expr_span(first),
+                    written,
+                    literal::string(written),
+                )]
+            }
+            Expr::Template { strings, .. } => {
+                let piece = |piece: &Name| {
+                    let written = self.tree.text(piece.symbol);
+                    (piece.span, written, literal::template_piece(written))
+                };
+                strings.iter().map(piece).collect()
+            }
+            _ => return,
+        };
+        for (span, written, text) in pieces {
+            let text = text.unwrap_or_default();
+            let Some(format) = format_in(&text) else {
+                continue;
+            };
+            let (span, label) = match written.find(format) {
+                Some(at) => {
+                    let start = span.start + at as u32;
+                    (Span::new(start, start + 2), "written as it is")
+                }
+                None => (span, "this text holds it"),
+            };
+            let help = if format == "%%" {
+                "write one `%`: `console.log` writes each `%` of the text"
+            } else {
+                "put the value in the text with `${}`, between backticks: `${count} items`"
+            };
+            let diagnostic = Diagnostic::new(
+                ErrorName::FormatInLog,
+                format!(
+                    "`console.log` writes `{format}` as it is, and no argument takes its place"
+                ),
+                span,
+                label.to_owned(),
+            );
+            self.diagnostics.push(diagnostic.with_help(help.to_owned()));
+            return;
+        }
     }
 
     /// Reports an escape that stands for no character. `literal` is where
@@ -129,4 +182,15 @@ impl Checker<'_> {
             format!("{described} cannot hold the result"),
         ));
     }
+}
+
+/// The first `%d` or the like in `text`: a `%` and a letter that says how
+/// the next argument is written, or `%%`.
+fn format_in(text: &str) -> Option<&str> {
+    let is_format = |at: &usize| {
+        let after = text.as_bytes().get(at + 1);
+        after.is_some_and(|after| b"sdifjoOc%".contains(after))
+    };
+    let at = text.match_indices('%').map(|(at, _)| at).find(is_format)?;
+    Some(&text[at..at + 2])
 }
