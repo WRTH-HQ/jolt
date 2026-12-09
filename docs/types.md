@@ -628,6 +628,38 @@ function show(level: Level): string {
 - **A value of an `enum` of numbers is stored as a `number`**, and one of an
   `enum` of strings as a small integer, like a string of a fixed set.
 
+An `enum` may name the integer type its values are stored as, after a `:`.
+TypeScript has no such form.
+
+```ts
+enum Heat: i8 {
+  Cold = -1,
+  Mild,
+  Warm = 5,
+}
+
+interface Reading {
+  heat: Heat;                    // one byte
+  at: number;
+}
+```
+
+- **The type is one of the integer types**: `i8` to `i64`, `u8` to `u64`,
+  `isize` and `usize`. An `enum` of strings, or of numbers that are not
+  whole, has no type written, so `enum Side: string` and `enum Level: number`
+  are compile errors.
+- **Each member is a whole number that fits the type.** In an `enum` of
+  `u8`, a member written as `-1` or as `300`, and a member with no value
+  after one that is 255, are compile errors. So is a member that is a
+  string.
+- **A `Heat` is stored as an `i8`**, in a variable and in a field, **and
+  used as an `i8` where a number is asked for**: `Heat.Warm + 1` is the
+  arithmetic of an `i8`, and a `Heat` is given to an `i8`, and to whatever
+  an `i8` is given to without an `as`.
+- **Everything else is as for an `enum` with no type written.** A number is
+  not a `Heat`, two of them are compared with `===` and with `<` and the
+  like, and a `switch` on one has a case for each member.
+
 ## Arrays, `Map` and `Set`
 
 - `T[]` is the growable array from TypeScript, with the same method names.
