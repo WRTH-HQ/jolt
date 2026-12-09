@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.3
+
+The bit operators work on the sized integers: `&`, `|`, `^`, `~`, `<<`,
+`>>` and `>>>`, with their assignment forms, where they were
+`not-built-yet` before. Flags, masks and hashes can now be written. A
+`number` or an integer whose size was only inferred is refused with a
+message that asks for a size, and a shift by the width of the type or more
+stops the program.
+
+feat:
+- add the bit operators (9950cb0)
+
+test:
+- check the bit operators and shifts (bfdb16c)
+
+docs:
+- say what the bit operators take and give (eea14ba)
+
 ## v0.1.2
 
 The sized integers work: `i8` to `u64`, `isize` and `usize` can be declared,
