@@ -251,12 +251,14 @@ out where the constant is used, so `const BIG: u8 = 200 + 100` is not a
 compile error, and stops the program where `BIG` is read.
 
 Of the unions, these are not built: one that holds objects beside other
-types, or a set of strings beside other types, objects told apart by a
-number or a `boolean` as `ok: true` would, and `typeof` of a value that
-may be `null`. Before a check, only the field that tells the objects apart
-is read, and not yet one that all of them have. An object that has a name
-and a type of its own is not lent as a union: `area(circle)` with a
-`circle: Circle` waits for the ownership rules, and `circle: Shape` works.
+types, or a set of strings beside other types, and objects told apart by a
+number or a `boolean` as `ok: true` would. Before a check, only the field
+that tells the objects apart is read, and not yet one that all of them
+have. An object that has a name and a type of its own is not lent as a
+union: `area(circle)` with a `circle: Circle` waits for the ownership
+rules, and `circle: Shape` works. Where `typeof x === "string"` is false
+on a `string | number | null`, `x` is a `number` only once `null` is ruled
+out too, and not yet a `number?` before that.
 
 Of the optional types, these are not built: a parameter that takes an
 object or `null`, a `.` after a `?.` in one chain, and narrowing by an
