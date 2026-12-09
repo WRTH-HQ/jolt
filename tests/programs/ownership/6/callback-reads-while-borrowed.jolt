@@ -1,0 +1,18 @@
+// ownership #6: a function that hands an object to a callback that only reads it only reads the object
+type User = { name: string; age: number };
+
+function each(a: User, b: User, visit: (user: User) => void) {
+  visit(a);
+  visit(b);
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  const same = ada;
+  // prints: ada
+  // prints: bob
+  each(ada, bob, (user) => console.log(user.name));
+  // prints: 36
+  console.log(same.age);
+}

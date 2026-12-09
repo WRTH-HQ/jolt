@@ -1,0 +1,20 @@
+// ownership #6: a function passes on the function it was passed
+type User = { name: string; age: number };
+
+function visit(user: User, run: (user: User) => void) {
+  run(user);
+}
+
+function twice(user: User, run: (user: User) => void) {
+  visit(user, run);
+  visit(user, run);
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  twice(ada, (user) => {
+    user.age += 1;
+  });
+  // prints: 38
+  console.log(ada.age);
+}

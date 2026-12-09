@@ -1,0 +1,17 @@
+// ownership #6: a function that returns a value can be passed where the value is not used
+function repeat(times: number, run: (round: number) => void) {
+  for (let i = 0; i < times; i += 1) {
+    run(i);
+  }
+}
+
+function main() {
+  let last = "";
+  const note = (round: number): string => {
+    last = "round " + round;
+    return last;
+  };
+  repeat(3, note);
+  // prints: round 2
+  console.log(last);
+}

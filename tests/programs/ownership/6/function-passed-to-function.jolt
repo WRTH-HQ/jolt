@@ -1,0 +1,14 @@
+// ownership #6: a function written where a call takes one is called by the function it is passed to
+function repeat(times: number, run: (round: number) => void) {
+  for (let i = 0; i < times; i += 1) {
+    run(i);
+  }
+}
+
+function main() {
+  repeat(2, (round) => {
+    // prints: round 0
+    // prints: round 1
+    console.log("round", round);
+  });
+}

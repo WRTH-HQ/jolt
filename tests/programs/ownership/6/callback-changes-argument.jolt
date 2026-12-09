@@ -1,0 +1,17 @@
+// ownership #6: a function that hands an object to its callback changes the object when the callback does
+type User = { name: string; age: number };
+
+function each(a: User, b: User, visit: (user: User) => void) {
+  visit(a);
+  visit(b);
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  each(ada, bob, (user) => {
+    user.age += 1;
+  });
+  // prints: 37 42
+  console.log(ada.age, bob.age);
+}

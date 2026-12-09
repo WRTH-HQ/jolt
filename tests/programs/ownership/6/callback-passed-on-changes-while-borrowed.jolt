@@ -1,0 +1,21 @@
+// ownership #6: a function that passes its callback on changes what the callback changes
+type User = { name: string; age: number };
+
+function visit(user: User, run: (user: User) => void) {
+  run(user);
+}
+
+function twice(user: User, run: (user: User) => void) {
+  visit(user, run);
+  visit(user, run);
+}
+
+function main() {
+  const ada: User = { name: "ada", age: 36 };
+  const same = ada;
+  // error: borrowed-while-changed
+  twice(ada, (user) => {
+    user.age += 1;
+  });
+  console.log(same.age);
+}

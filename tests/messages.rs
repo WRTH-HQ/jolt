@@ -1749,3 +1749,335 @@ error[borrowed-while-changed]: `user.tag` is changed while `tag` borrows it
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #6
+#[test]
+fn a_callback_that_changes_a_borrowed_object_names_the_function() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function each(a: User, b: User, visit: (user: User) => void) {
+  visit(a);
+  visit(b);
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  const bob: User = { name: \"bob\", age: 41 };
+  const same = ada;
+  each(ada, bob, (user) => {
+    user.age += 1;
+  });
+  console.log(same.age);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `ada` is passed to `each` with a function that changes what it is passed, while `same` borrows it
+  --> main.jolt:12:8
+   |
+11 |   const same = ada;
+   |                --- `same` borrows `ada` here
+12 |   each(ada, bob, (user) => {
+   |        ^^^ passed here
+  ...
+15 |   console.log(same.age);
+   |               -------- `same` is used here
+   |
+help: to keep `same` apart from `ada`, declare it with a copy
+   |
+11 |   const same = ada.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_function_passed_with_an_object_it_changes_shows_both_uses() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function visit(user: User, run: () => void) {
+  run();
+  console.log(user.age);
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  visit(ada, () => {
+    ada.age += 1;
+  });
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `visit` is passed `ada` with a function that uses `ada` itself, and that function changes it
+  --> main.jolt:10:14
+   |
+10 |   visit(ada, () => {
+   |         --- passed here
+   |              ^^^^^^^ passed with this function
+11 |     ada.age += 1;
+   |     --- the function passed to `visit` uses `ada` here
+   |     ------- the function passed to `visit` changes it here
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_closure_passed_with_an_object_it_changes_is_named() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function visit(user: User, run: () => void) {
+  run();
+  console.log(user.age);
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  const birthday = () => {
+    ada.age += 1;
+  };
+  visit(ada, birthday);
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `visit` is passed `ada` with `birthday`, which uses `ada` itself, and `birthday` changes it
+  --> main.jolt:13:14
+   |
+11 |     ada.age += 1;
+   |     --- `birthday` uses `ada` here
+   |     ------- `birthday` changes it here
+  ...
+13 |   visit(ada, birthday);
+   |         --- passed here
+   |              ^^^^^^^^ passed with this function
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_callback_that_keeps_what_it_is_lent_is_fixed_with_a_copy() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function each(a: User, b: User, visit: (user: User) => void) {
+  visit(a);
+  visit(b);
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  const bob: User = { name: \"bob\", age: 41 };
+  const team: Team = { lead: null };
+  each(ada, bob, (user) => {
+    team.lead = user;
+  });
+  console.log(team.lead?.name ?? \"nobody\");
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: the function passed to `each` is lent `user`, and a borrowed object cannot be kept
+  --> main.jolt:14:17
+   |
+14 |     team.lead = user;
+   |                 ^^^^ kept here
+   |
+help: keep a copy of it
+   |
+14 |     team.lead = user.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_declared_function_that_keeps_shows_where_it_is_passed() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function each(a: User, b: User, visit: (user: User) => void) {
+  visit(a);
+  visit(b);
+}
+
+function lead(user: User) {
+  const team: Team = { lead: user };
+  console.log(team.lead?.name ?? \"nobody\");
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  const bob: User = { name: \"bob\", age: 41 };
+  each(ada, bob, lead);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `lead` is passed to `each`, which lends it `user`, and a borrowed object cannot be kept
+  --> main.jolt:10:30
+   |
+10 |   const team: Team = { lead: user };
+   |                              ^^^^ kept here
+  ...
+17 |   each(ada, bob, lead);
+   |                  ---- passed to `each` here
+   |
+help: keep a copy of it
+   |
+10 |   const team: Team = { lead: user.clone() };
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn an_object_passed_twice_to_a_callback_says_it_can_change() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function pair(user: User, run: (a: User, b: User) => void) {
+  run(user, user);
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  pair(ada, (a, b) => console.log(a.name, b.name));
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `user` is passed to `run` twice, and `run` can change it
+ --> main.jolt:4:13
+  |
+4 |   run(user, user);
+  |       ---- first passed here
+  |             ^^^^ passed again here
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_callback_called_while_a_name_borrows_says_it_can_change() {
+    let found = messages(
+        "\
+type Tag = { label: string };
+type User = { name: string; tag: Tag };
+
+function tagged(user: User, run: (user: User) => void) {
+  const tag = user.tag;
+  run(user);
+  console.log(tag.label);
+}
+
+function main() {
+  const ada: User = { name: \"ada\", tag: { label: \"new\" } };
+  tagged(ada, (user) => console.log(user.name));
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `user` is passed to `run`, which can change it, while `tag` borrows `user.tag`
+ --> main.jolt:6:7
+  |
+5 |   const tag = user.tag;
+  |               -------- `tag` borrows `user.tag` here
+6 |   run(user);
+  |       ^^^^ passed here
+7 |   console.log(tag.label);
+  |               --------- `tag` is used here
+  |
+help: to keep `tag` apart from `user.tag`, declare it with a copy
+  |
+5 |   const tag = user.tag.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_closure_passed_after_a_move_shows_where_it_uses_the_object() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function repeat(times: number, run: (round: number) => void) {
+  for (let i = 0; i < times; i += 1) {
+    run(i);
+  }
+}
+
+function main() {
+  const ada: User = { name: \"ada\", age: 36 };
+  const team: Team = { lead: null };
+  const greet = () => console.log(ada.name);
+  team.lead = ada;
+  repeat(2, greet);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `ada` is used after it moved into `team.lead`
+  --> main.jolt:15:13
+   |
+13 |   const greet = () => console.log(ada.name);
+   |                                   --- `greet` uses `ada` here
+14 |   team.lead = ada;
+   |               --- `ada` moves here
+15 |   repeat(2, greet);
+   |             ^^^^^ passed after the move
+   |
+help: to keep `ada`, move a copy of it
+   |
+14 |   team.lead = ada.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_function_of_the_wrong_type_shows_what_differs() {
+    let found = messages(
+        "\
+function repeat(times: number, run: (round: number) => void) {
+  for (let i = 0; i < times; i += 1) {
+    run(i);
+  }
+}
+
+function show(note: string) {
+  console.log(note);
+}
+
+function main() {
+  repeat(2, show);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `(number) => void`, found a `(string) => void`
+  --> main.jolt:12:13
+   |
+ 1 | function repeat(times: number, run: (round: number) => void) {
+   |                                     ----------------------- `repeat` takes a `(number) => void` here
+  ...
+12 |   repeat(2, show);
+   |             ^^^^ `note` is a `string`, and it is passed a `number`
+";
+    assert_eq!(found, expected);
+}
