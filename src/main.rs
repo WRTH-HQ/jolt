@@ -183,6 +183,16 @@ fn format_files(paths: &[&str], write: bool) -> ExitCode {
                 error_count += 1;
                 continue;
             }
+            Err(FormatError::TooDeep) => {
+                eprintln!(
+                    "error[nested-too-deep]: `{path}` is left as it is: with the brackets the \
+                     layout adds, the code would be nested too deep\n\nhelp: give a part of it \
+                     a name of its own: a variable for a part of an expression, a function for \
+                     a part of a block"
+                );
+                error_count += 1;
+                continue;
+            }
             Err(FormatError::ChangesMeaning) => {
                 eprintln!(
                     "error: `{path}` is left as it is: the new layout would not read as the \

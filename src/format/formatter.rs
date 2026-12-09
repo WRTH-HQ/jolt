@@ -15,6 +15,10 @@ pub enum FormatError {
     Syntax(Vec<Diagnostic>),
     /// A comment sits where the formatter cannot keep it.
     Comment(Box<Diagnostic>),
+    /// With the brackets the layout adds, the code would be nested deeper
+    /// than the compiler reads.
+    // projects #commands
+    TooDeep,
     /// The new layout would lose a comment or be read as a different
     /// program. This is a bug in the formatter.
     ChangesMeaning,
@@ -58,6 +62,10 @@ fn laid_out(source: &SourceFile) -> Result<String, FormatError> {
     let formatted = SourceFile::new(source.path().to_owned(), text.clone())
         .ok_or(FormatError::ChangesMeaning)?;
     let reparsed = parser::parse(&formatted);
+    let is_too_deep = |diagnostic: &Diagnostic| diagnostic.name == ErrorName::NestedTooDeep;
+    if reparsed.diagnostics.iter().any(is_too_deep) {
+        return Err(FormatError::TooDeep);
+    }
     let same = reparsed.diagnostics.is_empty()
         && reparsed.tree.same_shape(&parsed.tree)
         && reparsed.tree.comments().len() == parsed.tree.comments().len();
