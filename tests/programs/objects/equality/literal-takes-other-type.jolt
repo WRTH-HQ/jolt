@@ -1,0 +1,21 @@
+// objects #equality: an object written after `===` takes the type of the value before it
+type Point = { x: i32; y: i32 };
+type Shape = { kind: "circle"; r: u8 } | { kind: "square"; side: u8 };
+
+function same(s: Shape, p: Point?) {
+  console.log(
+    s === { kind: "circle", r: 2 },
+    s !== { kind: "square", side: 2 },
+    p === { x: 1, y: 2 },
+  );
+}
+
+function main() {
+  const p: Point = { x: 1, y: 2 };
+  // prints: true true
+  console.log(p === { x: 1, y: 2 }, p !== { x: 1, y: 3 });
+  // prints: true true true
+  same({ kind: "circle", r: 2 }, p);
+  // prints: false false false
+  same({ kind: "square", side: 2 }, null);
+}
