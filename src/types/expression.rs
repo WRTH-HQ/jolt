@@ -374,7 +374,11 @@ impl Checker<'_> {
             (left_ty, self.value_as_declared(body, right))
         } else {
             let left_ty = self.value(body, left);
-            (left_ty, self.value(body, right))
+            let compares = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual);
+            let asked_for = compares
+                .then(|| self.object_compared_with(left_ty, right))
+                .flatten();
+            (left_ty, self.value_for(body, right, asked_for))
         };
         if matches!(op, BinaryOp::Equal | BinaryOp::NotEqual) {
             let (left, right) = ((left, left_ty), (right, right_ty));

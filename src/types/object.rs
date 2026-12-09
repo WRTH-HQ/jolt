@@ -548,6 +548,43 @@ impl Checker<'_> {
         found != expected && self.objects.fields(expected).iter().all(has)
     }
 
+    /// The type that an object written at `id` is checked against where it
+    /// is compared with a value of the type `compared`: the type of that
+    /// value, when the object written has the fields of an object the value
+    /// can be, and no others.
+    // objects #equality
+    pub(super) fn object_compared_with(&self, compared: Type, id: ExprId) -> Option<Type> {
+        let Expr::Object(properties) = self.tree.expr(id) else {
+            return None;
+        };
+        let compared = self.without_null(compared);
+        let objects = match self.resolve(compared) {
+            Type::Object(object) => vec![Type::Object(object)],
+            Type::Union(union) => self.unions.members(union).to_vec(),
+            _ => return None,
+        };
+        let has_fields_written = |ty: Type| {
+            let Type::Object(object) = self.resolve(ty) else {
+                return false;
+            };
+            let is_field = |property: &Placed<Property>| match &property.node {
+                Property::Field {
+                    name: PropertyName::Name(name),
+                    ..
+                }
+                | Property::Shorthand { name, .. } => {
+                    self.objects.field(object, name.symbol).is_some()
+                }
+                _ => false,
+            };
+            self.objects.fields(object).len() == properties.len() && properties.iter().all(is_field)
+        };
+        objects
+            .into_iter()
+            .any(has_fields_written)
+            .then_some(compared)
+    }
+
     /// Checks a value that `taker` takes for good. An object that already
     /// has a name would have to move there, and whether it may is a
     /// question for the ownership rules.
