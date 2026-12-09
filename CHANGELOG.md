@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.22
+
+Three messages a review found inaccurate now say what is true: `<` on an
+object names strings as well as numbers, and an assignment to `count!` or
+to `user?.name` is refused with the fix to write, where the second was
+called not built.
+
+fix:
+- say what < and assignment take (cfca254)
+
+test:
+- messages for < on objects and assignment through ! and ?. (e01ef23)
+
 ## v0.1.21
 
 A `.` can follow a `?.` in one chain, as in `user?.address.city`: it reads
