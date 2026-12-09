@@ -383,6 +383,8 @@ impl Checker<'_> {
             diagnostic = diagnostic.with_fix(help, vec![edit]);
         } else if matches!(access, Access::Read | Access::Change)
             && let Some(replacement) = self.through(written, at, borrow)
+            // The name is a `const`, which is given no new value.
+            && !(matches!(access, Access::Change) && replacement == name)
         {
             let edit = Edit { span, replacement };
             let help = format!("to reach it while `{name}` is in use, go through `{name}`");
