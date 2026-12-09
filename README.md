@@ -1,8 +1,9 @@
 # Jolt
 
-Status: early. Programs made of numbers, sized integers, booleans, string
-literals, functions and loops compile to native code and run. Everything else is
-still to come.
+Status: early. Programs made of numbers, strings, functions, objects,
+unions, enums and values that may be `null` are type-checked, compiled to
+native code and run. Ownership checking, arrays, classes, generics, the
+standard library and concurrency are still to come.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
