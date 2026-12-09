@@ -252,11 +252,9 @@ compile error, and stops the program where `BIG` is read.
 
 Of the unions, these are not built: one that holds objects beside other
 types, or a set of strings beside other types, and objects told apart by a
-number or a `boolean` as `ok: true` would. Before a check, only the field
-that tells the objects apart is read, and not yet one that all of them
-have. Where `typeof x === "string"` is false on a `string | number |
-null`, `x` is a `number` only once `null` is ruled out too, and not yet a
-`number?` before that.
+number or a `boolean` as `ok: true` would. Where `typeof x === "string"` is
+false on a `string | number | null`, `x` is a `number` only once `null` is
+ruled out too, and not yet a `number?` before that.
 
 Of the optional types, narrowing by an assignment inside a condition is
 not built, and `??=` does not take an object that has a name.
