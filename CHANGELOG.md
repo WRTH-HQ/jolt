@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.28
+
+A check on an assignment now narrows the variable that was assigned. In
+`while ((line = next()) !== null)`, `line` is a string inside the loop,
+where before it had to be checked again.
+
+feat:
+- narrow by an assignment inside a condition (71c9bab)
+
+test:
+- cover checks on assignments (98052ec)
+
+docs:
+- let a check on an assignment narrow its variable (d2d6e99)
+- mark narrowing by assignment in a condition built (6e498b7)
+
 ## v0.1.27
 
 Two objects of a union can now be told apart by `true` and `false`, as in
