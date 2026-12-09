@@ -2,6 +2,7 @@
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::Names;
+use crate::path::Path;
 use crate::syntax::{ExprId, FunctionId, Tree};
 
 use super::modes::Modes;
@@ -107,9 +108,11 @@ fn together(
     {
         return None;
     }
-    let done_to = |at: ExprId, to: To| -> Option<(&str, Done)> {
+    let done_to = |path: &Path, at: ExprId, to: To| -> Option<(&str, Done)> {
         let kept = modes.kept_by(to).map(|done| ("keeps", done));
         let changed = modes.changed_by(at, to).map(|done| match done.by {
+            // ownership #6
+            _ if modes.is_function(path) => ("calls", done),
             By::Callback => ("can change", done),
             By::Code(_) | By::PassingOn | By::Mode => ("changes", done),
         });
@@ -121,8 +124,8 @@ fn together(
     if modes.kept_by(*first_to).is_some() {
         return None;
     }
-    let first_done = done_to(*first_at, *first_to);
-    let second_done = done_to(*second_at, *second_to);
+    let first_done = done_to(first_path, *first_at, *first_to);
+    let second_done = done_to(second_path, *second_at, *second_to);
     let (does, done, done_to_path, doer) = match (first_done, second_done) {
         (Some((does, done)), _) => (does, done, first_path, *first_to),
         (None, Some((does, done))) => (does, done, second_path, *second_to),

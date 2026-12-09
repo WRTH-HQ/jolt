@@ -93,6 +93,15 @@ impl<'ctx> Generator<'ctx, '_> {
         let value = match (value, self.borrowed_result) {
             // ownership #3
             (Some(value), Some(result)) => Some(self.borrowed_place(value, result)?.into()),
+            // ownership #6
+            (Some(value), None) if self.names.function_passed(self.tree, value).is_some() => {
+                let function = self.names.function_passed(self.tree, value);
+                let function = function.expect("the arm is for a function");
+                let Type::Function(callable) = self.types.of(value) else {
+                    unreachable!("the checker gives a returned function its type");
+                };
+                Some(self.kept_function(function, callable)?)
+            }
             (Some(value), None) if self.returns_a_variable(value) => {
                 let (place, declared) = self.variable_place(value);
                 moved = Some(place);

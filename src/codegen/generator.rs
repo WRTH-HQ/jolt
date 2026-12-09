@@ -22,6 +22,8 @@ use crate::source::SourceFile;
 use crate::syntax::{ExprId, FunctionBody, FunctionId, ItemKind, Stmt, Tree};
 use crate::types::{Callable, Type, Types};
 
+use super::callback::Holds;
+
 /// A checked program and the function it starts in.
 pub struct Program<'p> {
     pub source: &'p SourceFile,
@@ -100,6 +102,10 @@ pub(super) struct Runtime<'ctx> {
     pub string_compare: FunctionValue<'ctx>,
     pub string_retain: FunctionValue<'ctx>,
     pub string_release: FunctionValue<'ctx>,
+    // ownership #6
+    pub closure_new: FunctionValue<'ctx>,
+    pub closure_retain: FunctionValue<'ctx>,
+    pub closure_release: FunctionValue<'ctx>,
     pub text_new: FunctionValue<'ctx>,
     pub text_add: Writers<'ctx>,
     pub text_finish: FunctionValue<'ctx>,
@@ -151,9 +157,15 @@ pub(super) struct Generator<'ctx, 'p> {
     /// set of strings, in a program that has such a type.
     pub string_of_set: Option<FunctionValue<'ctx>>,
     /// The code that calls a function the way a function of a type is
-    /// called, for each function a call is passed as one of that type.
+    /// called, for each function that is used as a value of that type
+    /// and each kind of block it then has.
     // ownership #6
-    pub passed: HashMap<(FunctionId, Callable), FunctionValue<'ctx>>,
+    pub passed: HashMap<(FunctionId, Callable, Holds), FunctionValue<'ctx>>,
+    /// The code that lets go of what the variables of a kept closure
+    /// hold, for each closure that is kept. `None` for one whose
+    /// variables hold nothing counted.
+    // ownership #6
+    pub dropped: HashMap<FunctionId, Option<FunctionValue<'ctx>>>,
     /// Where each variable of the function being written is kept.
     pub variables: HashMap<VariableId, PointerValue<'ctx>>,
     /// The result type of the function being written, when it returns a
@@ -163,7 +175,7 @@ pub(super) struct Generator<'ctx, 'p> {
     /// written, innermost last.
     pub breakables: Vec<Breakable<'ctx>>,
     /// The open scopes, innermost last, each with the places and types of
-    /// its variables that hold a string.
+    /// its variables that hold a counted value.
     pub scopes: Vec<Vec<(PointerValue<'ctx>, Type)>>,
 }
 
@@ -242,6 +254,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ),
             string_retain: declare("jolt_string_retain", one_pointer),
             string_release: declare("jolt_string_release", one_pointer),
+            closure_new: declare(
+                "jolt_closure_new",
+                pointer.fn_type(&[size_type.into(), pointer.into()], false),
+            ),
+            closure_retain: declare("jolt_closure_retain", one_pointer),
+            closure_release: declare("jolt_closure_release", one_pointer),
             text_new: declare("jolt_text_new", pointer.fn_type(&[], false)),
             text_add: writers("jolt_text_add", &[pointer.into()]),
             text_finish: declare(
@@ -267,6 +285,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             functions: HashMap::new(),
             string_of_set: None,
             passed: HashMap::new(),
+            dropped: HashMap::new(),
             variables: HashMap::new(),
             borrowed_result: None,
             breakables: Vec::new(),
@@ -357,11 +376,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     }
 
     /// Whether a function is lent a parameter of the type: an object, a
-    /// union that holds one, or either of those or `null`.
+    /// function, a union that holds an object, or one of those or `null`.
     // ownership #2
     pub(super) fn is_lent(&self, ty: Type) -> bool {
         match ty {
-            Type::Object(_) => true,
+            // ownership #6
+            Type::Object(_) | Type::Function(_) => true,
             Type::Union(union) => self.types.holds_object(union),
             Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
             _ => false,

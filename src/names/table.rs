@@ -151,10 +151,13 @@ pub struct Names {
     /// The function each `const` declared with a function in a function
     /// body is.
     closures: HashMap<VariableId, FunctionId>,
-    /// The functions written where a call takes an argument.
+    /// The functions written where a call takes an argument, or where a
+    /// `return` gives one.
     passed: Vec<FunctionId>,
-    /// For each of those, what the call names.
+    /// For each of those a call takes, what the call names.
     passed_to: HashMap<FunctionId, ExprId>,
+    /// For each of those a `return` gives, the function it returns from.
+    returned_by: HashMap<FunctionId, FunctionId>,
     /// The `const` each closure is declared with.
     closure_names: HashMap<FunctionId, VariableId>,
     /// The variables each function uses that are declared in a function
@@ -209,8 +212,9 @@ impl Names {
     }
 
     /// What a message calls `function`: the name it is declared with,
-    /// for a closure the name of its `const`, and for a function written
-    /// where a call passes it, the function that call names.
+    /// for a closure the name of its `const`, for a function written
+    /// where a call passes it, the function that call names, and for one
+    /// written where a `return` gives it, the function that returns it.
     pub fn function_name(&self, tree: &Tree, function: FunctionId) -> String {
         let closure = self.closure_names.get(&function);
         let closure = closure.map(|&variable| self.variable(variable).name);
@@ -219,11 +223,13 @@ impl Names {
         }
         // ownership #6
         let taker = self.passed_to.get(&function);
-        match taker.map(|&taker| tree.expr(taker)) {
-            Some(Expr::Name(taker)) => {
-                format!("the function passed to `{}`", tree.text(*taker))
-            }
-            _ => "the function".to_owned(),
+        if let Some(Expr::Name(taker)) = taker.map(|&taker| tree.expr(taker)) {
+            return format!("the function passed to `{}`", tree.text(*taker));
+        }
+        let by = self.returned_by.get(&function);
+        match by.and_then(|&by| tree.function(by).name) {
+            Some(by) => format!("the function that `{}` returns", tree.text(by.symbol)),
+            None => "the function".to_owned(),
         }
     }
 
@@ -243,9 +249,9 @@ impl Names {
         }
     }
 
-    /// The function of the file that `expr` is, where a call passes it: a
-    /// function written there, the name of a closure or the name of a
-    /// declared function.
+    /// The function of the file that `expr` is, where a call passes it or
+    /// a `return` gives it: a function written there, the name of a
+    /// closure or the name of a declared function.
     // ownership #6
     pub fn function_passed(&self, tree: &Tree, expr: ExprId) -> Option<FunctionId> {
         match tree.expr(expr) {
@@ -254,8 +260,8 @@ impl Names {
         }
     }
 
-    /// Every function written inside a function that is called by a name
-    /// or passed to a call, in the order they are written.
+    /// Every function written inside a function that is called by a name,
+    /// passed to a call or returned, in the order they are written.
     // ownership #6
     pub fn local_functions(&self) -> Vec<FunctionId> {
         let named = self.closures.values().copied();
@@ -314,6 +320,11 @@ impl Names {
     pub(super) fn pass_function(&mut self, function: FunctionId, to: ExprId) {
         self.passed.push(function);
         self.passed_to.insert(function, to);
+    }
+
+    pub(super) fn return_function(&mut self, function: FunctionId, by: FunctionId) {
+        self.passed.push(function);
+        self.returned_by.insert(function, by);
     }
 
     pub(super) fn name_closure(&mut self, variable: VariableId, function: FunctionId) {

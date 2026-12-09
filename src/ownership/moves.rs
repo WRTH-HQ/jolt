@@ -12,7 +12,7 @@ use crate::syntax::{ExprId, FunctionId, Tree};
 
 use super::bits::Bits;
 use super::modes::{Modes, SecondName};
-use crate::flow::{By, Done, Flow, Step, Taker, To};
+use crate::flow::{By, ClosureUse, Done, Flow, Step, Taker, To};
 
 /// A use of an object that can have moved.
 #[derive(Debug, Clone, Copy)]
@@ -23,12 +23,10 @@ struct Use {
     /// Whether the code gets from the move to the use only by a loop
     /// coming round.
     comes_round: bool,
-    /// The closure that the use is a call of, or that the use passes to
-    /// a call, when it is one: the closure uses the object itself.
+    /// The closure that the use calls, passes to a call or keeps, when
+    /// it is one: the closure uses the object itself.
     // ownership #6
-    by: Option<FunctionId>,
-    /// Whether the use passes that closure to a call.
-    passes: bool,
+    by: Option<(FunctionId, ClosureUse)>,
 }
 
 /// A step that moves what a variable holds.
@@ -50,6 +48,9 @@ enum Into {
     Object,
     Caller,
     Function(FunctionId, Done),
+    /// A closure that is kept, and takes each variable it uses.
+    // ownership #6
+    Closure(FunctionId),
 }
 
 /// What can have moved before a step.
@@ -212,7 +213,7 @@ impl<'a> Tracker<'a> {
                     | Step::NamedResult { .. }
                     | Step::Called { .. }
                     | Step::Runs { .. } => continue,
-                    Step::Take { at, .. } if !modes.moves(*at) => continue,
+                    Step::Take { path, at, .. } if !modes.passes_object(path, *at) => continue,
                     Step::Pass { path, at, .. } if !modes.passes_object(path, *at) => continue,
                     // ownership #3
                     Step::Take {
@@ -240,6 +241,7 @@ impl<'a> Tracker<'a> {
                             Taker::Place(place) => Into::Place(place.clone()),
                             Taker::Object => Into::Object,
                             Taker::Return => Into::Caller,
+                            Taker::Closure(closure) => Into::Closure(*closure),
                         };
                         (path, *at, into)
                     }
@@ -373,15 +375,13 @@ impl<'a> Tracker<'a> {
                     let (moved_in, moved_at) = self.sites[site].step;
                     let comes_round =
                         ranks[moved_in] > ranks[block] || (moved_in == block && moved_at >= index);
-                    let by = modes.flows.closure_used(at);
-                    let passes = modes.flows.closure_passed(at).is_some();
+                    let by = modes.flows.closure_use(at);
                     let at = self.tree.expr_span(at);
                     let found = Use {
                         at,
                         surely,
                         comes_round,
                         by,
-                        passes,
                     };
                     let first = first_uses.entry(site).or_insert(found);
                     if at.start < first.at.start {
@@ -456,7 +456,7 @@ impl<'a> Tracker<'a> {
                     let owns = format!("`{to}` moves here, so it owns the object");
                     diagnostic = diagnostic.with_secondary(*moved_on, owns);
                 }
-                Into::Place(_) | Into::Object | Into::Caller => {}
+                Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) => {}
             }
             if let Some((closure, edits)) = self.copy_in_place(modes, moved) {
                 let help = match closure {
@@ -495,7 +495,9 @@ impl<'a> Tracker<'a> {
             Into::Name(to, _) => format!("into `{}`", self.path_text(&Path::variable(*to))),
             Into::Object => "into a new object".to_owned(),
             Into::Caller => "to the caller".to_owned(),
-            Into::Function(function, _) => format!("into {}", self.function_name(*function)),
+            Into::Function(function, _) | Into::Closure(function) => {
+                format!("into {}", self.function_name(*function))
+            }
         }
     }
 
@@ -558,7 +560,6 @@ impl<'a> Tracker<'a> {
             surely,
             comes_round,
             by,
-            passes,
         } = used;
         let moved = &self.sites[site];
         let moved_at = self.tree.expr_span(moved.at);
@@ -586,18 +587,21 @@ impl<'a> Tracker<'a> {
         } else {
             format!("this uses up `{name}`{when}")
         };
-        let label = match (by, passes, surely) {
-            (None, _, true) => "used after the move",
-            (None, _, false) => "used here",
-            (Some(_), false, true) => "called after the move",
-            (Some(_), false, false) => "called here",
-            (Some(_), true, true) => "passed after the move",
-            (Some(_), true, false) => "passed here",
+        let label = match (by.map(|(_, used)| used), surely) {
+            (None, true) => "used after the move",
+            (None, false) => "used here",
+            (Some(ClosureUse::Called), true) => "called after the move",
+            (Some(ClosureUse::Called), false) => "called here",
+            (Some(ClosureUse::Passed(_)), true) => "passed after the move",
+            (Some(ClosureUse::Passed(_)), false) => "passed here",
+            (Some(ClosureUse::Kept), true) => "kept after the move",
+            (Some(ClosureUse::Kept), false) => "kept here",
         };
         let label = label.to_owned();
         let mut diagnostic = Diagnostic::new(ErrorName::UsedAfterMove, message, at, label)
             .with_secondary(moved_at, moves);
         // ownership #6
+        let by = by.map(|(by, _)| by);
         let uses = by.zip(by.and_then(|by| self.names.captured_at(by, moved.path.root)));
         let kept_at = match &moved.into {
             Into::Function(_, kept) => Some(kept.at),
@@ -625,7 +629,7 @@ impl<'a> Tracker<'a> {
                 let owns = format!("`{to}` moves here, so it owns the object");
                 return diagnostic.with_secondary(*moved_on, owns);
             }
-            Into::Place(_) | Into::Object | Into::Caller => return diagnostic,
+            Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) => return diagnostic,
         };
         let function = self.function_name(*function);
         diagnostic.with_secondary(kept.at, kept.label(&function, "keeps"))

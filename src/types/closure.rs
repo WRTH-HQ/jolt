@@ -46,11 +46,11 @@ impl Checker<'_> {
     /// Reports a parameter that holds a function and is used as a value:
     /// `id` names one, and it is neither called nor passed to a call.
     pub(super) fn callback_as_value(&mut self, id: ExprId, variable: VariableId) -> Option<Type> {
-        if !self.is_callback(variable) {
+        if !self.is_callback(variable) || !self.parameters.contains(&variable) {
             return None;
         }
         let span = self.tree.expr_span(id);
-        Some(self.unbuilt(span, "a function kept as a value"))
+        Some(self.unbuilt(span, "keeping a function that was passed as an argument"))
     }
 
     /// Reports `target = ...` in a closure, for a variable declared

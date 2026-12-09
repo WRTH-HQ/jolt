@@ -3,9 +3,7 @@
 
 use inkwell::IntPredicate;
 use inkwell::module::Linkage;
-use inkwell::values::{
-    BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
-};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerValue};
 
 use crate::literal;
 use crate::syntax::{BinaryOp, Expr, ExprId};
@@ -136,85 +134,6 @@ impl<'ctx> Generator<'ctx, '_> {
         let zero = self.context.i32_type().const_zero();
         self.builder
             .build_int_compare(predicate, order.into_int_value(), zero, "ordered")
-    }
-
-    /// Whether a value of the type is a string or has one inside it.
-    pub(super) fn holds_string(&self, ty: Type) -> bool {
-        match ty {
-            Type::String => true,
-            Type::Object(object) => {
-                let mut fields = self.types.fields(object).iter();
-                fields.any(|field| self.holds_string(field.ty))
-            }
-            Type::Optional(optional) => self.holds_string(self.types.inner(optional)),
-            Type::Union(union) => {
-                let mut members = self.types.members(union).iter();
-                members.any(|&member| self.holds_string(member))
-            }
-            _ => false,
-        }
-    }
-
-    /// Records one more place that holds `value`. Only a string is
-    /// counted, on its own, inside an object or as an optional.
-    pub(super) fn retain(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
-        self.count(self.runtime.string_retain, value, ty)
-    }
-
-    /// Records one place fewer that holds `value`, which frees it when
-    /// that was the last. Only a string is counted, on its own, inside an
-    /// object or as an optional.
-    pub(super) fn release(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
-        self.count(self.runtime.string_release, value, ty)
-    }
-
-    fn count(
-        &mut self,
-        change: FunctionValue<'ctx>,
-        value: BasicValueEnum<'ctx>,
-        ty: Type,
-    ) -> Built<()> {
-        if let Type::Object(object) = ty {
-            let fields = self.types.fields(object).to_vec();
-            for (index, field) in fields.into_iter().enumerate() {
-                if !self.holds_string(field.ty) {
-                    continue;
-                }
-                let object = value.into_struct_value();
-                let inside = self
-                    .builder
-                    .build_extract_value(object, index as u32, "inside")?;
-                self.count(change, inside, field.ty)?;
-            }
-            return Ok(());
-        }
-        if let Type::Optional(_) = ty {
-            if !self.holds_string(ty) || value.into_struct_value().is_const() {
-                return Ok(());
-            }
-            return self.when_present(value, ty, |generator, inside, inner| {
-                generator.count(change, inside, inner)
-            });
-        }
-        if let Type::Union(_) = ty {
-            if !self.holds_string(ty) {
-                return Ok(());
-            }
-            return self.count_in_union(value, ty, |generator, inside, member| {
-                generator.count(change, inside, member)
-            });
-        }
-        if ty != Type::String {
-            return Ok(());
-        }
-        let string = value.into_struct_value();
-        // A string that is part of the program has no count to change.
-        if string.is_const() {
-            return Ok(());
-        }
-        let start = self.builder.build_extract_value(string, 0, "start")?;
-        self.builder.build_call(change, &[start.into()], "")?;
-        Ok(())
     }
 
     /// Writes a `+` that joins, or a template string. The result is held

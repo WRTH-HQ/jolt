@@ -293,7 +293,7 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
         mut count: impl FnMut(&mut Self, BasicValueEnum<'ctx>, Type) -> Built<()>,
     ) -> Built<()> {
-        let skip = |generator: &Self, member| !generator.holds_string(member);
+        let skip = |generator: &Self, member| !generator.holds_counted(member);
         self.by_member(value, ty, None, skip, |generator, inside, member| {
             count(generator, inside, member)?;
             Ok(None)

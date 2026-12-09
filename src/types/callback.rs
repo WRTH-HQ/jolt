@@ -1,5 +1,6 @@
-//! Function types, and the functions that are passed for a parameter that
-//! has one: a closure, a declared function, or such a parameter itself.
+//! Function types, and the functions used as values of one: a closure, a
+//! declared function or a function that a variable holds, where a call
+//! passes it or a `return` gives it.
 // ownership #6
 
 use std::collections::HashMap;
@@ -10,6 +11,7 @@ use crate::source::Span;
 use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, Pattern, TypeId};
 
 use super::checker::{Body, Checker};
+use super::expression::Side;
 use super::ty::{Callable, Type};
 
 /// What the functions of one type take and return.
@@ -53,9 +55,9 @@ pub(super) struct Passing<'a> {
 }
 
 impl Checker<'_> {
-    /// The type of a parameter that is written with the type `id`. A
-    /// function type is taken for a parameter and nowhere else.
-    pub(super) fn parameter_type(&mut self, id: TypeId) -> Type {
+    /// The type that a parameter, a result or a variable is written with
+    /// as `id`. A function type is taken there and nowhere else.
+    pub(super) fn place_type(&mut self, id: TypeId) -> Type {
         let syntax::Type::Function {
             mode,
             params,
@@ -141,25 +143,24 @@ impl Checker<'_> {
                 let Type::Function(found) = self.variables[&variable] else {
                     unreachable!("a callback has a function type");
                 };
-                let span = self.tree.expr_span(argument);
                 if self.is_from_around(body, variable) {
-                    self.unbuilt(span, FROM_AROUND);
-                    None
-                } else if found != expected && self.misfit(None, found, expected).is_none() {
-                    let what = "passing a function on as a function of another type";
-                    self.unbuilt(span, what);
+                    self.unbuilt(self.tree.expr_span(argument), FROM_AROUND);
                     None
                 } else {
-                    Some(found)
+                    self.held_as(argument, found, expected)
                 }
             }
             (None, _) => {
                 let found = self.value(body, argument);
-                if self.resolve(found) != Type::Error {
-                    let found = self.described(found);
-                    self.not_a_callback(argument, expected, taker, &found, None);
+                match self.resolve(found) {
+                    Type::Error => None,
+                    Type::Function(found) => self.held_as(argument, found, expected),
+                    found => {
+                        let found = self.described(found);
+                        self.not_a_callback(argument, expected, taker, &found, None);
+                        None
+                    }
                 }
-                None
             }
         };
         self.exprs.insert(argument, Type::Function(expected));
@@ -178,6 +179,25 @@ impl Checker<'_> {
         }
     }
 
+    /// The type of `argument`, a function that a variable or the result
+    /// of a call holds, where it is passed as an `expected`. `None` when
+    /// it cannot be passed yet.
+    fn held_as(
+        &mut self,
+        argument: ExprId,
+        found: Callable,
+        expected: Callable,
+    ) -> Option<Callable> {
+        // The code a held function runs was made to be called as its own
+        // type.
+        if found != expected && self.misfit(None, found, expected).is_none() {
+            let what = "passing a function on as a function of another type";
+            self.unbuilt(self.tree.expr_span(argument), what);
+            return None;
+        }
+        Some(found)
+    }
+
     /// Reports each function that returns a borrow and is passed where
     /// what it returns is used. Whether a function returns a borrow is
     /// known once its body is checked.
@@ -186,7 +206,7 @@ impl Checker<'_> {
         for (argument, function) in std::mem::take(&mut self.passed_for_result) {
             if let Some(Some(_)) = self.borrowed_results.get(&function) {
                 let span = self.tree.expr_span(argument);
-                self.unbuilt(span, "passing a function that returns a borrow");
+                self.unbuilt(span, "using a function that returns a borrow as a value");
             }
         }
     }
@@ -195,10 +215,79 @@ impl Checker<'_> {
     /// a function around the one being checked.
     fn is_from_around(&self, body: &Body, variable: VariableId) -> bool {
         let of = self.flows.written_parameter(variable);
-        of.map(|(function, _)| function) != body.function
+        of.is_some_and(|(function, _)| Some(function) != body.function)
     }
 
-    /// Whether `variable` is a parameter that holds a function.
+    /// The type of `value`, which a `return` gives, when it is a function
+    /// written there or the name of a closure or of a declared function:
+    /// the function is kept by whoever gets the result. `expected` is the
+    /// result type, when it is known.
+    pub(super) fn returned_function(
+        &mut self,
+        body: &mut Body,
+        value: ExprId,
+        expected: Option<Type>,
+    ) -> Option<Type> {
+        let function = self.names.function_passed(self.tree, value)?;
+        let expected = expected.map(|expected| self.resolve(expected));
+        let expected = match expected {
+            Some(Type::Function(expected)) => Some(expected),
+            _ => None,
+        };
+        if let (Expr::Function(_), Some(expected)) = (self.tree.expr(value), expected) {
+            let params = self.callables.get(expected).params.clone();
+            self.contextual.insert(function, params);
+        }
+        if let Expr::Function(_) = self.tree.expr(value) {
+            self.closure_checked(body, function);
+        }
+        let wanted = expected.map(|expected| self.callables.get(expected).result);
+        let found = self.passed_function(function, wanted);
+        let found = found.map(|found| self.callables.of(found));
+        // A function may take fewer values than it is passed.
+        let fits =
+            |expected| found.is_some_and(|found| self.misfit(None, found, expected).is_none());
+        let ty = match expected.filter(|&expected| fits(expected)) {
+            Some(expected) => Type::Function(expected),
+            None => found.map_or(Type::Error, Type::Function),
+        };
+        if let Some(Type::Function(wanted)) = Some(ty)
+            && self.callables.get(wanted).result != Type::Void
+        {
+            self.passed_for_result.push((value, function));
+        }
+        self.exprs.insert(value, ty);
+        Some(ty)
+    }
+
+    /// Reports `value` where it is a function and `what` is done with
+    /// it, which needs text or contents: a function has neither. Returns
+    /// whether it is one.
+    pub(super) fn not_for_function(&mut self, what: &str, (id, ty): Side) -> bool {
+        let Type::Function(callable) = self.resolve(ty) else {
+            return false;
+        };
+        let described = self.described(ty);
+        let mut diagnostic = Diagnostic::new(
+            ErrorName::InvalidOperand,
+            format!("a function cannot be {what}, and this is {described}"),
+            self.tree.expr_span(id),
+            format!("this is {described}"),
+        );
+        let gives = self.callables.get(callable);
+        if let (Expr::Name(name), true, true) = (
+            self.tree.expr(id),
+            gives.params.is_empty(),
+            gives.result != Type::Void,
+        ) {
+            let name = self.tree.text(*name);
+            diagnostic = diagnostic.with_help(format!("`{name}()` calls it, for what it returns"));
+        }
+        self.diagnostics.push(diagnostic);
+        true
+    }
+
+    /// Whether `variable` holds a function.
     pub(super) fn is_callback(&self, variable: VariableId) -> bool {
         matches!(self.variables.get(&variable), Some(Type::Function(_)))
     }

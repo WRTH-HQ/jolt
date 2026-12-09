@@ -1,8 +1,8 @@
-//! A check on the compiler's own work: that every string a program makes
-//! is freed once, and not used after that.
+//! A check on the compiler's own work: that every string and every kept
+//! closure a program makes is freed once, and not used after that.
 //!
 //! The check is off unless the program runs with `JOLT_CHECK_MEMORY` set,
-//! which the compiler's tests do. With it on, a freed string is kept and
+//! which the compiler's tests do. With it on, what is freed is kept and
 //! marked, so that a later use is seen and not left to chance.
 
 use std::env;
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 /// The exit code of a program that failed the check.
 const EXIT_CODE: i32 = 71;
 
-/// How many strings are made and not yet freed.
+/// How many strings and closures are made and not yet freed.
 static LIVE: AtomicIsize = AtomicIsize::new(0);
 
 pub(crate) fn is_checked() -> bool {
@@ -36,12 +36,14 @@ fn fail(message: &str) -> ! {
     process::exit(EXIT_CODE)
 }
 
-pub(crate) fn used_after_free() -> ! {
-    fail("a string was used after it was freed")
+/// Ends the program: `what`, a string or a closure, was used after it
+/// was freed.
+pub(crate) fn used_after_free(what: &str) -> ! {
+    fail(&format!("a {what} was used after it was freed"))
 }
 
 /// Called when `main` has returned. Ends the program with an error when
-/// the check is on and a string was never freed.
+/// the check is on and a string or a closure was never freed.
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_end() {
     if !is_checked() {
@@ -49,6 +51,8 @@ pub extern "C" fn jolt_end() {
     }
     let live = LIVE.load(Ordering::Relaxed);
     if live != 0 {
-        fail(&format!("{live} strings were made and never freed"));
+        fail(&format!(
+            "{live} strings or closures were made and never freed"
+        ));
     }
 }

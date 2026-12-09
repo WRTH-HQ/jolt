@@ -395,6 +395,12 @@ impl Resolver<'_> {
             }
             Stmt::Return(value) => {
                 if let Some(value) = value {
+                    // ownership #6
+                    if let (Expr::Function(function), Some(&by)) =
+                        (self.tree.expr(*value), self.functions.last())
+                    {
+                        self.names.return_function(*function, by);
+                    }
                     self.expr(*value);
                 }
             }

@@ -1,38 +1,55 @@
 //! Functions as values: what a call is passed where it takes a function,
-//! and a call through a parameter that holds one.
+//! what a function gives its caller to keep, and a call through a variable
+//! that holds a function.
+//!
+//! A function value is the address of code and the address of a block.
+//! The code is called with what the function's type says it takes, then
+//! the block. A function passed for the length of a call has a block of
+//! the places of the variables it uses. One that is kept has a block of
+//! its own, which is counted and holds the variables themselves.
 // ownership #6
 
 use inkwell::AddressSpace;
 use inkwell::module::Linkage;
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, StructType};
+use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
 
-use crate::names::Definition;
+use crate::names::{Definition, VariableId};
 use crate::syntax::{Argument, ExprId, FunctionId};
 use crate::types::{Callable, Type};
 
 use super::generator::{Built, Generator};
 
+/// What the block of a function value holds for each variable the
+/// function uses from around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Holds {
+    /// Where the code around the function keeps the variable.
+    Places,
+    /// The variable itself.
+    Variables,
+}
+
+/// How many fields a block that holds variables starts with before the
+/// first of them: the count, the size and the code that lets go of what
+/// the variables hold, as the runtime lays them out.
+const HEADER: u32 = 3;
+
 impl<'ctx> Generator<'ctx, '_> {
-    /// The function `argument` passes where a `callable` is taken: the
-    /// address of code that calls it as one, and the places of the
-    /// variables it uses from around it.
-    pub(super) fn function_value(
+    /// The function `argument` is, where a call passes it as a `callable`
+    /// for as long as the call runs.
+    pub(super) fn lent_function(
         &mut self,
-        argument: ExprId,
+        argument: FunctionId,
         callable: Callable,
     ) -> Built<BasicValueEnum<'ctx>> {
-        let Some(function) = self.names.function_passed(self.tree, argument) else {
-            // A function that was passed here is passed on as it is.
-            return self.value(argument);
-        };
-        let code = self.passed_as(function, callable)?;
+        let code = self.passed_as(argument, callable, Holds::Places)?;
         let pointer = self.context.ptr_type(AddressSpace::default());
-        let used = self.names.captures(function);
+        let used = self.names.captures(argument);
         let places = if used.is_empty() {
             pointer.const_null()
         } else {
-            let places_type = self.places_type(used.len());
+            let places_type = self.block_type(used, Holds::Places);
             let places = self.room_of(places_type)?;
             for (index, variable) in used.iter().enumerate() {
                 let place =
@@ -42,25 +59,138 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             places
         };
+        self.function_value(callable, code, places)
+    }
+
+    /// The function `kept` is, where it is given away as a `callable` to
+    /// be kept: each variable it uses goes into a block of its own, with
+    /// what it holds now.
+    pub(super) fn kept_function(
+        &mut self,
+        kept: FunctionId,
+        callable: Callable,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let used = self.names.captures(kept);
+        if used.is_empty() {
+            return self.lent_function(kept, callable);
+        }
+        let code = self.passed_as(kept, callable, Holds::Variables)?;
+        let block_type = self.block_type(used, Holds::Variables);
+        let size = self.target.get_abi_size(&block_type);
+        let size = self.size_type.const_int(size, false);
+        let dropped = self.dropped(kept)?;
+        let made = self.builder.build_call(
+            self.runtime.closure_new,
+            &[size.into(), dropped.into()],
+            "kept",
+        )?;
+        let made = made.try_as_basic_value().basic();
+        let block = made
+            .expect("the runtime gives the block")
+            .into_pointer_value();
+        for (index, &variable) in used.iter().enumerate() {
+            let ty = self.types.variable(variable);
+            let held =
+                self.builder
+                    .build_load(self.llvm_type(ty), self.variables[&variable], "held")?;
+            self.retain(held, ty)?;
+            let place = self.builder.build_struct_gep(
+                block_type,
+                block,
+                HEADER + index as u32,
+                "variable",
+            )?;
+            self.builder.build_store(place, held)?;
+        }
+        self.function_value(callable, code, block)
+    }
+
+    fn function_value(
+        &mut self,
+        callable: Callable,
+        code: PointerValue<'ctx>,
+        block: PointerValue<'ctx>,
+    ) -> Built<BasicValueEnum<'ctx>> {
         let value = self.llvm_type(Type::Function(callable)).into_struct_type();
         let value = self
             .builder
             .build_insert_value(value.get_undef(), code, 0, "function")?;
         let value = self
             .builder
-            .build_insert_value(value, places, 1, "function")?;
+            .build_insert_value(value, block, 1, "function")?;
         Ok(value.into_struct_value().into())
     }
 
-    /// The places of `count` variables, one after the other.
-    fn places_type(&self, count: usize) -> StructType<'ctx> {
+    /// The block of a function value that uses the variables `used`.
+    fn block_type(&self, used: &[VariableId], holds: Holds) -> StructType<'ctx> {
+        let pointer: BasicTypeEnum = self.context.ptr_type(AddressSpace::default()).into();
+        let fields: Vec<BasicTypeEnum> = match holds {
+            Holds::Places => vec![pointer; used.len()],
+            Holds::Variables => {
+                let header = [self.size_type.into(), self.size_type.into(), pointer];
+                let variables = used.iter();
+                let variables =
+                    variables.map(|&variable| self.llvm_type(self.types.variable(variable)));
+                header.into_iter().chain(variables).collect()
+            }
+        };
+        self.context.struct_type(&fields, false)
+    }
+
+    /// The address of the code that lets go of what the variables of the
+    /// closure `kept` hold, which the runtime calls with the closure's
+    /// block before it frees the block. Null when they hold nothing
+    /// counted.
+    fn dropped(&mut self, kept: FunctionId) -> Built<PointerValue<'ctx>> {
         let pointer = self.context.ptr_type(AddressSpace::default());
-        self.context
-            .struct_type(&vec![pointer.into(); count], false)
+        let address = |code: &Option<inkwell::values::FunctionValue<'ctx>>| match code {
+            Some(code) => code.as_global_value().as_pointer_value(),
+            None => pointer.const_null(),
+        };
+        if let Some(code) = self.dropped.get(&kept) {
+            return Ok(address(code));
+        }
+        let used = self.names.captures(kept);
+        let types = used.iter().map(|&variable| self.types.variable(variable));
+        let types: Vec<Type> = types.collect();
+        if !types.iter().any(|&ty| self.holds_counted(ty)) {
+            self.dropped.insert(kept, None);
+            return Ok(pointer.const_null());
+        }
+        let ty = self.context.void_type().fn_type(&[pointer.into()], false);
+        let code = self
+            .module
+            .add_function("jolt.dropped", ty, Some(Linkage::Internal));
+        self.dropped.insert(kept, Some(code));
+        let outside = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(code, "entry");
+        self.builder.position_at_end(entry);
+
+        let block_type = self.block_type(used, Holds::Variables);
+        let block = code.get_nth_param(0).expect("declared with this parameter");
+        let block = block.into_pointer_value();
+        for (index, ty) in types.into_iter().enumerate() {
+            if !self.holds_counted(ty) {
+                continue;
+            }
+            let place = self.builder.build_struct_gep(
+                block_type,
+                block,
+                HEADER + index as u32,
+                "variable",
+            )?;
+            let held = self.builder.build_load(self.llvm_type(ty), place, "held")?;
+            self.release(held, ty)?;
+        }
+        self.builder.build_return(None)?;
+        if let Some(outside) = outside {
+            self.builder.position_at_end(outside);
+        }
+        Ok(code.as_global_value().as_pointer_value())
     }
 
     /// How a function of the type `callable` is called: with what the
-    /// type says it takes, then the places of the variables it uses.
+    /// type says it takes, then its block.
     fn callable_type(&self, callable: Callable) -> inkwell::types::FunctionType<'ctx> {
         let ty = self.types.callable(callable);
         let pointer = self.context.ptr_type(AddressSpace::default());
@@ -73,17 +203,23 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// The address of the code that calls `function` the way a `callable`
-    /// is called. A function may take fewer values than a `callable` is
-    /// passed, and give a value where a `callable` gives none.
-    fn passed_as(&mut self, function: FunctionId, callable: Callable) -> Built<PointerValue<'ctx>> {
-        if let Some(code) = self.passed.get(&(function, callable)) {
+    /// is called, with a block that `holds` this for each variable the
+    /// function uses. A function may take fewer values than a `callable`
+    /// is passed, and give a value where a `callable` gives none.
+    fn passed_as(
+        &mut self,
+        function: FunctionId,
+        callable: Callable,
+        holds: Holds,
+    ) -> Built<PointerValue<'ctx>> {
+        if let Some(code) = self.passed.get(&(function, callable, holds)) {
             return Ok(code.as_global_value().as_pointer_value());
         }
         let ty = self.callable_type(callable);
         let code = self
             .module
             .add_function("jolt.passed", ty, Some(Linkage::Internal));
-        self.passed.insert((function, callable), code);
+        self.passed.insert((function, callable, holds), code);
         let outside = self.builder.get_insert_block();
         let entry = self.context.append_basic_block(code, "entry");
         self.builder.position_at_end(entry);
@@ -96,15 +232,25 @@ impl<'ctx> Generator<'ctx, '_> {
         };
         let mut values: Vec<BasicMetadataValueEnum> =
             (0..taken).map(|index| param(index).into()).collect();
-        let used = self.names.captures(function).len();
-        let places_type = self.places_type(used);
-        let places = param(wanted.params.len()).into_pointer_value();
+        let used = self.names.captures(function);
+        let block_type = self.block_type(used, holds);
+        let block = param(wanted.params.len()).into_pointer_value();
         let pointer = self.context.ptr_type(AddressSpace::default());
-        for index in 0..used {
-            let place =
-                self.builder
-                    .build_struct_gep(places_type, places, index as u32, "place")?;
-            values.push(self.builder.build_load(pointer, place, "place")?.into());
+        for index in 0..used.len() as u32 {
+            // The function takes the place of each variable.
+            let place = match holds {
+                Holds::Places => {
+                    let place = self
+                        .builder
+                        .build_struct_gep(block_type, block, index, "place")?;
+                    self.builder.build_load(pointer, place, "place")?
+                }
+                Holds::Variables => self
+                    .builder
+                    .build_struct_gep(block_type, block, HEADER + index, "variable")?
+                    .into(),
+            };
+            values.push(place.into());
         }
         let call = self
             .builder
@@ -139,7 +285,7 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code.as_global_value().as_pointer_value())
     }
 
-    /// Writes a call of the function that `callee`, a parameter, holds.
+    /// Writes a call of the function that `callee`, a variable, holds.
     pub(super) fn call_passed(
         &mut self,
         callee: ExprId,
@@ -157,10 +303,10 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_load(self.llvm_type(ty), self.variables[&variable], "function")?
             .into_struct_value();
         let code = self.builder.build_extract_value(held, 0, "code")?;
-        let places = self.builder.build_extract_value(held, 1, "places")?;
+        let block = self.builder.build_extract_value(held, 1, "block")?;
         let params = self.types.callable(callable).params.clone();
         let (mut values, lent) = self.arguments(&params, args)?;
-        values.push(places.into());
+        values.push(block.into());
         let call = self.builder.build_indirect_call(
             self.callable_type(callable),
             code.into_pointer_value(),

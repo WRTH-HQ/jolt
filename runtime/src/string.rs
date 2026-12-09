@@ -102,7 +102,7 @@ pub(crate) unsafe fn bytes<'a>(start: *const u8, length: usize) -> &'a [u8] {
     // SAFETY: the caller promises `start` is the start of a string, and
     // the check keeps the header of one that was freed.
     if memory::is_checked() && unsafe { header(start) }.count.load(Ordering::Relaxed) == FREED {
-        memory::used_after_free();
+        memory::used_after_free("string");
     }
     // SAFETY: the caller promises the string has `length` bytes.
     unsafe { slice::from_raw_parts(start, length) }
@@ -119,7 +119,7 @@ pub unsafe extern "C" fn jolt_string_retain(start: *const u8) {
     let header = unsafe { header(start) };
     match header.count.load(Ordering::Relaxed) {
         0 => {}
-        FREED => memory::used_after_free(),
+        FREED => memory::used_after_free("string"),
         _ => {
             header.count.fetch_add(1, Ordering::Relaxed);
         }
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn jolt_string_release(start: *const u8) {
     let header = unsafe { header(start) };
     match header.count.load(Ordering::Relaxed) {
         0 => return,
-        FREED => memory::used_after_free(),
+        FREED => memory::used_after_free("string"),
         _ => {}
     }
     if header.count.fetch_sub(1, Ordering::Release) != 1 {

@@ -447,7 +447,11 @@ impl Checker<'_> {
                 Type::Boolean
             }
             BinaryOp::Equal | BinaryOp::NotEqual => {
-                if both.0.is_number() && both.1.is_number() {
+                // ownership #6
+                if self.not_for_function("compared", left)
+                    || self.not_for_function("compared", right)
+                {
+                } else if both.0.is_number() && both.1.is_number() {
                     self.one_number_type(op, left, right);
                 } else if self.never_equals_null(op, left, right)
                     || self.enum_beside_other_type(op, left, right)
@@ -1202,7 +1206,9 @@ impl Checker<'_> {
                 self.unbuilt(span, "arguments spread from an array");
                 continue;
             }
-            self.value(body, argument.value);
+            let ty = self.value(body, argument.value);
+            // ownership #6
+            self.not_for_function("printed", (argument.value, ty));
         }
         if let [first, _, ..] = args {
             self.no_format_in_log(method, first.value);

@@ -5,6 +5,7 @@
 //! else here is visible to them.
 
 mod bug;
+mod closure;
 mod console;
 mod integer;
 mod memory;
@@ -13,6 +14,7 @@ mod show;
 mod string;
 
 pub use bug::jolt_bug;
+pub use closure::{jolt_closure_new, jolt_closure_release, jolt_closure_retain};
 pub use console::{
     jolt_console_log_boolean, jolt_console_log_end, jolt_console_log_f32, jolt_console_log_integer,
     jolt_console_log_number, jolt_console_log_shown, jolt_console_log_space,

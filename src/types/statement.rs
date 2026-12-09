@@ -535,7 +535,7 @@ impl Checker<'_> {
         };
         let written = declarator.ty.map(|ty| {
             let type_span = tree.type_span(ty);
-            match self.written_type(ty) {
+            match self.place_type(ty) {
                 Type::Void => (self.no_value_type(type_span), type_span),
                 written => (written, type_span),
             }
@@ -624,7 +624,11 @@ impl Checker<'_> {
             .map(|(source, result)| (source, self.result_source_label(body, result)));
         match (body.result, value) {
             (None, Some(value)) => {
-                let ty = self.expr(body, value);
+                // ownership #6
+                let ty = match self.returned_function(body, value, None) {
+                    Some(found) => found,
+                    None => self.expr(body, value),
+                };
                 self.takes(value, ty, Taker::Return);
                 self.note_returned(body, value, ty);
                 body.result = Some(ty);
@@ -655,9 +659,14 @@ impl Checker<'_> {
                 self.diagnostics.push(diagnostic);
             }
             (Some(expected), Some(value)) => {
-                let fits = self.expect(body, value, expected, |described| {
+                let because = |described: &str| {
                     source.unwrap_or((span, format!("{name} returns {described}")))
-                });
+                };
+                // ownership #6
+                let fits = match self.returned_function(body, value, Some(expected)) {
+                    Some(found) => self.expect_found(value, found, expected, because),
+                    None => self.expect(body, value, expected, because),
+                };
                 if fits {
                     self.takes(value, expected, Taker::Return);
                     self.note_returned(body, value, expected);

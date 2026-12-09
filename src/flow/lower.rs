@@ -269,7 +269,11 @@ impl Lowering<'_> {
             }
             Stmt::Return(value) => {
                 if let Some(value) = value {
-                    self.taken(*value, Taker::Return);
+                    // ownership #6
+                    match self.names.function_passed(self.tree, *value) {
+                        Some(function) => self.kept(function, *value),
+                        None => self.taken(*value, Taker::Return),
+                    }
                 }
                 self.current = self.block();
             }
@@ -524,16 +528,16 @@ impl Lowering<'_> {
         if let Expr::Member { object, .. } = self.tree.expr(callee) {
             self.value(*object);
         }
-        let callback = self.callback(callee);
-        if function.is_none() && callback.is_none() {
+        let held = self.held(callee);
+        if function.is_none() && held.is_none() {
             for argument in args {
                 self.value(argument.value);
             }
             return None;
         }
-        let to = |param: usize| match (function, callback) {
+        let to = |param: usize| match (function, held) {
             (Some(function), _) => To::Parameter(function, param),
-            (None, Some(callback)) => To::Callback(callback, param),
+            (None, Some(held)) => To::Callback(held, param),
             (None, None) => unreachable!("a call of neither has returned"),
         };
         let mut call = Call {
@@ -542,6 +546,7 @@ impl Lowering<'_> {
             passed: Vec::new(),
             functions: Vec::new(),
             passes_on: false,
+            passes_held: false,
         };
         for (param, argument) in args.iter().enumerate() {
             // ownership #6
@@ -560,19 +565,26 @@ impl Lowering<'_> {
                     at,
                     through,
                 });
+            } else if function.is_some_and(|function| self.takes_function(function, param)) {
+                call.passes_held = true;
             }
             self.pass(argument.value, to(param), &mut call.passed);
         }
         if let Some(function) = function {
             self.uses(function, callee, &mut call.passed);
         }
-        if let (None, Some(callback)) = (function, callback) {
-            let (at, through) = (callee, None);
-            self.step(Step::Runs {
-                callback,
-                at,
-                through,
-            });
+        if let (None, Some(held)) = (function, held) {
+            if self.callbacks.contains(&held) {
+                let (callback, at, through) = (held, callee, None);
+                self.step(Step::Runs {
+                    callback,
+                    at,
+                    through,
+                });
+            }
+            // A call of a function can change what the function holds.
+            let path = Path::variable(held);
+            self.step(Step::Change { path, at: callee });
         }
         for (path, at, to) in call.passed.clone() {
             self.step(Step::Called { path, at, to });
@@ -585,8 +597,39 @@ impl Lowering<'_> {
     /// passed.
     // ownership #6
     fn callback(&self, id: ExprId) -> Option<VariableId> {
+        self.held(id).filter(|held| self.callbacks.contains(held))
+    }
+
+    /// The variable `id` names, when a call of `id` runs the function
+    /// that the variable holds: `id` names no function of the file.
+    // ownership #6
+    fn held(&self, id: ExprId) -> Option<VariableId> {
+        if self.names.function_called(id).is_some() {
+            return None;
+        }
         let path = self.path(id)?;
-        (path.fields.is_empty() && self.callbacks.contains(&path.root)).then_some(path.root)
+        path.fields.is_empty().then_some(path.root)
+    }
+
+    /// Whether `function` takes a function as its parameter number
+    /// `param`.
+    // ownership #6
+    fn takes_function(&self, function: FunctionId, param: usize) -> bool {
+        let param = self.tree.function(function).params.get(param);
+        let ty = param.and_then(|param| param.ty).map(|ty| self.tree.ty(ty));
+        matches!(ty, Some(Type::Function { .. }))
+    }
+
+    /// The steps of giving `function`, a closure, to the caller to keep:
+    /// each variable it uses from around it goes into the closure for
+    /// good. `at` is the closure where it is given.
+    // ownership #6
+    fn kept(&mut self, function: FunctionId, at: ExprId) {
+        for &variable in self.names.captures(function) {
+            let (path, into) = (Path::variable(variable), Taker::Closure(function));
+            self.step(Step::Take { path, at, into });
+        }
+        self.flow.kept.push((at, function));
     }
 
     /// The steps of passing `function`, a closure, each variable it uses

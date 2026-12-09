@@ -1036,6 +1036,12 @@ impl Checker<'_> {
         if found.is_some_and(|&found| found != Type::Error && !self.holds_object(found)) {
             return true;
         }
+        // ownership #6
+        // A closure or a declared function is made into a value where it
+        // is named.
+        if self.names.function_passed(self.tree, id).is_some() {
+            return true;
+        }
         match self.tree.expr(id) {
             // ownership #3
             Expr::Call { .. } => !self.borrowed_calls.contains(&id),

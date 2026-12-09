@@ -5,6 +5,7 @@
 
 mod bug;
 mod callback;
+mod count;
 mod expression;
 mod generator;
 mod number;

@@ -9,6 +9,10 @@ use crate::syntax::{ExprId, FunctionId};
 pub(crate) struct Flow {
     pub blocks: Vec<Block>,
     pub calls: Vec<Call>,
+    /// The functions of the file that the function gives its caller to
+    /// keep, each with the expression that gives it.
+    // ownership #6
+    pub kept: Vec<(ExprId, FunctionId)>,
 }
 
 /// A call, with the arguments that name a place: the path of each, the
@@ -27,6 +31,9 @@ pub(crate) struct Call {
     /// Whether the call is passed a function that the function around it
     /// was passed itself.
     pub passes_on: bool,
+    /// Whether the call is passed a function that a variable holds, which
+    /// can be any function.
+    pub passes_held: bool,
 }
 
 /// What an argument is passed to.
@@ -34,8 +41,8 @@ pub(crate) struct Call {
 pub(crate) enum To {
     /// A parameter of a function of the file, by its number.
     Parameter(FunctionId, usize),
-    /// A parameter, by its number, of a function that is itself a
-    /// parameter: which function it is depends on the caller.
+    /// A parameter, by its number, of a function that a variable holds:
+    /// which function it is depends on what the variable was given.
     // ownership #6
     Callback(VariableId, usize),
 }
@@ -107,4 +114,7 @@ pub(crate) enum Taker {
     Object,
     /// The caller of the function.
     Return,
+    /// A closure that the caller of the function is given to keep.
+    // ownership #6
+    Closure(FunctionId),
 }

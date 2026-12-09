@@ -1,5 +1,6 @@
-//! The variables that hold a string, and the points where each stops
-//! holding it: the end of its block, and every jump out of that block.
+//! The variables that hold a counted value, and the points where each
+//! stops holding it: the end of its block, and every jump out of that
+//! block.
 
 use inkwell::values::{BasicValueEnum, PointerValue};
 
@@ -25,7 +26,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Records that the innermost scope has a new variable, kept at
     /// `place`, which holds the value it was given.
     pub(super) fn own(&mut self, place: PointerValue<'ctx>, ty: Type) {
-        if self.holds_string(ty) {
+        if self.holds_counted(ty) {
             let scope = self.scopes.last_mut();
             scope.expect("inside a function").push((place, ty));
         }
@@ -65,7 +66,7 @@ impl<'ctx> Generator<'ctx, '_> {
         new: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<()> {
-        if !self.holds_string(ty) {
+        if !self.holds_counted(ty) {
             self.builder.build_store(place, new)?;
             return Ok(());
         }

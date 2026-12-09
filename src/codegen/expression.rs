@@ -642,8 +642,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 continue;
             };
             // ownership #6
-            if let Type::Function(callable) = ty {
-                values.push(self.function_value(argument.value, callable)?.into());
+            let passed = self.names.function_passed(self.tree, argument.value);
+            if let (Type::Function(callable), Some(passed)) = (ty, passed) {
+                let function = self.lent_function(passed, callable)?;
+                let place = self.room(ty)?;
+                self.builder.build_store(place, function)?;
+                values.push(place.into());
             } else if self.is_lent(ty) {
                 let (place, argument) = self.lend(argument.value)?;
                 values.push(place.into());

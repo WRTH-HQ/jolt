@@ -40,6 +40,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     let modes = Modes::of(tree, types, flows);
     let mut diagnostics = modes.kept_though_lent(tree, names);
     diagnostics.extend(modes.kept_by_passed(names));
+    diagnostics.extend(modes.kept_closures_not_built(names));
     for (function, flow) in &flows.functions {
         diagnostics.extend(moves::wrong_moves(tree, names, &modes, (*function, flow)));
         diagnostics.extend(calls::passed_twice(tree, names, &modes, flow));

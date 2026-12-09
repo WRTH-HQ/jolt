@@ -492,7 +492,7 @@ impl Checker<'_> {
                 continue;
             }
             let ty = match (param.ty, param.default) {
-                (Some(ty), _) => self.parameter_type(ty),
+                (Some(ty), _) => self.place_type(ty),
                 (None, Some(default)) => self.type_of_default(span, default),
                 // ownership #6
                 (None, None) => {
@@ -528,7 +528,7 @@ impl Checker<'_> {
         }
 
         let result = match &function.result {
-            Some(result) => ResultState::Known(self.written_type(result.ty)),
+            Some(result) => ResultState::Known(self.place_type(result.ty)),
             None => ResultState::Unknown,
         };
         Signature {

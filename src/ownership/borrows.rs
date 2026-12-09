@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::flow::{By, Call, Flow, Source, Step, To};
+use crate::flow::{By, Call, ClosureUse, Flow, Source, Step, To};
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
@@ -206,7 +206,7 @@ impl Checker<'_> {
             Step::Read { path, at } => (path.clone(), *at, Access::Read),
             Step::Change { path, at } => (path.clone(), *at, Access::Change),
             Step::Take { path, at, .. } => {
-                let access = if self.modes.moves(*at) {
+                let access = if self.modes.passes_object(path, *at) {
                     Access::Move
                 } else {
                     Access::Read
@@ -300,6 +300,14 @@ impl Checker<'_> {
                 format!("`{what}` is used while `{name}` borrows {borrowed} to change it"),
                 "used here",
             ),
+            // ownership #6
+            Access::Change if self.modes.is_function(written) => (
+                ErrorName::BorrowedWhileChanged,
+                format!(
+                    "`{what}` is called, which can change what it holds, while `{name}` borrows {borrowed}"
+                ),
+                "called here",
+            ),
             Access::Change => (
                 ErrorName::BorrowedWhileChanged,
                 format!("`{what}` is changed while `{name}` borrows {borrowed}"),
@@ -319,6 +327,7 @@ impl Checker<'_> {
                 let function = self.modes.taker(self.names, *to);
                 // ownership #6
                 let changes = match by {
+                    _ if self.modes.is_function(written) => "which can call it",
                     By::Callback => "which can change it",
                     _ if self.modes.flows.changed_by_passed(at, *to) => {
                         "with a function that changes what it is passed"
@@ -352,8 +361,12 @@ impl Checker<'_> {
                 let message = format!(
                     "`{what}` is {does} by {closure} while `{name}` borrows {borrowed}{to_change}"
                 );
-                let passed = self.modes.flows.closure_passed(at).is_some();
-                (message, if passed { "passed here" } else { "called here" })
+                let label = match self.modes.flows.closure_use(at) {
+                    Some((_, ClosureUse::Passed(_))) => "passed here",
+                    Some((_, ClosureUse::Kept)) => "kept here",
+                    Some((_, ClosureUse::Called)) | None => "called here",
+                };
+                (message, label)
             }
             None => (message, label),
         };
