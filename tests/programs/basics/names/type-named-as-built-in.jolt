@@ -1,0 +1,15 @@
+// basics #names: a declaration with the name of a type of the language
+// error: built-in-type-name
+enum number {
+  One,
+}
+
+// error: built-in-type-name
+interface string {
+  length: u32;
+}
+
+function main() {
+  // error: built-in-type-name
+  type u8 = { byte: number };
+}
