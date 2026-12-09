@@ -1,0 +1,21 @@
+// types #numbers: an `f32` is written with the fewest digits that read back as the same `f32`
+function main() {
+  const tenth: f32 = 0.1;
+  // prints: 0.1
+  console.log(tenth);
+  // prints: 0.3
+  console.log(tenth + 0.2);
+  // prints: a tenth is 0.1
+  console.log(`a tenth is ${tenth}`);
+  // prints: 0.1!
+  console.log(tenth + "!");
+  const low: f32 = -0.000001;
+  // prints: -0.000001
+  console.log(low);
+  const small: f32 = 1e-7;
+  // prints: 1e-7
+  console.log(small);
+  const large: f32 = 1e21;
+  // prints: 1e+21
+  console.log(large);
+}

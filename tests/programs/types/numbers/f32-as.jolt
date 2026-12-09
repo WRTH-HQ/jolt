@@ -1,0 +1,19 @@
+// types #numbers: `as f32` gives the nearest `f32`
+function main() {
+  const count = 16777217;
+  // prints: 16777216
+  console.log(count as f32);
+  const big: i64 = 9007199254740993;
+  // prints: 9007199000000000
+  console.log(big as f32);
+  const large = 1e39;
+  // prints: Infinity
+  console.log(large as f32);
+  const exact = 0.1;
+  const back = (exact * 3) as f32;
+  // prints: 0.3
+  console.log(back);
+  const half: f32 = 2.5;
+  // prints: 5
+  console.log((half * 2) as i32);
+}

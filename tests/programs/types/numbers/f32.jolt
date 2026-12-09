@@ -1,0 +1,28 @@
+// types #numbers: arithmetic on two `f32` values gives an `f32`
+type Sample = { left: f32; right: f32 };
+
+function mix(sample: Sample, gain: f32): f32 {
+  return (sample.left + sample.right) / 2 * gain;
+}
+
+function main() {
+  let x: f32 = 1;
+  x += 0.5;
+  x /= 2;
+  x++;
+  // prints: 1.75
+  console.log(x);
+  // prints: -1.75 3.0625 0.75
+  console.log(-x, x ** 2, x % 1);
+  // prints: true true false
+  console.log(x > 1, x === 1.75, x !== 1.75);
+  const one: f32 = 1;
+  // prints: 0.33333334
+  console.log(one / 3);
+  const sample: Sample = { left: 0.25, right: 0.75 };
+  // prints: 1.5
+  console.log(mix(sample, 3));
+  const zero: f32 = 0;
+  // prints: Infinity -Infinity NaN
+  console.log(one / zero, -one / zero, zero / zero);
+}

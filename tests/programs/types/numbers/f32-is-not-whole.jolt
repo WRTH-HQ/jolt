@@ -1,0 +1,10 @@
+// types #numbers: `div` and the bit operators do not take an `f32`
+function main() {
+  const x: f32 = 1.5;
+  // error: invalid-operand
+  console.log(x.div(2));
+  // error: invalid-operand
+  console.log(x | 1);
+  // error: invalid-operand
+  console.log(x << 1);
+}

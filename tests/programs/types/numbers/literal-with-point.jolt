@@ -1,4 +1,4 @@
-// types #numbers: a literal with a `.` or an exponent is always a `number`
+// types #numbers: a literal with a `.` or an exponent is not an integer
 function main() {
   // error: type-mismatch
   const a: i32 = 5.0;

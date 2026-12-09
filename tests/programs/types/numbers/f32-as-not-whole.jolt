@@ -1,0 +1,6 @@
+// types #numbers: `as` from an `f32` to an integer stops on a value that is not whole
+function main() {
+  const half: f32 = 2.5;
+  // stops: failed-conversion
+  console.log(half as i32);
+}
