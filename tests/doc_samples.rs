@@ -78,6 +78,9 @@ fn doc_samples_are_read_and_formatted() {
                     .map(|diagnostic| diagnostic.render(&source))
                     .collect(),
                 Err(FormatError::Comment(diagnostic)) => vec![diagnostic.render(&source)],
+                Err(FormatError::TooDeep) => {
+                    vec!["the formatter's layout is nested too deep".to_owned()]
+                }
                 Err(FormatError::ChangesMeaning) => {
                     vec!["the formatter's layout reads as a different program".to_owned()]
                 }

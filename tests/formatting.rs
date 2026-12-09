@@ -230,6 +230,13 @@ fn blocks_thousands_deep_are_laid_out() {
 
 // projects #formatting
 #[test]
+fn a_layout_nested_too_deep_leaves_the_file_as_it_is() {
+    let text = format!("const a = {}b;\n", "- ".repeat(1500));
+    assert!(matches!(format(&text), Err(FormatError::TooDeep)));
+}
+
+// projects #formatting
+#[test]
 fn test_programs_can_be_formatted() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut files = Vec::new();
