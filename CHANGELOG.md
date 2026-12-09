@@ -3,6 +3,16 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.6
+
+Comparing an object with a value that changes it as it is worked out, as
+in `a === bump(a)` or a `case bump(a):` in a `switch (a)`, is now a
+`not-built-yet` error. Before, the comparison silently used what `a` held
+before the change.
+
+fix:
+- refuse comparing an object with a value that changes it (3465b42)
+
 ## v0.2.5
 
 A field of an object that a call or a literal has just made can be passed
