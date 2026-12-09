@@ -1,0 +1,22 @@
+// basics #switch: a `switch` on an object that may be `null`
+type Point = { x: number; y: number };
+
+function show(p: Point?): string {
+  switch (p) {
+    case null:
+      return "none";
+    case { x: 1, y: 1 }:
+      return "one";
+    default:
+      return "some " + p.x;
+  }
+}
+
+function main() {
+  // prints: none
+  console.log(show(null));
+  // prints: one
+  console.log(show({ x: 1, y: 1 }));
+  // prints: some 3
+  console.log(show({ x: 3, y: 1 }));
+}

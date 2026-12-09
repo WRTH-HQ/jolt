@@ -1,0 +1,22 @@
+// basics #switch: a `switch` on a union of objects compares with an object of the union
+type Shape = { kind: "circle"; r: number } | { kind: "dot" };
+
+function name(s: Shape): string {
+  switch (s) {
+    case { kind: "dot" }:
+      return "a dot";
+    case { kind: "circle", r: 1 }:
+      return "unit circle";
+    default:
+      return "other";
+  }
+}
+
+function main() {
+  // prints: a dot
+  console.log(name({ kind: "dot" }));
+  // prints: unit circle
+  console.log(name({ kind: "circle", r: 1 }));
+  // prints: other
+  console.log(name({ kind: "circle", r: 2 }));
+}

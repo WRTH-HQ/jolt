@@ -1,0 +1,11 @@
+// basics #switch: a case of a `switch` on an object holds an object of that type
+type Point = { x: number; y: number };
+
+function main() {
+  const p: Point = { x: 1, y: 2 };
+  switch (p) {
+    // error: type-mismatch
+    case 3:
+      console.log("three");
+  }
+}
