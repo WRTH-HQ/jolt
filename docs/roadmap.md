@@ -259,9 +259,8 @@ have. Where `typeof x === "string"` is false on a `string | number |
 null`, `x` is a `number` only once `null` is ruled out too, and not yet a
 `number?` before that.
 
-Of the optional types, these are not built: a `.` after a `?.` in one
-chain, and narrowing by an assignment inside a condition. `??=` does not
-take an object that has a name.
+Of the optional types, narrowing by an assignment inside a condition is
+not built, and `??=` does not take an object that has a name.
 
 A `switch` on an object is not built.
 
