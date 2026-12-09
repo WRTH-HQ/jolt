@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.48
+
+`console.error`, `console.warn`, `console.info` and `console.debug` are
+built. Each writes the line `console.log` writes, `error` and `warn` to
+the program's error output and the other two to its output, so a program
+can now report a problem apart from what it prints.
+
+feat:
+- console.error, warn, info and debug (44cc145)
+
+test:
+- error and warn go to the error output (c5c0632)
+
+docs:
+- console.error, warn, info and debug (7f779a5)
+
 ## v0.1.47
 
 An object written after `===` or `!==` may now leave out a field that may
