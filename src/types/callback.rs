@@ -312,7 +312,7 @@ impl Checker<'_> {
     ) -> Type {
         let tree = self.tree;
         let declared = self.names.variable(variable).name;
-        let name = tree.text(declared.symbol);
+        let name = &format!("`{}`", tree.text(declared.symbol));
         let FunctionType { params, result } = self.callables.get(callable).clone();
         if self.is_from_around(body, variable) {
             return self.unbuilt(span, FROM_AROUND);
