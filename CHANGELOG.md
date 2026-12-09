@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.1.25
+
+A field that every object of a union has with one type is now read and
+assigned before any check: where each object of `Shape` has `id: number`,
+`s.id` and `s.id += 1` work on a `Shape` as it is. Before, only the field
+that tells the objects apart could be read there.
+
+feat:
+- read and assign a field shared by the objects of a union (aec9e56)
+
+test:
+- cover fields shared by the objects of a union (3f82ff5)
+
+docs:
+- let a field every object of a union has be used before a check (67446b7)
+- mark shared union fields built (2c8d5b2)
+
 ## v0.1.24
 
 `console.log` now prints objects. `console.log(user)` writes `{ name:
