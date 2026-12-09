@@ -1,0 +1,33 @@
+// types #union-types: each field that tells the objects of a union apart is read and narrows
+type Reply =
+  | { ok: true; kind: "data"; value: number }
+  | { ok: false; kind: "error"; message: string };
+
+function byKind(r: Reply): string {
+  switch (r.kind) {
+    case "data":
+      return "value " + r.value;
+    case "error":
+      return r.message;
+  }
+}
+
+function byOk(r: Reply): string {
+  if (r.ok) {
+    return "value " + r.value;
+  }
+  return r.message;
+}
+
+function main() {
+  // prints: value 1 no
+  console.log(
+    byKind({ ok: true, kind: "data", value: 1 }),
+    byKind({ ok: false, kind: "error", message: "no" }),
+  );
+  // prints: value 2 none
+  console.log(
+    byOk({ ok: true, kind: "data", value: 2 }),
+    byOk({ ok: false, kind: "error", message: "none" }),
+  );
+}
