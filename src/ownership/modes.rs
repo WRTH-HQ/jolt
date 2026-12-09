@@ -165,19 +165,19 @@ impl<'a> Modes<'a> {
         self.flows.sources(path, is_second_name)
     }
 
-    /// Whether `path` names a parameter or a part of one, under any name.
-    /// Returning it returns a borrow.
+    /// Whether `path` names a parameter or a part of one, under any name,
+    /// and nothing that its function owns. Returning it returns a borrow.
     // ownership #3
     pub(super) fn is_of_parameter(&self, path: &Path) -> bool {
         let sources = self.first_places(path);
         let mut roots = sources.iter().map(|source| source.path.root);
-        roots.any(|root| self.flows.parameter(root).is_some())
+        roots.all(|root| self.flows.parameter(root).is_some())
     }
 
     /// Whether `path` names a parameter that its function keeps, or a
     /// part of one, under any name.
     pub(super) fn is_of_kept_parameter(&self, path: &Path) -> bool {
-        let sources = self.owned_places(path);
+        let sources = self.first_places(path);
         let mut parameters = sources
             .iter()
             .filter_map(|source| self.flows.parameter(source.path.root));

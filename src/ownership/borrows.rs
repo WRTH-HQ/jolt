@@ -337,8 +337,14 @@ impl Checker<'_> {
         let mut diagnostic = Diagnostic::new(error, message, span, label.to_owned())
             .with_secondary(declared, format!("`{name}` {borrows} {source} here"));
         let is_result = self.names.variable(borrow.name).is_result;
+        // What the same call is passed is read before the call starts.
+        let call = self.call_passed(at);
+        let apart = |used: &&ExprId| {
+            call.is_none_or(|call| call.passed.iter().all(|(_, passed, _)| passed != *used))
+        };
         let later = |&&used: &&ExprId| self.tree.expr_span(used).start > span.start;
-        let used = borrow.uses.iter().find(later).or(borrow.uses.first());
+        let mut uses = borrow.uses.iter().filter(apart);
+        let used = uses.clone().find(later).or(uses.next());
         // A result with no name is used where the call stands.
         if let Some(&used) = used.filter(|_| !is_result) {
             let used = self.tree.expr_span(used);
@@ -386,14 +392,22 @@ impl Checker<'_> {
     }
 
     /// Whether the call that is passed the argument `at` is passed the
-    /// second name `name` as well, or a name declared from it.
+    /// object of the second name `name` as well, or of a name declared
+    /// from it.
     fn passed_with(&self, at: ExprId, name: VariableId) -> bool {
-        let is_argument = |call: &&Call| call.passed.iter().any(|&(_, passed, _)| passed == at);
-        let Some(call) = self.flow.calls.iter().find(is_argument) else {
+        let Some(call) = self.call_passed(at) else {
             return false;
         };
         let mut passed = call.passed.iter();
-        passed.any(|(path, _, _)| self.modes.names_before(path.root).contains(&name))
+        passed.any(|(path, passed, _)| {
+            self.modes.moves(*passed) && self.modes.names_before(path.root).contains(&name)
+        })
+    }
+
+    /// The call that is passed the argument `at`.
+    fn call_passed(&self, at: ExprId) -> Option<&Call> {
+        let is_argument = |call: &&Call| call.passed.iter().any(|&(_, passed, _)| passed == at);
+        self.flow.calls.iter().find(is_argument)
     }
 
     fn path_text(&self, path: &Path) -> String {

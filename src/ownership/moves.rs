@@ -364,10 +364,18 @@ impl<'a> Tracker<'a> {
                 diagnostic = diagnostic
                     .with_secondary(declared, format!("`{result}` borrows from {from} here"));
             }
-            if let Into::Function(function, kept) = &moved.into {
-                let function = self.function_name(*function);
-                diagnostic =
-                    diagnostic.with_secondary(kept.at, format!("`{function}` keeps it here"));
+            match &moved.into {
+                Into::Function(function, kept) => {
+                    let function = self.function_name(*function);
+                    let keeps = format!("`{function}` keeps it here");
+                    diagnostic = diagnostic.with_secondary(kept.at, keeps);
+                }
+                Into::Name(to, moved_on) => {
+                    let to = self.path_text(&Path::variable(*to));
+                    let owns = format!("`{to}` moves here, so it owns the object");
+                    diagnostic = diagnostic.with_secondary(*moved_on, owns);
+                }
+                Into::Place(_) | Into::Object | Into::Caller => {}
             }
             // A value that may be `null` has no `clone` to call.
             if !matches!(self.types.of(moved.at), Type::Optional(_)) {
