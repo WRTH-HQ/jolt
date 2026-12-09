@@ -1,0 +1,28 @@
+// types #enums: a value of an enum that may be `null`
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+function show(side: Side?): string {
+  switch (side) {
+    case null:
+      return "none";
+    case Side.Left:
+      return "L";
+    case Side.Right:
+      return "R";
+  }
+}
+
+function main() {
+  let side: Side? = null;
+  // prints: none null
+  console.log(show(side), side);
+  side = Side.Right;
+  // prints: R right
+  console.log(show(side), side);
+  const none: Side? = null;
+  // prints: right left
+  console.log(side ?? Side.Left, none ?? Side.Left);
+}

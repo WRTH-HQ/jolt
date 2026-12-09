@@ -1,0 +1,8 @@
+// types #enums: the members of an enum are all numbers or all strings
+enum Mixed {
+  One = 1,
+  // error: type-mismatch
+  Two = "two",
+}
+
+function main() {}

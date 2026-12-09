@@ -1,0 +1,16 @@
+// types #enums: a value of an enum of strings is used as a `string`
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+function shout(text: string): string {
+  return text + "!";
+}
+
+function main() {
+  const side = Side.Right;
+  const text: string = side;
+  // prints: right right! right? on the left
+  console.log(text, shout(side), side + "?", `on the ${Side.Left}`);
+}

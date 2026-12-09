@@ -1,0 +1,8 @@
+// types #enums: each member of an enum of strings has its value written
+enum Side {
+  Left = "left",
+  // error: type-mismatch
+  Right,
+}
+
+function main() {}

@@ -1,0 +1,10 @@
+// types #enums: a member that an enum does not have
+enum Level {
+  Low,
+  High,
+}
+
+function main() {
+  // error: unknown-member
+  const level = Level.Middle;
+}

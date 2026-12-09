@@ -1,0 +1,12 @@
+// types #enums: a module-level constant holds a member of an enum
+enum Level {
+  Low,
+  High = 10,
+}
+
+const START = Level.High;
+
+function main() {
+  // prints: 10 true
+  console.log(START, START === Level.High);
+}

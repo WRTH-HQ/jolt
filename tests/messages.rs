@@ -428,6 +428,39 @@ help: write the type after the name, as in `count: number = 3`
     assert_eq!(found, expected);
 }
 
+// types #enums
+#[test]
+fn a_switch_names_the_members_it_has_no_case_for() {
+    let found = messages(
+        "\
+enum Level {
+  Low,
+  Middle,
+  High,
+}
+
+function show(level: Level): string {
+  switch (level) {
+    case Level.Low:
+      return \"low\";
+  }
+}
+
+function main() {}
+",
+    );
+    let expected = "\
+error[missing-case]: this `switch` has no case for `Level.Middle` and `Level.High`
+ --> main.jolt:8:11
+  |
+8 |   switch (level) {
+  |           ^^^^^ this is a `Level`
+  |
+help: add a `case` for each, or a `default` for the rest
+";
+    assert_eq!(found, expected);
+}
+
 // types #optional
 #[test]
 fn a_set_of_strings_or_null_is_written_with_null_as_one_more() {

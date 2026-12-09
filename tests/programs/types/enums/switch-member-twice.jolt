@@ -1,0 +1,19 @@
+// types #enums: a `switch` on an enum with two cases for one member
+enum Level {
+  Low,
+  High,
+}
+
+function show(level: Level): string {
+  switch (level) {
+    case Level.Low:
+      return "low";
+    // error: duplicate-case
+    case Level.Low:
+      return "again";
+    case Level.High:
+      return "high";
+  }
+}
+
+function main() {}

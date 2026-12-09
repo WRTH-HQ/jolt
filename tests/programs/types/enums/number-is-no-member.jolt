@@ -1,0 +1,10 @@
+// types #enums: a number is not a value of an enum
+enum Level {
+  Low,
+  High,
+}
+
+function main() {
+  // error: type-mismatch
+  const level: Level = 1;
+}

@@ -1,0 +1,29 @@
+// types #enums: a `switch` on an enum with a case for each member
+enum Level {
+  Low,
+  Middle,
+  High,
+  Top,
+}
+
+function show(level: Level): string {
+  switch (level) {
+    case Level.Low:
+      return "low";
+    case Level.Middle:
+      return "middle";
+    case Level.High:
+    case Level.Top:
+      return "high";
+  }
+}
+
+function main() {
+  // prints: low middle high high
+  console.log(
+    show(Level.Low),
+    show(Level.Middle),
+    show(Level.High),
+    show(Level.Top),
+  );
+}

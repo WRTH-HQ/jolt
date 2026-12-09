@@ -1,0 +1,15 @@
+// types #enums: `typeof` says `"number"` or `"string"` for a value of an enum
+enum Level {
+  Low,
+  High,
+}
+
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+function main() {
+  // prints: number string
+  console.log(typeof Level.High, typeof Side.Left);
+}

@@ -1,0 +1,15 @@
+// types #enums: values of two enums are not compared with `===`
+enum Level {
+  Low,
+  High,
+}
+
+enum Heat {
+  Cold,
+  Warm,
+}
+
+function main() {
+  // error: type-mismatch
+  console.log(Level.Low === Heat.Cold);
+}

@@ -1,0 +1,12 @@
+// types #enums: a member with no value is one more than the member before it
+enum Level {
+  Low,
+  Middle,
+  High = 10,
+  Top,
+}
+
+function main() {
+  // prints: 0 1 10 11
+  console.log(Level.Low, Level.Middle, Level.High, Level.Top);
+}

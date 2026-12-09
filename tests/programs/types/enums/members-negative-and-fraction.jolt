@@ -1,0 +1,11 @@
+// types #enums: a member is written as any number, and the next is one more
+enum Heat {
+  Cold = -10,
+  Mild = 0.5,
+  Warm,
+}
+
+function main() {
+  // prints: -10 0.5 1.5
+  console.log(Heat.Cold, Heat.Mild, Heat.Warm);
+}

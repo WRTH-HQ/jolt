@@ -1,0 +1,10 @@
+// types #enums: a member written with a string stands for that string
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+function main() {
+  // prints: left right
+  console.log(Side.Left, Side.Right);
+}
