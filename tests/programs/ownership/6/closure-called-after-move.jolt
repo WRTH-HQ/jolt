@@ -1,0 +1,12 @@
+// ownership #6: a closure is not called after an object it uses has moved
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  const greet = () => console.log(user.name);
+  team.lead = user;
+  // error: used-after-move
+  greet();
+}

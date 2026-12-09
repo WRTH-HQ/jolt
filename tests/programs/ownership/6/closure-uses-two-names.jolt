@@ -1,0 +1,12 @@
+// ownership #6: a closure that uses two names for one object does not change it through one
+type User = { name: string; age: number };
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  const same = user;
+  const older = () => {
+    user.age = same.age + 1;
+  };
+  // error: passed-twice
+  older();
+}

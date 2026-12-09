@@ -1,0 +1,15 @@
+// ownership #6: what was checked about a `const` holds in a closure declared after
+type User = { name: string; age: number };
+
+function find(age: number): User? {
+  return age > 0 ? { name: "ada", age: age } : null;
+}
+
+function main() {
+  const user = find(36);
+  if (user !== null) {
+    const greet = () => console.log(user.name);
+    // prints: ada
+    greet();
+  }
+}

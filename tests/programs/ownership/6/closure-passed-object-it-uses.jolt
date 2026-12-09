@@ -1,0 +1,11 @@
+// ownership #6: a closure that changes what it is passed is not passed an object it uses itself
+type User = { name: string; age: number };
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  const older = (than: User) => {
+    than.age = user.age + 1;
+  };
+  // error: passed-twice
+  older(user);
+}

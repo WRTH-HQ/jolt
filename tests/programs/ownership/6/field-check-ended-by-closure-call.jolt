@@ -1,0 +1,15 @@
+// ownership #6: a call of a closure that changes an object ends what was checked about its fields
+type Tag = { label: string };
+type User = { name: string; tag: Tag? };
+
+function main() {
+  const user: User = { name: "ada", tag: { label: "new" } };
+  const clear = () => {
+    user.tag = null;
+  };
+  if (user.tag !== null) {
+    clear();
+    // error: may-be-null
+    console.log(user.tag.label);
+  }
+}

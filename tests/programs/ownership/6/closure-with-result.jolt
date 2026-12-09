@@ -1,0 +1,7 @@
+// ownership #6: a closure gives a result worked out from its arguments and a variable around it
+function main() {
+  const rate = 2;
+  const scaled = (amount: number): number => amount * rate;
+  // prints: 10
+  console.log(scaled(5));
+}

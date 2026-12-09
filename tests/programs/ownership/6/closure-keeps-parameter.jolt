@@ -1,0 +1,18 @@
+// ownership #6: a function whose closure keeps a parameter keeps it
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function join(team: Team, user: User) {
+  const hire = () => {
+    team.lead = user;
+  };
+  hire();
+}
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  join(team, user);
+  // error: used-after-move
+  console.log(user.name);
+}

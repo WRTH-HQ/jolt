@@ -1,0 +1,13 @@
+// ownership #6: calling a closure changes the object its body changes
+type User = { name: string; age: number };
+
+function main() {
+  const user: User = { name: "ada", age: 36 };
+  const birthday = () => {
+    user.age += 1;
+  };
+  birthday();
+  birthday();
+  // prints: 38
+  console.log(user.age);
+}

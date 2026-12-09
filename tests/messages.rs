@@ -1545,3 +1545,178 @@ help: a borrow is a parameter or a part of one; for an object of its own, leave 
 ";
     assert_eq!(found, expected);
 }
+// ownership #6
+#[test]
+fn a_closure_called_after_a_move_shows_where_it_uses_the_object() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function main() {
+  const user: User = { name: \"ada\", age: 36 };
+  const team: Team = { lead: null };
+  const greet = () => console.log(user.name);
+  team.lead = user;
+  greet();
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `user` is used after it moved into `team.lead`
+ --> main.jolt:9:3
+  |
+7 |   const greet = () => console.log(user.name);
+  |                                   ---- `greet` uses `user` here
+8 |   team.lead = user;
+  |               ---- `user` moves here
+9 |   greet();
+  |   ^^^^^ called after the move
+  |
+help: to keep `user`, move a copy of it
+  |
+8 |   team.lead = user.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_second_call_of_a_closure_that_keeps_is_fixed_in_the_closure() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function main() {
+  const user: User = { name: \"ada\", age: 36 };
+  const team: Team = { lead: null };
+  const hire = () => {
+    team.lead = user;
+  };
+  hire();
+  hire();
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `user` is used after it moved into `hire`
+  --> main.jolt:11:3
+   |
+ 8 |     team.lead = user;
+   |                 ---- `hire` keeps it here
+  ...
+10 |   hire();
+   |   ---- `user` moves here
+11 |   hire();
+   |   ^^^^ called after the move
+   |
+help: to keep `user`, have `hire` keep a copy of it
+   |
+ 8 |     team.lead = user.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_closure_that_changes_a_borrowed_object_shows_where() {
+    let found = messages(
+        "\
+type Tag = { label: string };
+type User = { name: string; tag: Tag };
+
+function main() {
+  const user: User = { name: \"ada\", tag: { label: \"new\" } };
+  const retag = (label: string) => {
+    user.tag = { label: label };
+  };
+  const tag = user.tag;
+  retag(\"old\");
+  console.log(tag.label);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `user` is changed by `retag` while `tag` borrows `user.tag`
+  --> main.jolt:10:3
+   |
+ 7 |     user.tag = { label: label };
+   |     -------- `retag` changes it here
+  ...
+ 9 |   const tag = user.tag;
+   |               -------- `tag` borrows `user.tag` here
+10 |   retag(\"old\");
+   |   ^^^^^ called here
+11 |   console.log(tag.label);
+   |               --------- `tag` is used here
+   |
+help: to keep `tag` apart from `user.tag`, declare it with a copy
+   |
+ 9 |   const tag = user.tag.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_closure_passed_an_object_it_uses_shows_both_uses() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function main() {
+  const user: User = { name: \"ada\", age: 36 };
+  const older = (than: User) => {
+    than.age = user.age + 1;
+  };
+  older(user);
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `user` is passed to `older`, which uses `user` itself, and `older` changes it
+ --> main.jolt:8:3
+  |
+6 |     than.age = user.age + 1;
+  |     -------- `older` changes it here
+  |                ---- `older` uses `user` here
+ ...
+8 |   older(user);
+  |   ^^^^^ called here
+  |         ---- passed here
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_closure_that_uses_two_names_shows_both_uses() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function main() {
+  const user: User = { name: \"ada\", age: 36 };
+  const same = user;
+  const older = () => {
+    user.age = same.age + 1;
+  };
+  older();
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `user` and `same` name one object, and `older` uses both itself and changes one
+ --> main.jolt:9:3
+  |
+7 |     user.age = same.age + 1;
+  |     ---- `older` uses `user` here
+  |     -------- `older` changes it here
+  |                ---- `older` uses `same` here
+ ...
+9 |   older();
+  |   ^^^^^ called here
+";
+    assert_eq!(found, expected);
+}

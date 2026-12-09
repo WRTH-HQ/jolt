@@ -1,0 +1,12 @@
+// ownership #6: a closure declared in a loop uses the loop's variable as it is at each call
+function main() {
+  let total = 0;
+  for (let i = 1; i <= 3; i += 1) {
+    const add = () => {
+      total += i;
+    };
+    add();
+  }
+  // prints: 6
+  console.log(total);
+}

@@ -1,0 +1,11 @@
+// ownership #6: calling a closure changes the variable its body changes
+function main() {
+  let total = 0;
+  const add = (amount: number) => {
+    total += amount;
+  };
+  add(1);
+  add(2);
+  // prints: 3
+  console.log(total);
+}

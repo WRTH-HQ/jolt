@@ -1,0 +1,10 @@
+// ownership #6: a closure calls itself and changes a variable around it each time
+function main() {
+  let calls = 0;
+  const sum = (upto: number): number => {
+    calls += 1;
+    return upto === 0 ? 0 : upto + sum(upto - 1);
+  };
+  // prints: 6 4
+  console.log(sum(3), calls);
+}
