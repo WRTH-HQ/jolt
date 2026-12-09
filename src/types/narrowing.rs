@@ -51,6 +51,11 @@ pub(super) enum Shows {
     Is(Type),
     /// The value in a union is of another type than this.
     IsNot(Type),
+    /// The value in a set of strings is the string with this number.
+    IsString(u32),
+    /// The value in a set of strings is another string than the one with
+    /// this number.
+    IsNotString(u32),
 }
 
 impl Fact {
@@ -182,14 +187,30 @@ impl Checker<'_> {
         {
             ty = self.optionals.inner(optional);
         }
-        if let Type::Union(union) = self.resolve(ty) {
-            let members = self.unions.members(union);
-            let is_one = members.iter().any(|&member| knows(Shows::Is(member)));
-            ty = self.union_narrowed(union, |member| {
-                !knows(Shows::IsNot(member)) && (!is_one || knows(Shows::Is(member)))
-            });
+        let strings = self
+            .set_in(ty)
+            .map(|set| (set, self.strings_left(set, knows)));
+        match (self.resolve(ty), strings) {
+            (Type::StringSet(_), Some((_, strings))) => strings.left.unwrap_or(ty),
+            (Type::Union(union), strings) => {
+                let strings = strings.map(|(set, strings)| (Type::StringSet(set), strings));
+                let is = |member: Type| match strings {
+                    Some((set, strings)) if set == member && strings.is_one => true,
+                    _ => knows(Shows::Is(member)),
+                };
+                let is_one = self.unions.members(union).iter().any(|&member| is(member));
+                self.union_narrowed(union, |member| {
+                    if knows(Shows::IsNot(member)) || (is_one && !is(member)) {
+                        return None;
+                    }
+                    match strings {
+                        Some((set, strings)) if set == member => strings.left,
+                        _ => Some(member),
+                    }
+                })
+            }
+            _ => ty,
         }
-        ty
     }
 
     /// The type of the value of `id` as its variable or its field is
@@ -243,7 +264,10 @@ impl Checker<'_> {
         id: ExprId,
         check: impl FnOnce(&mut Self, &mut Body) -> R,
     ) -> R {
-        let which_type = |shows| matches!(shows, Shows::Is(_) | Shows::IsNot(_));
+        let which_type = |shows| {
+            let which_string = matches!(shows, Shows::IsString(_) | Shows::IsNotString(_));
+            which_string || matches!(shows, Shows::Is(_) | Shows::IsNot(_))
+        };
         self.without(body, id, which_type, check)
     }
 
@@ -541,6 +565,15 @@ impl Checker<'_> {
                 when_true.extend(not_null(left).filter(|_| never_null(right)));
                 when_true.extend(not_null(right).filter(|_| never_null(left)));
                 for (value, other) in [(left, right), (right, left)] {
+                    if let Some((path, string)) = self.shown_by_equal_to_string(value, other) {
+                        let fact = |shows| Fact {
+                            path: path.clone(),
+                            shows,
+                        };
+                        when_true.push(fact(Shows::IsString(string)));
+                        when_false.push(fact(Shows::IsNotString(string)));
+                        continue;
+                    }
                     let Some((path, equal, differ)) = self.shown_by_equal_in_union(value, other)
                     else {
                         continue;

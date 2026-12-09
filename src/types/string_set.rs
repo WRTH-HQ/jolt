@@ -10,6 +10,7 @@ use crate::syntax::{self, BinaryOp, Expr, ExprId, Symbol, TypeId};
 
 use super::checker::Checker;
 use super::expression::Side;
+use super::narrowing::{Path, Shows};
 use super::ty::{StringSet, Type};
 
 /// Every such type of a program, and every string one of them holds. Two
@@ -30,6 +31,16 @@ struct Set {
     members: Vec<u32>,
     /// The name of the first declaration that gave the type one.
     name: Option<Symbol>,
+}
+
+/// What the checks leave of a set of strings.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StringsLeft {
+    /// The set of the strings a value can still be. `None` when every
+    /// string is ruled out.
+    pub(super) left: Option<Type>,
+    /// Whether a check has shown the value to be one of the strings.
+    pub(super) is_one: bool,
 }
 
 impl StringSets {
@@ -173,6 +184,46 @@ impl Checker<'_> {
         let number = self.string_sets.number(&self.literal_text(id)?)?;
         let members = self.string_sets.members(set);
         members.contains(&number).then_some(Type::StringSet(set))
+    }
+
+    /// What `value === other` shows about the path `value`, when it is
+    /// one of a set of strings and `other` is one of them written out: the
+    /// path, and the number of that string.
+    // types #union-types
+    pub(super) fn shown_by_equal_to_string(
+        &self,
+        value: ExprId,
+        other: ExprId,
+    ) -> Option<(Path, u32)> {
+        let set = self.set_in(*self.exprs.get(&value)?)?;
+        let string = self.string_sets.number(&self.literal_text(other)?)?;
+        let holds = self.string_sets.members(set).contains(&string);
+        let path = holds.then(|| self.checked_path(value)).flatten()?;
+        Some((path, string))
+    }
+
+    /// The strings of `set` that a value can still be, where `knows` says
+    /// what the checks have shown about it.
+    // types #union-types
+    pub(super) fn strings_left(
+        &mut self,
+        set: StringSet,
+        knows: impl Fn(Shows) -> bool,
+    ) -> StringsLeft {
+        let strings = self.string_sets.members(set);
+        let shown: Vec<u32> = strings
+            .iter()
+            .copied()
+            .filter(|&string| knows(Shows::IsString(string)))
+            .collect();
+        let is_one = !shown.is_empty();
+        let mut left = if is_one { shown } else { strings.to_vec() };
+        left.retain(|&string| !knows(Shows::IsNotString(string)));
+        let left = match left.len() {
+            0 => None,
+            _ => Some(Type::StringSet(self.string_sets.set_of_numbers(left))),
+        };
+        StringsLeft { left, is_one }
     }
 
     /// The text of `id` when it is a string literal.

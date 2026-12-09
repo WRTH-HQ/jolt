@@ -98,10 +98,10 @@ impl<'ctx> Generator<'ctx, '_> {
             _ => (value, declared),
         };
         // types #union-types
-        if inside == ty {
-            Ok(value)
-        } else {
-            self.out_of_union(value, inside, ty)
+        match (inside, ty) {
+            _ if inside == ty => Ok(value),
+            (Type::StringSet(_), Type::StringSet(_)) => Ok(value),
+            _ => self.out_of_union(value, inside, ty),
         }
     }
 
@@ -128,10 +128,10 @@ impl<'ctx> Generator<'ctx, '_> {
             _ => (place, declared),
         };
         // types #union-types
-        if inside == ty {
-            Ok(place)
-        } else {
-            self.place_in_union(place, inside, ty)
+        match (inside, ty) {
+            _ if inside == ty => Ok(place),
+            (Type::StringSet(_), Type::StringSet(_)) => Ok(place),
+            _ => self.place_in_union(place, inside, ty),
         }
     }
 

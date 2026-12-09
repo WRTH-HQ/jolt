@@ -662,25 +662,30 @@ impl Checker<'_> {
         }
     }
 
-    /// The union of the types of `union` that `keeps` keeps, or the one
-    /// type when one is left. The whole union when none is: no value
-    /// reaches such a place.
-    pub(super) fn union_narrowed(&mut self, union: Union, keeps: impl Fn(Type) -> bool) -> Type {
+    /// The union of what `left` says is left of each type of `union`, or
+    /// the one type when one is left. The whole union when none is: no
+    /// value reaches such a place.
+    pub(super) fn union_narrowed(
+        &mut self,
+        union: Union,
+        left: impl Fn(Type) -> Option<Type>,
+    ) -> Type {
         let members = &self.unions.unions[union.index()];
-        let kept: Vec<Type> = members
+        let kept: Vec<(Type, Type)> = members
             .written
             .iter()
-            .copied()
-            .filter(|&member| keeps(member))
+            .filter_map(|&member| Some((member, left(member)?)))
             .collect();
+        let is_whole =
+            kept.len() == members.written.len() && kept.iter().all(|(member, left)| member == left);
         match kept[..] {
             [] => Type::Union(union),
-            [only] => only,
-            _ if kept.len() == members.written.len() => Type::Union(union),
+            [(_, only)] => only,
+            _ if is_whole => Type::Union(union),
             _ => {
                 let tag = |member| self.unions.tag(union, member).unwrap_or_default();
-                let kept = kept.iter().map(|&member| (member, tag(member))).collect();
-                Type::Union(self.unions.intern(kept, members.told_by))
+                let kept = kept.iter().map(|&(member, left)| (left, tag(member)));
+                Type::Union(self.unions.intern(kept.collect(), members.told_by))
             }
         }
     }
