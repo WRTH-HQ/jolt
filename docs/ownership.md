@@ -335,7 +335,8 @@ The `push` in the first version could move the array's storage and leave
 **Narrowing ends when the value might have changed.** After
 `if (typeof s.v === "string")` or `if (s.nick !== null)`, the compiler
 treats the value as checked only until the next change to it, or to anything
-that contains it. Passing it to a function that changes it counts.
+that contains it. Passing it to a function that changes it counts, and
+passing it to one that only reads it does not.
 Narrowing applies to variables and plain fields only. A getter or a method
 call is run again each time, so `if (x.current !== null) x.current.name`
 does not narrow when `current` is a getter; give the value a name first.
