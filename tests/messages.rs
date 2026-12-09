@@ -777,3 +777,35 @@ help: to keep `order`, move a copy of `order.customer`
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #5
+#[test]
+fn a_part_passed_with_its_object_names_what_the_function_changes() {
+    let found = messages(
+        "\
+type Account = { balance: number };
+type Bank = { savings: Account; audits: number };
+
+function audit(bank: Bank, account: Account): void {
+  bank.audits += account.balance;
+}
+
+function main() {
+  const bank: Bank = { savings: { balance: 20 }, audits: 0 };
+  audit(bank, bank.savings);
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `bank.savings` is inside `bank`, and `audit` is passed both and changes `bank`
+  --> main.jolt:10:15
+   |
+ 5 |   bank.audits += account.balance;
+   |   ----------- `audit` changes it here
+  ...
+10 |   audit(bank, bank.savings);
+   |         ---- first passed here
+   |               ^^^^^^^^^^^^ passed again here
+";
+    assert_eq!(found, expected);
+}

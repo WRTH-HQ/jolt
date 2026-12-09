@@ -1,0 +1,17 @@
+// ownership #5: a field is not passed with the object it is in when the function changes one of them
+type Account = { balance: number };
+type Bank = { checking: Account; savings: Account; audits: number };
+
+function audit(bank: Bank, account: Account): void {
+  bank.audits += account.balance;
+}
+
+function main() {
+  const bank: Bank = {
+    checking: { balance: 10 },
+    savings: { balance: 20 },
+    audits: 0,
+  };
+  // error: passed-twice
+  audit(bank, bank.savings);
+}

@@ -1,0 +1,15 @@
+// ownership #5: two fields of one object are passed to a function that changes both
+type Account = { balance: number };
+type Bank = { checking: Account; savings: Account };
+
+function transfer(from: Account, to: Account, amount: number): void {
+  from.balance -= amount;
+  to.balance += amount;
+}
+
+function main() {
+  const bank: Bank = { checking: { balance: 10 }, savings: { balance: 20 } };
+  transfer(bank.checking, bank.savings, 5);
+  // prints: 5 25
+  console.log(bank.checking.balance, bank.savings.balance);
+}

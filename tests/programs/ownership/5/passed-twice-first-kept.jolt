@@ -1,0 +1,15 @@
+// ownership #5: an object moved into a function by one argument is gone for the next
+type Account = { balance: number };
+type Vault = { held: Account };
+
+function stash(vault: Vault, account: Account, like: Account): void {
+  vault.held = account;
+  console.log(like.balance);
+}
+
+function main() {
+  const vault: Vault = { held: { balance: 0 } };
+  const a: Account = { balance: 10 };
+  // error: used-after-move
+  stash(vault, a, a);
+}

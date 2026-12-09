@@ -1,0 +1,17 @@
+// ownership #5: a function that passes its parameter to one that changes it changes it too
+type Account = { balance: number };
+
+function transfer(from: Account, to: Account, amount: number): void {
+  from.balance -= amount;
+  to.balance += amount;
+}
+
+function settle(from: Account, to: Account): void {
+  transfer(from, to, from.balance);
+}
+
+function main() {
+  const a: Account = { balance: 10 };
+  // error: passed-twice
+  settle(a, a);
+}

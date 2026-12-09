@@ -1,0 +1,12 @@
+// ownership #5: one object is not passed for a parameter that is changed and one that is read
+type Account = { balance: number };
+
+function top(account: Account, like: Account): void {
+  account.balance = like.balance + 1;
+}
+
+function main() {
+  const a: Account = { balance: 10 };
+  // error: passed-twice
+  top(a, a);
+}
