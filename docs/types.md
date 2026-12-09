@@ -29,7 +29,8 @@ const big: u64 = 18_000_000_000;
 - **`number` is `f64`.** The two names are interchangeable.
 - **`/` always gives a `number`,** as in TypeScript, whatever the types of
   its operands, and never stops the program: dividing by zero gives
-  `Infinity` or `NaN`. Whole-number division is a method:
+  `Infinity` or `NaN`. Only an `f32` divided by an `f32` gives an `f32`.
+  Whole-number division is a method:
 
 ```ts
 const ratio = done.length / all.length;     // 0.5: a number, as in TypeScript
@@ -78,7 +79,8 @@ const sum = small + count;        // error: a u8 and an i32. Write `small as i32
 - **A number literal takes the type the code needs.** `const n: i32 = 5`
   makes it an `i32`. This is for a whole-number literal, one written with
   digits only: `5`, `1_000`, `0xff`. A literal with a `.` or an exponent,
-  such as `5.0` or `1e3`, is always a `number`. A `-` in front of a literal
+  such as `5.0` or `1e3`, is a `number`, or an `f32` where the code needs
+  one. A `-` in front of a literal
   is part of it, and a literal its type cannot hold is a compile error:
   `const low: i8 = -128` is accepted and `const high: i8 = 128` is not.
 - **A variable started with a whole-number literal and no type takes its
@@ -113,6 +115,22 @@ let total = 0;                              // a number: nothing asks for an int
   and `.div` stop the program when the answer does not fit the type. `-`
   in front of an unsigned integer is a compile error. See
   [low-level programming](low-level.md) for arithmetic that wraps on purpose.
+- **`f32` is a float of half the size.** `+`, `-`, `*`, `/`, `%` and `**`
+  on two `f32` values give an `f32`. An `f32` becomes a `number`
+  automatically when mixed with one, which loses nothing. Every other
+  conversion is written with `as`: from a `number`, which gives the nearest
+  `f32` as `Math.fround` does, and to or from an integer. A number literal
+  given to an `f32`, or written beside one, is an `f32`. As text an `f32`
+  has the fewest digits that read back as the same `f32`.
+
+```ts
+const gain: f32 = 0.1;
+const louder = gain * 2;          // f32: the literal is one too
+const exact: number = gain;       // 0.10000000149011612
+const back = (exact * 3) as f32;  // a number to an f32: written
+console.log(gain);                // 0.1
+```
+
 - **Searches return `null`, not `-1`.** `items.indexOf(x)` is an `isize?`.
   Comparing it with `-1` is a compile error that suggests `=== null`.
 - **Negative positions count from the end** in `at(-1)` and `slice(-2)`, as
