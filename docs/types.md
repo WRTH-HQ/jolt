@@ -97,6 +97,10 @@ for (let i = 0; i < items.length; i++) {    // `i` is an isize: compared with a 
 let total = 0;                              // a number: nothing asks for an integer
 ```
 
+- **A module-level constant takes no type from its uses.** Many functions
+  read it, and none of them should decide what it is. `const LIMIT = 10` at
+  the top of a file is a `number`, and `const LIMIT: u8 = 10` is a `u8`.
+
 - **A number is written as text the way JavaScript writes it:** the fewest
   digits that read back as the same number, and an exponent only from
   `1e+21` up and from `1e-7` down. `console.log(0.1 + 0.2)` prints
