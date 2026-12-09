@@ -1,0 +1,19 @@
+// types #union-types: a value of either type fits, and is printed, joined and compared
+type Id = string | number;
+
+function same(a: Id, b: Id): boolean {
+  return a === b;
+}
+
+function main() {
+  let id: Id = 5;
+  // prints: 5 #5 5!
+  console.log(id, `#${id}`, id + "!");
+  id = "five";
+  // prints: five #five five!
+  console.log(id, `#${id}`, id + "!");
+  // prints: true false false true
+  console.log(same(1, 1), same(1, 2), same(1, "1"), same("a", "a"));
+  // prints: true false
+  console.log(id === "five", id !== "five");
+}

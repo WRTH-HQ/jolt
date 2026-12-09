@@ -1,0 +1,22 @@
+// types #union-types: a `typeof` check narrows in both branches
+function show(x: string | number): string {
+  if (typeof x === "string") {
+    return x + "!";
+  }
+  return `#${x + 1}`;
+}
+
+function double(x: string | number): string | number {
+  if (typeof x === "number") {
+    return x * 2;
+  } else {
+    return x + x;
+  }
+}
+
+function main() {
+  // prints: a! #42
+  console.log(show("a"), show(41));
+  // prints: 8 abab
+  console.log(double(4), double("ab"));
+}

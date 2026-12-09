@@ -1,0 +1,30 @@
+// types #union-types: a field that is a union narrows like a variable
+type Box = { id: string | number; label: string | boolean };
+
+function describe(box: Box): string {
+  if (typeof box.id === "number") {
+    return `n${box.id + 1} ${box.label}`;
+  }
+  const label = box.label;
+  if (typeof label === "string") {
+    return box.id + label;
+  }
+  return box.id;
+}
+
+function main() {
+  const text = "te" + "xt";
+  const box: Box = { id: text, label: true };
+  // prints: text
+  console.log(describe(box));
+  box.label = text;
+  // prints: texttext
+  console.log(describe(box));
+  box.id = 4;
+  // prints: n5 text
+  console.log(describe(box));
+  const four: Box = { id: 4, label: text };
+  const other: Box = { id: "4", label: text };
+  // prints: true false
+  console.log(box === four, box === other);
+}

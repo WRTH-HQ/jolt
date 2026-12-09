@@ -1,0 +1,12 @@
+// types #union-types: the two results of `? :` fit a union that takes both
+function pick(flag: boolean): string | number {
+  return flag ? "a" : 1;
+}
+
+function main() {
+  // prints: a 1
+  console.log(pick(true), pick(false));
+  const x: string | u8 | null = pick(true) === "a" ? 7 : "seven";
+  // prints: 7
+  console.log(x);
+}

@@ -1,0 +1,12 @@
+// projects #modules: a `const` whose type is a union
+const DEFAULT: string | number = "none";
+const LIMIT: string | u8 = 200;
+
+function main() {
+  // prints: none 200 string number
+  console.log(DEFAULT, LIMIT, typeof DEFAULT, typeof LIMIT);
+  if (typeof LIMIT === "number") {
+    // prints: 255
+    console.log(LIMIT + 55);
+  }
+}

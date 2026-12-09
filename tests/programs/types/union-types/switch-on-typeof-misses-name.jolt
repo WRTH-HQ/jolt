@@ -1,0 +1,13 @@
+// types #union-types: a `switch` on `typeof` that leaves out a name it can give
+function name(x: string | number | boolean): string {
+  // error: missing-case
+  switch (typeof x) {
+    case "string":
+      return "text";
+    case "number":
+      return "digits";
+  }
+  return "other";
+}
+
+function main() {}

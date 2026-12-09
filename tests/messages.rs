@@ -286,3 +286,38 @@ help: check it against `null` first, or give a value to use in its place with `?
 ";
     assert_eq!(found, expected);
 }
+
+// types #union-types
+#[test]
+fn a_union_used_as_one_of_its_types_is_shown_with_the_check_to_write() {
+    let found = messages(
+        "\
+type Size = i32 | number;
+
+function double(x: string | number): number {
+  return x * 2;
+}
+
+function main() {}
+",
+    );
+    let expected = "\
+error[ambiguous-union]: `i32` and `number` cannot be told apart in a union
+ --> main.jolt:1:19
+  |
+1 | type Size = i32 | number;
+  |             --- `typeof` says `\"number\"` for this
+  |                   ^^^^^^ `typeof` says `\"number\"` for this too
+  |
+help: a union holds one number type at most
+
+error[invalid-operand]: `*` works on numbers, and this is a `string | number`
+ --> main.jolt:4:10
+  |
+4 |   return x * 2;
+  |          ^ this is a `string | number`
+  |
+help: `typeof` tells which type it holds, as in `if (typeof x === \"number\")`
+";
+    assert_eq!(found, expected);
+}

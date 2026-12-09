@@ -1,0 +1,10 @@
+// types #union-types: `typeof` compared with a name it cannot give
+function main() {
+  const x: string | number = 1 > 0 ? "a" : 1;
+  // error: type-mismatch
+  if (typeof x === "boolean") {}
+  // error: type-mismatch
+  if (typeof x === "nunber") {}
+  // error: type-mismatch
+  if (typeof 5 !== "string") {}
+}

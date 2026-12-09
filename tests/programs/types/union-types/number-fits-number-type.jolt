@@ -1,0 +1,12 @@
+// types #union-types: a number becomes the union's number type, as it does outside one
+function main() {
+  const small: u8 = 200;
+  const wide: string | number = small;
+  // prints: 200 true
+  console.log(wide, wide === 200);
+  const exact: string | u8 = 255;
+  if (typeof exact === "number") {
+    // prints: 127
+    console.log(exact.div(2));
+  }
+}
