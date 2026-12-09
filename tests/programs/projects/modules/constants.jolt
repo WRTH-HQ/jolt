@@ -1,0 +1,18 @@
+// projects #modules: a `const` at the top of a module, of each kind of value
+type Order = "asc" | "desc";
+
+const WIDTH = 4;
+const HEIGHT: u8 = 3;
+const NAME = "jolt";
+const DEBUG = true;
+const DEFAULT: Order = "desc";
+const NONE: number? = null;
+
+function main() {
+  // prints: 4 3 jolt true desc null
+  console.log(WIDTH, HEIGHT, NAME, DEBUG, DEFAULT, NONE);
+  // prints: jolt! jolt 4
+  console.log(NAME + "!", `${NAME} ${WIDTH}`);
+  // prints: 7
+  console.log(NONE ?? 7);
+}

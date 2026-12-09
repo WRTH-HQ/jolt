@@ -1,0 +1,7 @@
+// projects #modules: a module-level `const` with no value
+// error: const-without-value
+const EMPTY;
+// error: const-without-value
+const LIMIT: u8;
+
+function main() {}

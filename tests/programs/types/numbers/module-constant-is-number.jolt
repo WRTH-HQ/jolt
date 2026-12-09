@@ -1,0 +1,16 @@
+// types #numbers: a module-level constant takes no type from its uses
+const LIMIT = 10;
+const SMALL: u8 = 10;
+
+function next(n: u8): u8 {
+  return n + 1;
+}
+
+function main() {
+  next(SMALL);
+  // error: type-mismatch
+  next(LIMIT);
+  // error: type-mismatch
+  const level: u8 = LIMIT;
+  const ratio: number = LIMIT;
+}

@@ -1,0 +1,8 @@
+// projects #modules: a `const` names only the constants above it
+// error: used-before-declared
+const AREA = WIDTH * 3;
+const WIDTH = 4;
+// error: used-before-declared
+const SELF = SELF;
+
+function main() {}

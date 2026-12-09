@@ -1,0 +1,10 @@
+// projects #modules: the value of a `const` fits its written type
+// error: literal-out-of-range
+const LIMIT: u8 = 300;
+// error: type-mismatch
+const NAME: string = 5;
+const WIDTH = 4;
+// error: type-mismatch
+const HEIGHT: u8 = WIDTH;
+
+function main() {}

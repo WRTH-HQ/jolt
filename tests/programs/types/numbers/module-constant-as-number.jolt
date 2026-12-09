@@ -1,0 +1,8 @@
+// types #numbers: a module-level constant with no type divides as a `number`
+const LIMIT = 10;
+const SMALL: u8 = 10;
+
+function main() {
+  // prints: 2.5 2
+  console.log(LIMIT / 4, SMALL.div(4));
+}
