@@ -1,8 +1,9 @@
 # Errors in Jolt
 
 Status: design sketch. The compiler builds `Result`, `Ok`, `Err`, `try`,
-`catch` with a value or a block, `panic` and a `main` that returns a
-`Result`: see [where the work stands](roadmap.md#where-the-work-stands).
+`catch` with a value, a block or an arrow, `panic` and a `main` that
+returns a `Result`: see
+[where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt has no exceptions. A function that can fail says so in its return type
 with `Result<T, E>`, and the caller deals with it using one of two words:
@@ -55,7 +56,9 @@ function readConfig(path: string): Result<Config, IoError | ParseError> {
   needs its own `try`.
 - **Errors combine as unions.** `IoError` and `ParseError` both fit
   `IoError | ParseError`, so there is nothing to convert.
-- **With `await`**: `const res = try await client.get(url);`
+- **With `await`**: `const res = try await client.get(url);` The promise
+  is awaited first, and `try` checks the `Result` it gives. `try` in front
+  of the promise itself is a compile error that says to add `await`.
 
 ## `catch`: deal with it here
 
@@ -96,12 +99,22 @@ In every case the variable holds the plain value afterwards. There is no
   Otherwise there would be no value for the variable. The exception is a
   call that returns nothing, where there is no value to supply.
 - **An arrow gives the value.** As in any arrow function, `return` inside it
-  returns from the arrow, not from the function around it.
+  returns from the arrow, not from the function around it. It is written
+  `(e) =>`, with one name and no types: `e` has the error type, and what the
+  arrow returns has the type of the value.
+- **The error is the handler's own.** A block or an arrow can keep `e` in a
+  variable or a field, or return it. An object from around an arrow is only
+  borrowed by it, so the arrow returns a copy of one, as in
+  `catch (e) => guest.clone()`.
+- **An arrow that only stops the program gives no value**:
+  `catch (e) => panic(e.message)`.
 
 These rules decide how `catch` is read, so no line has two meanings:
 
 - **`catch` applies to the call on its left**, including its `await`:
-  `await fetchUser(id) catch guest` handles the awaited result.
+  `await fetchUser(id) catch guest` handles the awaited result. Without
+  the `await` there is a promise and no `Result` yet, which is a compile
+  error that says to add it.
 - **`catch {` always starts a block.** For an empty object as the fallback,
   write `catch ({})`.
 - **`catch (e) =>` is always the handler.** For a fallback that is itself a
