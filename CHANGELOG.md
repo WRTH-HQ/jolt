@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.42
+
+Step 4, the library, is finished here. Arrays, views, `Map`, `Set`,
+strings, `std/fs`, `std/os`, `std/random`, `std/test` and `jolt test` are
+built and are Jolt's own, and a program is made of files that import from
+each other. The roadmap lists what the step leaves and which step builds
+it: functions in fields with the task runtime, and `Box`, types that hold
+themselves and interfaces as the type of a value with the heap types
+written in Jolt. The next release is the first of step 5.
+
+docs:
+- where step 4 ends (113415d)
+- close step 4, list what it leaves (1e40cdb)
+
 ## v0.4.41
 
 A move no longer costs a hidden copy. A variable whose array or object had
