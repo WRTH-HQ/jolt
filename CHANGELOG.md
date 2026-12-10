@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.34
+
+`Map` and `Set` now find a key through a hash table, so `has`, `get`,
+`set` and `add` take the same short time on a hundred thousand entries as
+on ten, where each used to compare the key with every entry. Nothing a
+program sees changes: keys are compared as `===` compares them, entries
+keep the order they were added in, and `keys()` and `values()` are still
+views of them. The hash is one fixed function with no key chosen at start,
+so nothing is kept where the program cannot see it.
+
+perf:
+- find a key through a hash table (3d0bd83)
+
+test:
+- cover many keys, keys of each kind and order after delete (842fb56)
+
+docs:
+- find a key of a Map and a Set through a hash table (5be0108)
+- mark the hash table of Map and Set built (8ea62f6)
+
 ## v0.4.33
 
 `expect(value)` in `std/test` now borrows the value and copies nothing:
