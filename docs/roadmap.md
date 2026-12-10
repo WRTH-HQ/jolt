@@ -225,7 +225,8 @@ written down as Jolt's own, `sort` working in one buffer, parts of a
 string that share its bytes, `slice` giving a view, the reading
 methods of an array on a view, `mut` views, views as results, `find`,
 `at` and `Map.get` giving the element where it is, `filter` giving
-a lazy view, and `expect` borrowing its value. What follows
+a lazy view, `expect` borrowing its value, and `Map` and `Set` finding
+a key through a hash table. What follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -267,9 +268,10 @@ value where it is kept. A function with type parameters takes a
 `View<T>`, and a type parameter cannot stand for a view.
 `Map` and `Set` are built as classes written in Jolt, with `size`,
 `has`, `get`, `set`, `add`, `delete`, `clear`, `forEach`, `keys` and
-`values`. They look for a key by comparing it with each one they hold: a
-table that finds a key at once is not built, and neither are `for...of`
-through one, `entries`, `getOrInsert` and `NaN` as a key.
+`values`. They find a key through a hash table, which is written in
+Jolt with them: the hash of a key is made by the compiler from what
+`===` compares. Not built are `for...of` through one, `entries`,
+`getOrInsert` and `NaN` as a key.
 
 Of what [step 2](#what-step-2-leaves) and [step 3](#what-step-3-leaves)
 left for step 4, none is built yet: the borrow of a wider type, which
