@@ -3,6 +3,21 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.28
+
+Milestone 2, ownership, is finished with this release. It fixes a result
+that was left with freed strings when a function returned an `own`
+parameter whose strings were built while the program ran. The roadmap now
+lists what step 2 leaves for steps 3 and 4, each of which stays
+`not-built-yet` until then.
+
+fix:
+- copy an own parameter that is returned (df27ced)
+
+docs:
+- where step 2 ends (da9a03b)
+- step 2 is built (1e45750)
+
 ## v0.2.27
 
 An object made for a call now lives as long as the result that borrows
