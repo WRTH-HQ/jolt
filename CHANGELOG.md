@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.37
+
+Arrays gain three things. `...` in an array puts the elements of another
+array or view in, as in `[0, ...numbers, 9]`, and `[...text]` has the
+characters of a string. `concat` works on arrays of objects: like the
+spread, it moves the objects and uses up the arrays they come from, so
+nothing is copied unless `.clone()` asks for it. `sort` and `reverse` give
+an array with no name on, so `names.clone().sort()` is a sorted copy; on
+an array with a name, using what they give is a compile error that says
+why and offers the fix.
+
+feat:
+- spread into an array, concat objects, give a sorted copy on (b0bf4a5)
+
+test:
+- cover spread, concat of objects and what sort gives (6a23573)
+
+docs:
+- spread into an array, and what sort and reverse give (c988686)
+- mark spread, concat of objects and sorted copies built (0ac4566)
+
 ## v0.4.36
 
 Arrays are now compared with `===`: two are equal when they have the same
