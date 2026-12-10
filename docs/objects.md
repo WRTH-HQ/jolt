@@ -208,7 +208,17 @@ properties, methods, getters and setters, `static`, `private`, `readonly`,
   some of its fields, as above.
 - **A constructor sets every field before it uses `this`.** Until each field
   has a value, the constructor may assign fields and nothing else: no
-  reading `this`, no method calls on it, no passing it on.
+  reading `this`, no method calls on it, no passing it on. A field written
+  with a value, as in `count = 0`, has it before the constructor starts,
+  and a `T?` field written with none holds `null`. A class with no
+  constructor is made by `new Name()`, and every field of it has a value
+  that way. A `readonly` field is given its value by the constructor or
+  where it is declared, and nowhere else.
+- **`private` is checked.** A private field or method is used by the
+  methods of its class, and by the functions written inside them.
+- **A method is called on an object, and `this` is that object.** Whether
+  the method reads it, changes it or keeps a part of it is worked out as
+  for a parameter ([ownership](ownership.md), rule 2).
 - **`static` fields are constants.** A static field follows the rule for a
   module-level `const`: its value is known at compile time and it is
   read-only all the way down. Static methods are unrestricted. A counter
