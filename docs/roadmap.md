@@ -241,9 +241,15 @@ fields, `new`, methods, getters and setters, `static`, `this`, `private`
 and `readonly` are built: a class is its own type, a constructor gives
 every field a value before it uses `this`, and a method is checked against
 the ownership rules with the object it is called on as one more thing it
-is passed. Not built are `implements`, a class with type parameters, a
-getter that returns a borrow, and `+=` on a name with a getter and a
-setter.
+is passed. A method can say what it does to its object with `mut this` or
+`own this`. Not built are a class with type parameters, a getter that
+returns a borrow, and `+=` on a name with a getter and a setter.
+
+An interface with methods can be declared, and `implements` is checked:
+the class has each field and method with the same types, and no method of
+it changes or keeps more than the interface says. Not built: a value whose
+type is an interface with methods, as a parameter or in a `Box`, and an
+interface that extends another.
 
 Cleanup with `[Symbol.dispose]` is built for an object that a variable
 holds, on its own, in a `T?`, in a union or in a `Result`: the cleanup runs
