@@ -1,0 +1,15 @@
+// ownership #1: a `const` declared with `??` between two objects owns the one that is picked
+type User = { name: string; age: number };
+
+function nameOf(maybe: User?): string {
+  const spare: User = { name: "Spare", age: 0 };
+  const user = maybe ?? spare;
+  return user.name;
+}
+
+function main() {
+  // prints: Spare
+  console.log(nameOf(null));
+  // prints: Given
+  console.log(nameOf({ name: "Given", age: 1 }));
+}

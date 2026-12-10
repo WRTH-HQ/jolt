@@ -1,0 +1,11 @@
+// ownership #1: the second of two objects is used after a `const` was declared with a choice between them
+type User = { name: string; age: number };
+
+function main() {
+  const ann: User = { name: "Ann", age: 3 };
+  const bea: User = { name: "Bea", age: 4 };
+  const chosen = ann.age > 3 ? ann : bea;
+  console.log(chosen.name);
+  // error: used-after-move
+  console.log(bea.name);
+}

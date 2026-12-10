@@ -1,0 +1,26 @@
+// ownership #1: a name that moved is given a new object in every case of a `switch` that covers every value
+type User = { name: string; age: number };
+type Size = "small" | "large";
+type Store = { latest: User };
+
+function keep(size: Size, store: Store): string {
+  let user: User = { name: "First", age: 0 };
+  store.latest = user;
+  switch (size) {
+    case "small":
+      user = { name: "Small", age: 1 };
+      break;
+    case "large":
+      user = { name: "Large", age: 2 };
+      break;
+  }
+  return user.name;
+}
+
+function main() {
+  const store: Store = { latest: { name: "None", age: 0 } };
+  // prints: Small
+  console.log(keep("small", store));
+  // prints: Large
+  console.log(keep("large", store));
+}

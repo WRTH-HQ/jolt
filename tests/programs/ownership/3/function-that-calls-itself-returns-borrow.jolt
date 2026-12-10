@@ -1,0 +1,18 @@
+// ownership #3: a function that calls itself returns a borrow of what it was passed
+type User = { name: string; age: number };
+
+function oldest(a: User, b: User, turns: number): User {
+  if (turns === 0) {
+    return a.age > b.age ? a : b;
+  }
+  return oldest(b, a, turns - 1);
+}
+
+function main() {
+  const ann: User = { name: "Ann", age: 3 };
+  const bea: User = { name: "Bea", age: 4 };
+  const top = oldest(ann, bea, 3);
+  top.age += 1;
+  // prints: Bea 5
+  console.log(top.name, bea.age);
+}

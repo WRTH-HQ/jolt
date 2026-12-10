@@ -1,0 +1,18 @@
+// ownership #5: a later argument of a call can replace an object that an earlier one passes
+type User = { name: string; age: number };
+type Team = { lead: User; size: number };
+
+function show(user: User, size: number): void {
+  console.log(user.name, size);
+}
+
+function swapLead(team: Team): number {
+  team.lead = { name: "New", age: 1 };
+  return team.size;
+}
+
+function main() {
+  const team: Team = { lead: { name: "Lea", age: 9 }, size: 2 };
+  // error: borrowed-while-changed
+  show(team.lead, swapLead(team));
+}
