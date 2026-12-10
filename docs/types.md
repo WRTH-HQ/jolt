@@ -768,6 +768,18 @@ interface Reading {
 - **`includes`, `indexOf` and `lastIndexOf` compare by contents**, as
   `===` does, so an object equal to the one looked for is found.
   `includes` finds a `NaN` as well, as in JavaScript.
+- **`forEach`, `map`, `some`, `every`, `findIndex` and `reduce` take a
+  function**, which is called with each element and, when it asks for it,
+  the number of the element. The function is lent the element where it is
+  in the array: `users.forEach((u) => u.age += 1)` changes the users in
+  the array, and a function that keeps what it is lent is a compile
+  error. The array cannot change in length while a method goes through
+  it. `findIndex` gives a number that may be `null`, as `indexOf` does,
+  and `reduce` takes the value to start from after the function.
+- **`filter` and `find` give the elements a function picks.** For an array
+  of numbers or strings `filter` gives a new array and `find` gives the
+  element or `null`. For an array of objects they give
+  [views](#methods-that-give-part-of-an-array).
 - **`join(between)` gives the elements as one string**, with `between`
   or a comma between them. The elements are strings, numbers or
   `boolean`s. An array of anything else has no text to join, and

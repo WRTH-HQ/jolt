@@ -65,7 +65,8 @@ const c = a.clone();      // a separate object
 
 - **Copied**: `number`, sized numbers, `boolean`, `string`, `null`, and the
   small handle types `Shared<T>`, `Channel<T>`, `Handle<T>`, `StringPos` and
-  `Ptr<T>`.
+  `Ptr<T>`. `clone()` on one of these gives the value itself, so a function
+  written for any type can copy what it is given.
 - **Borrowed or moved**: objects, arrays, tuples, `Map`, `Set`, class
   instances, closures. Rule 2 says which.
 - **`const` and `let`** mean what they mean in TypeScript. `const` stops the
