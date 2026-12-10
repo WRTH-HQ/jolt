@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.27
+
+An object made for a call now lives as long as the result that borrows
+from it, so `const top = older(makeUser(), ann)` is accepted and `top`
+cannot leave the function. An `async` function that returns a parameter
+takes the object over and gives it back as an owned result. `spawn` takes
+the function that a call returns.
+
+feat:
+- keep an object made for a call under its borrow (8ad6333)
+
+test:
+- temporaries under a borrow, async returns, spawn of a call (3c4957e)
+
+docs:
+- temporaries under a borrow, and what a task returns (ebd5f81)
+- temporaries and async returns are built (5d085a3)
+
 ## v0.2.26
 
 Closures can be written in more of the ways TypeScript has: a `const` with
