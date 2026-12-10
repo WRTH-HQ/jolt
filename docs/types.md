@@ -901,6 +901,16 @@ interface Reading {
   `clear` on it are the compile error `borrowed-while-changed`.
   `map.keys().clone()` gives an array to keep.
 - `Map` and `Set` keep insertion order, as in JavaScript.
+- **A key is found through a hash table.** `has`, `get`, `set` and `add`
+  look at a few entries, however many the collection holds. The entries
+  stay in the order they were added, in arrays of their own, which
+  `keys()` and `values()` are views of; the table holds the number of
+  each entry at the place its hash leads to. `delete` closes the gap it
+  leaves, so it goes through the entries once. The hash of a key is made
+  from what `===` compares, so keys that are equal are found as one. One
+  function makes it, the same in every run, and no key for it is kept
+  where the program cannot see it: keys picked to share a hash make a
+  collection slow, and never wrong.
 - Keys are compared by contents, like `===`. Two objects with the same
   fields are the same key, where JavaScript would treat them as two. `NaN`
   as a key matches itself, as in JavaScript. A key cannot be changed while
