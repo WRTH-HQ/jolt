@@ -1,0 +1,10 @@
+// ownership #1: the first name is used after a `let` took its object
+type User = { name: string; age: number };
+
+function main() {
+  const ann: User = { name: "Ann", age: 3 };
+  let current = ann;
+  current.age += 1;
+  // error: used-after-move
+  console.log(ann.age);
+}

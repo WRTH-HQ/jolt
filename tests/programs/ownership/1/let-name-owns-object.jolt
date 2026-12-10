@@ -1,0 +1,10 @@
+// ownership #1: a name declared with `let` owns the object it is declared with
+type User = { name: string; age: number };
+
+function main() {
+  const ann: User = { name: "Ann", age: 3 };
+  let current = ann;
+  current.age += 1;
+  // prints: Ann 4
+  console.log(current.name, current.age);
+}

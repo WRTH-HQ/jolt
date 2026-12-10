@@ -1,0 +1,17 @@
+// ownership #1: a name declared with `let` owns the object that `? :` picks
+type User = { name: string; age: number };
+
+function pick(first: boolean): User {
+  const ann: User = { name: "Ann", age: 3 };
+  const bea: User = { name: "Bea", age: 4 };
+  let chosen = first ? ann : bea;
+  chosen.age += 10;
+  return chosen;
+}
+
+function main() {
+  // prints: 13
+  console.log(pick(true).age);
+  // prints: Bea
+  console.log(pick(false).name);
+}
