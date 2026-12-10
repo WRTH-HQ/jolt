@@ -37,11 +37,8 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Call { callee, args, .. } => {
                 let function = self.lender(*callee);
                 let function = function.expect("the call lends its result");
-                let receiver = match self.tree.expr(*callee) {
-                    Expr::Member { object, .. } => Some(*object),
-                    _ => None,
-                };
-                let address = self.called_on(function, args, receiver)?;
+                let (receiver, args) = self.called_with(*callee, args);
+                let address = self.called_on(function, &args, receiver)?;
                 let address = address.expect("a borrowed result is an address");
                 Ok(address.into_pointer_value())
             }

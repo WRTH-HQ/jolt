@@ -11,12 +11,12 @@ use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, Name, TypeId, Unar
 use super::checker::{Body, Checker};
 use super::expression::Call;
 use super::object::Taker;
-use super::ty::{Type, Writes};
+use super::ty::{Type, ViewKind};
 
 impl Checker<'_> {
     /// The type of a view of an array of the type `array`, or of what
     /// the view `array` is a view of, that writes or not.
-    pub(super) fn view_of(&self, array: Type, writes: Writes) -> Type {
+    pub(super) fn view_of(&self, array: Type, writes: ViewKind) -> Type {
         match self.resolve(array) {
             Type::Array(array) | Type::View(array, _) => Type::View(array, writes),
             _ => Type::Error,
@@ -26,7 +26,7 @@ impl Checker<'_> {
     /// Whether `function`, a method of the library, is called on a
     /// view, and whether it writes through it: one that only reads the
     /// elements does not.
-    pub(super) fn receives_view(&mut self, function: FunctionId) -> Option<Writes> {
+    pub(super) fn receives_view(&mut self, function: FunctionId) -> Option<ViewKind> {
         self.signature(function);
         let this = self.names.receiver(function);
         let this = this.and_then(|this| self.variables.get(&this).copied());
@@ -73,16 +73,15 @@ impl Checker<'_> {
             ));
             return Type::Error;
         }
-        self.view_of(array, Writes::No)
+        self.view_of(array, ViewKind::Reads)
     }
 
     /// Records that the call `id`, which names `callee`, gives a view
     /// of the type `view` of the object it is called on.
     pub(super) fn view_given(&mut self, id: ExprId, callee: ExprId, view: Type) {
         let effect = Effect {
-            changes: false,
-            keeps: false,
             views: true,
+            ..Effect::default()
         };
         self.effects.insert(callee, effect);
         // The view borrows under the name the call's result has.
@@ -127,7 +126,7 @@ impl Checker<'_> {
             "reorder" => in_library,
             _ => false,
         };
-        if moves && writes == Writes::Yes {
+        if moves && writes == ViewKind::Writes {
             if text == "reorder" {
                 let order = self.array_of(Type::Number);
                 self.library_arguments(body, id, name, &[order], 0, args);
@@ -136,8 +135,7 @@ impl Checker<'_> {
             }
             let effect = Effect {
                 changes: true,
-                keeps: false,
-                views: false,
+                ..Effect::default()
             };
             self.effects.insert(callee, effect);
             if used {
@@ -154,7 +152,7 @@ impl Checker<'_> {
             None => None,
         };
         if let Some((function, needs)) = receives
-            && (needs == Writes::No || writes == Writes::Yes)
+            && (needs == ViewKind::Reads || writes == ViewKind::Writes)
         {
             let element = self.elements_of(view).unwrap_or(Type::Error);
             if text == "filter" && self.holds_object(element) {
@@ -195,7 +193,7 @@ impl Checker<'_> {
             "push" | "pop" | "shift" | "unshift" | "sort" | "reverse" | "splice"
         );
         let diagnostic = match (text, writes) {
-            ("reverse" | "sort", Writes::No) => diagnostic.with_help(format!(
+            ("reverse" | "sort", ViewKind::Reads) => diagnostic.with_help(format!(
                 "`{text}` moves the elements of the array, which a `mut` view does: put \
                  `mut` where the view is made, as in `mut numbers.slice(1, 3)`"
             )),
@@ -217,10 +215,10 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         match self.resolve(found) {
             Type::Error => Type::Error,
-            Type::Array(array) => Type::View(array, Writes::Yes),
-            Type::View(_, Writes::Yes) => found,
-            Type::View(array, Writes::No) if self.makes_mut_view(operand) => {
-                let view = Type::View(array, Writes::Yes);
+            Type::Array(array) => Type::View(array, ViewKind::Writes),
+            Type::View(_, ViewKind::Writes) => found,
+            Type::View(array, ViewKind::Reads) if self.makes_mut_view(operand) => {
+                let view = Type::View(array, ViewKind::Writes);
                 // The view borrows under the name the call's result has.
                 if let Some(result) = self.names.result(operand) {
                     self.variables.insert(result, view);
@@ -267,7 +265,7 @@ impl Checker<'_> {
         };
         let on = self.exprs.get(object).map(|&on| self.resolve(on));
         self.tree.text(name.symbol) == "slice"
-            && matches!(on, Some(Type::Array(_) | Type::View(_, Writes::Yes)))
+            && matches!(on, Some(Type::Array(_) | Type::View(_, ViewKind::Writes)))
     }
 
     /// Reports `id`, a `found`, given where a `mut` view is asked for.
@@ -315,7 +313,7 @@ impl Checker<'_> {
     /// is one of such an array: `load()` in `load().slice(1).slice(0, 2)`
     /// and in `tail(load())`, where `tail` gives back a view of what it
     /// is passed.
-    fn unnamed_viewed_by(&self, id: ExprId) -> Option<ExprId> {
+    pub(super) fn unnamed_viewed_by(&self, id: ExprId) -> Option<ExprId> {
         let found = self.exprs.get(&id).map(|&found| self.resolve(found));
         let is_view = matches!(found, Some(Type::View(..)));
         match self.tree.expr(id) {
@@ -352,6 +350,10 @@ impl Checker<'_> {
         if !is_view(found) && !is_view(ty) {
             return false;
         }
+        if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
+            self.lazy_view_taken(id, taker);
+            return true;
+        }
         let span = self.tree.expr_span(id);
         match taker {
             Taker::Constant(_) => self.view_named(id, span),
@@ -386,7 +388,7 @@ impl Checker<'_> {
 
     /// Checks `const name = id`, where `id` is a view: the array it is
     /// a view of has to outlast the statement.
-    fn view_named(&mut self, id: ExprId, span: Span) {
+    pub(super) fn view_named(&mut self, id: ExprId, span: Span) {
         let Some(array) = self.unnamed_viewed_by(id) else {
             return;
         };
@@ -421,6 +423,13 @@ impl Checker<'_> {
     /// Reports a view, written at `span`, that is `kept` where an array
     /// of its own is asked for.
     pub(super) fn view_kept(&mut self, span: Span, kept: &str) {
+        // Where the place asks for an array, the view is reported once.
+        let reported = |diagnostic: &Diagnostic| {
+            diagnostic.name == ErrorName::MovedOutOfBorrow && diagnostic.primary.span == span
+        };
+        if self.diagnostics.iter().any(reported) {
+            return;
+        }
         let copy = Edit {
             span: Span::new(span.end, span.end),
             replacement: ".clone()".to_owned(),

@@ -5,10 +5,12 @@
 // types #a-part-of-an-array-is-a-view
 
 use inkwell::IntPredicate;
-use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
+use inkwell::values::{
+    BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerValue, StructValue,
+};
 
 use crate::syntax::{Argument, ExprId, Name, PatternId, StmtId};
-use crate::types::Type;
+use crate::types::{Callable, Type};
 
 use super::generator::{Breakable, Built, Generator};
 
@@ -128,6 +130,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let value = match self.tree.text(name.symbol) {
             "clone" => self.view_cloned(object)?,
             "slice" => self.sliced(object, args)?,
+            "filter" => self.view_of_all(object)?,
             method @ ("reverse" | "sort" | "reorder") => {
                 let elements = self.elements_of(object)?;
                 self.elements_moved(elements, ty, method, args)?;
@@ -139,6 +142,45 @@ impl<'ctx> Generator<'ctx, '_> {
             }
         };
         Ok(Some(value))
+    }
+
+    /// The function that `test` names or is, to call where a lazy view
+    /// is gone through, with the type it is called as.
+    fn picking(&mut self, test: ExprId) -> Built<(StructValue<'ctx>, Callable)> {
+        let callable = self.types.picks_as(test);
+        let callable = callable.expect("the checker gives the function of a lazy view its type");
+        let held = match self.names.function_passed(self.tree, test) {
+            Some(function) => self.lent_function(function, callable)?,
+            None => self.value(test)?,
+        };
+        Ok((held.into_struct_value(), callable))
+    }
+
+    /// Whether the function `held`, a `callable`, picks the element of
+    /// the type `ty` kept at `place`, which has the number `index`.
+    fn picked(
+        &mut self,
+        held: StructValue<'ctx>,
+        callable: Callable,
+        (place, ty): (PointerValue<'ctx>, Type),
+        index: IntValue<'ctx>,
+    ) -> Built<IntValue<'ctx>> {
+        let number = self.context.f64_type();
+        let index = self
+            .builder
+            .build_unsigned_int_to_float(index, number, "number")?;
+        // An object is lent where it is, and any other value is passed
+        // as a copy that the function lets go of.
+        let item: BasicMetadataValueEnum = if self.is_lent(ty) {
+            place.into()
+        } else {
+            let value = self.builder.build_load(self.llvm_type(ty), place, "item")?;
+            self.retain(value, ty)?;
+            value.into()
+        };
+        let picked = self.call_held_with(held, callable, &[item, index.into()])?;
+        let picked = picked.expect("the function of a lazy view gives a `boolean`");
+        Ok(picked.into_int_value())
     }
 
     /// Writes `object.length` for a view.
@@ -189,6 +231,8 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Writes `for (const name of iterable) body` where `iterable` is a
     /// view: its elements do not change in number while the loop runs.
+    /// A lazy view goes through the view it picks from, and its function
+    /// says of each element whether the body runs for it.
     pub(super) fn for_of_view(
         &mut self,
         pattern: PatternId,
@@ -200,7 +244,14 @@ impl<'ctx> Generator<'ctx, '_> {
         let variable = self.names.binding(pattern);
         let variable = variable.expect("the checker accepts only a named loop variable");
         self.enter();
-        let (first, count) = self.elements_of(iterable)?;
+        let picked = self.types.effects().get(&iterable);
+        let picked = picked.and_then(|effect| effect.picked);
+        let from = picked.map_or(iterable, |(from, _)| from);
+        let (first, count) = self.elements_of(from)?;
+        let picks = match picked {
+            Some((_, test)) => Some(self.picking(test)?),
+            None => None,
+        };
         let at = self.room_of(size)?;
         self.builder.build_store(at, size.const_zero())?;
         let function = self.function();
@@ -227,6 +278,12 @@ impl<'ctx> Generator<'ctx, '_> {
         let llvm = self.llvm_type(element);
         // SAFETY: the index is below the number of elements of the view.
         let current = unsafe { self.builder.build_gep(llvm, first, &[index], "element")? };
+        if let Some((held, callable)) = picks {
+            let picked = self.picked(held, callable, (current, element), index)?;
+            let taken = self.context.append_basic_block(function, "picked");
+            self.builder.build_conditional_branch(picked, taken, step)?;
+            self.builder.position_at_end(taken);
+        }
         if self.ownership.borrows(variable) {
             self.variables.insert(variable, current);
         } else {

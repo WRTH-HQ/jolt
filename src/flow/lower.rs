@@ -410,6 +410,12 @@ impl Lowering<'_> {
                     path.fields.push(self.tree.element());
                     path
                 });
+                // types #a-part-of-an-array-is-a-view
+                // The function of a lazy view picks each time round.
+                let picked = self.effects.get(iterable).and_then(|effect| effect.picked);
+                if let Some((_, test)) = picked {
+                    self.picks(test, *iterable, element.clone());
+                }
                 if let Some(name) = variable {
                     if let (VariableKind::Const, Some(path)) = (kind, element.clone()) {
                         let at = *iterable;
@@ -975,10 +981,27 @@ impl Lowering<'_> {
         // objects #classes
         // A method is passed the object it is called on, after what is
         // written between the brackets.
+        // types #a-part-of-an-array-is-a-view
+        // What goes through a lazy view is called on the view it picks
+        // from, and is passed the function that picks first.
+        let picked = self.effects.get(&callee).and_then(|effect| effect.picked);
+        let with_test: Vec<Argument>;
+        let args = match picked {
+            Some((_, test)) => {
+                let test = Argument {
+                    spread: false,
+                    value: test,
+                };
+                with_test = std::iter::once(test).chain(args.iter().cloned()).collect();
+                &with_test[..]
+            }
+            None => args,
+        };
         let receiver = match (self.tree.expr(callee), function) {
             (Expr::Member { object, .. }, Some(method)) => {
+                let object = picked.map_or(*object, |(from, _)| from);
                 let this = self.names.receiver_parameter(self.tree, method);
-                this.map(|(param, _)| (*object, To::Parameter(method, param)))
+                this.map(|(param, _)| (object, To::Parameter(method, param)))
             }
             _ => None,
         };
@@ -1056,6 +1079,43 @@ impl Lowering<'_> {
         }
         self.flow.calls.push(call);
         function.map(|_| self.flow.calls.len() - 1)
+    }
+
+    /// The steps of `test`, the function of a lazy view, picking once
+    /// where `at` goes through the view: it is passed `element`, and the
+    /// variables it uses from around it.
+    // types #a-part-of-an-array-is-a-view
+    fn picks(&mut self, test: ExprId, at: ExprId, element: Option<Path>) {
+        let Some(function) = self.names.function_passed(self.tree, test) else {
+            if let Some(callback) = self.callback(test) {
+                let through = None;
+                self.step(Step::Runs {
+                    callback,
+                    at,
+                    through,
+                });
+            }
+            return;
+        };
+        let mut call = Call {
+            callee: at,
+            function: Some(function),
+            passed: Vec::new(),
+            functions: Vec::new(),
+            passes_on: false,
+            passes_held: false,
+        };
+        let takes_element = !self.tree.function(function).params.is_empty();
+        if let (Some(path), true) = (element, takes_element) {
+            let to = To::Parameter(function, 0);
+            call.passed.push((path.clone(), at, to));
+            self.step(Step::Pass { path, at, to });
+        }
+        self.uses(function, at, &mut call.passed);
+        for (path, at, to) in call.passed.clone() {
+            self.step(Step::Called { path, at, to });
+        }
+        self.flow.calls.push(call);
     }
 
     /// The variable `id` names, when it is a function this function was

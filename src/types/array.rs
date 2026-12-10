@@ -14,7 +14,7 @@ use crate::syntax::{
 use super::checker::{Body, Checker};
 use super::expression::{Call, Side};
 use super::object::Taker;
-use super::ty::{Array, Integer, Type, Writes};
+use super::ty::{Array, Integer, Type, ViewKind};
 
 /// Every array type of a program, each by the type of its elements.
 #[derive(Debug, Default)]
@@ -194,6 +194,10 @@ impl Checker<'_> {
         let found = self.expr(body, object);
         let element = self.elements_of(found);
         self.array_index(body, index);
+        // types #a-part-of-an-array-is-a-view
+        if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
+            return self.not_of_lazy_view(span, "element to read by its number");
+        }
         match (element, self.resolve(found)) {
             (Some(element), _) => self.narrowed(body, id, element),
             (None, Type::Error) => Type::Error,
@@ -253,6 +257,10 @@ impl Checker<'_> {
     /// `ty`: its `length`.
     pub(super) fn array_member(&mut self, ty: Type, name: Name) -> Type {
         let text = self.tree.text(name.symbol);
+        // types #a-part-of-an-array-is-a-view
+        if let Type::View(_, ViewKind::Picks) = self.resolve(ty) {
+            return self.not_of_lazy_view(name.span, &format!("`{text}`"));
+        }
         if text == "length" {
             return Type::Number;
         }
@@ -280,6 +288,13 @@ impl Checker<'_> {
     ) -> Option<Type> {
         let found = self.exprs.get(&object).copied()?;
         // types #a-part-of-an-array-is-a-view
+        if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
+            let call = (id, callee, used);
+            return Some(self.lazy_method_call(body, call, (object, name), args));
+        }
+        if self.tree.text(name.symbol) == "filter" && self.elements_of(found).is_some() {
+            return Some(self.lazy_view(body, (id, callee), (object, name), args));
+        }
         if let Type::View(..) = self.resolve(found) {
             let call = (id, callee, used);
             return Some(self.view_method_call(body, call, (found, name), args));
@@ -298,16 +313,14 @@ impl Checker<'_> {
         // `sort` with nothing to compare with puts strings in order, and
         // is not written in Jolt.
         let is_plain_sort = text == "sort" && args.is_empty();
-        if let (Some(function), false) = (self.names.array_method(name.symbol), is_plain_sort) {
+        // What goes through a lazy view is reached through one.
+        let method = self.names.array_method(name.symbol);
+        let method = method.filter(|_| !text.ends_with("Picked"));
+        if let (Some(function), false) = (method, is_plain_sort) {
             // In JavaScript the result is the array itself, under a
             // second name.
             if text == "sort" && used {
                 return Some(self.unbuilt(span, "the array that `sort` gives back"));
-            }
-            if text == "filter"
-                && !self.gives_copies(name, element, "a view of the elements a function picks")
-            {
-                return Some(Type::Error);
             }
             if let ("reduce", [_]) = (text, args) {
                 return Some(self.unbuilt(span, "`reduce` with no value to start from"));
@@ -390,7 +403,7 @@ impl Checker<'_> {
         let effect = Effect {
             changes: true,
             keeps,
-            views: false,
+            ..Effect::default()
         };
         self.effects.insert(callee, effect);
         self.changed_in_place(body, object);
@@ -488,7 +501,7 @@ impl Checker<'_> {
             // types #a-part-of-an-array-is-a-view
             "slice" => {
                 self.library_arguments(body, id, name, &[number, number], 2, args);
-                self.view_of(array, Writes::No)
+                self.view_of(array, ViewKind::Reads)
             }
             "concat" => {
                 self.library_arguments(body, id, name, &[array].repeat(args.len()), 0, args);
@@ -621,6 +634,10 @@ impl Checker<'_> {
                 Type::Error
             }
         };
+        // types #a-part-of-an-array-is-a-view
+        if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
+            self.lazy_view_gone_through(body, iterable);
+        }
         match (self.tree.pattern(pattern), self.names.binding(pattern)) {
             (Pattern::Name(_), Some(variable)) => {
                 self.variables.insert(variable, element);

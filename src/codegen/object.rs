@@ -378,11 +378,8 @@ impl<'ctx> Generator<'ctx, '_> {
                     return Ok(None);
                 };
                 // objects #classes
-                let receiver = match self.tree.expr(*callee) {
-                    Expr::Member { object, .. } => Some(*object),
-                    _ => None,
-                };
-                let place = self.called_on(function, args, receiver)?;
+                let (receiver, args) = self.called_with(*callee, args);
+                let place = self.called_on(function, &args, receiver)?;
                 let place = place.expect("a borrowed result is a place");
                 Ok(Some((place.into_pointer_value(), self.types.of(id), None)))
             }

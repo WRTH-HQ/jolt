@@ -165,7 +165,7 @@ pub type Methods = HashMap<ExprId, FunctionId>;
 /// What a method of the library does to the object it is called on and to
 /// what it is passed.
 // types #arrays-map-and-set
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Effect {
     /// It changes the object, as `push` changes its array.
     pub changes: bool,
@@ -174,6 +174,11 @@ pub struct Effect {
     /// It gives a view of the object, which borrows it, as `slice` does.
     // types #a-part-of-an-array-is-a-view
     pub views: bool,
+    /// What goes through a lazy view goes through this view, the first
+    /// of the two, and is passed this function, which picks from it,
+    /// ahead of what is written between the brackets.
+    // types #a-part-of-an-array-is-a-view
+    pub picked: Option<(ExprId, ExprId)>,
 }
 
 /// The effect of each call of a method of the library, by what the call

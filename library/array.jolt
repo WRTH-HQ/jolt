@@ -1,8 +1,7 @@
 // The methods of arrays that take a function. Each that only reads is
 // called on an array or on a view of one, which is the view `this` in it,
 // and is compiled for the types it is used with. `find` and `at` give an
-// element where it is, which for an object is a borrow of it. `filter`
-// gives copies, and is used for arrays of numbers and strings alone.
+// element where it is, which for an object is a borrow of it.
 
 declare function jolt_array_order(length: number): number[];
 
@@ -22,18 +21,6 @@ function map<T, U>(this: View<T>, each: (item: T, index: number) => U): U[] {
     index += 1;
   }
   return made;
-}
-
-function filter<T>(this: View<T>, keep: (item: T, index: number) => boolean): T[] {
-  const kept: T[] = [];
-  let index = 0;
-  for (const item of this) {
-    if (keep(item, index)) {
-      kept.push(item.clone());
-    }
-    index += 1;
-  }
-  return kept;
 }
 
 function find<T>(this: View<T>, test: (item: T, index: number) => boolean): T? {
@@ -114,6 +101,145 @@ function reduce<T, A>(
     index += 1;
   }
   return sum;
+}
+
+// What goes through a lazy view, which `filter` gives: each is called on
+// the view the lazy view picks from, and is passed `keep`, the function
+// that picks, ahead of what the call writes. A number that `each` is
+// passed counts the elements picked.
+
+function forEachPicked<T>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  each: (item: T, index: number) => void,
+): void {
+  let index = 0;
+  let picked = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      each(item, picked);
+      picked += 1;
+    }
+    index += 1;
+  }
+}
+
+function mapPicked<T, U>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  each: (item: T, index: number) => U,
+): U[] {
+  const made: U[] = [];
+  let index = 0;
+  let picked = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      made.push(each(item, picked));
+      picked += 1;
+    }
+    index += 1;
+  }
+  return made;
+}
+
+function findPicked<T>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  test: (item: T, index: number) => boolean,
+): T? {
+  let index = 0;
+  let picked = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      if (test(item, picked)) {
+        return item;
+      }
+      picked += 1;
+    }
+    index += 1;
+  }
+  return null;
+}
+
+function somePicked<T>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  test: (item: T, index: number) => boolean,
+): boolean {
+  let index = 0;
+  let picked = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      if (test(item, picked)) {
+        return true;
+      }
+      picked += 1;
+    }
+    index += 1;
+  }
+  return false;
+}
+
+function everyPicked<T>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  test: (item: T, index: number) => boolean,
+): boolean {
+  let index = 0;
+  let picked = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      if (!test(item, picked)) {
+        return false;
+      }
+      picked += 1;
+    }
+    index += 1;
+  }
+  return true;
+}
+
+function reducePicked<T, A>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  join: (sum: A, item: T, index: number) => A,
+  start: A,
+): A {
+  let sum = start;
+  let index = 0;
+  let picked = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      sum = join(sum, item, picked);
+      picked += 1;
+    }
+    index += 1;
+  }
+  return sum;
+}
+
+function countPicked<T>(this: View<T>, keep: (item: T, index: number) => boolean): number {
+  let index = 0;
+  let picked = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      picked += 1;
+    }
+    index += 1;
+  }
+  return picked;
+}
+
+function clonePicked<T>(this: View<T>, keep: (item: T, index: number) => boolean): T[] {
+  const kept: T[] = [];
+  let index = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      kept.push(item.clone());
+    }
+    index += 1;
+  }
+  return kept;
 }
 
 // Puts the elements in the order `compare` asks for: it gives a number

@@ -7,7 +7,7 @@ use crate::source::Span;
 use crate::syntax::{Argument, Expr, ExprId, Name, TypeId, UnaryOp};
 
 use super::checker::{Body, Checker};
-use super::ty::{Type, Writes};
+use super::ty::{Type, ViewKind};
 
 impl Checker<'_> {
     pub(super) fn resolve(&self, ty: Type) -> Type {
@@ -189,12 +189,12 @@ impl Checker<'_> {
             }
             // types #a-part-of-an-array-is-a-view
             // An array is given as a view of all of it.
-            (Type::Array(array), Type::View(viewed, Writes::No)) if array == viewed => {
+            (Type::Array(array), Type::View(viewed, ViewKind::Reads)) if array == viewed => {
                 self.conversions.insert(id, expected);
                 true
             }
             // A `mut` view reads as a view where one is asked for.
-            (Type::View(from, Writes::Yes), Type::View(to, Writes::No)) if from == to => {
+            (Type::View(from, ViewKind::Writes), Type::View(to, ViewKind::Reads)) if from == to => {
                 self.conversions.insert(id, expected);
                 true
             }

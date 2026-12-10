@@ -322,6 +322,27 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result)
     }
 
+    /// Writes a call of the function `held`, a `callable`, with `values`
+    /// as what it is passed.
+    // types #a-part-of-an-array-is-a-view
+    pub(super) fn call_held_with(
+        &mut self,
+        held: StructValue<'ctx>,
+        callable: Callable,
+        values: &[BasicMetadataValueEnum<'ctx>],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let code = self.builder.build_extract_value(held, 0, "code")?;
+        let block = self.builder.build_extract_value(held, 1, "block")?;
+        let values = [values, &[block.into()]].concat();
+        let call = self.builder.build_indirect_call(
+            self.callable_type(callable),
+            code.into_pointer_value(),
+            &values,
+            "",
+        )?;
+        Ok(call.try_as_basic_value().basic())
+    }
+
     /// Writes a call of the function `held`, a `callable`, with `args`.
     fn call_held(
         &mut self,

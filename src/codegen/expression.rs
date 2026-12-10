@@ -808,9 +808,10 @@ impl<'ctx> Generator<'ctx, '_> {
             {
                 Ok(Some(self.text_method(id, *object, *name, args)?))
             }
-            Expr::Member { object, .. } if self.types.methods_called().contains_key(&callee) => {
+            Expr::Member { .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];
-                self.value_called(id, method, args, Some(*object))
+                let (receiver, args) = self.called_with(callee, args);
+                self.value_called(id, method, &args, receiver)
             }
             Expr::Member { object, name, .. } if self.names.definition(*object) == console => {
                 self.console_log(self.tree.text(name.symbol), args)?;
@@ -884,6 +885,32 @@ impl<'ctx> Generator<'ctx, '_> {
         args: &[Argument],
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
         self.called_on(function, args, None)
+    }
+
+    /// The object that a call of the method `callee` names is made on,
+    /// and what it is passed, where it is passed `args` as it is
+    /// written. What goes through a lazy view is called on the view that
+    /// picks from, and is passed the function that picks first.
+    // types #a-part-of-an-array-is-a-view
+    pub(super) fn called_with(
+        &self,
+        callee: ExprId,
+        args: &[Argument],
+    ) -> (Option<ExprId>, Vec<Argument>) {
+        let object = match self.tree.expr(callee) {
+            Expr::Member { object, .. } => Some(*object),
+            _ => None,
+        };
+        let picked = self.types.effects().get(&callee);
+        let Some((from, test)) = picked.and_then(|effect| effect.picked) else {
+            return (object, args.to_vec());
+        };
+        let test = Argument {
+            spread: false,
+            value: test,
+        };
+        let args = std::iter::once(test).chain(args.iter().cloned());
+        (Some(from), args.collect())
     }
 
     /// As `called`, where `function` is a method called on `receiver`

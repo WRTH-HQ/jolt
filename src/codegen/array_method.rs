@@ -25,6 +25,11 @@ impl<'ctx> Generator<'ctx, '_> {
         if text == "slice" {
             return Ok(Some(self.sliced(object, args)?));
         }
+        // A lazy view is the view it picks from, and the function that
+        // picks is passed where it is gone through.
+        if text == "filter" {
+            return Ok(Some(self.view_of_all(object)?));
+        }
         let (place, temporary) = self.object_place(object)?;
         let result = match text {
             "push" | "unshift" => Some(self.elements_added(place, ty, text == "push", args)?),

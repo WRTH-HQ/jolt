@@ -287,9 +287,8 @@ impl Checker<'_> {
             (self.resolve(result), self.tree.expr(id))
         {
             let effect = Effect {
-                changes: false,
-                keeps: false,
                 views: true,
+                ..Effect::default()
             };
             self.effects.insert(*callee, effect);
         }

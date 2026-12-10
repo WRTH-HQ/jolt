@@ -26,7 +26,7 @@ use super::optional::{self, Optionals};
 use super::promise::Promises;
 use super::result::Returns;
 use super::string_set::StringSets;
-use super::ty::{Array, Callable, Enum, Object, Optional, Type, Union, Writes};
+use super::ty::{Array, Callable, Enum, Object, Optional, Type, Union, ViewKind};
 use super::undecided::Decisions;
 use super::union::Unions;
 
@@ -86,6 +86,9 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         wanted_by: HashMap::new(),
         arrays: Arrays::default(),
         effects: Effects::new(),
+        lazy_views: HashMap::new(),
+        lazy_names: HashMap::new(),
+        lazy_tests: HashMap::new(),
         interfaces: Interfaces::default(),
         to_implement: Vec::new(),
         implemented: Vec::new(),
@@ -221,6 +224,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         class_patterns: patterns,
         arrays: checker.arrays,
         effects: checker.effects,
+        lazy_tests: checker.lazy_tests,
         interfaces: checker.interfaces,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
@@ -268,6 +272,9 @@ pub struct Types {
     class_patterns: HashSet<StmtId>,
     arrays: Arrays,
     effects: Effects,
+    /// The type each function that picks for a lazy view is called as.
+    // types #a-part-of-an-array-is-a-view
+    lazy_tests: HashMap<ExprId, Callable>,
     interfaces: Interfaces,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
@@ -413,6 +420,13 @@ impl Types {
     // types #a-part-of-an-array-is-a-view
     pub fn returns_place(&self, function: FunctionId) -> bool {
         self.returns_borrow(function) && !matches!(self.result(function), Type::View(..))
+    }
+
+    /// The type that `test`, the function that picks for a lazy view,
+    /// is called as: with an element and its number, for a `boolean`.
+    // types #a-part-of-an-array-is-a-view
+    pub fn picks_as(&self, test: ExprId) -> Option<Callable> {
+        self.lazy_tests.get(&test).copied()
     }
 
     /// Whether a value of the type `ty` has an array in it, at any depth
@@ -747,6 +761,15 @@ pub(super) struct Checker<'t> {
     /// What each call of a method of the library does, by what the call
     /// names.
     pub effects: Effects,
+    /// Each call of `filter`, with the view it picks from and the
+    /// function that picks.
+    // types #a-part-of-an-array-is-a-view
+    pub lazy_views: HashMap<ExprId, (ExprId, ExprId)>,
+    /// Each `const` that holds a lazy view, with the function that
+    /// picks for it.
+    pub lazy_names: HashMap<VariableId, ExprId>,
+    /// The type each function that picks for a lazy view is called as.
+    pub lazy_tests: HashMap<ExprId, Callable>,
     // objects #interfaces-with-methods
     pub interfaces: Interfaces,
     /// Each class written to implement an interface, with the type of
@@ -1050,7 +1073,7 @@ impl Checker<'_> {
             // types #a-part-of-an-array-is-a-view
             let is_mut = matches!(&param.mode, Some(mode) if mode.node == Mode::Mut);
             let ty = match self.resolve(ty) {
-                Type::View(array, _) if is_mut => Type::View(array, Writes::Yes),
+                Type::View(array, _) if is_mut => Type::View(array, ViewKind::Writes),
                 _ => ty,
             };
             if let Some(variable) = self.names.binding(param.pattern) {
@@ -1081,7 +1104,7 @@ impl Checker<'_> {
             self.view_allowed = false;
             let is_mut = matches!(&receiver.mode, Some(mode) if mode.node == Mode::Mut);
             let ty = match self.resolve(ty) {
-                Type::View(array, _) if is_mut => Type::View(array, Writes::Yes),
+                Type::View(array, _) if is_mut => Type::View(array, ViewKind::Writes),
                 _ => ty,
             };
             self.variables.insert(this, ty);

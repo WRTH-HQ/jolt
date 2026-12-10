@@ -473,6 +473,15 @@ impl Names {
         self.array_methods.get(&name).copied()
     }
 
+    /// The function of the library whose name is `name`, when it is one
+    /// that runs as a method of an array.
+    // types #a-part-of-an-array-is-a-view
+    pub fn array_method_called(&self, tree: &Tree, name: &str) -> Option<FunctionId> {
+        let mut methods = self.array_methods.iter();
+        let found = methods.find(|&(&symbol, _)| tree.text(symbol) == name);
+        found.map(|(_, &function)| function)
+    }
+
     /// The variable that stands for `this` in `function`, when it is a
     /// method or a constructor.
     // objects #classes

@@ -15,7 +15,7 @@ use super::callback::Passing;
 use super::checker::{Body, Checker};
 use super::conversion;
 use super::object::{Taker, Used};
-use super::ty::{Type, Writes};
+use super::ty::{Type, ViewKind};
 
 /// Where a condition is written, which decides the help its error gives.
 #[derive(Debug, Clone, Copy)]
@@ -107,7 +107,7 @@ impl Checker<'_> {
             self.view_kept(self.tree.expr_span(id), "kept");
             return false;
         }
-        if let (Type::View(wanted, Writes::Yes), Type::Array(given) | Type::View(given, _)) =
+        if let (Type::View(wanted, ViewKind::Writes), Type::Array(given) | Type::View(given, _)) =
             (expected, found)
             && wanted == given
         {
@@ -984,8 +984,11 @@ impl Checker<'_> {
                 // types #a-part-of-an-array-is-a-view
                 if let Type::View(_, writes) = self.resolve(found) {
                     match writes {
-                        Writes::Yes => element = self.elements_of(found),
-                        Writes::No => self.element_of_view_assigned(target, *object),
+                        ViewKind::Writes => element = self.elements_of(found),
+                        ViewKind::Reads => self.element_of_view_assigned(target, *object),
+                        ViewKind::Picks => {
+                            self.not_of_lazy_view(span, "element to write by its number");
+                        }
                     }
                 } else if element.is_none() && self.resolve(found) != Type::Error {
                     self.diagnostics
@@ -1274,6 +1277,12 @@ impl Checker<'_> {
                 name,
                 optional: false,
             } if self.tree.text(name.symbol) == "clone" => {
+                let found = self.value(body, *object);
+                // types #a-part-of-an-array-is-a-view
+                if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
+                    let call = (id, callee, used);
+                    return self.lazy_method_call(body, call, (*object, *name), args);
+                }
                 self.clone_of(body, span, *object, *name, args)
             }
             // types #optional
@@ -1651,6 +1660,10 @@ impl Checker<'_> {
             let ty = self.value(body, argument.value);
             // ownership #6
             self.not_for_function("printed", (argument.value, ty));
+            // types #a-part-of-an-array-is-a-view
+            if let Type::View(_, ViewKind::Picks) = self.resolve(ty) {
+                self.lazy_view_not_printed(span);
+            }
             // types #strings
             let printed = self.without_null(ty);
             if self.resolve(printed) == Type::StringPos {

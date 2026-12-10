@@ -15,7 +15,7 @@ use crate::syntax::{
 
 use super::checker::{Body, Checker};
 use super::conversion;
-use super::ty::{Object, Type, Writes};
+use super::ty::{Object, Type, ViewKind};
 
 /// One field of an object type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1368,8 +1368,9 @@ impl Checker<'_> {
             Type::View(array, writes) => {
                 let element = self.type_text(self.arrays.element(array));
                 match writes {
-                    Writes::No => format!("View<{element}>"),
-                    Writes::Yes => format!("mut View<{element}>"),
+                    ViewKind::Reads => format!("View<{element}>"),
+                    ViewKind::Writes => format!("mut View<{element}>"),
+                    ViewKind::Picks => format!("lazy View<{element}>"),
                 }
             }
             // types #arrays-map-and-set
