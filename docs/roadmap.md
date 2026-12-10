@@ -249,10 +249,10 @@ An interface with methods can be declared, and `implements` is checked:
 the class has each field and method with the same types, and no method of
 it changes or keeps more than the interface says. A function declared in
 the module takes an object of any class the interface fits as a parameter:
-it is compiled once for each class it is called with. Not built: an
-interface with methods as the type of anything else, such as a parameter
-of a method or of a closure, a variable, a field, a result or a `Box`, and
-an interface that extends another.
+it is compiled once for each class it is called with. An interface can
+extend others. Not built: an interface with methods as the type of
+anything else, such as a parameter of a method or of a closure, a
+variable, a field, a result or a `Box`.
 
 Cleanup with `[Symbol.dispose]` is built for an object that a variable
 holds, on its own, in a `T?`, in a union or in a `Result`: the cleanup runs
@@ -353,13 +353,14 @@ classes of an error apart. `try` and `catch` are checked together with
 Of the generics, a function declared in the module and a class can have
 type parameters: each is checked as it is written, with a type parameter
 as a type nothing is known of, and compiled once for each set of types it
-is used with. A type parameter is used as the type of a parameter, of a
+is used with. A `type` and an interface with fields alone can have them
+too, as in `type Pair<A, B> = { first: A; second: B }`. A type parameter is used as the type of a parameter, of a
 field or of a result, on its own, as `T?`, in a function type, in a
 `Result` and as a type of a generic class, and one of a function can
-extend an interface or an object type. Not built: an interface or a type
-with type parameters, type parameters on a method or a closure, `extends`
-on a type parameter of a class, a default on a type parameter, a `static`
-member of a generic class, the interfaces the language has of its own such
+extend an interface or an object type. Not built: an interface with
+methods and type parameters, type parameters on a method or a closure,
+`extends` on a type parameter of a class or of a type, a default on a type
+parameter, a `static` member of a generic class, the interfaces the language has of its own such
 as `Equatable` and `Copy`, and a type parameter inside any other type.
 
 A module-level `const` is worked out while compiling: the compiler runs
