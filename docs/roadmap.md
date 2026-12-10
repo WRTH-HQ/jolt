@@ -325,11 +325,11 @@ place, and nothing that breaks one of them is accepted.
   printed or compared together with a value that changes it; and `&&=` or
   `||=` gives an object.
 
-Of the errors, `Result<T, E>`, `Ok`, `Err`, `try`, `catch` with a value or
-with a block, a `Result` left unused, `panic` and a `main` that returns a
-`Result` are built, and so is `instanceof`, which tells the classes of an
-error apart. Not built are `catch` with an arrow function, `try` together
-with `await`, and `isolate`.
+Of the errors, `Result<T, E>`, `Ok`, `Err`, `try`, `catch` with a value,
+a block or an arrow, a `Result` left unused, `panic` and a `main` that
+returns a `Result` are built, and so is `instanceof`, which tells the
+classes of an error apart. `try` and `catch` are checked together with
+`await`, as tasks are: nothing runs them yet. Not built is `isolate`.
 
 A module-level `const` is built from literals, operators and the constants
 above it. One made by a call, one that holds an object and one that joins
