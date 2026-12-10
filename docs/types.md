@@ -760,8 +760,10 @@ interface Reading {
 - **The start of an array changes as its end does.** `shift()` takes the
   first element off and gives it, or `null` for an array with none, and
   `unshift(a, b)` puts elements in front and gives the new length.
-  `reverse()` turns the order of the elements around, and `sort()` puts
-  an array of strings in order. Both change the array itself.
+  `reverse()` turns the order of the elements around, and `sort` puts
+  them in order: an array of strings with no argument, and any array
+  with a function that compares two elements. Both change the array
+  itself.
 - **`at(i)` gives the element with that number, or `null`** where the
   array has none. A number below zero counts back from the end, so
   `a.at(-1)` is the last element.
