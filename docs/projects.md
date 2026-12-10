@@ -332,6 +332,7 @@ FAIL rejects text
 | `std/net`      | TCP and UDP sockets                                        |
 | `std/time`     | Clocks, durations, `sleep`, `timeout`                      |
 | `std/os`       | Arguments, environment, exit, signals, child processes     |
+| `std/random`   | [`random`](types.md#numbers)                               |
 | `std/json`     | Parse into and print from typed values                     |
 | `std/test`     | `test`, `expect`                                           |
 | `std/mem`      | `Ptr`, allocators (`unsafe` packages only)                 |

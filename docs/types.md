@@ -171,11 +171,18 @@ console.log(gain);                // 0.1
 - **`Math` has the functions and the numbers it has in JavaScript.**
   `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`,
   `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`,
-  `atan`, `atan2`, `hypot`, `min`, `max` and `random`, with `PI`, `E` and
+  `atan`, `atan2`, `hypot`, `min` and `max`, with `PI`, `E` and
   the other numbers `Math` holds. Each takes numbers and gives a `number`.
   `Math.round` gives the whole number above for a number halfway between
   two, and `min` and `max` take one number or more. `Number` holds
   `MAX_SAFE_INTEGER`, `EPSILON` and its other numbers.
+- **A random number comes from `std/random`, and `Math` has no `random`.**
+  Every function of `Math` gives the same number for the same arguments.
+  A random number is a different one at each call, so the file that asks
+  for one says so where it imports: `import { random } from "std/random"`.
+  `random()` gives a `number` from 0 up to 1, and never 1.
+  `Math.random()` is the compile error `unknown-member`, whose help names
+  the import.
 
 ```ts
 const price = number.parse("19.9");
