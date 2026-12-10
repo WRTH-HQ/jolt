@@ -354,10 +354,12 @@ Of the generics, a function declared in the module can have type
 parameters: it is checked as it is written, with a type parameter as a type
 nothing is known of, and compiled once for each set of types it is called
 with. A type parameter is used as the type of a parameter or of the result,
-on its own, as `T?`, in a function type and in a `Result`. Not built: a
-class, an interface or a type with type parameters, type parameters on a
-method or a closure, `extends` and a default on a type parameter, and a
-type parameter inside any other type.
+on its own, as `T?`, in a function type and in a `Result`, and it can
+extend an interface or an object type. Not built: a class, an interface or
+a type with type parameters, type parameters on a method or a closure, a
+default on a type parameter, the interfaces the language has of its own
+such as `Equatable` and `Copy`, and a type parameter inside any other
+type.
 
 A module-level `const` is built from literals, operators and the constants
 above it. One made by a call, one that holds an object and one that joins
