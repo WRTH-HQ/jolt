@@ -846,6 +846,20 @@ interface Reading {
   them in order: an array of strings with no argument, and any array
   with a function that compares two elements. Both change the array
   itself.
+- **`sort` and `reverse` make no new array.** Called on an array with a
+  name they give nothing back: `const sorted = names.sort()` is the
+  compile error `no-value`, for `sorted` would be a second name for
+  `names`. The help is to sort in a statement of its own, or to sort a
+  copy. Called on an array with no name they give that array on, so
+  `names.clone().sort()` is a sorted copy and
+  `line.split(",").sort().reverse()` is one array all the way.
+- **`...` in an array puts the elements of another array in**, as in
+  `[0, ...numbers, 9]`. Numbers and strings are copied, from an array or
+  from a view, and what they come from stays as it is. Objects move, so
+  the array they come from is used up, and a view of objects is not
+  spread: `[...users.clone()]` keeps `users`. `concat` follows the same
+  rule: `a.concat(b)` on arrays of objects uses up `a` and `b`.
+  `[...text]` has the characters of a string, as `text.split("")` does.
 - **`at(i)` gives the element with that number, or `null`** where the
   array has none. A number below zero counts back from the end, so
   `a.at(-1)` is the last element.
