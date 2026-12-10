@@ -757,6 +757,17 @@ interface Reading {
   all the elements of an array are one place: taking one object out of an
   array uses the array up, and a `const` declared with `a[i]` borrows from
   the array, which cannot change while that name is in use.
+- **The start of an array changes as its end does.** `shift()` takes the
+  first element off and gives it, or `null` for an array with none, and
+  `unshift(a, b)` puts elements in front and gives the new length.
+  `reverse()` turns the order of the elements around, and `sort()` puts
+  an array of strings in order. Both change the array itself.
+- **`at(i)` gives the element with that number, or `null`** where the
+  array has none. A number below zero counts back from the end, so
+  `a.at(-1)` is the last element.
+- **`includes`, `indexOf` and `lastIndexOf` compare by contents**, as
+  `===` does, so an object equal to the one looked for is found.
+  `includes` finds a `NaN` as well, as in JavaScript.
 - **`join(between)` gives the elements as one string**, with `between`
   or a comma between them. The elements are strings, numbers or
   `boolean`s. An array of anything else has no text to join, and
