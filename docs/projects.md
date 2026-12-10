@@ -252,6 +252,33 @@ test("gives up after the time limit", async () => {
 });
 ```
 
+- **A test is a call of `test` at the top of a test file**, with the name
+  of the test and the function that is the test. The tests of a file run
+  in the order they are written. In any other file such a call is a
+  compile error, like every statement at the top of a module.
+- **`expect(value)` holds a value against what it should be.**
+  `toBe(expected)` and `toEqual(expected)` both pass when the two are
+  equal as `===` says, which compares what objects hold. `expect` copies
+  the value, so the test still has it.
+- **A test fails when one of its checks does**, and goes on to its end.
+  Each failed check writes what was expected and what was there.
+- **`jolt test` runs the test files it is given**, and the ones under a
+  folder it is given, or under the current folder when it is given
+  nothing. Folders whose name starts with a dot, `target` and
+  `node_modules` are left out. Its exit code is 0 when every test of
+  every file passed.
+
+```
+$ jolt test
+config.test.jolt
+ok   accepts a valid port
+FAIL rejects text
+  expected: false
+  received: true
+2 tests, 1 failed
+1 file, 1 failed
+```
+
 ## The standard library
 
 | Module         | Contains                                                   |
