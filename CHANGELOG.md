@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.27
+
+`slice` now gives a view of an array in place of a copy, for every type of
+element: a `View<T>` is where the part starts and how many elements it
+has, and nothing is allocated. A view has `length`, `[i]`, `for...of`,
+`slice` and `clone()`, is taken by a parameter typed `View<T>`, and
+borrows its array: the array cannot change in length while the view is in
+use. A view cannot be stored or returned, and `.clone()` gives an array of
+its own.
+
+feat:
+- give a View<T> from slice (fb2570f)
+
+test:
+- cover slice as a view and what a view borrows (c9a4e0a)
+
+docs:
+- make slice give a view of any array (00eb72b)
+- mark slice as a view built (4900ffb)
+
 ## v0.4.26
 
 A value that holds an array can now be compared with `null`, as in `if
