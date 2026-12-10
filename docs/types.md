@@ -480,6 +480,12 @@ function area(s: Shape): number {
 - **Any such field tells them apart.** Where each object has both `kind`
   with a string of its own and `ok` as `true` or `false`, either one is read
   at any time, and a check on either narrows.
+- **Objects of classes are told apart by `instanceof`**, and need no such
+  field. `e instanceof ParseError` narrows `e` to a `ParseError` where it
+  holds, and to the rest of the union where it does not. Asking about a
+  class the value can never be is a compile error. Where a union holds
+  objects of classes beside plain ones, the field that tells the plain ones
+  apart is read once `instanceof` has shown that the value is of no class.
 - **A field that every object has with one type is read and assigned at
   any time too.** Where each object of `Shape` has `id: number`, `s.id` is a
   `number` before any check. A field that only some of them have, or that
