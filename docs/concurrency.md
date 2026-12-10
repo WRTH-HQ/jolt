@@ -62,6 +62,11 @@ async function quadruple(n: number): Promise<number> {
 A closure can be `async` as well: `const job = async () => { ... }`. A call
 of it by its name starts a task as a call of an `async` function does.
 
+What a task gives is delivered after its call has ended, so it is never a
+borrow. A parameter that an `async` function returns moves into the
+function: the caller gives the object up, also where it awaits the call,
+and gets it back as the result.
+
 A `Promise<T>`, or a `Promise<T>?`, is the type of a parameter, a result or a
 variable. A promise has no text and nothing to compare, so printing one,
 joining it into a string and `===` are compile errors.

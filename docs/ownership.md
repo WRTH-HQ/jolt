@@ -380,7 +380,10 @@ function getOrGuest(reg: Registry, id: u64): User {
   delivered after the call has ended, so it cannot point into an argument.
 - **A temporary lives as long as the local that borrows from it.** In
   `const first = loadUsers()[0]`, the array returned by `loadUsers()` is
-  kept until `first` is last used.
+  kept until `first` is last used. An object made for a call whose result
+  can be a part of it, as in `older(makeUser(), ann)`, is kept until the
+  block the call stands in ends. The function that made it owns it, so
+  the result cannot be returned or stored.
 
 ## Rule 4: a borrow never goes into a field or a collection
 
