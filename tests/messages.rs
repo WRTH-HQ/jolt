@@ -4979,3 +4979,48 @@ error[type-arguments]: `identity` takes 1 type argument, and 2 are given
 ";
     assert_eq!(found, expected);
 }
+
+// objects #generics
+#[test]
+fn a_type_that_lacks_what_a_type_parameter_extends_says_what() {
+    let found = messages(
+        "\
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = \"circle\";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+class Dot {
+  name = \"dot\";
+}
+
+function describe<T extends Shape>(shape: T): string {
+  return shape.name + \" of area \" + shape.area();
+}
+
+function main() {
+  console.log(describe(new Dot()));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `T` of `describe` extends `Shape`, and this call uses it with a `Dot`
+  --> main.jolt:25:15
+   |
+25 |   console.log(describe(new Dot()));
+   |               ^^^^^^^^ `T` is `Dot` in this call
+   |
+help: `Dot` has no method `area`
+";
+    assert_eq!(found, expected);
+}

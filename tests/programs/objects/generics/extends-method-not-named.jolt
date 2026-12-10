@@ -1,0 +1,24 @@
+// objects #generics: a generic function calls a method that what its type parameter extends does not name
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+function sides<T extends Shape>(shape: T): number {
+  // error: unknown-member
+  return shape.sides();
+}
+
+function main() {
+  console.log(sides(new Circle(1)));
+}

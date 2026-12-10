@@ -1,0 +1,24 @@
+// objects #generics: a value of a type parameter that extends an interface has the methods and fields of the interface
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+function describe<T extends Shape>(shape: T): string {
+  return shape.name + " of area " + shape.area();
+}
+
+function main() {
+  // prints: circle of area 12
+  console.log(describe(new Circle(2)));
+}

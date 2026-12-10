@@ -1,0 +1,26 @@
+// objects #generics: a result of a type parameter that extends an interface is of the type the call passed
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+function larger<T extends Shape>(first: T, second: T): T {
+  return first.area() > second.area() ? first : second;
+}
+
+function main() {
+  const first = new Circle(1);
+  const second = new Circle(2);
+  // prints: 2
+  console.log(larger(first, second).radius);
+}
