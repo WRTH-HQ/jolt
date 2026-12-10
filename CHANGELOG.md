@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.0
+
+Milestone 3 starts with classes. A class with fields, a constructor and
+methods is made with `new`, is a type of its own, and its methods are
+checked against the ownership rules with `this` as the object they are
+called on. `private` and `readonly` are checked, and a constructor has to
+give every field a value before it uses `this`.
+
+feat:
+- build fields, constructors, new and methods (e9fa503)
+
+test:
+- constructors, methods, private and readonly (2f2a845)
+
+docs:
+- how a constructor and a method are checked (e456ab4)
+- classes are started (fa3524f)
+
 ## v0.2.28
 
 Milestone 2, ownership, is finished with this release. It fixes a result
