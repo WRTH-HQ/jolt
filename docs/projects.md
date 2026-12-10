@@ -68,7 +68,7 @@ all Jolt code looks the same.
 
 ```ts
 // before
-import {readFile} from "std/fs"
+import {readText} from "std/fs"
 function total(items:Item[],tax:number):number{
   let sum=0
   for(const item of items){sum+=item.price*(item.count)}
@@ -76,7 +76,7 @@ function total(items:Item[],tax:number):number{
 }
 
 // after
-import { readFile } from "std/fs";
+import { readText } from "std/fs";
 function total(items: Item[], tax: number): number {
   let sum = 0;
   for (const item of items) {
@@ -128,7 +128,7 @@ export function parsePort(text: string): Result<u16, ParseError> { ... }
 ```ts
 // main.jolt
 import { Config, parsePort } from "./config";
-import { readFile, IoError } from "std/fs";
+import { readText, IoError } from "std/fs";
 import { Server } from "http";
 ```
 
@@ -172,12 +172,12 @@ needs it, or wrapped in a `Shared<T>` and handed out.
 ## The program entry
 
 ```ts
-import { readFile, IoError } from "std/fs";
+import { readText, IoError } from "std/fs";
 import { args } from "std/os";
 
 function main(): Result<void, IoError> {
   const path = args().at(0) ?? "README.md";
-  const text = try readFile(path);
+  const text = try readText(path);
   console.log(`${text.byteLength} bytes`);
   return Ok();
 }
@@ -337,26 +337,40 @@ FAIL rejects text
 | `std/test`     | `test`, `expect`                                           |
 | `std/mem`      | `Ptr`, allocators (`unsafe` packages only)                 |
 
-`std/fs` reads and writes a file whole, and waits for the system while it
-does: its functions are called with no `await`.
+`std/fs` reads and writes a file whole, as text, and waits for the system
+while it does: its functions are called with no `await`.
 
 ```ts
-import { readFile, writeFile, exists, IoError } from "std/fs";
+import { readText, writeText, exists, IoError } from "std/fs";
 
 function copy(from: string, to: string): Result<void, IoError> {
-  const text = try readFile(from);
-  try writeFile(to, text);
+  const text = try readText(from);
+  try writeText(to, text);
   return Ok();
 }
 ```
 
-- `readFile(path)` gives the text of the file, a `Result<string, IoError>`.
+- `readText(path)` gives the text of the file, a `Result<string, IoError>`.
   A file that holds something other than text is an error.
-- `writeFile(path, text)` makes the file hold `text` and nothing else, and
+- `writeText(path, text)` makes the file hold `text` and nothing else, and
   gives a `Result<void, IoError>`.
 - `exists(path)` says whether there is a file or a folder at `path`.
-- An `IoError` has the `path` that was asked for and the `message` the
-  system gave.
+- An `IoError` has the `path` that was asked for, a `kind`, and the
+  `message` the system gave. The `kind` is what a program decides by, and
+  the `message` is for a person to read:
+
+  | `kind` | The failure |
+  | ------ | ----------- |
+  | `"not-found"` | Nothing is at the path, or a folder on the way to it is not there |
+  | `"denied"` | The system does not let the program read or write there |
+  | `"not-text"` | The file was read, and what it holds is not text |
+  | `"other"` | Anything else, such as a path that names a folder |
+
+- **The names say what the functions do**, which is not what the
+  functions of the same job do in Node: they wait, and they deal in text.
+  `readFile` and `writeFile` are no part of `std/fs`, and importing one is
+  the compile error `unknown-name`, whose help names the function to
+  import.
 
 Method names follow JavaScript where a JavaScript equivalent exists: `push`,
 `map`, `filter`, `includes`, `startsWith`, `padStart`, `Map.get`, `Set.has`.

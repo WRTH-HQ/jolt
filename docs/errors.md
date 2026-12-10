@@ -40,7 +40,7 @@ current function now; otherwise give me the value.
 
 ```ts
 function readConfig(path: string): Result<Config, IoError | ParseError> {
-  const text = try fs.readFile(path);
+  const text = try fs.readText(path);
   const config = try parseConfig(text);
   return Ok(config);
 }

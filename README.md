@@ -18,7 +18,7 @@ databases, drivers, runtimes.
 ## A first look
 
 ```ts
-import { readFile, IoError } from "std/fs";
+import { readText, IoError } from "std/fs";
 import { args } from "std/os";
 
 type Entry = { word: string; count: number };
@@ -36,7 +36,7 @@ function countWords(text: string): Map<string, number> {
 
 function main(): Result<void, IoError> {
   const path = args().at(0) ?? "README.md";
-  const text = try readFile(path);
+  const text = try readText(path);
 
   const entries: Entry[] = [];
   for (const [word, count] of countWords(text)) entries.push({ word, count });
