@@ -1,0 +1,22 @@
+// objects #generics: a class with a type parameter is made for two types, each with fields and methods of that type
+class Box<T> {
+  constructor(public value: T) {}
+
+  get(): T {
+    return this.value;
+  }
+
+  set(mut this, value: T): void {
+    this.value = value;
+  }
+}
+
+function main() {
+  const count = new Box(5);
+  const text = new Box("five");
+  count.set(count.get() + 1);
+  // prints: 6 five
+  console.log(count.get(), text.get());
+  // prints: Box { value: 6 } Box { value: 'five' }
+  console.log(count, text);
+}

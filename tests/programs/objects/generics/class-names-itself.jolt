@@ -1,0 +1,14 @@
+// objects #generics: a method of a generic class takes and returns the class with its own type parameter
+class Counter<T> {
+  constructor(public held: T, public count: number) {}
+
+  next(held: T): Counter<T> {
+    return new Counter(held, this.count + 1);
+  }
+}
+
+function main() {
+  const counter = new Counter("c", 1).next("d");
+  // prints: d 2
+  console.log(counter.held, counter.count);
+}

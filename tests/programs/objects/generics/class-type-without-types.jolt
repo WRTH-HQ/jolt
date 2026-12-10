@@ -1,0 +1,18 @@
+// objects #generics: the type of a generic class is written without its types
+class Box<T> {
+  constructor(public value: T) {}
+
+  get(): T {
+    return this.value;
+  }
+
+  set(mut this, value: T): void {
+    this.value = value;
+  }
+}
+
+function main() {
+  // error: type-arguments
+  const box: Box = new Box(1);
+  console.log(box);
+}

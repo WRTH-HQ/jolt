@@ -1,0 +1,18 @@
+// objects #generics: a generic class made for one type is given where it is asked for with another
+class Box<T> {
+  constructor(public value: T) {}
+
+  get(): T {
+    return this.value;
+  }
+
+  set(mut this, value: T): void {
+    this.value = value;
+  }
+}
+
+function main() {
+  // error: type-mismatch
+  const box: Box<string> = new Box(1);
+  console.log(box);
+}

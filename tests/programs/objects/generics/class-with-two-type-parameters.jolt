@@ -1,0 +1,10 @@
+// objects #generics: a class has two type parameters
+class Pair<A, B> {
+  constructor(public first: A, public second: B) {}
+}
+
+function main() {
+  const pair = new Pair(1, "one");
+  // prints: 1 one
+  console.log(pair.first, pair.second);
+}

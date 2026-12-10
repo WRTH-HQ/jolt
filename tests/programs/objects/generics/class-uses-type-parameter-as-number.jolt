@@ -1,0 +1,13 @@
+// objects #generics: a method of a generic class multiplies a field of the type of its type parameter
+class Box<T> {
+  constructor(public value: T) {}
+
+  double(): number {
+    // error: invalid-operand
+    return this.value * 2;
+  }
+}
+
+function main() {
+  console.log(new Box(2).double());
+}

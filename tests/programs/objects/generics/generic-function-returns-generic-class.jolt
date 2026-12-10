@@ -1,0 +1,21 @@
+// objects #generics: a generic function returns a generic class of its own type parameter
+class Box<T> {
+  constructor(public value: T) {}
+
+  get(): T {
+    return this.value;
+  }
+
+  set(mut this, value: T): void {
+    this.value = value;
+  }
+}
+
+function wrap<T>(value: T): Box<T> {
+  return new Box(value);
+}
+
+function main() {
+  // prints: w 2
+  console.log(wrap("w").get(), wrap(2).value);
+}

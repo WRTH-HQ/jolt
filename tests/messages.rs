@@ -5024,3 +5024,67 @@ help: `Dot` has no method `area`
 ";
     assert_eq!(found, expected);
 }
+
+// objects #generics
+#[test]
+fn a_generic_class_of_another_type_is_named_with_its_types() {
+    let found = messages(
+        "\
+class Box<T> {
+  constructor(public value: T) {}
+
+  get(): T {
+    return this.value;
+  }
+
+  set(mut this, value: T): void {
+    this.value = value;
+  }
+}
+
+function main() {
+  const box: Box<string> = new Box(1);
+  console.log(box);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `Box<string>`, found a `Box<number>`
+  --> main.jolt:14:28
+   |
+14 |   const box: Box<string> = new Box(1);
+   |              ----------- `box` is declared as a `Box<string>`
+   |                            ^^^^^^^^^^ this is a `Box<number>`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #generics
+#[test]
+fn new_that_does_not_say_a_type_parameter_says_how_to_write_it() {
+    let found = messages(
+        "\
+class Empty<T> {
+  count = 0;
+}
+
+function main() {
+  const empty = new Empty();
+  console.log(empty.count);
+}
+",
+    );
+    let expected = "\
+error[type-arguments]: this call does not say what `T` is
+ --> main.jolt:6:21
+  |
+1 | class Empty<T> {
+  |             - `T` is declared here
+ ...
+6 |   const empty = new Empty();
+  |                     ^^^^^ no argument of the call has the type `T`
+  |
+help: write the type after the name, as in `new Empty<number>(...)`
+";
+    assert_eq!(found, expected);
+}
