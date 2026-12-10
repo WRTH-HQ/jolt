@@ -92,7 +92,9 @@ console.log([1, 2, 3], ["a"]);  // [1, 2, 3] ["a"]
 - **An object of a class has the name of its class in front**, as in
   `Point { x: 1, y: 2 }`. One with no fields is `Point {}`. Private fields
   are written like the others.
-- **An array is `[a, b, c]`**, and `[]` with no elements.
+- **An array is `[a, b, c]`**, and `[]` with no elements. A
+  [view](types.md#a-part-of-an-array-is-a-view) is written as an array
+  of its elements.
 - **A `Map` is `Map { "a" => 1, "b" => 2 }` and a `Set` is `Set { 1, 2 }`**,
   in the order they keep. With nothing in them they are `Map {}` and
   `Set {}`.

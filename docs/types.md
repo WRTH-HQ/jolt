@@ -854,8 +854,8 @@ interface Reading {
   and `reduce` takes the value to start from after the function.
 - **`filter` and `find` give the elements a function picks.** For an array
   of numbers or strings `filter` gives a new array and `find` gives the
-  element or `null`. For an array of objects they give
-  [views](#methods-that-give-part-of-an-array).
+  element or `null`. See [a part of an array is a
+  view](#a-part-of-an-array-is-a-view).
 - **`join(between)` gives the elements as one string**, with `between`
   or a comma between them. The elements are strings, numbers or
   `boolean`s. An array of anything else has no text to join, and
@@ -895,47 +895,75 @@ interface Reading {
   first if there is none. It is the JavaScript method of the same name, and
   it is how grouping is written: `groups.getOrInsert(k, []).push(x)`.
 
-### Methods that give part of an array
+### A part of an array is a view
 
-In TypeScript `filter` and `slice` build a new array that holds the same
-objects as the old one. Jolt gives the same result under the ownership
-rules. What comes back depends on what the method is called on:
-
-| Called on | Elements | Result |
-| --------- | -------- | ------ |
-| A variable or field | Numbers, strings, other copied types | A new array, copied, as in TypeScript |
-| A variable or field | Objects | A `View<T>`: the chosen objects, still owned by the original array |
-| The result of a call, such as `loadUsers()` or `users.drain()` | Anything | A new array that owns the chosen elements; the rest are freed |
+`slice` gives a part of an array without copying it. What it gives is a
+`View<T>`: where the part starts in the array, and how many elements it
+has. Nothing is allocated, whatever the elements are.
 
 ```ts
-const adults = users.filter((u) => u.age >= 18);   // View<User>: the adults, still inside `users`
-console.log(adults.length, adults[0].name);
-for (const u of adults) u.verified = true;         // changes the users in `users`, as in TypeScript
-const names = adults.map((u) => u.name);           // string[]
+const numbers = [1, 2, 3, 4, 5];
+const middle = numbers.slice(1, 4);          // View<number>: 2, 3, 4, where they are in `numbers`
+console.log(middle.length, middle[0]);       // 3 2
+for (const n of middle) console.log(n);      // 2, 3, 4
+const copy = numbers.slice(1, 4).clone();    // number[]: a new array of the three
 
-this.adults = adults;         // error: a view borrows from `users` and cannot be stored
-                              // help: `adults.map((u) => u.clone())` to store copies
-
-const active = loadUsers().filter((u) => u.active);         // User[]: nothing else holds the loaded array
-this.users = this.users.drain().filter((u) => u.active);    // keeps the active ones, frees the rest
+function total(part: View<number>): number {
+  let sum = 0;
+  for (const n of part) sum += n;
+  return sum;
+}
+total(middle);                               // 9
+total(numbers);                              // 15: an array is given as a view of all of it
 ```
 
-A view is the same thing `buffer.view(a, b)` gives (see
-[low-level programming](low-level.md)), and it is a value that holds a
-borrow:
+- **`slice(from, to)` gives the elements from `from` up to `to`**, and
+  `slice(from)` the ones up to the end. A number below zero counts back
+  from the end, and a number past an end is that end. Where `to` is not
+  after `from`, the view has no elements.
+- **A view has `length`, `[i]`, `for...of`, `slice` and `clone()`.**
+  `[i]` and `for...of` give each element where it is in the array.
+  `slice` gives a smaller view of the same array. `clone()` gives a `T[]`
+  that holds copies and has nothing to do with the array any more. The
+  methods that change an array, such as `push`, `pop` and `sort`, are no
+  methods of a view: a call of one is the compile error `unknown-member`.
+- **A view borrows the array.** While the view is in use, the array
+  cannot change in length, be given a new value or be moved: `push`,
+  `pop`, `shift` and `unshift` on it are the compile error
+  `borrowed-while-changed`, and so is passing it to a function that
+  changes it. An element of the array can be given a new value, and the
+  view shows it. A view made and used in one expression is in use until
+  all of the expression is worked out.
+- **A view does not write.** `part[0] = 99` is the compile error
+  `not-assignable`, whose help gives the two ways on: `.clone()` for an
+  array of its own, or a `mut` view, which writes to the array. A field
+  of an object reached through a view is changed as through any second
+  name: `for (const u of users.slice(0, 3)) u.seen = true`.
+- **A view is held by a `const` or a parameter, or used where it is
+  made.** It cannot be stored: giving one to a `let`, a field or an
+  element, or returning one, is the compile error `moved-out-of-borrow`,
+  whose help offers `.clone()`. `View<T>` is written as the type of a
+  parameter or of a `const`, and anywhere else is the same error.
+- **A view of an array with no name cannot be kept past its statement.**
+  In `const top = load().slice(0, 3)` the array that `load()` gives is
+  freed when the statement ends, so nothing would be left to view: the
+  compile error `view-of-unnamed-array`, with the two fixes, to name the
+  array first or to add `.clone()`. Used in the statement that makes it, as in
+  `total(load().slice(0, 3))`, such a view is fine.
+- **Where a `View<T>` is asked for, a `T[]` is given as it is**: a view
+  of all of it.
+- **A view is printed as an array of its elements.**
 
-- It has `length`, indexing, `for...of` and the methods that only read:
-  `map`, `forEach`, `find`, `some`, `every`, `reduce`, `includes`, `join`,
-  `filter`, `slice`.
-- It has no `push`, `pop`, `sort`, `reverse` or `splice`. `toSorted(cmp)`
-  and `toReversed()` give a view in the new order and leave the original
-  alone, so the TypeScript idiom `users.slice().sort(cmp)` is written
-  `users.toSorted(cmp)`.
-- While it is in use, the original array cannot be changed in length.
-- It can be a local, an argument or a result. It cannot be stored.
-- A view from `filter` or `toSorted` holds one pointer per element, which is
-  what the TypeScript array holds too. A view from `slice` holds a start and
-  a length.
+`filter` and `find` are older than this rule and still follow the one
+before it, until they are rebuilt on views:
+
+| Called on | Elements | Result of `filter` |
+| --------- | -------- | ------------------ |
+| A variable or field | Numbers, strings, other copied types | A new array, copied |
+| A variable or field | Objects | Not built |
+
+A view is the same thing `buffer.view(a, b)` gives (see
+[low-level programming](low-level.md)).
 
 `[...a, ...b]` and `a.concat(b)` build a real array, so for arrays of
 objects they take the elements and use up `a` and `b`. See "moving out of
