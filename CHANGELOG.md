@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.38
+
+`Map` and `Set` are gone through with `for...of`: one name for each value
+of a `Set`, and `[key, value]` for each entry of a `Map`, where the two
+names stand for what the `Map` keeps, so a value is changed in place and
+no pair is built. `getOrInsert` makes grouping one line, as in
+`groups.getOrInsert(key, []).push(item)`, and `NaN` is a key like any
+other. A key that is changed where its collection keeps it used to be lost
+in the hash table; that is now the compile error `key-changed`, and a
+collection cannot be changed inside a loop through it.
+
+feat:
+- loop through Map and Set, add getOrInsert, guard keys (ec3e3d3)
+
+test:
+- cover loops, getOrInsert, NaN keys and the key rule (c7d5304)
+
+docs:
+- go through a Map and a Set, and keep keys as they are (a78f2b9)
+- mark the rest of Map and Set built (a40c5c5)
+
 ## v0.4.37
 
 Arrays gain three things. `...` in an array puts the elements of another
