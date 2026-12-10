@@ -9,6 +9,7 @@ mod bug;
 mod closure;
 mod console;
 mod fs;
+mod hash;
 mod integer;
 mod math;
 mod memory;
@@ -33,6 +34,7 @@ pub use console::{
     jolt_console_log_integer, jolt_console_log_number, jolt_console_log_shown,
     jolt_console_log_space, jolt_console_log_string, jolt_console_log_unsigned,
 };
+pub use hash::{jolt_hash_both, jolt_hash_integer, jolt_hash_number, jolt_hash_string};
 pub use integer::jolt_integer_power;
 pub use memory::jolt_end;
 pub use number::jolt_number_power;

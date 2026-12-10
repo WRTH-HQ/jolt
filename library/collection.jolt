@@ -1,33 +1,131 @@
 // `Map` and `Set`, which every program has under those names. Each keeps
 // what it is given in the order it came, and compares keys by what they
 // hold, as `===` does. `get` gives a value where the `Map` keeps it, and
-// `keys` and `values` give views of them where they are kept.
+// `keys` and `values` give views of them where they are kept. A key is
+// found through a hash table, so `has`, `get`, `set` and `add` look at a
+// few entries however many there are.
+
+// The hash table of a `Map` or a `Set`. The entries themselves are kept
+// by their owner, in the order they came, and are known here by their
+// number in that order. `hashes` has the hash of each. `table` has a
+// slot for each place a hash can lead to: 0 while the slot is free, or
+// the number of an entry plus one. An entry sits in the slot its hash
+// leads to, or in the first free one after it, so a key is looked for
+// from its slot on, up to a free one. The table has a power of two of
+// slots, and at most three in four are taken.
+class Slots {
+  private hashes: u64[] = [];
+  private table: isize[] = [];
+  private size: isize = 0;
+
+  // The slot to look in first for an entry with this hash. There is one
+  // only while the table has an entry.
+  first(hash: u64): isize {
+    return (hash & ((this.size - 1) as u64)) as isize;
+  }
+
+  // The slot to look in after `slot`.
+  after(slot: isize): isize {
+    const next = slot + 1;
+    return next === this.size ? 0 : next;
+  }
+
+  // The number of the entry in `slot` when it has this hash, -1 when
+  // the slot is free, and -2 when its entry has another hash.
+  entry(slot: isize, hash: u64): isize {
+    const at = this.table[slot] - 1;
+    if (at < 0 || this.hashes[at] === hash) {
+      return at;
+    }
+    return -2;
+  }
+
+  private place(at: isize): void {
+    let slot = this.first(this.hashes[at]);
+    while (this.table[slot] !== 0) {
+      slot = this.after(slot);
+    }
+    this.table[slot] = at + 1;
+  }
+
+  private placeAll(): void {
+    let at: isize = 0;
+    while (at < this.hashes.length) {
+      this.place(at);
+      at += 1;
+    }
+  }
+
+  // Takes in the entry that comes after the ones there are.
+  add(hash: u64): void {
+    this.hashes.push(hash);
+    const held = this.hashes.length as isize;
+    if (held * 4 <= this.size * 3) {
+      this.place(held - 1);
+      return;
+    }
+    this.size = this.size === 0 ? 8 : this.size * 2;
+    this.table = [];
+    while (this.table.length < this.size) {
+      this.table.push(0);
+    }
+    this.placeAll();
+  }
+
+  // Forgets the entry `at`. The ones after it are each one number down.
+  remove(at: isize): void {
+    let from = at;
+    while (from + 1 < this.hashes.length) {
+      this.hashes[from] = this.hashes[from + 1];
+      from += 1;
+    }
+    this.hashes.pop();
+    let slot: isize = 0;
+    while (slot < this.size) {
+      this.table[slot] = 0;
+      slot += 1;
+    }
+    this.placeAll();
+  }
+
+  clear(): void {
+    this.hashes = [];
+    this.table = [];
+    this.size = 0;
+  }
+}
 
 export class Map<K, V> {
   private held: K[] = [];
   private kept: V[] = [];
+  private slots: Slots = new Slots();
 
   get size(): number {
     return this.held.length;
   }
 
-  private find(key: K): isize? {
-    let at: isize = 0;
-    for (const known of this.held) {
-      if (known === key) {
+  private find(key: K, hash: u64): isize? {
+    if (this.held.length === 0) {
+      return null;
+    }
+    let slot = this.slots.first(hash);
+    let at = this.slots.entry(slot, hash);
+    while (at !== -1) {
+      if (at >= 0 && this.held[at] === key) {
         return at;
       }
-      at += 1;
+      slot = this.slots.after(slot);
+      at = this.slots.entry(slot, hash);
     }
     return null;
   }
 
   has(key: K): boolean {
-    return this.find(key) !== null;
+    return this.find(key, key.hash()) !== null;
   }
 
   get(key: K): V? {
-    const at = this.find(key);
+    const at = this.find(key, key.hash());
     if (at === null) {
       return null;
     }
@@ -35,20 +133,23 @@ export class Map<K, V> {
   }
 
   set(key: K, value: V): void {
-    const at = this.find(key);
+    const hash = key.hash();
+    const at = this.find(key, hash);
     if (at === null) {
       this.held.push(key);
       this.kept.push(value);
+      this.slots.add(hash);
     } else {
       this.kept[at] = value;
     }
   }
 
   delete(key: K): boolean {
-    const at = this.find(key);
+    const at = this.find(key, key.hash());
     if (at === null) {
       return false;
     }
+    this.slots.remove(at);
     const held: K[] = [];
     const kept: V[] = [];
     let index: isize = 0;
@@ -69,6 +170,7 @@ export class Map<K, V> {
   clear(): void {
     this.held = [];
     this.kept = [];
+    this.slots.clear();
   }
 
   forEach(each: (value: V, key: K) => void): void {
@@ -90,37 +192,46 @@ export class Map<K, V> {
 
 export class Set<T> {
   private held: T[] = [];
+  private slots: Slots = new Slots();
 
   get size(): number {
     return this.held.length;
   }
 
-  private find(value: T): isize? {
-    let at: isize = 0;
-    for (const known of this.held) {
-      if (known === value) {
+  private find(value: T, hash: u64): isize? {
+    if (this.held.length === 0) {
+      return null;
+    }
+    let slot = this.slots.first(hash);
+    let at = this.slots.entry(slot, hash);
+    while (at !== -1) {
+      if (at >= 0 && this.held[at] === value) {
         return at;
       }
-      at += 1;
+      slot = this.slots.after(slot);
+      at = this.slots.entry(slot, hash);
     }
     return null;
   }
 
   has(value: T): boolean {
-    return this.find(value) !== null;
+    return this.find(value, value.hash()) !== null;
   }
 
   add(value: T): void {
-    if (this.find(value) === null) {
+    const hash = value.hash();
+    if (this.find(value, hash) === null) {
       this.held.push(value);
+      this.slots.add(hash);
     }
   }
 
   delete(value: T): boolean {
-    const at = this.find(value);
+    const at = this.find(value, value.hash());
     if (at === null) {
       return false;
     }
+    this.slots.remove(at);
     const held: T[] = [];
     let index: isize = 0;
     while (this.held.length > 0) {
@@ -136,6 +247,7 @@ export class Set<T> {
 
   clear(): void {
     this.held = [];
+    this.slots.clear();
   }
 
   forEach(each: (value: T) => void): void {

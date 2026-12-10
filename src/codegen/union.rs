@@ -6,7 +6,7 @@ use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use crate::syntax::{ExprId, Name};
-use crate::types::{Kind, Type, Union};
+use crate::types::{Integer, Kind, Type, Union};
 
 use super::generator::{Built, Generator};
 
@@ -377,6 +377,34 @@ impl<'ctx> Generator<'ctx, '_> {
         let result = self.builder.build_phi(self.context.bool_type(), "equal")?;
         result.add_incoming(&[(&differ, start), (&same, compare_end)]);
         Ok(result.as_basic_value().into_int_value())
+    }
+
+    /// Writes the hash of `value`, of the union type `ty`: made from
+    /// which type it holds and the hash of the value as that type.
+    // types #arrays-map-and-set
+    pub(super) fn union_hash(
+        &mut self,
+        ty: Type,
+        value: BasicValueEnum<'ctx>,
+    ) -> Built<IntValue<'ctx>> {
+        let word = self.context.i64_type();
+        let tag = self.held_tag(value)?;
+        let tag = self
+            .builder
+            .build_int_z_extend_or_bit_cast(tag, word, "tag")?;
+        let result = Some((Type::Integer(Integer::U64), word.const_zero().into()));
+        let inside = self.by_member(
+            value,
+            ty,
+            result,
+            |_, _| false,
+            |generator, inside, member| {
+                let hash = generator.hash_of(member, inside)?;
+                Ok(Some(hash.into()))
+            },
+        )?;
+        let inside = inside.expect("asked for a result");
+        self.hashed(self.runtime.hash_both, &[tag.into(), inside.into()])
     }
 
     /// Runs `write` on the value a union holds, with its type.

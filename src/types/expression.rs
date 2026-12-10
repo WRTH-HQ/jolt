@@ -15,7 +15,7 @@ use super::callback::Passing;
 use super::checker::{Body, Checker};
 use super::conversion;
 use super::object::{Taker, Used};
-use super::ty::{Type, ViewKind};
+use super::ty::{Integer, Type, ViewKind};
 
 /// Where a condition is written, which decides the help its error gives.
 #[derive(Debug, Clone, Copy)]
@@ -1298,6 +1298,21 @@ impl Checker<'_> {
                 name,
                 optional: false,
             } if self.tree.text(name.symbol) == "div" => self.div(body, span, *object, *name, args),
+            // types #arrays-map-and-set
+            // The library finds a key by its hash, which every value
+            // that is compared with `===` has.
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if self.tree.text(name.symbol) == "hash"
+                && args.is_empty()
+                && self.tree.library_at(name.span.start).is_some() =>
+            {
+                self.value(body, *object);
+                self.hashes.insert(id);
+                Type::Integer(Integer::U64)
+            }
             // objects #classes
             Expr::Member {
                 object,

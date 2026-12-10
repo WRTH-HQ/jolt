@@ -89,6 +89,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         lazy_views: HashMap::new(),
         lazy_names: HashMap::new(),
         lazy_tests: HashMap::new(),
+        hashes: HashSet::new(),
         interfaces: Interfaces::default(),
         to_implement: Vec::new(),
         implemented: Vec::new(),
@@ -225,6 +226,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         arrays: checker.arrays,
         effects: checker.effects,
         lazy_tests: checker.lazy_tests,
+        hashes: checker.hashes,
         interfaces: checker.interfaces,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
@@ -275,6 +277,9 @@ pub struct Types {
     /// The type each function that picks for a lazy view is called as.
     // types #a-part-of-an-array-is-a-view
     lazy_tests: HashMap<ExprId, Callable>,
+    /// Each call that gives the hash of the value it is made on.
+    // types #arrays-map-and-set
+    hashes: HashSet<ExprId>,
     interfaces: Interfaces,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
@@ -427,6 +432,13 @@ impl Types {
     // types #a-part-of-an-array-is-a-view
     pub fn picks_as(&self, test: ExprId) -> Option<Callable> {
         self.lazy_tests.get(&test).copied()
+    }
+
+    /// Whether `call` gives the hash of the value it is made on: the
+    /// number a `Map` and a `Set` find a key by.
+    // types #arrays-map-and-set
+    pub fn is_hash(&self, call: ExprId) -> bool {
+        self.hashes.contains(&call)
     }
 
     /// Whether a value of the type `ty` has an array in it, at any depth
@@ -770,6 +782,9 @@ pub(super) struct Checker<'t> {
     pub lazy_names: HashMap<VariableId, ExprId>,
     /// The type each function that picks for a lazy view is called as.
     pub lazy_tests: HashMap<ExprId, Callable>,
+    /// Each call that gives the hash of the value it is made on.
+    // types #arrays-map-and-set
+    pub hashes: HashSet<ExprId>,
     // objects #interfaces-with-methods
     pub interfaces: Interfaces,
     /// Each class written to implement an interface, with the type of

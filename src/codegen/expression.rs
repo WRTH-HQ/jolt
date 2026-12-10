@@ -776,6 +776,10 @@ impl<'ctx> Generator<'ctx, '_> {
             {
                 self.array_method(id, *object, *name, args)
             }
+            // types #arrays-map-and-set
+            Expr::Member { object, .. } if self.types.is_hash(id) => {
+                Ok(Some(self.hash_called(*object)?))
+            }
             // types #a-part-of-an-array-is-a-view
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::View(..))
