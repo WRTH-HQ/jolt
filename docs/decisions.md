@@ -16,17 +16,23 @@ garbage collector, and run close to the speed of Rust.
 
 Every decision below is tested against these five, in this order.
 
-1. **It looks like TypeScript.** If TypeScript has a syntax for something,
-   Jolt uses it.
-2. **Differences are compile errors.** Where Jolt cannot behave like
-   TypeScript, the code must fail to compile with a message that says what to
-   write instead. The same code must never silently do something else. The
-   known exceptions are listed under
-   [where the same code differs](#where-the-same-code-still-differs).
+1. **A TypeScript developer is welcome, and Jolt is its own language.**
+   Jolt uses TypeScript's syntax, and the method names that developer types
+   from memory: `map`, `filter`, `push`, `split`, `trim`, `includes`,
+   `Map`, `Set`, `Math`, `console`. That is all "looks like TypeScript"
+   means. Jolt is a low-level language. It does not copy Node's runtime or
+   JavaScript's historical quirks, and it hides nothing that a high-level
+   language hides: no allocation, no global state, and no failure inside a
+   value.
+2. **A familiar spelling that would behave differently is a compile
+   error**, with a message that says what to write instead. The same code
+   must never silently do something else. The known exceptions are listed
+   under [where the same code differs](#where-the-same-code-still-differs).
 3. **Safe by default.** Memory bugs, data races and leaked resources are
    prevented by the compiler. The escape hatch is opt-in per package.
 4. **Costs are visible.** Heap allocation always shows in a type name, and
-   objects are never copied unless the code says `.clone()`.
+   objects are never copied unless the code says `.clone()`. A part of
+   something is a borrow of it, not a copy.
 5. **One way to do each thing.** A small language is easier to learn than a
    flexible one.
 
@@ -54,6 +60,38 @@ These are fixed. Later design work builds on them and does not reopen them.
 | Compiler architecture | Deep modules connected by queries, and one implementation of each piece of logic. See [roadmap](roadmap.md#deep-modules-connected-by-queries) |
 | Compiler messages | As exact as the Rust compiler's: what is wrong, where, the other places involved, and the fix. Written in Jolt's own terms; a message never mentions another language. See [roadmap](roadmap.md#compiler-messages) |
 | Versions        | `0.M.R`: `M` is the milestone, `R` counts releases inside it. `1.0.0` is not tied to a milestone: the owner declares it when the language is stable. See [roadmap](roadmap.md#versions) |
+| What "looks like TypeScript" means | TypeScript's syntax and the method names a TypeScript developer types from memory, and nothing more. Jolt is its own low-level language: no copy of Node's runtime, none of JavaScript's historical quirks, no hidden allocation, no hidden global state, no failure hidden inside a value. A familiar spelling that would behave differently is a compile error with a fix. See [the library, corrected](#the-library-corrected) |
+
+### The library, corrected
+
+The owner's correction to what step 4 built, after its first version
+followed Node too closely. Each row is applied in a release of its own, and
+[the roadmap](roadmap.md#where-the-work-stands) says which are built. Until
+a row is built, the rows under [designer decisions](#designer-decisions)
+that it replaces say what the compiler does.
+
+| Area | Decision |
+| ---- | -------- |
+| Program arguments | `args()` from `std/os` gives the arguments alone, and `program()` the path of the program. There is no list with the tool and the program in front. `process.argv` is a compile error whose help names `args()` |
+| Text to number | `number.parse(text)` gives a `number?`, and `i32.parse(text)`, `u8.parse(text, 16)` and the other sized types a `T?`. The whole string must be the number: no spaces, no text after it, no empty string, and a whole number that does not fit its type is `null`. A `T?` and not a `Result`, because there is one way to fail and `??` gives a default. `Number(x)`, `parseInt` and `parseFloat` are compile errors that name the new call |
+| No `process` | Arguments, exit and environment come from an import: `args`, `program`, `exit` and `env` in `std/os`. There is no `process` name, and any `process.x` is a compile error that names the import |
+| `console` | Jolt's print and log, there with no import. `console.log` writes a line to standard output and `console.error` one to standard error. `console.warn`, `console.info`, `console.debug` and `console.trace` write log lines with a level, `trace` the lowest, and no stack trace. `debug` and `trace` are off unless `JOLT_LOG` turns them on. Arguments are always worked out |
+| Values as text | A simple, stable format of Jolt's own, and not the text Node's inspector writes: one line, a value written the way it is written in code. `Map`, `Set`, `Ok` and `Err` print in it |
+| A part of an array | A view, never a copy. `slice` gives a `View<T>` for every element type, with no allocation. `filter` gives a lazy view, which has no `length` and no `[i]`, and has `count()`. `find`, `at` and `Map.get` give the element where it is. The original cannot change length or be replaced while a view is in use. A copy is asked for with `.clone()` |
+| Writing through a view | Needs a `mut` view, written with `mut` in front of the expression that makes it: `const part = mut numbers.slice(1, 3)`. Without it, `part[0] = 99` is a compile error whose help offers `.clone()` or a `mut` view. A `mut` view is exclusive: while it is in use the original is neither read nor written through another name. Changing a field of an object reached through a view needs no `mut`, as for any second name |
+| A view of an array with no name | Cannot be kept past its statement: a compile error, with the fix to name the array first or add `.clone()` |
+| `NaN` and `Infinity` | Not names on their own. `Number.NaN`, `Number.POSITIVE_INFINITY` and `Number.NEGATIVE_INFINITY` stay, and the bare names are a compile error with that fix |
+| `Math.random` | Keeps state the program cannot see, so it is `random` from `std/random`, and `Math.random()` is a compile error with that fix |
+| `std/fs` | `readText(path)`, `writeText(path, text)` and `exists(path)`: names of their own for functions that wait and deal in text. `readFile` and `writeFile` are a compile error on import, with the fix. An `IoError` has a `kind`, one of `"not-found"`, `"denied"`, `"not-text"` and `"other"` |
+| A number as text | One text wherever a number is written, and `-0` is written `-0`. `toFixed` always writes fixed digits |
+| Counts | A count that is not a whole number from zero up is the bug `invalid-count`: `repeat(2.9)`, `padStart(3.5)`, `first(-2)`, `toFixed(1.5)`. `at(-1)` and `slice(-2)` go on counting from the end |
+| `Math.round` | Stays as it is, a number halfway between two going to the one above, as Jolt's own rule |
+| A part of a string | Shares the bytes of the string it is cut from: `slice`, `trim`, `split`, `first`, `last` and `charAt` copy nothing |
+| `Map.keys`, `Map.values`, `Set.values` | Views, not new arrays |
+| `expect(value)` | Borrows the value |
+| `sort` with a function | One working buffer inside the runtime, which the docs name |
+| `Map` and `Set` | Find a key through a hash table |
+| Kept | The array and string method names, `Map`, `Set`, `Math`, `test` and `expect`, `toFixed`, and the differences already there: `indexOf` gives `null`, `sort()` needs a function for numbers, `replace` does not read `$&`, `StringPos`, `reduce` needs a value to start from |
 
 ## The `mut`, `own` and `ref` question
 

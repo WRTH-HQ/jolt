@@ -1,9 +1,10 @@
 # Jolt
 
-Status: early. Programs made of numbers, strings, functions, objects,
-unions, enums and values that may be `null` are type-checked, compiled to
-native code and run. Ownership checking, arrays, classes, generics, the
-standard library and concurrency are still to come.
+Status: early. Programs with objects, classes, generics, `Result`, arrays,
+strings, `Map`, `Set`, files and tests are checked for types and
+ownership, compiled to native code and run. The library is being
+[corrected](docs/decisions.md#the-library-corrected) to be Jolt's own, and
+concurrency is still to come.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
@@ -52,13 +53,18 @@ larger: no garbage collector runs, the file's memory is released the moment
 
 ## Principles
 
-1. **It looks like TypeScript.**
-2. **Differences are compile errors**, never the same code quietly doing
-   something else. The few exceptions are
+1. **A TypeScript developer is welcome, and Jolt is its own language.**
+   TypeScript's syntax and the method names you type from memory, on a
+   low-level language that copies neither Node's runtime nor JavaScript's
+   quirks.
+2. **A familiar spelling that would behave differently is a compile
+   error** with a fix, never the same code quietly doing something else.
+   The few exceptions are
    [listed](docs/decisions.md#where-the-same-code-still-differs).
 3. **Safe by default.** The escape hatch is opt-in per package.
 4. **Costs are visible.** Heap allocation shows in a type name; objects are
-   copied only by `.clone()`.
+   copied only by `.clone()`; no hidden allocation, global state or
+   failure.
 5. **One way to do each thing.**
 
 ## The documents

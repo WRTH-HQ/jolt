@@ -211,7 +211,14 @@ are built. Of step 4, the library, every part its row names is built, and
 `examples/words.jolt` is the command-line tool that row asks for: it
 reads a file named on the command line, counts its words in a `Map`,
 sorts them and prints the most frequent. What the parts still lack is
-listed after each. Arrays are built with
+listed after each.
+
+The first version of the library followed Node where it should have been
+Jolt's own. [The correction](decisions.md#the-library-corrected) is
+applied one row at a time, and none of its rows is built yet: what follows
+describes the library as it is built now.
+
+Arrays are built with
 `[...]`, `length`, an element by its number, `push`, `pop`, `shift`,
 `unshift`, `reverse`, `sort`, `at`, `includes`, `indexOf`,
 `lastIndexOf`, `join`, `clone`, `for...of` and printing, with `slice` and
