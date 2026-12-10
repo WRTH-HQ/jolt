@@ -4,27 +4,48 @@ declare function jolt_fs_read(path: string): string?;
 declare function jolt_fs_write(path: string, text: string): boolean;
 declare function jolt_fs_exists(path: string): boolean;
 declare function jolt_fs_error(): string;
+declare function jolt_fs_error_kind(): number;
 
-// What went wrong with a file: the path that was asked for, and what the
-// system said about it.
+// What went wrong with a file: the path that was asked for, which kind of
+// failure it was, and what the system said about it.
 export class IoError {
-  constructor(public path: string, public message: string) {}
+  constructor(
+    public path: string,
+    public kind: "not-found" | "denied" | "not-text" | "other",
+    public message: string,
+  ) {}
+}
+
+// The error for what went wrong last with the file at `path`.
+function failed(path: string): IoError {
+  const kind = jolt_fs_error_kind();
+  const message = jolt_fs_error();
+  if (kind === 1) {
+    return new IoError(path, "not-found", message);
+  }
+  if (kind === 2) {
+    return new IoError(path, "denied", message);
+  }
+  if (kind === 3) {
+    return new IoError(path, "not-text", message);
+  }
+  return new IoError(path, "other", message);
 }
 
 // The whole of a file as a string. An error for a file that cannot be
 // read, or that holds something other than text.
-export function readFile(path: string): Result<string, IoError> {
+export function readText(path: string): Result<string, IoError> {
   const text = jolt_fs_read(path);
   if (text === null) {
-    return Err(new IoError(path, jolt_fs_error()));
+    return Err(failed(path));
   }
   return Ok(text);
 }
 
 // Makes the file at `path` hold `text` and nothing else.
-export function writeFile(path: string, text: string): Result<void, IoError> {
+export function writeText(path: string, text: string): Result<void, IoError> {
   if (!jolt_fs_write(path, text)) {
-    return Err(new IoError(path, jolt_fs_error()));
+    return Err(failed(path));
   }
   return Ok();
 }

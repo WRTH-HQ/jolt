@@ -2,7 +2,7 @@
 //
 //   jolt run examples/words.jolt README.md 5
 
-import { readFile, IoError } from "std/fs";
+import { readText, IoError } from "std/fs";
 import { args, exit } from "std/os";
 
 type Count = { word: string; times: number };
@@ -59,7 +59,7 @@ function main(): Result<void, IoError> {
     usage();
     return Ok();
   }
-  const text = try readFile(path);
+  const text = try readText(path);
   const words = wordsOf(text);
   const counts = counted(words);
   console.log(`${words.length} words, ${counts.length} different`);

@@ -12,7 +12,8 @@ use crate::syntax::{
 
 use super::scope::{Found, Scopes};
 use super::table::{
-    Definition, Generic, Global, GlobalType, Names, TypeDefinition, Variable, written_in_place_of,
+    Definition, Generic, Global, GlobalType, Names, TypeDefinition, Variable, imported_in_place_of,
+    written_in_place_of,
 };
 
 /// Looks up every name in `tree`.
@@ -246,12 +247,21 @@ impl Resolver<'_> {
                     }
                     None => {
                         let text = self.tree.text(imported.name.symbol);
-                        self.names.diagnostics.push(Diagnostic::new(
+                        let diagnostic = Diagnostic::new(
                             ErrorName::UnknownName,
                             format!("`{library}` has no `{text}`"),
                             imported.name.span,
                             format!("not exported by `{library}`"),
-                        ));
+                        );
+                        let diagnostic = match imported_in_place_of(library, text) {
+                            Some(help) => diagnostic.with_help(help.to_owned()),
+                            None => diagnostic,
+                        };
+                        self.names.diagnostics.push(diagnostic);
+                        // The name is declared all the same, so its uses
+                        // are not reported one by one.
+                        self.declare(named, Definition::Item(stmt), true);
+                        self.declare_type(named, TypeDefinition::Item(stmt));
                     }
                 }
             }

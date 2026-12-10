@@ -99,6 +99,23 @@ pub(super) fn written_in_place_of(name: &str) -> Option<&'static str> {
     }
 }
 
+/// What to import from the module `library` in place of `name`, a name
+/// that a program may reach for and that the module does not have.
+// projects #the-standard-library
+pub(super) fn imported_in_place_of(library: &str, name: &str) -> Option<&'static str> {
+    match (library, name) {
+        ("std/fs", "readFile") => Some(
+            "`readText(path)` gives the whole of a file as text, a `Result<string, IoError>`, \
+             and waits for it: import `readText`",
+        ),
+        ("std/fs", "writeFile") => Some(
+            "`writeText(path, text)` makes a file hold a text, gives a `Result<void, \
+             IoError>`, and waits for it: import `writeText`",
+        ),
+        _ => None,
+    }
+}
+
 impl Global {
     pub(super) fn from_text(text: &str) -> Option<Self> {
         let entry = GLOBALS.iter().find(|(name, _)| *name == text);
