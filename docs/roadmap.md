@@ -216,7 +216,8 @@ listed after each.
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
 applied one row at a time. Built so far: program arguments, text to
-number, and no `process`. What follows
+number, no `process`, and `console` with its levels and Jolt's own format
+for values. What follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -245,7 +246,7 @@ imports between the files of a program are not built. `std/test` has
 `has`, `get`, `set`, `add`, `delete`, `clear`, `forEach`, `keys` and
 `values`. They look for a key by comparing it with each one they hold: a
 table that finds a key at once is not built, and neither are `for...of`
-through one, `entries`, `getOrInsert`, printing one, `NaN` as a key, and
+through one, `entries`, `getOrInsert`, `NaN` as a key, and
 `get` and `values` on a `Map` whose values are objects.
 
 Of what [step 2](#what-step-2-leaves) and [step 3](#what-step-3-leaves)
