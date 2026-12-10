@@ -376,7 +376,16 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
 - **Whether an argument is read, changed or kept is worked out per compiled
   type**, like everything else about generic code.
 - **You can only use what the constraint promises.** `item === target` needs
-  `T extends Equatable`; `a < b` needs `T extends Comparable`.
+  `T extends Equatable`; `a < b` needs `T extends Comparable`. With no
+  constraint, a value of type `T` can be passed on, kept and returned, and
+  nothing else: `value.name` and `a + b` are compile errors in the function
+  itself, whatever it is called with.
+- **A call says what each type parameter is.** It is the type of an
+  argument passed where the parameter has that type, as in `identity(5)`,
+  or what a function that is passed returns, as in
+  `apply(4, (n: number) => n * 2)`. A whole-number literal makes it a
+  `number`. Where no argument says it, it is written after the name:
+  `make<string>()`.
 
 ### Built-in interfaces
 
