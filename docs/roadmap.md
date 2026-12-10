@@ -209,7 +209,7 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 Step 0, syntax, step 1, core, step 2, ownership, and step 3, abstraction,
 are built. Step 4, the library, is under way: arrays are built with
 `[...]`, `length`, an element by its number, `push`, `pop`, `shift`,
-`unshift`, `reverse`, `sort` for strings, `at`, `includes`, `indexOf`,
+`unshift`, `reverse`, `sort`, `at`, `includes`, `indexOf`,
 `lastIndexOf`, `join`, `clone`, `for...of` and printing, with `slice` and
 `concat` for arrays of numbers and strings. The methods that take a
 function are written in Jolt, in `library/array.jolt`: `forEach`, `map`,
@@ -223,8 +223,7 @@ and `parseInt`, and text from a value with `String`, `toString` and
 what the program was started with, and `process.exit` ends it. The modules
 of the library are written in Jolt, in `library/`, and `std/fs` is the
 first: `readFile`, `writeFile`, `exists` and `IoError`, reached with
-`import`. `sort` with a
-function that compares, views of arrays of objects, what `reverse` and
+`import`. Views of arrays of objects, what `reverse` and
 `sort` give back, arrays of objects with a cleanup, comparing arrays,
 imports between the files of a program are not built. `std/test` has
 `test` and `expect` with `toBe` and `toEqual`, and `jolt test` runs the
