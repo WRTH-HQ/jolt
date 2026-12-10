@@ -107,6 +107,10 @@ console.log("user", user, 1);   // user { name: 'ada', age: 36, nickname: null }
 - **Three objects deep.** An object, the objects in its fields and the
   objects in theirs are written out. One further in is written as
   `[Object]`, unless it has no fields.
+- **An object of a class has the name of its class in front**, as in
+  `Point { x: 1, y: 2 }`, and counts the name towards the width of its
+  line. One with no fields is `Point {}`, and one too deep to be written
+  out is `[Point]`. Private fields are written like the others.
 - **Long strings.** A string too long for its line that has line breaks in
   it is written as one piece for each of its lines, joined by `+`. Of a
   string of more than 10,000 characters, the first 10,000 are written, and
