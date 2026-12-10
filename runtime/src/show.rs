@@ -31,6 +31,9 @@ struct Open {
     fields: Vec<String>,
     /// The name of the field whose value comes next, as it is written.
     name: String,
+    /// The name of the class the object is of, when it is of one. It is
+    /// written before the `{`.
+    class: String,
 }
 
 impl Shown {
@@ -52,7 +55,7 @@ impl Shown {
 
     fn close(&mut self) {
         let object = self.open.pop().expect("an object is open");
-        let text = object_text(&object.fields, self.indentation());
+        let text = object_text(&object.class, &object.fields, self.indentation());
         self.add(text);
     }
 }
@@ -64,22 +67,28 @@ fn length(text: &str) -> usize {
 }
 
 /// An object with these fields, whose first line starts `indentation`
-/// spaces in.
-fn object_text(fields: &[String], indentation: usize) -> String {
+/// spaces in. `class` is the name of its class, or empty for a plain
+/// object.
+fn object_text(class: &str, fields: &[String], indentation: usize) -> String {
+    let named = if class.is_empty() {
+        String::new()
+    } else {
+        format!("{class} ")
+    };
     if fields.is_empty() {
-        return "{}".to_owned();
+        return format!("{named}{{}}");
     }
-    let mut width = 2 * fields.len() + indentation + 11;
+    let mut width = 2 * fields.len() + indentation + 11 + length(&named);
     let fits = fields.iter().all(|field| {
         width += length(field);
         width <= LINE
     });
     if fits && fields.iter().all(|field| !field.contains('\n')) {
-        return format!("{{ {} }}", fields.join(", "));
+        return format!("{named}{{ {} }}", fields.join(", "));
     }
     let line = format!("\n{}", " ".repeat(indentation));
     let between = format!(",{line}  ");
-    format!("{{{line}  {}{line}}}", fields.join(&between))
+    format!("{named}{{{line}  {}{line}}}", fields.join(&between))
 }
 
 /// A field's name as it is written: as it is when it is a plain word, and
@@ -175,6 +184,40 @@ pub extern "C" fn jolt_shown_new() -> *mut Shown {
 pub unsafe extern "C" fn jolt_shown_open(shown: *mut Shown) {
     // SAFETY: the caller promises `shown` is live.
     unsafe { (*shown).open.push(Open::default()) };
+}
+
+/// Says that the object opened last is of the class `name`.
+///
+/// # Safety
+///
+/// `shown` must come from [`jolt_shown_new`], not be finished and have an
+/// object open, and `name` must be a live string of `length` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_shown_class(shown: *mut Shown, name: *const u8, length: usize) {
+    // SAFETY: the caller promises `name` is a live string of that length.
+    let name = String::from_utf8_lossy(unsafe { string::bytes(name, length) });
+    // SAFETY: the caller promises `shown` is live.
+    let object = unsafe { (*shown).open.last_mut() };
+    object.expect("an object is open").class = name.into_owned();
+}
+
+/// Adds an object of the class `name` that is too deep inside the
+/// outermost one to be written out.
+///
+/// # Safety
+///
+/// `shown` must come from [`jolt_shown_new`] and not be finished, and
+/// `name` must be a live string of `length` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_shown_add_hidden_class(
+    shown: *mut Shown,
+    name: *const u8,
+    length: usize,
+) {
+    // SAFETY: the caller promises `name` is a live string of that length.
+    let name = String::from_utf8_lossy(unsafe { string::bytes(name, length) });
+    // SAFETY: the caller promises `shown` is live.
+    unsafe { (*shown).add(format!("[{name}]")) };
 }
 
 /// Names the field whose value comes next.
@@ -307,18 +350,29 @@ mod tests {
     #[test]
     fn an_object_goes_over_several_lines_past_the_width() {
         let field = |length: usize| format!("a: '{}'", "x".repeat(length - 5));
-        assert_eq!(object_text(&[], 0), "{}");
-        assert_eq!(object_text(&["x: 1".to_owned()], 0), "{ x: 1 }");
-        let widest = object_text(&[field(67)], 0);
+        assert_eq!(object_text("Point", &[], 0), "Point {}");
+        assert_eq!(
+            object_text("Point", &["x: 1".to_owned()], 0),
+            "Point { x: 1 }"
+        );
+        assert!(object_text("Point", &[field(62)], 0).contains('\n'));
+        assert!(!object_text("Point", &[field(61)], 0).contains('\n'));
+        assert_eq!(object_text("", &[], 0), "{}");
+        assert_eq!(object_text("", &["x: 1".to_owned()], 0), "{ x: 1 }");
+        let widest = object_text("", &[field(67)], 0);
         assert_eq!(widest.len(), 71);
         assert!(!widest.contains('\n'));
         assert_eq!(
-            object_text(&[field(68)], 0),
+            object_text("", &[field(68)], 0),
             format!("{{\n  {}\n}}", field(68))
         );
-        assert!(object_text(&[field(66)], 2).contains('\n'));
+        assert!(object_text("", &[field(66)], 2).contains('\n'));
         assert_eq!(
-            object_text(&["a: 1".to_owned(), "b: {\n    c: 2\n  }".to_owned()], 0),
+            object_text(
+                "",
+                &["a: 1".to_owned(), "b: {\n    c: 2\n  }".to_owned()],
+                0
+            ),
             "{\n  a: 1,\n  b: {\n    c: 2\n  }\n}"
         );
     }

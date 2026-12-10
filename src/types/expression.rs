@@ -1292,10 +1292,6 @@ impl Checker<'_> {
             let ty = self.value(body, argument.value);
             // ownership #6
             self.not_for_function("printed", (argument.value, ty));
-            // objects #printing
-            if self.holds_class(ty) {
-                self.unbuilt(span, "printing an object of a class");
-            }
         }
         if let [first, _, ..] = args {
             self.no_format_in_log(method, first.value);

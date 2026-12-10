@@ -555,10 +555,32 @@ impl<'ctx> Generator<'ctx, '_> {
         match ty {
             Type::Object(object) => {
                 let fields = self.types.fields(object).to_vec();
+                // objects #printing
+                // An object of a class is written with the name of its
+                // class.
+                let class = match self.types.class_name(object) {
+                    Some(name) => {
+                        let name = self.string_constant(self.tree.text(name))?;
+                        let [start, length] = self.string_parts(name)?;
+                        Some([shown.into(), start, length])
+                    }
+                    None => None,
+                };
                 if depth > 2 && !fields.is_empty() {
-                    return tell(self, self.runtime.shown_add_hidden);
+                    return match class {
+                        Some(named) => {
+                            let hidden = self.runtime.shown_add_hidden_class;
+                            self.builder.build_call(hidden, &named, "")?;
+                            Ok(())
+                        }
+                        None => tell(self, self.runtime.shown_add_hidden),
+                    };
                 }
                 tell(self, self.runtime.shown_open)?;
+                if let Some(named) = class {
+                    self.builder
+                        .build_call(self.runtime.shown_class, &named, "")?;
+                }
                 for (index, field) in fields.into_iter().enumerate() {
                     let name = self.string_constant(self.tree.text(field.name))?;
                     let [start, length] = self.string_parts(name)?;

@@ -299,6 +299,13 @@ impl Types {
         &self.methods_called
     }
 
+    /// The name of the class whose type is `object`, when it is the type
+    /// of a class.
+    // objects #classes
+    pub fn class_name(&self, object: Object) -> Option<Symbol> {
+        self.classes.name(object)
+    }
+
     /// The constructor of the class whose type is `object`, when it is a
     /// class and has one.
     // objects #classes

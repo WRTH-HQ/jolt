@@ -92,6 +92,8 @@ pub(super) struct Runtime<'ctx> {
     pub shown_new: FunctionValue<'ctx>,
     pub shown_open: FunctionValue<'ctx>,
     pub shown_field: FunctionValue<'ctx>,
+    pub shown_class: FunctionValue<'ctx>,
+    pub shown_add_hidden_class: FunctionValue<'ctx>,
     pub shown_close: FunctionValue<'ctx>,
     pub shown_add: Writers<'ctx>,
     pub shown_add_null: FunctionValue<'ctx>,
@@ -241,6 +243,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             shown_open: declare("jolt_shown_open", one_pointer),
             shown_field: declare(
                 "jolt_shown_field",
+                nothing.fn_type(&[pointer.into(), pointer.into(), size_type.into()], false),
+            ),
+            shown_class: declare(
+                "jolt_shown_class",
+                nothing.fn_type(&[pointer.into(), pointer.into(), size_type.into()], false),
+            ),
+            shown_add_hidden_class: declare(
+                "jolt_shown_add_hidden_class",
                 nothing.fn_type(&[pointer.into(), pointer.into(), size_type.into()], false),
             ),
             shown_close: declare("jolt_shown_close", one_pointer),

@@ -22,6 +22,7 @@ use super::ty::{Object, Type};
 /// What the checker knows of one class.
 #[derive(Debug)]
 pub(super) struct Class {
+    name: Symbol,
     object: Object,
     methods: HashMap<Symbol, FunctionId>,
     constructor: Option<FunctionId>,
@@ -45,6 +46,12 @@ impl Classes {
     /// when it is the type of a class.
     pub(super) fn of(&self, object: Object) -> Option<StmtId> {
         self.by_object.get(&object).copied()
+    }
+
+    /// The name of the class whose type is `object`, when it is the type
+    /// of a class.
+    pub(super) fn name(&self, object: Object) -> Option<Symbol> {
+        Some(self.by_statement[self.by_object.get(&object)?].name)
     }
 
     /// The constructor of the class whose type is `object`, when it is a
@@ -75,6 +82,7 @@ impl Checker<'_> {
         }
         let mut fields: Vec<Field> = Vec::new();
         let mut known = Class {
+            name: class.name.symbol,
             object: Object::new(0),
             methods: HashMap::new(),
             constructor: None,
@@ -544,19 +552,6 @@ impl Checker<'_> {
             used,
         };
         Some(self.call_function(body, call, args))
-    }
-
-    /// Whether a value of the type `ty` is an object of a class, or has
-    /// one in a field.
-    pub(super) fn holds_class(&self, ty: Type) -> bool {
-        match self.resolve(ty) {
-            Type::Object(object) => {
-                let mut fields = self.objects.fields(object).iter();
-                self.classes.of(object).is_some() || fields.any(|field| self.holds_class(field.ty))
-            }
-            Type::Optional(_) => self.holds_class(self.without_null(ty)),
-            _ => false,
-        }
     }
 
     /// Reports the use of `name`, a private field or method of the class
