@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.8
+
+A function can now have type parameters, as in `function
+identity<T>(value: T): T`. It is checked as it is written, where a value
+of type `T` can only be passed on, kept and returned, and it is compiled
+once for each set of types it is called with, so nothing is boxed. A call
+says what each type parameter is with its arguments, with what a passed
+function returns, or with types written after the name.
+
+feat:
+- add functions with type parameters (5783fec)
+
+test:
+- cover functions with type parameters (717574a)
+
+docs:
+- what a type parameter is at a call (7206463)
+- mark generic functions built (6bb4271)
+
 ## v0.3.7
 
 A function can now take an interface as the type of a parameter and be
