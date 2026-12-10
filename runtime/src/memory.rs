@@ -11,6 +11,8 @@ use std::process;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
+use crate::test;
+
 /// The exit code of a program that failed the check.
 const EXIT_CODE: i32 = 71;
 
@@ -42,10 +44,13 @@ pub(crate) fn used_after_free(what: &str) -> ! {
     fail(&format!("a {what} was used after it was freed"))
 }
 
-/// Called when `main` has returned. Ends the program with an error when
-/// the check is on and a string or a closure was never freed.
+/// Called when `main` has returned. A program that ran tests says how
+/// they went. Ends the program with an error when the check is on and a
+/// string or a closure was never freed.
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_end() {
+    // projects #tests
+    test::finish();
     if !is_checked() {
         return;
     }

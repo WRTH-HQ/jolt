@@ -13,6 +13,7 @@ const USAGE: &str = "\
 usage: jolt run <file> [argument]...          build the program and run it
        jolt build [--release] <file> [-o <program>]
                                               build the program
+       jolt test [path]...                    run the tests of each `*.test.jolt` file
        jolt check <file>...                   report the errors in each file
        jolt fmt <file>...                     rewrite each file in the standard layout
        jolt fmt --check <file>...             list the files that `jolt fmt` would change
@@ -31,6 +32,7 @@ fn main() -> ExitCode {
         ["build", "--release", path, "-o", program] => build(path, Some(program), true),
         ["build", path] => build(path, None, false),
         ["build", path, "-o", program] => build(path, Some(program), false),
+        ["test", paths @ ..] => test(paths),
         ["check", paths @ ..] if !paths.is_empty() => check(paths),
         ["fmt", "--check", paths @ ..] if !paths.is_empty() => format_files(paths, false),
         ["fmt", paths @ ..] if !paths.is_empty() => format_files(paths, true),
@@ -133,6 +135,70 @@ fn read(path: &str) -> Option<SourceFile> {
         eprintln!("error: `{path}` is larger than 4 GB");
     }
     source
+}
+
+/// Runs the tests of each test file in `paths`: a file is run itself, and
+/// a folder is searched for files named `*.test.jolt`. With no path the
+/// current folder is searched. The exit code says whether every test of
+/// every file passed.
+// projects #tests
+fn test(paths: &[&str]) -> ExitCode {
+    let mut files = Vec::new();
+    for path in if paths.is_empty() { &["."] } else { paths } {
+        let path = Path::new(path);
+        if path.is_dir() {
+            test_files_in(path, &mut files);
+        } else {
+            files.push(path.to_owned());
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        eprintln!("error: no file named `*.test.jolt` was found");
+        return ExitCode::FAILURE;
+    }
+    let mut failed = 0;
+    for file in &files {
+        let path = file.to_string_lossy();
+        let path = path.strip_prefix("./").unwrap_or(&path);
+        println!("{path}");
+        if run(path, &[]) != ExitCode::SUCCESS {
+            failed += 1;
+        }
+    }
+    let files = match files.len() {
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    println!("{files}, {failed} failed");
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Adds the test files in `folder` and the folders in it to `files`. A
+/// folder whose name starts with a dot, and `target` and `node_modules`,
+/// hold no tests of the project.
+// projects #tests
+fn test_files_in(folder: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if path.is_dir() {
+            let is_skipped = name.starts_with('.') || name == "target" || name == "node_modules";
+            if !is_skipped {
+                test_files_in(&path, files);
+            }
+        } else if compile::is_test_file(&name) {
+            files.push(path);
+        }
+    }
 }
 
 fn finish(error_count: usize) -> ExitCode {

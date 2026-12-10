@@ -250,6 +250,50 @@ impl Tree {
         name.is_some_and(|name| self.library_at(name.span.start).is_some())
     }
 
+    /// Makes a `main` of the calls of `test` written at the top of a test
+    /// file, in the order they are written, so that the tests run when
+    /// the program does. `end` is where the text of the file ends.
+    // projects #tests
+    pub fn tests_as_main(&mut self, end: u32) {
+        let is_test = |tree: &Self, stmt: StmtId| {
+            let Stmt::Expr(expr) = tree.stmt(stmt) else {
+                return false;
+            };
+            let Expr::Call { callee, .. } = tree.expr(*expr) else {
+                return false;
+            };
+            let named_test =
+                matches!(tree.expr(*callee), Expr::Name(name) if tree.text(*name) == "test");
+            named_test && tree.stmt_span(stmt).start < end
+        };
+        let root = std::mem::take(&mut self.root);
+        let (tests, mut rest): (Vec<StmtId>, Vec<StmtId>) =
+            root.into_iter().partition(|&stmt| is_test(self, stmt));
+        let at = Span::new(end, end);
+        let body = self.add_stmt(Stmt::Block(tests), at);
+        let symbol = self.intern("main");
+        let function = self.add_function(Function {
+            kind: FunctionKind::Declaration,
+            name: Some(Name { symbol, span: at }),
+            is_async: false,
+            type_params: Vec::new(),
+            receiver: None,
+            params: Vec::new(),
+            result: None,
+            body: FunctionBody::Block(body),
+        });
+        let item = Item {
+            attributes: Vec::new(),
+            exported: false,
+            kind: ItemKind::Function {
+                declared: false,
+                function,
+            },
+        };
+        rest.push(self.add_stmt(Stmt::Item(Box::new(item)), at));
+        self.root = rest;
+    }
+
     /// The statements at the top of the file, in order.
     pub fn root(&self) -> &[StmtId] {
         &self.root

@@ -44,7 +44,14 @@ const LIBRARY: &[(&str, &str)] = &[
         ),
     ),
     ("std/fs", include_str!("../library/fs.jolt")),
+    ("std/test", include_str!("../library/test.jolt")),
 ];
+
+/// Whether the file at `path` holds tests: its name ends in `.test.jolt`.
+// projects #tests
+pub fn is_test_file(path: &str) -> bool {
+    path.ends_with(".test.jolt")
+}
 
 /// Where a file ends and each module of the library starts in the text
 /// that is read as a whole.
@@ -136,6 +143,10 @@ fn checked(source: &SourceFile, libraries: Libraries) -> Result<Checked, Vec<Dia
         return Err(parsed.diagnostics);
     }
     parsed.tree.set_libraries(libraries.modules);
+    // projects #tests
+    if is_test_file(source.path()) {
+        parsed.tree.tests_as_main(libraries.file_end);
+    }
     let mut methods = flow::Methods::new();
     // types #arrays-map-and-set
     let mut effects = flow::Effects::new();

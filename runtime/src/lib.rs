@@ -18,6 +18,7 @@ mod process;
 mod show;
 mod string;
 mod string_method;
+mod test;
 
 pub use array::{
     jolt_array_at, jolt_array_elements, jolt_array_grow, jolt_array_grow_front, jolt_array_length,
@@ -68,3 +69,4 @@ pub use string_method::{
     jolt_string_pad, jolt_string_repeat, jolt_string_replace, jolt_string_slice,
     jolt_string_split_next, jolt_string_starts_with, jolt_string_step, jolt_string_trim,
 };
+pub use test::{jolt_test_end, jolt_test_fail, jolt_test_start};

@@ -1,0 +1,47 @@
+// `std/test`: the tests of a test file, which `jolt test` runs.
+
+declare function jolt_test_start(name: string): void;
+declare function jolt_test_end(): void;
+declare function jolt_test_fail(): void;
+
+// A value that a test has, to be held against the one it should have.
+export class Expectation<T> {
+  private value: T;
+
+  constructor(value: T) {
+    this.value = value;
+  }
+
+  // The test fails unless the value equals `expected`, as `===` says.
+  toBe(expected: T): void {
+    if (this.value === expected) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  expected:", expected);
+    console.log("  received:", this.value);
+  }
+
+  // As `toBe`: two values are equal when they hold the same.
+  toEqual(expected: T): void {
+    if (this.value === expected) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  expected:", expected);
+    console.log("  received:", this.value);
+  }
+}
+
+// What a test goes on to check `value` with. The value is copied, so the
+// test still has it.
+export function expect<T>(value: T): Expectation<T> {
+  return new Expectation(value.clone());
+}
+
+// Runs `body` as the test called `name`, and says whether it passed.
+export function test(name: string, body: () => void): void {
+  jolt_test_start(name);
+  body();
+  jolt_test_end();
+}
