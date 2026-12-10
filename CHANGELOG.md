@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.23
+
+The docs now state how `Math.round` and `toFixed` round as rules of Jolt's
+own, with no reference to another language: `Math.round` gives the whole
+number above for a number halfway between two, below zero as well, and
+`toFixed` sends a number exactly halfway away from zero. Nothing in the
+compiler changed.
+
+docs:
+- state the rounding of Math.round and toFixed as Jolt's (fa2f115)
+- mark the rule of Math.round written down (927433d)
+
 ## v0.4.22
 
 A count now has to be a whole number from zero up. `repeat`, `first`,
