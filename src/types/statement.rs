@@ -531,6 +531,10 @@ impl Checker<'_> {
         let name = tree.text(name.symbol);
         let taker = match self.names.binding(declarator.pattern) {
             Some(variable) if kind == VariableKind::Const => Taker::Constant(variable),
+            // ownership #1
+            // A name that can be given another object owns the one it
+            // has, as a variable that is assigned does.
+            _ if body.function.is_some() => Taker::Place,
             _ => Taker::Declaration,
         };
         let written = declarator.ty.map(|ty| {

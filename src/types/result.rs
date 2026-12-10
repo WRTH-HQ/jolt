@@ -331,7 +331,7 @@ impl Checker<'_> {
                     return;
                 }
             }
-            Taker::Declaration => "a second name declared with `let`",
+            Taker::Declaration => "a second name declared with `let` outside a function",
             Taker::Default => "a default that is an object with a name",
             // Whether the function was passed what the result borrows
             // from is a question for the ownership rules.

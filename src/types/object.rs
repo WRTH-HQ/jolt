@@ -136,7 +136,7 @@ impl Objects {
 /// What takes a value for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Taker {
-    /// A variable being declared with `let`.
+    /// A variable being declared with `let` outside every function.
     Declaration,
     /// A `const` being declared.
     Constant(VariableId),
@@ -759,7 +759,7 @@ impl Checker<'_> {
                     return;
                 }
                 Taker::Constant(_) => "a second name for an object picked with `? :` or `??`",
-                Taker::Declaration => "a second name declared with `let`",
+                Taker::Declaration => "a second name declared with `let` outside a function",
                 Taker::Default => "a default that is an object with a name",
             };
             self.unbuilt(self.tree.expr_span(id), what);
@@ -767,7 +767,7 @@ impl Checker<'_> {
         }
         let what = match (taker, moved_from) {
             (_, None) => "picking the object that moves",
-            (Taker::Declaration, Some(_)) => "a second name declared with `let`",
+            (Taker::Declaration, Some(_)) => "a second name declared with `let` outside a function",
             (Taker::Default, Some(_)) => "a default that is an object with a name",
             // ownership #1
             (Taker::Constant(name), Some(_)) => {
