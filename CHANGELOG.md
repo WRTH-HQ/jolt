@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.3
+
+A union can now hold the objects of classes, and `instanceof` tells them
+apart: `e instanceof ParseError` narrows `e` to that class where it holds
+and to the rest of the union where it does not. A function can so return
+`Result<T, IoError | ParseError>`, `try` calls that fail with either, and
+a `catch (e)` block can deal with each error by its class. A union may
+also hold classes beside plain objects.
+
+feat:
+- add instanceof for unions of classes (33aa434)
+
+test:
+- cover unions of classes and instanceof (33c928a)
+
+docs:
+- unions of classes told apart by instanceof (31643ef)
+- mark instanceof built (f62ddcf)
+
 ## v0.3.2
 
 Error handling arrives: a function returns `Result<T, E>` with `Ok(value)`
