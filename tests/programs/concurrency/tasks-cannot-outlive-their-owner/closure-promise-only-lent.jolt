@@ -1,0 +1,14 @@
+// concurrency #tasks-cannot-outlive-their-owner: the promise that a call of a closure gives is only lent to a call
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+function peek(waiting: Promise<number>): void {
+  console.log("peeked");
+}
+
+function main() {
+  const start = () => double(1);
+  // error: unused-promise
+  peek(start());
+}
