@@ -173,8 +173,9 @@ console.log(gain);                // 0.1
   large or too fine for a `number` is the nearest one it can hold. A
   number below zero keeps its `-` where every digit written is `0`, and so
   does `-0`: `(-0.001).toFixed(2)` and `(-0).toFixed(2)` are both
-  `-0.00`. `NaN` and the infinities are written as they are anywhere. A
-  count of digits below 0 or above 100 is a bug that stops the program.
+  `-0.00`. `NaN` and the infinities are written as they are anywhere. The
+  count of digits is a [count](#strings) from 0 to 100, and any other is
+  the bug `invalid-count`.
 
 - **`Math` has the functions and the numbers it has in JavaScript.**
   `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`,
@@ -313,13 +314,18 @@ other characters outside the basic plane.
 
 - `first(n)` and `last(n)` give the first and the last `n` characters, or
   the whole string when it has fewer.
+- **A count is a whole number from zero up.** The count of `repeat`,
+  `first` and `last`, the length of `padStart` and `padEnd`, and the
+  digits of `toFixed` are counts. One that is below zero, has a part
+  after the point, or is `NaN` or `Infinity` is the bug `invalid-count`,
+  which stops the program: `"ab".repeat(2.9)`, `"ab".padStart(3.5)`,
+  `"ab".first(-2)` and `n.toFixed(1.5)`. Nothing is rounded to make a
+  count of it. A position is no count: `a.at(-1)` and `a.slice(-2)` count
+  from the end.
 - `replace` and `replaceAll` take the text to look for and the text to put
   in its place, and put that in as it is written. JavaScript reads `$&`,
   `$$`, `` $` `` and `$'` in it as parts of the string, so each of those
   written in the call is a compile error.
-- `repeat` with a count below zero or of `Infinity` is a bug that stops
-  the program, and so is `padStart` or `padEnd` with a length of
-  `Infinity`.
 - `for (const ch of s)` goes through the characters the string had when
   the loop started, whatever the body gives `s` after that.
 - One of a [fixed set of strings](#a-fixed-set-of-strings) has the methods

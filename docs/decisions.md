@@ -264,7 +264,6 @@ principle it follows.
 | Files in `std/fs` | `readText` and `writeText` take and give the whole text of a file, with no `await`, and give a `Result` with an `IoError`. | A command-line tool reads its input and writes its output, and waits for both. The functions that do not wait come with tasks, in step 5. |
 | A test file | A file whose name ends in `.test.jolt`. Its calls of `test` at the top are the body of its `main`, in the order written, and `jolt run`, `jolt build` and `jolt check` read it the same way `jolt test` does. | The name says what the file is, with nothing to configure (5). One reading of a file by every command means `jolt check` reports what `jolt test` would. |
 | A check that fails | The test is marked failed and goes on to its end. | Jolt has no exceptions to leave a test with, and the checks after the first often say more about what went wrong. |
-| A count that cannot be met | `repeat` with a count below zero or `Infinity`, and `padStart` or `padEnd` with a length of `Infinity`, is a bug that stops the program. `toFixed` with a count of digits below 0 or above 100 is the same bug. A count with a part after the point loses it, and one that is no number is zero, as in JavaScript. | JavaScript throws there, and a bug is what Jolt has for a mistake in the code (3). |
 | `first(n)` and `last(n)` | Give the first and the last `n` characters of a string, and the whole string when it has fewer. | The common cut of a string needs no position: `text.first(1)` is the first letter. |
 | A string in `for...of` | The loop goes through the characters the string had when it started. | A string never changes, so the loop has nothing to borrow: giving the variable another string in the body is safe, and is what JavaScript does. |
 | `join` | For arrays of strings, numbers and `boolean`s. Anything else is a compile error. | JavaScript writes `[object Object]` for an object, which nobody means (3). |
@@ -345,6 +344,7 @@ review and is probably not complete.
 | `arr[i]` out of range | `undefined` | Stops the program | There is no `undefined`; `arr.at(i)` gives `T?` |
 | `x!` on `null` | Carries on with `null` | Stops the program | Agreed design: `!` is checked |
 | `n % 0`, `n.div(0)` on integers | `NaN` | Stops the program | An integer has no `NaN` |
+| `text.repeat(2.9)`, `text.padStart(3.5)`, `n.toFixed(1.5)`, `text.padStart(-1)` | The part after the point is dropped, and a length below zero pads nothing | Stops the program | A count that is no whole number from zero up is a mistake in the code, and nothing is rounded to hide it |
 | `String(-0)`, `(-0).toString()`, `` `${-0}` ``, `"" + -0` | `"0"`, where `console.log(-0)` prints `-0` | `"-0"`, as `console.log` prints | A number has one text wherever it is written |
 | `1e21.toFixed(2)`, `(-0).toFixed(2)` | `"1e+21"`, `"0.00"` | `"1000000000000000000000.00"`, `"-0.00"` | `toFixed` always writes fixed digits, and the sign of the number |
 | `250 + 10` in a `u8` | No such type | Stops the program | Needs a sized integer type. Inferred lengths and counters are 64-bit and cannot overflow in practice |
