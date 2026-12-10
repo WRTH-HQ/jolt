@@ -6368,3 +6368,26 @@ help: the number above every other is `Number.POSITIVE_INFINITY`, and the one be
 ";
     assert_eq!(found, expected);
 }
+
+// types #numbers
+#[test]
+fn math_has_no_random() {
+    let found = messages(
+        "\
+function main() {
+  const chance = Math.random();
+  console.log(chance < 2);
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: `Math` has no `random`
+ --> main.jolt:2:23
+  |
+2 |   const chance = Math.random();
+  |                       ^^^^^^ not a part of `Math`
+  |
+help: a random number comes from `std/random`: `import { random } from \"std/random\"`, then `random()` gives a `number` from 0 up to 1
+";
+    assert_eq!(found, expected);
+}
