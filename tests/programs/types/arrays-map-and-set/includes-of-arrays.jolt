@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: `includes` and `indexOf` find an array among arrays by its elements
+function main() {
+  const rows = [[1, 2], [3]];
+  // prints: true false 1 null
+  console.log(
+    rows.includes([3]),
+    rows.includes([2, 1]),
+    rows.indexOf([3]),
+    rows.indexOf([]),
+  );
+}

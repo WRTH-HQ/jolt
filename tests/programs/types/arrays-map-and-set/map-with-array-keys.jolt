@@ -1,0 +1,9 @@
+// types #arrays-map-and-set: two arrays with the same elements are one key of a `Map`
+function main() {
+  const names = new Map<number[], string>();
+  names.set([1, 2], "first");
+  names.set([1, 2], "second");
+  names.set([2, 1], "other");
+  // prints: 2 second other null
+  console.log(names.size, names.get([1, 2]), names.get([2, 1]), names.get([]));
+}

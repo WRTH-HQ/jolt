@@ -1,0 +1,11 @@
+// projects #tests: `toEqual` holds an array against the elements it should have
+import { test, expect } from "std/test";
+
+// prints: ok   compares arrays
+// prints: 1 test, 0 failed
+test("compares arrays", () => {
+  const numbers = [3, 1, 2];
+  numbers.sort((a, b) => a - b);
+  expect(numbers).toEqual([1, 2, 3]);
+  expect("a,b".split(",")).toEqual(["a", "b"]);
+});

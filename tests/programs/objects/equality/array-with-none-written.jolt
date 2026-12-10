@@ -1,0 +1,9 @@
+// objects #equality: `[]` written after `===` is an array of the type before it
+type User = { name: string };
+
+function main() {
+  const users: User[] = [];
+  const names = ["ann"];
+  // prints: true false
+  console.log(users === [], names === []);
+}

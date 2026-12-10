@@ -7254,3 +7254,24 @@ help: to keep `ann`, move a copy of it
 ";
     assert_eq!(found, expected);
 }
+
+// objects #equality
+#[test]
+fn an_array_of_functions_is_not_compared() {
+    let found = messages(
+        "\
+function main() {
+  const steps = [() => 1, () => 2];
+  console.log(steps === steps);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a value that holds a function cannot be compared, and this is a `(() => number)[]`
+ --> main.jolt:3:15
+  |
+3 |   console.log(steps === steps);
+  |               ^^^^^ this is a `(() => number)[]`
+";
+    assert_eq!(found, expected);
+}

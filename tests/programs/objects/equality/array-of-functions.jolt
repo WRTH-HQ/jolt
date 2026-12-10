@@ -1,0 +1,6 @@
+// objects #equality: an array of functions is compared with `===`
+function main() {
+  const steps = [() => 1, () => 2];
+  // error: invalid-operand
+  console.log(steps === steps);
+}
