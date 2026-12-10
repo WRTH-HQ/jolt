@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.21
+
+A number now has one text wherever it is written: `String(-0)`,
+`(-0).toString()`, a template and `+` with a string give `-0`, as
+`console.log` already printed. `toFixed` always writes fixed digits:
+`1e21.toFixed(2)` is `1000000000000000000000.00` and no longer `1e+21`,
+and `(-0).toFixed(2)` is `-0.00`.
+
+feat:
+- write -0 as -0 everywhere, keep toFixed fixed (4916956)
+
+test:
+- expect one text for -0 and fixed digits from toFixed (333909a)
+
+docs:
+- give a number one text, keep toFixed in fixed digits (48f3724)
+- mark one text for a number built (a5eebe1)
+
 ## v0.4.20
 
 `std/fs` now has names of its own: `readText(path)` and `writeText(path,
