@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.22
+
+A count now has to be a whole number from zero up. `repeat`, `first`,
+`last`, `padStart`, `padEnd` and `toFixed` stop the program with the bug
+`invalid-count` for a count below zero, one with a part after the point,
+`NaN` or `Infinity`, where before a part was dropped and a length below
+zero padded nothing. Positions are unchanged: `at(-1)` and `slice(-2)`
+count from the end.
+
+feat:
+- stop on a count that is no whole number from zero up (80b2f95)
+
+test:
+- cover counts that are no whole numbers (4879f74)
+
+docs:
+- make a count a whole number from zero up (3e7da16)
+- mark whole counts built (396a040)
+
 ## v0.4.21
 
 A number now has one text wherever it is written: `String(-0)`,
