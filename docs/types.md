@@ -864,7 +864,14 @@ interface Reading {
   sorts numbers as text by default (`[10, 9, 1].sort()` gives `[1, 10, 9]`),
   so Jolt asks for `sort((a, b) => a - b)`. For unsigned integers write
   `(a, b) => a < b ? -1 : a > b ? 1 : 0`, since `a - b` cannot go below
-  zero. `sort` is stable, as in JavaScript.
+  zero. `sort` is stable: elements that compare the same keep the order
+  they had.
+- **`sort` works in one buffer.** Putting elements in order while equal
+  ones keep their places needs room to work in. The runtime makes one
+  buffer for the call and frees it before the call returns, and nothing
+  else is allocated. With a function it holds two numbers for each
+  element: the elements are compared where they are, and moved once at
+  the end, inside the array. `reverse()` needs no buffer.
 - `map.getOrInsert(key, value)` gives the entry for `key`, adding `value`
   first if there is none. It is the JavaScript method of the same name, and
   it is how grouping is written: `groups.getOrInsert(k, []).push(x)`.
