@@ -56,8 +56,19 @@ pub(super) struct Passing<'a> {
 
 impl Checker<'_> {
     /// The type that a parameter, a result or a variable is written with
-    /// as `id`. A function type is taken there and nowhere else.
+    /// as `id`. A function type and a `Promise`, with or without a `?`,
+    /// are taken there and nowhere else.
     pub(super) fn place_type(&mut self, id: TypeId) -> Type {
+        // concurrency #starting-tasks
+        if self.is_written_promise(id) {
+            return self.promise_type(id);
+        }
+        if let syntax::Type::Optional(inner) = self.tree.ty(id)
+            && self.is_written_promise(*inner)
+        {
+            let promise = self.promise_type(*inner);
+            return self.optional(promise);
+        }
         let syntax::Type::Function {
             mode,
             params,
@@ -136,7 +147,7 @@ impl Checker<'_> {
         let found = match (passed, self.names.definition(argument)) {
             (Some(function), _) => {
                 let wanted = self.callables.get(expected).result;
-                let found = self.passed_function(function, Some(wanted));
+                let found = self.passed_function(argument, function, Some(wanted));
                 found.map(|found| self.callables.of(found))
             }
             (None, Some(Definition::Variable(variable))) if self.is_callback(variable) => {
@@ -242,7 +253,7 @@ impl Checker<'_> {
             self.closure_checked(body, function);
         }
         let wanted = expected.map(|expected| self.callables.get(expected).result);
-        let found = self.passed_function(function, wanted);
+        let found = self.passed_function(value, function, wanted);
         let found = found.map(|found| self.callables.of(found));
         // A function may take fewer values than it is passed.
         let fits =
@@ -260,12 +271,27 @@ impl Checker<'_> {
         Some(ty)
     }
 
-    /// Reports `value` where it is a function and `what` is done with
-    /// it, which needs text or contents: a function has neither. Returns
-    /// whether it is one.
+    /// Reports `value` where it is a function or a promise and `what` is
+    /// done with it, which needs text or contents: neither has any.
+    /// Returns whether it is one.
     pub(super) fn not_for_function(&mut self, what: &str, (id, ty): Side) -> bool {
-        let Type::Function(callable) = self.resolve(ty) else {
-            return false;
+        let callable = match self.resolve(ty) {
+            Type::Function(callable) => callable,
+            // concurrency #starting-tasks
+            Type::Promise(_) => {
+                let described = self.described(ty);
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        format!("a promise cannot be {what}, and this is {described}"),
+                        self.tree.expr_span(id),
+                        format!("this is {described}"),
+                    )
+                    .with_help("`await` gives what its task gives".to_owned()),
+                );
+                return true;
+            }
+            _ => return false,
         };
         let described = self.described(ty);
         let mut diagnostic = Diagnostic::new(
@@ -292,13 +318,22 @@ impl Checker<'_> {
         matches!(self.variables.get(&variable), Some(Type::Function(_)))
     }
 
-    /// What `function`, which a call passes, takes and returns. `None`
-    /// when it has an error of its own.
+    /// What `function`, which the expression `at` uses as a value, takes
+    /// and returns. `None` when it has an error of its own.
     fn passed_function(
         &mut self,
+        at: ExprId,
         function: FunctionId,
         wanted: Option<Type>,
     ) -> Option<FunctionType> {
+        // What calls a function it holds only lends it what it passes,
+        // and a task keeps that.
+        // concurrency #A
+        if self.tree.function(function).is_async {
+            let span = self.tree.expr_span(at);
+            self.unbuilt(span, "an `async` function used as a value");
+            return None;
+        }
         let params = self.signature(function).params.clone()?;
         let result = self.result(function)?;
         let resolve = |ty: Type| self.resolve(ty);

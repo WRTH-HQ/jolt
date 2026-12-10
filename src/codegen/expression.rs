@@ -454,7 +454,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 let same = self.context.bool_type().const_int(u64::from(equal), false);
                 Ok(same)
             }
-            Type::Function(_) | Type::Void | Type::Error | Type::Undecided(_) => {
+            Type::Function(_)
+            | Type::Promise(_)
+            | Type::Void
+            | Type::Error
+            | Type::Undecided(_) => {
                 unreachable!("the checker gives both sides a type that is compared")
             }
         }

@@ -13,6 +13,7 @@ mod narrowing;
 mod number;
 mod object;
 mod optional;
+mod promise;
 mod result;
 mod statement;
 mod string;

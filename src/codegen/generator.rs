@@ -346,6 +346,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Union(union) => self.union_type(union).into(),
             // A `null` that no optional type takes in is a bit nothing reads.
             Type::Null => self.context.bool_type().into(),
+            Type::Promise(_) => unreachable!("a file with a task is checked and not built"),
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }

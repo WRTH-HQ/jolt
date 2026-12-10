@@ -175,6 +175,10 @@ impl Checker<'_> {
                     "`??` gives a value to use in place of `null`, as in `name ?? \"nobody\"`";
                 diagnostic = diagnostic.with_help(help.to_owned());
             }
+            // concurrency #starting-tasks
+            if let Type::Promise(_) = part {
+                diagnostic = diagnostic.with_help("`await` gives what its task gives".to_owned());
+            }
             // types #union-types
             if !self.is_union_of_objects(part) {
                 diagnostic = self.with_typeof_help(diagnostic, id, part, Type::String);

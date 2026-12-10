@@ -301,8 +301,9 @@ impl<'a> Modes<'a> {
     /// `None` where no `clone` can be written.
     pub(super) fn copied(&self, value: ExprId) -> Option<Vec<Edit>> {
         // A value that may be `null` has no `clone` to call, and nor has
-        // a function.
-        if matches!(self.types.of(value), Type::Optional(_) | Type::Function(_)) {
+        // a function or a promise.
+        let ty = self.types.of(value);
+        if matches!(ty, Type::Optional(_) | Type::Function(_) | Type::Promise(_)) {
             return None;
         }
         let span = self.tree.expr_span(value);

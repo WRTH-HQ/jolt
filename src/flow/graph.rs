@@ -117,4 +117,15 @@ pub(crate) enum Taker {
     /// A closure that the caller of the function is given to keep.
     // ownership #6
     Closure(FunctionId),
+    /// The task that a call of this `async` function starts, where no
+    /// `await` stands before the call: the task can outlast the code that
+    /// starts it. `started` is what the call names.
+    // concurrency #A
+    Task {
+        function: FunctionId,
+        started: ExprId,
+    },
+    /// An `await`, which uses up the promise it waits for.
+    // concurrency #tasks-cannot-outlive-their-owner
+    Await,
 }

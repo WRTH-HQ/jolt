@@ -1,0 +1,344 @@
+//! Promises: `Promise<T>`, the `async` functions whose calls give one, and
+//! `await`, which waits for one.
+// concurrency #starting-tasks
+
+use std::collections::HashMap;
+
+use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::names::{GlobalType, TypeDefinition};
+use crate::source::Span;
+use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, TypeId};
+
+use super::checker::{Body, Checker};
+use super::ty::{Promise, Type};
+
+/// Every promise type of a program, each by the type its task gives.
+#[derive(Debug, Default)]
+pub struct Promises {
+    awaited: Vec<Type>,
+    by_awaited: HashMap<Type, Promise>,
+}
+
+impl Promises {
+    fn of(&mut self, awaited: Type) -> Promise {
+        if let Some(&promise) = self.by_awaited.get(&awaited) {
+            return promise;
+        }
+        let promise = Promise::new(self.awaited.len());
+        self.awaited.push(awaited);
+        self.by_awaited.insert(awaited, promise);
+        promise
+    }
+
+    pub(super) fn awaited(&self, promise: Promise) -> Type {
+        self.awaited[promise.index()]
+    }
+}
+
+impl Checker<'_> {
+    /// The type of a promise whose task gives an `awaited`.
+    fn promise(&mut self, awaited: Type) -> Type {
+        match self.resolve(awaited) {
+            Type::Error => Type::Error,
+            awaited => Type::Promise(self.promises.of(awaited)),
+        }
+    }
+
+    /// Whether `id` is written `Promise<...>`.
+    pub(super) fn is_written_promise(&self, id: TypeId) -> bool {
+        let syntax::Type::Name { path, .. } = self.tree.ty(id) else {
+            return false;
+        };
+        let [name] = path[..] else {
+            return false;
+        };
+        let is_library =
+            self.names.type_definition(id) == Some(TypeDefinition::Global(GlobalType::Library));
+        is_library && self.tree.text(name.symbol) == "Promise"
+    }
+
+    /// The type written as `Promise<T>`, where `id` is all of it.
+    pub(super) fn promise_type(&mut self, id: TypeId) -> Type {
+        let syntax::Type::Name { args, .. } = self.tree.ty(id) else {
+            unreachable!("a promise type is written with its name");
+        };
+        self.has_task(self.tree.type_span(id));
+        let [awaited] = &args[..] else {
+            let span = match (args.first(), args.last()) {
+                (Some(&first), Some(&last)) => {
+                    self.tree.type_span(first).to(self.tree.type_span(last))
+                }
+                _ => self.tree.type_span(id),
+            };
+            let label = if args.is_empty() {
+                "the type that the task gives is missing"
+            } else {
+                "a task gives one value"
+            };
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::TypeArguments,
+                    "`Promise` takes one type argument".to_owned(),
+                    span,
+                    label.to_owned(),
+                )
+                .with_help(
+                    "write what the task gives, as in `Promise<number>` or `Promise<void>`"
+                        .to_owned(),
+                ),
+            );
+            return Type::Error;
+        };
+        let awaited = self.written_type(*awaited);
+        self.promise(awaited)
+    }
+
+    /// Notes that the file has a task, which `at` shows.
+    fn has_task(&mut self, at: Span) {
+        if self.first_task.is_none_or(|first| at.start < first.start) {
+            self.first_task = Some(at);
+        }
+    }
+
+    /// What a `return` in the body of `function` gives, where a call of
+    /// the function gives a `result`: for an `async` function, what its
+    /// promise is waited for.
+    pub(super) fn returned_in(&self, function: FunctionId, result: Type) -> Type {
+        if !self.tree.function(function).is_async {
+            return result;
+        }
+        match self.resolve(result) {
+            Type::Promise(promise) => self.promises.awaited(promise),
+            _ => Type::Error,
+        }
+    }
+
+    /// What a call of `function` gives, where a `return` in its body
+    /// gives a `returned`: for an `async` function, a promise of it.
+    pub(super) fn given_by_call(&mut self, function: FunctionId, returned: Type) -> Type {
+        if self.tree.function(function).is_async {
+            self.promise(returned)
+        } else {
+            returned
+        }
+    }
+
+    /// The type of `value`, a `found`, as the first `return` of `function`
+    /// gives it where no result type is written. A promise that an
+    /// `async` function returns is an error: its task gives a value, and
+    /// a promise is still to be waited for.
+    pub(super) fn returned_by_task(
+        &mut self,
+        function: FunctionId,
+        value: ExprId,
+        found: Type,
+    ) -> Type {
+        let is_promise = matches!(self.resolve(found), Type::Promise(_));
+        if !is_promise || !self.tree.function(function).is_async {
+            return found;
+        }
+        let name = self.function_name(function);
+        let described = self.described(found);
+        let span = self.tree.expr_span(value);
+        let edit = Edit {
+            span: Span::new(span.start, span.start),
+            replacement: "await ".to_owned(),
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!(
+                    "{name} is `async`, so it returns what its task gives, and this is {described}"
+                ),
+                span,
+                "a promise is still to be waited for".to_owned(),
+            )
+            .with_fix(
+                "to return what that task gives, write `await`".to_owned(),
+                vec![edit],
+            ),
+        );
+        Type::Error
+    }
+
+    /// The result type that `function`, which is `async`, is written
+    /// with as `written`, with an error when that is no promise.
+    pub(super) fn async_result(&mut self, function: FunctionId, written: TypeId) -> Type {
+        let result = self.place_type(written);
+        if matches!(result, Type::Promise(_) | Type::Error) {
+            return result;
+        }
+        let name = self.function_name(function);
+        let span = self.tree.type_span(written);
+        let wrapped = format!("Promise<{}>", self.type_text(result));
+        let edit = Edit {
+            span,
+            replacement: wrapped.clone(),
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!(
+                    "{name} is `async`, so a call of it gives a `Promise`, and its result is written as {}",
+                    self.described(result)
+                ),
+                span,
+                "this is what the task gives, not what the call gives".to_owned(),
+            )
+            .with_fix(format!("write `{wrapped}`"), vec![edit]),
+        );
+        Type::Error
+    }
+
+    /// The type `await operand` gives, where `id` is all of it.
+    pub(super) fn awaited(&mut self, body: &mut Body, id: ExprId, operand: ExprId) -> Type {
+        let start = self.tree.expr_span(id).start;
+        let keyword = Span::new(start, start + "await".len() as u32);
+        self.await_in_async(body, keyword);
+        if let Expr::Call { .. } = self.tree.expr(operand) {
+            self.awaited_calls.insert(operand);
+        }
+        let found = self.expr(body, operand);
+        let found = self.resolve(found);
+        match found {
+            Type::Promise(promise) => self.promises.awaited(promise),
+            Type::Error => Type::Error,
+            found => {
+                let described = self.described(found);
+                let operand = self.tree.expr_span(operand);
+                let diagnostic = Diagnostic::new(
+                    ErrorName::InvalidOperand,
+                    format!("`await` waits for a `Promise`, and this is {described}"),
+                    operand,
+                    format!("this is {described}"),
+                );
+                // types #optional
+                let may_be_promise = matches!(self.without_null(found), Type::Promise(_));
+                let diagnostic = if may_be_promise {
+                    diagnostic.with_help("check it against `null` first".to_owned())
+                } else {
+                    let edit = Edit {
+                        span: Span::new(start, operand.start),
+                        replacement: String::new(),
+                    };
+                    diagnostic.with_fix("remove the `await`".to_owned(), vec![edit])
+                };
+                self.diagnostics.push(diagnostic);
+                Type::Error
+            }
+        }
+    }
+
+    /// Reports an `await`, whose keyword is at `keyword`, that stands
+    /// outside every `async` function.
+    fn await_in_async(&mut self, body: &Body, keyword: Span) {
+        let label = "only an `async` function can wait for a task".to_owned();
+        let Some(function) = body.function else {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::AwaitOutsideAsync,
+                "`await` is used outside every function".to_owned(),
+                keyword,
+                label,
+            ));
+            return;
+        };
+        let written = self.tree.function(function);
+        if written.is_async {
+            return;
+        }
+        let name = self.function_name(function);
+        let mut diagnostic = Diagnostic::new(
+            ErrorName::AwaitOutsideAsync,
+            format!("`await` is used in {name}, which is not `async`"),
+            keyword,
+            label,
+        );
+        if let Some(declared) = written.name {
+            diagnostic = diagnostic
+                .with_secondary(declared.span, format!("{name} is declared with no `async`"))
+                .with_help(format!(
+                    "write `async function {}`",
+                    self.tree.text(declared.symbol)
+                ));
+        }
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Reports the statement `id`, which stands in the function `inside`,
+    /// when its value is a promise: nothing waits for the task or keeps
+    /// it.
+    // concurrency #tasks-cannot-outlive-their-owner
+    pub(super) fn unused_promise(&mut self, inside: Option<FunctionId>, id: ExprId, ty: Type) {
+        if !matches!(self.resolve(ty), Type::Promise(_)) {
+            return;
+        }
+        let span = self.tree.expr_span(id);
+        let diagnostic = Diagnostic::new(
+            ErrorName::UnusedPromise,
+            "this promise is not used, so its task would be cancelled where it starts".to_owned(),
+            span,
+            "nothing waits for this task or keeps it".to_owned(),
+        );
+        let in_async = inside.is_some_and(|function| self.tree.function(function).is_async);
+        let is_call = matches!(self.tree.expr(id), Expr::Call { .. });
+        let diagnostic = if in_async && is_call {
+            let edit = Edit {
+                span: Span::new(span.start, span.start),
+                replacement: "await ".to_owned(),
+            };
+            diagnostic.with_fix("to wait for the task, write `await`".to_owned(), vec![edit])
+        } else {
+            diagnostic.with_help(
+                "`await` it in an `async` function, or keep the promise in a variable".to_owned(),
+            )
+        };
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Reports each function that the call `id` passes to `function`,
+    /// where the call starts a task that no `await` waits for there: the
+    /// task would keep the function, and a function that is passed is
+    /// only lent. `params` are the types of the parameters.
+    // concurrency #A
+    pub(super) fn functions_kept_by_task(
+        &mut self,
+        id: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+        params: &[Type],
+    ) {
+        if !self.tree.function(function).is_async || self.awaited_calls.contains(&id) {
+            return;
+        }
+        for (argument, &param) in args.iter().zip(params) {
+            if let Type::Function(_) = self.resolve(param) {
+                let span = self.tree.expr_span(argument.value);
+                self.unbuilt(
+                    span,
+                    "passing a function to a task that no `await` waits for",
+                );
+            }
+        }
+    }
+
+    /// Reports `function` where it is `async` and is written with
+    /// something that tasks are not checked with yet. Returns whether it
+    /// is.
+    pub(super) fn task_not_built(&mut self, function: FunctionId) -> bool {
+        let written = self.tree.function(function);
+        if !written.is_async {
+            return false;
+        }
+        let Some(name) = written.name else {
+            self.unbuilt(self.function_span(function), "`async` closures");
+            return true;
+        };
+        if self.names.captures(function).is_empty() {
+            self.has_task(name.span);
+            return false;
+        }
+        let what = "an `async` function that uses a variable of a function around it";
+        self.unbuilt(name.span, what);
+        true
+    }
+}

@@ -17,6 +17,7 @@ use super::enums::{EnumValue, Enums};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
 use super::optional::{self, Optionals};
+use super::promise::Promises;
 use super::result::Returns;
 use super::string_set::StringSets;
 use super::ty::{Callable, Enum, Object, Optional, Type, Union};
@@ -56,6 +57,9 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         borrowed_results: HashMap::new(),
         borrowed_calls: HashSet::new(),
         callables: Callables::default(),
+        promises: Promises::default(),
+        first_task: None,
+        awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
@@ -69,6 +73,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         if let ResultState::Known(result) = checker.signature(function).result {
             let result = checker.call_result(call, function, args, result);
             checker.exprs.insert(call, result);
+            checker.unused_promise(None, call, result);
         }
     }
     let decisions = &checker.decisions;
@@ -105,6 +110,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         string_sets: checker.string_sets,
         unions: checker.unions,
         callables: checker.callables,
+        first_task: checker.first_task,
         constants: checker.constants,
         main: checker.main,
         diagnostics: checker.diagnostics,
@@ -128,6 +134,7 @@ pub struct Types {
     string_sets: StringSets,
     unions: Unions,
     callables: Callables,
+    first_task: Option<Span>,
     constants: HashMap<VariableId, Option<ExprId>>,
     borrowed_results: HashSet<FunctionId>,
     main: Option<FunctionId>,
@@ -186,6 +193,12 @@ impl Types {
     // ownership #6
     pub fn callable(&self, callable: Callable) -> &FunctionType {
         self.callables.get(callable)
+    }
+
+    /// Where the file first has a task, when it has one: its first
+    /// `async` function or `Promise` type.
+    pub fn first_task(&self) -> Option<Span> {
+        self.first_task
     }
 
     /// Every string that a type made of a fixed set of strings holds. A
@@ -319,6 +332,12 @@ pub(super) struct Checker<'t> {
     /// The calls whose result is borrowed from their arguments.
     pub borrowed_calls: HashSet<ExprId>,
     pub callables: Callables,
+    pub promises: Promises,
+    /// The first `async` function or `Promise` type of the file.
+    pub first_task: Option<Span>,
+    /// The calls that an `await` stands before.
+    // concurrency #A
+    pub awaited_calls: HashSet<ExprId>,
     /// The types a call passes to a function that is written where the
     /// call takes one: its parameters may leave their types out.
     // ownership #6
@@ -465,12 +484,7 @@ impl Checker<'_> {
 
     fn read_signature(&mut self, id: FunctionId) -> Signature {
         let function = self.tree.function(id);
-        let mut handled = true;
-        if function.is_async {
-            let span = function.name.map(|name| name.span);
-            self.unbuilt(span.unwrap_or(self.function_span(id)), "`async` functions");
-            handled = false;
-        }
+        let mut handled = !self.task_not_built(id);
         if let Some(type_param) = function.type_params.first() {
             self.unbuilt(type_param.name.span, "functions with type parameters");
             handled = false;
@@ -528,6 +542,9 @@ impl Checker<'_> {
         }
 
         let result = match &function.result {
+            Some(result) if function.is_async => {
+                ResultState::Known(self.async_result(id, result.ty))
+            }
             Some(result) => ResultState::Known(self.place_type(result.ty)),
             None => ResultState::Unknown,
         };
@@ -653,7 +670,8 @@ impl Checker<'_> {
     }
 
     /// Checks the body of a function, once. `known` is what is known
-    /// where the body starts.
+    /// where the body starts. The body of an `async` function returns
+    /// what its task gives, and a call of it gives a promise of that.
     pub(super) fn function_knowing(&mut self, id: FunctionId, known: Known) {
         if !self.checked.insert(id) {
             return;
@@ -678,7 +696,7 @@ impl Checker<'_> {
         let result_type = function.result.as_ref().map(|result| result.ty);
         let mut body = Body {
             function: Some(id),
-            result: written,
+            result: written.map(|written| self.returned_in(id, written)),
             result_source: result_type.map(|ty| self.tree.type_span(ty)),
             breakables: Vec::new(),
             known,
@@ -702,7 +720,8 @@ impl Checker<'_> {
         {
             self.missing_return(&body, *block, result);
         }
-        self.set_result(id, ResultState::Known(result));
+        let given = self.given_by_call(id, result);
+        self.set_result(id, ResultState::Known(given));
         self.result_kind(id, &body.returns, result);
         self.check_main(id, result);
     }
@@ -734,11 +753,12 @@ impl Checker<'_> {
         let function = body.function.expect("a function's own body");
         let name = self.function_name(function);
         let end = self.tree.stmt_span(block).end;
+        let given = self.given_by_call(function, result);
         let mut diagnostic = Diagnostic::new(
             ErrorName::MissingReturn,
             format!(
                 "{name} returns {}, and its end can be reached without a `return`",
-                self.described(result)
+                self.described(given)
             ),
             Span::new(end.saturating_sub(1), end),
             "the function can end here with no value to return".to_owned(),
@@ -750,10 +770,11 @@ impl Checker<'_> {
     }
 
     /// The label for the place a function's result type comes from.
-    pub(super) fn result_source_label(&self, body: &Body, result: Type) -> String {
+    pub(super) fn result_source_label(&mut self, body: &Body, result: Type) -> String {
         let function = body.function.expect("a `return` stands in a function");
         let name = self.function_name(function);
-        let result = self.described(result);
+        let given = self.given_by_call(function, result);
+        let result = self.described(given);
         if self.tree.function(function).result.is_some() {
             format!("{name} is declared to return {result}")
         } else {
@@ -784,11 +805,12 @@ impl Checker<'_> {
                 Some(written) => self.tree.type_span(written.ty),
                 None => self.function_span(id),
             };
+            let given = self.given_by_call(id, result);
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::InvalidMain,
                 format!(
                     "`main` returns nothing or a `Result`, and this one returns {}",
-                    self.described(result)
+                    self.described(given)
                 ),
                 span,
                 "nothing uses a value returned by `main`".to_owned(),

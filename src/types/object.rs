@@ -10,7 +10,7 @@ use crate::names::VariableId;
 use crate::source::Span;
 use crate::syntax::{
     self, Argument, BinaryOp, Expr, ExprId, FunctionId, ItemKind, Name, Placed, PostfixOp,
-    Property, PropertyName, Stmt, StmtId, Symbol, TypeId, TypeMember,
+    Property, PropertyName, Stmt, StmtId, Symbol, TypeId, TypeMember, UnaryOp,
 };
 
 use super::checker::{Body, Checker};
@@ -396,6 +396,11 @@ impl Checker<'_> {
             if let Type::Undecided(_) = self.resolve(ty) {
                 self.fit(value, ty, Type::Number);
                 return Type::Number;
+            }
+            // concurrency #tasks-cannot-outlive-their-owner
+            if let Type::Promise(_) = self.without_null(ty) {
+                let span = self.tree.expr_span(value);
+                return self.unbuilt(span, "a promise kept in a field");
             }
             return self.resolve(ty);
         };
@@ -1046,6 +1051,10 @@ impl Checker<'_> {
             // ownership #3
             Expr::Call { .. } => !self.borrowed_calls.contains(&id),
             Expr::Object(_) | Expr::Null => true,
+            // concurrency #starting-tasks
+            Expr::Unary {
+                op: UnaryOp::Await, ..
+            } => true,
             Expr::Conditional {
                 then: first,
                 otherwise: second,
@@ -1121,6 +1130,12 @@ impl Checker<'_> {
             Type::Union(union) => self.union_text(union),
             Type::Enum(of) => self.tree.text(self.enums.name(of)).to_owned(),
             Type::Function(callable) => self.callable_text(callable),
+            Type::Promise(promise) => {
+                format!(
+                    "Promise<{}>",
+                    self.type_text(self.promises.awaited(promise))
+                )
+            }
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 Type::Union(union) => self.union_or_null_text(union),
                 Type::StringSet(set) => self.string_set_or_null_text(set),

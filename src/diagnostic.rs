@@ -10,6 +10,7 @@ use crate::source::{SourceFile, Span};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorName {
     AssignToConst,
+    AwaitOutsideAsync,
     BorrowedWhileChanged,
     BreakOutsideLoop,
     BuiltInTypeName,
@@ -69,6 +70,7 @@ pub enum ErrorName {
     UnterminatedComment,
     UnterminatedString,
     UnterminatedTemplate,
+    UnusedPromise,
     VariableNeedsType,
     UsedAfterMove,
     UsedBeforeAssigned,
@@ -81,6 +83,7 @@ impl ErrorName {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::AssignToConst => "assign-to-const",
+            Self::AwaitOutsideAsync => "await-outside-async",
             Self::BorrowedWhileChanged => "borrowed-while-changed",
             Self::BreakOutsideLoop => "break-outside-loop",
             Self::BuiltInTypeName => "built-in-type-name",
@@ -140,6 +143,7 @@ impl ErrorName {
             Self::UnterminatedComment => "unterminated-comment",
             Self::UnterminatedString => "unterminated-string",
             Self::UnterminatedTemplate => "unterminated-template",
+            Self::UnusedPromise => "unused-promise",
             Self::VariableNeedsType => "variable-needs-type",
             Self::UsedAfterMove => "used-after-move",
             Self::UsedWhileBorrowed => "used-while-borrowed",

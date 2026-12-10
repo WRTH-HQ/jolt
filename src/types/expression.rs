@@ -142,6 +142,11 @@ impl Checker<'_> {
                     self.type_text(expected)
                 ));
             }
+            // concurrency #starting-tasks
+            Type::Promise(_) if !matches!(expected, Type::Promise(_)) => {
+                let help = "`await` before it waits for the task and gives what the task gives";
+                diagnostic = diagnostic.with_help(help.to_owned());
+            }
             found if expected == Type::Null && found != Type::Error => {
                 diagnostic = diagnostic.with_help(format!(
                     "a place that holds both has a type written with `?`, as in `{}?`",
@@ -161,14 +166,22 @@ impl Checker<'_> {
             Expr::Call { .. } => {
                 let ty = self.call(body, id, false);
                 self.exprs.insert(id, ty);
+                self.unused_promise(body.function, id, ty);
+            }
+            // A promise that is assigned is kept by what it is assigned
+            // to.
+            Expr::Assign { .. } => {
+                self.expr(body, id);
             }
             _ => {
-                self.expr(body, id);
+                let ty = self.expr(body, id);
+                self.unused_promise(body.function, id, ty);
             }
         }
     }
 
-    /// The type of an expression. Only a call can give [`Type::Void`].
+    /// The type of an expression. Only a call, or an `await` of one whose
+    /// task gives nothing, can give [`Type::Void`].
     pub(super) fn expr(&mut self, body: &mut Body, id: ExprId) -> Type {
         self.expr_for(body, id, None)
     }
@@ -335,7 +348,7 @@ impl Checker<'_> {
             UnaryOp::Increment => self.step(body, operand, "++"),
             UnaryOp::Decrement => self.step(body, operand, "--"),
             UnaryOp::Typeof => self.type_of(body, operand),
-            UnaryOp::Await => self.unbuilt(span, "`await`"),
+            UnaryOp::Await => self.awaited(body, id, operand),
             UnaryOp::Try => self.unbuilt(span, "`try`"),
             UnaryOp::Unsafe => self.unbuilt(span, "`unsafe`"),
         }
@@ -567,6 +580,7 @@ impl Checker<'_> {
             | Type::Union(_)
             | Type::Enum(_)
             | Type::Function(_)
+            | Type::Promise(_)
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -1077,6 +1091,7 @@ impl Checker<'_> {
         };
         self.lent_once(*callee, function, args, &params);
         self.lent(body, *callee, function, args);
+        self.functions_kept_by_task(id, function, args, &params);
         let declared = self.function_span(function);
         self.argument_count(span, (&name, declared), &params, args);
 

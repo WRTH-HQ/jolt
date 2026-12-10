@@ -73,6 +73,13 @@ impl Checker<'_> {
         let reached = !self.flows.result_from(function).is_empty();
         let first = returns.borrowed.first().filter(|_| reached);
         let first = first.map(|&(value, _)| value);
+        // concurrency #A
+        if let (Some(value), true) = (first, self.tree.function(function).is_async) {
+            let span = self.tree.expr_span(value);
+            self.unbuilt(span, "an `async` function that returns a borrow");
+            self.borrowed_results.insert(function, None);
+            return;
+        }
         self.borrowed_results.insert(function, first);
         let Some(borrowed) = first else {
             if let Some(&owned) = returns.owned.first() {

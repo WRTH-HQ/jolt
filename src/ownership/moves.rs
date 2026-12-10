@@ -14,6 +14,10 @@ use super::bits::Bits;
 use super::modes::{Modes, SecondName};
 use crate::flow::{By, ClosureUse, Done, Flow, Step, Taker, To};
 
+/// What to say at a call that starts a task which keeps what it is passed.
+// concurrency #A
+const NOT_AWAITED: &str = "no `await` stands before this call, so its task keeps what it is passed";
+
 /// A use of an object that can have moved.
 #[derive(Debug, Clone, Copy)]
 struct Use {
@@ -51,6 +55,12 @@ enum Into {
     /// A closure that is kept, and takes each variable it uses.
     // ownership #6
     Closure(FunctionId),
+    /// A task that a call of this function starts with no `await` before
+    /// it, and what the call names.
+    // concurrency #A
+    Task(FunctionId, ExprId),
+    /// An `await`, which uses up its promise.
+    Await,
 }
 
 /// What can have moved before a step.
@@ -242,6 +252,8 @@ impl<'a> Tracker<'a> {
                             Taker::Object => Into::Object,
                             Taker::Return => Into::Caller,
                             Taker::Closure(closure) => Into::Closure(*closure),
+                            Taker::Task { function, started } => Into::Task(*function, *started),
+                            Taker::Await => Into::Await,
                         };
                         (path, *at, into)
                     }
@@ -456,7 +468,11 @@ impl<'a> Tracker<'a> {
                     let owns = format!("`{to}` moves here, so it owns the object");
                     diagnostic = diagnostic.with_secondary(*moved_on, owns);
                 }
-                Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) => {}
+                Into::Task(_, started) => {
+                    let started = self.tree.expr_span(*started);
+                    diagnostic = diagnostic.with_secondary(started, NOT_AWAITED.to_owned());
+                }
+                Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) | Into::Await => {}
             }
             if let Some((closure, edits)) = self.copy_in_place(modes, moved) {
                 let help = match closure {
@@ -498,6 +514,13 @@ impl<'a> Tracker<'a> {
             Into::Function(function, _) | Into::Closure(function) => {
                 format!("into {}", self.function_name(*function))
             }
+            Into::Task(function, _) => {
+                format!(
+                    "into the task that {} starts",
+                    self.function_name(*function)
+                )
+            }
+            Into::Await => "into an `await`".to_owned(),
         }
     }
 
@@ -567,7 +590,11 @@ impl<'a> Tracker<'a> {
         let gone = self.path_text(&moved.path);
         let whole = moved.path.fields.is_empty();
         let into = self.destination(&moved.into);
+        let awaited = matches!(moved.into, Into::Await);
         let message = match (whole, surely) {
+            // concurrency #tasks-cannot-outlive-their-owner
+            (_, true) if awaited => format!("`{name}` is used after it was awaited"),
+            (_, false) if awaited => format!("`{name}` is used where it may have been awaited"),
             (true, true) => format!("`{name}` is used after it moved {into}"),
             (true, false) => format!("`{name}` is used where it may have moved {into}"),
             (false, true) => format!("`{name}` is used after `{gone}` moved {into}"),
@@ -582,12 +609,15 @@ impl<'a> Tracker<'a> {
         } else {
             ", on one way to the use"
         };
-        let moves = if whole {
+        let moves = if awaited {
+            format!("`{name}` is awaited here{when}")
+        } else if whole {
             format!("`{name}` moves here{when}")
         } else {
             format!("this uses up `{name}`{when}")
         };
         let label = match (by.map(|(_, used)| used), surely) {
+            (None, true) if awaited => "used after the `await`",
             (None, true) => "used after the move",
             (None, false) => "used here",
             (Some(ClosureUse::Called), true) => "called after the move",
@@ -628,6 +658,14 @@ impl<'a> Tracker<'a> {
                 let to = self.path_text(&Path::variable(*to));
                 let owns = format!("`{to}` moves here, so it owns the object");
                 return diagnostic.with_secondary(*moved_on, owns);
+            }
+            Into::Task(_, started) => {
+                let started = self.tree.expr_span(*started);
+                return diagnostic.with_secondary(started, NOT_AWAITED.to_owned());
+            }
+            Into::Await => {
+                let help = "an `await` gives what the task gives once; keep that in a variable";
+                return diagnostic.with_help(help.to_owned());
             }
             Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) => return diagnostic,
         };

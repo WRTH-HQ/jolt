@@ -47,6 +47,13 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
+    // concurrency #starting-tasks
+    if let Some(task) = types.first_task() {
+        let not_built = Diagnostic::not_built(task, "running a task").with_help(
+            "`jolt check` checks a file with tasks, and nothing runs them yet".to_owned(),
+        );
+        return Err(BuildError::Rejected(vec![not_built]));
+    }
     let program = Program {
         source,
         tree: &tree,

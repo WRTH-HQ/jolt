@@ -629,6 +629,7 @@ impl Checker<'_> {
                     Some(found) => found,
                     None => self.expr(body, value),
                 };
+                let ty = self.returned_by_task(function, value, ty);
                 self.takes(value, ty, Taker::Return);
                 self.note_returned(body, value, ty);
                 body.result = Some(ty);
@@ -674,12 +675,12 @@ impl Checker<'_> {
             }
             (Some(Type::Void | Type::Error), None) => {}
             (Some(expected), None) => {
-                let expected = self.resolve(expected);
+                let given = self.given_by_call(function, expected);
                 let mut diagnostic = Diagnostic::new(
                     ErrorName::MissingReturn,
                     format!(
                         "{name} returns {}, and this `return` gives no value",
-                        self.described(expected)
+                        self.described(given)
                     ),
                     span,
                     "a value is needed here".to_owned(),

@@ -370,6 +370,18 @@ impl Lowering<'_> {
                 op: PostfixOp::Increment | PostfixOp::Decrement,
                 operand,
             } => self.assigned(*operand, None, false),
+            // concurrency #A
+            // The code waits here until the task is done, so a task
+            // started here is lent what it is passed, as by any call.
+            Expr::Unary {
+                op: UnaryOp::Await,
+                operand,
+            } => match self.tree.expr(*operand) {
+                Expr::Call { callee, args, .. } => {
+                    self.lending_call(*callee, args);
+                }
+                _ => self.taken(*operand, Taker::Await),
+            },
             Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => self.value(*operand),
             Expr::Binary {
                 op: BinaryOp::And | BinaryOp::Or | BinaryOp::NullishOr,
@@ -474,8 +486,12 @@ impl Lowering<'_> {
             // ownership #3
             Expr::Call { callee, args, .. } => {
                 let call = self.call(*callee, args);
-                if let (Some(name), Some(call)) = (self.names.result(id), call) {
-                    self.step(Step::NamedResult { name, call, at: id });
+                if let Some(name) = self.names.result(id) {
+                    // The promise of a task that starts here is new each
+                    // time, and borrows from nothing.
+                    if let Some(call) = call {
+                        self.step(Step::NamedResult { name, call, at: id });
+                    }
                     self.declared(name);
                 }
             }
@@ -521,9 +537,26 @@ impl Lowering<'_> {
         }
     }
 
-    /// The steps of a call. Gives the call's number in the flow's calls
-    /// when it is a call of a function of the file.
+    /// The steps of a call that no `await` stands before. Gives the
+    /// call's number in the flow's calls when it is a call of a function
+    /// of the file that lends what it is passed.
     fn call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
+        let called = self.names.function_called(callee);
+        let Some(function) = called.filter(|&called| self.tree.function(called).is_async) else {
+            return self.lending_call(callee, args);
+        };
+        // concurrency #A
+        for argument in args {
+            let started = callee;
+            self.taken(argument.value, Taker::Task { function, started });
+        }
+        None
+    }
+
+    /// The steps of a call whose function is done before the code goes
+    /// on. Gives the call's number in the flow's calls when it is a call
+    /// of a function of the file.
+    fn lending_call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
         let function = self.names.function_called(callee);
         if let Expr::Member { object, .. } = self.tree.expr(callee) {
             self.value(*object);
