@@ -3,6 +3,28 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.1
+
+Strings have their methods: `includes`, `startsWith`, `endsWith`, `trim`,
+`toUpperCase`, `toLowerCase`, `repeat`, `padStart`, `padEnd`, `replace`,
+`replaceAll` and `split`, with `first`, `last` and `byteLength`, and
+`for...of` goes through the characters of a string. `join` puts an array
+of strings, numbers or booleans together as one string. A program can now
+take a line of text apart, clean its pieces and put them together again.
+
+feat:
+- add methods, join and for...of over characters (43b81ec)
+
+fix:
+- free unnamed array when for...of returns (a38bd98)
+
+test:
+- cover string methods, join and character loops (80f83d8)
+
+docs:
+- say what the methods of strings and join do (b692f80)
+- mark string methods built (d4ce027)
+
 ## v0.4.0
 
 Arrays are here: `T[]` is written with `[...]`, has a `length`, is read
