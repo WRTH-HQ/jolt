@@ -1,0 +1,20 @@
+// objects #interfaces-with-methods: a method returns a borrow that the interface writes `ref`
+type Entry = { text: string };
+
+interface Source {
+  latest(): ref Entry;
+}
+
+class Kept implements Source {
+  entry: Entry = { text: "kept" };
+
+  latest(): Entry {
+    return this.entry;
+  }
+}
+
+function main() {
+  const kept = new Kept();
+  // prints: kept
+  console.log(kept.latest().text);
+}

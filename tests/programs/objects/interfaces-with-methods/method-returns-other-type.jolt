@@ -1,0 +1,15 @@
+// objects #interfaces-with-methods: a method returns another type than the interface says
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  // error: not-implemented
+  area(): string {
+    return "four";
+  }
+}
+
+function main() {
+  console.log(new Square().area());
+}

@@ -1,0 +1,17 @@
+// objects #interfaces-with-methods: a method takes another type than the interface says
+interface Shape {
+  scale(mut this, by: number): void;
+}
+
+class Square implements Shape {
+  side = "2";
+
+  // error: not-implemented
+  scale(by: string): void {
+    this.side = by;
+  }
+}
+
+function main() {
+  console.log(new Square().side);
+}

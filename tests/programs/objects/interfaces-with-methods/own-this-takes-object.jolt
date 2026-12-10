@@ -1,0 +1,20 @@
+// objects #interfaces-with-methods: a method written `own this` takes over the object it is called on
+class Shelf {
+  held: Item? = null;
+}
+
+class Item {
+  name = "item";
+
+  store(own this, shelf: Shelf): void {
+    shelf.held = this;
+  }
+}
+
+function main() {
+  const shelf = new Shelf();
+  const item = new Item();
+  item.store(shelf);
+  // error: used-after-move
+  console.log(item.name);
+}

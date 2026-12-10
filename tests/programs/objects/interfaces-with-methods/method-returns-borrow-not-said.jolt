@@ -1,0 +1,19 @@
+// objects #interfaces-with-methods: a method returns a borrow where the interface says the caller owns the result
+type Entry = { text: string };
+
+interface Source {
+  latest(): Entry;
+}
+
+class Kept implements Source {
+  entry: Entry = { text: "kept" };
+
+  // error: not-implemented
+  latest(): Entry {
+    return this.entry;
+  }
+}
+
+function main() {
+  console.log(new Kept().latest());
+}

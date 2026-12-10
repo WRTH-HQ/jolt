@@ -1,0 +1,16 @@
+// objects #interfaces-with-methods: a class written to implement an interface lacks a field of it
+interface Named {
+  name: string;
+  label(): string;
+}
+
+// error: not-implemented
+class Square implements Named {
+  label(): string {
+    return "square";
+  }
+}
+
+function main() {
+  console.log(new Square().label());
+}

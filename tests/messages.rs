@@ -4537,3 +4537,184 @@ error[unknown-member]: a `Temp` has a cleanup, so it has no `clone`
 ";
     assert_eq!(found, expected);
 }
+
+// objects #interfaces-with-methods
+#[test]
+fn a_missing_method_names_the_interface_that_asks_for_it() {
+    let found = messages(
+        "\
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  side = 2;
+}
+
+function main() {
+  console.log(new Square());
+}
+",
+    );
+    let expected = "\
+error[not-implemented]: `Square` is written to implement `Shape`, and has no method `area`
+ --> main.jolt:5:25
+  |
+2 |   area(): number;
+  |   ---- `Shape` declares `area` here
+ ...
+5 | class Square implements Shape {
+  |                         ^^^^^ `Shape` asks for the method `area`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #interfaces-with-methods
+#[test]
+fn a_method_of_another_type_shows_both_declarations() {
+    let found = messages(
+        "\
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  area(): string {
+    return \"four\";
+  }
+}
+
+function main() {
+  console.log(new Square().area());
+}
+",
+    );
+    let expected = "\
+error[not-implemented]: `area` of `Square` returns a `string`, and `Shape` says it returns a `number`
+ --> main.jolt:6:3
+  |
+2 |   area(): number;
+  |   ---- `Shape` declares `area` here
+ ...
+6 |   area(): string {
+  |   ^^^^ not what `Shape` asks for
+";
+    assert_eq!(found, expected);
+}
+
+// objects #interfaces-with-methods
+#[test]
+fn a_method_that_changes_this_says_what_the_interface_needs() {
+    let found = messages(
+        "\
+interface Counter {
+  next(): number;
+}
+
+class Clicks implements Counter {
+  count = 0;
+
+  next(): number {
+    this.count += 1;
+    return this.count;
+  }
+}
+
+function main() {
+  console.log(new Clicks().next());
+}
+",
+    );
+    let expected = "\
+error[not-implemented]: `next` changes `this`, and the interface it implements says it only reads it
+ --> main.jolt:9:5
+  |
+2 |   next(): number;
+  |   ---- the interface declares it here
+ ...
+9 |     this.count += 1;
+  |     ^^^^^^^^^^ `next` changes it here
+  |
+help: write `mut this` in the interface
+";
+    assert_eq!(found, expected);
+}
+
+// objects #interfaces-with-methods
+#[test]
+fn a_method_that_returns_a_borrow_says_what_the_interface_needs() {
+    let found = messages(
+        "\
+type Entry = { text: string };
+
+interface Source {
+  latest(): Entry;
+}
+
+class Kept implements Source {
+  entry: Entry = { text: \"kept\" };
+
+  latest(): Entry {
+    return this.entry;
+  }
+}
+
+function main() {
+  console.log(new Kept().latest());
+}
+",
+    );
+    let expected = "\
+error[not-implemented]: `latest` returns a borrow, and the interface it implements says it returns an object of its own
+  --> main.jolt:10:3
+   |
+ 4 |   latest(): Entry;
+   |   ------ the interface declares it here
+  ...
+10 |   latest(): Entry {
+   |   ^^^^^^ `latest` returns a borrow
+   |
+help: write `ref` before the result type in the interface, or return a copy
+";
+    assert_eq!(found, expected);
+}
+
+// objects #interfaces-with-methods
+#[test]
+fn a_method_written_mut_this_that_keeps_its_object_is_reported() {
+    let found = messages(
+        "\
+class Shelf {
+  held: Item? = null;
+}
+
+class Item {
+  name = \"item\";
+
+  store(mut this, shelf: Shelf): void {
+    shelf.held = this;
+  }
+}
+
+function main() {
+  const shelf = new Shelf();
+  new Item().store(shelf);
+  console.log(shelf.held);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `this` is written `mut`, so `store` borrows it, and a borrowed object cannot be kept
+ --> main.jolt:9:18
+  |
+8 |   store(mut this, shelf: Shelf): void {
+  |         --- `this` is written `mut` here
+9 |     shelf.held = this;
+  |                  ^^^^ kept here
+  |
+help: to take the object over, write `own`
+  |
+8 |   store(own this, shelf: Shelf): void {
+";
+    assert_eq!(found, expected);
+}

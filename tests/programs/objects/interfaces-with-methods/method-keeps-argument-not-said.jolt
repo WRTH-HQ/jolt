@@ -1,0 +1,21 @@
+// objects #interfaces-with-methods: a method keeps an argument where the interface says it only borrows it
+type Entry = { text: string };
+
+interface Sink {
+  write(mut this, entry: Entry): void;
+}
+
+class Latest implements Sink {
+  entry: Entry = { text: "" };
+
+  write(entry: Entry): void {
+    // error: not-implemented
+    this.entry = entry;
+  }
+}
+
+function main() {
+  const latest = new Latest();
+  latest.write({ text: "one" });
+  console.log(latest.entry);
+}

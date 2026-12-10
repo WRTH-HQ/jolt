@@ -1,0 +1,9 @@
+// objects #interfaces-with-methods: a class is written to implement a type that is no interface
+// error: type-mismatch
+class Square implements number {
+  side = 2;
+}
+
+function main() {
+  console.log(new Square());
+}

@@ -1,0 +1,13 @@
+// objects #interfaces-with-methods: a class written to implement an interface lacks a method of it
+interface Shape {
+  area(): number;
+}
+
+// error: not-implemented
+class Square implements Shape {
+  side = 2;
+}
+
+function main() {
+  console.log(new Square());
+}
