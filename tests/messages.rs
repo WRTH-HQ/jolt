@@ -5173,3 +5173,117 @@ error[constant-fails]: the value of `NEVER` cannot be worked out: the code does 
 ";
     assert_eq!(found, expected);
 }
+
+// types #arrays-map-and-set
+#[test]
+fn an_array_with_no_elements_and_no_type_says_where_to_write_it() {
+    let found = messages(
+        "\
+function main() {
+  const names = [];
+  console.log(names);
+}
+",
+    );
+    let expected = "\
+error[variable-needs-type]: an array with no elements does not say what it holds
+ --> main.jolt:2:17
+  |
+2 |   const names = [];
+  |                 ^^ the type of its elements is not known here
+  |
+help: write the type where the array goes, as in `const names: string[] = []`
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn an_array_changed_inside_its_loop_names_the_loop_variable() {
+    let found = messages(
+        "\
+type User = { name: string };
+
+function main() {
+  const users: User[] = [{ name: \"ann\" }];
+  for (const user of users) {
+    console.log(user.name);
+    users.push({ name: \"more\" });
+  }
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `users[…]` is changed while `user` borrows it
+ --> main.jolt:7:5
+  |
+5 |   for (const user of users) {
+  |                      ----- `user` borrows `users[…]` here
+  |                      ----- `user` is used here
+ ...
+7 |     users.push({ name: \"more\" });
+  |     ^^^^^^^^^^ changed here
+  |
+help: to keep `user` apart from `users[…]`, declare it with a copy
+  |
+5 |   for (const user of users.clone()) {
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn an_object_taken_out_of_an_array_uses_the_array_up() {
+    let found = messages(
+        "\
+type User = { name: string };
+
+class Shelf {
+  held: User = { name: \"\" };
+}
+
+function main() {
+  const users: User[] = [{ name: \"ann\" }];
+  const shelf = new Shelf();
+  shelf.held = users[0];
+  console.log(users);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `users` is used after `users[…]` moved into `shelf.held`
+  --> main.jolt:11:15
+   |
+10 |   shelf.held = users[0];
+   |                -------- this uses up `users`
+11 |   console.log(users);
+   |               ^^^^^ used after the move
+   |
+help: to keep `users`, move a copy of `users[…]`
+   |
+10 |   shelf.held = users[0].clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn elements_of_two_types_name_what_the_array_holds() {
+    let found = messages(
+        "\
+function main() {
+  const mixed = [1, \"two\"];
+  console.log(mixed);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `string`
+ --> main.jolt:2:21
+  |
+2 |   const mixed = [1, \"two\"];
+  |                  - the array holds a `number`
+  |                     ^^^^^ this is a `string`
+";
+    assert_eq!(found, expected);
+}

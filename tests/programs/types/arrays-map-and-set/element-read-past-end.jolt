@@ -1,0 +1,8 @@
+// types #arrays-map-and-set: an element is read that the array does not have
+function main() {
+  const numbers = [1, 2, 3];
+  // prints: 3
+  console.log(numbers[2]);
+  // stops: index-out-of-range
+  console.log(numbers[3]);
+}

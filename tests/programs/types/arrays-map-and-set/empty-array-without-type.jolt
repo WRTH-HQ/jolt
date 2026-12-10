@@ -1,0 +1,6 @@
+// types #arrays-map-and-set: an array with no elements goes where nothing says what it holds
+function main() {
+  // error: variable-needs-type
+  const names = [];
+  console.log(names);
+}

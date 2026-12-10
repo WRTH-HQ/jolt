@@ -1,0 +1,16 @@
+// types #arrays-map-and-set: a class keeps an array in a field
+class Team {
+  members: string[] = [];
+
+  add(mut this, name: string): void {
+    this.members.push(name);
+  }
+}
+
+function main() {
+  const team = new Team();
+  team.add("ann");
+  team.add("ben");
+  // prints: Team { members: [ 'ann', 'ben' ] }
+  console.log(team);
+}

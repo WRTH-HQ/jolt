@@ -1,0 +1,13 @@
+// types #arrays-map-and-set: `clone` copies an array with every array inside it
+type User = { name: string; tags: string[] };
+
+function main() {
+  const users: User[] = [{ name: "ann", tags: ["a"] }];
+  const copy = users.clone();
+  copy[0].tags.push("b");
+  copy.push({ name: "ben", tags: [] });
+  // prints: 1 [ 'a' ]
+  console.log(users.length, users[0].tags);
+  // prints: 2 [ 'a', 'b' ]
+  console.log(copy.length, copy[0].tags);
+}

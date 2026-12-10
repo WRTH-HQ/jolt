@@ -1,0 +1,6 @@
+// types #arrays-map-and-set: an array is written with its elements, and has a length
+function main() {
+  const numbers = [1, 2, 3];
+  // prints: [ 1, 2, 3 ] 3
+  console.log(numbers, numbers.length);
+}

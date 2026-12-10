@@ -1,0 +1,9 @@
+// types #arrays-map-and-set: an array of more than six numbers is printed in columns
+function main() {
+  const numbers = [1, 2, 3, 4, 5, 6, 7];
+  // prints: [
+  // prints:   1, 2, 3, 4,
+  // prints:   5, 6, 7
+  // prints: ]
+  console.log(numbers);
+}

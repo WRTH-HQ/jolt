@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: an element is read with a number that is not whole
+function main() {
+  const numbers = [1, 2, 3];
+  const half = 0.5;
+  // stops: index-out-of-range
+  console.log(numbers[half]);
+}

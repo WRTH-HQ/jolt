@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: an array changes while a name declared with one of its elements is in use
+type User = { name: string };
+
+function main() {
+  const users: User[] = [{ name: "ann" }];
+  const first = users[0];
+  // error: borrowed-while-changed
+  users.push({ name: "ben" });
+  console.log(first.name);
+}

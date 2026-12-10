@@ -1,0 +1,6 @@
+// types #arrays-map-and-set: an element is given a value that the array does not have
+function main() {
+  const numbers = [1, 2, 3];
+  // stops: index-out-of-range
+  numbers[3] = 4;
+}

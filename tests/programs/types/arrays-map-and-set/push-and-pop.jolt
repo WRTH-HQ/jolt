@@ -1,0 +1,8 @@
+// types #arrays-map-and-set: `push` adds elements and gives the new length, and `pop` gives the last one or `null`
+function main() {
+  const names: string[] = [];
+  // prints: 1 3
+  console.log(names.push("ann"), names.push("ben", "cat"));
+  // prints: cat ben ann null
+  console.log(names.pop(), names.pop(), names.pop(), names.pop());
+}

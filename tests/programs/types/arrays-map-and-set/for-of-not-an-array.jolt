@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: `for...of` is written with a number
+function main() {
+  // error: invalid-operand
+  for (const n of 5) {
+    console.log(n);
+  }
+}

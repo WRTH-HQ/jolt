@@ -1,0 +1,8 @@
+// types #arrays-map-and-set: an element is read and given a value by its number
+function main() {
+  const numbers = [10, 20, 30];
+  numbers[1] = 21;
+  numbers[2] += 5;
+  // prints: 10 21 35
+  console.log(numbers[0], numbers[1], numbers[2]);
+}

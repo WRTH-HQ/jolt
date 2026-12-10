@@ -1,0 +1,9 @@
+// types #arrays-map-and-set: an array holds objects, and a field of one is changed where it is
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 40 }];
+  users[0].age += 1;
+  // prints: [ { name: 'ann', age: 31 }, { name: 'ben', age: 40 } ]
+  console.log(users);
+}

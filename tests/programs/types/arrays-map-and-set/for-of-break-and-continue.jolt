@@ -1,0 +1,15 @@
+// types #arrays-map-and-set: `break` and `continue` work in a `for...of` loop
+function main() {
+  let sum = 0;
+  for (const n of [1, 2, 3, 4, 5]) {
+    if (n === 2) {
+      continue;
+    }
+    if (n === 5) {
+      break;
+    }
+    sum += n;
+  }
+  // prints: 8
+  console.log(sum);
+}

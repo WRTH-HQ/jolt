@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: the variable of a `for...of` loop is each object where it is in the array
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 40 }];
+  for (const user of users) {
+    user.age += 1;
+  }
+  // prints: 31 41
+  console.log(users[0].age, users[1].age);
+}

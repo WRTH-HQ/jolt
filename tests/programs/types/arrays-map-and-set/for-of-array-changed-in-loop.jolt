@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: an array of objects is added to while a loop goes through it
+type User = { name: string };
+
+function main() {
+  const users: User[] = [{ name: "ann" }];
+  for (const user of users) {
+    console.log(user.name);
+    // error: borrowed-while-changed
+    users.push({ name: "more" });
+  }
+}
