@@ -192,6 +192,11 @@ for (const s of shapes) console.log(s.area());
 ```
 
 - **As a parameter type**: free. One compiled version per concrete class.
+  Each version is checked as a function of its own, so what it does to the
+  object it is passed is what that class does. A class is passed where an
+  interface is asked for when it has every field and method the interface
+  names, with the same types; `implements` need not be written. An object
+  written as `{ ... }` is never one.
 - **In a `Box`**: one heap allocation per value and an indirect call per
   method. Writing `Shape[]` for a mixed list is an error that suggests
   `Box<Shape>[]`, so the allocation is always visible in the type.
