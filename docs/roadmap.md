@@ -215,7 +215,8 @@ listed after each.
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
-applied one row at a time. Built so far: program arguments. What follows
+applied one row at a time. Built so far: program arguments and text to
+number. What follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -228,8 +229,8 @@ function are written in Jolt, in `library/array.jolt`: `forEach`, `map`,
 arrays of numbers and strings. Strings are built with their methods,
 `byteLength`, `for...of` through their characters, and positions:
 `StringPos`, `indexOf`, `lastIndexOf`, `slice`, `charAt`, `start`, `end`,
-`next` and `prev`. A number comes from text with `Number`, `parseFloat`
-and `parseInt`, and text from a value with `String`, `toString` and
+`next` and `prev`. A number comes from text with `parse` on its type, as
+in `number.parse(text)`, and text from a value with `String`, `toString` and
 `toFixed`, and `Math` has its functions and numbers. `args()` and
 `program()` from `std/os` give what the program was started with, and
 `process.exit` ends it. The modules
