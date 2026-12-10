@@ -29,23 +29,12 @@ impl<'ctx> Generator<'ctx, '_> {
         let result = match text {
             "push" | "unshift" => Some(self.elements_added(place, ty, text == "push", args)?),
             "pop" | "shift" => Some(self.element_taken(id, place, ty, text == "pop")?),
-            "reverse" | "sort" => {
-                let change = if text == "sort" {
-                    self.runtime.array_sort_strings
-                } else {
-                    self.runtime.array_reverse
-                };
+            "reverse" | "sort" | "reorder" => {
                 let block = self.builder.build_load(pointer, place, "array")?;
-                self.builder.build_call(change, &[block.into()], "")?;
-                None
-            }
-            "reorder" => {
-                let order = self.value(args[0].value)?;
-                let block = self.builder.build_load(pointer, place, "array")?;
-                let reorder = self.runtime.array_reorder;
-                self.builder
-                    .build_call(reorder, &[block.into(), order.into()], "")?;
-                self.release(order, self.types.used_as(args[0].value))?;
+                let count = self.length(block)?;
+                let first = self.array_call(self.runtime.array_elements, &[block])?;
+                let elements = (first.into_pointer_value(), count);
+                self.elements_moved(elements, ty, text, args)?;
                 None
             }
             "clone" => {
@@ -187,6 +176,42 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.position_at_end(after);
         self.builder
             .build_load(self.llvm_type(optional), result, "found")
+    }
+
+    /// Writes `reverse`, `sort` with no function, or the library's
+    /// `reorder`, the method named `method`, on `elements`: where the
+    /// first element of an array or a `mut` view of the type `ty` is,
+    /// and how many it has. The elements change places where they are.
+    // types #a-part-of-an-array-is-a-view
+    pub(super) fn elements_moved(
+        &mut self,
+        (first, count): (PointerValue<'ctx>, IntValue<'ctx>),
+        ty: Type,
+        method: &str,
+        args: &[Argument],
+    ) -> Built<()> {
+        let (_, element) = self.element(ty);
+        let size = self.element_size(element);
+        match method {
+            "reverse" => {
+                let reverse = self.runtime.array_reverse;
+                let args = [first.into(), count.into(), size.into()];
+                self.builder.build_call(reverse, &args, "")?;
+            }
+            "sort" => {
+                let sort = self.runtime.array_sort_strings;
+                self.builder
+                    .build_call(sort, &[first.into(), count.into()], "")?;
+            }
+            _ => {
+                let order = self.value(args[0].value)?;
+                let reorder = self.runtime.array_reorder;
+                let moved = [first.into(), count.into(), size.into(), order.into()];
+                self.builder.build_call(reorder, &moved, "")?;
+                self.release(order, self.types.used_as(args[0].value))?;
+            }
+        }
+        Ok(())
     }
 
     /// Writes the call `id` of `join`, `includes`, `indexOf`,

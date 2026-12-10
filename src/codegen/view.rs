@@ -43,7 +43,7 @@ impl<'ctx> Generator<'ctx, '_> {
         &mut self,
         id: ExprId,
     ) -> Built<(PointerValue<'ctx>, IntValue<'ctx>)> {
-        if let Type::View(_) = self.types.of(id) {
+        if let Type::View(..) = self.types.of(id) {
             let view = self.value(id)?;
             return self.view_parts(view);
         }
@@ -115,22 +115,30 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Writes the call `id` of `object.name(args)`, a method of a view
-    /// that is not written in the library.
+    /// that is not written in the library. `None` is the value of one
+    /// that gives nothing.
     pub(super) fn view_method(
         &mut self,
         id: ExprId,
         object: ExprId,
         name: Name,
         args: &[Argument],
-    ) -> Built<BasicValueEnum<'ctx>> {
-        match self.tree.text(name.symbol) {
-            "clone" => self.view_cloned(object),
-            "slice" => self.sliced(object, args),
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let ty = self.types.of(object);
+        let value = match self.tree.text(name.symbol) {
+            "clone" => self.view_cloned(object)?,
+            "slice" => self.sliced(object, args)?,
+            method @ ("reverse" | "sort" | "reorder") => {
+                let elements = self.elements_of(object)?;
+                self.elements_moved(elements, ty, method, args)?;
+                return Ok(None);
+            }
             method => {
                 let elements = self.elements_of(object)?;
-                self.elements_read(id, elements, self.types.of(object), method, args)
+                self.elements_read(id, elements, ty, method, args)?
             }
-        }
+        };
+        Ok(Some(value))
     }
 
     /// Writes `object.length` for a view.

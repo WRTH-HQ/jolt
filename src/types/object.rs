@@ -15,7 +15,7 @@ use crate::syntax::{
 
 use super::checker::{Body, Checker};
 use super::conversion;
-use super::ty::{Object, Type};
+use super::ty::{Object, Type, Writes};
 
 /// One field of an object type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -912,6 +912,12 @@ impl Checker<'_> {
             if !self.holds_object(found) || self.is_of_new_object(argument.value) {
                 continue;
             }
+            // types #a-part-of-an-array-is-a-view
+            // A view is passed as the value it is, and writes where its
+            // array is.
+            if let Type::View(..) = self.resolve(found) {
+                continue;
+            }
             let span = self.tree.expr_span(argument.value);
             // A copy of the object would take the changes in its place.
             if self.flows.changes_in(callee, function, index)
@@ -1139,7 +1145,7 @@ impl Checker<'_> {
             return Type::Error;
         }
         // types #a-part-of-an-array-is-a-view
-        if let Type::View(array) = self.resolve(ty) {
+        if let Type::View(array, _) = self.resolve(ty) {
             return Type::Array(array);
         }
         // A value that is copied wherever it goes is its own copy.
@@ -1302,7 +1308,13 @@ impl Checker<'_> {
             },
             Type::Enum(of) => self.tree.text(self.enums.name(of)).to_owned(),
             // types #a-part-of-an-array-is-a-view
-            Type::View(array) => format!("View<{}>", self.type_text(self.arrays.element(array))),
+            Type::View(array, writes) => {
+                let element = self.type_text(self.arrays.element(array));
+                match writes {
+                    Writes::No => format!("View<{element}>"),
+                    Writes::Yes => format!("mut View<{element}>"),
+                }
+            }
             // types #arrays-map-and-set
             Type::Array(array) => {
                 let element = self.arrays.element(array);

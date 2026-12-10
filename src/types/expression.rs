@@ -15,7 +15,7 @@ use super::callback::Passing;
 use super::checker::{Body, Checker};
 use super::conversion;
 use super::object::{Taker, Used};
-use super::ty::Type;
+use super::ty::{Type, Writes};
 
 /// Where a condition is written, which decides the help its error gives.
 #[derive(Debug, Clone, Copy)]
@@ -101,10 +101,17 @@ impl Checker<'_> {
         }
         let (expected, found) = (self.resolve(expected), self.resolve(found));
         // types #a-part-of-an-array-is-a-view
-        if let (Type::Array(wanted), Type::View(viewed)) = (expected, found)
+        if let (Type::Array(wanted), Type::View(viewed, _)) = (expected, found)
             && wanted == viewed
         {
             self.view_kept(self.tree.expr_span(id), "kept");
+            return false;
+        }
+        if let (Type::View(wanted, Writes::Yes), Type::Array(given) | Type::View(given, _)) =
+            (expected, found)
+            && wanted == given
+        {
+            self.mut_view_wanted(id, found);
             return false;
         }
         let (span, text) = because(&self.described(expected));
@@ -443,6 +450,8 @@ impl Checker<'_> {
             // errors #try-pass-the-error-up
             UnaryOp::Try => self.tried(body, id, operand),
             UnaryOp::Unsafe => self.unbuilt(span, "`unsafe`"),
+            // types #a-part-of-an-array-is-a-view
+            UnaryOp::Mut => self.mut_view(body, id, operand),
         }
     }
 
@@ -690,7 +699,7 @@ impl Checker<'_> {
             | Type::StringPos
             | Type::Object(_)
             | Type::Array(_)
-            | Type::View(_)
+            | Type::View(..)
             | Type::StringSet(_)
             | Type::Union(_)
             | Type::Enum(_)
@@ -971,10 +980,13 @@ impl Checker<'_> {
             } => {
                 let found = self.expr(body, *object);
                 self.array_index(body, *index);
-                let element = self.element_of(found);
+                let mut element = self.element_of(found);
                 // types #a-part-of-an-array-is-a-view
-                if let Type::View(_) = self.resolve(found) {
-                    self.element_of_view_assigned(target, *object);
+                if let Type::View(_, writes) = self.resolve(found) {
+                    match writes {
+                        Writes::Yes => element = self.elements_of(found),
+                        Writes::No => self.element_of_view_assigned(target, *object),
+                    }
                 } else if element.is_none() && self.resolve(found) != Type::Error {
                     self.diagnostics
                         .push(not_assignable("an element of this".to_owned()));

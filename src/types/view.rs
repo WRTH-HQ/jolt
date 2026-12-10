@@ -11,31 +11,36 @@ use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, Name, TypeId};
 use super::checker::{Body, Checker};
 use super::expression::Call;
 use super::object::Taker;
-use super::ty::Type;
+use super::ty::{Type, Writes};
 
 impl Checker<'_> {
-    /// The type of a view of an array of the type `array`.
-    pub(super) fn view_of(&self, array: Type) -> Type {
+    /// The type of a view of an array of the type `array`, or of what
+    /// the view `array` is a view of, that writes or not.
+    pub(super) fn view_of(&self, array: Type, writes: Writes) -> Type {
         match self.resolve(array) {
-            Type::Array(array) | Type::View(array) => Type::View(array),
+            Type::Array(array) | Type::View(array, _) => Type::View(array, writes),
             _ => Type::Error,
         }
     }
 
-    /// Whether `function`, a method of the library, is called on a view:
-    /// it only reads the elements.
-    pub(super) fn reads_view(&mut self, function: FunctionId) -> bool {
+    /// Whether `function`, a method of the library, is called on a
+    /// view, and whether it writes through it: one that only reads the
+    /// elements does not.
+    pub(super) fn receives_view(&mut self, function: FunctionId) -> Option<Writes> {
         self.signature(function);
         let this = self.names.receiver(function);
         let this = this.and_then(|this| self.variables.get(&this).copied());
-        matches!(this.map(|this| self.resolve(this)), Some(Type::View(_)))
+        match this.map(|this| self.resolve(this)) {
+            Some(Type::View(_, writes)) => Some(writes),
+            _ => None,
+        }
     }
 
     /// The type of the elements of `ty`, when it is an array or a view of
     /// one: what `[i]` and `for...of` give.
     pub(super) fn elements_of(&self, ty: Type) -> Option<Type> {
         match self.resolve(ty) {
-            Type::Array(array) | Type::View(array) => Some(self.arrays.element(array)),
+            Type::Array(array) | Type::View(array, _) => Some(self.arrays.element(array)),
             _ => None,
         }
     }
@@ -68,7 +73,7 @@ impl Checker<'_> {
             ));
             return Type::Error;
         }
-        self.view_of(array)
+        self.view_of(array, Writes::No)
     }
 
     /// Records that the call `id`, which names `callee`, gives a view
@@ -103,16 +108,53 @@ impl Checker<'_> {
             return view;
         }
         if let "join" | "includes" | "indexOf" | "lastIndexOf" | "at" = text {
-            let Type::View(array) = self.resolve(view) else {
+            let Type::View(array, _) = self.resolve(view) else {
                 unreachable!("the method is called on a view");
             };
             let read = self.array_read(body, id, (Type::Array(array), name), args);
             return read.unwrap_or(Type::Error);
         }
-        // A method of the library that only reads is called on a view
-        // as it is on an array.
-        if let Some(function) = self.names.array_method(name.symbol)
-            && self.reads_view(function)
+        let Type::View(array, writes) = self.resolve(view) else {
+            unreachable!("the method is called on a view");
+        };
+        // A `mut` view moves the elements of its array where they are.
+        let in_library = body
+            .function
+            .is_some_and(|around| self.tree.is_library(around));
+        let moves = match text {
+            "reverse" => true,
+            "sort" => args.is_empty(),
+            "reorder" => in_library,
+            _ => false,
+        };
+        if moves && writes == Writes::Yes {
+            if text == "reorder" {
+                let order = self.array_of(Type::Number);
+                self.library_arguments(body, id, name, &[order], 0, args);
+            } else if !self.sorts_as_written(body, id, (Type::Array(array), name), args) {
+                return Type::Error;
+            }
+            let effect = Effect {
+                changes: true,
+                keeps: false,
+                views: false,
+            };
+            self.effects.insert(callee, effect);
+            if used {
+                let what = format!("the view that `{text}` gives back");
+                return self.unbuilt(self.tree.expr_span(id), &what);
+            }
+            return Type::Void;
+        }
+        // A method of the library is called on a view as it is on an
+        // array: one that only reads on any view, and one that writes
+        // on a `mut` view.
+        let receives = match self.names.array_method(name.symbol) {
+            Some(function) => self.receives_view(function).map(|needs| (function, needs)),
+            None => None,
+        };
+        if let Some((function, needs)) = receives
+            && (needs == Writes::No || writes == Writes::Yes)
         {
             let element = self.elements_of(view).unwrap_or(Type::Error);
             if let "filter" | "find" = text
@@ -133,8 +175,13 @@ impl Checker<'_> {
             };
             return self.call_function(body, call, args);
         }
-        for argument in args {
-            self.value(body, argument.value);
+        // A function written in the call has no parameter types without
+        // a method to take them from, and one error is enough.
+        let written =
+            |argument: &&Argument| !matches!(self.tree.expr(argument.value), Expr::Function(_));
+        let values: Vec<ExprId> = args.iter().filter(written).map(|arg| arg.value).collect();
+        for value in values {
+            self.value(body, value);
         }
         let described = self.described(view);
         let diagnostic = Diagnostic::new(
@@ -149,17 +196,101 @@ impl Checker<'_> {
             text,
             "push" | "pop" | "shift" | "unshift" | "sort" | "reverse" | "splice"
         );
-        let diagnostic = if changes {
-            diagnostic.with_help(
-                "a view does not change the array it is a part of: call it on the array, \
-                 or on an array of its own that `.clone()` gives"
+        let diagnostic = match (text, writes) {
+            ("reverse" | "sort", Writes::No) => diagnostic.with_help(format!(
+                "`{text}` moves the elements of the array, which a `mut` view does: put \
+                 `mut` where the view is made, as in `mut numbers.slice(1, 3)`"
+            )),
+            _ if changes => diagnostic.with_help(
+                "a view does not change how many elements its array has: call it on the \
+                 array, or on an array of its own that `.clone()` gives"
                     .to_owned(),
-            )
-        } else {
-            diagnostic
+            ),
+            _ => diagnostic,
         };
         self.diagnostics.push(diagnostic);
         Type::Error
+    }
+
+    /// The type of `mut operand`, the expression `id`: a `mut` view of
+    /// the array that `operand` is or makes a view of.
+    pub(super) fn mut_view(&mut self, body: &mut Body, id: ExprId, operand: ExprId) -> Type {
+        let found = self.expr(body, operand);
+        let span = self.tree.expr_span(id);
+        match self.resolve(found) {
+            Type::Error => Type::Error,
+            Type::Array(array) => Type::View(array, Writes::Yes),
+            Type::View(_, Writes::Yes) => found,
+            Type::View(array, Writes::No) if self.makes_mut_view(operand) => {
+                let view = Type::View(array, Writes::Yes);
+                // The view borrows under the name the call's result has.
+                if let Some(result) = self.names.result(operand) {
+                    self.variables.insert(result, view);
+                }
+                view
+            }
+            Type::View(..) => {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        "`mut` goes in front of what makes a view, and this view is made already"
+                            .to_owned(),
+                        span,
+                        "a view made without `mut` stays one".to_owned(),
+                    )
+                    .with_help(
+                        "put `mut` where the view is made, as in `mut numbers.slice(1, 3)`"
+                            .to_owned(),
+                    ),
+                );
+                Type::Error
+            }
+            found => {
+                let described = self.described(found);
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::InvalidOperand,
+                    format!("`mut` makes a view that writes to an array, and this is {described}"),
+                    span,
+                    format!("{described} has no elements to write to"),
+                ));
+                Type::Error
+            }
+        }
+    }
+
+    /// Whether `id` is a call of `slice` on an array or on a `mut` view,
+    /// which `mut` in front of it makes a `mut` view of.
+    fn makes_mut_view(&self, id: ExprId) -> bool {
+        let Expr::Call { callee, .. } = self.tree.expr(id) else {
+            return false;
+        };
+        let Expr::Member { object, name, .. } = self.tree.expr(*callee) else {
+            return false;
+        };
+        let on = self.exprs.get(object).map(|&on| self.resolve(on));
+        self.tree.text(name.symbol) == "slice"
+            && matches!(on, Some(Type::Array(_) | Type::View(_, Writes::Yes)))
+    }
+
+    /// Reports `id`, a `found`, given where a `mut` view is asked for.
+    pub(super) fn mut_view_wanted(&mut self, id: ExprId, found: Type) {
+        let span = self.tree.expr_span(id);
+        let described = self.described(found);
+        let help = match self.resolve(found) {
+            Type::Array(_) => {
+                "put `mut` in front of the array, which gives a `mut` view of all of it"
+            }
+            _ => "put `mut` where the view is made, as in `mut numbers.slice(1, 3)`",
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!("expected a `mut` view, found {described}"),
+                span,
+                "what takes this writes to the array through it".to_owned(),
+            )
+            .with_help(help.to_owned()),
+        );
     }
 
     /// Reports `view[i] = value`, where `target` is the `view[i]` and
@@ -203,7 +334,7 @@ impl Checker<'_> {
     /// for good.
     pub(super) fn view_taken(&mut self, id: ExprId, ty: Type, taker: Taker) -> bool {
         let found = self.exprs.get(&id).copied().unwrap_or(ty);
-        let is_view = |ty: Type| matches!(self.resolve(ty), Type::View(_));
+        let is_view = |ty: Type| matches!(self.resolve(ty), Type::View(..));
         if !is_view(found) && !is_view(ty) {
             return false;
         }

@@ -109,7 +109,10 @@ function reduce<T, A>(
 // numbers of the elements are sorted by merging, from one half of the one
 // buffer the sort works in to the other and back, and the elements are
 // moved once at the end.
-function sort<T>(this: T[], compare: (first: T, second: T) => number): void {
+function sort<T>(
+  mut this: View<T>,
+  compare: (first: T, second: T) => number,
+): void {
   const count = this.length;
   const work = jolt_array_order(count);
   let from = 0;

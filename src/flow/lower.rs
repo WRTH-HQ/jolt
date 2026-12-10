@@ -186,8 +186,16 @@ impl Lowering<'_> {
                     if variable.is_some_and(|variable| self.names.closure(variable).is_some()) {
                         continue;
                     }
+                    // types #a-part-of-an-array-is-a-view
+                    let made = match self.tree.expr(init) {
+                        Expr::Unary {
+                            op: UnaryOp::Mut,
+                            operand,
+                        } => *operand,
+                        _ => init,
+                    };
                     if let (VariableKind::Const, Some(name), Expr::Call { callee, args, .. }) =
-                        (kind, variable, self.tree.expr(init))
+                        (kind, variable, self.tree.expr(made))
                     {
                         let call = self.call(*callee, args);
                         let at = init;
@@ -746,7 +754,13 @@ impl Lowering<'_> {
     /// for a variable or a field, and the assignment for `user.home = home`.
     fn place(&mut self, id: ExprId) {
         match self.tree.expr(id) {
-            Expr::Postfix { operand: inner, .. } | Expr::Member { object: inner, .. } => {
+            // types #a-part-of-an-array-is-a-view
+            Expr::Postfix { operand: inner, .. }
+            | Expr::Member { object: inner, .. }
+            | Expr::Unary {
+                op: UnaryOp::Mut,
+                operand: inner,
+            } => {
                 self.place(*inner);
             }
             // types #arrays-map-and-set
@@ -884,12 +898,8 @@ impl Lowering<'_> {
                     (false, _) => self.value(argument.value),
                 }
             }
-            match (effect.changes, elements) {
-                (true, Some(path)) => self.step(Step::Change { path, at: callee }),
-                // types #a-part-of-an-array-is-a-view
-                // A view is made from the elements as they are.
-                (false, Some(path)) => self.step(Step::Read { path, at: callee }),
-                (_, None) => {}
+            if let (true, Some(path)) = (effect.changes, elements) {
+                self.step(Step::Change { path, at: callee });
             }
             return None;
         }

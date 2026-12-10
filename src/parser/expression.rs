@@ -365,6 +365,17 @@ impl Parser<'_> {
         CatchHandler::Fallback(self.parse_unary())
     }
 
+    /// Whether the token after the next one starts a name on the same
+    /// line.
+    fn names_follow(&self) -> bool {
+        let next = self.peek_at(1);
+        let is_name = matches!(
+            next.kind,
+            TokenKind::Ident | TokenKind::Keyword(Keyword::This)
+        );
+        is_name && !next.newline_before
+    }
+
     fn parse_unary(&mut self) -> ExprId {
         self.nested(Self::parse_unary_part)
     }
@@ -382,6 +393,10 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::Await) => UnaryOp::Await,
             TokenKind::Keyword(Keyword::Try) => UnaryOp::Try,
             TokenKind::Keyword(Keyword::Unsafe) => UnaryOp::Unsafe,
+            // types #a-part-of-an-array-is-a-view
+            // `mut` is a name anywhere but in front of another name on
+            // its line.
+            TokenKind::Ident if self.is_word(0, "mut") && self.names_follow() => UnaryOp::Mut,
             _ => return self.parse_postfix(),
         };
         self.bump();

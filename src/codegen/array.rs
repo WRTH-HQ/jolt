@@ -21,7 +21,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// The type of the elements of `ty`, the type of an array or of a
     /// view of one.
     pub(super) fn element(&self, ty: Type) -> (Array, Type) {
-        let (Type::Array(array) | Type::View(array)) = ty else {
+        let (Type::Array(array) | Type::View(array, _)) = ty else {
             unreachable!("the checker accepts only an array or a view here");
         };
         (array, self.types.element(array))
@@ -276,7 +276,7 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<Kept<'ctx>> {
         let (_, element) = self.element(self.types.of(object));
         // types #a-part-of-an-array-is-a-view
-        if let Type::View(_) = self.types.of(object) {
+        if let Type::View(..) = self.types.of(object) {
             let (first, count) = self.elements_of(object)?;
             let index = self.checked_index(index, count, self.tree.expr_span(id))?;
             let llvm = self.llvm_type(element);
@@ -366,7 +366,7 @@ impl<'ctx> Generator<'ctx, '_> {
             return self.for_of_string(pattern, iterable, body);
         }
         // types #a-part-of-an-array-is-a-view
-        if let Type::View(_) = self.types.of(iterable) {
+        if let Type::View(..) = self.types.of(iterable) {
             return self.for_of_view(pattern, iterable, body);
         }
         let (_, element) = self.element(self.types.of(iterable));

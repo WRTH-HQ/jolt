@@ -37,5 +37,5 @@ pub use conversion::number_type_named;
 pub use enums::EnumValue;
 pub use failure::Outcome;
 pub use interface::Implemented;
-pub use ty::{Array, Callable, Integer, Object, Optional, Type, Union};
+pub use ty::{Array, Callable, Integer, Object, Optional, Type, Union, Writes};
 pub use union::Kind;

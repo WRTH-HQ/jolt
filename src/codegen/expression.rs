@@ -24,7 +24,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// a function that returns nothing.
     pub(super) fn expr(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
         // types #a-part-of-an-array-is-a-view
-        if let (Type::Array(_), Type::View(_)) = (self.types.of(id), self.types.used_as(id)) {
+        if let (Type::Array(_), Type::View(..)) = (self.types.of(id), self.types.used_as(id)) {
             return Ok(Some(self.view_of_all(id)?));
         }
         let Some(value) = self.own_value(id)? else {
@@ -89,6 +89,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
             },
             Expr::Unary { op, operand } => match op {
+                // types #a-part-of-an-array-is-a-view
+                UnaryOp::Mut => match self.types.of(*operand) {
+                    Type::Array(_) => self.view_of_all(*operand)?,
+                    _ => self.value(*operand)?,
+                },
                 UnaryOp::Not => {
                     let operand = self.boolean(*operand)?;
                     self.builder.build_not(operand, "not")?.into()
@@ -200,7 +205,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.array_length(*object)?
             }
             // types #a-part-of-an-array-is-a-view
-            Expr::Member { object, .. } if matches!(self.types.of(*object), Type::View(_)) => {
+            Expr::Member { object, .. } if matches!(self.types.of(*object), Type::View(..)) => {
                 self.view_length(*object)?
             }
             // types #strings
@@ -573,7 +578,7 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Type::Function(_)
             | Type::Array(_)
-            | Type::View(_)
+            | Type::View(..)
             | Type::Promise(_)
             | Type::Void
             | Type::Error
@@ -759,10 +764,10 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             // types #a-part-of-an-array-is-a-view
             Expr::Member { object, name, .. }
-                if matches!(self.types.of(*object), Type::View(_))
+                if matches!(self.types.of(*object), Type::View(..))
                     && !self.types.methods_called().contains_key(&callee) =>
             {
-                Ok(Some(self.view_method(id, *object, *name, args)?))
+                self.view_method(id, *object, *name, args)
             }
             // types #strings
             Expr::Member { object, name, .. }
@@ -1056,7 +1061,7 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
     ) -> Built<()> {
         match ty {
-            Type::Object(_) | Type::Array(_) | Type::View(_) => self.log_object(stream, value, ty),
+            Type::Object(_) | Type::Array(_) | Type::View(..) => self.log_object(stream, value, ty),
             // errors #returning-a-result
             Type::Union(_) if self.types.outcome(ty).is_some() => {
                 self.log_object(stream, value, ty)

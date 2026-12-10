@@ -364,6 +364,7 @@ impl<'s> Formatter<'s> {
             UnaryOp::Await => "await ",
             UnaryOp::Try => "try ",
             UnaryOp::Unsafe => "unsafe ",
+            UnaryOp::Mut => "mut ",
         };
         let runs_together = match (op, self.tree.expr(operand)) {
             (

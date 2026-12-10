@@ -208,7 +208,7 @@ impl Checker<'_> {
             Type::Optional(optional) => {
                 self.mentions_type_parameter(self.optionals.inner(optional))
             }
-            Type::Array(array) | Type::View(array) => {
+            Type::Array(array) | Type::View(array, _) => {
                 self.mentions_type_parameter(self.arrays.element(array))
             }
             Type::Union(union) => {
@@ -743,7 +743,7 @@ impl Checker<'_> {
                 }
             },
             Type::Optional(optional) => self.parameters_in(self.optionals.inner(optional), found),
-            Type::Array(array) | Type::View(array) => {
+            Type::Array(array) | Type::View(array, _) => {
                 self.parameters_in(self.arrays.element(array), found)
             }
             Type::Union(union) => {

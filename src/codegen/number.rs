@@ -85,6 +85,8 @@ impl<'ctx> Generator<'ctx, '_> {
             (Type::Enum(of), Type::Number | Type::Integer(_) | Type::String) => {
                 self.widen(value, self.types.kept_as(of), to)
             }
+            // types #a-part-of-an-array-is-a-view
+            (Type::View(..), Type::View(..)) => Ok(value),
             // types #union-types
             (Type::StringSet(_), Type::StringSet(_)) => Ok(value),
             (Type::StringSet(_), Type::String) => self.string_of_set(value),

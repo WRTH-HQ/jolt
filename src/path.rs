@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::names::{Definition, Names, VariableId};
-use crate::syntax::{Expr, ExprId, FunctionId, PostfixOp, Symbol, Tree};
+use crate::syntax::{Expr, ExprId, FunctionId, PostfixOp, Symbol, Tree, UnaryOp};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Path {
@@ -119,6 +119,12 @@ impl Path {
         match tree.expr(id) {
             Expr::Member { .. } if calls.contains_key(&id) => None,
             Expr::Call { .. } if in_results => names.result(id).map(Self::variable),
+            // types #a-part-of-an-array-is-a-view
+            // A `mut` view is of what the view after the `mut` is of.
+            Expr::Unary {
+                op: UnaryOp::Mut,
+                operand,
+            } => Self::reached_by(tree, names, calls, *operand, in_results),
             Expr::Postfix {
                 op: PostfixOp::NonNull,
                 operand: inner,

@@ -14,7 +14,7 @@ use crate::syntax::{
 use super::checker::{Body, Checker};
 use super::expression::{Call, Side};
 use super::object::Taker;
-use super::ty::{Array, Integer, Type};
+use super::ty::{Array, Integer, Type, Writes};
 
 /// Every array type of a program, each by the type of its elements.
 #[derive(Debug, Default)]
@@ -87,7 +87,7 @@ impl Checker<'_> {
     /// Whether the type is an array or has one in it.
     pub(super) fn array_in(&self, ty: Type) -> bool {
         match self.resolve(ty) {
-            Type::Array(_) | Type::View(_) => true,
+            Type::Array(_) | Type::View(..) => true,
             Type::Object(object) => {
                 let mut fields = self.objects.fields(object).iter();
                 fields.any(|field| self.array_in(field.ty))
@@ -280,13 +280,13 @@ impl Checker<'_> {
     ) -> Option<Type> {
         let found = self.exprs.get(&object).copied()?;
         // types #a-part-of-an-array-is-a-view
-        if let Type::View(_) = self.resolve(found) {
+        if let Type::View(..) = self.resolve(found) {
             let call = (id, callee, used);
             return Some(self.view_method_call(body, call, (found, name), args));
         }
         let element = self.element_of(found)?;
         if let Some(read) = self.array_read(body, id, (found, name), args) {
-            if let Type::View(_) = self.resolve(read) {
+            if let Type::View(..) = self.resolve(read) {
                 self.view_given(id, callee, read);
             }
             return Some(read);
@@ -315,8 +315,8 @@ impl Checker<'_> {
             // types #a-part-of-an-array-is-a-view
             // A method that only reads takes a view, and is given the
             // array as a view of all of it.
-            if self.reads_view(function) {
-                let all = self.view_of(found);
+            if let Some(writes) = self.receives_view(function) {
+                let all = self.view_of(found, writes);
                 self.conversions.insert(object, all);
             }
             let call = Call {
@@ -401,7 +401,7 @@ impl Checker<'_> {
     /// an array of the type `array` is passed, and returns whether the
     /// call can be compiled. `sort` on its own puts strings in order, and
     /// asks for a function that compares for any other elements.
-    fn sorts_as_written(
+    pub(super) fn sorts_as_written(
         &mut self,
         body: &mut Body,
         id: ExprId,
@@ -495,7 +495,7 @@ impl Checker<'_> {
             // types #a-part-of-an-array-is-a-view
             "slice" => {
                 self.library_arguments(body, id, name, &[number, number], 2, args);
-                self.view_of(array)
+                self.view_of(array, Writes::No)
             }
             "concat" => {
                 self.library_arguments(body, id, name, &[array].repeat(args.len()), 0, args);

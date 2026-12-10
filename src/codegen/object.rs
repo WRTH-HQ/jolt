@@ -425,7 +425,7 @@ impl<'ctx> Generator<'ctx, '_> {
         }
         // types #a-part-of-an-array-is-a-view
         // A view is a value of its own, with nothing to give back.
-        if let Type::View(_) = wider {
+        if let Type::View(..) = wider {
             let view = self.value(id)?;
             let place = self.room(wider)?;
             self.builder.build_store(place, view)?;
@@ -641,7 +641,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 tell(self, self.runtime.shown_close)
             }
             // types #a-part-of-an-array-is-a-view
-            Type::View(_) => {
+            Type::View(..) => {
                 tell(self, self.runtime.shown_open_array)?;
                 self.show_viewed(value, ty, |generator, inside, element| {
                     generator.show(shown, inside, element)

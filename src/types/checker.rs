@@ -9,7 +9,7 @@ use crate::names::{Generic, Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
     self, Expr, ExprId, FunctionBody, FunctionId, FunctionKind, Import, ImportNames, Item,
-    ItemKind, Pattern, Stmt, StmtId, Symbol, Tree, TypeId,
+    ItemKind, Mode, Pattern, Stmt, StmtId, Symbol, Tree, TypeId,
 };
 
 use super::array::Arrays;
@@ -26,7 +26,7 @@ use super::optional::{self, Optionals};
 use super::promise::Promises;
 use super::result::Returns;
 use super::string_set::StringSets;
-use super::ty::{Array, Callable, Enum, Object, Optional, Type, Union};
+use super::ty::{Array, Callable, Enum, Object, Optional, Type, Union, Writes};
 use super::undecided::Decisions;
 use super::union::Unions;
 
@@ -1012,6 +1012,12 @@ impl Checker<'_> {
             } else {
                 ty
             };
+            // types #a-part-of-an-array-is-a-view
+            let is_mut = matches!(&param.mode, Some(mode) if mode.node == Mode::Mut);
+            let ty = match self.resolve(ty) {
+                Type::View(array, _) if is_mut => Type::View(array, Writes::Yes),
+                _ => ty,
+            };
             if let Some(variable) = self.names.binding(param.pattern) {
                 self.variables.insert(variable, ty);
                 self.parameters.insert(variable);
@@ -1038,6 +1044,11 @@ impl Checker<'_> {
             self.view_allowed = true;
             let ty = receiver.ty.map_or(Type::Error, |ty| self.place_type(ty));
             self.view_allowed = false;
+            let is_mut = matches!(&receiver.mode, Some(mode) if mode.node == Mode::Mut);
+            let ty = match self.resolve(ty) {
+                Type::View(array, _) if is_mut => Type::View(array, Writes::Yes),
+                _ => ty,
+            };
             self.variables.insert(this, ty);
         }
 

@@ -522,7 +522,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                     false,
                 ),
             ),
-            array_reverse: declare("jolt_array_reverse", one_pointer),
+            array_reverse: declare(
+                "jolt_array_reverse",
+                nothing.fn_type(&[pointer.into(), size_type.into(), size_type.into()], false),
+            ),
             array_shift: declare(
                 "jolt_array_shift",
                 byte.fn_type(&[pointer.into(), pointer.into()], false),
@@ -539,10 +542,21 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                     false,
                 ),
             ),
-            array_sort_strings: declare("jolt_array_sort_strings", one_pointer),
+            array_sort_strings: declare(
+                "jolt_array_sort_strings",
+                nothing.fn_type(&[pointer.into(), size_type.into()], false),
+            ),
             array_reorder: declare(
                 "jolt_array_reorder",
-                nothing.fn_type(&[pointer.into(), pointer.into()], false),
+                nothing.fn_type(
+                    &[
+                        pointer.into(),
+                        size_type.into(),
+                        size_type.into(),
+                        pointer.into(),
+                    ],
+                    false,
+                ),
             ),
             array_retain: declare("jolt_array_retain", one_pointer),
             array_release: declare("jolt_array_release", one_pointer),
@@ -698,7 +712,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Object(object) => self.object_type(object).into(),
             // types #arrays-map-and-set
             Type::Array(_) => self.context.ptr_type(AddressSpace::default()).into(),
-            Type::View(_) => self.view_type.into(),
+            Type::View(..) => self.view_type.into(),
             Type::Optional(optional) => self.optional_type(optional),
             // types #union-types
             Type::StringSet(_) => self.context.i32_type().into(),

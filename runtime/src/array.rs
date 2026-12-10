@@ -268,25 +268,20 @@ pub unsafe extern "C" fn jolt_array_range(
     to.saturating_sub(from)
 }
 
-/// Turns the order of the elements around.
+/// Turns the order of the `count` elements of `element` bytes each that
+/// start at `first` around.
 ///
 /// # Safety
 ///
-/// `block` must be null or a block made here that has not been freed.
+/// `first` must be where `count` elements of that size start.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_array_reverse(block: *mut u8) {
-    // SAFETY: the caller's promise is the one `header` asks for.
-    let Some(header) = (unsafe { header(block) }) else {
-        return;
-    };
-    let (length, element) = (header.length, header.element);
-    for index in 0..length / 2 {
-        // SAFETY: both elements are inside the block, and they are two
-        // elements, so they do not overlap.
+pub unsafe extern "C" fn jolt_array_reverse(first: *mut u8, count: usize, element: usize) {
+    for index in 0..count / 2 {
+        // SAFETY: the caller promises that many elements, and these are
+        // two of them, so they do not overlap.
         unsafe {
-            let elements = block.add(ELEMENTS);
-            let front = elements.add(index * element);
-            let back = elements.add((length - 1 - index) * element);
+            let front = first.add(index * element);
+            let back = first.add((count - 1 - index) * element);
             ptr::swap_nonoverlapping(front, back, element);
         }
     }
@@ -369,29 +364,30 @@ pub extern "C" fn jolt_array_order(length: f64) -> *mut u8 {
     block
 }
 
-/// Puts the elements of the array in a new order: element `i` becomes
-/// the one that had the number `order[i]`. `order` is an array of
-/// numbers whose first ones name each element of the array once. The
-/// elements change places inside the array, and those numbers are used
-/// up to keep track of which have.
+/// Puts the `length` elements of `element` bytes each that start at
+/// `elements` in a new order: element `i` becomes the one that had the
+/// number `order[i]`. `order` is an array of numbers whose first ones
+/// name each of the elements once. The elements change places where
+/// they are, and those numbers are used up to keep track of which have.
 ///
 /// # Safety
 ///
-/// `block` and `order` must each be null or a block made here that has
-/// not been freed. The elements of `order` must be numbers, at least as
-/// many as `block` has elements, and each of those the number of an
-/// element of `block`.
+/// `elements` must be where `length` elements of that size start, and
+/// `order` a block made here that has not been freed, or null where
+/// `length` is 0. The elements of `order` must be numbers, at least
+/// `length` of them, and each of those the number of an element.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_array_reorder(block: *mut u8, order: *mut u8) {
-    // SAFETY: the caller's promise is the one `header` asks for.
-    let Some(header) = (unsafe { header(block) }) else {
+pub unsafe extern "C" fn jolt_array_reorder(
+    elements: *mut u8,
+    length: usize,
+    element: usize,
+    order: *mut u8,
+) {
+    if length == 0 {
         return;
-    };
-    let (length, element) = (header.length, header.element);
+    }
     // SAFETY: the caller promises `order` holds `length` numbers.
     let order = unsafe { slice::from_raw_parts_mut(order.add(ELEMENTS).cast::<f64>(), length) };
-    // SAFETY: the block holds `length` whole elements.
-    let elements = unsafe { block.add(ELEMENTS) };
     for first in 0..length {
         // The elements whose places form one ring are passed around it.
         // The element that started at `first` travels with the swaps and
@@ -414,23 +410,19 @@ pub unsafe extern "C" fn jolt_array_reorder(block: *mut u8, order: *mut u8) {
     }
 }
 
-/// Puts the elements of an array of strings in order, the lower code
-/// point first. Strings that are equal keep the order they had.
+/// Puts the `count` strings that start at `first` in order, the lower
+/// code point first. Strings that are equal keep the order they had.
 ///
 /// # Safety
 ///
-/// `block` must be null or a block made here that has not been freed,
-/// and its elements must be strings.
+/// `first` must be where `count` strings start.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_array_sort_strings(block: *mut u8) {
-    // SAFETY: the caller's promise is the one `header` asks for.
-    let Some(header) = (unsafe { header(block) }) else {
+pub unsafe extern "C" fn jolt_array_sort_strings(first: *mut u8, count: usize) {
+    if count == 0 {
         return;
-    };
-    // SAFETY: the caller promises the block holds `length` strings.
-    let strings = unsafe {
-        slice::from_raw_parts_mut(block.add(ELEMENTS).cast::<JoltString>(), header.length)
-    };
+    }
+    // SAFETY: the caller promises that many strings.
+    let strings = unsafe { slice::from_raw_parts_mut(first.cast::<JoltString>(), count) };
     strings.sort_by(JoltString::compare);
 }
 
@@ -563,7 +555,7 @@ mod tests {
             elements.copy_from_slice(&[10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
             let numbers = slice::from_raw_parts_mut(jolt_array_elements(order).cast::<f64>(), 6);
             numbers.copy_from_slice(&[2.0, 0.0, 1.0, 5.0, 4.0, 3.0]);
-            jolt_array_reorder(array, order);
+            jolt_array_reorder(jolt_array_elements(array), 6, 8, order);
             assert_eq!(elements, [30.0, 10.0, 20.0, 60.0, 50.0, 40.0]);
             jolt_array_release(array);
             jolt_array_release(order);

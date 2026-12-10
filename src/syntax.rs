@@ -607,6 +607,9 @@ pub enum UnaryOp {
     Await,
     Try,
     Unsafe,
+    /// `mut` in front of what makes a view: the view writes to its array.
+    // types #a-part-of-an-array-is-a-view
+    Mut,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

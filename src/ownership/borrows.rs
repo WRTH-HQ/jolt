@@ -9,7 +9,7 @@ use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
 use crate::syntax::{Expr, ExprId, Tree};
-use crate::types::Type;
+use crate::types::{Type, Writes};
 
 use super::bits::Bits;
 use super::modes::{Modes, SecondName};
@@ -114,11 +114,14 @@ impl Checker<'_> {
             let SecondName::Borrow { changes } = self.modes.second_name(*name) else {
                 continue;
             };
+            // types #a-part-of-an-array-is-a-view
+            // A `mut` view is there to write through.
+            let writes = matches!(self.modes.types.variable(*name), Type::View(_, Writes::Yes));
             self.number_of.insert(*name, self.borrows.len());
             self.borrows.push(Borrow {
                 name: *name,
                 sources: Vec::new(),
-                changes,
+                changes: changes || writes,
                 declared_with: *at,
                 uses: Vec::new(),
             });
@@ -263,7 +266,8 @@ impl Checker<'_> {
                 // types #a-part-of-an-array-is-a-view
                 // A view protects how many elements its array has, and
                 // nothing else of it.
-                let is_view = matches!(self.modes.types.variable(borrow.name), Type::View(_));
+                let held = self.modes.types.variable(borrow.name);
+                let is_view = matches!(held, Type::View(_, Writes::No));
                 if is_view && self.keeps_length(&written, at, &access, borrow) {
                     return false;
                 }

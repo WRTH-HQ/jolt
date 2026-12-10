@@ -36,9 +36,10 @@ pub enum Type {
     // types #arrays-map-and-set
     Array(Array),
     /// A part of an array where it is, `View<T>`: a borrow of the array.
-    /// It is a view of arrays of the type it holds.
+    /// It is a view of arrays of the type it holds, and writes to the
+    /// array or not.
     // types #a-part-of-an-array-is-a-view
-    View(Array),
+    View(Array, Writes),
     /// A function used as a value.
     /// [`Types::callable`](super::Types::callable) gives what it takes
     /// and returns.
@@ -76,7 +77,8 @@ impl Type {
             Self::Object(_) => "an object",
             Self::Optional(_) => "a value that may be `null`",
             Self::Array(_) => "an array",
-            Self::View(_) => "a view",
+            Self::View(_, Writes::No) => "a view",
+            Self::View(_, Writes::Yes) => "a `mut` view",
             Self::StringSet(_) => "one of a set of strings",
             Self::Union(_) => "a value of one of several types",
             Self::Enum(_) => "a member of an `enum`",
@@ -94,6 +96,15 @@ impl Type {
             Self::Number | Self::F32 | Self::Integer(_) | Self::Undecided(_) | Self::Error
         )
     }
+}
+
+/// Whether a view gives the elements of its array new values: a `mut`
+/// view does.
+// types #a-part-of-an-array-is-a-view
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Writes {
+    No,
+    Yes,
 }
 
 /// An object type, as the checker's table of them knows it.
