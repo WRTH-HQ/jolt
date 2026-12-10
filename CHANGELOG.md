@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.20
+
+A closure can now be `async`: `const job = async () => { ... }` is called
+by its name, and `await job()` runs it with its variables where they are.
+Any other call of it starts a task that takes those variables, as `spawn`
+does. A promise that a closure's call gives and another call only borrows
+is now reported as not used.
+
+feat:
+- check async closures called by name (b1df5c8)
+
+fix:
+- report a lent promise from a closure call (c8b01d9)
+
+test:
+- async closures awaited and named (0eb8af2)
+
+docs:
+- say how async closures are checked (3972996)
+- async closures are checked, rule B waits (da7c7ff)
+
 ## v0.2.19
 
 `spawn` is now checked: it takes one function that takes nothing and gives
