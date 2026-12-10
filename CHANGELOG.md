@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.9
+
+`Map<K, V>` and `Set<T>` are here, with `size`, `has`, `get`, `set`,
+`add`, `delete`, `clear`, `forEach`, `keys` and `values`. They keep
+insertion order and compare keys by what they hold, so two objects with
+the same fields are one key. `new Map()` takes its types from the place it
+goes to. A program can now count, group and look things up by key.
+
+feat:
+- add Map and Set (af5232e)
+
+test:
+- cover Map and Set (8c8069e)
+
+docs:
+- say what Map and Set have (ed7b427)
+- mark Map and Set built, list what they lack (0989a7e)
+
 ## v0.4.8
 
 A program reads and writes files: `import { readFile, writeFile, exists,
