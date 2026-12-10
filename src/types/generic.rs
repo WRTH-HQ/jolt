@@ -768,8 +768,24 @@ impl Checker<'_> {
         id: ExprId,
         class: StmtId,
         args: &[Argument],
+        expected: Option<Type>,
     ) -> Option<Type> {
         let span = self.tree.expr_span(id);
+        // Where the `new` writes no types and passes nothing that says
+        // them, the place its object goes to does, as in
+        // `const seen: Set<string> = new Set()`.
+        let says_types = !args.is_empty()
+            || matches!(
+                self.tree.expr(id),
+                Expr::New { type_args, .. } if !type_args.is_empty()
+            );
+        let wanted = expected.map(|expected| self.without_null(expected));
+        if let (false, Some(Type::Object(wanted))) = (says_types, wanted)
+            && let Some((of, types)) = self.class_args.get(&wanted).cloned()
+            && of == class
+        {
+            return Some(self.class_for(class, types, span));
+        }
         let written = self.declared_type(class, span);
         let constructor = match written {
             Type::Object(object) => self.classes.constructor(object),

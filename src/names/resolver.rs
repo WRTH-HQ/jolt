@@ -856,6 +856,10 @@ impl Resolver<'_> {
         let tree = self.tree;
         let text = tree.text(first.symbol);
         let definition = self.scopes.ty(first.symbol);
+        // types #arrays-map-and-set
+        // A type the library declares for every program, such as `Map`.
+        let built_in = self.names.exported("", first.symbol);
+        let definition = definition.or_else(|| built_in.and_then(|(_, ty)| ty));
         let definition =
             definition.or_else(|| GlobalType::from_text(text).map(TypeDefinition::Global));
         match definition {
@@ -916,6 +920,12 @@ impl Resolver<'_> {
                 None
             }
             Found::Nothing => {
+                // types #arrays-map-and-set
+                // A class the library declares for every program, such
+                // as `Map`.
+                if let Some((Some(built_in), _)) = self.names.exported("", name.symbol) {
+                    return Some(built_in);
+                }
                 if let Some(global) = Global::from_text(text) {
                     return Some(Definition::Global(global));
                 }

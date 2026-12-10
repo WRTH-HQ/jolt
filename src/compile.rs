@@ -31,10 +31,18 @@ pub enum BuildError {
 
 /// The part of the library that is written in Jolt, one module after
 /// another: the name a program imports each by, and its text. The one
-/// with no name holds the methods of arrays. The library is read after
-/// every file, as if the file ended with it.
+/// with no name holds what every program has without an import: the
+/// methods of arrays, `Map` and `Set`. The library is read after every
+/// file, as if the file ended with it.
 const LIBRARY: &[(&str, &str)] = &[
-    ("", include_str!("../library/array.jolt")),
+    (
+        "",
+        concat!(
+            include_str!("../library/array.jolt"),
+            "\n",
+            include_str!("../library/collection.jolt")
+        ),
+    ),
     ("std/fs", include_str!("../library/fs.jolt")),
 ];
 

@@ -1,0 +1,150 @@
+// `Map` and `Set`, which every program has under those names. Each keeps
+// what it is given in the order it came, and compares keys by what they
+// hold, as `===` does. A method that gives back a value the collection
+// holds gives a copy of it.
+
+export class Map<K, V> {
+  private held: K[] = [];
+  private kept: V[] = [];
+
+  get size(): number {
+    return this.held.length;
+  }
+
+  private find(key: K): isize? {
+    let at: isize = 0;
+    for (const known of this.held) {
+      if (known === key) {
+        return at;
+      }
+      at += 1;
+    }
+    return null;
+  }
+
+  has(key: K): boolean {
+    return this.find(key) !== null;
+  }
+
+  get(key: K): V? {
+    const at = this.find(key);
+    if (at === null) {
+      return null;
+    }
+    return this.kept[at].clone();
+  }
+
+  set(key: K, value: V): void {
+    const at = this.find(key);
+    if (at === null) {
+      this.held.push(key);
+      this.kept.push(value);
+    } else {
+      this.kept[at] = value;
+    }
+  }
+
+  delete(key: K): boolean {
+    const at = this.find(key);
+    if (at === null) {
+      return false;
+    }
+    const held: K[] = [];
+    const kept: V[] = [];
+    let index: isize = 0;
+    while (this.held.length > 0) {
+      const key = this.held.shift();
+      const value = this.kept.shift();
+      if (key !== null && value !== null && index !== at) {
+        held.push(key);
+        kept.push(value);
+      }
+      index += 1;
+    }
+    this.held = held;
+    this.kept = kept;
+    return true;
+  }
+
+  clear(): void {
+    this.held = [];
+    this.kept = [];
+  }
+
+  forEach(each: (value: V, key: K) => void): void {
+    let at = 0;
+    for (const key of this.held) {
+      each(this.kept[at], key);
+      at += 1;
+    }
+  }
+
+  keys(): K[] {
+    return this.held.clone();
+  }
+
+  values(): V[] {
+    return this.kept.clone();
+  }
+}
+
+export class Set<T> {
+  private held: T[] = [];
+
+  get size(): number {
+    return this.held.length;
+  }
+
+  private find(value: T): isize? {
+    let at: isize = 0;
+    for (const known of this.held) {
+      if (known === value) {
+        return at;
+      }
+      at += 1;
+    }
+    return null;
+  }
+
+  has(value: T): boolean {
+    return this.find(value) !== null;
+  }
+
+  add(value: T): void {
+    if (this.find(value) === null) {
+      this.held.push(value);
+    }
+  }
+
+  delete(value: T): boolean {
+    const at = this.find(value);
+    if (at === null) {
+      return false;
+    }
+    const held: T[] = [];
+    let index: isize = 0;
+    while (this.held.length > 0) {
+      const known = this.held.shift();
+      if (known !== null && index !== at) {
+        held.push(known);
+      }
+      index += 1;
+    }
+    this.held = held;
+    return true;
+  }
+
+  clear(): void {
+    this.held = [];
+  }
+
+  forEach(each: (value: T) => void): void {
+    for (const value of this.held) {
+      each(value);
+    }
+  }
+
+  values(): T[] {
+    return this.held.clone();
+  }
+}

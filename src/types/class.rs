@@ -703,13 +703,15 @@ impl Checker<'_> {
         );
     }
 
-    /// The type of `new callee(args)`, the expression `id`.
+    /// The type of `new callee(args)`, the expression `id`. `expected`
+    /// is the type of the place the object goes to, where that is known.
     pub(super) fn new_object(
         &mut self,
         body: &mut Body,
         id: ExprId,
         callee: ExprId,
         args: &[Argument],
+        expected: Option<Type>,
     ) -> Type {
         let span = self.tree.expr_span(id);
         let callee_span = self.tree.expr_span(callee);
@@ -741,7 +743,7 @@ impl Checker<'_> {
         let ty = if class.type_params.is_empty() {
             self.declared_type(stmt, callee_span)
         } else {
-            match self.generic_class_made(body, id, stmt, args) {
+            match self.generic_class_made(body, id, stmt, args, expected) {
                 Some(ty) => ty,
                 None => return Type::Error,
             }
@@ -802,6 +804,13 @@ impl Checker<'_> {
             }
             _ => return None,
         };
+        // types #arrays-map-and-set
+        if !self.collection_gives_copies(receiver, name) {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            return Some(Type::Error);
+        }
         let known = &self.classes.by_statement[&class];
         let Some(&function) = known.methods.get(&name.symbol) else {
             let field = self.objects.field(known.object, name.symbol);

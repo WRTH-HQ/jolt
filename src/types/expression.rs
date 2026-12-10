@@ -230,6 +230,8 @@ impl Checker<'_> {
                 then,
                 otherwise,
             } => self.conditional(body, [*condition, *then, *otherwise], expected),
+            // objects #generics
+            Expr::New { .. } => self.made_with_new(body, id, expected),
             // types #union-types
             Expr::String(_) => {
                 let in_set = expected.and_then(|expected| self.literal_in_set(id, expected));
@@ -286,27 +288,36 @@ impl Checker<'_> {
             } => self.indexed(body, id, *object, *index),
             Expr::Index { .. } => self.unbuilt(span, "an element read with `?.`"),
             // objects #classes
-            Expr::New {
-                callee,
-                type_args,
-                args,
-            } => {
-                // objects #generics
-                let generic = match self.names.definition(*callee) {
-                    Some(Definition::Item(class)) => match self.tree.stmt(class) {
-                        Stmt::Item(item) => matches!(&item.kind,
-                            ItemKind::Class(class) if !class.type_params.is_empty()),
-                        _ => false,
-                    },
-                    _ => false,
-                };
-                match type_args.first() {
-                    Some(&first) if !generic => {
-                        self.unbuilt(self.tree.type_span(first), "type arguments")
-                    }
-                    _ => self.new_object(body, id, *callee, args),
-                }
-            }
+            Expr::New { .. } => self.made_with_new(body, id, None),
+        }
+    }
+
+    /// The type of `new callee<type_args>(args)`, the expression `id`.
+    /// `expected` is the type of the place the object goes to, where that
+    /// is known.
+    // objects #classes
+    fn made_with_new(&mut self, body: &mut Body, id: ExprId, expected: Option<Type>) -> Type {
+        let Expr::New {
+            callee,
+            type_args,
+            args,
+        } = self.tree.expr(id)
+        else {
+            unreachable!("a `new` is checked as one");
+        };
+
+        // objects #generics
+        let generic = match self.names.definition(*callee) {
+            Some(Definition::Item(class)) => match self.tree.stmt(class) {
+                Stmt::Item(item) => matches!(&item.kind,
+                    ItemKind::Class(class) if !class.type_params.is_empty()),
+                _ => false,
+            },
+            _ => false,
+        };
+        match type_args.first() {
+            Some(&first) if !generic => self.unbuilt(self.tree.type_span(first), "type arguments"),
+            _ => self.new_object(body, id, *callee, args, expected),
         }
     }
 
@@ -1599,6 +1610,10 @@ impl Checker<'_> {
             let ty = self.value(body, argument.value);
             // ownership #6
             self.not_for_function("printed", (argument.value, ty));
+            // types #arrays-map-and-set
+            if let Some(collection) = self.collection_in(ty) {
+                self.unbuilt(span, &format!("printing a `{collection}`"));
+            }
             // types #strings
             let printed = self.without_null(ty);
             if self.resolve(printed) == Type::StringPos {

@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::flow::Effect;
 use crate::names::Definition;
-use crate::syntax::{Argument, Expr, ExprId, Name, Pattern, PatternId, StmtId, TypeId, UnaryOp};
+use crate::syntax::{
+    Argument, Expr, ExprId, ItemKind, Name, Pattern, PatternId, Stmt, StmtId, TypeId, UnaryOp,
+};
 
 use super::checker::{Body, Checker};
 use super::expression::{Call, Side};
@@ -485,6 +487,76 @@ impl Checker<'_> {
             return false;
         }
         true
+    }
+
+    /// The class of the library that an object of the type `ty` is made
+    /// from, by its name, with the types it is made for: `Map` or `Set`.
+    fn collection_of(&self, ty: Type) -> Option<(&str, Vec<Type>)> {
+        let Type::Object(object) = self.resolve(ty) else {
+            return None;
+        };
+        let (class, types) = self.class_args.get(&object)?;
+        let Stmt::Item(item) = self.tree.stmt(*class) else {
+            return None;
+        };
+        let ItemKind::Class(written) = &item.kind else {
+            return None;
+        };
+        let at = self.tree.stmt_span(*class).start;
+        let name = self.tree.text(written.name.symbol);
+        (self.tree.library_at(at) == Some("")).then(|| (name, types.clone()))
+    }
+
+    /// The name of the `Map` or the `Set` that a value of the type `ty`
+    /// is or holds in a field or an element.
+    pub(super) fn collection_in(&self, ty: Type) -> Option<&str> {
+        self.collection_within(ty, &mut Vec::new())
+    }
+
+    fn collection_within(&self, ty: Type, seen: &mut Vec<Type>) -> Option<&str> {
+        let ty = self.resolve(ty);
+        if seen.contains(&ty) {
+            return None;
+        }
+        seen.push(ty);
+        if let Some((name, _)) = self.collection_of(ty) {
+            return Some(name);
+        }
+        match ty {
+            Type::Object(object) => {
+                let mut fields = self.objects.fields(object).iter();
+                fields.find_map(|field| self.collection_within(field.ty, seen))
+            }
+            Type::Array(array) => self.collection_within(self.arrays.element(array), seen),
+            Type::Optional(optional) => {
+                self.collection_within(self.optionals.inner(optional), seen)
+            }
+            Type::Union(union) => {
+                let mut members = self.unions.members(union).iter();
+                members.find_map(|&member| self.collection_within(member, seen))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the method `name` can be called on `receiver` where that is
+    /// a `Map`: `get` and `values` give copies of the values the map
+    /// holds, which is right for numbers and strings. For objects they
+    /// are reported as not built.
+    pub(super) fn collection_gives_copies(&mut self, receiver: Type, name: Name) -> bool {
+        let Some(("Map", types)) = self.collection_of(receiver) else {
+            return true;
+        };
+        let text = self.tree.text(name.symbol);
+        let holds_objects = types.get(1).is_some_and(|&value| self.holds_object(value));
+        if !matches!(text, "get" | "values") || !holds_objects {
+            return true;
+        }
+        self.unbuilt(
+            name.span,
+            &format!("`{text}` on a `Map` whose values are objects"),
+        );
+        false
     }
 
     /// Whether `id` is a call of a method that searches and gives where
