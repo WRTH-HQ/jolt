@@ -1,0 +1,29 @@
+// objects #built-in-interfaces: a type parameter of a class extends `Comparable`
+class Pile<T extends Comparable> {
+  items: T[] = [];
+
+  add(item: T): void {
+    this.items.push(item);
+  }
+
+  top(): T? {
+    let best = 0;
+    let at = 0;
+    while (at < this.items.length) {
+      if (this.items[at] >= this.items[best]) {
+        best = at;
+      }
+      at += 1;
+    }
+    return this.items.at(best);
+  }
+}
+
+function main() {
+  const pile = new Pile<number>();
+  pile.add(4);
+  pile.add(9);
+  pile.add(2);
+  // prints: 9
+  console.log(pile.top());
+}

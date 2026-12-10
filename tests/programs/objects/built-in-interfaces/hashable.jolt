@@ -1,0 +1,17 @@
+// objects #built-in-interfaces: a type parameter that extends `Hashable` is the key of a `Map`
+function counted<T extends Hashable>(counts: Map<T, number>, key: T): number {
+  return counts.get(key) ?? 0;
+}
+
+function main() {
+  const words = new Map<string, number>();
+  words.set("the", 2);
+  const rows = new Map<number[], number>();
+  rows.set([1, 2], 7);
+  // prints: 2 0 7
+  console.log(
+    counted(words, "the"),
+    counted(words, "cat"),
+    counted(rows, [1, 2]),
+  );
+}

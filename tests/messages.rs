@@ -7483,3 +7483,85 @@ error[unknown-module]: there is no file `nowhere.jolt` to import from
 ";
     assert_eq!(found, expected);
 }
+
+// objects #built-in-interfaces
+#[test]
+fn equal_needs_a_type_parameter_that_extends_equatable() {
+    let found = messages(
+        "\
+function same<T>(first: T, second: T): boolean {
+  return first === second;
+}
+
+function main() {
+  console.log(same(1, 1));
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `===` needs values that can be compared, and nothing says a `T` can
+ --> main.jolt:2:10
+  |
+2 |   return first === second;
+  |          ^^^^^ this is a `T`
+  |
+help: write the type parameter as `T extends Equatable`, and the function is used only with types that can
+";
+    assert_eq!(found, expected);
+}
+
+// objects #built-in-interfaces
+#[test]
+fn comparable_is_met_by_numbers_and_strings() {
+    let found = messages(
+        "\
+type User = { name: string };
+
+function larger<T extends Comparable>(first: T, second: T): boolean {
+  return first > second;
+}
+
+function main() {
+  const ann: User = { name: \"ann\" };
+  console.log(larger(ann, ann));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `T` of `larger` extends `Comparable`, and this uses it with a `User`
+ --> main.jolt:9:15
+  |
+9 |   console.log(larger(ann, ann));
+  |               ^^^^^^ `T` is `User` here
+  |
+help: `User` is no number and no string, which `<` and `>` put in order
+";
+    assert_eq!(found, expected);
+}
+
+// objects #built-in-interfaces
+#[test]
+fn the_key_of_a_map_is_hashable() {
+    let found = messages(
+        "\
+function index<T>(items: View<T>): number {
+  const places = new Map<T, number>();
+  return places.size + items.length;
+}
+
+function main() {
+  console.log(index([1]));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `K` of `Map` extends `Hashable`, and this uses it with a `T`
+ --> main.jolt:2:22
+  |
+2 |   const places = new Map<T, number>();
+  |                      ^^^ `K` is `T` here
+  |
+help: `T` is a type parameter that extends nothing
+";
+    assert_eq!(found, expected);
+}

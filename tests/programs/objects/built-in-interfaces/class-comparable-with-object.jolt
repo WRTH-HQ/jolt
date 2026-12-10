@@ -1,0 +1,12 @@
+// objects #built-in-interfaces: a class whose type parameter extends `Comparable` is used with an object type
+type User = { name: string };
+
+class Pile<T extends Comparable> {
+  items: T[] = [];
+}
+
+function main() {
+  // error: type-mismatch
+  const pile = new Pile<User>();
+  console.log(pile.items.length);
+}

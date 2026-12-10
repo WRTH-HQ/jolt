@@ -1,0 +1,13 @@
+// objects #built-in-interfaces: a function is passed where the type parameter extends `Equatable`
+function same<T extends Equatable>(first: T, second: T): boolean {
+  return first === second;
+}
+
+function one(): number {
+  return 1;
+}
+
+function main() {
+  // error: type-mismatch
+  console.log(same(one, one));
+}

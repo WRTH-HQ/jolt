@@ -1,0 +1,22 @@
+// objects #built-in-interfaces: a type parameter that extends `Equatable` is compared with `===`
+type User = { name: string };
+
+function count<T extends Equatable>(items: View<T>, wanted: T): number {
+  let found = 0;
+  for (const item of items) {
+    if (item === wanted) {
+      found += 1;
+    }
+  }
+  return found;
+}
+
+function main() {
+  const ann: User = { name: "ann" };
+  // prints: 2 1 0
+  console.log(
+    count([1, 2, 1], 1),
+    count([ann.clone()], ann),
+    count(["a"], "b"),
+  );
+}

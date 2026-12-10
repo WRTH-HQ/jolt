@@ -1,0 +1,10 @@
+// objects #built-in-interfaces: a `Map` is made with keys of a type parameter that extends nothing
+function index<T>(items: View<T>): number {
+  // error: type-mismatch
+  const places = new Map<T, number>();
+  return places.size + items.length;
+}
+
+function main() {
+  console.log(index([1]));
+}
