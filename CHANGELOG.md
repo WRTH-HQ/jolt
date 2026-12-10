@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.13
+
+The first principle is rewritten by the owner's decision: a TypeScript
+developer is welcome through TypeScript's syntax and the method names
+typed from memory, and Jolt is its own low-level language, with no copy of
+Node's runtime, no hidden allocation, no hidden global state and no
+failure hidden inside a value. `docs/decisions.md` records the correction
+this asks of the library, row by row. Nothing in the compiler changes in
+this release.
+
+docs:
+- say what looking like TypeScript means (9bef938)
+
 ## v0.4.12
 
 `examples/words.jolt` is a command-line tool written in Jolt: it reads a
