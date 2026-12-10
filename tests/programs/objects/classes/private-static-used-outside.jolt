@@ -1,0 +1,14 @@
+// objects #classes: a private `static` field is read outside its class
+class Counter {
+  private static SECRET = "s";
+
+  static secret(): string {
+    return Counter.SECRET;
+  }
+}
+
+function main() {
+  console.log(Counter.secret());
+  // error: private-member
+  console.log(Counter.SECRET);
+}

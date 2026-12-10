@@ -1,0 +1,9 @@
+// objects #classes: a `static` field is given a new value
+class Counter {
+  static START = 10;
+}
+
+function main() {
+  // error: not-assignable
+  Counter.START = 3;
+}

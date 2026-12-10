@@ -3875,3 +3875,89 @@ help: to keep `ann`, move a copy of it
 ";
     assert_eq!(found, expected);
 }
+
+// objects #classes
+#[test]
+fn a_parameter_field_is_read_through_this() {
+    let found = messages(
+        "\
+class Circle {
+  area = 0;
+
+  constructor(public radius: number) {
+    this.area = radius * 2;
+  }
+}
+
+function main() {
+  const circle = new Circle(2);
+  console.log(circle.area);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `radius` is used after it became the field `this.radius`
+ --> main.jolt:5:17
+  |
+4 |   constructor(public radius: number) {
+  |                      ------ `radius` is written as a field here
+5 |     this.area = radius * 2;
+  |                 ^^^^^^ used here
+  |
+help: write `this.radius`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_static_field_is_a_constant() {
+    let found = messages(
+        "\
+class Counter {
+  static START = 10;
+}
+
+function main() {
+  Counter.START = 3;
+}
+",
+    );
+    let expected = "\
+error[not-assignable]: a `static` field, which is a constant, cannot be assigned
+ --> main.jolt:6:3
+  |
+6 |   Counter.START = 3;
+  |   ^^^^^^^^^^^^^ only a variable or a field can be given a new value
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_name_with_a_getter_alone_is_not_given_a_value() {
+    let found = messages(
+        "\
+class Counter {
+  private count = 0;
+
+  get value(): number {
+    return this.count;
+  }
+}
+
+function main() {
+  const counter = new Counter();
+  counter.value = 5;
+}
+",
+    );
+    let expected = "\
+error[readonly-field]: `value` has a getter and no setter, and cannot be given a value
+  --> main.jolt:11:11
+   |
+11 |   counter.value = 5;
+   |           ^^^^^ changed here
+";
+    assert_eq!(found, expected);
+}

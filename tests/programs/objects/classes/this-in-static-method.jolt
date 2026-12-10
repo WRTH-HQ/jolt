@@ -1,0 +1,13 @@
+// objects #classes: `this` is used in a `static` method
+class Counter {
+  static START = 10;
+
+  static start(): number {
+    // error: unknown-name
+    return this.START;
+  }
+}
+
+function main() {
+  console.log(Counter.start());
+}

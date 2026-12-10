@@ -1,0 +1,9 @@
+// objects #classes: a `static` field is declared with no value
+class Counter {
+  // error: const-without-value
+  static START: number;
+}
+
+function main() {
+  console.log(1);
+}

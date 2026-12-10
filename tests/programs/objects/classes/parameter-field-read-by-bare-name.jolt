@@ -1,0 +1,14 @@
+// objects #classes: a parameter that is a field is read by its bare name in the constructor
+class Circle {
+  area = 0;
+
+  constructor(public radius: number) {
+    // error: used-after-move
+    this.area = radius * 2;
+  }
+}
+
+function main() {
+  const circle = new Circle(2);
+  console.log(circle.area);
+}

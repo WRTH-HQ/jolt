@@ -1,0 +1,22 @@
+// ownership #5: a setter changes its object while a name borrows a part of it
+type User = { name: string; age: number };
+
+class Team {
+  lead: User;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  set boss(next: User) {
+    this.lead = next;
+  }
+}
+
+function main() {
+  const team = new Team({ name: "Ann", age: 3 });
+  const first = team.lead;
+  // error: borrowed-while-changed
+  team.boss = { name: "Bea", age: 4 };
+  console.log(first.name);
+}

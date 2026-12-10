@@ -1,0 +1,15 @@
+// objects #classes: the value of an assignment to a setter is used
+class Counter {
+  private count = 0;
+
+  set value(next: number) {
+    this.count = next;
+  }
+}
+
+function main() {
+  const counter = new Counter();
+  // error: no-value
+  const given = counter.value = 5;
+  console.log(given);
+}

@@ -1,0 +1,19 @@
+// objects #classes: a `static` method is called on the class and a `static` field is a constant
+class Counter {
+  static readonly START = 10;
+  count: number;
+
+  constructor(count: number) {
+    this.count = count;
+  }
+
+  static fresh(): Counter {
+    return new Counter(Counter.START);
+  }
+}
+
+function main() {
+  const counter = Counter.fresh();
+  // prints: 10 11
+  console.log(counter.count, Counter.START + 1);
+}

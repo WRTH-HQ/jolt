@@ -1,0 +1,11 @@
+// objects #classes: the fields that parameters declare come before the fields of the class body
+class Circle {
+  area = 1;
+
+  constructor(public radius: number) {}
+}
+
+function main() {
+  // prints: Circle { radius: 2, area: 1 }
+  console.log(new Circle(2));
+}
