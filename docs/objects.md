@@ -380,6 +380,11 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
   constraint, a value of type `T` can be passed on, kept and returned, and
   nothing else: `value.name` and `a + b` are compile errors in the function
   itself, whatever it is called with.
+- **`extends` names an interface or an object type.** Inside the function a
+  value of type `T` then has the fields and the methods that type names, and
+  a call uses `T` only with a type that has them all. A result of type `T`
+  is of the type the call passed, so what `larger(a, b)` returns has every
+  field of the class of `a`.
 - **A call says what each type parameter is.** It is the type of an
   argument passed where the parameter has that type, as in `identity(5)`,
   or what a function that is passed returns, as in
