@@ -207,7 +207,11 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 ## Where the work stands
 
 Step 0, syntax, step 1, core, step 2, ownership, and step 3, abstraction,
-are built. Step 4, the library, is under way: arrays are built with
+are built. Of step 4, the library, every part its row names is built, and
+`examples/words.jolt` is the command-line tool that row asks for: it
+reads a file named on the command line, counts its words in a `Map`,
+sorts them and prints the most frequent. What the parts still lack is
+listed after each. Arrays are built with
 `[...]`, `length`, an element by its number, `push`, `pop`, `shift`,
 `unshift`, `reverse`, `sort`, `at`, `includes`, `indexOf`,
 `lastIndexOf`, `join`, `clone`, `for...of` and printing, with `slice` and
@@ -233,7 +237,14 @@ imports between the files of a program are not built. `std/test` has
 `values`. They look for a key by comparing it with each one they hold: a
 table that finds a key at once is not built, and neither are `for...of`
 through one, `entries`, `getOrInsert`, printing one, `NaN` as a key, and
-`get` and `values` on a `Map` whose values are objects. What steps 2 and 3 leave
+`get` and `values` on a `Map` whose values are objects.
+
+Of what [step 2](#what-step-2-leaves) and [step 3](#what-step-3-leaves)
+left for step 4, none is built yet: the borrow of a wider type, which
+`find`, `at`, `filter`, `slice` and `Map.get` on objects wait for; an
+interface with methods as the type of a variable, a field or a result,
+with `Box`; the interfaces the language has of its own; type parameters
+on methods; constants that hold objects; and functions in fields. What steps 2 and 3 leave
 for later steps is listed under
 [what step 2 leaves](#what-step-2-leaves) and
 [what step 3 leaves](#what-step-3-leaves).
@@ -251,7 +262,7 @@ for later steps is listed under
 | `jolt build <file>`, `jolt run <file>` | Build one file into a native program, with `--release` to optimize; `run` builds and runs it. One file only: no `jolt.json`, no imports |
 | `jolt test [path]` | Runs the tests of the `*.test.jolt` files it is given or finds, and ends with 0 when all pass |
 | `jolt check <file>` | Reports syntax, name, type and ownership errors. A file with a task is checked here and not built |
-| Tests | Jolt programs under `tests/`, one folder per rule: pieces of code that are only read in `tests/syntax/`, whole programs that go through every check in `tests/programs/` and are built and run when they say what they print or where they stop. The reading rules are in `tests/reading.rs`, the formatter's layout in `tests/formatting.rs`, whole messages in `tests/messages.rs` |
+| Tests | Jolt programs under `tests/`, one folder per rule: pieces of code that are only read in `tests/syntax/`, whole programs that go through every check in `tests/programs/` and are built and run when they say what they print or where they stop. The reading rules are in `tests/reading.rs`, the formatter's layout in `tests/formatting.rs`, whole messages in `tests/messages.rs`, and the `jolt test` command and the examples in `tests/testing.rs` |
 | Formatter (`jolt fmt`) | Done, with the layout described under [formatting](projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
 | Syntax highlighting | Done: a TextMate grammar and a VS Code extension in `editors/vscode/`. On GitHub, `.jolt` files are coloured as TypeScript |
 | Code samples in `docs/` as tests | Done for syntax: every `ts` block in `README.md` and `docs/` is read and formatted by `tests/doc_samples.rs`. `...` stands for left-out code |
@@ -262,8 +273,8 @@ literals, `throw`, class expressions, arrow functions with their own type
 parameters, and `&` between types. Each is reported as an unexpected token.
 
 What the type checker does not handle yet is valid Jolt, and it says so
-with a `not-built-yet` error at the exact place: imports and rest
-parameters.
+with a `not-built-yet` error at the exact place: imports from another file
+of the program and rest parameters.
 
 Of the classes, fields, the constructor and its parameters that are
 fields, `new`, methods, getters and setters, `static`, `this`, `private`
