@@ -1,0 +1,9 @@
+// types #strings: `padEnd` is given a length below zero
+function main() {
+  let length = 0;
+  // prints: ab
+  console.log("ab".padEnd(length));
+  length -= 1;
+  // stops: invalid-count
+  console.log("ab".padEnd(length));
+}

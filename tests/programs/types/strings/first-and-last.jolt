@@ -6,7 +6,7 @@ function main() {
   // prints: [] [] héllo wörld
   console.log(
     "[" + text.first(0) + "]",
-    "[" + text.last(-2) + "]",
+    "[" + text.last(0) + "]",
     text.first(50),
   );
 }

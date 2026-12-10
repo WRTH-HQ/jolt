@@ -1,0 +1,9 @@
+// types #numbers: `toFixed` is given a count of digits with a part after the point
+function main() {
+  let digits = 1;
+  // prints: 2.5
+  console.log(2.46.toFixed(digits));
+  digits += 0.5;
+  // stops: invalid-count
+  console.log(2.46.toFixed(digits));
+}

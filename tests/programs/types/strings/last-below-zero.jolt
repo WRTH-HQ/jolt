@@ -1,0 +1,9 @@
+// types #strings: `last` is given a count below zero
+function main() {
+  let count = 2;
+  // prints: lo
+  console.log("hello".last(count));
+  count -= 4;
+  // stops: invalid-count
+  console.log("hello".last(count));
+}

@@ -1,0 +1,9 @@
+// types #strings: `first` is given `NaN` as its count
+function main() {
+  let count = 0;
+  // prints: []
+  console.log("[" + "hello".first(count) + "]");
+  count /= 0;
+  // stops: invalid-count
+  console.log("hello".first(count));
+}

@@ -1,0 +1,9 @@
+// types #strings: `padStart` is given a length with a part after the point
+function main() {
+  let length = 3;
+  // prints: -ab
+  console.log("ab".padStart(length, "-"));
+  length += 0.5;
+  // stops: invalid-count
+  console.log("ab".padStart(length, "-"));
+}

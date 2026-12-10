@@ -1,0 +1,9 @@
+// types #strings: `repeat` is given a count with a part after the point
+function main() {
+  let count = 2;
+  // prints: abab
+  console.log("ab".repeat(count));
+  count += 0.9;
+  // stops: invalid-count
+  console.log("ab".repeat(count));
+}
