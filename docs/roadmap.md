@@ -220,10 +220,14 @@ arrays of numbers and strings. Strings are built with their methods,
 `next` and `prev`. A number comes from text with `Number`, `parseFloat`
 and `parseInt`, and text from a value with `String`, `toString` and
 `toFixed`, and `Math` has its functions and numbers. `process.argv` holds
-what the program was started with, and `process.exit` ends it. `sort` with a
+what the program was started with, and `process.exit` ends it. The modules
+of the library are written in Jolt, in `library/`, and `std/fs` is the
+first: `readFile`, `writeFile`, `exists` and `IoError`, reached with
+`import`. `sort` with a
 function that compares, views of arrays of objects, what `reverse` and
 `sort` give back, arrays of objects with a cleanup, comparing arrays,
-`Map`, `Set`, imports and the library modules are not built. What steps 2 and 3 leave
+`Map`, `Set`, imports between the files of a program, `std/test` and
+`jolt test` are not built. What steps 2 and 3 leave
 for later steps is listed under
 [what step 2 leaves](#what-step-2-leaves) and
 [what step 3 leaves](#what-step-3-leaves).
