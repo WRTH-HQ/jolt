@@ -115,3 +115,26 @@ fn a_folder_with_no_test_file_fails_the_run() {
     assert_eq!(output, "");
     assert_eq!(code, Some(1));
 }
+
+// projects #the-program-entry
+#[test]
+fn the_example_programs_are_accepted() {
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let entries = fs::read_dir(&examples).expect("the examples can be listed");
+    let mut checked = 0;
+    for entry in entries {
+        let path = entry.expect("an example can be read").path();
+        if path.extension().is_none_or(|extension| extension != "jolt") {
+            continue;
+        }
+        let ran = Command::new(env!("CARGO_BIN_EXE_jolt"))
+            .arg("check")
+            .arg(&path)
+            .output()
+            .expect("`jolt` can be run");
+        let errors = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{}:\n{errors}", path.display());
+        checked += 1;
+    }
+    assert!(checked > 0, "no example was found");
+}

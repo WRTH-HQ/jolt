@@ -1,0 +1,72 @@
+// Counts the words of a text file and prints the most frequent ones.
+//
+//   jolt run examples/words.jolt README.md 5
+
+import { readFile, IoError } from "std/fs";
+
+type Count = { word: string; times: number };
+
+function isLetter(character: string): boolean {
+  const lower = character.toLowerCase();
+  return (lower >= "a" && lower <= "z") || character === "'";
+}
+
+function wordsOf(text: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  for (const character of text) {
+    if (isLetter(character)) {
+      word += character.toLowerCase();
+    } else if (word !== "") {
+      words.push(word);
+      word = "";
+    }
+  }
+  if (word !== "") {
+    words.push(word);
+  }
+  return words;
+}
+
+function counted(words: string[]): Count[] {
+  const times = new Map<string, number>();
+  for (const word of words) {
+    times.set(word, (times.get(word) ?? 0) + 1);
+  }
+  const counts: Count[] = [];
+  times.forEach((count, word) => {
+    counts.push({ word: word, times: count });
+  });
+  counts.sort((a, b) => b.times - a.times);
+  return counts;
+}
+
+function usage(): number {
+  console.error("usage: words <file> [how many]");
+  process.exit(2);
+}
+
+function main(): Result<void, IoError> {
+  const path = process.argv.at(2);
+  if (path === null) {
+    usage();
+    return Ok();
+  }
+  const shown = Number(process.argv.at(3) ?? "10");
+  if (Number.isNaN(shown) || shown < 1) {
+    usage();
+  }
+  const text = try readFile(path);
+  const words = wordsOf(text);
+  const counts = counted(words);
+  console.log(`${words.length} words, ${counts.length} different`);
+  let line = 0;
+  for (const count of counts) {
+    if (line >= shown) {
+      break;
+    }
+    console.log(count.times.toString().padStart(6), count.word);
+    line += 1;
+  }
+  return Ok();
+}
