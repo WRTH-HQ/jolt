@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: `...` is written before a number in an array
+function main() {
+  const count = 3;
+  // error: invalid-operand
+  const numbers = [1, ...count];
+  console.log(numbers);
+}

@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: an array of objects is used after `concat` was passed it
+type User = { name: string };
+
+function main() {
+  const first: User[] = [{ name: "ann" }];
+  const second: User[] = [{ name: "ben" }];
+  const all = first.concat(second);
+  // error: used-after-move
+  console.log(second.length, all.length);
+}

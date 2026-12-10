@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: what `sort` gives is used, where it is called on an array with a name
+function main() {
+  const numbers = [3, 1, 2];
+  // error: no-value
+  const sorted = numbers.sort((a, b) => a - b);
+  console.log(sorted);
+}

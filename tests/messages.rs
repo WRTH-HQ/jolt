@@ -7275,3 +7275,50 @@ error[invalid-operand]: a value that holds a function cannot be compared, and th
 ";
     assert_eq!(found, expected);
 }
+
+// types #arrays-map-and-set
+#[test]
+fn sort_gives_nothing_back_on_an_array_with_a_name() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [3, 1, 2];
+  const sorted = numbers.sort((a, b) => a - b);
+  console.log(sorted);
+}
+",
+    );
+    let expected = "\
+error[no-value]: `sort` changes `numbers` itself and gives nothing back
+ --> main.jolt:3:18
+  |
+3 |   const sorted = numbers.sort((a, b) => a - b);
+  |                  ^^^^^^^^^^^^ no new array is made here
+  |
+help: call `numbers.sort(...)` in a statement of its own and use `numbers` after it, or change a copy: `numbers.clone().sort(...)` gives the copy on
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn spread_puts_in_elements_of_the_type_the_array_holds() {
+    let found = messages(
+        "\
+function main() {
+  const names = [\"ann\"];
+  const numbers = [1, ...names];
+  console.log(numbers);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: the array holds a `number`, and `...` puts in elements that are each a `string`
+ --> main.jolt:3:26
+  |
+3 |   const numbers = [1, ...names];
+  |                    - the array holds a `number`
+  |                          ^^^^^ its elements are each a `string`
+";
+    assert_eq!(found, expected);
+}
