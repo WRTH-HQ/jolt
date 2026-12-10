@@ -55,6 +55,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         methods_called: Methods::new(),
         set_through: None,
         property_parameters: HashSet::new(),
+        searched: HashSet::new(),
         instance_checks: HashMap::new(),
         static_values: HashMap::new(),
         enums: Enums::default(),
@@ -645,6 +646,10 @@ pub(super) struct Checker<'t> {
     /// The parameters of constructors that are written as fields.
     // objects #classes
     pub property_parameters: HashSet<VariableId>,
+    /// The variables declared with what a search gives, as in
+    /// `const at = items.indexOf(x)`.
+    // types #numbers
+    pub searched: HashSet<VariableId>,
     /// The variables that are parameters.
     pub parameters: HashSet<VariableId>,
     /// For each function whose body has been checked, the first `return`

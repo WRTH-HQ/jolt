@@ -4,13 +4,15 @@
 
 use std::collections::HashMap;
 
-use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::flow::Effect;
-use crate::syntax::{Argument, ExprId, Name, Pattern, PatternId, StmtId, TypeId};
+use crate::names::Definition;
+use crate::syntax::{Argument, Expr, ExprId, Name, Pattern, PatternId, StmtId, TypeId, UnaryOp};
 
 use super::checker::{Body, Checker};
+use super::expression::Side;
 use super::object::Taker;
-use super::ty::{Array, Type};
+use super::ty::{Array, Integer, Type};
 
 /// Every array type of a program, each by the type of its elements.
 #[derive(Debug, Default)]
@@ -263,23 +265,28 @@ impl Checker<'_> {
     }
 
     /// The type of the call `id` of `object.name(args)` where `object` is
-    /// an array: `push` adds elements and gives the new length, and `pop`
-    /// takes the last one off, or gives `null` for an array with none.
-    /// `None` when `object` is no array, with it checked.
+    /// an array. `callee` is what the call names, and `used` whether
+    /// something uses what it gives. `None` when `object` is no array,
+    /// with it checked.
     pub(super) fn array_method_call(
         &mut self,
         body: &mut Body,
         id: ExprId,
         (object, name): (ExprId, Name),
-        callee: ExprId,
+        (callee, used): (ExprId, bool),
         args: &[Argument],
     ) -> Option<Type> {
         let found = self.exprs.get(&object).copied()?;
         let element = self.element_of(found)?;
+        if let Some(read) = self.array_read(body, id, (found, name), args) {
+            return Some(read);
+        }
         let text = self.tree.text(name.symbol);
         let span = self.tree.expr_span(id);
-        let (effect, result) = match text {
-            "push" => {
+        // Whether the array keeps what the method is passed, and what
+        // the method gives.
+        let (keeps, result) = match text {
+            "push" | "unshift" => {
                 for argument in args {
                     let fits = self.expect(body, argument.value, element, |described| {
                         (name.span, format!("the array holds {described}"))
@@ -288,30 +295,104 @@ impl Checker<'_> {
                         self.takes(argument.value, element, Taker::Place);
                     }
                 }
-                let effect = Effect {
-                    changes: true,
-                    keeps: true,
-                };
-                (effect, Type::Number)
+                (true, Type::Number)
             }
-            "pop" => {
+            "pop" | "shift" => {
                 for argument in args {
                     self.value(body, argument.value);
                 }
                 if !args.is_empty() {
+                    let end = if text == "pop" { "last" } else { "first" };
                     self.diagnostics.push(Diagnostic::new(
                         ErrorName::WrongArgumentCount,
-                        "`pop` takes no argument".to_owned(),
+                        format!("`{text}` takes no argument"),
                         span,
-                        "it takes the last element off the array".to_owned(),
+                        format!("it takes the {end} element off the array"),
                     ));
                 }
-                let effect = Effect {
-                    changes: true,
-                    keeps: false,
-                };
-                (effect, self.optional(element))
+                (false, self.optional(element))
             }
+            "reverse" | "sort" => {
+                if !self.sorts_as_written(body, id, (found, name), args) {
+                    return Some(Type::Error);
+                }
+                // In JavaScript the result is the array itself, under a
+                // second name.
+                if used {
+                    let what = format!("the array that `{text}` gives back");
+                    return Some(self.unbuilt(span, &what));
+                }
+                (false, Type::Void)
+            }
+            _ => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                return Some(self.unbuilt(name.span, &format!("the method `{text}` of an array")));
+            }
+        };
+        let changes = true;
+        self.effects.insert(callee, Effect { changes, keeps });
+        self.changed_in_place(body, object);
+        Some(result)
+    }
+
+    /// Checks what the call `id` of `reverse` or `sort`, named `name`, on
+    /// an array of the type `array` is passed, and returns whether the
+    /// call can be compiled. `sort` on its own puts strings in order, and
+    /// asks for a function that compares for any other elements.
+    fn sorts_as_written(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        (array, name): (Type, Name),
+        args: &[Argument],
+    ) -> bool {
+        let text = self.tree.text(name.symbol);
+        if let ("sort", [compare, ..]) = (text, args) {
+            let span = self.tree.expr_span(compare.value);
+            self.unbuilt(span, "`sort` with a function that compares");
+            return false;
+        }
+        let before = self.diagnostics.len();
+        self.library_arguments(body, id, name, &[], 0, args);
+        let element = self.element_of(array).map(|element| self.resolve(element));
+        if text == "sort" && !matches!(element, Some(Type::String | Type::Error)) {
+            let described = self.described(array);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::WrongArgumentCount,
+                    format!(
+                        "`sort` with no function that compares puts strings in order, and \
+                         this is {described}"
+                    ),
+                    name.span,
+                    "what comes first is not said".to_owned(),
+                )
+                .with_help(
+                    "pass a function that compares two elements, as in \
+                     `sort((a, b) => a - b)` for numbers"
+                        .to_owned(),
+                ),
+            );
+        }
+        self.diagnostics.len() == before
+    }
+
+    /// The type of the call `id` of `name(args)` on an array of the type
+    /// `array`, where `name` is a method that leaves the array as it is.
+    /// `None` for any other method.
+    fn array_read(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        (array, name): (Type, Name),
+        args: &[Argument],
+    ) -> Option<Type> {
+        let element = self.element_of(array)?;
+        let text = self.tree.text(name.symbol);
+        let number = Type::Number;
+        let result = match text {
             // The elements as one string, with the text of `args`, or
             // a comma, between them.
             "join" => {
@@ -321,7 +402,7 @@ impl Checker<'_> {
                     Type::String | Type::Number | Type::F32 | Type::Integer(_) | Type::Boolean
                 );
                 if !has_text {
-                    let described = self.described(found);
+                    let described = self.described(array);
                     self.diagnostics.push(Diagnostic::new(
                         ErrorName::InvalidOperand,
                         format!(
@@ -333,18 +414,119 @@ impl Checker<'_> {
                     ));
                     return Some(Type::Error);
                 }
-                return Some(Type::String);
+                Type::String
             }
-            _ => {
-                for argument in args {
-                    self.value(body, argument.value);
+            "includes" | "indexOf" | "lastIndexOf" => {
+                self.library_arguments(body, id, name, &[element], 0, args);
+                // types #arrays-map-and-set
+                if self.array_in(element) {
+                    let what = "comparing arrays, or values that hold one";
+                    return Some(self.unbuilt(name.span, what));
                 }
-                return Some(self.unbuilt(name.span, &format!("the method `{text}` of an array")));
+                if text == "includes" {
+                    Type::Boolean
+                } else {
+                    let isize = Integer::named("isize").expect("`isize` is a sized integer");
+                    self.optional(Type::Integer(isize))
+                }
             }
+            "at" => {
+                self.library_arguments(body, id, name, &[number], 0, args);
+                if !self.gives_copies(name, element, "an element that may not be there") {
+                    return Some(Type::Error);
+                }
+                self.optional(element)
+            }
+            "slice" => {
+                self.library_arguments(body, id, name, &[number, number], 2, args);
+                if !self.gives_copies(name, element, "a view of a part of an array") {
+                    return Some(Type::Error);
+                }
+                array
+            }
+            "concat" => {
+                self.library_arguments(body, id, name, &[array].repeat(args.len()), 0, args);
+                if !self.gives_copies(name, element, "`concat` on arrays of objects") {
+                    return Some(Type::Error);
+                }
+                array
+            }
+            _ => return None,
         };
-        self.effects.insert(callee, effect);
-        self.changed_in_place(body, object);
         Some(result)
+    }
+
+    /// Whether the method `name` can give copies of elements of the type
+    /// `element`, which it does for numbers and strings. For objects it
+    /// is reported as not built: `what` names what it would have to give.
+    fn gives_copies(&mut self, name: Name, element: Type, what: &str) -> bool {
+        if self.holds_object(element) {
+            self.unbuilt(name.span, what);
+            return false;
+        }
+        true
+    }
+
+    /// Whether `id` is a call of a method that searches and gives where
+    /// it found something, or `null`: `indexOf` or `lastIndexOf`.
+    // types #numbers
+    pub(super) fn is_search(&self, id: ExprId) -> bool {
+        let Expr::Call { callee, .. } = self.tree.expr(id) else {
+            return false;
+        };
+        let Expr::Member { name, .. } = self.tree.expr(*callee) else {
+            return false;
+        };
+        matches!(self.tree.text(name.symbol), "indexOf" | "lastIndexOf")
+    }
+
+    /// Reports `left === right`, or `!==`, where one side is what a search
+    /// gives, a number or a position that may be `null`, and the other is
+    /// written `-1`: a search that finds nothing gives `null`. Returns
+    /// whether that is what is compared.
+    // types #numbers
+    pub(super) fn search_compared_with_minus_one(&mut self, left: Side, right: Side) -> bool {
+        let is_minus_one = |id: ExprId| match self.tree.expr(id) {
+            Expr::Unary {
+                op: UnaryOp::Negate,
+                operand,
+            } => {
+                matches!(self.tree.expr(*operand), Expr::Number(one) if self.tree.text(*one) == "1")
+            }
+            _ => false,
+        };
+        let (search, minus_one) = match (is_minus_one(left.0), is_minus_one(right.0)) {
+            (false, true) => (left, right.0),
+            (true, false) => (right, left.0),
+            _ => return false,
+        };
+        let is_searched = match self.names.definition(search.0) {
+            Some(Definition::Variable(variable)) => self.searched.contains(&variable),
+            _ => self.is_search(search.0),
+        };
+        if !is_searched || !matches!(self.resolve(search.1), Type::Optional(_)) {
+            return false;
+        }
+        let span = self.tree.expr_span(minus_one);
+        let described = self.described(search.1);
+        let edit = Edit {
+            span,
+            replacement: "null".to_owned(),
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::TypeMismatch,
+                "a search that finds nothing gives `null`, not `-1`".to_owned(),
+                span,
+                "never what the search gives".to_owned(),
+            )
+            .with_secondary(
+                self.tree.expr_span(search.0),
+                format!("this is {described}"),
+            )
+            .with_fix("compare it with `null`".to_owned(), vec![edit]),
+        );
+        true
     }
 
     /// Checks the head of `for (const name of iterable)`: the loop goes

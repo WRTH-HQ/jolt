@@ -4,6 +4,7 @@
 //! for each type and never decides one itself.
 
 mod array;
+mod array_method;
 mod bug;
 mod callback;
 mod conversion;

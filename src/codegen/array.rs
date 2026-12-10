@@ -10,7 +10,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 
 use crate::source::Span;
-use crate::syntax::{Argument, ExprId, Name, PatternId, StmtId};
+use crate::syntax::{Argument, ExprId, PatternId, StmtId};
 use crate::types::{Array, Type};
 
 use super::bug::Bug;
@@ -19,14 +19,14 @@ use super::object::Kept;
 
 impl<'ctx> Generator<'ctx, '_> {
     /// The type of the elements of the array type `ty`.
-    fn element(&self, ty: Type) -> (Array, Type) {
+    pub(super) fn element(&self, ty: Type) -> (Array, Type) {
         let Type::Array(array) = ty else {
             unreachable!("the checker accepts only an array here");
         };
         (array, self.types.element(array))
     }
 
-    fn element_size(&self, element: Type) -> IntValue<'ctx> {
+    pub(super) fn element_size(&self, element: Type) -> IntValue<'ctx> {
         let size = self.llvm_type(element).size_of();
         size.expect("an element has a size")
     }
@@ -35,7 +35,11 @@ impl<'ctx> Generator<'ctx, '_> {
     /// `array`: with `retains`, each is held by one more place, and
     /// without, by one fewer. Null where an element holds nothing that is
     /// counted.
-    fn for_each_element(&mut self, array: Array, retains: bool) -> Built<PointerValue<'ctx>> {
+    pub(super) fn for_each_element(
+        &mut self,
+        array: Array,
+        retains: bool,
+    ) -> Built<PointerValue<'ctx>> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let element = self.types.element(array);
         if !self.holds_counted(element) {
@@ -84,7 +88,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Runs `each` on the place of each of the `length` elements of the
     /// type `element` that start at `elements`.
-    fn over_elements(
+    pub(super) fn over_elements(
         &mut self,
         elements: PointerValue<'ctx>,
         length: IntValue<'ctx>,
@@ -120,7 +124,7 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    fn array_call(
+    pub(super) fn array_call(
         &mut self,
         function: FunctionValue<'ctx>,
         args: &[BasicValueEnum<'ctx>],
@@ -171,7 +175,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// How many elements the array that `block` is has, as a `number`.
-    fn length(&mut self, block: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
+    pub(super) fn length(&mut self, block: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
         let length = self.array_call(self.runtime.array_length, &[block])?;
         Ok(length.into_int_value())
     }
@@ -283,94 +287,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 .build_gep(llvm, elements.into_pointer_value(), &[index], "element")?
         };
         Ok((place, element, temporary))
-    }
-
-    /// Writes the call `object.name(args)` of a method of an array.
-    pub(super) fn array_method(
-        &mut self,
-        id: ExprId,
-        object: ExprId,
-        name: Name,
-        args: &[Argument],
-    ) -> Built<Option<BasicValueEnum<'ctx>>> {
-        let ty = self.types.of(object);
-        let (_, element) = self.element(ty);
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let (place, temporary) = self.object_place(object)?;
-        let result = match self.tree.text(name.symbol) {
-            "push" => {
-                for argument in args {
-                    let value = self.value(argument.value)?;
-                    self.push(place, ty, value)?;
-                }
-                let block = self.builder.build_load(pointer, place, "array")?;
-                let length = self.length(block)?;
-                let number = self.context.f64_type();
-                let length = self
-                    .builder
-                    .build_unsigned_int_to_float(length, number, "length")?;
-                length.into()
-            }
-            "pop" => {
-                let block = self.builder.build_load(pointer, place, "array")?;
-                let last = self.array_call(self.runtime.array_shrink, &[block])?;
-                let last = last.into_pointer_value();
-                let optional = self.types.of(id);
-                let result = self.room(optional)?;
-                self.builder.build_store(result, self.null(optional))?;
-                let function = self.function();
-                let some = self.context.append_basic_block(function, "some");
-                let after = self.context.append_basic_block(function, "after");
-                let is_none = self.builder.build_is_null(last, "is_none")?;
-                self.builder
-                    .build_conditional_branch(is_none, after, some)?;
-                self.builder.position_at_end(some);
-                let value = self
-                    .builder
-                    .build_load(self.llvm_type(element), last, "last")?;
-                let value = self.some(value, optional)?;
-                self.builder.build_store(result, value)?;
-                self.builder.build_unconditional_branch(after)?;
-                self.builder.position_at_end(after);
-                self.builder
-                    .build_load(self.llvm_type(optional), result, "popped")?
-            }
-            "clone" => {
-                let held = self.builder.build_load(pointer, place, "array")?;
-                self.retain(held, ty)?;
-                self.copied(held, ty)?
-            }
-            "join" => {
-                let between = match args {
-                    [between] => self.value(between.value)?,
-                    _ => self.string_constant(",")?,
-                };
-                let [between_start, between_length] = self.string_parts(between)?;
-                let text = self.new_text()?;
-                let size = self.size_type;
-                // Nothing goes in front of the first element: the text
-                // between two is added with no bytes there.
-                let length_added = self.room_of(size)?;
-                self.builder.build_store(length_added, size.const_zero())?;
-                let block = self.builder.build_load(pointer, place, "array")?;
-                let text_add = self.runtime.text_add;
-                self.show_elements(block, ty, |generator, held, element| {
-                    let added = generator.builder.build_load(size, length_added, "added")?;
-                    let add_string = text_add.string;
-                    let args = [text.into(), between_start, added.into()];
-                    generator.builder.build_call(add_string, &args, "")?;
-                    generator
-                        .builder
-                        .build_store(length_added, between_length.into_int_value())?;
-                    generator.write(text_add, &[text.into()], held, element)
-                })?;
-                self.release(between, Type::String)?;
-                self.finish(text)?
-            }
-            _ => unreachable!("the checker accepts only the methods that are built"),
-        };
-        self.release_temporary(temporary)?;
-        Ok(Some(result))
     }
 
     /// Whether a value of the type has an array in it.

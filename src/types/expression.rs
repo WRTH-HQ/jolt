@@ -546,6 +546,8 @@ impl Checker<'_> {
                 } else if self.array_in(both.0) || self.array_in(both.1) {
                     let span = self.tree.expr_span(left.0).to(self.tree.expr_span(right.0));
                     self.unbuilt(span, "comparing arrays, or values that hold one");
+                    // types #numbers
+                } else if self.search_compared_with_minus_one(left, right) {
                 } else if both.0.is_number() && both.1.is_number() {
                     self.one_number_type(op, left, right);
                 } else if self.never_equals_null(op, left, right)
@@ -1239,18 +1241,20 @@ impl Checker<'_> {
             } => match self.method_call(body, id, (*object, *name), args, used) {
                 Some(ty) => ty,
                 // types #arrays-map-and-set
-                None => match self.array_method_call(body, id, (*object, *name), callee, args) {
-                    Some(ty) => ty,
-                    // types #strings
-                    None => match self.string_method_call(body, id, (*object, *name), args) {
+                None => {
+                    match self.array_method_call(body, id, (*object, *name), (callee, used), args) {
                         Some(ty) => ty,
-                        // types #numbers
-                        None => match self.text_method_call(body, id, (*object, *name), args) {
+                        // types #strings
+                        None => match self.string_method_call(body, id, (*object, *name), args) {
                             Some(ty) => ty,
-                            None => self.unbuilt(name.span, "fields and methods"),
+                            // types #numbers
+                            None => match self.text_method_call(body, id, (*object, *name), args) {
+                                Some(ty) => ty,
+                                None => self.unbuilt(name.span, "fields and methods"),
+                            },
                         },
-                    },
-                },
+                    }
+                }
             },
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
             // ownership #6

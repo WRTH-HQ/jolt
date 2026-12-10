@@ -12,9 +12,11 @@
 
 use std::alloc::{self, Layout};
 use std::ptr;
+use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::memory;
+use crate::string::JoltString;
 
 /// Does something to the `length` elements that start at `elements`:
 /// lets go of what each holds, or records one more holder of it.
@@ -205,6 +207,164 @@ pub unsafe extern "C" fn jolt_array_shrink(block: *mut u8) -> *mut u8 {
     header.length -= 1;
     // SAFETY: the element is inside the block.
     unsafe { block.add(ELEMENTS + header.length * header.element) }
+}
+
+/// The place of the element that `index` counts to, from the start of
+/// the array, or back from its end when `index` is below zero. Null when
+/// the array has no such element.
+///
+/// # Safety
+///
+/// `block` must be null or a block made here that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_at(block: *mut u8, index: f64) -> *mut u8 {
+    // SAFETY: the caller's promise is the one `header` asks for.
+    let Some(header) = (unsafe { header(block) }) else {
+        return ptr::null_mut();
+    };
+    let length = header.length as f64;
+    let index = if index.is_nan() { 0.0 } else { index.trunc() };
+    let at = if index < 0.0 { length + index } else { index };
+    if !(0.0..length).contains(&at) {
+        return ptr::null_mut();
+    }
+    // SAFETY: the element is inside the block.
+    unsafe { block.add(ELEMENTS + at as usize * header.element) }
+}
+
+/// Where the part of the array from `start` up to `end` begins, and how
+/// many elements it has, as `slice` reads the two numbers: each is
+/// counted back from the end when it is below zero, and kept inside the
+/// array. With `has_end` 0 the part runs to the end of the array. Writes
+/// the number of the first element to `first` and returns the count.
+///
+/// # Safety
+///
+/// `block` must be null or a block made here that has not been freed,
+/// and `first` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_range(
+    block: *mut u8,
+    start: f64,
+    end: f64,
+    has_end: u8,
+    first: *mut usize,
+) -> usize {
+    // SAFETY: the caller's promise is the one `jolt_array_length` asks for.
+    let length = unsafe { jolt_array_length(block) };
+    let inside = |index: f64| {
+        let index = if index.is_nan() { 0.0 } else { index.trunc() };
+        let index = if index < 0.0 {
+            length as f64 + index
+        } else {
+            index
+        };
+        index.clamp(0.0, length as f64) as usize
+    };
+    let from = inside(start);
+    let to = if has_end == 0 { length } else { inside(end) };
+    // SAFETY: the caller promises `first` is writable.
+    unsafe { first.write(from) };
+    to.saturating_sub(from)
+}
+
+/// Turns the order of the elements around.
+///
+/// # Safety
+///
+/// `block` must be null or a block made here that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_reverse(block: *mut u8) {
+    // SAFETY: the caller's promise is the one `header` asks for.
+    let Some(header) = (unsafe { header(block) }) else {
+        return;
+    };
+    let (length, element) = (header.length, header.element);
+    for index in 0..length / 2 {
+        // SAFETY: both elements are inside the block, and they are two
+        // elements, so they do not overlap.
+        unsafe {
+            let elements = block.add(ELEMENTS);
+            let front = elements.add(index * element);
+            let back = elements.add((length - 1 - index) * element);
+            ptr::swap_nonoverlapping(front, back, element);
+        }
+    }
+}
+
+/// Takes the first element off the array, writes it to `first` and moves
+/// the others one place down. Returns 0, and writes nothing, for an array
+/// with no elements.
+///
+/// # Safety
+///
+/// `block` must be null or a block made here that has not been freed,
+/// and `first` must have room for one of its elements.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_shift(block: *mut u8, first: *mut u8) -> u8 {
+    // SAFETY: the caller's promise is the one `header` asks for.
+    let Some(header) = (unsafe { header(block) }) else {
+        return 0;
+    };
+    if header.length == 0 {
+        return 0;
+    }
+    header.length -= 1;
+    // SAFETY: the block held one element more than it does now, and
+    // `first` has room for one.
+    unsafe {
+        let elements = block.add(ELEMENTS);
+        ptr::copy_nonoverlapping(elements, first, header.element);
+        let rest = header.length * header.element;
+        ptr::copy(elements.add(header.element), elements, rest);
+    }
+    1
+}
+
+/// Makes room for one more element at the start of the array that the
+/// variable at `place` holds, as [`jolt_array_grow`] does at its end,
+/// and gives the place to write it to.
+///
+/// # Safety
+///
+/// As for [`jolt_array_grow`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_grow_front(
+    place: *mut *mut u8,
+    element: usize,
+    drop: Option<Each>,
+    retain: Option<Each>,
+) -> *mut u8 {
+    // SAFETY: the caller's promise is the one `jolt_array_grow` asks for,
+    // and the block it leaves in `place` holds one element more.
+    unsafe {
+        jolt_array_grow(place, element, drop, retain);
+        let block = *place;
+        let length = jolt_array_length(block);
+        let elements = block.add(ELEMENTS);
+        ptr::copy(elements, elements.add(element), (length - 1) * element);
+        elements
+    }
+}
+
+/// Puts the elements of an array of strings in order, the lower code
+/// point first. Strings that are equal keep the order they had.
+///
+/// # Safety
+///
+/// `block` must be null or a block made here that has not been freed,
+/// and its elements must be strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_sort_strings(block: *mut u8) {
+    // SAFETY: the caller's promise is the one `header` asks for.
+    let Some(header) = (unsafe { header(block) }) else {
+        return;
+    };
+    // SAFETY: the caller promises the block holds `length` strings.
+    let strings = unsafe {
+        slice::from_raw_parts_mut(block.add(ELEMENTS).cast::<JoltString>(), header.length)
+    };
+    strings.sort_by(JoltString::compare);
 }
 
 /// Records one more place that holds the array.

@@ -5,6 +5,7 @@
 //! program, such as a literal, has a count of zero and is never freed.
 
 use std::alloc::{self, Layout};
+use std::cmp;
 use std::mem;
 use std::ptr;
 use std::slice;
@@ -19,6 +20,22 @@ use crate::number;
 pub struct JoltString {
     start: *const u8,
     length: usize,
+}
+
+impl JoltString {
+    /// Which of two live strings comes first, the lower code point
+    /// deciding.
+    pub(crate) fn compare(&self, other: &Self) -> cmp::Ordering {
+        // SAFETY: both are live strings, as every `JoltString` that
+        // compiled code holds is.
+        let (left, right) = unsafe {
+            (
+                bytes(self.start, self.length),
+                bytes(other.start, other.length),
+            )
+        };
+        left.cmp(right)
+    }
 }
 
 /// What sits in front of a string's bytes.

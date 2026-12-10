@@ -561,6 +561,13 @@ impl Checker<'_> {
                 written => (written, type_span),
             }
         });
+        // types #numbers
+        if let (Some(variable), Some(init)) =
+            (self.names.binding(declarator.pattern), declarator.init)
+            && self.is_search(init)
+        {
+            self.searched.insert(variable);
+        }
         let ty = match (written, declarator.init) {
             (Some((expected, type_span)), Some(init)) => {
                 let fits = self.expect(body, init, expected, |described| {

@@ -18,8 +18,9 @@ mod string;
 mod string_method;
 
 pub use array::{
-    jolt_array_elements, jolt_array_grow, jolt_array_length, jolt_array_release, jolt_array_retain,
-    jolt_array_shrink,
+    jolt_array_at, jolt_array_elements, jolt_array_grow, jolt_array_grow_front, jolt_array_length,
+    jolt_array_range, jolt_array_release, jolt_array_retain, jolt_array_reverse, jolt_array_shift,
+    jolt_array_shrink, jolt_array_sort_strings,
 };
 pub use bug::jolt_bug;
 pub use closure::{jolt_closure_new, jolt_closure_release, jolt_closure_retain};
