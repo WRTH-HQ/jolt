@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.12
+
+An interface can now extend others and has their fields and methods with
+its own. A `type` and an interface with fields alone can have type
+parameters, as in `type Pair<A, B> = { first: A; second: B }`, and a
+generic function finds what its type parameters are from the fields of an
+object it is passed.
+
+feat:
+- interfaces that extend, types with type parameters (b598308)
+
+test:
+- cover interface extends and generic types (ebf2750)
+
+docs:
+- what an interface that extends another asks for (594b2b0)
+- mark interface extends and generic types built (da121b5)
+
 ## v0.3.11
 
 A module-level `const` is now worked out while compiling. It can join
