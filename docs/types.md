@@ -175,6 +175,7 @@ s.length;                         // error: use `byteLength`, or count character
 s[1];                             // error: strings are not indexed
 s.slice(0, 3);                    // error: a position is not a number
 s.first(3);                       // "hél": the first three characters
+s.last(2);                        // "lo": the last two
 ```
 
 - `s.start` and `s.end` are the two ends. `s.next(pos)` and `s.prev(pos)`
@@ -217,11 +218,35 @@ console.log(`twice: ${count * 2}`);    // twice: 6
 ```
 
 The methods that take no positions behave as in JavaScript: `includes`,
-`startsWith`, `endsWith`, `split`, `trim`, `replace`, `toUpperCase`,
-`padStart`, template literals. Where one of them counts, it counts
+`startsWith`, `endsWith`, `trim`, `trimStart`, `trimEnd`, `toUpperCase`,
+`toLowerCase`, `repeat`, `padStart`, `padEnd`, `replace`, `replaceAll` and
+`split`, and so do template literals. Where one of them counts, it counts
 characters: `padStart(3)` pads to three characters and `split("")` gives
 characters. JavaScript counts UTF-16 units, so the two differ for emoji and
 other characters outside the basic plane.
+
+- `first(n)` and `last(n)` give the first and the last `n` characters, or
+  the whole string when it has fewer.
+- `replace` and `replaceAll` take the text to look for and the text to put
+  in its place, and put that in as it is written. JavaScript reads `$&`,
+  `$$`, `` $` `` and `$'` in it as parts of the string, so each of those
+  written in the call is a compile error.
+- `repeat` with a count below zero or of `Infinity` is a bug that stops
+  the program, and so is `padStart` or `padEnd` with a length of
+  `Infinity`.
+- `for (const ch of s)` goes through the characters the string had when
+  the loop started, whatever the body gives `s` after that.
+- One of a [fixed set of strings](#a-fixed-set-of-strings) has the methods
+  of a string, and is gone through like one.
+
+```ts
+const line = "  name: Ada Lovelace  ";
+const parts = line.trim().split(": ");                 // ["name", "Ada Lovelace"]
+console.log(parts[1].toUpperCase());                   // ADA LOVELACE
+console.log("7".padStart(3, "0"));                     // 007
+console.log("a-b-c".replaceAll("-", "+"));             // a+b+c
+console.log("a-b".replace("-", "$&"));                 // error: `$&` is put in as it is
+```
 
 A number is never accepted as a position. So TypeScript code that slices by
 number fails to compile and is rewritten, instead of compiling and cutting
@@ -686,6 +711,10 @@ interface Reading {
   all the elements of an array are one place: taking one object out of an
   array uses the array up, and a `const` declared with `a[i]` borrows from
   the array, which cannot change while that name is in use.
+- **`join(between)` gives the elements as one string**, with `between`
+  or a comma between them. The elements are strings, numbers or
+  `boolean`s. An array of anything else has no text to join, and
+  `join` on it is a compile error.
 - **`for...of` goes through the elements in order.** The loop variable is
   each element where it is, so `for (const u of users) u.age += 1` changes
   the users in the array. An array of objects cannot change while a loop
