@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.18
+
+A promise that a function owns must now be awaited, returned, stored or
+passed to a function that takes it over, on every way to the function's
+end. That covers a promise in a variable, one taken over as a parameter
+and one with no name that is only lent to a call, so a task can no longer
+be cancelled just because one path forgot it. The error is
+`unused-promise`, and it shows where the promise is awaited on some paths
+only.
+
+feat:
+- report a promise not awaited on every path (6cf09a6)
+
+test:
+- await the looped promise on every path (2791dc0)
+- promises named and not awaited (2bfe3d9)
+
+docs:
+- say which promises must be awaited (dbed17a)
+- named promises are checked (b367b86)
+
 ## v0.2.17
 
 The compiler now checks tasks: an `async` function gives a `Promise<T>`,
