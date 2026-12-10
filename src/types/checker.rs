@@ -20,6 +20,7 @@ use super::class::{Classes, Start};
 use super::cleanup;
 use super::enums::{EnumValue, Enums};
 use super::failure::{Outcome, Outcomes};
+use super::generic::BuiltIn;
 use super::interface::{Implemented, Interfaces};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
@@ -105,6 +106,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         type_parameters: HashMap::new(),
         parameter_types: HashSet::new(),
         extended: HashMap::new(),
+        promised: HashMap::new(),
         types_read: Vec::new(),
         types_made: HashMap::new(),
         bound_classes: HashMap::new(),
@@ -896,6 +898,10 @@ pub(super) struct Checker<'t> {
     pub parameter_types: HashSet<Object>,
     /// For each such type, the type its type parameter extends.
     pub extended: HashMap<Object, Object>,
+    /// The interface of the language's own that each type parameter is
+    /// written to extend, by the type that stands for the parameter.
+    // objects #built-in-interfaces
+    pub promised: HashMap<Object, BuiltIn>,
     /// The type aliases and interfaces with type parameters whose code
     /// is being read, each with what its type parameters stand for, and
     /// the types that reading them has given.

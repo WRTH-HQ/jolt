@@ -546,6 +546,17 @@ impl Checker<'_> {
                 self.one_number_type(op, left, right)
             }
             BinaryOp::Less | BinaryOp::Greater | BinaryOp::LessEqual | BinaryOp::GreaterEqual => {
+                // objects #built-in-interfaces
+                if self.are_ordered((left.1, right.1)) {
+                    return Type::Boolean;
+                }
+                let parameter = [left, right].into_iter().find(|side| {
+                    matches!(self.resolve(side.1), Type::Object(object) if self.is_type_parameter(object))
+                });
+                if parameter.is_some() {
+                    self.not_promised(op.text(), "put in order", "Comparable", left, right);
+                    return Type::Boolean;
+                }
                 // types #union-types
                 let both = (self.as_string(left), self.as_string(right));
                 // types #strings
@@ -576,6 +587,13 @@ impl Checker<'_> {
                     || (!matches!(both, (Type::Null, _) | (_, Type::Null))
                         && (self.not_with_function_in(left) || self.not_with_function_in(right)))
                 {
+                    // objects #built-in-interfaces
+                } else if !matches!(both, (Type::Null, _) | (_, Type::Null))
+                    && [left, right]
+                        .iter()
+                        .any(|side| self.is_not_compared(side.1))
+                {
+                    self.not_promised(op.text(), "compared", "Equatable", left, right);
                     // types #numbers
                 } else if self.search_compared_with_minus_one(left, right) {
                 } else if both.0.is_number() && both.1.is_number() {
@@ -599,6 +617,34 @@ impl Checker<'_> {
                 Type::Error
             }
         }
+    }
+
+    /// Reports the operator `op` between `left` and `right`, one of
+    /// which is of a type parameter that is not written to extend
+    /// `interface`: nothing says its values can be `done`.
+    // objects #built-in-interfaces
+    fn not_promised(&mut self, op: &str, done: &str, interface: &str, left: Side, right: Side) {
+        let is_parameter = |checker: &Self, side: &Side| matches!(checker.resolve(side.1), Type::Object(object) if checker.is_type_parameter(object));
+        let (id, ty) = if is_parameter(self, &left) {
+            left
+        } else {
+            right
+        };
+        let parameter = self.type_text(ty);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!(
+                    "`{op}` needs values that can be {done}, and nothing says a `{parameter}` can"
+                ),
+                self.tree.expr_span(id),
+                format!("this is a `{parameter}`"),
+            )
+            .with_help(format!(
+                "write the type parameter as `{parameter} extends {interface}`, and the \
+                 function is used only with types that can"
+            )),
+        );
     }
 
     /// The type two numbers are used as by the operator between them.

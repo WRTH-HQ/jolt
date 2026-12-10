@@ -6,6 +6,7 @@
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::Generic;
 use crate::source::Span;
+use crate::syntax;
 use crate::syntax::{
     Argument, Expr, ExprId, FunctionId, FunctionKind, ItemKind, Stmt, StmtId, TypeId, TypeParam,
 };
@@ -14,7 +15,134 @@ use super::callback::FunctionType;
 use super::checker::{Body, Checker};
 use super::ty::{Object, Type};
 
+/// An interface the language has of its own: what a type parameter that
+/// extends it promises of the type it stands for.
+// objects #built-in-interfaces
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BuiltIn {
+    /// Two values are compared with `===`.
+    Equatable,
+    /// Two values are put in order with `<` and `>`, and compared.
+    Comparable,
+    /// A value is copied with `.clone()`.
+    Clone,
+    /// A value is the key of a `Map` or a value of a `Set`.
+    Hashable,
+}
+
+impl BuiltIn {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "Equatable" => Some(Self::Equatable),
+            "Comparable" => Some(Self::Comparable),
+            "Clone" => Some(Self::Clone),
+            "Hashable" => Some(Self::Hashable),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Equatable => "Equatable",
+            Self::Comparable => "Comparable",
+            Self::Clone => "Clone",
+            Self::Hashable => "Hashable",
+        }
+    }
+
+    /// Whether a type that has this can be compared with `===`.
+    fn compares(self) -> bool {
+        matches!(self, Self::Equatable | Self::Comparable | Self::Hashable)
+    }
+}
+
 impl Checker<'_> {
+    /// The interface of the language's own that `constraint`, written
+    /// after `extends`, names.
+    // objects #built-in-interfaces
+    pub(super) fn built_in(&self, constraint: TypeId) -> Option<BuiltIn> {
+        match self.tree.ty(constraint) {
+            syntax::Type::Name { path, args } if args.is_empty() => match &path[..] {
+                [name] => BuiltIn::named(self.tree.text(name.symbol)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The interface of the language's own that `ty` is promised to
+    /// have, where it is what a type parameter stands for in the code
+    /// as it is written.
+    // objects #built-in-interfaces
+    pub(super) fn promised_of(&self, ty: Type) -> Option<BuiltIn> {
+        match self.resolve(ty) {
+            Type::Object(object) => self.promised.get(&object).copied(),
+            _ => None,
+        }
+    }
+
+    /// Whether `ty` is what a type parameter stands for in the code as
+    /// it is written, with nothing that says two values of it are
+    /// compared with `===`.
+    // objects #built-in-interfaces
+    pub(super) fn is_not_compared(&self, ty: Type) -> bool {
+        match self.resolve(ty) {
+            Type::Object(object) if self.is_type_parameter(object) => {
+                !self.promised_of(ty).is_some_and(BuiltIn::compares)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether both of `types` are one type parameter that extends
+    /// `Comparable`, so that `<` and `>` put two values of it in order.
+    // objects #built-in-interfaces
+    pub(super) fn are_ordered(&self, types: (Type, Type)) -> bool {
+        let (left, right) = (self.resolve(types.0), self.resolve(types.1));
+        left == right && self.promised_of(left) == Some(BuiltIn::Comparable)
+    }
+
+    /// Whether `ty` is what a type parameter stands for in the code as
+    /// it is written, with nothing that says a value of it is copied
+    /// with `.clone()`.
+    // objects #built-in-interfaces
+    pub(super) fn is_not_cloned(&self, ty: Type) -> bool {
+        match self.resolve(ty) {
+            Type::Object(object) if self.is_type_parameter(object) => {
+                self.promised_of(ty) != Some(BuiltIn::Clone)
+            }
+            _ => false,
+        }
+    }
+
+    /// Why a value of the type `to` does not have `asked`, an interface
+    /// of the language's own. `None` where it has it.
+    // objects #built-in-interfaces
+    fn lacks_built_in(&self, to: Type, asked: BuiltIn) -> Option<&'static str> {
+        // A type parameter has what it is written to extend.
+        if let Some(promised) = self.promised_of(to) {
+            let has = promised == asked || (asked.compares() && promised.compares());
+            return (!has).then_some("is a type parameter that does not extend it");
+        }
+        if let Type::Object(object) = self.resolve(to)
+            && self.is_type_parameter(object)
+        {
+            return Some("is a type parameter that extends nothing");
+        }
+        match asked {
+            BuiltIn::Equatable | BuiltIn::Hashable => self
+                .function_in(to)
+                .then_some("holds a function, which has nothing to compare"),
+            BuiltIn::Comparable => {
+                let ordered = self.resolve(to).is_number() || self.resolve(to) == Type::String;
+                (!ordered).then_some("is no number and no string, which `<` and `>` put in order")
+            }
+            BuiltIn::Clone => self
+                .has_cleanup(to)
+                .then_some("holds an object with a cleanup, which is not copied"),
+        }
+    }
+
     /// The type parameters that `of` is written with.
     fn type_params_of(&self, of: Generic) -> &[TypeParam] {
         match of {
@@ -77,9 +205,14 @@ impl Checker<'_> {
             return known;
         }
         let written = self.type_params_of(of)[index].clone();
+        // objects #built-in-interfaces
+        let promised = written
+            .constraint
+            .and_then(|constraint| self.built_in(constraint));
+        let constraint = written.constraint.filter(|_| promised.is_none());
         // What `extends` names is what is known of the type: its fields
         // and its methods.
-        let asked = written.constraint.and_then(|constraint| {
+        let asked = constraint.and_then(|constraint| {
             self.interface_allowed = true;
             let asked = self.written_type(constraint);
             self.interface_allowed = false;
@@ -103,6 +236,9 @@ impl Checker<'_> {
         let fields = asked.map_or(Vec::new(), |asked| self.objects.fields(asked).to_vec());
         let object = self.objects.declare(fields, written.name.symbol);
         self.parameter_types.insert(object);
+        if let Some(promised) = promised {
+            self.promised.insert(object, promised);
+        }
         if let Some(asked) = asked {
             self.extended.insert(object, asked);
             self.extends_interface(object, asked);
@@ -118,6 +254,11 @@ impl Checker<'_> {
     fn extended_types_fit(&mut self, id: ExprId, of: Generic, bound: &[(Object, Type)]) -> bool {
         let mut fits = true;
         for &(parameter, to) in bound {
+            // objects #built-in-interfaces
+            if let Some(&asked) = self.promised.get(&parameter) {
+                fits &= self.has_built_in(id, of, (parameter, to), asked);
+                continue;
+            }
             let Some(&asked) = self.extended.get(&parameter) else {
                 continue;
             };
@@ -150,6 +291,83 @@ impl Checker<'_> {
                     ),
                     self.tree.expr_span(*callee),
                     format!("`{parameter}` is `{found}` in this call"),
+                )
+                .with_help(format!("`{found}` {lacks}")),
+            );
+        }
+        fits
+    }
+
+    /// Reports the call `id` of `of` where it uses `parameter`, a type
+    /// parameter that extends `asked`, with the type `to` that does not
+    /// have it. Returns whether the type has it.
+    // objects #built-in-interfaces
+    fn has_built_in(
+        &mut self,
+        id: ExprId,
+        of: Generic,
+        (parameter, to): (Object, Type),
+        asked: BuiltIn,
+    ) -> bool {
+        let to = self.resolve(to);
+        let Some(lacks) = self.lacks_built_in(to, asked).filter(|_| to != Type::Error) else {
+            return true;
+        };
+        let at = match self.tree.expr(id) {
+            Expr::Call { callee, .. } | Expr::New { callee, .. } => self.tree.expr_span(*callee),
+            _ => self.tree.expr_span(id),
+        };
+        let name = self.generic_name(of);
+        let parameter = self.type_text(Type::Object(parameter));
+        let (asked, found) = (asked.name(), self.type_text(to));
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!(
+                    "`{parameter}` of {name} extends `{asked}`, and this uses it with {}",
+                    self.described(to)
+                ),
+                at,
+                format!("`{parameter}` is `{found}` here"),
+            )
+            .with_help(format!("`{found}` {lacks}")),
+        );
+        false
+    }
+
+    /// Checks the types that the class `class` is written with at
+    /// `span`, as in `Map<Key, string>`, against what its type
+    /// parameters extend.
+    // objects #built-in-interfaces
+    pub(super) fn class_types_fit(&mut self, class: StmtId, types: &[Type], span: Span) -> bool {
+        let of = Generic::Class(class);
+        let mut fits = true;
+        for (index, &to) in types.iter().enumerate() {
+            let written = self.type_params_of(of).get(index).cloned();
+            let asked = written
+                .as_ref()
+                .and_then(|written| written.constraint)
+                .and_then(|constraint| self.built_in(constraint));
+            let (Some(written), Some(asked)) = (written, asked) else {
+                continue;
+            };
+            let to = self.resolve(to);
+            let Some(lacks) = self.lacks_built_in(to, asked).filter(|_| to != Type::Error) else {
+                continue;
+            };
+            fits = false;
+            let name = self.generic_name(of);
+            let parameter = self.tree.text(written.name.symbol).to_owned();
+            let (asked, found) = (asked.name(), self.type_text(to));
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!(
+                        "`{parameter}` of {name} extends `{asked}`, and this uses it with {}",
+                        self.described(to)
+                    ),
+                    span,
+                    format!("`{parameter}` is `{found}` here"),
                 )
                 .with_help(format!("`{found}` {lacks}")),
             );
@@ -627,6 +845,10 @@ impl Checker<'_> {
             return Type::Error;
         }
         let types: Vec<Type> = args.iter().map(|&arg| self.written_type(arg)).collect();
+        // objects #built-in-interfaces
+        if !self.class_types_fit(class, &types, span) {
+            return Type::Error;
+        }
         self.class_for(class, types, span)
     }
 

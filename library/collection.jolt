@@ -95,7 +95,7 @@ class Slots {
   }
 }
 
-export class Map<K, V> {
+export class Map<K extends Hashable, V> {
   private held: K[] = [];
   private kept: V[] = [];
   private slots: Slots = new Slots();
@@ -204,7 +204,7 @@ export class Map<K, V> {
   }
 }
 
-export class Set<T> {
+export class Set<T extends Hashable> {
   private held: T[] = [];
   private slots: Slots = new Slots();
 

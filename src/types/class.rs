@@ -210,7 +210,10 @@ impl Checker<'_> {
                 ),
                 (param.default, "a type parameter with a default"),
             ] {
-                if let Some(written) = written {
+                // objects #built-in-interfaces
+                // What a type parameter of a class extends is checked
+                // where the class is used with a type.
+                if let Some(written) = written.filter(|&written| self.built_in(written).is_none()) {
                     return self.unbuilt(self.tree.type_span(written), what);
                 }
             }

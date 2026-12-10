@@ -5,7 +5,7 @@ declare function jolt_test_end(): void;
 declare function jolt_test_fail(): void;
 
 // A value that a test has, to be held against the one it should have.
-export class Expectation<T> {
+export class Expectation<T extends Equatable> {
   private value: T;
 
   constructor(value: T) {
@@ -36,7 +36,7 @@ export class Expectation<T> {
 // What a test goes on to check `value` with. The value is lent: an
 // `Expectation` has it as its one field, so the two are laid out alike,
 // and the result is the value where it is kept. Nothing is copied.
-export function expect<T>(value: T): Expectation<T> {
+export function expect<T extends Equatable>(value: T): Expectation<T> {
   return value;
 }
 

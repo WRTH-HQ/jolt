@@ -1165,6 +1165,23 @@ impl Checker<'_> {
         if let Type::View(array, _) = self.resolve(ty) {
             return Type::Array(array);
         }
+        // objects #built-in-interfaces
+        if self.is_not_cloned(ty) {
+            let parameter = self.type_text(ty);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::InvalidOperand,
+                    format!("`clone` needs a value that can be copied, and nothing says a `{parameter}` can"),
+                    name.span,
+                    format!("called on a `{parameter}`"),
+                )
+                .with_help(format!(
+                    "write the type parameter as `{parameter} extends Clone`, and the function \
+                     is used only with types that can"
+                )),
+            );
+            return ty;
+        }
         // A value that is copied wherever it goes is its own copy.
         if !self.holds_object(ty) {
             return ty;
