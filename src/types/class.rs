@@ -694,7 +694,19 @@ impl Checker<'_> {
     ) -> Option<Type> {
         let receiver = self.expr(body, object);
         let class = match self.resolve(receiver) {
+            // objects #interfaces-with-methods
+            Type::Object(of) if self.interfaces.methods(of).is_some() => {
+                let on = (receiver, of);
+                return Some(self.interface_method_call(body, id, on, name, args, used));
+            }
             Type::Object(of) => self.classes.of(of)?,
+            // The object has the error.
+            Type::Error => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                return Some(Type::Error);
+            }
             _ => return None,
         };
         let known = &self.classes.by_statement[&class];

@@ -8,8 +8,8 @@ use crate::flow::{Flows, Methods};
 use crate::names::{Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
-    Expr, ExprId, FunctionBody, FunctionId, FunctionKind, Item, ItemKind, Pattern, Stmt, StmtId,
-    Symbol, Tree,
+    self, Expr, ExprId, FunctionBody, FunctionId, FunctionKind, Item, ItemKind, Pattern, Stmt,
+    StmtId, Symbol, Tree, TypeId,
 };
 
 use super::bits::BitOperand;
@@ -82,10 +82,26 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         interfaces: Interfaces::default(),
         to_implement: Vec::new(),
         implemented: Vec::new(),
+        interface_allowed: false,
+        instances_wanted: Vec::new(),
         main: None,
         diagnostics: Vec::new(),
     };
     checker.module();
+    // objects #interfaces-with-methods
+    // What is wrong in a function is wrong in each copy of it, and is
+    // reported for the function as it is written.
+    let written = checker.diagnostics.len();
+    for instance in tree.instances() {
+        checker.function(instance.function);
+    }
+    let in_copies = checker.diagnostics.split_off(written);
+    for diagnostic in in_copies {
+        let mut known = checker.diagnostics.iter();
+        if !known.any(|known| known.is_at_place_of(&diagnostic)) {
+            checker.diagnostics.push(diagnostic);
+        }
+    }
     checker.borrows_passed_for_result();
     checker.implements_checked();
     checker.cleanup_limits();
@@ -143,6 +159,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         static_values: checker.static_values,
         instance_checks: checker.instance_checks,
         implemented: checker.implemented,
+        instances_wanted: checker.instances_wanted,
+        interfaces: checker.interfaces,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
         main: checker.main,
@@ -178,6 +196,8 @@ pub struct Types {
     static_values: HashMap<ExprId, ExprId>,
     instance_checks: HashMap<ExprId, Type>,
     implemented: Vec<Implemented>,
+    instances_wanted: Vec<(FunctionId, Vec<StmtId>)>,
+    interfaces: Interfaces,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
     main: Option<FunctionId>,
@@ -354,6 +374,28 @@ impl Types {
     // objects #classes
     pub fn class_name(&self, object: Object) -> Option<Symbol> {
         self.classes.name(object)
+    }
+
+    /// Whether `function` is compiled as its copies and not as itself:
+    /// one of its parameters takes an object of any class that an
+    /// interface with methods fits.
+    // objects #interfaces-with-methods
+    pub fn is_copied(&self, function: FunctionId) -> bool {
+        let params = self.params.get(&function);
+        params.is_some_and(|params| {
+            let mut params = params.iter();
+            params.any(
+                |&param| matches!(param, Type::Object(of) if self.interfaces.methods(of).is_some()),
+            )
+        })
+    }
+
+    /// The copies of functions that calls need and the tree does not
+    /// have yet: each function, with the declarations of the classes it
+    /// is to be copied for.
+    // objects #interfaces-with-methods
+    pub fn instances_wanted(&self) -> &[(FunctionId, Vec<StmtId>)] {
+        &self.instances_wanted
     }
 
     /// Each method of a class that stands in for a method of an
@@ -537,6 +579,12 @@ pub(super) struct Checker<'t> {
     pub to_implement: Vec<(StmtId, Object, Span)>,
     /// Each method of a class that stands in for one of an interface.
     pub implemented: Vec<Implemented>,
+    /// Whether the type being read is that of a parameter that can take
+    /// an object of any class an interface fits.
+    pub interface_allowed: bool,
+    /// The copies of functions that calls need and the tree does not
+    /// have: the function, and the classes it is to be copied for.
+    pub instances_wanted: Vec<(FunctionId, Vec<StmtId>)>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -693,6 +741,30 @@ impl Checker<'_> {
         &self.signatures[&id]
     }
 
+    /// The type of a parameter of `function` that is written as `ty`. A
+    /// function declared in the module can take an object of any class
+    /// that an interface with methods fits, and a copy of one takes the
+    /// class it is made for: `taken_for` counts those parameters.
+    // objects #interfaces-with-methods
+    fn parameter_type(&mut self, function: FunctionId, ty: TypeId, taken_for: &mut usize) -> Type {
+        let written = self.tree.function(function);
+        let is_declared = written.kind == FunctionKind::Declaration && !written.is_async;
+        let is_name = matches!(self.tree.ty(ty), syntax::Type::Name { .. });
+        self.interface_allowed = is_declared && is_name && !self.names.is_local(function);
+        let found = self.place_type(ty);
+        self.interface_allowed = false;
+        if !self.is_interface(found) {
+            return found;
+        }
+        let class = self.tree.instance_of(function);
+        let class = class.and_then(|instance| instance.types.get(*taken_for).copied());
+        *taken_for += 1;
+        match class {
+            Some(class) => self.declared_type(class, self.tree.type_span(ty)),
+            None => found,
+        }
+    }
+
     fn read_signature(&mut self, id: FunctionId) -> Signature {
         let function = self.tree.function(id);
         let mut handled = true;
@@ -703,6 +775,8 @@ impl Checker<'_> {
         }
 
         let mut params = Vec::new();
+        // objects #interfaces-with-methods
+        let mut taken_for = 0;
         for param in &function.params {
             let span = self.tree.pattern_span(param.pattern);
             let unbuilt = if param.rest {
@@ -718,7 +792,7 @@ impl Checker<'_> {
                 continue;
             }
             let ty = match (param.ty, param.default) {
-                (Some(ty), _) => self.place_type(ty),
+                (Some(ty), _) => self.parameter_type(id, ty, &mut taken_for),
                 (None, Some(default)) => self.type_of_default(span, default),
                 // ownership #6
                 (None, None) => {

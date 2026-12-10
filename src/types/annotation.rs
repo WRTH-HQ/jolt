@@ -23,9 +23,10 @@ impl Checker<'_> {
                         let ty = self.declared_type(stmt, span);
                         self.takes_no_type_arguments(text, args);
                         // objects #interfaces-with-methods
-                        if self.is_interface(ty) {
-                            return self
-                                .unbuilt(span, "a value whose type is an interface with methods");
+                        if self.is_interface(ty) && !self.interface_allowed {
+                            let what = "an interface with methods as a type, other than that of a \
+                                        parameter of a function the module declares";
+                            return self.unbuilt(span, what);
                         }
                         return ty;
                     }

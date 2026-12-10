@@ -515,6 +515,11 @@ impl Names {
         functions
     }
 
+    /// Whether `function` is written inside a function.
+    pub fn is_local(&self, function: FunctionId) -> bool {
+        self.local.contains(&function)
+    }
+
     /// The variables `function` uses that are declared in a function
     /// around it, in the order it first uses them. What a closure it calls
     /// uses counts as used by it.

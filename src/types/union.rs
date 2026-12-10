@@ -216,7 +216,7 @@ impl Checker<'_> {
         // objects #classes
         // The objects of classes are told apart by `instanceof`.
         let mut plain = objects_among(&written);
-        plain.retain(|&object| self.classes.of(object).is_none());
+        plain.retain(|&object| !self.is_made_by_class(object));
         match self.told_apart_by(span, &plain) {
             Ok(told_by) => Type::Union(self.unions.intern(written, told_by)),
             Err(error) => error,
@@ -365,7 +365,7 @@ impl Checker<'_> {
     // objects #classes
     fn plain_objects_of(&self, ty: Type) -> Vec<Object> {
         let mut objects = self.objects_of(ty);
-        objects.retain(|&object| self.classes.of(object).is_none());
+        objects.retain(|&object| !self.is_made_by_class(object));
         objects
     }
 

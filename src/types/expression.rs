@@ -121,6 +121,8 @@ impl Checker<'_> {
             diagnostic = self.with_typeof_help(diagnostic, id, found, expected);
         }
         diagnostic = self.with_objects_that_fit(diagnostic, expected, found);
+        // objects #interfaces-with-methods
+        diagnostic = self.with_what_lacks(diagnostic, found, expected);
         // types #numbers
         if let (Type::Integer(integer), true) = (expected, found.is_number()) {
             diagnostic = diagnostic.with_help(format!(
@@ -206,7 +208,7 @@ impl Checker<'_> {
                 let expected = match expected.map(|expected| self.without_null(expected)) {
                     // objects #classes
                     // An object of a class is made by `new`.
-                    Some(Type::Object(object)) if self.classes.of(object).is_some() => None,
+                    Some(Type::Object(object)) if self.is_made_by_class(object) => None,
                     Some(Type::Object(object)) => Some(object),
                     Some(expected) => self.object_made_for(body, expected, properties),
                     None => None,
@@ -1224,6 +1226,8 @@ impl Checker<'_> {
         let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = tree.expr(id) else {
             unreachable!("a call is checked as one");
         };
+        // objects #interfaces-with-methods
+        let function = self.instance_called(*callee, function, args, &params);
         self.lent_once(*callee, function, args, &params);
         self.lent(body, *callee, function, args);
         self.functions_kept_by_task(id, function, args, &params);

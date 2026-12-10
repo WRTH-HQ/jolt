@@ -748,7 +748,9 @@ impl Checker<'_> {
         };
         // objects #classes
         // Nothing but an object of a class is one, whatever fields it has.
-        if self.classes.of(expected).is_some() {
+        // objects #interfaces-with-methods
+        // And an object of a class is passed whole for an interface.
+        if self.is_made_by_class(expected) {
             return false;
         }
         // A field that always holds one value can be read as any value of

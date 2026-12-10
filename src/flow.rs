@@ -178,6 +178,8 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods) -> Flows {
             _ => None,
         }
     });
+    // objects #interfaces-with-methods
+    let functions = functions.chain(tree.instances().iter().map(|copy| copy.function));
     // ownership #6
     let closures = names.local_functions();
     let mut flows = Flows {

@@ -48,14 +48,31 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     // objects #interfaces-with-methods
     diagnostics.extend(interfaces::does_more_than_asked(tree, names, &modes));
     let borrowing = modes.borrowing();
+    let mut in_copies = Vec::new();
     for (function, flow) in &flows.functions {
         let of = (*function, flow);
+        let found = if tree.is_copy(*function) {
+            &mut in_copies
+        } else {
+            &mut diagnostics
+        };
         // objects #classes
         let moved = cleanup::moved_with_cleanup(tree, names, &modes, &borrowing, of);
-        diagnostics.extend(moved);
-        diagnostics.extend(moves::wrong_moves(tree, names, &modes, (*function, flow)));
-        diagnostics.extend(calls::passed_twice(tree, names, &modes, flow));
-        diagnostics.extend(borrows::protected(tree, names, &modes, flow));
+        found.extend(moved);
+        found.extend(moves::wrong_moves(tree, names, &modes, (*function, flow)));
+        found.extend(calls::passed_twice(tree, names, &modes, flow));
+        found.extend(borrows::protected(tree, names, &modes, flow));
+    }
+    // objects #interfaces-with-methods
+    // What is wrong in a function is wrong in each copy of it, and is
+    // reported for the function as it is written.
+    for diagnostic in in_copies {
+        if !diagnostics
+            .iter()
+            .any(|known| known.is_at_place_of(&diagnostic))
+        {
+            diagnostics.push(diagnostic);
+        }
     }
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
     Ownership {

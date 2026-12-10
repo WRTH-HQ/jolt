@@ -162,6 +162,7 @@ impl Parser<'_> {
         is_async: bool,
         has_body: bool,
     ) -> FunctionId {
+        let start = self.tree.length();
         let type_params = self.parse_type_params();
         let mut params = self.parse_params();
         let receiver = self.receiver_of(&mut params);
@@ -171,7 +172,7 @@ impl Parser<'_> {
         } else {
             FunctionBody::None
         };
-        self.tree.add_function(Function {
+        let function = Function {
             kind,
             name,
             is_async,
@@ -180,7 +181,8 @@ impl Parser<'_> {
             params,
             result,
             body,
-        })
+        };
+        self.tree.add_function_since(function, start)
     }
 
     /// Takes `this` out of `params` when it is written first: it stands

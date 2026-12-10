@@ -217,6 +217,19 @@ impl Diagnostic {
         )
     }
 
+    /// Whether this reports what `other` reports, at the same place.
+    pub fn repeats(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.message == other.message
+            && self.primary.span == other.primary.span
+    }
+
+    /// Whether this is an error of the kind of `other`, at the same
+    /// place.
+    pub fn is_at_place_of(&self, other: &Self) -> bool {
+        self.name == other.name && self.primary.span == other.primary.span
+    }
+
     /// Adds another place the message shows.
     pub fn with_secondary(mut self, span: Span, text: String) -> Self {
         self.secondary.push(Label { span, text });

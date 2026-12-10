@@ -7,9 +7,12 @@ use std::collections::HashMap;
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::TypeDefinition;
 use crate::source::Span;
-use crate::syntax::{FunctionId, Name, Pattern, Placed, StmtId, TypeId, TypeMember};
+use crate::syntax::{
+    Argument, ExprId, FunctionId, Name, Pattern, Placed, StmtId, TypeId, TypeMember,
+};
 
-use super::checker::Checker;
+use super::checker::{Body, Checker};
+use super::expression::Call;
 use super::ty::{Object, Type};
 
 /// The interfaces of a program that have methods, by the type each
@@ -49,9 +52,240 @@ impl Checker<'_> {
         Type::Object(object)
     }
 
+    /// Whether no object written as `{ ... }` is of the type `object`:
+    /// it is the type of a class, or of an interface with methods.
+    pub(super) fn is_made_by_class(&self, object: Object) -> bool {
+        self.classes.of(object).is_some() || self.interfaces.methods(object).is_some()
+    }
+
     /// Whether the type is that of an interface with methods.
     pub(super) fn is_interface(&self, ty: Type) -> bool {
         matches!(ty, Type::Object(object) if self.interfaces.methods(object).is_some())
+    }
+
+    /// What the class type `class` lacks of what the interface type
+    /// `interface` asks for, in words that follow the name of the class:
+    /// the first field or method that is missing, private or of another
+    /// type. `None` when it has everything.
+    pub(super) fn lacks(&mut self, class: Object, interface: Object) -> Option<String> {
+        let asks = self.type_text(Type::Object(interface));
+        for field in self.objects.fields(interface).to_vec() {
+            let text = self.tree.text(field.name);
+            match self.objects.field(class, field.name) {
+                None => return Some(format!("has no field `{text}`")),
+                Some(_) if self.classes.is_private(class, field.name) => {
+                    return Some(format!("keeps its field `{text}` private"));
+                }
+                Some(found) if self.resolve(found.ty) != self.resolve(field.ty) => {
+                    return Some(format!(
+                        "has {} as its field `{text}`, where `{asks}` asks for {}",
+                        self.described(found.ty),
+                        self.described(field.ty)
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        let methods = self
+            .interfaces
+            .methods(interface)
+            .unwrap_or_default()
+            .to_vec();
+        for (name, asked) in methods {
+            let text = self.tree.text(name.symbol);
+            let Some(by) = self.classes.method(class, name.symbol) else {
+                return Some(if self.classes.is_private(class, name.symbol) {
+                    format!("keeps its method `{text}` private")
+                } else {
+                    format!("has no method `{text}`")
+                });
+            };
+            let takes = self.signature(by).params.clone();
+            let wanted = self.signature(asked).params.clone();
+            let resolved = |checker: &Self, types: Option<Vec<Type>>| {
+                types.map(|types| {
+                    types
+                        .into_iter()
+                        .map(|ty| checker.resolve(ty))
+                        .collect::<Vec<_>>()
+                })
+            };
+            let returns = self.result(by).map(|ty| self.resolve(ty));
+            let gives = self.result(asked).map_or(Type::Void, |ty| self.resolve(ty));
+            if resolved(self, takes) != resolved(self, wanted)
+                || returns.is_some_and(|ty| ty != gives)
+            {
+                return Some(format!(
+                    "has a method `{text}` of another type than `{asks}` asks for"
+                ));
+            }
+        }
+        None
+    }
+
+    /// Whether an object of the class type `found` can be passed where
+    /// the interface type `expected` is asked for: `expected` is an
+    /// interface with methods, and the class has all it asks for.
+    pub(super) fn fits_interface(&mut self, found: Object, expected: Object) -> bool {
+        self.interfaces.methods(expected).is_some()
+            && self.classes.of(found).is_some()
+            && self.lacks(found, expected).is_none()
+    }
+
+    /// `diagnostic`, which reports a `found` where an `expected` is asked
+    /// for, with what the class lacks where those are a class and an
+    /// interface with methods.
+    pub(super) fn with_what_lacks(
+        &mut self,
+        diagnostic: Diagnostic,
+        found: Type,
+        expected: Type,
+    ) -> Diagnostic {
+        let (Type::Object(class), Type::Object(interface)) = (found, expected) else {
+            return diagnostic;
+        };
+        if self.interfaces.methods(interface).is_none() || self.classes.of(class).is_none() {
+            return diagnostic;
+        }
+        match self.lacks(class, interface) {
+            Some(lacks) => {
+                let of = self.type_text(found);
+                diagnostic.with_help(format!("`{of}` {lacks}"))
+            }
+            None => diagnostic,
+        }
+    }
+
+    /// The copy of `function` that a call which names `callee` runs,
+    /// when `function` takes an object of any class that an interface
+    /// fits and the call passes objects of classes: the copy that is
+    /// checked and compiled for those classes. Where the copy is not
+    /// made yet, it is noted as wanted, and `function` itself is given.
+    pub(super) fn instance_called(
+        &mut self,
+        callee: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+        params: &[Type],
+    ) -> FunctionId {
+        let mut classes = Vec::new();
+        for (index, &param) in params.iter().enumerate() {
+            if !self.is_interface(self.resolve(param)) {
+                continue;
+            }
+            let passed = args
+                .get(index)
+                .and_then(|argument| self.exprs.get(&argument.value));
+            let class = match passed.map(|&passed| self.resolve(passed)) {
+                Some(Type::Object(passed)) => self.classes.of(passed),
+                _ => None,
+            };
+            // An object that is itself of any class the interface fits is
+            // passed on by a function that is copied for each of them.
+            let Some(class) = class else {
+                return function;
+            };
+            let (Some(&Type::Object(passed)), Type::Object(asked)) = (passed, self.resolve(param))
+            else {
+                return function;
+            };
+            // A class that lacks what the interface asks for is reported
+            // where it is passed.
+            if self.lacks(passed, asked).is_some() {
+                return function;
+            }
+            self.implemented_by(passed, asked);
+            classes.push(class);
+        }
+        if classes.is_empty() {
+            return function;
+        }
+        match self.tree.instance_for(function, &classes) {
+            Some(instance) => {
+                self.methods_called.insert(callee, instance);
+                instance
+            }
+            None => {
+                self.instances_wanted.push((function, classes));
+                function
+            }
+        }
+    }
+
+    /// Notes each method of the class type `class` that stands in for a
+    /// method of the interface type `interface`, which the class has all
+    /// of.
+    fn implemented_by(&mut self, class: Object, interface: Object) {
+        let methods = self
+            .interfaces
+            .methods(interface)
+            .unwrap_or_default()
+            .to_vec();
+        for (name, asked) in methods {
+            let Some(by) = self.classes.method(class, name.symbol) else {
+                continue;
+            };
+            let known = self
+                .implemented
+                .iter()
+                .any(|known| known.by == by && known.asked == asked);
+            if !known {
+                self.implemented.push(Implemented {
+                    by,
+                    asked,
+                    declared: name.span,
+                });
+            }
+        }
+    }
+
+    /// The type of the call `id` of `object.name(args)`, where `object`
+    /// is an object of any class that the interface type `interface`
+    /// fits: what the method of that name is declared to return.
+    pub(super) fn interface_method_call(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        (receiver, interface): (Type, Object),
+        name: Name,
+        args: &[Argument],
+        used: bool,
+    ) -> Type {
+        let methods = self.interfaces.methods(interface).unwrap_or_default();
+        let method = methods
+            .iter()
+            .find(|(known, _)| known.symbol == name.symbol);
+        let Some(&(_, function)) = method else {
+            let text = self.tree.text(name.symbol);
+            let described = self.described(receiver);
+            let diagnostic = match self.objects.field(interface, name.symbol) {
+                Some(_) => Diagnostic::new(
+                    ErrorName::NotAFunction,
+                    format!("`{text}` is a field of {described}, not a method"),
+                    name.span,
+                    "called here".to_owned(),
+                ),
+                None => Diagnostic::new(
+                    ErrorName::UnknownMember,
+                    format!("{described} has no method `{text}`"),
+                    name.span,
+                    format!("not a method of {described}"),
+                ),
+            };
+            self.diagnostics.push(diagnostic);
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            return Type::Error;
+        };
+        let call = Call {
+            span: self.tree.expr_span(id),
+            callee_span: name.span,
+            function,
+            id,
+            used,
+        };
+        self.call_function(body, call, args)
     }
 
     /// Notes that the class `class` is written to implement what `named`

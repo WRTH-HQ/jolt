@@ -581,7 +581,10 @@ impl Checker<'_> {
             Some(Definition::Item(class)) => self.names.constructor(self.tree, class),
             _ => None,
         };
-        named.or(made).or_else(|| self.flows.method(callee))
+        // objects #interfaces-with-methods
+        // What an earlier reading found comes first: it is the copy of a
+        // function that the call runs.
+        self.flows.method(callee).or(named).or(made)
     }
 
     /// Records that a function a parameter holds was called with `args`.

@@ -3,6 +3,8 @@
 //! Nodes live in arrays inside [`Tree`] and refer to each other by index.
 //! Brackets leave no node: `(a + b)` is the node for `a + b`.
 
+mod copy;
+
 use std::collections::HashMap;
 
 use crate::source::Span;
@@ -92,10 +94,33 @@ pub struct Tree {
     stmts: Arena<Stmt>,
     patterns: Arena<Pattern>,
     functions: Vec<Function>,
+    /// For each function that was read in one go, how much of the tree
+    /// there was before its parameters and after its end: its nodes are
+    /// the ones in between.
+    extents: Vec<Option<(TreeLength, TreeLength)>>,
+    /// The copies made of functions, each with the function it is a
+    /// copy of and the declarations it is made for.
+    instances: Vec<Instance>,
+    /// How many functions the file had as it was read, once a copy has
+    /// been added after them.
+    read_functions: Option<usize>,
     symbols: Vec<String>,
     symbol_ids: HashMap<String, Symbol>,
     comments: Vec<Span>,
     root: Vec<StmtId>,
+}
+
+/// A copy of a function that is checked and compiled for the types the
+/// function is used with there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Instance {
+    /// The function as it is written.
+    pub of: FunctionId,
+    /// The declarations of the types the copy is for, one for each
+    /// parameter of the function that takes any type an interface fits.
+    pub types: Vec<StmtId>,
+    /// The copy.
+    pub function: FunctionId,
 }
 
 /// How much of a [`Tree`] existed at some moment, so that everything added
@@ -203,7 +228,64 @@ impl Tree {
 
     pub(crate) fn add_function(&mut self, function: Function) -> FunctionId {
         self.functions.push(function);
+        self.extents.push(None);
         FunctionId(self.functions.len() as u32 - 1)
+    }
+
+    /// Adds a function whose nodes are the ones added since the tree had
+    /// the length `start`.
+    pub(crate) fn add_function_since(
+        &mut self,
+        function: Function,
+        start: TreeLength,
+    ) -> FunctionId {
+        let extent = (start, self.length());
+        let id = self.add_function(function);
+        self.extents[id.0 as usize] = Some(extent);
+        id
+    }
+
+    /// The copy of the function `of` that is made for `types`, the
+    /// declarations of the types it is used with. It is made when there
+    /// is none yet. `None` for a function that cannot be copied.
+    pub(crate) fn instance(&mut self, of: FunctionId, types: &[StmtId]) -> Option<FunctionId> {
+        if let Some(made) = self.instance_for(of, types) {
+            return Some(made);
+        }
+        self.read_functions.get_or_insert(self.functions.len());
+        let function = self.copy_of(of)?;
+        self.instances.push(Instance {
+            of,
+            types: types.to_vec(),
+            function,
+        });
+        Some(function)
+    }
+
+    /// The copy of the function `of` that was made for `types`, when
+    /// there is one.
+    pub fn instance_for(&self, of: FunctionId, types: &[StmtId]) -> Option<FunctionId> {
+        let mut made = self.instances.iter();
+        let made = made.find(|made| made.of == of && made.types == types)?;
+        Some(made.function)
+    }
+
+    /// Whether `function` is a copy, or is written inside one: it was
+    /// added after the file was read.
+    pub fn is_copy(&self, function: FunctionId) -> bool {
+        self.read_functions
+            .is_some_and(|read| function.0 as usize >= read)
+    }
+
+    /// The copies made of functions, in the order they were made.
+    pub fn instances(&self) -> &[Instance] {
+        &self.instances
+    }
+
+    /// What `function` is a copy of and what it is made for, when it is
+    /// a copy.
+    pub fn instance_of(&self, function: FunctionId) -> Option<&Instance> {
+        self.instances.iter().find(|made| made.function == function)
     }
 
     pub(crate) fn intern(&mut self, text: &str) -> Symbol {
@@ -241,6 +323,7 @@ impl Tree {
         self.stmts.truncate(length.stmts);
         self.patterns.truncate(length.patterns);
         self.functions.truncate(length.functions);
+        self.extents.truncate(length.functions);
         self.symbols.truncate(length.symbols);
         self.symbol_ids
             .retain(|_, symbol| (symbol.0 as usize) < length.symbols);

@@ -136,6 +136,12 @@ impl Checker<'_> {
         match (found, expected) {
             (Type::Error, _) | (_, Type::Error) => true,
             _ if found == expected => true,
+            // objects #interfaces-with-methods
+            (Type::Object(found), Type::Object(expected))
+                if self.fits_interface(found, expected) =>
+            {
+                true
+            }
             (Type::Undecided(found), Type::Undecided(expected)) => {
                 self.decisions.join(found, expected);
                 true

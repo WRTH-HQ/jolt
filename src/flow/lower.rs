@@ -793,8 +793,11 @@ impl Lowering<'_> {
     /// names, or the method that the type checker found for it.
     // objects #classes
     fn called(&self, callee: ExprId) -> Option<FunctionId> {
-        let named = self.names.function_called(callee);
-        named.or_else(|| self.methods.get(&callee).copied())
+        // objects #interfaces-with-methods
+        // A call of a function that is copied for each class runs the
+        // copy, which the type checker found as well.
+        let found = self.methods.get(&callee).copied();
+        found.or_else(|| self.names.function_called(callee))
     }
 
     /// As `lending_call`, where `function` is the function of the file

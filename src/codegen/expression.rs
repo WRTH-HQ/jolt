@@ -613,8 +613,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.value_called(id, function, args, None)
             }
             Expr::Name(_) => {
+                // objects #interfaces-with-methods
+                let copy = self.types.methods_called().get(&callee).copied();
                 // ownership #6
-                let Some(function) = self.names.function_called(callee) else {
+                let Some(function) = copy.or_else(|| self.names.function_called(callee)) else {
                     return self.call_passed(callee, args);
                 };
                 self.value_called(id, function, args, None)

@@ -255,8 +255,9 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn lender(&self, callee: ExprId) -> Option<FunctionId> {
         // ownership #6
         // objects #classes
-        let method = self.types.methods_called().get(&callee).copied();
-        let function = self.names.function_called(callee).or(method)?;
+        // objects #interfaces-with-methods
+        let found = self.types.methods_called().get(&callee).copied();
+        let function = found.or_else(|| self.names.function_called(callee))?;
         self.types.returns_borrow(function).then_some(function)
     }
 

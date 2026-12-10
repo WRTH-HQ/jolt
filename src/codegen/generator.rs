@@ -344,10 +344,16 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 _ => None,
             })
             .collect();
+        // objects #interfaces-with-methods
+        // A function that takes an object of any class an interface fits
+        // is compiled as its copies, one for each class it is used with.
+        let copies = self.tree.instances().iter().map(|copy| copy.function);
+        let functions = functions.into_iter().chain(copies);
         // ownership #6
         let closures = self.names.local_functions();
         let methods = self.names.methods();
-        let functions = functions.into_iter().chain(methods).chain(closures);
+        let functions = functions.chain(methods).chain(closures);
+        let functions = functions.filter(|&function| !self.types.is_copied(function));
         let functions: Vec<FunctionId> = functions.collect();
         // Every function is declared before any body is written, so a call
         // can name a function that comes later in the file.

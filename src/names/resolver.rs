@@ -481,6 +481,13 @@ impl Resolver<'_> {
                     self.names.write_local(*function);
                 }
                 self.function(*function);
+                // objects #interfaces-with-methods
+                // A copy of the function uses the names the function does.
+                let tree = self.tree;
+                let copies = tree.instances().iter().filter(|copy| copy.of == *function);
+                for copy in copies {
+                    self.function(copy.function);
+                }
             }
             ItemKind::Class(class) => self.class(stmt, class),
             ItemKind::Interface {

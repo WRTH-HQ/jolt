@@ -72,29 +72,43 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
 }
 
 fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<Diagnostic>> {
-    let parsed = parser::parse(source);
+    let mut parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
     }
-    let mut names = names::resolve(&parsed.tree);
-    // objects #classes
-    // Which method a call runs is known from the type of its object, and
-    // what a function does to its arguments is known from the methods it
-    // calls. The file is read until the two agree.
     let mut methods = flow::Methods::new();
-    let (mut flows, mut types) = loop {
-        let flows = flow::read(&parsed.tree, &names, &methods);
-        let types = types::check(&parsed.tree, &names, &flows);
-        if *types.methods_called() == methods {
-            break (flows, types);
+    let (mut names, mut flows, mut types) = loop {
+        let names = names::resolve(&parsed.tree);
+        // objects #classes
+        // Which method a call runs is known from the type of its object,
+        // and what a function does to its arguments is known from the
+        // methods it calls. The file is read until the two agree.
+        let (flows, types) = loop {
+            let flows = flow::read(&parsed.tree, &names, &methods);
+            let types = types::check(&parsed.tree, &names, &flows);
+            if *types.methods_called() == methods {
+                break (flows, types);
+            }
+            methods.clone_from(types.methods_called());
+        };
+        // objects #interfaces-with-methods
+        // A function that takes an object of any class an interface fits
+        // is copied for each class it is passed, and each copy is read as
+        // a function of its own. A copy can need another.
+        let mut copied = false;
+        for (function, classes) in types.instances_wanted() {
+            let before = parsed.tree.instances().len();
+            parsed.tree.instance(*function, classes);
+            copied |= parsed.tree.instances().len() > before;
         }
-        methods.clone_from(types.methods_called());
+        if !copied {
+            break (names, flows, types);
+        }
     };
     let mut diagnostics = std::mem::take(&mut types.diagnostics);
     diagnostics.append(&mut names.diagnostics);
     if !diagnostics.is_empty() {
-        diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
-        return Err(diagnostics);
+        return Err(in_order(diagnostics));
     }
     flows.without_unmatched(|subject| types.covers_every_value(subject));
     // The ownership rules are checked against types that have no errors.
@@ -102,8 +116,18 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<D
     if ownership.diagnostics.is_empty() {
         Ok((parsed.tree, names, types, ownership))
     } else {
-        Err(std::mem::take(&mut ownership.diagnostics))
+        Err(in_order(std::mem::take(&mut ownership.diagnostics)))
     }
+}
+
+/// `diagnostics` in the order of the places they report, each once: a
+/// function that is copied for the classes it is used with is read once
+/// for each, and what is wrong in it is wrong in every copy.
+// objects #interfaces-with-methods
+fn in_order(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
+    diagnostics.dedup_by(|second, first| second.repeats(first));
+    diagnostics
 }
 
 // projects #the-program-entry
