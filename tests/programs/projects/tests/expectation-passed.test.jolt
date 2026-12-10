@@ -1,0 +1,17 @@
+// projects #tests: an `Expectation` is passed to a function that checks it
+import { test, expect, Expectation } from "std/test";
+
+type User = { name: string };
+
+function isAnn(user: Expectation<User>): void {
+  user.toEqual({ name: "ann" });
+}
+
+// prints: ok   passes the expectation
+// prints: 1 test, 0 failed
+test("passes the expectation", () => {
+  const user: User = { name: "ann" };
+  isAnn(expect(user));
+  const held = expect(user);
+  isAnn(held);
+});

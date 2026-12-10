@@ -7162,3 +7162,65 @@ error[passed-twice]: `all` and `numbers` name one object: `countPicked` uses `al
 ";
     assert_eq!(found, expected);
 }
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_cannot_be_what_a_type_parameter_stands_for() {
+    let found = messages(
+        "\
+function same<T>(value: T): T {
+  return value;
+}
+
+function main() {
+  const numbers = [1, 2, 3];
+  console.log(same(numbers.slice(1)).length);
+}
+",
+    );
+    let expected = "\
+error[type-arguments]: `T` cannot stand for a view, and this call gives it a `View<number>`
+ --> main.jolt:7:15
+  |
+7 |   console.log(same(numbers.slice(1)).length);
+  |               ^^^^ `T` would be a `View<number>` here
+  |
+help: a view borrows its array, and a value of the type `T` can be kept: `.clone()` gives an array of the same elements to pass
+";
+    assert_eq!(found, expected);
+}
+
+// projects #tests
+#[test]
+fn the_argument_of_a_check_changes_what_expect_borrows() {
+    let found = messages(
+        "\
+import { expect } from \"std/test\";
+
+type User = { name: string };
+
+function renamed(user: User): User {
+  user.name = \"ben\";
+  return { name: \"ann\" };
+}
+
+function main() {
+  const user: User = { name: \"ann\" };
+  expect(user).toEqual(renamed(user));
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `user` is passed to `renamed`, which changes it, while `expect(…)` borrows from `user`
+  --> main.jolt:12:32
+   |
+12 |   expect(user).toEqual(renamed(user));
+   |   ------------ `expect(…)` borrows from `user` here
+   |                                ^^^^ passed here
+   |
+help: to keep `expect(…)` apart from `user`, use a copy of it
+   |
+12 |   expect(user).clone().toEqual(renamed(user));
+";
+    assert_eq!(found, expected);
+}

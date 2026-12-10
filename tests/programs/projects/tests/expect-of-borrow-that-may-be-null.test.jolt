@@ -1,0 +1,17 @@
+// projects #tests: `expect` is passed what `find` and `Map.get` lend, an object or `null`
+import { test, expect } from "std/test";
+
+type User = { name: string };
+
+// prints: ok   checks what is lent
+// prints: 1 test, 0 failed
+test("checks what is lent", () => {
+  const users: User[] = [{ name: "ann" }, { name: "ben" }];
+  expect(users.find((user) => user.name === "ben")).toEqual({ name: "ben" });
+  expect(users.find((user) => user.name === "cal")).toBe(null);
+  const ages = new Map<string, number>();
+  ages.set("ann", 3);
+  expect(ages.get("ann")).toBe(3);
+  expect(ages.get("ben")).toBe(null);
+  expect(users.length).toBe(2);
+});

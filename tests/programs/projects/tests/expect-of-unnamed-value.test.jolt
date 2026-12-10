@@ -1,0 +1,16 @@
+// projects #tests: `expect` is passed an object that has no name, also under a `const`
+import { test, expect } from "std/test";
+
+type User = { name: string };
+
+function made(name: string): User {
+  return { name };
+}
+
+// prints: ok   checks what a call gives
+// prints: 1 test, 0 failed
+test("checks what a call gives", () => {
+  expect(made("ann")).toEqual({ name: "ann" });
+  const held = expect(made("ben"));
+  held.toEqual(made("ben"));
+});

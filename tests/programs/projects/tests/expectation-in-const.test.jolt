@@ -1,0 +1,15 @@
+// projects #tests: a `const` holds an `Expectation` for two checks, and the object is read after them
+import { test, expect } from "std/test";
+
+type User = { name: string; age: number };
+
+// prints: ok   checks twice
+// prints: 1 test, 0 failed
+test("checks twice", () => {
+  const user: User = { name: "ann", age: 3 };
+  const held = expect(user);
+  held.toEqual({ name: "ann", age: 3 });
+  held.toBe(user);
+  user.age += 1;
+  expect(user.age).toBe(4);
+});

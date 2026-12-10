@@ -1,0 +1,13 @@
+// projects #tests: an object is moved while a `const` holds the `Expectation` of it
+import { test, expect } from "std/test";
+
+type User = { name: string };
+
+test("moves the object", () => {
+  const user: User = { name: "ann" };
+  const users: User[] = [];
+  const held = expect(user);
+  // error: moved-while-borrowed
+  users.push(user);
+  held.toEqual({ name: "ann" });
+});

@@ -1,0 +1,12 @@
+// projects #tests: an object is changed while a `const` holds the `Expectation` of it
+import { test, expect } from "std/test";
+
+type User = { name: string };
+
+test("changes the object", () => {
+  const user: User = { name: "ann" };
+  const held = expect(user);
+  // error: borrowed-while-changed
+  user.name = "ben";
+  held.toEqual({ name: "ann" });
+});

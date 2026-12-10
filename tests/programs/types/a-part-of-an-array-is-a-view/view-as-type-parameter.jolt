@@ -1,0 +1,10 @@
+// types #a-part-of-an-array-is-a-view: a view is passed where the parameter has the type of a type parameter
+function same<T>(value: T): T {
+  return value;
+}
+
+function main() {
+  const numbers = [1, 2, 3];
+  // error: type-arguments
+  console.log(same(numbers.slice(1)).length);
+}

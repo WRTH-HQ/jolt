@@ -1,0 +1,15 @@
+// projects #tests: the argument of a check changes the object that `expect` was passed
+import { test, expect } from "std/test";
+
+type User = { name: string };
+
+function renamed(user: User): User {
+  user.name = "ben";
+  return { name: "ann" };
+}
+
+test("changes the object in the check", () => {
+  const user: User = { name: "ann" };
+  // error: borrowed-while-changed
+  expect(user).toEqual(renamed(user));
+});

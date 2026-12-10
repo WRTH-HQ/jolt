@@ -1,0 +1,11 @@
+// projects #tests: the `Expectation` of an object is kept in a `let`
+import { test, expect } from "std/test";
+
+type User = { name: string };
+
+test("keeps the expectation", () => {
+  const user: User = { name: "ann" };
+  // error: moved-out-of-borrow
+  let held = expect(user);
+  held.toEqual({ name: "ann" });
+});

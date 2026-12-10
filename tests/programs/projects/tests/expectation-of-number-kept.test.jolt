@@ -1,0 +1,13 @@
+// projects #tests: the `Expectation` of a number or a string is a value of its own, and is kept
+import { test, expect } from "std/test";
+
+// prints: ok   keeps expectations of values
+// prints: 1 test, 0 failed
+test("keeps expectations of values", () => {
+  const sums = [expect(1 + 1), expect(2 + 2)];
+  sums[1].toBe(4);
+  let word = expect("a" + "b");
+  word.toBe("ab");
+  word = expect("cd");
+  word.toBe("cd");
+});

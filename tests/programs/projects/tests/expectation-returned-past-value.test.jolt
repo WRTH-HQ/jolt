@@ -1,0 +1,14 @@
+// projects #tests: a function returns the `Expectation` of an object of its own
+import { test, expect, Expectation } from "std/test";
+
+type User = { name: string };
+
+function made(): Expectation<User> {
+  const user: User = { name: "ann" };
+  // error: moved-out-of-borrow
+  return expect(user);
+}
+
+test("returns the expectation", () => {
+  made().toEqual({ name: "ann" });
+});
