@@ -1,0 +1,26 @@
+// types #arrays-map-and-set: `new Map()` and `new Set()` take their types from the place they go to
+class Index {
+  counts: Map<string, number> = new Map();
+  seen: Set<string> = new Set();
+}
+
+function fresh(): Set<number> {
+  return new Set();
+}
+
+function main() {
+  const index = new Index();
+  index.counts.set("x", 2);
+  index.seen.add("x");
+  const numbers = fresh();
+  numbers.add(4);
+  const flags: Map<string, boolean> = new Map();
+  flags.set("on", true);
+  // prints: 2 true [ 4 ] true
+  console.log(
+    index.counts.get("x"),
+    index.seen.has("x"),
+    numbers.values(),
+    flags.get("on"),
+  );
+}

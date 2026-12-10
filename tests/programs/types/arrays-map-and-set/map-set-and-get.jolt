@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: a `Map` gives back the value kept under a key, or `null`
+function main() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  ages.set("ben", 17);
+  ages.set("ann", 31);
+  // prints: 2 31 17 null
+  console.log(ages.size, ages.get("ann"), ages.get("ben"), ages.get("cat"));
+  // prints: true false 0
+  console.log(ages.has("ben"), ages.has("cat"), ages.get("cat") ?? 0);
+}

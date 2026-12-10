@@ -6159,3 +6159,68 @@ error[unknown-name]: `readFile` is not declared
 ";
     assert_eq!(found, expected);
 }
+
+// types #arrays-map-and-set
+#[test]
+fn a_map_made_with_no_types() {
+    let found = messages(
+        "\
+function main() {
+  const counts = new Map();
+  console.log(counts.size);
+}
+",
+    );
+    let expected = "\
+error[type-arguments]: this call does not say what `K` is
+ --> main.jolt:2:22
+  |
+2 |   const counts = new Map();
+  |                      ^^^ no argument of the call has the type `K`
+  |
+help: write the type after the name, as in `new Map<number>(...)`
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_map_takes_keys_of_its_type() {
+    let found = messages(
+        "\
+function main() {
+  const ages = new Map<string, number>();
+  ages.set(1, 30);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `string`, found a `number`
+ --> main.jolt:3:12
+  |
+3 |   ages.set(1, 30);
+  |            ^ this is a `number`
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_set_takes_values_of_its_type() {
+    let found = messages(
+        "\
+function main() {
+  const names = new Set<string>();
+  names.add(1);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `string`, found a `number`
+ --> main.jolt:3:13
+  |
+3 |   names.add(1);
+  |             ^ this is a `number`
+";
+    assert_eq!(found, expected);
+}

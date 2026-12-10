@@ -1,0 +1,16 @@
+// types #arrays-map-and-set: a function reads a `Map` it is passed
+function total(counts: Map<string, number>): number {
+  let sum = 0;
+  counts.forEach((count) => {
+    sum += count;
+  });
+  return sum;
+}
+
+function main() {
+  const counts = new Map<string, number>();
+  counts.set("a", 2);
+  counts.set("b", 3);
+  // prints: 5 2
+  console.log(total(counts), counts.size);
+}
