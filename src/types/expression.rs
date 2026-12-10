@@ -1200,7 +1200,7 @@ impl Checker<'_> {
                 optional: false,
             } if self.names.definition(*object) == Some(Definition::Global(Global::Console)) => {
                 match self.tree.text(name.symbol) {
-                    method @ ("log" | "debug" | "error" | "info" | "warn") => {
+                    method @ ("log" | "error" | "warn" | "info" | "debug" | "trace") => {
                         self.console_log(body, method, args)
                     }
                     member => {
@@ -1621,10 +1621,6 @@ impl Checker<'_> {
             let ty = self.value(body, argument.value);
             // ownership #6
             self.not_for_function("printed", (argument.value, ty));
-            // types #arrays-map-and-set
-            if let Some(collection) = self.collection_in(ty) {
-                self.unbuilt(span, &format!("printing a `{collection}`"));
-            }
             // types #strings
             let printed = self.without_null(ty);
             if self.resolve(printed) == Type::StringPos {

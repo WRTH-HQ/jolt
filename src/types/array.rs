@@ -505,7 +505,7 @@ impl Checker<'_> {
 
     /// The class of the library that an object of the type `ty` is made
     /// from, by its name, with the types it is made for: `Map` or `Set`.
-    fn collection_of(&self, ty: Type) -> Option<(&str, Vec<Type>)> {
+    pub(super) fn collection_of(&self, ty: Type) -> Option<(&str, Vec<Type>)> {
         let Type::Object(object) = self.resolve(ty) else {
             return None;
         };
@@ -519,38 +519,6 @@ impl Checker<'_> {
         let at = self.tree.stmt_span(*class).start;
         let name = self.tree.text(written.name.symbol);
         (self.tree.library_at(at) == Some("")).then(|| (name, types.clone()))
-    }
-
-    /// The name of the `Map` or the `Set` that a value of the type `ty`
-    /// is or holds in a field or an element.
-    pub(super) fn collection_in(&self, ty: Type) -> Option<&str> {
-        self.collection_within(ty, &mut Vec::new())
-    }
-
-    fn collection_within(&self, ty: Type, seen: &mut Vec<Type>) -> Option<&str> {
-        let ty = self.resolve(ty);
-        if seen.contains(&ty) {
-            return None;
-        }
-        seen.push(ty);
-        if let Some((name, _)) = self.collection_of(ty) {
-            return Some(name);
-        }
-        match ty {
-            Type::Object(object) => {
-                let mut fields = self.objects.fields(object).iter();
-                fields.find_map(|field| self.collection_within(field.ty, seen))
-            }
-            Type::Array(array) => self.collection_within(self.arrays.element(array), seen),
-            Type::Optional(optional) => {
-                self.collection_within(self.optionals.inner(optional), seen)
-            }
-            Type::Union(union) => {
-                let mut members = self.unions.members(union).iter();
-                members.find_map(|&member| self.collection_within(member, seen))
-            }
-            _ => None,
-        }
     }
 
     /// Whether the method `name` can be called on `receiver` where that is

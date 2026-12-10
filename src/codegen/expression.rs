@@ -975,11 +975,22 @@ impl<'ctx> Generator<'ctx, '_> {
     /// `method` that writes one as it does.
     // projects #the-program-entry
     fn console_log(&mut self, method: &str, args: &[Argument]) -> Built<()> {
-        let stream = match method {
-            "error" | "warn" => 2,
-            _ => 1,
+        // The stream the line goes to, and its level as the runtime
+        // takes it: 1 for a line that is always written, and from 2 on
+        // for the log lines, the lowest level last.
+        let (stream, level) = match method {
+            "log" => (1, 1),
+            "error" => (2, 1),
+            "warn" => (2, 2),
+            "info" => (2, 3),
+            "debug" => (2, 4),
+            _ => (2, 5),
         };
-        let stream = self.context.i32_type().const_int(stream, false);
+        let number = self.context.i32_type();
+        let (stream, level) = (
+            number.const_int(stream, false),
+            number.const_int(level, false),
+        );
         // Every argument is worked out before anything is printed, so a
         // call inside an argument prints its own line first.
         let mut values = Vec::new();
@@ -997,6 +1008,10 @@ impl<'ctx> Generator<'ctx, '_> {
         }
         // The line is whole before anything it printed is let go of: a
         // cleanup can print a line of its own.
+        // A log line below the level that is asked for is left unwritten
+        // by the runtime, once its arguments are worked out.
+        self.builder
+            .build_call(self.runtime.console_begin, &[level.into()], "")?;
         let mut printed = Vec::new();
         for (index, (id, value, ty)) in values.into_iter().enumerate() {
             if index > 0 {
@@ -1028,6 +1043,10 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<()> {
         match ty {
             Type::Object(_) | Type::Array(_) => self.log_object(stream, value, ty),
+            // errors #returning-a-result
+            Type::Union(_) if self.types.outcome(ty).is_some() => {
+                self.log_object(stream, value, ty)
+            }
             Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {
                 generator.log(stream, inside, member)
             }),

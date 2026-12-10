@@ -28,9 +28,9 @@ pub use array::{
 pub use bug::jolt_bug;
 pub use closure::{jolt_closure_new, jolt_closure_release, jolt_closure_retain};
 pub use console::{
-    jolt_console_log_boolean, jolt_console_log_end, jolt_console_log_f32, jolt_console_log_integer,
-    jolt_console_log_number, jolt_console_log_shown, jolt_console_log_space,
-    jolt_console_log_string, jolt_console_log_unsigned,
+    jolt_console_begin, jolt_console_log_boolean, jolt_console_log_end, jolt_console_log_f32,
+    jolt_console_log_integer, jolt_console_log_number, jolt_console_log_shown,
+    jolt_console_log_space, jolt_console_log_string, jolt_console_log_unsigned,
 };
 pub use integer::jolt_integer_power;
 pub use memory::jolt_end;
@@ -52,10 +52,10 @@ pub use number_text::{
 };
 pub use process::{jolt_os_argument, jolt_os_exit, jolt_os_variable};
 pub use show::{
-    Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_hidden,
-    jolt_shown_add_integer, jolt_shown_add_null, jolt_shown_add_number, jolt_shown_add_string,
-    jolt_shown_add_unsigned, jolt_shown_close, jolt_shown_field, jolt_shown_new, jolt_shown_open,
-    jolt_shown_open_array,
+    Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_integer, jolt_shown_add_null,
+    jolt_shown_add_number, jolt_shown_add_string, jolt_shown_add_unsigned, jolt_shown_arrow,
+    jolt_shown_class, jolt_shown_close, jolt_shown_field, jolt_shown_new, jolt_shown_open,
+    jolt_shown_open_array, jolt_shown_open_call, jolt_shown_open_collection,
 };
 pub use string::{
     JoltString, Text, jolt_string_compare, jolt_string_equal, jolt_string_release,

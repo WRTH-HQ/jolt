@@ -3,13 +3,13 @@
 
 use inkwell::AddressSpace;
 use inkwell::types::StructType;
-use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerValue};
 
 use crate::names::Definition;
 use crate::syntax::{
     BinaryOp, Expr, ExprId, FunctionId, Name, Placed, PostfixOp, Property, PropertyName,
 };
-use crate::types::{Object, Type};
+use crate::types::{Object, Outcome, Type};
 
 use super::generator::{Built, Generator};
 
@@ -566,22 +566,21 @@ impl<'ctx> Generator<'ctx, '_> {
             .try_as_basic_value()
             .expect_basic("`jolt_shown_new` returns what is shown")
             .into_pointer_value();
-        self.show(shown, value, ty, 0)?;
+        self.show(shown, value, ty)?;
         let print = self.runtime.console_log_shown;
         self.builder
             .build_call(print, &[stream.into(), shown.into()], "")?;
         Ok(())
     }
 
-    /// Adds `value` to `shown`, an object field by field. `depth` is how
-    /// many objects are around it.
+    /// Adds `value`, of the type `ty`, to `shown`: an object field by
+    /// field, an array element by element, and all of each.
     // objects #printing
     fn show(
         &mut self,
         shown: PointerValue<'ctx>,
         value: BasicValueEnum<'ctx>,
         ty: Type,
-        depth: u32,
     ) -> Built<()> {
         let tell = |generator: &Self, function| {
             generator
@@ -590,45 +589,29 @@ impl<'ctx> Generator<'ctx, '_> {
                 .map(|_| ())
         };
         match ty {
+            // types #arrays-map-and-set
+            Type::Object(object) if self.types.is_map(object).is_some() => {
+                self.show_collection(shown, value, object)
+            }
             Type::Object(object) => {
                 let fields = self.types.fields(object).to_vec();
-                // objects #printing
                 // An object of a class is written with the name of its
                 // class.
-                let class = match self.types.class_name(object) {
-                    Some(name) => {
-                        let name = self.string_constant(self.tree.text(name))?;
-                        let [start, length] = self.string_parts(name)?;
-                        Some([shown.into(), start, length])
-                    }
-                    None => None,
-                };
-                if depth > 2 && !fields.is_empty() {
-                    return match class {
-                        Some(named) => {
-                            let hidden = self.runtime.shown_add_hidden_class;
-                            self.builder.build_call(hidden, &named, "")?;
-                            Ok(())
-                        }
-                        None => tell(self, self.runtime.shown_add_hidden),
-                    };
-                }
-                tell(self, self.runtime.shown_open)?;
-                if let Some(named) = class {
+                if let Some(name) = self.types.class_name(object) {
+                    let named = self.named(shown, self.tree.text(name))?;
                     self.builder
                         .build_call(self.runtime.shown_class, &named, "")?;
                 }
+                tell(self, self.runtime.shown_open)?;
                 for (index, field) in fields.into_iter().enumerate() {
-                    let name = self.string_constant(self.tree.text(field.name))?;
-                    let [start, length] = self.string_parts(name)?;
-                    let args = [shown.into(), start, length];
+                    let named = self.named(shown, self.tree.text(field.name))?;
                     self.builder
-                        .build_call(self.runtime.shown_field, &args, "")?;
+                        .build_call(self.runtime.shown_field, &named, "")?;
                     let object = value.into_struct_value();
                     let inside =
                         self.builder
                             .build_extract_value(object, index as u32, "inside")?;
-                    self.show(shown, inside, field.ty, depth + 1)?;
+                    self.show(shown, inside, field.ty)?;
                 }
                 tell(self, self.runtime.shown_close)
             }
@@ -636,7 +619,7 @@ impl<'ctx> Generator<'ctx, '_> {
             Type::Optional(_) => self.by_presence(
                 value,
                 ty,
-                |generator, inside, inner| generator.show(shown, inside, inner, depth),
+                |generator, inside, inner| generator.show(shown, inside, inner),
                 |generator| tell(generator, generator.runtime.shown_add_null),
             ),
             Type::Null => tell(self, self.runtime.shown_add_null),
@@ -644,16 +627,136 @@ impl<'ctx> Generator<'ctx, '_> {
             Type::Array(_) => {
                 tell(self, self.runtime.shown_open_array)?;
                 self.show_elements(value, ty, |generator, inside, element| {
-                    generator.show(shown, inside, element, depth + 1)
+                    generator.show(shown, inside, element)
                 })?;
                 tell(self, self.runtime.shown_close)
             }
+            // errors #returning-a-result
+            Type::Union(_) if self.types.outcome(ty).is_some() => {
+                let outcome = self.types.outcome(ty);
+                let outcome = outcome.expect("the arm is for a `Result`");
+                self.write_union(value, ty, |generator, inside, side| {
+                    generator.show_outcome(shown, inside, side, outcome)
+                })
+            }
             // types #union-types
             Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {
-                generator.show(shown, inside, member, depth)
+                generator.show(shown, inside, member)
             }),
             _ => self.write(self.runtime.shown_add, &[shown.into()], value, ty),
         }
+    }
+
+    /// What a function of the runtime that takes `shown` and a name is
+    /// passed for the name `text`.
+    fn named(
+        &mut self,
+        shown: PointerValue<'ctx>,
+        text: &str,
+    ) -> Built<[BasicMetadataValueEnum<'ctx>; 3]> {
+        let name = self.string_constant(text)?;
+        let [start, length] = self.string_parts(name)?;
+        Ok([shown.into(), start, length])
+    }
+
+    /// Adds one side of a `Result` to `shown`: `Ok(value)`, or `Ok()`
+    /// where it holds no value, or `Err(error)`. `inside` is the object
+    /// of the type `side` that the result holds.
+    // objects #printing
+    fn show_outcome(
+        &mut self,
+        shown: PointerValue<'ctx>,
+        inside: BasicValueEnum<'ctx>,
+        side: Type,
+        outcome: Outcome,
+    ) -> Built<()> {
+        let (word, field) = if side == outcome.ok {
+            ("Ok", "value")
+        } else {
+            ("Err", "error")
+        };
+        let named = self.named(shown, word)?;
+        self.builder
+            .build_call(self.runtime.shown_open_call, &named, "")?;
+        let Type::Object(object) = side else {
+            unreachable!("a `Result` is made of two object types");
+        };
+        let field = self.tree.result_field(field);
+        let fields = self.types.fields(object).to_vec();
+        if let Some(index) = fields.iter().position(|known| known.name == field) {
+            let held = self.builder.build_extract_value(
+                inside.into_struct_value(),
+                index as u32,
+                "held",
+            )?;
+            self.show(shown, held, fields[index].ty)?;
+        }
+        self.builder
+            .build_call(self.runtime.shown_close, &[shown.into()], "")?;
+        Ok(())
+    }
+
+    /// Adds `value`, a `Map` or a `Set` of the type `object`, to `shown`:
+    /// `Map { key => value, ... }` or `Set { value, ... }`. The library
+    /// keeps the keys of either in its first field, an array, and a `Map`
+    /// keeps the value of each key at the same place in its second.
+    // objects #printing
+    fn show_collection(
+        &mut self,
+        shown: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        object: Object,
+    ) -> Built<()> {
+        let is_map = self.types.is_map(object) == Some(true);
+        let fields = self.types.fields(object).to_vec();
+        let named = self.named(shown, if is_map { "Map" } else { "Set" })?;
+        self.builder
+            .build_call(self.runtime.shown_open_collection, &named, "")?;
+        let held = self
+            .builder
+            .build_extract_value(value.into_struct_value(), 0, "held")?;
+        if is_map {
+            let kept = self
+                .builder
+                .build_extract_value(value.into_struct_value(), 1, "kept")?;
+            let (_, kept_type) = self.element(fields[1].ty);
+            let kept_llvm = self.llvm_type(kept_type);
+            let values = self.array_call(self.runtime.array_elements, &[kept])?;
+            let size = self.size_type;
+            let at = self.room_of(size)?;
+            self.builder.build_store(at, size.const_zero())?;
+            self.show_elements(held, fields[0].ty, |generator, key, key_type| {
+                generator.show(shown, key, key_type)?;
+                let arrow = generator.runtime.shown_arrow;
+                generator.builder.build_call(arrow, &[shown.into()], "")?;
+                let index = generator.builder.build_load(size, at, "index")?;
+                // SAFETY: a `Map` keeps as many values as keys.
+                let place = unsafe {
+                    generator.builder.build_gep(
+                        kept_llvm,
+                        values.into_pointer_value(),
+                        &[index.into_int_value()],
+                        "place",
+                    )?
+                };
+                let kept = generator.builder.build_load(kept_llvm, place, "kept")?;
+                generator.show(shown, kept, kept_type)?;
+                let next = generator.builder.build_int_add(
+                    index.into_int_value(),
+                    size.const_int(1, false),
+                    "next",
+                )?;
+                generator.builder.build_store(at, next)?;
+                Ok(())
+            })?;
+        } else {
+            self.show_elements(held, fields[0].ty, |generator, inside, element| {
+                generator.show(shown, inside, element)
+            })?;
+        }
+        self.builder
+            .build_call(self.runtime.shown_close, &[shown.into()], "")?;
+        Ok(())
     }
 
     /// Whether two objects of one type hold equal fields.

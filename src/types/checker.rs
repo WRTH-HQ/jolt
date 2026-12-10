@@ -173,10 +173,18 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         Some((id, params.map(|&param| decisions.resolve(param)).collect()))
     });
     let params = params.collect();
+    // types #arrays-map-and-set
+    let made = checker.class_args.keys();
+    let collections = made.filter_map(|&object| {
+        let (name, _) = checker.collection_of(Type::Object(object))?;
+        Some((object, name == "Map"))
+    });
+    let collections = collections.collect();
     let variables = checker.variables.into_iter();
     let exprs = checker.exprs.into_iter();
     let borrowed_results = checker.borrowed_results.into_iter();
     Types {
+        collections,
         borrowed_results: borrowed_results
             .filter_map(|(id, borrowed)| borrowed.map(|_| id))
             .collect(),
@@ -241,6 +249,10 @@ pub struct Types {
     constants: HashMap<VariableId, Option<ExprId>>,
     worked_out: HashSet<VariableId>,
     first_given: HashSet<ExprId>,
+    /// The types that are a `Map` or a `Set` of the library, each with
+    /// whether it is a `Map`.
+    // types #arrays-map-and-set
+    collections: HashMap<Object, bool>,
     borrowed_results: HashSet<FunctionId>,
     widened: HashSet<ExprId>,
     classes: Classes,
@@ -432,6 +444,13 @@ impl Types {
     // objects #classes
     pub fn static_value(&self, expr: ExprId) -> Option<ExprId> {
         self.static_values.get(&expr).copied()
+    }
+
+    /// Whether `object` is the type of a `Map` of the library, where it is
+    /// one of a `Map` or of a `Set`: `None` for any other type.
+    // types #arrays-map-and-set
+    pub fn is_map(&self, object: Object) -> Option<bool> {
+        self.collections.get(&object).copied()
     }
 
     /// The name of the class whose type is `object`, when it is the type
