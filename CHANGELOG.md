@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.6
+
+Arrays have the methods that take a function: `forEach`, `map`, `some`,
+`every`, `findIndex` and `reduce`, with `filter` and `find` for arrays of
+numbers and strings. They are the first part of the library written in
+Jolt itself, so the ownership rules hold for them as for any function: a
+callback can change the object it is lent, and one that keeps it, or
+changes the array it goes through, is a compile error. A program can now
+work through its data the way TypeScript code does.
+
+feat:
+- add forEach, map, filter, find, some, every, reduce (bce80db)
+
+test:
+- cover the array methods that take a function (22b1ae1)
+
+docs:
+- say how array methods take a function (d928b0c)
+- list the array methods that take a function (fcc9001)
+
 ## v0.4.5
 
 Arrays have more of their methods: `at`, `includes`, `indexOf`,
