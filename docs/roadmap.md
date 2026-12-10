@@ -221,15 +221,18 @@ for values, `NaN` and `Infinity` under `Number` alone, `random` from
 `std/random`, `std/fs` with names of its own and a `kind` in its
 errors, one text for a number wherever it is written, counts that
 have to be whole numbers from zero up, the rule of `Math.round`
-written down as Jolt's own, `sort` working in one buffer, and parts of a
-string that share its bytes. What follows
+written down as Jolt's own, `sort` working in one buffer, parts of a
+string that share its bytes, and `slice` giving a view. What follows
 describes the library as it is built now.
 
 Arrays are built with
 `[...]`, `length`, an element by its number, `push`, `pop`, `shift`,
 `unshift`, `reverse`, `sort`, `at`, `includes`, `indexOf`,
-`lastIndexOf`, `join`, `clone`, `for...of` and printing, with `slice` and
-`concat` for arrays of numbers and strings. The methods that take a
+`lastIndexOf`, `join`, `clone`, `for...of` and printing, with `concat`
+for arrays of numbers and strings. `slice` gives a `View<T>` of any
+array, with `length`, `[i]`, `for...of`, `slice` and `clone`, and a view
+is taken by a parameter and held by a `const`. The other methods of a
+view, a view as a result, and `mut` views are not built. The methods that take a
 function are written in Jolt, in `library/array.jolt`: `forEach`, `map`,
 `some`, `every`, `findIndex` and `reduce`, with `filter` and `find` for
 arrays of numbers and strings. Strings are built with their methods,
@@ -242,7 +245,7 @@ in `number.parse(text)`, and text from a value with `String`, `toString` and
 reads the environment and `exit` ends the program. The modules
 of the library are written in Jolt, in `library/`, and `std/fs` is the
 first: `readText`, `writeText`, `exists` and `IoError`, reached with
-`import`. Views of arrays of objects, what `reverse` and
+`import`. `filter` and `find` on arrays of objects, what `reverse` and
 `sort` give back, arrays of objects with a cleanup, comparing arrays,
 imports between the files of a program are not built. `std/test` has
 `test` and `expect` with `toBe` and `toEqual`, and `jolt test` runs the
