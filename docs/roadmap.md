@@ -226,8 +226,10 @@ first: `readFile`, `writeFile`, `exists` and `IoError`, reached with
 `import`. `sort` with a
 function that compares, views of arrays of objects, what `reverse` and
 `sort` give back, arrays of objects with a cleanup, comparing arrays,
-imports between the files of a program, `std/test` and `jolt test` are not
-built. `Map` and `Set` are built as classes written in Jolt, with `size`,
+imports between the files of a program are not built. `std/test` has
+`test` and `expect` with `toBe` and `toEqual`, and `jolt test` runs the
+`*.test.jolt` files it finds: a test that is `async` waits for tasks.
+`Map` and `Set` are built as classes written in Jolt, with `size`,
 `has`, `get`, `set`, `add`, `delete`, `clear`, `forEach`, `keys` and
 `values`. They look for a key by comparing it with each one they hold: a
 table that finds a key at once is not built, and neither are `for...of`
@@ -248,6 +250,7 @@ for later steps is listed under
 | LLVM output | Done for everything the type checker handles. A `number` is an `f64`, and an `f32` is LLVM's `float`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. An object is its fields side by side, and a function is passed a pointer to it. A borrowed result is a pointer to where the object is kept. A function value is the address of its code and of a block: the places of the variables a closure uses while it is only passed, and the variables themselves, counted like a string, once it is kept. A `T?` is a `T` with a bit in front that says whether it is there, and a `string?` is a string whose address is zero for `null`. A value of a fixed set of strings is a number that stands for its string. A union is a number that says which type it holds, and then room for the largest of them. Integer arithmetic, `as` and `!` are checked, and a bug stops the program with a message that names the place; the stack trace is not built |
 | Runtime | Started, in `runtime/`: writing to the output, a number as text, `**`, strings, their counts and their methods, joining, arrays, stopping on a bug, and the [memory check](decisions.md#designer-decisions) the tests run with |
 | `jolt build <file>`, `jolt run <file>` | Build one file into a native program, with `--release` to optimize; `run` builds and runs it. One file only: no `jolt.json`, no imports |
+| `jolt test [path]` | Runs the tests of the `*.test.jolt` files it is given or finds, and ends with 0 when all pass |
 | `jolt check <file>` | Reports syntax, name, type and ownership errors. A file with a task is checked here and not built |
 | Tests | Jolt programs under `tests/`, one folder per rule: pieces of code that are only read in `tests/syntax/`, whole programs that go through every check in `tests/programs/` and are built and run when they say what they print or where they stop. The reading rules are in `tests/reading.rs`, the formatter's layout in `tests/formatting.rs`, whole messages in `tests/messages.rs` |
 | Formatter (`jolt fmt`) | Done, with the layout described under [formatting](projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
