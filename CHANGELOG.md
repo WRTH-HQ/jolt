@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.4
+
+`catch` can now be followed by an arrow that works out the value to fall
+back to: `parsePort(text) catch (e) => { ...; return 8080; }`. The arrow
+owns the error, uses the variables around it as any closure does, and
+`return` inside it gives the value while the function around it goes on.
+`try` and `catch` are also checked together with `await`, and a promise
+given to either is reported with the `await` to add.
+
+feat:
+- add catch with an arrow function (8689708)
+
+test:
+- cover catch arrows and await with try and catch (c7a919c)
+
+docs:
+- arrow after catch, try and catch with await (4013bca)
+- mark catch arrows built (f063587)
+
 ## v0.3.3
 
 A union can now hold the objects of classes, and `instanceof` tells them
