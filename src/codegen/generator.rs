@@ -101,9 +101,9 @@ pub(super) struct Runtime<'ctx> {
     pub shown_add_null: FunctionValue<'ctx>,
     pub shown_add_hidden: FunctionValue<'ctx>,
     pub number_power: FunctionValue<'ctx>,
-    pub number_from_text: FunctionValue<'ctx>,
-    pub number_parse_float: FunctionValue<'ctx>,
-    pub number_parse_int: FunctionValue<'ctx>,
+    pub number_parse: FunctionValue<'ctx>,
+    pub f32_parse: FunctionValue<'ctx>,
+    pub integer_parse: FunctionValue<'ctx>,
     pub number_fixed: FunctionValue<'ctx>,
     pub number_is_integer: FunctionValue<'ctx>,
     pub process_exit: FunctionValue<'ctx>,
@@ -416,17 +416,27 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_number_power",
                 number.fn_type(&[number.into(), number.into()], false),
             ),
-            number_from_text: declare(
-                "jolt_number_from_text",
-                number.fn_type(&string_params, false),
+            number_parse: declare(
+                "jolt_number_parse",
+                byte.fn_type(&[pointer.into(), size_type.into(), pointer.into()], false),
             ),
-            number_parse_float: declare(
-                "jolt_number_parse_float",
-                number.fn_type(&string_params, false),
+            f32_parse: declare(
+                "jolt_f32_parse",
+                byte.fn_type(&[pointer.into(), size_type.into(), pointer.into()], false),
             ),
-            number_parse_int: declare(
-                "jolt_number_parse_int",
-                number.fn_type(&[pointer.into(), size_type.into(), number.into()], false),
+            integer_parse: declare(
+                "jolt_integer_parse",
+                byte.fn_type(
+                    &[
+                        pointer.into(),
+                        size_type.into(),
+                        number.into(),
+                        context.i32_type().into(),
+                        byte.into(),
+                        pointer.into(),
+                    ],
+                    false,
+                ),
             ),
             number_fixed: declare(
                 "jolt_number_fixed",

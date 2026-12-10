@@ -4,10 +4,22 @@
 // types #numbers
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::source::Span;
 use crate::syntax::{Argument, ExprId, Name};
 
 use super::checker::{Body, Checker};
-use super::ty::Type;
+use super::ty::{Integer, Type};
+
+/// The number type that the name `text` stands for where it is written
+/// as a value, as `i32` is in `i32.parse(text)`.
+// types #numbers
+pub fn number_type_named(text: &str) -> Option<Type> {
+    match text {
+        "number" | "f64" => Some(Type::Number),
+        "f32" => Some(Type::F32),
+        _ => Integer::named(text).map(Type::Integer),
+    }
+}
 
 impl Checker<'_> {
     /// The type of the call `id` of `name(args)`, where `name` is a
@@ -20,10 +32,29 @@ impl Checker<'_> {
         name: Name,
         args: &[Argument],
     ) -> Option<Type> {
-        let (string, number) = (Type::String, Type::Number);
         match self.tree.text(name.symbol) {
-            "Number" | "parseFloat" => self.library_arguments(body, id, name, &[string], 0, args),
-            "parseInt" => self.library_arguments(body, id, name, &[string, number], 1, args),
+            // A number comes from text with `parse`, which says where
+            // the text is no number.
+            "Number" => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::NotAFunction,
+                        "`Number` does not make a number from a value".to_owned(),
+                        name.span,
+                        "called here".to_owned(),
+                    )
+                    .with_help(
+                        "`number.parse(text)` gives a `number?`, which is `null` where the \
+                         text is not a number: check it, or give a value to use in its place \
+                         with `??`"
+                            .to_owned(),
+                    ),
+                );
+                Some(Type::Error)
+            }
             "String" => {
                 let mut sides = Vec::new();
                 for argument in args {
@@ -31,11 +62,63 @@ impl Checker<'_> {
                 }
                 self.library_argument_count(id, name, 1..=1, args);
                 self.joined("`String`", &sides);
-                return Some(string);
+                Some(Type::String)
             }
-            _ => return None,
+            _ => None,
         }
-        Some(number)
+    }
+
+    /// Reports the name of the number type `text`, or a part of it, used
+    /// at `span` as a value: only a call of its `parse` is one.
+    pub(super) fn type_as_value(&mut self, span: Span, text: &str) -> Type {
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!("`{text}` is a type, and a value is needed here"),
+                span,
+                "this is not a value".to_owned(),
+            )
+            .with_help(format!(
+                "`{text}.parse(text)` is a call that gives a value: the number a string \
+                 writes, or `null`"
+            )),
+        );
+        Type::Error
+    }
+
+    /// The type of the call `id` of `target.name(args)`, where `target` is
+    /// the type a number type's name stands for: `parse` gives the number
+    /// that all of a string writes, or `null`. A whole number is read in
+    /// base 10, or in the base passed after the string.
+    pub(super) fn parse_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        (target, name): (Type, Name),
+        args: &[Argument],
+    ) -> Type {
+        let text = self.tree.text(name.symbol);
+        if text != "parse" {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            let described = self.type_text(target);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::UnknownMember,
+                format!("`{described}` has no `{text}`"),
+                name.span,
+                format!("`{described}.parse(text)` reads a number from text"),
+            ));
+            return Type::Error;
+        }
+        let takes_base = matches!(target, Type::Integer(_));
+        let params: &[Type] = if takes_base {
+            &[Type::String, Type::Number]
+        } else {
+            &[Type::String]
+        };
+        self.library_arguments(body, id, name, params, usize::from(takes_base), args);
+        self.optional(target)
     }
 
     /// The type of the call `id` of `Number.name(args)`: a question about

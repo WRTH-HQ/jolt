@@ -14,6 +14,7 @@ use crate::syntax::{
 
 use super::callback::Passing;
 use super::checker::{Body, Checker};
+use super::conversion;
 use super::object::{Taker, Used};
 use super::ty::Type;
 
@@ -377,8 +378,12 @@ impl Checker<'_> {
                     unreachable!("a name is checked as one");
                 };
                 // types #numbers
-                match library::value(self.tree.text(*name)) {
+                let text = self.tree.text(*name);
+                match library::value(text) {
                     Some(_) => Type::Number,
+                    None if conversion::number_type_named(text).is_some() => {
+                        self.type_as_value(span, text)
+                    }
                     None => self.unbuilt(span, "the standard library"),
                 }
             }
@@ -1244,6 +1249,16 @@ impl Checker<'_> {
             {
                 self.process_called(body, id, *name, args)
             }
+            // types #numbers
+            Expr::Member {
+                name,
+                optional: false,
+                ..
+            } if self.number_type_of(callee).is_some() => {
+                let target = self.number_type_of(callee);
+                let target = target.expect("the arm is for a number type");
+                self.parse_called(body, id, (target, *name), args)
+            }
             Expr::Member {
                 object,
                 name,
@@ -1307,6 +1322,14 @@ impl Checker<'_> {
             Expr::Error => Type::Error,
             _ => self.unbuilt(callee_span, "calling a value that is not a named function"),
         }
+    }
+
+    /// The number type that `callee` names a part of, as `i32.parse`
+    /// does.
+    // types #numbers
+    fn number_type_of(&self, callee: ExprId) -> Option<Type> {
+        let (library, _) = self.names.library_member(self.tree, callee)?;
+        conversion::number_type_named(library)
     }
 
     fn not_a_function(&mut self, span: Span, text: &str, described: &str) {

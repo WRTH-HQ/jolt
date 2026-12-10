@@ -4,7 +4,7 @@
 // types #numbers
 
 use inkwell::types::BasicMetadataTypeEnum;
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue};
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 use crate::library;
@@ -23,50 +23,105 @@ impl<'ctx> Generator<'ctx, '_> {
         self.context.f64_type().const_float(number).into()
     }
 
-    /// Writes the call `id` of `name(args)`, a function of the library
-    /// that gives a number from text or text from a value.
-    pub(super) fn conversion_called(
-        &mut self,
-        name: &str,
-        args: &[Argument],
-    ) -> Built<BasicValueEnum<'ctx>> {
+    /// Writes `String(args)`: the text of a value.
+    pub(super) fn conversion_called(&mut self, args: &[Argument]) -> Built<BasicValueEnum<'ctx>> {
         let first = args.first().expect("the checker asks for an argument");
-        if name == "String" {
-            return self.text_of(first.value);
-        }
-        let text = self.value(first.value)?;
-        let [start, length] = self.string_parts(text)?;
-        let number = self.context.f64_type();
-        let read = match (name, args.get(1)) {
-            ("Number", _) => self.number_given(self.runtime.number_from_text, &[start, length])?,
-            ("parseFloat", _) => {
-                self.number_given(self.runtime.number_parse_float, &[start, length])?
-            }
-            ("parseInt", radix) => {
-                // A radix of zero stands for none given.
-                let radix = match radix {
-                    Some(radix) => self.value(radix.value)?,
-                    None => number.const_zero().into(),
-                };
-                let args = [start, length, radix.into()];
-                self.number_given(self.runtime.number_parse_int, &args)?
-            }
-            _ => unreachable!("the checker accepts only the functions that are built"),
-        };
-        self.release(text, Type::String)?;
-        Ok(read.into())
+        self.text_of(first.value)
     }
 
-    fn number_given(
+    /// Writes the call `id` of `parse` on a number type: the number that
+    /// all of a string writes, or `null`.
+    pub(super) fn parse_called(
+        &mut self,
+        id: ExprId,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let optional = self.types.of(id);
+        let Type::Optional(inner) = optional else {
+            unreachable!("the checker gives `parse` a type that may be `null`");
+        };
+        let target = self.types.inner(inner);
+        let span = self.tree.expr_span(id);
+        let text = self.value(args[0].value)?;
+        let [start, length] = self.string_parts(text)?;
+        let byte = self.context.i8_type();
+        let (code, read) = match target {
+            Type::Integer(integer) => {
+                let base = match args.get(1) {
+                    Some(base) => self.value(base.value)?,
+                    None => self.context.f64_type().const_float(10.0).into(),
+                };
+                let widest = self.context.i64_type();
+                let place = self.room_of(widest)?;
+                self.builder.build_store(place, widest.const_zero())?;
+                let bits = self
+                    .context
+                    .i32_type()
+                    .const_int(u64::from(integer.bits()), false);
+                let is_signed = byte.const_int(u64::from(integer.is_signed()), false);
+                let args = [
+                    start,
+                    length,
+                    base.into(),
+                    bits.into(),
+                    is_signed.into(),
+                    place.into(),
+                ];
+                let code = self.parse_code(self.runtime.integer_parse, &args)?;
+                // The runtime answers 2 for a base it cannot read in.
+                let fine = self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    code,
+                    byte.const_int(2, false),
+                    "fine",
+                )?;
+                let what = "`parse` was given a base that is no whole number from 2 to 36";
+                self.guard(fine, Bug::InvalidBase, span, what)?;
+                let read = self.builder.build_load(widest, place, "read")?;
+                let narrow = self.integer_type(integer);
+                let read = self.builder.build_int_truncate_or_bit_cast(
+                    read.into_int_value(),
+                    narrow,
+                    "read",
+                )?;
+                (code, read.into())
+            }
+            _ => {
+                let parse = match target {
+                    Type::F32 => self.runtime.f32_parse,
+                    _ => self.runtime.number_parse,
+                };
+                let llvm = self.llvm_type(target);
+                let place = self.room(target)?;
+                self.builder.build_store(place, llvm.const_zero())?;
+                let code = self.parse_code(parse, &[start, length, place.into()])?;
+                (code, self.builder.build_load(llvm, place, "read")?)
+            }
+        };
+        self.release(text, Type::String)?;
+        let is_read = self.builder.build_int_compare(
+            IntPredicate::EQ,
+            code,
+            byte.const_int(1, false),
+            "is_read",
+        )?;
+        let some = self.some(read, optional)?;
+        self.builder
+            .build_select(is_read, some, self.null(optional), "parsed")
+    }
+
+    /// Calls a function of the runtime that reads a number from a string,
+    /// and gives what it answers: 1 where it read one.
+    fn parse_code(
         &mut self,
         function: FunctionValue<'ctx>,
         args: &[BasicMetadataValueEnum<'ctx>],
-    ) -> Built<FloatValue<'ctx>> {
-        let call = self.builder.build_call(function, args, "number")?;
-        let number = call
+    ) -> Built<IntValue<'ctx>> {
+        let call = self.builder.build_call(function, args, "code")?;
+        let code = call
             .try_as_basic_value()
-            .expect_basic("the runtime gives a number");
-        Ok(number.into_float_value())
+            .expect_basic("the runtime answers with a byte");
+        Ok(code.into_int_value())
     }
 
     /// The text of the value of `id`, as a template string writes it.

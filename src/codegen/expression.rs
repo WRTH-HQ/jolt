@@ -10,7 +10,7 @@ use crate::source::Span;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, PostfixOp, UnaryOp,
 };
-use crate::types::{EnumValue, Start, Type};
+use crate::types::{self, EnumValue, Start, Type};
 
 use super::generator::{Built, Generator};
 use super::object::Lent;
@@ -704,7 +704,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 return Ok(None);
             }
             // types #numbers
-            Some(name) => return Ok(Some(self.conversion_called(name, args)?)),
+            Some(_) => return Ok(Some(self.conversion_called(args)?)),
             None => {}
         }
         match self.names.library_member(self.tree, callee) {
@@ -714,6 +714,10 @@ impl<'ctx> Generator<'ctx, '_> {
             Some(("process", _)) => {
                 self.process_exit(args)?;
                 return Ok(None);
+            }
+            // A number type has `parse` and nothing else.
+            Some((library, _)) if types::number_type_named(library).is_some() => {
+                return Ok(Some(self.parse_called(id, args)?));
             }
             _ => {}
         }

@@ -1,126 +1,62 @@
-//! A number read from text as JavaScript reads it, and a number written
-//! with a fixed count of digits after the point.
+//! A number read from a string that is that number and nothing else, and
+//! a number written with a fixed count of digits after the point.
 // types #numbers
 
 use crate::number;
-use crate::string::{self, JoltString, is_space, text};
+use crate::string::{self, JoltString, text};
 
-/// How many bytes at the start of `text` are a number written with
-/// digits, as in `12`, `-1.5`, `.5`, `5.` and `1e3`, or `Infinity` with
-/// or without a sign. Zero when `text` starts with no number.
-fn decimal_start(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let digits_from = |from: usize| {
-        let rest = bytes.get(from..).unwrap_or_default();
-        rest.iter().take_while(|byte| byte.is_ascii_digit()).count()
+/// Whether all of `text` is a number written with digits: an optional
+/// sign, digits, then optionally a point with digits after it, then
+/// optionally an exponent.
+fn is_decimal(text: &str) -> bool {
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (unsigned, None),
     };
-    let sign = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    if text[sign..].starts_with("Infinity") {
-        return sign + "Infinity".len();
-    }
-    let whole = digits_from(sign);
-    let mut end = sign + whole;
-    let fraction = match bytes.get(end) {
-        Some(b'.') => digits_from(end + 1),
-        _ => 0,
+    let all_digits =
+        |digits: &str| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    let mantissa_fits = match mantissa.split_once('.') {
+        Some((whole, fraction)) => all_digits(whole) && all_digits(fraction),
+        None => all_digits(mantissa),
     };
-    if whole + fraction == 0 {
-        return 0;
-    }
-    if bytes.get(end) == Some(&b'.') {
-        end += 1 + fraction;
-    }
-    if let Some(b'e' | b'E') = bytes.get(end) {
-        let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
-        let exponent = digits_from(end + 1 + sign);
-        if exponent > 0 {
-            end += 1 + sign + exponent;
-        }
-    }
-    end
+    let exponent_fits = exponent
+        .is_none_or(|exponent| all_digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent)));
+    mantissa_fits && exponent_fits
 }
 
-/// The whole number that the digits at the start of `text` write in
-/// `radix`, and how many bytes they are.
-fn whole_number(text: &str, radix: u32) -> (f64, usize) {
-    let digits = text.chars().map_while(|digit| digit.to_digit(radix));
-    let mut count = 0;
-    let mut value = 0.0;
-    for digit in digits {
-        value = value * f64::from(radix) + f64::from(digit);
-        count += 1;
-    }
-    if radix == 10 {
-        // The digits as a whole give the nearest number, which adding
-        // them up one by one does not for a long row of them.
-        value = text[..count].parse().unwrap_or(value);
-    }
-    (value, count)
+/// The number that all of `text` writes, when it writes one that a
+/// `number` can hold.
+fn parsed(text: &str) -> Option<f64> {
+    let number: f64 = text.parse().ok().filter(|_| is_decimal(text))?;
+    number.is_finite().then_some(number)
 }
 
-/// What `Number(text)` gives.
-fn from_text(text: &str) -> f64 {
-    let text = text.trim_matches(is_space);
-    if text.is_empty() {
-        return 0.0;
-    }
-    let radix = match text.get(..2) {
-        Some("0x" | "0X") => Some(16),
-        Some("0o" | "0O") => Some(8),
-        Some("0b" | "0B") => Some(2),
-        _ => None,
-    };
-    if let Some(radix) = radix {
-        let digits = &text[2..];
-        return match whole_number(digits, radix) {
-            (value, count) if count == digits.len() && count > 0 => value,
-            _ => f64::NAN,
-        };
-    }
-    if decimal_start(text) != text.len() {
-        return f64::NAN;
-    }
-    text.parse().unwrap_or(f64::NAN)
+/// The `f32` that all of `text` writes, when it writes one that an `f32`
+/// can hold.
+fn parsed_f32(text: &str) -> Option<f32> {
+    let number: f32 = text.parse().ok().filter(|_| is_decimal(text))?;
+    number.is_finite().then_some(number)
 }
 
-/// What `parseFloat(text)` gives.
-fn parse_float(text: &str) -> f64 {
-    let text = text.trim_start_matches(is_space);
-    match decimal_start(text) {
-        0 => f64::NAN,
-        end => text[..end].parse().unwrap_or(f64::NAN),
-    }
-}
-
-/// What `parseInt(text, radix)` gives. A `radix` of zero stands for none
-/// given.
-fn parse_int(text: &str, radix: f64) -> f64 {
-    let text = text.trim_start_matches(is_space);
-    let (is_negative, mut digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
+/// The whole number that all of `text` writes in `base`: an optional
+/// sign and digits. `None` where it writes none, or one outside `fits`.
+fn parsed_whole(text: &str, base: u32, fits: (i128, i128)) -> Option<i128> {
+    let (is_negative, digits) = match text.as_bytes().first()? {
+        b'-' => (true, &text[1..]),
+        b'+' => (false, &text[1..]),
         _ => (false, text),
     };
-    // JavaScript reads the radix as a whole number of 32 bits.
-    let radix = if radix.is_finite() {
-        (radix.trunc() % 4_294_967_296.0) as i64 as i32
-    } else {
-        0
-    };
-    let mut radix = match radix {
-        0 => None,
-        2..=36 => Some(radix as u32),
-        _ => return f64::NAN,
-    };
-    if let (None | Some(16), Some("0x" | "0X")) = (radix, digits.get(..2)) {
-        digits = &digits[2..];
-        radix = Some(16);
+    if digits.is_empty() {
+        return None;
     }
-    match whole_number(digits, radix.unwrap_or(10)) {
-        (_, 0) => f64::NAN,
-        (value, _) if is_negative => -value,
-        (value, _) => value,
+    let mut number: i128 = 0;
+    for digit in digits.chars() {
+        let digit = i128::from(digit.to_digit(base)?);
+        number = number.checked_mul(i128::from(base))?.checked_add(digit)?;
     }
+    let number = if is_negative { -number } else { number };
+    (fits.0..=fits.1).contains(&number).then_some(number)
 }
 
 /// How many digits the number has after the point when it is written
@@ -172,39 +108,81 @@ fn fixed(value: f64, digits: usize) -> String {
     text
 }
 
-/// The number that `Number` reads from a string: `NaN` when the string is
-/// not one number and nothing else.
+/// Writes the number that all of a string writes to `result` and returns
+/// 1, or returns 0 where the string is no number.
 ///
 /// # Safety
 ///
-/// `start` must be a live string of `length` bytes.
+/// `start` must be a live string of `length` bytes, and `result` must be
+/// writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_number_from_text(start: *const u8, length: usize) -> f64 {
+pub unsafe extern "C" fn jolt_number_parse(
+    start: *const u8,
+    length: usize,
+    result: *mut f64,
+) -> u8 {
     // SAFETY: the caller promises a live string of that length.
-    from_text(unsafe { text(start, length) })
+    let Some(number) = parsed(unsafe { text(start, length) }) else {
+        return 0;
+    };
+    // SAFETY: the caller promises `result` is writable.
+    unsafe { result.write(number) };
+    1
 }
 
-/// The number that `parseFloat` reads from the start of a string.
+/// As [`jolt_number_parse`], for an `f32`.
 ///
 /// # Safety
 ///
-/// `start` must be a live string of `length` bytes.
+/// `start` must be a live string of `length` bytes, and `result` must be
+/// writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_number_parse_float(start: *const u8, length: usize) -> f64 {
+pub unsafe extern "C" fn jolt_f32_parse(start: *const u8, length: usize, result: *mut f32) -> u8 {
     // SAFETY: the caller promises a live string of that length.
-    parse_float(unsafe { text(start, length) })
+    let Some(number) = parsed_f32(unsafe { text(start, length) }) else {
+        return 0;
+    };
+    // SAFETY: the caller promises `result` is writable.
+    unsafe { result.write(number) };
+    1
 }
 
-/// The whole number that `parseInt` reads from the start of a string in
-/// `radix`, where a radix of zero stands for none given.
+/// Writes the whole number that all of a string writes in `base` to
+/// `result` and returns 1, or returns 0 where the string is no whole
+/// number of the type: one of `bits` bits, with a sign when `is_signed` is
+/// not 0. Returns 2, and reads nothing, for a `base` that is no whole
+/// number from 2 to 36.
 ///
 /// # Safety
 ///
-/// `start` must be a live string of `length` bytes.
+/// `start` must be a live string of `length` bytes, and `result` must be
+/// writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_number_parse_int(start: *const u8, length: usize, radix: f64) -> f64 {
+pub unsafe extern "C" fn jolt_integer_parse(
+    start: *const u8,
+    length: usize,
+    base: f64,
+    bits: u32,
+    is_signed: u8,
+    result: *mut i64,
+) -> u8 {
+    if !(2.0..=36.0).contains(&base) || base.fract() != 0.0 {
+        return 2;
+    }
+    let fits = if is_signed == 0 {
+        (0, (1_i128 << bits) - 1)
+    } else {
+        (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1)
+    };
     // SAFETY: the caller promises a live string of that length.
-    parse_int(unsafe { text(start, length) }, radix)
+    let text = unsafe { text(start, length) };
+    let Some(number) = parsed_whole(text, base as u32, fits) else {
+        return 0;
+    };
+    // SAFETY: the caller promises `result` is writable. An unsigned
+    // number of 64 bits is written as its bits.
+    unsafe { result.write(number as i64) };
+    1
 }
 
 /// Writes `value` with `digits` digits after the point to `result`.
@@ -228,43 +206,50 @@ pub extern "C" fn jolt_number_is_integer(value: f64) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{fixed, from_text, parse_float, parse_int};
+    use super::{fixed, parsed, parsed_f32, parsed_whole};
 
     // types #numbers
     #[test]
     fn a_number_is_read_from_a_whole_string() {
-        assert_eq!(from_text(" 12.5 "), 12.5);
-        assert_eq!(from_text(""), 0.0);
-        assert_eq!(from_text("-.5e1"), -5.0);
-        assert_eq!(from_text("5."), 5.0);
-        assert_eq!(from_text("0x1F"), 31.0);
-        assert_eq!(from_text("0b101"), 5.0);
-        assert_eq!(from_text("-Infinity"), f64::NEG_INFINITY);
-        for wrong in [
-            "12px", "1_000", ".", "e5", "-0x10", "infinity", "nan", "0x", "1 2",
-        ] {
-            assert!(from_text(wrong).is_nan(), "{wrong}");
+        assert_eq!(parsed("12.5"), Some(12.5));
+        assert_eq!(parsed("-0.5"), Some(-0.5));
+        assert_eq!(parsed("+7"), Some(7.0));
+        assert_eq!(parsed("1e3"), Some(1000.0));
+        assert_eq!(parsed("2.5E-1"), Some(0.25));
+        assert_eq!(parsed_f32("0.1"), Some(0.1_f32));
+        let wrong = [
+            "", " 12", "12 ", "12px", "1_000", ".", ".5", "5.", "e5", "1e", "0x10", "Infinity",
+            "inf", "NaN", "nan", "1e999", "--1", "1 2",
+        ];
+        for text in wrong {
+            assert_eq!(parsed(text), None, "{text}");
         }
     }
 
     // types #numbers
     #[test]
-    fn a_number_is_read_from_the_start_of_a_string() {
-        assert_eq!(parse_float("  2.75abc"), 2.75);
-        assert_eq!(parse_float("1e"), 1.0);
-        assert_eq!(parse_float("-.5"), -0.5);
-        assert_eq!(parse_float("Infinityx"), f64::INFINITY);
-        assert!(parse_float("abc").is_nan());
-        assert!(parse_float("").is_nan());
-        assert_eq!(parse_int(" 42px", 0.0), 42.0);
-        assert_eq!(parse_int("0x1f", 0.0), 31.0);
-        assert_eq!(parse_int("-ff", 16.0), -255.0);
-        assert_eq!(parse_int("101", 2.0), 5.0);
-        assert_eq!(parse_int("12.9", 10.0), 12.0);
-        assert_eq!(parse_int("0x1f", 10.0), 0.0);
-        assert!(parse_int("z", 10.0).is_nan());
-        assert!(parse_int("10", 1.0).is_nan());
-        assert!(parse_int("", 0.0).is_nan());
+    fn a_whole_number_is_read_in_a_base_and_has_to_fit() {
+        let byte = (0, 255);
+        let signed_byte = (-128, 127);
+        assert_eq!(parsed_whole("255", 10, byte), Some(255));
+        assert_eq!(parsed_whole("ff", 16, byte), Some(255));
+        assert_eq!(parsed_whole("FF", 16, byte), Some(255));
+        assert_eq!(parsed_whole("-128", 10, signed_byte), Some(-128));
+        assert_eq!(parsed_whole("+7", 10, signed_byte), Some(7));
+        assert_eq!(parsed_whole("101", 2, byte), Some(5));
+        assert_eq!(parsed_whole("-0", 10, byte), Some(0));
+        for text in [
+            "256", "-1", "", "+", "-", "12.0", "1e2", "42px", " 4", "0x1f", "2",
+        ] {
+            let base = if text == "2" { 2 } else { 10 };
+            assert_eq!(parsed_whole(text, base, byte), None, "{text}");
+        }
+        let widest = (i128::from(i64::MIN), i128::from(i64::MAX));
+        assert_eq!(parsed_whole("9223372036854775808", 10, widest), None);
+        assert_eq!(
+            parsed_whole("999999999999999999999999999999999999999999", 10, widest),
+            None
+        );
     }
 
     // types #numbers

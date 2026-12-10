@@ -47,8 +47,8 @@ pub use math::{
     jolt_math_hypot, jolt_math_random, jolt_math_round, jolt_math_sign, jolt_math_tan,
 };
 pub use number_text::{
-    jolt_number_fixed, jolt_number_from_text, jolt_number_is_integer, jolt_number_parse_float,
-    jolt_number_parse_int,
+    jolt_f32_parse, jolt_integer_parse, jolt_number_fixed, jolt_number_is_integer,
+    jolt_number_parse,
 };
 pub use process::{jolt_os_argument, jolt_process_exit};
 pub use show::{

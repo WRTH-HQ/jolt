@@ -67,11 +67,26 @@ const GLOBALS: &[(&str, Global)] = &[
     ("Symbol", Global::Library),
     ("TaskGroup", Global::Library),
     ("isolate", Global::Library),
-    ("parseFloat", Global::Library),
-    ("parseInt", Global::Library),
     ("process", Global::Library),
     ("spawn", Global::Library),
 ];
+
+/// What to write in place of `name`, a name that a program may reach for
+/// and that Jolt does not have.
+pub(super) fn written_in_place_of(name: &str) -> Option<&'static str> {
+    match name {
+        // types #numbers
+        "parseInt" => Some(
+            "`i32.parse(text)` gives an `i32?`, which is `null` where the text is not a whole \
+             number: check it, or give a value to use in its place with `??`",
+        ),
+        "parseFloat" => Some(
+            "`number.parse(text)` gives a `number?`, which is `null` where the text is not a \
+             number: check it, or give a value to use in its place with `??`",
+        ),
+        _ => None,
+    }
+}
 
 impl Global {
     pub(super) fn from_text(text: &str) -> Option<Self> {

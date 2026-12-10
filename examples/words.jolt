@@ -54,9 +54,10 @@ function main(): Result<void, IoError> {
     usage();
     return Ok();
   }
-  const shown = Number(given.at(1) ?? "10");
-  if (Number.isNaN(shown) || shown < 1) {
+  const shown = number.parse(given.at(1) ?? "10");
+  if (shown === null || shown < 1) {
     usage();
+    return Ok();
   }
   const text = try readFile(path);
   const words = wordsOf(text);

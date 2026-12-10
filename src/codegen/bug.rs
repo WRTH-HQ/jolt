@@ -14,6 +14,7 @@ pub(super) enum Bug {
     IndexOutOfRange,
     InvalidCount,
     InvalidPosition,
+    InvalidBase,
 }
 
 impl Bug {
@@ -28,6 +29,7 @@ impl Bug {
             Self::IndexOutOfRange => "index-out-of-range",
             Self::InvalidCount => "invalid-count",
             Self::InvalidPosition => "invalid-position",
+            Self::InvalidBase => "invalid-base",
         }
     }
 

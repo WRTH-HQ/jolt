@@ -11,7 +11,9 @@ use crate::syntax::{
 };
 
 use super::scope::{Found, Scopes};
-use super::table::{Definition, Generic, Global, GlobalType, Names, TypeDefinition, Variable};
+use super::table::{
+    Definition, Generic, Global, GlobalType, Names, TypeDefinition, Variable, written_in_place_of,
+};
 
 /// Looks up every name in `tree`.
 pub fn resolve(tree: &Tree) -> Names {
@@ -929,17 +931,29 @@ impl Resolver<'_> {
                 if let Some(global) = Global::from_text(text) {
                     return Some(Definition::Global(global));
                 }
-                let declared = self.scopes.value_symbols().map(|symbol| tree.text(symbol));
-                let similar = closest(text, declared.chain(Global::names()));
+                // types #numbers
+                // The name of a number type is where its `parse` is
+                // found, as in `i32.parse(text)`.
+                if let Some(GlobalType::Number | GlobalType::SizedNumber) =
+                    GlobalType::from_text(text)
+                {
+                    return Some(Definition::Global(Global::Library));
+                }
                 let diagnostic = Diagnostic::new(
                     ErrorName::UnknownName,
                     format!("`{text}` is not declared"),
                     name.span,
                     "no variable, function or import has this name here".to_owned(),
                 );
-                self.names
-                    .diagnostics
-                    .push(with_similar(diagnostic, name.span, similar));
+                let diagnostic = match written_in_place_of(text) {
+                    Some(help) => diagnostic.with_help(help.to_owned()),
+                    None => {
+                        let declared = self.scopes.value_symbols().map(|symbol| tree.text(symbol));
+                        let similar = closest(text, declared.chain(Global::names()));
+                        with_similar(diagnostic, name.span, similar)
+                    }
+                };
+                self.names.diagnostics.push(diagnostic);
                 None
             }
         }

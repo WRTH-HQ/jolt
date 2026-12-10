@@ -32,6 +32,7 @@ mod union;
 
 pub use checker::{Types, check};
 pub use class::Start;
+pub use conversion::number_type_named;
 pub use enums::EnumValue;
 pub use failure::Outcome;
 pub use interface::Implemented;

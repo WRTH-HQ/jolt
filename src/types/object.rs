@@ -14,6 +14,7 @@ use crate::syntax::{
 };
 
 use super::checker::{Body, Checker};
+use super::conversion;
 use super::ty::{Object, Type};
 
 /// One field of an object type.
@@ -604,6 +605,12 @@ impl Checker<'_> {
         // projects #the-program-entry
         if let Some(("process", name)) = self.names.library_member(self.tree, id) {
             return self.process_member(name);
+        }
+        // types #numbers
+        if let Some((library, name)) = self.names.library_member(self.tree, id)
+            && conversion::number_type_named(library).is_some()
+        {
+            return self.type_as_value(name.span, library);
         }
         let ty = self.object_of_field(body, object, name);
         // types #arrays-map-and-set
