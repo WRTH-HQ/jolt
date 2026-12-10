@@ -258,8 +258,9 @@ in `number.parse(text)`, and text from a value with `String`, `toString` and
 reads the environment and `exit` ends the program. The modules
 of the library are written in Jolt, in `library/`, and `std/fs` is the
 first: `readText`, `writeText`, `exists` and `IoError`, reached with
-`import`. What `reverse` and
-`sort` give back, arrays of objects with a cleanup, comparing arrays,
+`import`. Arrays are compared with `===`, element by element at any
+depth. What `reverse` and
+`sort` give back, arrays of objects with a cleanup and
 imports between the files of a program are not built. `std/test` has
 `test` and `expect` with `toBe` and `toEqual`, and `jolt test` runs the
 `*.test.jolt` files it finds: a test that is `async` waits for tasks.
