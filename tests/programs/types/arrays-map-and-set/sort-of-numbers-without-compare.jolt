@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: `sort` is called on numbers with no function that compares
+function main() {
+  const numbers = [10, 9, 1];
+  // error: wrong-argument-count
+  numbers.sort();
+  console.log(numbers);
+}

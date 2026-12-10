@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: `concat` gives a new array with the elements of several
+function main() {
+  const low = [1, 2];
+  const high = [8, 9];
+  const all = low.concat(high, [], [10]);
+  // prints: [ 1, 2, 8, 9, 10 ] [ 1, 2 ] [ 8, 9 ]
+  console.log(all, low, high);
+  // prints: [ 'a', 'b' ]
+  console.log(["a"].concat(["b"]));
+}

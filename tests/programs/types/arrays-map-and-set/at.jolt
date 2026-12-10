@@ -1,0 +1,8 @@
+// types #arrays-map-and-set: `at` gives an element by its number, from the end for a number below zero
+function main() {
+  const letters = ["a", "b", "c"];
+  // prints: a c b b
+  console.log(letters.at(0), letters.at(-1), letters.at(-2), letters.at(1.9));
+  // prints: null null fallback
+  console.log(letters.at(3), letters.at(-4), letters.at(9) ?? "fallback");
+}

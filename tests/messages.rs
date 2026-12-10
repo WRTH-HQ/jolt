@@ -5814,3 +5814,128 @@ error[type-mismatch]: expected a `number`, found a `string`
 ";
     assert_eq!(found, expected);
 }
+
+// types #arrays-map-and-set
+#[test]
+fn sort_of_numbers_needs_a_function() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [10, 9, 1];
+  numbers.sort();
+  console.log(numbers);
+}
+",
+    );
+    let expected = "\
+error[wrong-argument-count]: `sort` with no function that compares puts strings in order, and this is a `number[]`
+ --> main.jolt:3:11
+  |
+3 |   numbers.sort();
+  |           ^^^^ what comes first is not said
+  |
+help: pass a function that compares two elements, as in `sort((a, b) => a - b)` for numbers
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn a_search_is_compared_with_minus_one() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [5, 3, 8];
+  if (numbers.indexOf(3) === -1) {
+    console.log(\"none\");
+  }
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: a search that finds nothing gives `null`, not `-1`
+ --> main.jolt:3:30
+  |
+3 |   if (numbers.indexOf(3) === -1) {
+  |       ------------------ this is an `isize?`
+  |                              ^^ never what the search gives
+  |
+help: compare it with `null`
+  |
+3 |   if (numbers.indexOf(3) === null) {
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn a_kept_search_is_compared_with_minus_one() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"key=value\";
+  const at = text.indexOf(\"=\");
+  if (at !== -1) {
+    console.log(\"found\");
+  }
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: a search that finds nothing gives `null`, not `-1`
+ --> main.jolt:4:14
+  |
+4 |   if (at !== -1) {
+  |       -- this is a `StringPos?`
+  |              ^^ never what the search gives
+  |
+help: compare it with `null`
+  |
+4 |   if (at !== null) {
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn concat_takes_arrays() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2];
+  console.log(numbers.concat(3));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number[]`, found a `number`
+ --> main.jolt:3:30
+  |
+3 |   console.log(numbers.concat(3));
+  |                       ------ `concat` takes a `number[]` here
+  |                              ^ this is a `number`
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn includes_takes_an_element() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  console.log(numbers.includes(\"2\"));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `string`
+ --> main.jolt:3:32
+  |
+3 |   console.log(numbers.includes(\"2\"));
+  |                       -------- `includes` takes a `number` here
+  |                                ^^^ this is a `string`
+";
+    assert_eq!(found, expected);
+}

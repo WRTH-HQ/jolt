@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: `reverse` turns the order of the elements around
+function main() {
+  const numbers = [1, 2, 3, 4, 5];
+  numbers.reverse();
+  // prints: [ 5, 4, 3, 2, 1 ]
+  console.log(numbers);
+  const users = [{ name: "ann" }, { name: "ben" }];
+  users.reverse();
+  // prints: ben ann
+  console.log(users[0].name, users[1].name);
+}

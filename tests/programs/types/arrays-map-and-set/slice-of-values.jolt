@@ -1,0 +1,17 @@
+// types #arrays-map-and-set: `slice` gives a new array with a part of an array of values
+function main() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = numbers.slice(1, 4);
+  middle.push(9);
+  // prints: [ 2, 3, 4, 9 ] [ 1, 2, 3, 4, 5 ]
+  console.log(middle, numbers);
+  // prints: [ 4, 5 ] [ 1, 2, 3, 4 ] [] []
+  console.log(
+    numbers.slice(-2),
+    numbers.slice(0, -1),
+    numbers.slice(3, 1),
+    numbers.slice(9),
+  );
+  // prints: [ 'b' ]
+  console.log(["a", "b", "c"].slice(1, 2));
+}

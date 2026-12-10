@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: an object put in front of an array with `unshift` is used after it
+type User = { name: string };
+
+function main() {
+  const users: User[] = [];
+  const ann = { name: "ann" };
+  users.unshift(ann);
+  // error: used-after-move
+  console.log(ann.name);
+}

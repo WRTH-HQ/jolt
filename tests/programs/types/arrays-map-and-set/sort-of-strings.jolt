@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: `sort` puts an array of strings in order
+function main() {
+  const names = ["pear", "apple", "fig", "Banana", "apple", "é"];
+  names.sort();
+  // prints: [ 'Banana', 'apple', 'apple', 'fig', 'pear', 'é' ]
+  console.log(names);
+}

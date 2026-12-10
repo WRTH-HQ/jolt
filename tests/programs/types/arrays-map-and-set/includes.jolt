@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: `includes` says whether an array has an element equal to a value
+type Point = { x: number; y: number };
+
+function main() {
+  const numbers = [5, 3, NaN];
+  // prints: true false true
+  console.log(numbers.includes(3), numbers.includes(4), numbers.includes(NaN));
+  const points: Point[] = [{ x: 1, y: 2 }];
+  // prints: true false
+  console.log(points.includes({ x: 1, y: 2 }), points.includes({ x: 2, y: 1 }));
+}
