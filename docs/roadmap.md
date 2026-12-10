@@ -214,9 +214,9 @@ are built. Step 4, the library, is under way: arrays are built with
 `StringPos`, `indexOf`, `lastIndexOf`, `slice`, `charAt`, `start`, `end`,
 `next` and `prev`. A number comes from text with `Number`, `parseFloat`
 and `parseInt`, and text from a value with `String`, `toString` and
-`toFixed`. The other methods of arrays, arrays of objects with a cleanup,
-comparing arrays, `Map`, `Set`, `Math`, imports and the library modules
-are not built. What steps 2 and 3 leave
+`toFixed`, and `Math` has its functions and numbers. The other methods of
+arrays, arrays of objects with a cleanup, comparing arrays, `Map`, `Set`,
+imports and the library modules are not built. What steps 2 and 3 leave
 for later steps is listed under
 [what step 2 leaves](#what-step-2-leaves) and
 [what step 3 leaves](#what-step-3-leaves).
