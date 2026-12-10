@@ -31,6 +31,10 @@ pub(crate) struct Flow {
     /// number of the block of each, and of the step in it.
     // types #optional
     pub given_null: Vec<(usize, usize)>,
+    /// For each `switch` with no `default`: its subject, the block the
+    /// code is in when no case matched, and the block after the `switch`
+    /// that it goes on to from there.
+    pub unmatched: Vec<(ExprId, usize, usize)>,
 }
 
 /// A call, with the arguments that name a place: the path of each, the

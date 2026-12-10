@@ -406,6 +406,20 @@ pub(crate) fn first_done(
 
 impl Flows {
     /// Every step of every function that the code can get to.
+    /// Takes out the way past every case of each `switch` with no
+    /// `default` whose cases hold every value its subject can have, as
+    /// `covers` says of the subject: the code cannot go that way.
+    // basics #switch
+    pub fn without_unmatched(&mut self, covers: impl Fn(ExprId) -> bool) {
+        for (_, flow) in &mut self.functions {
+            for &(subject, unmatched, after) in &flow.unmatched {
+                if covers(subject) {
+                    flow.blocks[unmatched].next.retain(|&next| next != after);
+                }
+            }
+        }
+    }
+
     pub(crate) fn steps(&self) -> impl Iterator<Item = &Step> + Clone {
         self.steps_by_function().map(|(_, step)| step)
     }

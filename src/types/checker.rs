@@ -56,6 +56,9 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         parameters: HashSet::new(),
         borrowed_results: HashMap::new(),
         borrowed_calls: HashSet::new(),
+        taken_as_borrowed: HashMap::new(),
+        covered: HashSet::new(),
+        widened: HashSet::new(),
         callables: Callables::default(),
         promises: Promises::default(),
         first_task: None,
@@ -112,6 +115,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         callables: checker.callables,
         first_task: checker.first_task,
         constants: checker.constants,
+        widened: checker.widened,
+        covered: checker.covered,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -137,6 +142,8 @@ pub struct Types {
     first_task: Option<Span>,
     constants: HashMap<VariableId, Option<ExprId>>,
     borrowed_results: HashSet<FunctionId>,
+    widened: HashSet<ExprId>,
+    covered: HashSet<ExprId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -266,6 +273,20 @@ impl Types {
         self.borrowed_results.contains(&function)
     }
 
+    /// Whether `value`, a named object that a `const` is declared with,
+    /// is taken there as a wider type than its own. It moves: the place
+    /// it would stay in has no room for the type.
+    // ownership #1
+    pub fn taken_as_wider(&self, value: ExprId) -> bool {
+        self.widened.contains(&value)
+    }
+
+    /// Whether `subject` is the subject of a `switch` with no `default`
+    /// whose cases hold every value it can have.
+    pub fn covers_every_value(&self, subject: ExprId) -> bool {
+        self.covered.contains(&subject)
+    }
+
     pub fn main(&self) -> Option<FunctionId> {
         self.main
     }
@@ -331,6 +352,18 @@ pub(super) struct Checker<'t> {
     pub borrowed_results: HashMap<FunctionId, Option<ExprId>>,
     /// The calls whose result is borrowed from their arguments.
     pub borrowed_calls: HashSet<ExprId>,
+    /// The subject of each `switch` with no `default` whose cases hold
+    /// every value the subject can have.
+    pub covered: HashSet<ExprId>,
+    /// For each function that calls itself where its result can come
+    /// from what it is passed, the first such call: the result is taken
+    /// as a borrow there, before the body has shown that it is one.
+    // ownership #3
+    pub taken_as_borrowed: HashMap<FunctionId, ExprId>,
+    /// The named objects that a `const` is declared with as a wider type
+    /// than their own, which moves them there.
+    // ownership #1
+    pub widened: HashSet<ExprId>,
     pub callables: Callables,
     pub promises: Promises,
     /// The first `async` function or `Promise` type of the file.

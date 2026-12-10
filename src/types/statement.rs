@@ -327,6 +327,9 @@ impl Checker<'_> {
         let switch = body.breakables.pop().expect("pushed above");
         let covered =
             default.is_some() || self.covers_every_value(body, subject, subject_ty, &values);
+        if covered && default.is_none() {
+            self.covered.insert(subject);
+        }
         // What follows comes after a `break`, after the last case, or
         // after no case at all, and what all of those have shown still
         // holds.
@@ -529,7 +532,14 @@ impl Checker<'_> {
             return;
         };
         let name = tree.text(name.symbol);
+        // ownership #1
+        // A name for whichever object is picked has no one place to
+        // borrow, so it owns the object.
+        let picks = declarator
+            .init
+            .is_some_and(|init| self.picked(init).is_some());
         let taker = match self.names.binding(declarator.pattern) {
+            Some(_) if picks && body.function.is_some() => Taker::Place,
             Some(variable) if kind == VariableKind::Const => Taker::Constant(variable),
             // ownership #1
             // A name that can be given another object owns the one it

@@ -77,7 +77,7 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<D
         return Err(parsed.diagnostics);
     }
     let mut names = names::resolve(&parsed.tree);
-    let flows = flow::read(&parsed.tree, &names);
+    let mut flows = flow::read(&parsed.tree, &names);
     let mut types = types::check(&parsed.tree, &names, &flows);
     let mut diagnostics = std::mem::take(&mut types.diagnostics);
     diagnostics.append(&mut names.diagnostics);
@@ -85,6 +85,7 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<D
         diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
         return Err(diagnostics);
     }
+    flows.without_unmatched(|subject| types.covers_every_value(subject));
     // The ownership rules are checked against types that have no errors.
     let mut ownership = ownership::check(&parsed.tree, &names, &types, &flows);
     if ownership.diagnostics.is_empty() {

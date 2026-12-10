@@ -67,6 +67,10 @@ impl<'a> Modes<'a> {
                     into: Taker::Return,
                     ..
                 } if modes.is_of_parameter(inside, path) => {}
+                // ownership #1
+                Step::Named { name, at, .. } if types.taken_as_wider(*at) => {
+                    modes.owns(*name, tree.expr_span(*at));
+                }
                 Step::Take { path, at, .. } if modes.passes_object(path, *at) => {
                     for variable in modes.names_moved_with(path.root) {
                         if let Some(parameter) = flows.parameter_in(inside, variable) {
@@ -422,15 +426,15 @@ impl<'a> Modes<'a> {
         roots.all(|root| self.flows.lent_parameter_in(function, root).is_some())
     }
 
-    /// Whether `path` names a parameter that `function` keeps, or a part
-    /// of one, under any name.
-    pub(super) fn is_of_kept_parameter(&self, function: FunctionId, path: &Path) -> bool {
+    /// Where `function` keeps the parameter that `path` names, or names
+    /// a part of, under any name. `None` when it keeps none of them.
+    pub(super) fn kept_parameter_of(&self, function: FunctionId, path: &Path) -> Option<Done> {
         let sources = self.first_places(path);
         let roots = sources.iter().map(|source| source.path.root);
         let mut parameters = roots
             .chain([path.root])
             .filter_map(|root| self.flows.parameter_in(function, root));
-        parameters.any(|parameter| self.kept.contains_key(&parameter))
+        parameters.find_map(|parameter| self.kept.get(&parameter).copied())
     }
 
     /// What `name`, a `const` declared with a path, is.

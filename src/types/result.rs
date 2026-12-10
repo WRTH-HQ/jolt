@@ -81,6 +81,11 @@ impl Checker<'_> {
             return;
         }
         self.borrowed_results.insert(function, first);
+        if let (None, Some(&call)) = (first, self.taken_as_borrowed.get(&function)) {
+            let span = self.tree.expr_span(call);
+            let what = "a function that calls itself and returns only objects of its own";
+            self.unbuilt(span, what);
+        }
         let Some(borrowed) = first else {
             if let Some(&owned) = returns.owned.first() {
                 self.owned_where_ref(function, owned);
@@ -226,11 +231,13 @@ impl Checker<'_> {
         }
         // The result type is written, and the body is further down.
         self.function(function);
-        let Some(&borrowed) = self.borrowed_results.get(&function) else {
-            let span = self.tree.expr_span(id);
-            return self.unbuilt(span, "a function that returns a parameter and calls itself");
-        };
+        // A function that calls itself gets back what its other `return`s
+        // give: a part of what it was passed.
+        let borrowed = self.borrowed_results.get(&function).copied();
         if borrowed.is_none() {
+            self.taken_as_borrowed.entry(function).or_insert(id);
+        }
+        if borrowed == Some(None) {
             return result;
         }
         self.borrowed_calls.insert(id);
@@ -324,7 +331,7 @@ impl Checker<'_> {
             Taker::Constant(name) => {
                 let found = self.exprs.get(&id).map(|&found| self.resolve(found));
                 if found != Some(self.resolve(ty)) {
-                    "a second name of a wider type than its object"
+                    "a second name of a wider type for what a call returns as a borrow"
                 } else if !self.flows.has_origin(name) {
                     "a second name declared outside a function"
                 } else {

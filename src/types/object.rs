@@ -771,13 +771,13 @@ impl Checker<'_> {
             (Taker::Default, Some(_)) => "a default that is an object with a name",
             // ownership #1
             (Taker::Constant(name), Some(_)) => {
-                let same_type =
-                    self.exprs.get(&id).map(|&found| self.resolve(found)) == Some(self.resolve(ty));
-                if !same_type {
-                    "a second name of a wider type than its object"
-                } else if !self.flows.has_origin(name) {
+                if !self.flows.has_origin(name) {
                     "a second name declared outside a function"
                 } else {
+                    let found = self.exprs.get(&id).map(|&found| self.resolve(found));
+                    if found != Some(self.resolve(ty)) {
+                        self.widened.insert(id);
+                    }
                     return;
                 }
             }
@@ -836,16 +836,19 @@ impl Checker<'_> {
                     }
                     continue;
                 };
-                let later = args[index + 1..].iter().map(|later| later.value);
-                let changes = if widened {
-                    self.can_change_within(later, &path)
-                } else {
-                    self.can_change(later, &path)
-                };
-                if changes {
+                let later = || args[index + 1..].iter().map(|later| later.value);
+                if let Some(replaces) = later().find(|&later| self.can_change([later], &path)) {
+                    let found = format!("{} is passed here", self.named(side));
+                    let message = format!(
+                        "{} is passed to this call, and a later argument can replace it before \
+                         the call starts",
+                        self.named(side)
+                    );
+                    self.replaced_before_use((side, found), replaces, message);
+                } else if widened && self.can_change_within(later(), &path) {
                     self.unbuilt(
                         span,
-                        "lending an object that a later argument of the call changes",
+                        "lending an object as a wider type that a later argument of the call changes",
                     );
                 }
             }
@@ -971,11 +974,44 @@ impl Checker<'_> {
             return;
         };
         if self.can_change([value], &path) {
-            self.unbuilt(
-                self.tree.expr_span(value),
-                "a value that changes the object it is assigned into",
+            let found = format!("a field of {} is given this value", self.named(*object));
+            let message = format!(
+                "{} can be replaced while the value for its field is worked out",
+                self.named(*object)
             );
+            self.replaced_before_use((*object, found), value, message);
         }
+    }
+
+    /// What a message calls the object that `id` names: its path in
+    /// backticks.
+    fn named(&self, id: ExprId) -> String {
+        match self.path_text(id) {
+            Some(path) => format!("`{path}`"),
+            None => "the object".to_owned(),
+        }
+    }
+
+    /// Reports `replaces`, which can give the place that `used` names
+    /// another object before the code that found the object there has
+    /// used it. `found` is what to say at `used`.
+    // ownership #5
+    fn replaced_before_use(
+        &mut self,
+        (used, found): (ExprId, String),
+        replaces: ExprId,
+        message: String,
+    ) {
+        let label = format!("this can give {} another object", self.named(used));
+        let diagnostic = Diagnostic::new(
+            ErrorName::BorrowedWhileChanged,
+            message,
+            self.tree.expr_span(replaces),
+            label,
+        )
+        .with_secondary(self.tree.expr_span(used), found)
+        .with_help("work this value out in a `const` on the line before".to_owned());
+        self.diagnostics.push(diagnostic);
     }
 
     /// `object.clone()`, a separate object with what `object` holds.

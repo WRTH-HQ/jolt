@@ -261,6 +261,7 @@ impl Lowering<'_> {
                 let after = self.block();
                 if cases.iter().all(|case| case.test.is_some()) {
                     self.goes_to(after);
+                    self.flow.unmatched.push((*subject, unmatched, after));
                 }
                 let mut above: Option<usize> = None;
                 for (case, matched_in) in cases.iter().zip(matched_in) {

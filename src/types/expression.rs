@@ -880,9 +880,8 @@ impl Checker<'_> {
             return;
         };
         // ownership #2
+        // A parameter written `own` holds an object the function owns.
         if !self.flows.is_lent_parameter(parameter) {
-            let span = self.tree.expr_span(target);
-            self.unbuilt(span, "giving an `own` parameter a new object");
             return;
         }
         self.diagnostics.push(

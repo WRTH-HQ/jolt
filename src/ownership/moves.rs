@@ -52,6 +52,32 @@ struct Site {
     into: Into,
 }
 
+/// The error for a parameter that `function` returns at `returned`, as a
+/// borrow of what the caller passed, and keeps where `kept` says.
+// ownership #3
+fn kept_and_returned(
+    tree: &Tree,
+    names: &Names,
+    function: FunctionId,
+    kept: Done,
+    returned: Span,
+) -> Diagnostic {
+    let function = names.function_name(tree, function);
+    let message =
+        format!("{function} returns a part of what it is passed, and keeps that object as well");
+    let label = kept.label(&function, "keeps");
+    Diagnostic::new(ErrorName::MovedOutOfBorrow, message, kept.at, label)
+        .with_secondary(
+            returned,
+            "returned here as a borrow: the caller still owns it".to_owned(),
+        )
+        .with_help(
+            "keep a copy with `clone`, or write `own` before the parameter and return an object \
+             the caller is to own"
+                .to_owned(),
+        )
+}
+
 impl Site {
     /// Whether the move is a variable of a closure going into the task
     /// that a call of the closure starts: the call is where it moves.
@@ -255,9 +281,10 @@ impl<'a> Tracker<'a> {
                         at,
                         into: Taker::Return,
                     } if modes.is_of_parameter(function, path) => {
-                        if modes.is_of_kept_parameter(function, path) {
-                            let what = "returning a parameter that the function also keeps";
-                            not_built.push(Diagnostic::not_built(tree.expr_span(*at), what));
+                        if let Some(kept) = modes.kept_parameter_of(function, path) {
+                            let returned = tree.expr_span(*at);
+                            not_built
+                                .push(kept_and_returned(tree, names, function, kept, returned));
                         }
                         continue;
                     }
@@ -502,6 +529,7 @@ impl<'a> Tracker<'a> {
                     let keeps = kept.label(&function, "keeps");
                     diagnostic = diagnostic.with_secondary(kept.at, keeps);
                 }
+                Into::Name(_, moved_on) if *moved_on == moved_at => {}
                 Into::Name(to, moved_on) => {
                     let to = self.path_text(&Path::variable(*to));
                     let owns = format!("`{to}` moves here, so it owns the object");
@@ -686,8 +714,16 @@ impl<'a> Tracker<'a> {
         } else {
             ", on one way to the use"
         };
+        // ownership #1
+        let wider = match &moved.into {
+            Into::Name(to, moved_on) if *moved_on == moved_at => Some(*to),
+            _ => None,
+        };
         let moves = if awaited {
             format!("`{name}` is awaited here{when}")
+        } else if let Some(to) = wider {
+            let to = self.path_text(&Path::variable(to));
+            format!("`{name}` moves here{when}: `{to}` has a wider type, so it owns the object")
         } else if moved.is_call_that_starts_task() {
             format!("no `await` stands before this call, so `{name}` moves into its task{when}")
         } else if whole {
@@ -735,6 +771,7 @@ impl<'a> Tracker<'a> {
         }
         let (function, kept) = match &moved.into {
             Into::Function(function, kept) => (function, kept),
+            Into::Name(..) if wider.is_some() => return diagnostic,
             Into::Name(to, moved_on) => {
                 let to = self.path_text(&Path::variable(*to));
                 let owns = format!("`{to}` moves here, so it owns the object");
