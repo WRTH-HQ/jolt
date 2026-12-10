@@ -1,0 +1,9 @@
+// types #strings: a position of a longer string is used on a shorter one
+function main() {
+  const long = "abcdef";
+  const short = "ab";
+  // prints: b
+  console.log(short.charAt(long.next(long.start)));
+  // stops: invalid-position
+  console.log(short.charAt(long.end));
+}

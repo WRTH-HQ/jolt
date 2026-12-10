@@ -1,0 +1,6 @@
+// types #strings: a position is put in a template string
+function main() {
+  const text = "héllo";
+  // error: invalid-operand
+  console.log(`ends at ${text.end}`);
+}

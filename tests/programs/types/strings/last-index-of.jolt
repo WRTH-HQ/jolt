@@ -1,0 +1,11 @@
+// types #strings: `lastIndexOf` gives the position of the last match
+function main() {
+  const path = "src/types/string.rs";
+  const slash = path.lastIndexOf("/");
+  if (slash !== null) {
+    // prints: src/types string.rs
+    console.log(path.slice(path.start, slash), path.slice(path.next(slash)));
+  }
+  // prints: true
+  console.log(path.lastIndexOf("") === path.end);
+}

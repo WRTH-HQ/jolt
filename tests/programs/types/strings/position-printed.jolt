@@ -1,0 +1,6 @@
+// types #strings: a position is printed
+function main() {
+  const text = "héllo";
+  // error: invalid-operand
+  console.log(text.indexOf("l"));
+}

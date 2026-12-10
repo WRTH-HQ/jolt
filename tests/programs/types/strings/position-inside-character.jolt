@@ -1,0 +1,10 @@
+// types #strings: a position of another string lands inside a character
+function main() {
+  const plain = "abc";
+  const wide = "éa";
+  const second = plain.next(plain.start);
+  // prints: bc
+  console.log(plain.slice(second));
+  // stops: invalid-position
+  console.log(wide.slice(second));
+}

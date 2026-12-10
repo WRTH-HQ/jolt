@@ -1,0 +1,11 @@
+// types #strings: `charAt` gives the character at a position, and none at the end
+function main() {
+  const text = "h😀";
+  const second = text.next(text.start);
+  // prints: h 😀 []
+  console.log(
+    text.charAt(text.start),
+    text.charAt(second),
+    "[" + text.charAt(text.end) + "]",
+  );
+}

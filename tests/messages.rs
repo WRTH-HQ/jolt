@@ -5508,3 +5508,165 @@ error[invalid-operand]: `join` takes an array of strings, numbers or `boolean`s,
 ";
     assert_eq!(found, expected);
 }
+
+// types #strings
+#[test]
+fn a_number_is_no_position() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"héllo\";
+  console.log(text.slice(1));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `StringPos`, found a `number`
+ --> main.jolt:3:26
+  |
+3 |   console.log(text.slice(1));
+  |                    ----- `slice` takes a `StringPos` here
+  |                          ^ this is a `number`
+  |
+help: a position in a string is not a number: `indexOf` gives one, and so do `start`, `end`, `next` and `prev`
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_position_takes_no_arithmetic() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"héllo\";
+  const second = text.start + 1;
+  console.log(text.slice(second));
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `+` works on numbers, and this is a `StringPos`
+ --> main.jolt:3:18
+  |
+3 |   const second = text.start + 1;
+  |                  ^^^^^^^^^^ this is a `StringPos`
+  |
+help: `next` and `prev` move a position by one character, as in `text.next(at)`
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_position_has_no_text_to_print() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"héllo\";
+  console.log(text.indexOf(\"l\"));
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a position in a string has no text, and this is a `StringPos?`
+ --> main.jolt:3:15
+  |
+3 |   console.log(text.indexOf(\"l\"));
+  |               ^^^^^^^^^^^^^^^^^ this is a `StringPos?`
+  |
+help: `slice` gives the text from a position on, as in `text.slice(at)`
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_position_has_no_text_to_join() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"héllo\";
+  console.log(`ends at ${text.end}`);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a `${}` takes a string, a number or a `boolean`, and this is a `StringPos`
+ --> main.jolt:3:26
+  |
+3 |   console.log(`ends at ${text.end}`);
+  |                          ^^^^^^^^ this is a `StringPos`
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_position_is_compared_with_a_number() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"héllo\";
+  console.log(text.end > 3);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `>` compares two positions in a string, and these are a `StringPos` and a `number`
+ --> main.jolt:3:26
+  |
+3 |   console.log(text.end > 3);
+  |               -------- this is a `StringPos`
+  |                          ^ this is a `number`
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_position_that_may_be_null() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"key=value\";
+  const at = text.indexOf(\"=\");
+  console.log(text.slice(at));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `StringPos`, found a `StringPos?`
+ --> main.jolt:4:26
+  |
+4 |   console.log(text.slice(at));
+  |                    ----- `slice` takes a `StringPos` here
+  |                          ^^ this is a `StringPos?`
+  |
+help: check it against `null` first, or give a value to use in its place with `??`
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_string_has_no_substring() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"héllo\";
+  console.log(text.substring(1, 3));
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a string has no method `substring`
+ --> main.jolt:3:20
+  |
+3 |   console.log(text.substring(1, 3));
+  |                    ^^^^^^^^^ not a method of a string
+  |
+help: `slice` gives a part of a string, between two positions in it
+";
+    assert_eq!(found, expected);
+}

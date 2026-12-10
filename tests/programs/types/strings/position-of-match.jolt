@@ -1,0 +1,14 @@
+// types #strings: `indexOf` gives the position of a match, and `slice` and `charAt` use it
+function main() {
+  const text = "héllo";
+  const at = text.indexOf("l");
+  if (at !== null) {
+    // prints: hé llo lo l
+    console.log(
+      text.slice(text.start, at),
+      text.slice(at),
+      text.slice(text.next(at)),
+      text.charAt(at),
+    );
+  }
+}

@@ -1,0 +1,6 @@
+// types #strings: a position is compared with a number
+function main() {
+  const text = "héllo";
+  // error: type-mismatch
+  console.log(text.end > 3);
+}
