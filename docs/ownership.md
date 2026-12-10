@@ -554,6 +554,16 @@ A closure uses the variables around it where they are, for as long as the
 closure itself is only a local or an argument. A closure that is kept owns
 what it uses instead.
 
+A local closure is a `const` declared with a function, with or without a
+type, or a function declared inside another function. A `const` declared
+with the name of a function is a second name for that function. A local
+closure uses what is declared above it, and is called from the line that
+declares it on; it may call itself.
+
+A function is kept where a place takes it as a value: a `return`, a `let`
+or an assignment. A variable that holds a function is called like any
+function, and so is the function that a call returns, as in `adder(2)(3)`.
+
 ```ts
 const user = loadUser();
 const greet = () => console.log(user.name);    // uses `user` when it is called
