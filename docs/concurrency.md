@@ -231,7 +231,11 @@ it, and a function that awaits a promise it is passed takes it over.
   freed and disposed: sockets closed, files closed, memory returned.
 - **A promise must be used.** Calling an async function and doing nothing
   with the promise is a compile error. So is giving it a name and then
-  neither awaiting it, returning it nor storing it on every path.
+  neither awaiting it, returning it nor storing it on every path. The same
+  holds for a promise that a function takes over as a parameter, and for
+  one that is only lent to a call and has no name: `log(audit(req.id))`
+  lets go of the promise as soon as `log` is done. Giving a variable a new
+  promise lets go of the one it held, which cancels that task.
 
 ```ts
 sendMetrics();                    // error: this promise is not used
