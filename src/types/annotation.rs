@@ -27,6 +27,13 @@ impl Checker<'_> {
                         {
                             return self.class_used_with(stmt, args, span);
                         }
+                        if let Stmt::Item(item) = self.tree.stmt(stmt)
+                            && let ItemKind::Interface { type_params, .. }
+                            | ItemKind::TypeAlias { type_params, .. } = &item.kind
+                            && !type_params.is_empty()
+                        {
+                            return self.type_used_with(stmt, args, span);
+                        }
                         let ty = self.declared_type(stmt, span);
                         self.takes_no_type_arguments(text, args);
                         // objects #interfaces-with-methods

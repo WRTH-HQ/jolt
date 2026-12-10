@@ -13,6 +13,7 @@ use crate::syntax::{
 
 use super::checker::{Body, Checker};
 use super::expression::Call;
+use super::object::Field;
 use super::ty::{Object, Type};
 
 /// The interfaces of a program that have methods, by the type each
@@ -40,13 +41,64 @@ pub struct Implemented {
 }
 
 impl Checker<'_> {
-    /// The type that an interface with methods declares: a type of its
-    /// own, which a class has by having what it asks for.
-    pub(super) fn interface_type(&mut self, name: Name, members: &[Placed<TypeMember>]) -> Type {
-        let mut methods = Vec::new();
-        let Some((fields, _)) = self.fields_written(members, Some(&mut methods)) else {
+    /// The type that an interface declares: the members of the interfaces
+    /// it extends, then its own. One with methods is a type of its own,
+    /// which a class has by having what it asks for, and one with fields
+    /// alone is the object type with those fields.
+    pub(super) fn interface_type(
+        &mut self,
+        name: Name,
+        extends: &[TypeId],
+        members: &[Placed<TypeMember>],
+    ) -> Type {
+        let mut fields: Vec<Field> = Vec::new();
+        let mut methods: Vec<(Name, FunctionId)> = Vec::new();
+        for &extended in extends {
+            self.interface_allowed = true;
+            let asked = self.written_type(extended);
+            self.interface_allowed = false;
+            let asked = match asked {
+                Type::Object(asked) if self.classes.of(asked).is_none() => asked,
+                Type::Error => return Type::Error,
+                _ => {
+                    self.not_an_interface(self.tree.type_span(extended));
+                    return Type::Error;
+                }
+            };
+            for field in self.objects.fields(asked).to_vec() {
+                if !fields.iter().any(|known| known.name == field.name) {
+                    fields.push(field);
+                }
+            }
+            let inherited = self.interfaces.methods(asked).unwrap_or_default().to_vec();
+            for (name, method) in inherited {
+                if !methods.iter().any(|(known, _)| known.symbol == name.symbol) {
+                    methods.push((name, method));
+                }
+            }
+        }
+        let mut own_methods = Vec::new();
+        let Some((own, start)) = self.fields_written(members, Some(&mut own_methods)) else {
             return Type::Error;
         };
+        for field in own {
+            match fields.iter().position(|known| known.name == field.name) {
+                Some(known) => fields[known] = field,
+                None => fields.push(field),
+            }
+        }
+        for (name, method) in own_methods {
+            match methods
+                .iter()
+                .position(|(known, _)| known.symbol == name.symbol)
+            {
+                Some(known) => methods[known] = (name, method),
+                None => methods.push((name, method)),
+            }
+        }
+        if methods.is_empty() {
+            return Type::Object(self.objects.listed(fields, start));
+        }
         let object = self.objects.declare(fields, name.symbol);
         self.interfaces.by_object.insert(object, methods);
         Type::Object(object)
@@ -335,7 +387,7 @@ impl Checker<'_> {
     fn not_an_interface(&mut self, span: Span) {
         self.diagnostics.push(Diagnostic::new(
             ErrorName::TypeMismatch,
-            "a class implements an interface, and this is another type".to_owned(),
+            "an interface is named here, and this is another type".to_owned(),
             span,
             "not an interface".to_owned(),
         ));

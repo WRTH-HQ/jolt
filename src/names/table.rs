@@ -93,6 +93,8 @@ pub enum Generic {
     Function(FunctionId),
     /// A class, by the statement that declares it.
     Class(StmtId),
+    /// A type alias or an interface, by the statement that declares it.
+    Type(StmtId),
 }
 
 /// A type every module can use without declaring it.

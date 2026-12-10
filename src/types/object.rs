@@ -212,23 +212,27 @@ impl Checker<'_> {
             // The declaration behind the name has the error.
             _ => return Type::Error,
         };
-        if let Some(type_param) = type_params.first() {
-            return self.unbuilt(type_param.name.span, "types with type parameters");
+        // objects #generics
+        // The code of a type with type parameters is read here with
+        // nothing known of what they stand for, and again for each set
+        // of types it is used with.
+        if !type_params.is_empty() {
+            return self.generic_type_read(stmt);
         }
         let ty = match &item.kind {
-            ItemKind::Interface { extends, .. } if !extends.is_empty() => {
-                let span = self.tree.type_span(extends[0]);
-                self.unbuilt(span, "interfaces that extend another")
-            }
             // objects #interfaces-with-methods
-            ItemKind::Interface { name, members, .. }
-                if members
-                    .iter()
-                    .any(|member| matches!(member.node, TypeMember::Method { .. })) =>
-            {
-                return self.interface_type(*name, members);
+            ItemKind::Interface {
+                name,
+                extends,
+                members,
+                ..
+            } => {
+                let ty = self.interface_type(*name, extends, members);
+                if self.is_interface(ty) {
+                    return ty;
+                }
+                ty
             }
-            ItemKind::Interface { members, .. } => self.object_type(members),
             ItemKind::TypeAlias { ty, .. } => self.written_type(*ty),
             _ => Type::Error,
         };
@@ -248,7 +252,7 @@ impl Checker<'_> {
     }
 
     // objects #objects
-    fn part_of_itself(&mut self, stmt: StmtId, used: Span) -> Type {
+    pub(super) fn part_of_itself(&mut self, stmt: StmtId, used: Span) -> Type {
         let name = match self.tree.stmt(stmt) {
             Stmt::Item(item) => match &item.kind {
                 ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => Some(*name),

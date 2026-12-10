@@ -19,9 +19,11 @@ impl Checker<'_> {
     fn type_params_of(&self, of: Generic) -> &[TypeParam] {
         match of {
             Generic::Function(function) => &self.tree.function(function).type_params,
-            Generic::Class(class) => match self.tree.stmt(class) {
+            Generic::Class(declared) | Generic::Type(declared) => match self.tree.stmt(declared) {
                 Stmt::Item(item) => match &item.kind {
                     ItemKind::Class(class) => &class.type_params,
+                    ItemKind::Interface { type_params, .. }
+                    | ItemKind::TypeAlias { type_params, .. } => type_params,
                     _ => &[],
                 },
                 _ => &[],
@@ -33,12 +35,15 @@ impl Checker<'_> {
     fn generic_name(&self, of: Generic) -> String {
         match of {
             Generic::Function(function) => self.function_name(function),
-            Generic::Class(class) => match self.tree.stmt(class) {
+            Generic::Class(declared) | Generic::Type(declared) => match self.tree.stmt(declared) {
                 Stmt::Item(item) => match &item.kind {
                     ItemKind::Class(class) => format!("`{}`", self.tree.text(class.name.symbol)),
-                    _ => "the class".to_owned(),
+                    ItemKind::Interface { name, .. } | ItemKind::TypeAlias { name, .. } => {
+                        format!("`{}`", self.tree.text(name.symbol))
+                    }
+                    _ => "the type".to_owned(),
                 },
-                _ => "the class".to_owned(),
+                _ => "the type".to_owned(),
             },
         }
     }
@@ -55,6 +60,12 @@ impl Checker<'_> {
             }
             Generic::Class(class) if self.tree.class_copied(class).is_some() => {
                 Some(self.bound_classes.get(&class))
+            }
+            // A type is read once for each set of types it is used with.
+            Generic::Type(declared) => {
+                let mut read = self.types_read.iter().rev();
+                let read = read.find(|(of, _)| *of == declared);
+                read.map(|(_, types)| Some(types))
             }
             _ => None,
         };
@@ -240,6 +251,16 @@ impl Checker<'_> {
                 let result = self.with_bound(function.result, bound)?;
                 Some(self.function_type(FunctionType { params, result }))
             }
+            // An object type written with a type parameter in a field.
+            Type::Object(object)
+                if !self.class_args.contains_key(&object) && !self.is_made_by_class(object) =>
+            {
+                let mut fields = self.objects.fields(object).to_vec();
+                for field in &mut fields {
+                    field.ty = self.with_bound(field.ty, bound)?;
+                }
+                Some(Type::Object(self.objects.listed(fields, 0)))
+            }
             // A class with type parameters, used with other types.
             Type::Object(object) => {
                 let (class, args) = self.class_args.get(&object)?.clone();
@@ -344,6 +365,33 @@ impl Checker<'_> {
                     };
                     let is_bound = bound.iter().any(|(of, _)| *of == wanted);
                     if self.is_type_parameter(wanted) && !is_bound {
+                        bound.push((wanted, given));
+                    }
+                }
+                continue;
+            }
+            // An object type says what the type parameters in its fields
+            // are where the argument has those fields.
+            if !self.is_type_parameter(asked) && self.mentions_type_parameter(Type::Object(asked)) {
+                let reported = self.diagnostics.len();
+                let found = self.value(body, argument.value);
+                self.diagnostics.truncate(reported);
+                let Type::Object(found) = self.resolve(found) else {
+                    continue;
+                };
+                for field in self.objects.fields(asked).to_vec() {
+                    let Type::Object(wanted) = self.resolve(field.ty) else {
+                        continue;
+                    };
+                    let is_bound = bound.iter().any(|(of, _)| *of == wanted);
+                    let given = self.objects.field(found, field.name);
+                    if let (true, false, Some(given)) =
+                        (self.is_type_parameter(wanted), is_bound, given)
+                    {
+                        let given = match self.resolve(given.ty) {
+                            Type::Undecided(_) => Type::Number,
+                            given => given,
+                        };
                         bound.push((wanted, given));
                     }
                 }
@@ -464,6 +512,86 @@ impl Checker<'_> {
         }
         let types: Vec<Type> = args.iter().map(|&arg| self.written_type(arg)).collect();
         self.class_for(class, types, span)
+    }
+
+    /// The type alias or the interface that `declared` declares with type
+    /// parameters, used with the types written as `args`:
+    /// `Pair<number, string>`. Its own code is read with each type
+    /// parameter standing for the type written. `span` is where the
+    /// whole type is written.
+    pub(super) fn type_used_with(&mut self, declared: StmtId, args: &[TypeId], span: Span) -> Type {
+        let of = Generic::Type(declared);
+        let count = self.type_params_of(of).len();
+        if args.len() != count {
+            let name = self.generic_name(of);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::TypeArguments,
+                format!(
+                    "{name} takes {count} type argument{}, and {} {} given",
+                    if count == 1 { "" } else { "s" },
+                    args.len(),
+                    if args.len() == 1 { "is" } else { "are" }
+                ),
+                span,
+                "one for each type parameter".to_owned(),
+            ));
+            return Type::Error;
+        }
+        let types: Vec<Type> = args.iter().map(|&arg| self.written_type(arg)).collect();
+        if types.contains(&Type::Error) {
+            return Type::Error;
+        }
+        let read = (declared, types);
+        if let Some(&made) = self.types_made.get(&read) {
+            return made;
+        }
+        if self.types_read.contains(&read) {
+            return self.part_of_itself(declared, span);
+        }
+        self.types_read.push(read.clone());
+        let made = self.generic_type_read(declared);
+        self.types_read.pop();
+        self.types_made.insert(read, made);
+        made
+    }
+
+    /// The type that the code of the type alias or the interface that
+    /// `declared` declares with type parameters gives, read with what
+    /// its type parameters stand for now.
+    pub(super) fn generic_type_read(&mut self, declared: StmtId) -> Type {
+        let Stmt::Item(item) = self.tree.stmt(declared) else {
+            return Type::Error;
+        };
+        for param in self.type_params_of(Generic::Type(declared)).to_vec() {
+            for (written, what) in [
+                (
+                    param.constraint,
+                    "a type parameter of a type with `extends`",
+                ),
+                (param.default, "a type parameter with a default"),
+            ] {
+                if let Some(written) = written {
+                    return self.unbuilt(self.tree.type_span(written), what);
+                }
+            }
+        }
+        match &item.kind {
+            ItemKind::TypeAlias { ty, .. } => self.written_type(*ty),
+            ItemKind::Interface {
+                name,
+                extends,
+                members,
+                ..
+            } => {
+                let made = self.interface_type(*name, extends, members);
+                if self.is_interface(made) {
+                    let what = "an interface with methods and type parameters";
+                    return self.unbuilt(name.span, what);
+                }
+                made
+            }
+            _ => Type::Error,
+        }
     }
 
     /// The class that `class` declares with type parameters, where those

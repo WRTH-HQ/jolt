@@ -89,6 +89,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         type_parameters: HashMap::new(),
         parameter_types: HashSet::new(),
         extended: HashMap::new(),
+        types_read: Vec::new(),
+        types_made: HashMap::new(),
         bound_classes: HashMap::new(),
         class_args: HashMap::new(),
         class_instances_wanted: Vec::new(),
@@ -666,6 +668,11 @@ pub(super) struct Checker<'t> {
     pub parameter_types: HashSet<Object>,
     /// For each such type, the type its type parameter extends.
     pub extended: HashMap<Object, Object>,
+    /// The type aliases and interfaces with type parameters whose code
+    /// is being read, each with what its type parameters stand for, and
+    /// the types that reading them has given.
+    pub types_read: Vec<(StmtId, Vec<Type>)>,
+    pub types_made: HashMap<(StmtId, Vec<Type>), Type>,
     /// The types each copy of a class is made for, one for each of its
     /// type parameters, by the statement that declares the copy.
     pub bound_classes: HashMap<StmtId, Vec<Type>>,

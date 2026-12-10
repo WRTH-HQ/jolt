@@ -510,7 +510,7 @@ impl Resolver<'_> {
                 ..
             } => {
                 self.scopes.push();
-                self.type_params(type_params, None);
+                self.type_params(type_params, Some(Generic::Type(stmt)));
                 for &ty in extends {
                     self.ty(ty);
                 }
@@ -521,7 +521,7 @@ impl Resolver<'_> {
                 type_params, ty, ..
             } => {
                 self.scopes.push();
-                self.type_params(type_params, None);
+                self.type_params(type_params, Some(Generic::Type(stmt)));
                 self.ty(*ty);
                 self.scopes.pop();
             }
