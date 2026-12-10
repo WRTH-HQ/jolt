@@ -1,0 +1,17 @@
+// types #arrays-map-and-set: the methods of arrays are called one on what another gives
+function main() {
+  const line = "delta, alpha ,charlie,  bravo";
+  const words = line
+    .split(",")
+    .map((word) => word.trim())
+    .filter((word) => word.includes("a"));
+  // prints: DELTA ALPHA CHARLIE BRAVO 4
+  console.log(words.map((word) => word.toUpperCase()).join(" "), words.length);
+  // prints: 14
+  console.log(
+    [1, 2, 3, 4]
+      .filter((n) => n > 1)
+      .map((n) => n * n)
+      .reduce((sum, n) => sum + n, -15),
+  );
+}

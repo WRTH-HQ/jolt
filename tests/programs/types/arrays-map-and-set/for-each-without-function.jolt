@@ -1,0 +1,6 @@
+// types #arrays-map-and-set: `forEach` is called with no function
+function main() {
+  const numbers = [1, 2, 3];
+  // error: wrong-argument-count
+  numbers.forEach();
+}

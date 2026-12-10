@@ -5939,3 +5939,139 @@ error[type-mismatch]: expected a `number`, found a `string`
 ";
     assert_eq!(found, expected);
 }
+
+// types #arrays-map-and-set
+#[test]
+fn a_function_passed_to_for_each_keeps_its_element() {
+    let found = messages(
+        "\
+type User = { name: string };
+
+function main() {
+  const users: User[] = [{ name: \"ann\" }];
+  const saved: User[] = [];
+  users.forEach((user) => {
+    saved.push(user);
+  });
+  console.log(saved.length);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: the function is lent `user`, and a borrowed object cannot be kept
+ --> main.jolt:7:16
+  |
+7 |     saved.push(user);
+  |                ^^^^ kept here
+  |
+help: keep a copy of it
+  |
+7 |     saved.push(user.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_function_passed_to_for_each_changes_the_array() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  numbers.forEach((n) => {
+    numbers.push(n);
+  });
+  console.log(numbers.length);
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `forEach` uses `numbers` itself and is passed a function that uses `numbers` itself, and that function changes it
+ --> main.jolt:3:19
+  |
+3 |   numbers.forEach((n) => {
+  |                   ^^^^^^^^ passed with this function
+4 |     numbers.push(n);
+  |     ------- the function uses `numbers` here
+  |     ------------ the function changes it here
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn for_each_changes_an_array_with_a_borrowed_element() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: \"ann\", age: 30 }];
+  const first = users[0];
+  users.forEach((user) => {
+    user.age += 1;
+  });
+  console.log(first.age);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `forEach` changes `users`, while `first` borrows `users[…]`
+ --> main.jolt:6:3
+  |
+5 |   const first = users[0];
+  |                 -------- `first` borrows `users[…]` here
+6 |   users.forEach((user) => {
+  |   ^^^^^ the method is called on it here
+ ...
+9 |   console.log(first.age);
+  |               --------- `first` is used here
+  |
+help: to keep `first` apart from `users[…]`, declare it with a copy
+  |
+5 |   const first = users[0].clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn filter_takes_a_function_that_gives_a_boolean() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [0, 1, 2];
+  console.log(numbers.filter((n) => n));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `(number, number) => boolean`, found a `(number) => number`
+ --> main.jolt:3:30
+  |
+3 |   console.log(numbers.filter((n) => n));
+  |                              ^^^^^^^^ this gives a `number`, and the call needs a `boolean`
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn for_each_takes_a_function() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  numbers.forEach();
+}
+",
+    );
+    let expected = "\
+error[wrong-argument-count]: `forEach` takes 1 argument, and 0 are given
+ --> main.jolt:3:19
+  |
+3 |   numbers.forEach();
+  |                   ^ 1 argument is missing
+";
+    assert_eq!(found, expected);
+}

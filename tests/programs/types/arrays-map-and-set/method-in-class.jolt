@@ -1,0 +1,21 @@
+// types #arrays-map-and-set: a method of a class calls the methods of an array in a field
+class Basket {
+  items: string[] = [];
+
+  add(item: string): void {
+    this.items.push(item);
+  }
+
+  long(): string[] {
+    return this.items.filter((item) => item.byteLength > 3);
+  }
+}
+
+function main() {
+  const basket = new Basket();
+  basket.add("fig");
+  basket.add("pear");
+  basket.add("apple");
+  // prints: [ 'pear', 'apple' ] 3
+  console.log(basket.long(), basket.items.length);
+}

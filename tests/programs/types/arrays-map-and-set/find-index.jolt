@@ -1,0 +1,16 @@
+// types #arrays-map-and-set: `findIndex` gives the number of the first element a function picks, or `null`
+type User = { name: string };
+
+function main() {
+  const users: User[] = [{ name: "ann" }, { name: "ben" }];
+  const at = users.findIndex((user) => user.name === "ben");
+  // prints: true true
+  console.log(
+    at === 1,
+    users.findIndex((user) => user.name === "zed") === null,
+  );
+  if (at !== null) {
+    // prints: ben
+    console.log(users[at].name);
+  }
+}

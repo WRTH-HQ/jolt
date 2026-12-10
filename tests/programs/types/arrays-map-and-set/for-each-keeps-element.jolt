@@ -1,0 +1,12 @@
+// types #arrays-map-and-set: a function passed to `forEach` keeps the object it is lent
+type User = { name: string };
+
+function main() {
+  const users: User[] = [{ name: "ann" }];
+  const saved: User[] = [];
+  users.forEach((user) => {
+    // error: moved-out-of-borrow
+    saved.push(user);
+  });
+  console.log(saved.length);
+}

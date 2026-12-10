@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: `map` is passed a declared function and a function a variable holds
+function double(n: number): number {
+  return n * 2;
+}
+
+function main() {
+  const numbers = [1, 2, 3];
+  const addOne = (n: number): number => n + 1;
+  // prints: [ 2, 4, 6 ] [ 2, 3, 4 ]
+  console.log(numbers.map(double), numbers.map(addOne));
+}

@@ -1,0 +1,12 @@
+// types #arrays-map-and-set: `forEach` changes the objects of an array while a name borrows one
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const first = users[0];
+  // error: borrowed-while-changed
+  users.forEach((user) => {
+    user.age += 1;
+  });
+  console.log(first.age);
+}

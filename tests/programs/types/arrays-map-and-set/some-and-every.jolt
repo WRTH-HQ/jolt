@@ -1,0 +1,14 @@
+// types #arrays-map-and-set: `some` and `every` ask a function about the elements
+function main() {
+  const numbers = [1, 2, 3];
+  // prints: true false true false
+  console.log(
+    numbers.some((n) => n > 2),
+    numbers.some((n) => n > 3),
+    numbers.every((n) => n > 0),
+    numbers.every((n) => n > 1),
+  );
+  const none: number[] = [];
+  // prints: false true
+  console.log(none.some((n) => n > 0), none.every((n) => n > 0));
+}

@@ -1,0 +1,12 @@
+// types #arrays-map-and-set: `forEach` goes through the arrays inside an array
+function main() {
+  const grid = [[1, 2], [3], []];
+  let sum = 0;
+  grid.forEach((row) => {
+    row.forEach((cell) => {
+      sum += cell;
+    });
+  });
+  // prints: 6 [ 2, 1, 0 ]
+  console.log(sum, grid.map((row) => row.length));
+}

@@ -1,0 +1,9 @@
+// types #arrays-map-and-set: a function passed to `forEach` adds to the array it goes through
+function main() {
+  const numbers = [1, 2, 3];
+  // error: passed-twice
+  numbers.forEach((n) => {
+    numbers.push(n);
+  });
+  console.log(numbers.length);
+}

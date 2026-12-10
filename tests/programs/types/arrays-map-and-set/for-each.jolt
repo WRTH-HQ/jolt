@@ -1,0 +1,15 @@
+// types #arrays-map-and-set: `forEach` calls a function with each element and its number
+function main() {
+  const names = ["ann", "ben"];
+  let all = "";
+  names.forEach((name) => {
+    all += name;
+  });
+  // prints: annben
+  console.log(all);
+  names.forEach((name, index) => {
+    // prints: 0 ann
+    // prints: 1 ben
+    console.log(index, name);
+  });
+}
