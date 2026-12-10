@@ -17,12 +17,21 @@ impl Checker<'_> {
         if library::member(object, text).is_some() {
             return Type::Number;
         }
-        self.diagnostics.push(Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             ErrorName::UnknownMember,
             format!("`{object}` has no `{text}`"),
             name.span,
             format!("not a part of `{object}`"),
-        ));
+        );
+        let diagnostic = match (object, text) {
+            ("Math", "random") => diagnostic.with_help(
+                "a random number comes from `std/random`: `import { random } from \
+                 \"std/random\"`, then `random()` gives a `number` from 0 up to 1"
+                    .to_owned(),
+            ),
+            _ => diagnostic,
+        };
+        self.diagnostics.push(diagnostic);
         Type::Error
     }
 
@@ -37,7 +46,6 @@ impl Checker<'_> {
         let text = self.tree.text(name.symbol);
         let number = Type::Number;
         let takes: &[Type] = match text {
-            "random" => &[],
             "floor" | "ceil" | "round" | "trunc" | "abs" | "sign" | "sqrt" | "cbrt" | "exp"
             | "log" | "log2" | "log10" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" => {
                 &[number]

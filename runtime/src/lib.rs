@@ -15,6 +15,7 @@ mod memory;
 mod number;
 mod number_text;
 mod process;
+mod random;
 mod show;
 mod string;
 mod string_method;
@@ -44,13 +45,14 @@ pub fn number_text(value: f64) -> String {
 pub use fs::{jolt_fs_error, jolt_fs_exists, jolt_fs_read, jolt_fs_write};
 pub use math::{
     jolt_math_acos, jolt_math_asin, jolt_math_atan, jolt_math_atan2, jolt_math_cbrt,
-    jolt_math_hypot, jolt_math_random, jolt_math_round, jolt_math_sign, jolt_math_tan,
+    jolt_math_hypot, jolt_math_round, jolt_math_sign, jolt_math_tan,
 };
 pub use number_text::{
     jolt_f32_parse, jolt_integer_parse, jolt_number_fixed, jolt_number_is_integer,
     jolt_number_parse,
 };
 pub use process::{jolt_os_argument, jolt_os_exit, jolt_os_variable};
+pub use random::jolt_random_next;
 pub use show::{
     Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_integer, jolt_shown_add_null,
     jolt_shown_add_number, jolt_shown_add_string, jolt_shown_add_unsigned, jolt_shown_arrow,

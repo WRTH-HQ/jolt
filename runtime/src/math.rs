@@ -1,10 +1,6 @@
 //! What `Math` does that the processor does not do in one instruction.
 // types #numbers
 
-use std::cell::Cell;
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
-
 /// `Math.round`: the nearest whole number, and the one above for a number
 /// halfway between two.
 #[unsafe(no_mangle)]
@@ -72,40 +68,9 @@ pub extern "C" fn jolt_math_hypot(x: f64, y: f64) -> f64 {
     x.hypot(y)
 }
 
-thread_local! {
-    /// What the next number of `Math.random` is worked out from. Zero
-    /// before the first is asked for.
-    static RANDOM: Cell<[u64; 2]> = const { Cell::new([0, 0]) };
-}
-
-/// A state for `Math.random` that differs each time a program runs.
-fn seed() -> [u64; 2] {
-    let fresh = || RandomState::new().build_hasher().finish();
-    // The steps below never leave a state of all zeros.
-    [fresh() | 1, fresh()]
-}
-
-/// `Math.random`: a number from 0 up to 1, and never 1.
-#[unsafe(no_mangle)]
-pub extern "C" fn jolt_math_random() -> f64 {
-    RANDOM.with(|random| {
-        let [mut first, second] = match random.get() {
-            [0, 0] => seed(),
-            state => state,
-        };
-        // The xorshift128+ steps.
-        first ^= first << 23;
-        first ^= first >> 17;
-        first ^= second ^ (second >> 26);
-        random.set([second, first]);
-        // The top 53 bits fill what a number holds after the point.
-        ((first.wrapping_add(second)) >> 11) as f64 / (1_u64 << 53) as f64
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{jolt_math_random, jolt_math_round, jolt_math_sign};
+    use super::{jolt_math_round, jolt_math_sign};
 
     // types #numbers
     #[test]
@@ -131,13 +96,5 @@ mod tests {
         assert!(jolt_math_sign(-0.0).is_sign_negative());
         assert_eq!(jolt_math_sign(0.0), 0.0);
         assert!(jolt_math_sign(f64::NAN).is_nan());
-    }
-
-    // types #numbers
-    #[test]
-    fn random_stays_below_one_and_changes() {
-        let numbers: Vec<f64> = (0..1000).map(|_| jolt_math_random()).collect();
-        assert!(numbers.iter().all(|number| (0.0..1.0).contains(number)));
-        assert!(numbers.windows(2).any(|pair| pair[0] != pair[1]));
     }
 }

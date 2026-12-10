@@ -39,7 +39,6 @@ impl<'ctx> Generator<'ctx, '_> {
             atan,
             atan2,
             hypot,
-            random,
         } = self.runtime.math;
         let text = self.tree.text(name.symbol);
         let result = match (text, given.as_slice()) {
@@ -69,7 +68,6 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             ("pow", _) => self.math_function(self.runtime.number_power, &given)?,
             ("atan2", _) => self.math_function(atan2, &given)?,
-            ("random", _) => self.math_function(random, &given)?,
             (_, _) => {
                 let function = match text {
                     "round" => round,

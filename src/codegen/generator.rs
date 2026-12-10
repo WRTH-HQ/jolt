@@ -155,7 +155,6 @@ pub(super) struct MathFunctions<'ctx> {
     pub atan: FunctionValue<'ctx>,
     pub atan2: FunctionValue<'ctx>,
     pub hypot: FunctionValue<'ctx>,
-    pub random: FunctionValue<'ctx>,
 }
 
 /// The runtime's functions behind the methods of strings.
@@ -382,7 +381,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 atan: of_one("jolt_math_atan"),
                 atan2: of_two("jolt_math_atan2"),
                 hypot: of_two("jolt_math_hypot"),
-                random: declare("jolt_math_random", number.fn_type(&[], false)),
             }
         };
         let stream = context.i32_type();
