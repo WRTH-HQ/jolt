@@ -241,9 +241,19 @@ fields, `new`, methods, getters and setters, `static`, `this`, `private`
 and `readonly` are built: a class is its own type, a constructor gives
 every field a value before it uses `this`, and a method is checked against
 the ownership rules with the object it is called on as one more thing it
-is passed. Not built are `implements`, cleanup with `[Symbol.dispose]`, a
-class with type parameters, a getter that returns a borrow, and `+=` on a
-name with a getter and a setter.
+is passed. Not built are `implements`, a class with type parameters, a
+getter that returns a borrow, and `+=` on a name with a getter and a
+setter.
+
+Cleanup with `[Symbol.dispose]` is built for an object that a variable
+holds, on its own, in a `T?`, in a union or in a `Result`: the cleanup runs
+on every way out of the block, for an object with no name once its statement
+has used it, and for the old object of a variable that is given a new one.
+Such an object is lent to functions and methods, and returned with
+`return name` or `return Ok(name)`. Not built: moving one out of a variable
+in any other way, keeping one in a field, a parameter written `own` or with
+a default, a variable declared with no value, and a `clone` that the class
+writes itself.
 
 An object can be made, read, changed, compared, copied with `clone`, given
 a second name with `const`, moved into a field, a new object or a function
