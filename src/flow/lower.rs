@@ -162,6 +162,7 @@ impl Lowering<'_> {
                     self.taken(init, into);
                     if let Some(variable) = variable {
                         self.declared(variable);
+                        self.given(init);
                     }
                 }
             }
@@ -172,11 +173,20 @@ impl Lowering<'_> {
             } => {
                 self.value(*condition);
                 let before = self.current;
-                self.next_block();
+                let then_start = self.next_block();
                 self.stmt(*then);
                 let after_then = self.current;
                 self.current = before;
-                self.next_block();
+                let otherwise_start = self.next_block();
+                // types #optional
+                if let Some((variable, when_null)) = self.null_test(*condition) {
+                    let start = if when_null {
+                        then_start
+                    } else {
+                        otherwise_start
+                    };
+                    self.flow.null_in.push((start, variable));
+                }
                 if let Some(otherwise) = otherwise {
                     self.stmt(*otherwise);
                 }
@@ -301,6 +311,38 @@ impl Lowering<'_> {
             | Stmt::ForOf { .. }
             | Stmt::Import(_)
             | Stmt::ExportList { .. } => {}
+        }
+    }
+
+    /// The variable that `condition` compares with `null`, and whether
+    /// the condition holds when the variable is `null`.
+    // types #optional
+    fn null_test(&self, condition: ExprId) -> Option<(VariableId, bool)> {
+        let Expr::Binary { op, left, right } = self.tree.expr(condition) else {
+            return None;
+        };
+        let when_null = match op {
+            BinaryOp::Equal => true,
+            BinaryOp::NotEqual => false,
+            _ => return None,
+        };
+        let tested = match (self.tree.expr(*left), self.tree.expr(*right)) {
+            (_, Expr::Null) => *left,
+            (Expr::Null, _) => *right,
+            _ => return None,
+        };
+        let path = self.path(tested)?;
+        path.fields.is_empty().then_some((path.root, when_null))
+    }
+
+    /// Notes that the step before this point gives a variable `value`,
+    /// where that is written `null`.
+    // types #optional
+    fn given(&mut self, value: ExprId) {
+        if let Expr::Null = self.tree.expr(value) {
+            let block = self.current;
+            let step = self.flow.blocks[block].steps.len() - 1;
+            self.flow.given_null.push((block, step));
         }
     }
 
@@ -559,6 +601,9 @@ impl Lowering<'_> {
                     variable: path.root,
                     at: Some(target),
                 });
+                if let Some(value) = value {
+                    self.given(value);
+                }
             }
             Some(path) => self.step(Step::Change { path, at: target }),
             None if found => {}

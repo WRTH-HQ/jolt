@@ -23,6 +23,14 @@ pub(crate) struct Flow {
     /// each time round, and the assignment gives the next one its value.
     // ownership #6
     pub next_round: Vec<ExprId>,
+    /// The blocks that start where an `if` has shown a variable to hold
+    /// `null`, each with the variable.
+    // types #optional
+    pub null_in: Vec<(usize, VariableId)>,
+    /// The steps that give a variable the value written `null`: the
+    /// number of the block of each, and of the step in it.
+    // types #optional
+    pub given_null: Vec<(usize, usize)>,
 }
 
 /// A call, with the arguments that name a place: the path of each, the

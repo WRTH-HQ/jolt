@@ -53,6 +53,12 @@ impl Tracker<'_> {
         let mut unfinished = vec![0];
         while let Some(block) = unfinished.pop() {
             let mut held = before[block].clone().expect("a block waits with its state");
+            // types #optional
+            // A variable that holds `null` holds no promise.
+            let shown_null = flow.null_in.iter().filter(|&&(start, _)| start == block);
+            for place in shown_null.filter_map(|(_, variable)| place.get(variable)) {
+                held.set(*place, false);
+            }
             for (index, step) in flow.blocks[block].steps.iter().enumerate() {
                 if let Step::Set { variable, at } = step
                     && let Some(&place) = place.get(variable)
@@ -62,7 +68,7 @@ impl Tracker<'_> {
                     if at.is_none() && held.has(place) {
                         dropped.set(place, true);
                     }
-                    held.set(place, true);
+                    held.set(place, !flow.given_null.contains(&(block, index)));
                 }
                 let moved = self.site_of.get(&(block, index));
                 let moved = moved.map(|&site| &self.sites[site].path);
@@ -91,7 +97,7 @@ impl Tracker<'_> {
         }
         let mut diagnostics: Vec<Diagnostic> = dropped
             .iter()
-            .map(|place| self.promise_not_used(function, holders[place]))
+            .map(|place| self.promise_not_used(modes, function, holders[place]))
             .collect();
         diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
         diagnostics
@@ -105,7 +111,12 @@ impl Tracker<'_> {
         function: FunctionId,
         flow: &Flow,
     ) -> Vec<(VariableId, Holder)> {
-        let is_promise = |ty| matches!(ty, Type::Promise(_));
+        // types #optional
+        let is_promise = |ty| match ty {
+            Type::Promise(_) => true,
+            Type::Optional(optional) => matches!(modes.types.inner(optional), Type::Promise(_)),
+            _ => false,
+        };
         let mut holders: Vec<(VariableId, Holder)> = Vec::new();
         let mut add = |variable: VariableId, holder: Holder| {
             if !holders.iter().any(|&(held, _)| held == variable) {
@@ -153,6 +164,7 @@ impl Tracker<'_> {
 
     fn promise_not_used(
         &self,
+        modes: &Modes,
         function: FunctionId,
         (variable, holder): (VariableId, Holder),
     ) -> Diagnostic {
@@ -179,8 +191,11 @@ impl Tracker<'_> {
         } else {
             format!("`{name}` is never awaited or kept, so its task would be cancelled")
         };
+        // types #optional
+        let may_be_null = matches!(modes.types.variable(variable), Type::Optional(_));
         let label = match holder {
             Holder::Parameter => format!("{inside} takes over a promise here"),
+            Holder::Variable if may_be_null => format!("`{name}` can hold a promise"),
             Holder::Variable | Holder::Call(_) => format!("`{name}` holds a promise from here"),
         };
         let diagnostic = Diagnostic::new(ErrorName::UnusedPromise, message, declared.span, label)
