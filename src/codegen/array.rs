@@ -414,6 +414,12 @@ impl<'ctx> Generator<'ctx, '_> {
         let variable = self.names.binding(pattern);
         let variable = variable.expect("the checker accepts only a named loop variable");
         let (place, temporary) = self.object_place(iterable)?;
+        // The loop holds an array that has no other place, and a `return`
+        // in the body lets go of it as the end of the loop does.
+        self.enter();
+        if let Some((place, ty)) = temporary {
+            self.own(place, ty);
+        }
         let at = self.room_of(size)?;
         self.builder.build_store(at, size.const_zero())?;
         let function = self.function();
@@ -474,7 +480,7 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_unconditional_branch(test)?;
 
         self.builder.position_at_end(end);
-        self.release_temporary(temporary)
+        self.leave()
     }
 
     /// Adds the elements of `value`, an array of the type `ty`, to
