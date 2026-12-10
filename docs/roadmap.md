@@ -236,13 +236,14 @@ What the type checker does not handle yet is valid Jolt, and it says so
 with a `not-built-yet` error at the exact place: arrays, `for...of`,
 imports, rest parameters.
 
-Of the classes, fields, the constructor, `new`, methods, `this`, `private`
+Of the classes, fields, the constructor and its parameters that are
+fields, `new`, methods, getters and setters, `static`, `this`, `private`
 and `readonly` are built: a class is its own type, a constructor gives
 every field a value before it uses `this`, and a method is checked against
 the ownership rules with the object it is called on as one more thing it
-is passed. Not built are a constructor parameter that is a field as well,
-getters and setters, `static`, `implements`, cleanup with
-`[Symbol.dispose]` and a class with type parameters.
+is passed. Not built are `implements`, cleanup with `[Symbol.dispose]`, a
+class with type parameters, a getter that returns a borrow, and `+=` on a
+name with a getter and a setter.
 
 An object can be made, read, changed, compared, copied with `clone`, given
 a second name with `const`, moved into a field, a new object or a function
