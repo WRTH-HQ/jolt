@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.5
+
+A class can now clean up after itself: a method written
+`[Symbol.dispose]()` runs when the variable that owns the object ends, on
+every way out of its block, including the early return that `try` makes. A
+program can so open something, use it, and rely on it being closed whether
+the work succeeds or fails, with no `finally` and nothing to remember.
+Such an object is lent to functions and returned to the caller; other
+moves of one are not built yet.
+
+feat:
+- run [Symbol.dispose] when the owner ends (6fa7a97)
+
+test:
+- cover cleanup with [Symbol.dispose] (8108ffa)
+
+docs:
+- say where a cleanup runs (d6ef8b1)
+- mark cleanup built (a789d1a)
+
 ## v0.3.4
 
 `catch` can now be followed by an arrow that works out the value to fall
