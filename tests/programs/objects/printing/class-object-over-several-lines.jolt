@@ -1,0 +1,13 @@
+// objects #printing: the name of the class counts towards the width of the line
+class Label {
+  text = "a text that is just long enough to make the line too wide";
+  size = 1;
+}
+
+function main() {
+  // prints: Label {
+  // prints:   text: 'a text that is just long enough to make the line too wide',
+  // prints:   size: 1
+  // prints: }
+  console.log(new Label());
+}

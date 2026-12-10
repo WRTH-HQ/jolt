@@ -1,0 +1,12 @@
+// objects #printing: an object of a class too deep inside another to be written out
+class Point {
+  x = 1;
+}
+
+type Deep = { a: { b: { c: Point } } };
+
+function main() {
+  const deep: Deep = { a: { b: { c: new Point() } } };
+  // prints: { a: { b: { c: [Point] } } }
+  console.log(deep);
+}

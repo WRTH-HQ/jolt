@@ -1,0 +1,11 @@
+// objects #printing: an object of a class is written with the name of its class
+class Point {
+  x = 1;
+  y = 2;
+  private tag = "p";
+}
+
+function main() {
+  // prints: Point { x: 1, y: 2, tag: 'p' }
+  console.log(new Point());
+}

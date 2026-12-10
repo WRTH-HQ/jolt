@@ -1,0 +1,7 @@
+// objects #printing: an object of a class with no fields
+class Empty {}
+
+function main() {
+  // prints: Empty {}
+  console.log(new Empty());
+}
