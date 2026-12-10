@@ -223,7 +223,8 @@ errors, one text for a number wherever it is written, counts that
 have to be whole numbers from zero up, the rule of `Math.round`
 written down as Jolt's own, `sort` working in one buffer, parts of a
 string that share its bytes, `slice` giving a view, the reading
-methods of an array on a view, and `mut` views. What follows
+methods of an array on a view, `mut` views, and views as results. What
+follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -235,7 +236,9 @@ array, with `length`, `[i]`, `for...of`, `slice`, `clone` and the
 methods of an array that only read, and a view is taken by a parameter
 and held by a `const`. A `mut` view, made with `mut` in front of what
 makes the view, writes to its array with `[i] = value`, `reverse` and
-`sort`, and is exclusive. A view as a result is not built. The methods that take a
+`sort`, and is exclusive. A function gives back a view of what it was
+passed, and `keys` and `values` of a `Map` and a `Set` are such views.
+A `mut` view as a result is not built. The methods that take a
 function are written in Jolt, in `library/array.jolt`: `forEach`, `map`,
 `some`, `every`, `findIndex` and `reduce`, with `filter` and `find` for
 arrays of numbers and strings. Strings are built with their methods,
@@ -258,7 +261,7 @@ imports between the files of a program are not built. `std/test` has
 `values`. They look for a key by comparing it with each one they hold: a
 table that finds a key at once is not built, and neither are `for...of`
 through one, `entries`, `getOrInsert`, `NaN` as a key, and
-`get` and `values` on a `Map` whose values are objects.
+`get` on a `Map` whose values are objects.
 
 Of what [step 2](#what-step-2-leaves) and [step 3](#what-step-3-leaves)
 left for step 4, none is built yet: the borrow of a wider type, which
