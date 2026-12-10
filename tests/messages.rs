@@ -5088,3 +5088,88 @@ help: write the type after the name, as in `new Empty<number>(...)`
 ";
     assert_eq!(found, expected);
 }
+
+// projects #modules
+#[test]
+fn a_constant_that_does_not_fit_its_type_is_reported_while_compiling() {
+    let found = messages(
+        "\
+const BIG: u8 = 200 + 100;
+
+function main() {
+  console.log(BIG);
+}
+",
+    );
+    let expected = "\
+error[constant-fails]: the value of `BIG` cannot be worked out: 300 does not fit a `u8`
+ --> main.jolt:1:17
+  |
+1 | const BIG: u8 = 200 + 100;
+  |       --- worked out for `BIG`
+  |                 ^^^^^^^^^ the program would stop here
+";
+    assert_eq!(found, expected);
+}
+
+// projects #modules
+#[test]
+fn a_function_that_would_stop_while_working_out_a_constant_names_the_place() {
+    let found = messages(
+        "\
+function square(n: i8): i8 {
+  return n * n;
+}
+
+const SQUARE: i8 = square(100);
+
+function main() {
+  console.log(SQUARE);
+}
+",
+    );
+    let expected = "\
+error[constant-fails]: the value of `SQUARE` cannot be worked out: 10000 does not fit an `i8`
+ --> main.jolt:2:10
+  |
+2 |   return n * n;
+  |          ^^^^^ the program would stop here
+ ...
+5 | const SQUARE: i8 = square(100);
+  |       ------ worked out for `SQUARE`
+";
+    assert_eq!(found, expected);
+}
+
+// projects #modules
+#[test]
+fn a_constant_whose_code_does_not_end_says_so() {
+    let found = messages(
+        "\
+function forever(n: number): number {
+  let i = n;
+  while (true) {
+    i += 1;
+  }
+  return i;
+}
+
+const NEVER = forever(1);
+
+function main() {
+  console.log(NEVER);
+}
+",
+    );
+    let expected = "\
+error[constant-fails]: the value of `NEVER` cannot be worked out: the code does not come to an end
+ --> main.jolt:4:10
+  |
+4 |     i += 1;
+  |          ^ still running here after ten million steps
+ ...
+9 | const NEVER = forever(1);
+  |       ----- worked out for `NEVER`
+";
+    assert_eq!(found, expected);
+}

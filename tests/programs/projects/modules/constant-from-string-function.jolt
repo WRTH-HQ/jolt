@@ -1,0 +1,17 @@
+// projects #modules: a constant is a string that a loop in a function builds
+function repeat(text: string, times: number): string {
+  let out = "";
+  let left = times;
+  while (left > 0) {
+    out += text;
+    left -= 1;
+  }
+  return out;
+}
+
+const LINE = repeat("=-", 3) + "=";
+
+function main() {
+  // prints: =-=-=-=
+  console.log(LINE);
+}

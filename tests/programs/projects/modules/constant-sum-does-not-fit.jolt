@@ -1,0 +1,7 @@
+// projects #modules: the sum a constant is declared with does not fit its type
+// error: constant-fails
+const BIG: u8 = 200 + 100;
+
+function main() {
+  console.log(BIG);
+}

@@ -1,0 +1,10 @@
+// projects #modules: a constant joins strings, numbers and other constants
+const NAME = "jolt";
+const MAJOR = 3;
+const TITLE = NAME + " v" + MAJOR + "." + 1.5;
+const BANNER = `<${TITLE}>`;
+
+function main() {
+  // prints: jolt v3.1.5 <jolt v3.1.5>
+  console.log(TITLE, BANNER);
+}
