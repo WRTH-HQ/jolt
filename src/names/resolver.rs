@@ -125,7 +125,11 @@ impl Resolver<'_> {
             }
             ItemKind::Function { function, .. } => {
                 if let Some(name) = self.tree.function(*function).name {
-                    self.declare(name, Definition::Function(*function), true);
+                    // ownership #6
+                    // A function declared inside a function is a closure
+                    // from the line that declares it.
+                    let is_closure = !self.functions.is_empty();
+                    self.declare(name, Definition::Function(*function), !is_closure);
                 }
             }
             ItemKind::Class(Class { name, .. }) | ItemKind::Enum { name, .. } => {
@@ -432,10 +436,18 @@ impl Resolver<'_> {
                     }
                     self.pattern_defaults(declarator.pattern);
                     if let Some(init) = declarator.init {
-                        if declarator.ty.is_none() {
-                            self.closure(*kind, declarator.pattern, init);
+                        self.closure(*kind, declarator.pattern, init);
+                        // A closure may call itself by its name.
+                        let binding = self.names.binding(declarator.pattern);
+                        if binding.is_some_and(|variable| self.names.closure(variable).is_some()) {
+                            let mut symbols = Vec::new();
+                            self.pattern_symbols(declarator.pattern, &mut symbols);
+                            for symbol in symbols {
+                                self.scopes.mark_declared(symbol);
+                            }
                         }
                         self.expr(init);
+                        self.second_name_of_function(*kind, declarator.pattern, init);
                     }
                     let mut symbols = Vec::new();
                     self.pattern_symbols(declarator.pattern, &mut symbols);
@@ -444,7 +456,16 @@ impl Resolver<'_> {
                     }
                 }
             }
-            ItemKind::Function { function, .. } => self.function(*function),
+            ItemKind::Function { function, .. } => {
+                // ownership #6
+                if !self.functions.is_empty() {
+                    if let Some(name) = self.tree.function(*function).name {
+                        self.scopes.mark_declared(name.symbol);
+                    }
+                    self.names.write_local(*function);
+                }
+                self.function(*function);
+            }
             ItemKind::Class(class) => self.class(class),
             ItemKind::Interface {
                 type_params,
@@ -527,7 +548,7 @@ impl Resolver<'_> {
     }
 
     /// Records a `const` in a function body that is declared with a
-    /// function and no type: a closure.
+    /// function: a closure.
     // ownership #6
     fn closure(&mut self, kind: VariableKind, pattern: PatternId, init: ExprId) {
         let variable = self.names.binding(pattern);
@@ -538,6 +559,27 @@ impl Resolver<'_> {
             self.functions.is_empty(),
         ) {
             self.names.name_closure(variable, *function);
+        }
+        if let (VariableKind::Let, Some(variable), Expr::Function(function)) =
+            (kind, variable, self.tree.expr(init))
+        {
+            self.names.hold_function(variable, *function);
+        }
+    }
+
+    /// Records a `const` in a function body that is declared with the
+    /// name of a closure or of a declared function: a second name for
+    /// that function.
+    // ownership #6
+    fn second_name_of_function(&mut self, kind: VariableKind, pattern: PatternId, init: ExprId) {
+        let is_local = kind == VariableKind::Const && !self.functions.is_empty();
+        let is_name = matches!(self.tree.expr(init), Expr::Name(_));
+        let named = self
+            .names
+            .function_called(init)
+            .filter(|_| is_local && is_name);
+        if let (Some(variable), Some(function)) = (self.names.binding(pattern), named) {
+            self.names.name_function_again(variable, function);
         }
     }
 
@@ -758,7 +800,13 @@ impl Resolver<'_> {
                     self.property(&property.node);
                 }
             }
-            Expr::Function(function) => self.function(*function),
+            Expr::Function(function) => {
+                // ownership #6
+                if !self.functions.is_empty() {
+                    self.names.write_local(*function);
+                }
+                self.function(*function);
+            }
             Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => self.expr(*operand),
             Expr::Binary { left, right, .. } => {
                 self.expr(*left);

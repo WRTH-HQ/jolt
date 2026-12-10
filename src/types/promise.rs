@@ -524,26 +524,15 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Reports `function` where it is `async` and is written with
-    /// something that tasks are not checked with yet. Returns whether it
-    /// is.
-    pub(super) fn task_not_built(&mut self, function: FunctionId) -> bool {
+    /// Notes the task that a call of `function` starts, when it is
+    /// `async`.
+    pub(super) fn note_task(&mut self, function: FunctionId) {
         let written = self.tree.function(function);
-        if !written.is_async {
-            return false;
+        if written.is_async {
+            let at = written
+                .name
+                .map_or(self.function_span(function), |name| name.span);
+            self.has_task(at);
         }
-        // A closure is called by its name or run by `spawn`, and either
-        // way its task works with the variables the closure uses.
-        let Some(name) = written.name else {
-            self.has_task(self.function_span(function));
-            return false;
-        };
-        if self.names.captures(function).is_empty() {
-            self.has_task(name.span);
-            return false;
-        }
-        let what = "an `async` function that uses a variable of a function around it";
-        self.unbuilt(name.span, what);
-        true
     }
 }

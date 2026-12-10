@@ -504,10 +504,8 @@ impl Checker<'_> {
                     self.declarator(body, *kind, declarator);
                 }
             }
-            ItemKind::Function { function, .. } => {
-                let span = self.function_span(*function);
-                self.unbuilt(span, "functions declared inside a function");
-            }
+            // ownership #6
+            ItemKind::Function { function, .. } => self.closure_checked(body, *function),
             ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => {
                 self.declared_type(stmt, name.span);
             }
@@ -639,7 +637,7 @@ impl Checker<'_> {
         match (body.result, value) {
             (None, Some(value)) => {
                 // ownership #6
-                let ty = match self.returned_function(body, value, None) {
+                let ty = match self.function_to_keep(body, value, None) {
                     Some(found) => found,
                     None => self.expr(body, value),
                 };
@@ -678,7 +676,7 @@ impl Checker<'_> {
                     source.unwrap_or((span, format!("{name} returns {described}")))
                 };
                 // ownership #6
-                let fits = match self.returned_function(body, value, Some(expected)) {
+                let fits = match self.function_to_keep(body, value, Some(expected)) {
                     Some(found) => self.expect_found(value, found, expected, because),
                     None => self.expect(body, value, expected, because),
                 };

@@ -37,8 +37,9 @@ struct Use {
     // ownership #6
     by: Option<(FunctionId, ClosureUse)>,
     /// Whether the use gives the variable a new value, which only a
-    /// variable that a task took with its function cannot be given.
-    // concurrency #A
+    /// variable that a kept closure or a task took with its function
+    /// cannot be given.
+    // ownership #6, concurrency #A
     given: bool,
 }
 
@@ -270,7 +271,7 @@ impl<'a> Tracker<'a> {
                     | Step::Runs { .. } => continue,
                     Step::Take { path, at, into }
                         if !modes.passes_object(path, *at)
-                            && !modes.taken_by_task(path.root, *at, into) =>
+                            && !modes.taken_with_function(path.root, *at, into) =>
                     {
                         continue;
                     }
@@ -435,7 +436,8 @@ impl<'a> Tracker<'a> {
                         at: Some(at),
                     } if !flow.next_round.contains(at) => {
                         let moved = self.moved(&state, *variable);
-                        let taken = moved.filter(|&(site, _)| self.is_taken_by_task(modes, site));
+                        let taken =
+                            moved.filter(|&(site, _)| self.is_taken_with_function(modes, site));
                         taken.zip(Some(*at))
                     }
                     Step::Set { .. }
@@ -615,13 +617,15 @@ impl<'a> Tracker<'a> {
         diagnostic.with_secondary(self.tree.expr_span(started), label.to_owned())
     }
 
-    /// Whether the move number `site` is a variable going into a task
-    /// with the function that uses it: the variable is the task's from
-    /// there, where an object that is passed leaves its variable free.
-    // concurrency #A
-    fn is_taken_by_task(&self, modes: &Modes, site: usize) -> bool {
+    /// Whether the move number `site` is a variable going into a kept
+    /// closure or a task with the function that uses it: the variable is
+    /// that function's from there, where an object that is passed leaves
+    /// its variable free.
+    // ownership #6, concurrency #A
+    fn is_taken_with_function(&self, modes: &Modes, site: usize) -> bool {
         let moved = &self.sites[site];
-        matches!(moved.into, Into::Task(_)) && modes.flows.closure_used(moved.at).is_some()
+        let keeps = matches!(moved.into, Into::Task(_) | Into::Closure(_));
+        keeps && modes.flows.closure_used(moved.at).is_some()
     }
 
     /// The first move in the file that can have taken what `variable`
@@ -800,6 +804,21 @@ impl<'a> Tracker<'a> {
             Into::Await => {
                 let help = "an `await` gives what the task gives once; keep that in a variable";
                 return diagnostic.with_help(help.to_owned());
+            }
+            // ownership #6
+            Into::Closure(_) if given => {
+                let help = format!(
+                    "the function that is kept uses the variable `{name}`, so the variable is \
+                     its own from here: give the new value to another variable"
+                );
+                return diagnostic.with_help(help);
+            }
+            Into::Closure(_) if !modes.passes_object(&moved.path, moved.at) => {
+                let help = format!(
+                    "the function that is kept has its own `{name}` from here: have a call of \
+                     it return the value, or keep a copy in a `const` before the function is kept"
+                );
+                return diagnostic.with_help(help);
             }
             Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) => return diagnostic,
         };

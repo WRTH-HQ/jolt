@@ -759,6 +759,13 @@ impl Flows {
         self.given.contains_key(&(function, param))
     }
 
+    /// Where `function`, a closure, gives the variable it uses as its
+    /// parameter number `param` a new value, when it does.
+    // ownership #6
+    pub(crate) fn given_new_at(&self, function: FunctionId, param: usize) -> Option<Done> {
+        self.given.get(&(function, param)).copied()
+    }
+
     /// Adds to `done` each parameter that is passed on to a parameter in
     /// it: a function does to a parameter what the function it passes it
     /// on to does.

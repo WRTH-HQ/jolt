@@ -134,6 +134,12 @@ impl Lowering<'_> {
                     let Some(init) = declarator.init else {
                         continue;
                     };
+                    // ownership #6
+                    // A closure is where it is declared, and its name
+                    // holds nothing.
+                    if variable.is_some_and(|variable| self.names.closure(variable).is_some()) {
+                        continue;
+                    }
                     if let (VariableKind::Const, Some(name), Expr::Call { callee, args, .. }) =
                         (kind, variable, self.tree.expr(init))
                     {
@@ -507,6 +513,11 @@ impl Lowering<'_> {
     /// The steps that working out an expression takes, where its value
     /// goes into `into` for good.
     fn taken(&mut self, id: ExprId, into: Taker) {
+        // ownership #6
+        if let Some(function) = self.names.function_passed(self.tree, id) {
+            self.kept(function, id);
+            return;
+        }
         if let Some(path) = self.path(id) {
             self.place(id);
             self.step(Step::Take { path, at: id, into });
@@ -674,8 +685,13 @@ impl Lowering<'_> {
         function: Option<FunctionId>,
         args: &[Argument],
     ) -> Option<usize> {
-        if let Expr::Member { object, .. } = self.tree.expr(callee) {
-            self.value(*object);
+        match self.tree.expr(callee) {
+            Expr::Member { object, .. } => self.value(*object),
+            // ownership #6
+            // The call that gives the function runs first, and its result
+            // holds the function.
+            Expr::Call { .. } => self.place(callee),
+            _ => {}
         }
         let held = self.held(callee);
         if function.is_none() && held.is_none() {

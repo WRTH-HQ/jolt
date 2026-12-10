@@ -33,10 +33,15 @@ impl<'ctx> Generator<'ctx, '_> {
                         self.declarator(declarator)?;
                     }
                 }
-                ItemKind::Interface { .. } | ItemKind::TypeAlias { .. } | ItemKind::Enum { .. } => {
-                }
-                ItemKind::Function { .. } | ItemKind::Class(_) => {
-                    unreachable!("the checker accepts only variables and types inside a function")
+                // ownership #6
+                // A function declared here is a closure, written with the
+                // other functions.
+                ItemKind::Interface { .. }
+                | ItemKind::TypeAlias { .. }
+                | ItemKind::Enum { .. }
+                | ItemKind::Function { .. } => {}
+                ItemKind::Class(_) => {
+                    unreachable!("the checker accepts no class inside a function")
                 }
             },
             Stmt::If {

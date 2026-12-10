@@ -53,6 +53,10 @@ impl Checker<'_> {
         id: ExprId,
         expected: Option<Type>,
     ) -> Type {
+        // ownership #6
+        if let Some(ty) = self.function_to_keep(body, id, expected) {
+            return ty;
+        }
         let ty = self.expr_for(body, id, expected);
         if ty != Type::Void {
             return ty;
@@ -1019,6 +1023,30 @@ impl Checker<'_> {
                 optional: false,
             } if self.tree.text(name.symbol) == "div" => self.div(body, span, *object, *name, args),
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
+            // ownership #6
+            // A call of the function that another call returns.
+            Expr::Call { .. } => {
+                let held = self.value(body, callee);
+                match (self.resolve(held), self.names.result(callee)) {
+                    (Type::Function(callable), Some(result)) => {
+                        self.call_callback(body, span, result, callable, args)
+                    }
+                    (Type::Error, _) => Type::Error,
+                    (Type::Function(_), None) => {
+                        self.unbuilt(callee_span, "calling what a held function returns")
+                    }
+                    (found, _) => {
+                        let described = self.described(found);
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::NotAFunction,
+                            format!("this call gives {described}, not a function"),
+                            callee_span,
+                            "called here".to_owned(),
+                        ));
+                        Type::Error
+                    }
+                }
+            }
             Expr::Error => Type::Error,
             _ => self.unbuilt(callee_span, "calling a value that is not a named function"),
         }

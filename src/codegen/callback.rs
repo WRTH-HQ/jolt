@@ -12,7 +12,7 @@
 use inkwell::AddressSpace;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue, StructValue};
 
 use crate::names::{Definition, VariableId};
 use crate::syntax::{Argument, ExprId, FunctionId};
@@ -302,6 +302,33 @@ impl<'ctx> Generator<'ctx, '_> {
             .builder
             .build_load(self.llvm_type(ty), self.variables[&variable], "function")?
             .into_struct_value();
+        self.call_held(held, callable, args)
+    }
+
+    /// Writes a call of the function that the call `callee` returns, and
+    /// lets go of that function once it has run.
+    pub(super) fn call_returned(
+        &mut self,
+        callee: ExprId,
+        args: &[Argument],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let ty = self.types.of(callee);
+        let Type::Function(callable) = ty else {
+            unreachable!("the checker accepts only a call of a function");
+        };
+        let held = self.value(callee)?;
+        let result = self.call_held(held.into_struct_value(), callable, args)?;
+        self.release(held, ty)?;
+        Ok(result)
+    }
+
+    /// Writes a call of the function `held`, a `callable`, with `args`.
+    fn call_held(
+        &mut self,
+        held: StructValue<'ctx>,
+        callable: Callable,
+        args: &[Argument],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
         let code = self.builder.build_extract_value(held, 0, "code")?;
         let block = self.builder.build_extract_value(held, 1, "block")?;
         let params = self.types.callable(callable).params.clone();

@@ -253,9 +253,8 @@ impl<'ctx> Generator<'ctx, '_> {
     /// place its result is kept in, and not a value.
     // ownership #3
     pub(super) fn lender(&self, callee: ExprId) -> Option<FunctionId> {
-        let Some(Definition::Function(function)) = self.names.definition(callee) else {
-            return None;
-        };
+        // ownership #6
+        let function = self.names.function_called(callee)?;
         self.types.returns_borrow(function).then_some(function)
     }
 

@@ -93,11 +93,15 @@ impl Scopes {
 
     pub fn value(&self, symbol: Symbol) -> Found {
         let mut left_function = false;
-        for scope in self.scopes.iter().rev() {
+        for (depth, scope) in self.scopes.iter().enumerate().rev() {
             if let Some(value) = scope.values.get(&symbol) {
-                // A function runs after the code around it, so it may use a
-                // variable that is declared below it.
-                return if value.declared || left_function {
+                // A function runs after the code of the module around it,
+                // so it may use what the module declares below it. Inside
+                // a function, a closure is checked where it is written,
+                // and uses what is declared above it.
+                // ownership #6
+                let is_module = depth == 0;
+                return if value.declared || (left_function && is_module) {
                     Found::Value(value.definition)
                 } else {
                     Found::NotYetDeclared(value.span)

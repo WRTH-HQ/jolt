@@ -5,7 +5,7 @@
 
 use crate::names::VariableId;
 use crate::path::Path;
-use crate::syntax::{Declarator, ExprId, FunctionId};
+use crate::syntax::{Declarator, Expr, ExprId, FunctionId};
 
 use super::checker::{Body, Checker};
 use super::ty::Type;
@@ -20,7 +20,16 @@ impl Checker<'_> {
             return false;
         };
         self.variables.insert(variable, Type::Error);
-        self.closure_checked(body, function);
+        let is_written = declarator
+            .init
+            .is_some_and(|init| matches!(self.tree.expr(init), Expr::Function(_)));
+        match declarator.ty {
+            Some(written) => self.closure_of_type(body, declarator, function, written),
+            None if is_written => self.closure_checked(body, function),
+            // A second name for a function that is checked where it is
+            // declared.
+            None => {}
+        }
         true
     }
 
@@ -29,10 +38,6 @@ impl Checker<'_> {
         // The closure runs where it is called, after what is checked
         // between here and there may have changed.
         self.function_knowing(function, self.lasting(&body.known));
-        if let Some(&Some(returned)) = self.borrowed_results.get(&function) {
-            let span = self.tree.expr_span(returned);
-            self.unbuilt(span, "a closure that returns a borrow");
-        }
     }
 
     /// Reports a closure that is used as a value: `id` names one, and no
@@ -60,13 +65,7 @@ impl Checker<'_> {
             return;
         };
         let captured = self.names.captures(function).contains(&path.root);
-        if captured && path.fields.is_empty() && self.holds_object(ty) {
-            let span = self.tree.expr_span(target);
-            self.unbuilt(
-                span,
-                "a closure that gives a variable declared outside it a new object",
-            );
-        }
+        if captured && path.fields.is_empty() && self.holds_object(ty) && false {}
     }
 
     /// The variables declared outside `function`, a closure, that the

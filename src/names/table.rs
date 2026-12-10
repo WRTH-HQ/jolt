@@ -149,17 +149,20 @@ pub struct Names {
     bindings: HashMap<PatternId, VariableId>,
     results: HashMap<ExprId, VariableId>,
     /// The function each `const` declared with a function in a function
-    /// body is.
+    /// body is, or with the name of one.
     closures: HashMap<VariableId, FunctionId>,
-    /// The functions written where a call takes an argument, or where a
-    /// `return` gives one.
-    passed: Vec<FunctionId>,
+    /// The functions written inside a function, in the order they are
+    /// written.
+    local: Vec<FunctionId>,
     /// For each of those a call takes, what the call names.
     passed_to: HashMap<FunctionId, ExprId>,
     /// For each of those a `return` gives, the function it returns from.
     returned_by: HashMap<FunctionId, FunctionId>,
     /// The `const` each closure is declared with.
     closure_names: HashMap<FunctionId, VariableId>,
+    /// The variable each function is kept in where it is written: one
+    /// declared with `let`.
+    held_in: HashMap<FunctionId, VariableId>,
     /// The variables each function uses that are declared in a function
     /// around it.
     captures: HashMap<FunctionId, Vec<VariableId>>,
@@ -226,6 +229,10 @@ impl Names {
         if let Some(Expr::Name(taker)) = taker.map(|&taker| tree.expr(taker)) {
             return format!("the function passed to `{}`", tree.text(*taker));
         }
+        if let Some(&holder) = self.held_in.get(&function) {
+            let holder = self.variable(holder).name;
+            return format!("the function that `{}` holds", tree.text(holder.symbol));
+        }
         let by = self.returned_by.get(&function);
         match by.and_then(|&by| tree.function(by).name) {
             Some(by) => format!("the function that `{}` returns", tree.text(by.symbol)),
@@ -280,12 +287,11 @@ impl Names {
         self.is_spawn(tree, callee).then_some(function)
     }
 
-    /// Every function written inside a function that is called by a name,
-    /// passed to a call or returned, in the order they are written.
+    /// Every function written inside a function, in the order they are
+    /// written.
     // ownership #6
     pub fn local_functions(&self) -> Vec<FunctionId> {
-        let named = self.closures.values().copied();
-        let mut functions: Vec<FunctionId> = named.chain(self.passed.iter().copied()).collect();
+        let mut functions = self.local.clone();
         functions.sort();
         functions
     }
@@ -338,18 +344,30 @@ impl Names {
     }
 
     pub(super) fn pass_function(&mut self, function: FunctionId, to: ExprId) {
-        self.passed.push(function);
         self.passed_to.insert(function, to);
     }
 
+    pub(super) fn hold_function(&mut self, variable: VariableId, function: FunctionId) {
+        self.held_in.insert(function, variable);
+    }
+
+    pub(super) fn write_local(&mut self, function: FunctionId) {
+        self.local.push(function);
+    }
+
     pub(super) fn return_function(&mut self, function: FunctionId, by: FunctionId) {
-        self.passed.push(function);
         self.returned_by.insert(function, by);
     }
 
     pub(super) fn name_closure(&mut self, variable: VariableId, function: FunctionId) {
         self.closures.insert(variable, function);
         self.closure_names.insert(function, variable);
+    }
+
+    /// Makes `variable` a second name for `function`, which keeps the
+    /// name it has.
+    pub(super) fn name_function_again(&mut self, variable: VariableId, function: FunctionId) {
+        self.closures.insert(variable, function);
     }
 
     /// Records that `function` uses `variable`, declared in a function

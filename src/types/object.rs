@@ -735,6 +735,11 @@ impl Checker<'_> {
         if !self.holds_object(ty) || self.is_new_object(id) {
             return;
         }
+        // ownership #6
+        // A function that is written or named here is made here.
+        if self.names.function_passed(self.tree, id).is_some() {
+            return;
+        }
         // The value has an error of its own, and one is enough.
         if self.exprs.get(&id) == Some(&Type::Error) {
             return;

@@ -3,7 +3,6 @@
 // ownership #3
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::names::Definition;
 use crate::path::Path;
 use crate::source::Span;
 use crate::syntax::{Argument, Expr, ExprId, FunctionId, PostfixOp};
@@ -355,7 +354,7 @@ impl Checker<'_> {
         let Expr::Call { callee, .. } = self.tree.expr(call) else {
             unreachable!("a borrowed result is the result of a call");
         };
-        let Some(Definition::Function(function)) = self.names.definition(*callee) else {
+        let Some(function) = self.names.function_called(*callee) else {
             unreachable!("a borrowed result comes from a function of the file");
         };
         let name = self.function_name(function).to_owned();

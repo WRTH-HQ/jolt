@@ -200,6 +200,12 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     pub(super) fn value(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
+        // ownership #6
+        // A function that a place takes is kept from there.
+        let function = self.names.function_passed(self.tree, id);
+        if let (Some(function), Type::Function(callable)) = (function, self.types.of(id)) {
+            return self.kept_function(function, callable);
+        }
         let value = self.expr(id)?;
         Ok(value.expect("the checker accepts only a value here"))
     }
@@ -560,6 +566,8 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
         let console = Some(Definition::Global(Global::Console));
         match self.tree.expr(callee) {
+            // ownership #6
+            Expr::Call { .. } => self.call_returned(callee, args),
             Expr::Name(_) => {
                 // ownership #6
                 let Some(function) = self.names.function_called(callee) else {

@@ -517,7 +517,8 @@ impl Checker<'_> {
 
     fn read_signature(&mut self, id: FunctionId) -> Signature {
         let function = self.tree.function(id);
-        let mut handled = !self.task_not_built(id);
+        let mut handled = true;
+        self.note_task(id);
         if let Some(type_param) = function.type_params.first() {
             self.unbuilt(type_param.name.span, "functions with type parameters");
             handled = false;

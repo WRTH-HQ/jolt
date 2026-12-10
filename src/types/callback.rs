@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::{Definition, VariableId};
 use crate::source::Span;
-use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, Pattern, TypeId};
+use crate::syntax::{self, Argument, Declarator, Expr, ExprId, FunctionId, Pattern, TypeId};
 
 use super::checker::{Body, Checker};
 use super::expression::Side;
@@ -190,6 +190,75 @@ impl Checker<'_> {
         }
     }
 
+    /// Checks `function`, the closure that `declarator` declares with
+    /// the type `written`: the type gives its parameters their types
+    /// where they have none, and the closure is called as that type says.
+    pub(super) fn closure_of_type(
+        &mut self,
+        body: &Body,
+        declarator: &Declarator,
+        function: FunctionId,
+        written: TypeId,
+    ) {
+        let init = declarator
+            .init
+            .expect("a closure is declared with a function");
+        let expected = match self.place_type(written) {
+            Type::Function(expected) => expected,
+            Type::Error => return,
+            other => {
+                let described = self.described(other);
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::TypeMismatch,
+                        format!("expected {described}, found a function"),
+                        self.tree.expr_span(init),
+                        "this is a function".to_owned(),
+                    )
+                    .with_secondary(
+                        self.tree.type_span(written),
+                        format!("declared as {described} here"),
+                    ),
+                );
+                return;
+            }
+        };
+        let params = self.callables.get(expected).params.clone();
+        let takes = params.len();
+        if let Expr::Function(_) = self.tree.expr(init) {
+            self.contextual.insert(function, params);
+            self.closure_checked(body, function);
+        }
+        let wanted = self.callables.get(expected).result;
+        let Some(found) = self.passed_function(init, function, Some(wanted)) else {
+            return;
+        };
+        let found = self.callables.of(found);
+        // A closure is called by its name as its own code is written.
+        let reason = match self.callables.get(found).params.len() {
+            written if written < takes => Some(format!(
+                "this takes {written} of the {takes} values its type names"
+            )),
+            _ => self.misfit(Some(function), found, expected),
+        };
+        if let Some(reason) = reason {
+            let expected = self.callable_text(expected);
+            let found = self.callable_text(found);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!("expected a `{expected}`, found a `{found}`"),
+                    self.tree.expr_span(init),
+                    reason,
+                )
+                .with_secondary(
+                    self.tree.type_span(written),
+                    format!("declared as a `{expected}` here"),
+                ),
+            );
+        }
+    }
+
     /// The type of `argument`, a function that a variable or the result
     /// of a call holds, where it is passed as an `expected`. `None` when
     /// it cannot be passed yet.
@@ -229,11 +298,11 @@ impl Checker<'_> {
         of.is_some_and(|(function, _)| Some(function) != body.function)
     }
 
-    /// The type of `value`, which a `return` gives, when it is a function
-    /// written there or the name of a closure or of a declared function:
-    /// the function is kept by whoever gets the result. `expected` is the
-    /// result type, when it is known.
-    pub(super) fn returned_function(
+    /// The type of `value`, which a place takes to keep, when it is a
+    /// function written there or the name of a closure or of a declared
+    /// function: a `return` gives it, or a variable is given it.
+    /// `expected` is the type of the place, when it is known.
+    pub(super) fn function_to_keep(
         &mut self,
         body: &mut Body,
         value: ExprId,

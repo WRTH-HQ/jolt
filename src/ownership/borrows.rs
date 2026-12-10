@@ -223,7 +223,16 @@ impl Checker<'_> {
                 (path.clone(), *at, access)
             }
             Step::Pass { path, at, to } => {
-                let access = if !self.modes.passes_object(path, *at) {
+                // ownership #6
+                // A closure that gives a variable a new value does so
+                // where it is called.
+                let gives_new = match to {
+                    To::Parameter(function, param) => self.modes.flows.given_new(*function, *param),
+                    To::Callback(..) => false,
+                };
+                let access = if gives_new {
+                    Access::GivenNew
+                } else if !self.modes.passes_object(path, *at) {
                     Access::Read
                 } else if self.modes.kept_by(*to).is_some() {
                     Access::Move
@@ -433,6 +442,10 @@ impl Checker<'_> {
         let done = match access {
             Access::Move => ("moved", "keeps", self.modes.kept(closure, param)?),
             Access::PassedToChange(..) => ("changed", "changes", self.modes.changed_by(at, to)?),
+            Access::GivenNew => {
+                let given = self.modes.flows.given_new_at(closure, param)?;
+                ("given a new value", "replaces", given)
+            }
             _ => {
                 let used = self.names.captured_at(closure, written.root)?;
                 let label = format!("{name} uses `{}` here", self.path_text(written));

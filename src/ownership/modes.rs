@@ -133,17 +133,22 @@ impl<'a> Modes<'a> {
         }
     }
 
-    /// Whether a task that takes `variable`, which holds no object, has
-    /// it to itself from there: `into` is a task that keeps the function
-    /// `at`, which uses the variable, and the variable is given a new
-    /// value somewhere, by the function or by the code around it. One
-    /// that is never given a new value is the same in both, so it is
-    /// copied, as a value that a call passes is.
-    // concurrency #A
-    pub(super) fn taken_by_task(&self, variable: VariableId, at: ExprId, into: &Taker) -> bool {
+    /// Whether a function that is kept takes `variable`, which holds no
+    /// object, for its own from there: `into` is a kept closure or a task
+    /// that keeps the function `at`, which uses the variable, and the
+    /// variable is given a new value somewhere, by the function or by
+    /// the code around it. One that is never given a new value is the
+    /// same in both, so it is copied, as a value that a call passes is.
+    // ownership #6, concurrency #A
+    pub(super) fn taken_with_function(
+        &self,
+        variable: VariableId,
+        at: ExprId,
+        into: &Taker,
+    ) -> bool {
         let with_function = self.flows.closure_used(at).is_some();
-        let is_task = matches!(into, Taker::Task { .. });
-        is_task && with_function && self.given_again.contains(&variable)
+        let keeps = matches!(into, Taker::Task { .. } | Taker::Closure(_));
+        keeps && with_function && self.given_again.contains(&variable)
     }
 
     /// Whether `path` names a variable that holds a function. A call of
