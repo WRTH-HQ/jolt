@@ -277,17 +277,18 @@ used, and a callback is used only by the function that was passed it, not
 by a closure inside that function and not as a value to keep.
 
 Of the tasks, the checker reads `async` functions declared at the top of a
-file, `Promise<T>` and `Promise<T>?` on a parameter, a result or a
-variable, `await`, and `spawn` with a function written in place, a closure
-or a declared function. Not built are `Promise.all` and the other ways to
-wait for several tasks, an `async` closure that is not written as the
-argument of `spawn`, an `async` function used as a value or one that
-returns a borrow, a promise in a field, a function passed to a task that
-no `await` waits for, `spawn` with a function that a variable holds, a
-task whose function returns an object it uses from the code around it,
-and the error for a `Promise<T>?` that is not awaited on every path.
-Nothing runs a task: `jolt build` and `jolt run` say so for a file that
-has one.
+file, `async` closures called by their name, `Promise<T>` and
+`Promise<T>?` on a parameter, a result or a variable, `await`, and `spawn`
+with a function written in place, a closure or a declared function. Not
+built are `Promise.all` and the other ways to wait for several tasks, and
+with them rule B, which is about tasks that run at the same time: both
+wait for arrays. Not built either are an `async` function or closure used
+as a value or one that returns a borrow, a promise in a field, a function
+passed to a task that no `await` waits for, `spawn` with a function that a
+variable holds, a task whose function returns an object it uses from the
+code around it, and the error for a `Promise<T>?` that is not awaited on
+every path. Nothing runs a task: `jolt build` and `jolt run` say so for a
+file that has one.
 
 A module-level `const` is built from literals, operators and the constants
 above it. One made by a call, one that holds an object and one that joins
