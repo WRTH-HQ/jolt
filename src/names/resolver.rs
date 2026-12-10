@@ -3,6 +3,7 @@
 use std::mem;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::modules;
 use crate::source::Span;
 use crate::syntax::{
     ArrayLength, CatchHandler, Class, ClassMember, Expr, ExprId, FunctionBody, FunctionId,
@@ -62,8 +63,26 @@ impl Resolver<'_> {
             }
             self.scopes.pop();
         }
+        // projects #modules
+        // So is each other file of the program, a file after the files
+        // it imports from.
+        let file_of = |stmt: &StmtId| tree.file_at(tree.stmt_span(*stmt).start);
+        for file in tree.files() {
+            let written = tree.root().iter().copied();
+            let stmts: Vec<StmtId> = written.filter(|stmt| file_of(stmt) == Some(file)).collect();
+            self.scopes.push();
+            self.declare_ahead(&stmts);
+            for &stmt in &stmts {
+                self.export(file, stmt);
+                self.check_top_level(stmt);
+                self.at_top_level = true;
+                self.stmt(stmt);
+            }
+            self.scopes.pop();
+        }
         let written = tree.root().iter().copied();
-        let own: Vec<StmtId> = written.filter(|stmt| module_of(stmt).is_none()).collect();
+        let is_own = |stmt: &StmtId| module_of(stmt).is_none() && file_of(stmt).is_none();
+        let own: Vec<StmtId> = written.filter(is_own).collect();
         self.scopes.push();
         self.declare_ahead(&own);
         for &stmt in &own {
@@ -77,7 +96,7 @@ impl Resolver<'_> {
     /// Notes what `stmt`, a statement at the top of the module `library`
     /// of the library, exports under its name.
     // projects #the-standard-library
-    fn export(&mut self, library: &'static str, stmt: StmtId) {
+    fn export(&mut self, library: &str, stmt: StmtId) {
         let Stmt::Item(item) = self.tree.stmt(stmt) else {
             return;
         };
@@ -102,7 +121,22 @@ impl Resolver<'_> {
             ItemKind::Interface { name, .. } | ItemKind::TypeAlias { name, .. } => {
                 (*name, None, Some(TypeDefinition::Item(stmt)))
             }
-            ItemKind::Variable { .. } => return,
+            // projects #modules
+            // A constant is exported under each name it declares.
+            ItemKind::Variable { declarators, .. } => {
+                for declarator in declarators {
+                    let named = match self.tree.pattern(declarator.pattern) {
+                        Pattern::Name(name) => Some(*name),
+                        _ => None,
+                    };
+                    let variable = self.names.binding(declarator.pattern);
+                    if let (Some(name), Some(variable)) = (named, variable) {
+                        let value = Some(Definition::Variable(variable));
+                        self.names.export(library, name.symbol, (value, None));
+                    }
+                }
+                return;
+            }
         };
         self.names.export(library, name.symbol, (value, ty));
     }
@@ -232,11 +266,20 @@ impl Resolver<'_> {
         let source = self.tree.text(import.source);
         let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
         let library = self.tree.libraries().find(|&library| library == source);
-        if let (Some(library), ImportNames::Named(names)) = (library, &import.names) {
-            self.names.import(library);
+        // projects #modules
+        // So is a name imported from another file of the program.
+        let importer = self.tree.file_at(self.tree.stmt_span(stmt).start);
+        let file = modules::named_by(importer.unwrap_or(modules::ENTRY), source);
+        let file = file.filter(|name| self.tree.files().any(|file| file == name));
+        let module = library.map(str::to_owned).or(file);
+        if let (Some(module), ImportNames::Named(names)) = (module, &import.names) {
+            if let Some(library) = library {
+                self.names.import(library);
+            }
+            let library = library.unwrap_or(source);
             for imported in names {
                 let named = imported.alias.unwrap_or(imported.name);
-                match self.names.exported(library, imported.name.symbol) {
+                match self.names.exported(&module, imported.name.symbol) {
                     Some((value, ty)) => {
                         if let Some(value) = value {
                             self.declare(named, value, true);

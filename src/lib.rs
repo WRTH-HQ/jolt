@@ -10,6 +10,7 @@ mod lexer;
 mod library;
 mod link;
 mod literal;
+mod modules;
 mod names;
 mod nesting;
 mod ownership;

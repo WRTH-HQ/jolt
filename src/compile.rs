@@ -4,6 +4,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::codegen::{self, Program};
@@ -11,6 +12,7 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::evaluate::{self, Constants};
 use crate::flow;
 use crate::link;
+use crate::modules;
 use crate::names::{self, Names};
 use crate::nesting;
 use crate::ownership::{self, Ownership};
@@ -55,17 +57,52 @@ pub fn is_test_file(path: &str) -> bool {
     path.ends_with(".test.jolt")
 }
 
-/// Where a file ends and each module of the library starts in the text
-/// that is read as a whole.
-struct Libraries {
+/// Where each part of the text that is read as a whole starts: the file
+/// the program starts in, then its other files, then the library.
+struct Parts {
     file_end: u32,
+    /// The other files of the program, each with where its text starts.
+    // projects #modules
+    files: Vec<(u32, Arc<SourceFile>)>,
+    names: Vec<(String, u32)>,
     modules: Vec<(&'static str, u32)>,
 }
 
-/// `source` with the library after it, and where each part starts.
-fn with_library(source: &SourceFile) -> (SourceFile, Libraries) {
+impl Parts {
+    /// Where the text of the library starts.
+    fn library_start(&self) -> u32 {
+        self.modules
+            .first()
+            .map_or(self.file_end, |&(_, start)| start)
+    }
+}
+
+/// `source` with the other files of its program and the library after
+/// it, and where each part starts. `Err` with what is wrong where a file
+/// the program imports from cannot be read.
+fn whole_program(source: &SourceFile) -> Result<(SourceFile, Parts), Vec<Diagnostic>> {
+    let others = modules::of_program(source).map_err(|unread| {
+        let file = unread.file.map(Arc::new);
+        let shown = |diagnostic: Diagnostic| match &file {
+            Some(file) => diagnostic.of_file(Arc::clone(file)),
+            None => diagnostic,
+        };
+        unread
+            .diagnostics
+            .into_iter()
+            .map(shown)
+            .collect::<Vec<_>>()
+    })?;
     let mut whole = source.text().to_owned();
     let file_end = whole.len() as u32;
+    let (mut files, mut names) = (Vec::new(), Vec::new());
+    for other in others {
+        whole.push('\n');
+        let start = whole.len() as u32;
+        whole.push_str(other.source.text());
+        names.push((other.name, start));
+        files.push((start, Arc::new(other.source)));
+    }
     let mut modules = Vec::new();
     for &(name, text) in LIBRARY {
         whole.push('\n');
@@ -73,18 +110,28 @@ fn with_library(source: &SourceFile) -> (SourceFile, Libraries) {
         whole.push_str(text);
     }
     let whole = SourceFile::new(source.path().to_owned(), whole);
-    let whole = whole.expect("a file leaves room for the library");
-    (whole, Libraries { file_end, modules })
+    let whole = whole.expect("a program leaves room for the library");
+    let parts = Parts {
+        file_end,
+        files,
+        names,
+        modules,
+    };
+    Ok((whole, parts))
 }
 
 /// Everything wrong with `source`, in the order it is written. A file that
 /// cannot be read as Jolt gets its syntax errors only.
 pub fn check(source: &SourceFile) -> Vec<Diagnostic> {
-    let (whole, libraries) = with_library(source);
-    let file_end = libraries.file_end;
-    nesting::with_room(|| match checked(&whole, libraries) {
-        Ok(_) => Vec::new(),
-        Err(diagnostics) => of_file(diagnostics, file_end),
+    nesting::with_room(|| {
+        let (whole, parts) = match whole_program(source) {
+            Ok(read) => read,
+            Err(diagnostics) => return diagnostics,
+        };
+        match checked(&whole, &parts) {
+            Ok(_) => Vec::new(),
+            Err(diagnostics) => of_files(diagnostics, &parts),
+        }
     })
 }
 
@@ -94,10 +141,9 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
 }
 
 fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
-    let (whole, libraries) = with_library(source);
-    let file_end = libraries.file_end;
-    let (tree, names, types, ownership, constants) = checked(&whole, libraries)
-        .map_err(|diagnostics| BuildError::Rejected(of_file(diagnostics, file_end)))?;
+    let (whole, parts) = whole_program(source).map_err(BuildError::Rejected)?;
+    let (tree, names, types, ownership, constants) = checked(&whole, &parts)
+        .map_err(|diagnostics| BuildError::Rejected(of_files(diagnostics, &parts)))?;
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
@@ -129,25 +175,40 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
 
 type Checked = (Tree, Names, Types, Ownership, Constants);
 
-/// `diagnostics` as the file's own text shows them: the file ends at
-/// `file_end`, and a place in the library after it is not a place in the
-/// file.
-fn of_file(diagnostics: Vec<Diagnostic>, file_end: u32) -> Vec<Diagnostic> {
-    let within = |diagnostic: Diagnostic| diagnostic.within(file_end);
-    diagnostics.into_iter().map(within).collect()
+/// `diagnostics` as the text of each file shows them. One in another
+/// file of the program is a diagnostic of that file. The file the
+/// program starts in ends at `file_end`, and a place in the library is
+/// not a place in it.
+fn of_files(diagnostics: Vec<Diagnostic>, parts: &Parts) -> Vec<Diagnostic> {
+    let library_start = parts.library_start();
+    let shown = |diagnostic: Diagnostic| {
+        let at = diagnostic.primary.span.start;
+        let starts = parts.files.iter().map(|&(start, _)| start);
+        let ends = starts.skip(1).chain([library_start]);
+        let mut files = parts.files.iter().zip(ends);
+        // projects #modules
+        let file = files.find(|&(&(start, _), end)| at >= start && at < end);
+        match file {
+            Some(((start, file), end)) => diagnostic.in_file(Arc::clone(file), *start, end),
+            None => diagnostic.within(parts.file_end),
+        }
+    };
+    diagnostics.into_iter().map(shown).collect()
 }
 
-/// Takes `source`, a file with the `libraries` after it, through every
-/// check.
-fn checked(source: &SourceFile, libraries: Libraries) -> Result<Checked, Vec<Diagnostic>> {
+/// Takes `source`, a file with the other `parts` of its program after
+/// it, through every check.
+fn checked(source: &SourceFile, parts: &Parts) -> Result<Checked, Vec<Diagnostic>> {
     let mut parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
     }
-    parsed.tree.set_libraries(libraries.modules);
+    parsed.tree.set_libraries(parts.modules.clone());
+    // projects #modules
+    parsed.tree.set_files(parts.names.clone());
     // projects #tests
     if is_test_file(source.path()) {
-        parsed.tree.tests_as_main(libraries.file_end);
+        parsed.tree.tests_as_main(parts.file_end);
     }
     let mut methods = flow::Methods::new();
     // types #arrays-map-and-set

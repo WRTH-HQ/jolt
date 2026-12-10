@@ -109,6 +109,12 @@ pub struct Tree {
     /// starts, in the order they are written. The one with no name holds
     /// the methods of the types the language has.
     libraries: Vec<(&'static str, u32)>,
+    /// The other files of the program, when the file was read with them
+    /// after it and before the library: the name each is imported by
+    /// and where its text starts, a file after the files it imports
+    /// from.
+    // projects #modules
+    files: Vec<(String, u32)>,
     /// For each class, how much of the tree there was before it and
     /// after its end: its nodes are the ones in between.
     class_extents: HashMap<StmtId, (TreeLength, TreeLength)>,
@@ -229,6 +235,34 @@ impl Tree {
     /// starts.
     pub fn set_libraries(&mut self, libraries: Vec<(&'static str, u32)>) {
         self.libraries = libraries;
+    }
+
+    /// Notes the other files of the program, which are written after
+    /// the file and before the library: each by the name it is imported
+    /// by and where its text starts.
+    // projects #modules
+    pub fn set_files(&mut self, files: Vec<(String, u32)>) {
+        self.files = files;
+    }
+
+    /// The name of the file of the program that is written at `offset`,
+    /// where that is not the file the program starts in. `None` for a
+    /// place in that file or in the library.
+    // projects #modules
+    pub fn file_at(&self, offset: u32) -> Option<&str> {
+        if self.library_at(offset).is_some() {
+            return None;
+        }
+        let mut files = self.files.iter().rev();
+        let found = files.find(|(_, from)| offset >= *from);
+        found.map(|(name, _)| name.as_str())
+    }
+
+    /// The names of the other files of the program, a file after the
+    /// files it imports from.
+    // projects #modules
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|(name, _)| name.as_str())
     }
 
     /// The name of the module of the library that is written at `offset`.

@@ -2,6 +2,7 @@
 //! the fix.
 
 use std::fmt::Write;
+use std::sync::Arc;
 
 use crate::source::{SourceFile, Span};
 
@@ -48,6 +49,8 @@ pub enum ErrorName {
     MovedOutOfBorrow,
     MovedWhileBorrowed,
     KeyChanged,
+    ImportCycle,
+    UnknownModule,
     NestedTooDeep,
     NeverNull,
     NoMain,
@@ -131,6 +134,8 @@ impl ErrorName {
             Self::MovedOutOfBorrow => "moved-out-of-borrow",
             Self::MovedWhileBorrowed => "moved-while-borrowed",
             Self::KeyChanged => "key-changed",
+            Self::ImportCycle => "import-cycle",
+            Self::UnknownModule => "unknown-module",
             Self::ModuleLevelLet => "module-level-let",
             Self::NestedTooDeep => "nested-too-deep",
             Self::NeverNull => "never-null",
@@ -203,6 +208,10 @@ pub struct Diagnostic {
     pub primary: Label,
     secondary: Vec<Label>,
     help: Option<Help>,
+    /// The file the diagnostic is in, where that is another file of the
+    /// program than the one that was given to be checked.
+    // projects #modules
+    file: Option<Arc<SourceFile>>,
 }
 
 impl Diagnostic {
@@ -213,7 +222,43 @@ impl Diagnostic {
         self.secondary.retain(|label| label.span.start < end);
         if self.primary.span.start >= end {
             self.primary.span = Span::new(end, end);
+            // A fix is a change to the text the diagnostic was found in.
+            if let Some(help) = &mut self.help {
+                help.edits.clear();
+            }
         }
+        self
+    }
+
+    /// This diagnostic as one of `file`, another file of the program,
+    /// whose text was read from `start` up to `end` of the text that was
+    /// checked as a whole: its places are places in that file, and the
+    /// ones it shows in other files are left out.
+    // projects #modules
+    pub fn in_file(mut self, file: Arc<SourceFile>, start: u32, end: u32) -> Self {
+        let inside = |span: Span| span.start >= start && span.end <= end;
+        let moved = |span: Span| Span::new(span.start - start, span.end - start);
+        self.primary.span = moved(self.primary.span);
+        self.secondary.retain(|label| inside(label.span));
+        for label in &mut self.secondary {
+            label.span = moved(label.span);
+        }
+        if let Some(help) = &mut self.help {
+            help.edits.retain(|edit| inside(edit.span));
+            for edit in &mut help.edits {
+                edit.span = moved(edit.span);
+            }
+        }
+        self.file = Some(file);
+        self
+    }
+
+    /// This diagnostic as one of `file`, another file of the program
+    /// that was read on its own: its places are places in that file
+    /// already.
+    // projects #modules
+    pub fn of_file(mut self, file: Arc<SourceFile>) -> Self {
+        self.file = Some(file);
         self
     }
 
@@ -224,6 +269,7 @@ impl Diagnostic {
             primary: Label { span, text: label },
             secondary: Vec::new(),
             help: None,
+            file: None,
         }
     }
 
@@ -272,6 +318,7 @@ impl Diagnostic {
     }
 
     pub fn render(&self, source: &SourceFile) -> String {
+        let source = self.file.as_deref().unwrap_or(source);
         let start = source.position(self.primary.span.start);
         let mut labels: Vec<(&Label, char)> = vec![(&self.primary, '^')];
         for label in &self.secondary {

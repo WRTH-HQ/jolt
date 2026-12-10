@@ -5,6 +5,7 @@ use std::mem;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::flow::{Effects, Flows, Methods};
+use crate::modules;
 use crate::names::{Generic, Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
@@ -989,7 +990,7 @@ impl Checker<'_> {
                 // projects #the-standard-library
                 // The names an import takes from a module of the library
                 // are the names of what that module declares.
-                Stmt::Import(import) if self.is_from_library(import) => {}
+                Stmt::Import(import) if self.is_from_module(stmt, import) => {}
                 Stmt::Import(_) => {
                     self.unbuilt(self.tree.stmt_span(stmt), "imports");
                 }
@@ -1036,13 +1037,17 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `import` takes names from a module of the library.
-    // projects #the-standard-library
-    fn is_from_library(&self, import: &Import) -> bool {
+    /// Whether `import`, the statement `stmt`, takes names from a module
+    /// of the library or from another file of the program.
+    // projects #the-standard-library, projects #modules
+    fn is_from_module(&self, stmt: StmtId, import: &Import) -> bool {
         let source = self.tree.text(import.source);
         let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
+        let importer = self.tree.file_at(self.tree.stmt_span(stmt).start);
+        let file = modules::named_by(importer.unwrap_or(modules::ENTRY), source);
+        let is_file = file.is_some_and(|name| self.tree.files().any(|file| file == name));
         let is_named = matches!(import.names, ImportNames::Named(_));
-        is_named && self.tree.libraries().any(|library| library == source)
+        is_named && (is_file || self.tree.libraries().any(|library| library == source))
     }
 
     /// Reports a declaration the checker does not handle. Uses of its name
@@ -1500,6 +1505,12 @@ impl Checker<'_> {
     fn check_main(&mut self, id: FunctionId, result: Type) {
         let function = self.tree.function(id);
         if function.name.map(|name| self.tree.text(name.symbol)) != Some("main") {
+            return;
+        }
+        // projects #modules
+        // The program starts in the `main` of the file it is built from.
+        let at = function.name.map(|name| name.span.start);
+        if at.is_some_and(|at| self.tree.file_at(at).is_some()) {
             return;
         }
         self.main = Some(id);

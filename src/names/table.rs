@@ -241,10 +241,10 @@ pub struct Names {
     /// array, by name.
     // types #arrays-map-and-set
     array_methods: HashMap<Symbol, FunctionId>,
-    /// What each module of the library exports under a name: a value, a
-    /// type, or both.
-    // projects #the-standard-library
-    exports: HashMap<(&'static str, Symbol), Exported>,
+    /// What each module of the library, and each other file of the
+    /// program, exports under a name: a value, a type, or both.
+    // projects #the-standard-library, projects #modules
+    exports: HashMap<(String, Symbol), Exported>,
     /// The modules of the library that the file imports from.
     // projects #the-standard-library
     imported: HashSet<&'static str>,
@@ -724,16 +724,16 @@ impl Names {
         self.inside_class.insert(function, class);
     }
 
-    pub(super) fn export(&mut self, library: &'static str, name: Symbol, exported: Exported) {
-        self.exports.insert((library, name), exported);
+    pub(super) fn export(&mut self, module: &str, name: Symbol, exported: Exported) {
+        self.exports.insert((module.to_owned(), name), exported);
     }
 
     pub(super) fn end_program_with(&mut self, exit: FunctionId) {
         self.exit = Some(exit);
     }
 
-    pub(super) fn exported(&self, library: &'static str, name: Symbol) -> Option<Exported> {
-        self.exports.get(&(library, name)).copied()
+    pub(super) fn exported(&self, module: &str, name: Symbol) -> Option<Exported> {
+        self.exports.get(&(module.to_owned(), name)).copied()
     }
 
     pub(super) fn import(&mut self, library: &'static str) {
