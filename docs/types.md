@@ -831,7 +831,11 @@ interface Reading {
   end. `pop()` gives the last element, or `null` for an array with none.
 - **An array is owned like an object.** It moves when it is stored or
   given to a `let`, it is lent to a function that reads or changes it, and
-  `clone()` copies it with every array inside it. For the ownership rules
+  `clone()` copies it with every array inside it. An array owns its
+  elements: an object or an array with a name that is written between
+  `[` and `]` moves into the new array, as it moves into a field, and
+  using the name afterwards is `used-after-move`. `[user.clone()]` puts
+  a copy in and leaves `user` alone. For the ownership rules
   all the elements of an array are one place: taking one object out of an
   array uses the array up, and a `const` declared with `a[i]` borrows from
   the array, which cannot change while that name is in use.
