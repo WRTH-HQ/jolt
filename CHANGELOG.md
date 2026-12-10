@@ -3,6 +3,28 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.25
+
+Six corners of the ownership rules are closed. A `const` of a wider type
+(`const maybe: User? = user`) or of a picked object (`const chosen = first
+? a : b`) owns the object, an `own` parameter can be given a new object, a
+function that calls itself can return a borrow, and a `switch` that covers
+every value no longer counts as one that may match no case. Two cases that
+were `not-built-yet` are now real errors: a parameter that a function both
+keeps and returns, and an object that a later argument or an assigned
+value can replace before it is used.
+
+feat:
+- close six corners of the ownership rules (0a143aa)
+
+test:
+- owning names, own parameters, replaced objects (cb10095)
+- a const of a picked object is built (17813d8)
+
+docs:
+- names that own, and objects replaced before use (374f67c)
+- ownership corners closed (c9dad2e)
+
 ## v0.2.24
 
 `let b = a` is now accepted for an object inside a function: the object
