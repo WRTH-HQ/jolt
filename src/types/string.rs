@@ -1,10 +1,10 @@
-//! The rules for strings: their literals, template strings, and joining
-//! with `+`.
+//! The rules for strings: their literals, template strings, joining
+//! with `+`, and their methods.
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::literal::{self, EscapeKind, InvalidEscape};
 use crate::source::Span;
-use crate::syntax::{BinaryOp, Expr, ExprId, Name};
+use crate::syntax::{Argument, BinaryOp, Expr, ExprId, Name};
 
 use super::checker::{Body, Checker};
 use super::expression::Side;
@@ -53,7 +53,7 @@ impl Checker<'_> {
             span,
             label,
             format,
-        }) = self.written_text(first).format
+        }) = self.written_text(first, FORMATS).format
         else {
             return;
         };
@@ -73,23 +73,158 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic.with_help(help));
     }
 
-    /// What the text that `id` joins or chooses can be.
-    fn written_text(&self, id: ExprId) -> WrittenText {
+    /// Reports a `$&` or the like in the text written as what `replace`
+    /// or `replaceAll` puts in: it is put in as it is, and the same call
+    /// written for Node would put a part of the string in its place. The
+    /// text may be joined from pieces written in the call, or chosen from
+    /// them with `? :`.
+    // types #strings
+    fn no_pattern_in_replacement(&mut self, method: &str, replacement: ExprId) {
+        let Some(Format {
+            span,
+            label,
+            format,
+        }) = self.written_text(replacement, PATTERNS).format
+        else {
+            return;
+        };
+        let help = if format == "$$" {
+            format!("write one `$`: `{method}` puts in each `$` of the text")
+        } else {
+            "join the text you mean into the replacement with `${}`, between backticks".to_owned()
+        };
+        let diagnostic = Diagnostic::new(
+            ErrorName::PatternInReplacement,
+            format!("`{method}` puts in `{format}` as it is, and no text takes its place"),
+            span,
+            label.to_owned(),
+        );
+        self.diagnostics.push(diagnostic.with_help(help));
+    }
+
+    /// Whether `id`, a value of the type `found`, is a string where its
+    /// characters are gone through or a method of strings is called on
+    /// it. One of a fixed set of strings is used as the string it is.
+    pub(super) fn used_as_string(&mut self, id: ExprId, found: Type) -> bool {
+        match self.resolve(found) {
+            Type::String => true,
+            Type::StringSet(_) => {
+                self.conversions.insert(id, Type::String);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The type of `object.name` where `object` is a string: its size in
+    /// bytes.
+    // types #strings
+    pub(super) fn string_member(&mut self, name: Name) -> Type {
+        let text = self.tree.text(name.symbol);
+        match text {
+            "byteLength" => Type::Number,
+            "length" => {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::UnknownMember,
+                        "a string has no `length`".to_owned(),
+                        name.span,
+                        "not a field of a string".to_owned(),
+                    )
+                    .with_help(
+                        "`byteLength` is the number of bytes; to count the characters, go \
+                         through them with `for...of`"
+                            .to_owned(),
+                    ),
+                );
+                Type::Error
+            }
+            "start" | "end" => self.unbuilt(name.span, "positions in a string"),
+            _ => {
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::UnknownMember,
+                    format!("a string has no field `{text}`"),
+                    name.span,
+                    "a string has `byteLength` and its methods".to_owned(),
+                ));
+                Type::Error
+            }
+        }
+    }
+
+    /// The type of the call `id` of `object.name(args)` where `object` is
+    /// a string. `None` when `object` is no string, with it checked.
+    // types #strings
+    pub(super) fn string_method_call(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        (object, name): (ExprId, Name),
+        args: &[Argument],
+    ) -> Option<Type> {
+        let found = self.exprs.get(&object).copied()?;
+        if !self.used_as_string(object, found) {
+            return None;
+        }
+        let text = self.tree.text(name.symbol);
+        let (string, number) = (Type::String, Type::Number);
+        // What the method takes, how many of the last of those may be
+        // left out, and what it gives.
+        let (params, optional, result): (&[Type], usize, Type) = match text {
+            "includes" | "startsWith" | "endsWith" => (&[string], 0, Type::Boolean),
+            "trim" | "trimStart" | "trimEnd" | "toUpperCase" | "toLowerCase" => (&[], 0, string),
+            "repeat" | "first" | "last" => (&[number], 0, string),
+            "padStart" | "padEnd" => (&[number, string], 1, string),
+            "replace" | "replaceAll" => (&[string, string], 0, string),
+            "split" => (&[string], 0, self.array_of(string)),
+            _ => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                return Some(self.no_string_method(name));
+            }
+        };
+        self.library_arguments(body, id, name, params, optional, args);
+        if let ("replace" | "replaceAll", [_, replacement]) = (text, args) {
+            self.no_pattern_in_replacement(text, replacement.value);
+        }
+        Some(result)
+    }
+
+    /// Reports a call of `name` on a string, which has no such method
+    /// yet or at all.
+    fn no_string_method(&mut self, name: Name) -> Type {
+        let text = self.tree.text(name.symbol);
+        if let "indexOf" | "lastIndexOf" | "slice" | "charAt" | "next" | "prev" = text {
+            return self.unbuilt(name.span, "positions in a string");
+        }
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::UnknownMember,
+            format!("a string has no method `{text}`"),
+            name.span,
+            "not a method of a string".to_owned(),
+        ));
+        Type::Error
+    }
+
+    /// What the text that `id` joins or chooses can be, as far as
+    /// `marks` go.
+    fn written_text(&self, id: ExprId, marks: Marks) -> WrittenText {
         let tree = self.tree;
         match tree.expr(id) {
             Expr::String(symbol) => {
                 let written = tree.text(*symbol);
                 let text = literal::string(written).unwrap_or_default();
-                WrittenText::piece(tree.expr_span(id), written, &text)
+                WrittenText::piece(tree.expr_span(id), written, &text, marks)
             }
             Expr::Template { strings, values } => {
-                let mut joined = WrittenText::piece(tree.expr_span(id), "", "");
+                let mut joined = WrittenText::piece(tree.expr_span(id), "", "", marks);
                 for (index, piece) in strings.iter().enumerate() {
                     let written = tree.text(piece.symbol);
                     let text = literal::template_piece(written).unwrap_or_default();
-                    joined = joined.then(WrittenText::piece(piece.span, written, &text));
+                    joined = joined.then(WrittenText::piece(piece.span, written, &text, marks));
                     if let Some(&value) = values.get(index) {
-                        joined = joined.then(self.written_text(value));
+                        joined = joined.then(self.written_text(value, marks));
                     }
                 }
                 joined
@@ -98,11 +233,15 @@ impl Checker<'_> {
                 op: BinaryOp::Add,
                 left,
                 right,
-            } => self.written_text(*left).then(self.written_text(*right)),
+            } => self
+                .written_text(*left, marks)
+                .then(self.written_text(*right, marks)),
             Expr::Conditional {
                 then, otherwise, ..
-            } => self.written_text(*then).or(self.written_text(*otherwise)),
-            _ => WrittenText::default(),
+            } => self
+                .written_text(*then, marks)
+                .or(self.written_text(*otherwise, marks)),
+            _ => WrittenText::not_written(marks),
         }
     }
 
@@ -212,24 +351,37 @@ struct Format {
 }
 
 /// What text written in the code can be, as far as a `%d` or the like
-/// goes. The default is a value that is not written out.
-#[derive(Default)]
+/// goes.
 struct WrittenText {
     /// The first `%d` or the like in it.
     format: Option<Format>,
+    /// The first character of a `%d` or the like.
+    mark: char,
     /// The second characters of a `%d` or the like that the text can start
     /// with, each with the piece that has it.
     starts: Vec<(char, Span)>,
-    /// The pieces the text can end in, where that piece ends with a `%`.
-    percents: Vec<Span>,
+    /// The pieces the text can end in, where that piece ends with the
+    /// mark.
+    marks: Vec<Span>,
     can_be_empty: bool,
 }
 
 impl WrittenText {
+    /// A value that is not written out.
+    fn not_written(marks: Marks) -> Self {
+        Self {
+            format: None,
+            mark: marks.mark,
+            starts: Vec::new(),
+            marks: Vec::new(),
+            can_be_empty: false,
+        }
+    }
+
     /// One piece at `span`: `written` as the code has it, with its
     /// escapes, and the `text` it stands for.
-    fn piece(span: Span, written: &str, text: &str) -> Self {
-        let format = format_at(text).map(|at| {
+    fn piece(span: Span, written: &str, text: &str, marks: Marks) -> Self {
+        let format = marks.first_in(text).map(|at| {
             let format = &text[at..at + 2];
             let (span, label) = match written.find(format) {
                 Some(found) => {
@@ -244,11 +396,17 @@ impl WrittenText {
                 format: format.to_owned(),
             }
         });
-        let start = text.chars().next().filter(|start| LETTERS.contains(*start));
+        let start = text.chars().next();
+        let start = start.filter(|start| marks.after.contains(*start));
         Self {
             format,
+            mark: marks.mark,
             starts: start.map(|start| (start, span)).into_iter().collect(),
-            percents: text.ends_with('%').then_some(span).into_iter().collect(),
+            marks: text
+                .ends_with(marks.mark)
+                .then_some(span)
+                .into_iter()
+                .collect(),
             can_be_empty: text.is_empty(),
         }
     }
@@ -256,11 +414,11 @@ impl WrittenText {
     /// This text with `next` joined to its end.
     fn then(mut self, mut next: Self) -> Self {
         let across = || {
-            let (&percent, &(letter, start)) = (self.percents.first()?, next.starts.first()?);
+            let (&mark, &(letter, start)) = (self.marks.first()?, next.starts.first()?);
             Some(Format {
-                span: Span::new(percent.start, start.end),
+                span: Span::new(mark.start, start.end),
                 label: "joined, this text holds it",
-                format: format!("%{letter}"),
+                format: format!("{}{letter}", self.mark),
             })
         };
         let format = self.format.take().or_else(across).or(next.format.take());
@@ -268,12 +426,13 @@ impl WrittenText {
             self.starts.append(&mut next.starts);
         }
         if next.can_be_empty {
-            next.percents.append(&mut self.percents);
+            next.marks.append(&mut self.marks);
         }
         Self {
             format,
+            mark: self.mark,
             starts: self.starts,
-            percents: next.percents,
+            marks: next.marks,
             can_be_empty: self.can_be_empty && next.can_be_empty,
         }
     }
@@ -281,26 +440,46 @@ impl WrittenText {
     /// This text or `other`, whichever a `? :` chooses.
     fn or(mut self, mut other: Self) -> Self {
         self.starts.append(&mut other.starts);
-        self.percents.append(&mut other.percents);
+        self.marks.append(&mut other.marks);
         Self {
             format: self.format.or(other.format),
+            mark: self.mark,
             starts: self.starts,
-            percents: self.percents,
+            marks: self.marks,
             can_be_empty: self.can_be_empty || other.can_be_empty,
         }
     }
 }
 
-/// The characters that make a `%` say how the next argument is written,
-/// and the `%` of `%%`.
-const LETTERS: &str = "sdifjoOc%";
+/// Two characters that stand for something else in text that JavaScript
+/// is handed: a mark, and one of the characters that give it a meaning.
+#[derive(Clone, Copy)]
+struct Marks {
+    mark: char,
+    after: &'static str,
+}
 
-/// Where the first `%d` or the like starts in `text`: a `%` and a letter
-/// that says how the next argument is written, or `%%`.
-fn format_at(text: &str) -> Option<usize> {
-    let is_format = |at: &usize| {
-        let after = text[at + 1..].chars().next();
-        after.is_some_and(|after| LETTERS.contains(after))
-    };
-    text.match_indices('%').map(|(at, _)| at).find(is_format)
+/// A `%` and a letter that says how the next argument of `console.log` is
+/// written, or `%%`.
+const FORMATS: Marks = Marks {
+    mark: '%',
+    after: "sdifjoOc%",
+};
+
+/// A `$` and what makes it stand for a part of the string that `replace`
+/// is called on, or `$$`.
+const PATTERNS: Marks = Marks {
+    mark: '$',
+    after: "$&`'",
+};
+
+impl Marks {
+    /// Where the first of them starts in `text`.
+    fn first_in(self, text: &str) -> Option<usize> {
+        let is_one = |at: &usize| {
+            let after = text[at + 1..].chars().next();
+            after.is_some_and(|after| self.after.contains(after))
+        };
+        text.match_indices(self.mark).map(|(at, _)| at).find(is_one)
+    }
 }

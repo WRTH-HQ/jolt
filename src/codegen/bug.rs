@@ -12,6 +12,7 @@ pub(super) enum Bug {
     ShiftTooFar,
     NullValue,
     IndexOutOfRange,
+    InvalidCount,
 }
 
 impl Bug {
@@ -24,6 +25,7 @@ impl Bug {
             Self::ShiftTooFar => "shift-too-far",
             Self::NullValue => "null-value",
             Self::IndexOutOfRange => "index-out-of-range",
+            Self::InvalidCount => "invalid-count",
         }
     }
 

@@ -1,15 +1,18 @@
 //! LLVM code for strings: the ones a program is written with, the ones it
 //! puts together, and the count of the places that hold each.
 
-use inkwell::IntPredicate;
 use inkwell::module::Linkage;
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerValue};
+use inkwell::values::{
+    BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, IntValue, PointerValue,
+};
+use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 use crate::literal;
-use crate::syntax::{BinaryOp, Expr, ExprId};
+use crate::syntax::{Argument, BinaryOp, Expr, ExprId, Name, PatternId, StmtId};
 use crate::types::Type;
 
-use super::generator::{Built, Generator, Writers};
+use super::bug::Bug;
+use super::generator::{Breakable, Built, Generator, StringMethods, Writers};
 
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn string_literal(&mut self, literal: &str) -> Built<BasicValueEnum<'ctx>> {
@@ -159,7 +162,259 @@ impl<'ctx> Generator<'ctx, '_> {
         self.finish(text)
     }
 
-    fn new_text(&mut self) -> Built<PointerValue<'ctx>> {
+    /// Writes `object.byteLength` for a string.
+    // types #strings
+    pub(super) fn byte_length(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
+        let string = self.value(object)?;
+        let [_, length] = self.string_parts(string)?;
+        let number = self.context.f64_type();
+        let length =
+            self.builder
+                .build_unsigned_int_to_float(length.into_int_value(), number, "length")?;
+        self.release(string, Type::String)?;
+        Ok(length.into())
+    }
+
+    /// Writes the call `id` of `object.name(args)`, a method of a string.
+    // types #strings
+    pub(super) fn string_method(
+        &mut self,
+        id: ExprId,
+        object: ExprId,
+        name: Name,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let span = self.tree.expr_span(id);
+        let string = self.value(object)?;
+        let mut given = Vec::new();
+        for argument in args {
+            given.push(self.value(argument.value)?);
+        }
+        let [start, length] = self.string_parts(string)?;
+        let byte = self.context.i8_type();
+        let flag = |value: u64| BasicMetadataValueEnum::from(byte.const_int(value, false));
+        let StringMethods {
+            includes,
+            starts_with,
+            ends_with,
+            trim,
+            cased,
+            repeat,
+            first,
+            pad,
+            replace,
+            ..
+        } = self.runtime.string_methods;
+        let method = self.tree.text(name.symbol);
+        let result = match (method, given.as_slice()) {
+            ("includes" | "startsWith" | "endsWith", &[searched]) => {
+                let asked = match method {
+                    "includes" => includes,
+                    "startsWith" => starts_with,
+                    _ => ends_with,
+                };
+                let [searched, searched_length] = self.string_parts(searched)?;
+                let args = [start, length, searched, searched_length];
+                let call = self.builder.build_call(asked, &args, "answer")?;
+                let answer = call
+                    .try_as_basic_value()
+                    .expect_basic("the runtime answers with a byte");
+                // The runtime answers 1 for yes and 0 for no.
+                let answer = self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    answer.into_int_value(),
+                    byte.const_zero(),
+                    "answer",
+                )?;
+                answer.into()
+            }
+            ("trim", []) => self.string_given(trim, &[start, length, flag(0)])?,
+            ("trimStart", []) => self.string_given(trim, &[start, length, flag(1)])?,
+            ("trimEnd", []) => self.string_given(trim, &[start, length, flag(2)])?,
+            ("toLowerCase", []) => self.string_given(cased, &[start, length, flag(0)])?,
+            ("toUpperCase", []) => self.string_given(cased, &[start, length, flag(1)])?,
+            ("repeat", &[count]) => {
+                let number = self.context.f64_type();
+                let count = count.into_float_value();
+                let not_below = self.builder.build_float_compare(
+                    FloatPredicate::UGE,
+                    count,
+                    number.const_zero(),
+                    "not_below",
+                )?;
+                let ends = self.ends(count)?;
+                let fine = self.builder.build_and(not_below, ends, "fine")?;
+                let what = "`repeat` was given a count below zero or `Infinity`";
+                self.guard(fine, Bug::InvalidCount, span, what)?;
+                self.string_given(repeat, &[start, length, count.into()])?
+            }
+            ("first" | "last", &[count]) => {
+                let from_end = flag(u64::from(method == "last"));
+                self.string_given(first, &[start, length, count.into(), from_end])?
+            }
+            ("padStart" | "padEnd", &[target, ..]) => {
+                let target = target.into_float_value();
+                let ends = self.ends(target)?;
+                let what = format!("`{method}` was given `Infinity` as the length");
+                self.guard(ends, Bug::InvalidCount, span, &what)?;
+                let fill = match given.get(1) {
+                    Some(&fill) => fill,
+                    None => self.string_constant(" ")?,
+                };
+                let [fill, fill_length] = self.string_parts(fill)?;
+                let at_end = flag(u64::from(method == "padEnd"));
+                let args = [start, length, target.into(), fill, fill_length, at_end];
+                self.string_given(pad, &args)?
+            }
+            ("replace" | "replaceAll", &[from, to]) => {
+                let [from, from_length] = self.string_parts(from)?;
+                let [to, to_length] = self.string_parts(to)?;
+                let every = flag(u64::from(method == "replaceAll"));
+                let args = [start, length, from, from_length, to, to_length, every];
+                self.string_given(replace, &args)?
+            }
+            ("split", &[separator]) => {
+                let ty = self.types.of(id);
+                let pointer = self.context.ptr_type(AddressSpace::default());
+                let made = self.room_of(pointer)?;
+                self.builder.build_store(made, pointer.const_null())?;
+                let pieces = self.pieces(string, separator)?;
+                let function = self.function();
+                let test = self.context.append_basic_block(function, "test");
+                let piece = self.context.append_basic_block(function, "piece");
+                let end = self.context.append_basic_block(function, "end");
+                self.builder.build_unconditional_branch(test)?;
+                self.builder.position_at_end(test);
+                let next = self.next_piece(&pieces)?;
+                self.builder.build_conditional_branch(next, piece, end)?;
+                self.builder.position_at_end(piece);
+                let found = self
+                    .builder
+                    .build_load(self.string_type, pieces.piece, "piece")?;
+                self.push(made, ty, found)?;
+                self.builder.build_unconditional_branch(test)?;
+                self.builder.position_at_end(end);
+                self.builder.build_load(pointer, made, "pieces")?
+            }
+            _ => unreachable!("the checker accepts only the methods that are built"),
+        };
+        self.release(string, Type::String)?;
+        for (argument, value) in args.iter().zip(given) {
+            self.release(value, self.types.used_as(argument.value))?;
+        }
+        Ok(result)
+    }
+
+    /// Whether `number` is not `Infinity`.
+    fn ends(&mut self, number: FloatValue<'ctx>) -> Built<IntValue<'ctx>> {
+        let infinity = self.context.f64_type().const_float(f64::INFINITY);
+        self.builder
+            .build_float_compare(FloatPredicate::UNE, number, infinity, "ends")
+    }
+
+    /// Calls a function of the runtime that writes a string to the place
+    /// it is passed after `args`, and gives that string.
+    fn string_given(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[BasicMetadataValueEnum<'ctx>],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let result = self.room(Type::String)?;
+        let args = [args, &[result.into()]].concat();
+        self.builder.build_call(function, &args, "")?;
+        self.builder.build_load(self.string_type, result, "given")
+    }
+
+    /// Gets ready to go through the pieces of `string` that `separator`
+    /// stands between, or through its characters when the separator has
+    /// no bytes.
+    fn pieces(
+        &mut self,
+        string: BasicValueEnum<'ctx>,
+        separator: BasicValueEnum<'ctx>,
+    ) -> Built<Pieces<'ctx>> {
+        let [start, length] = self.string_parts(string)?;
+        let [separator, separator_length] = self.string_parts(separator)?;
+        let at = self.room_of(self.size_type)?;
+        self.builder.build_store(at, self.size_type.const_zero())?;
+        let piece = self.room(Type::String)?;
+        Ok(Pieces {
+            args: [
+                start,
+                length,
+                separator,
+                separator_length,
+                at.into(),
+                piece.into(),
+            ],
+            piece,
+        })
+    }
+
+    /// Moves on to the next of `pieces`, which is then held at the place
+    /// for it, and gives whether there was one.
+    fn next_piece(&mut self, pieces: &Pieces<'ctx>) -> Built<IntValue<'ctx>> {
+        let split_next = self.runtime.string_methods.split_next;
+        let call = self.builder.build_call(split_next, &pieces.args, "more")?;
+        let more = call
+            .try_as_basic_value()
+            .expect_basic("`jolt_string_split_next` returns a byte");
+        let zero = self.context.i8_type().const_zero();
+        self.builder
+            .build_int_compare(IntPredicate::NE, more.into_int_value(), zero, "more")
+    }
+
+    /// Writes `for (const name of iterable) body` where `iterable` is a
+    /// string: the variable is each of its characters in turn.
+    // types #strings
+    pub(super) fn for_of_string(
+        &mut self,
+        pattern: PatternId,
+        iterable: ExprId,
+        body: StmtId,
+    ) -> Built<()> {
+        let variable = self.names.binding(pattern);
+        let variable = variable.expect("the checker accepts only a named loop variable");
+        // The loop holds the string it goes through, which the variable
+        // it came from may stop holding in the body.
+        self.enter();
+        let string = self.value(iterable)?;
+        let held = self.room(Type::String)?;
+        self.builder.build_store(held, string)?;
+        self.own(held, Type::String);
+        let every_character = self.string_constant("")?;
+        let pieces = self.pieces(string, every_character)?;
+        let function = self.function();
+        let test = self.context.append_basic_block(function, "test");
+        let round = self.context.append_basic_block(function, "round");
+        let end = self.context.append_basic_block(function, "end");
+        self.builder.build_unconditional_branch(test)?;
+
+        self.builder.position_at_end(test);
+        let next = self.next_piece(&pieces)?;
+        self.builder.build_conditional_branch(next, round, end)?;
+
+        self.builder.position_at_end(round);
+        self.breakables.push(Breakable {
+            next: Some(test),
+            end,
+            depth: self.scopes.len(),
+        });
+        self.enter();
+        self.variables.insert(variable, pieces.piece);
+        self.own(pieces.piece, Type::String);
+        self.stmt(body)?;
+        self.leave()?;
+        self.breakables.pop();
+        if !self.ended() {
+            self.builder.build_unconditional_branch(test)?;
+        }
+
+        self.builder.position_at_end(end);
+        self.leave()
+    }
+
+    pub(super) fn new_text(&mut self) -> Built<PointerValue<'ctx>> {
         let call = self
             .builder
             .build_call(self.runtime.text_new, &[], "text")?;
@@ -206,7 +461,7 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    fn finish(&mut self, text: PointerValue<'ctx>) -> Built<BasicValueEnum<'ctx>> {
+    pub(super) fn finish(&mut self, text: PointerValue<'ctx>) -> Built<BasicValueEnum<'ctx>> {
         let result = self.room(Type::String)?;
         let finish = self.runtime.text_finish;
         self.builder
@@ -293,4 +548,12 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_call(writer, &args, "")?;
         Ok(())
     }
+}
+
+/// The pieces of a string as the runtime gives them one by one.
+struct Pieces<'ctx> {
+    /// What `jolt_string_split_next` is passed for the next piece.
+    args: [BasicMetadataValueEnum<'ctx>; 6],
+    /// Where the piece it gave last is held.
+    piece: PointerValue<'ctx>,
 }

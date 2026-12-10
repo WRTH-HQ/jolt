@@ -1181,7 +1181,11 @@ impl Checker<'_> {
                 // types #arrays-map-and-set
                 None => match self.array_method_call(body, id, (*object, *name), callee, args) {
                     Some(ty) => ty,
-                    None => self.unbuilt(name.span, "fields and methods"),
+                    // types #strings
+                    None => match self.string_method_call(body, id, (*object, *name), args) {
+                        Some(ty) => ty,
+                        None => self.unbuilt(name.span, "fields and methods"),
+                    },
                 },
             },
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
@@ -1381,14 +1385,50 @@ impl Checker<'_> {
             .map_or(0, |last| last + 1);
         if !(needed..=params.len()).contains(&args.len()) {
             let taken = needed..=params.len();
-            self.wrong_argument_count(span, (name, declared), args, taken);
+            self.wrong_argument_count(span, (name, Some(declared)), args, taken);
+        }
+    }
+
+    /// Checks what the call `id` passes to `name`, a method the language
+    /// has of its own that takes `params`, the last `optional` of which
+    /// may be left out.
+    pub(super) fn library_arguments(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        name: Name,
+        params: &[Type],
+        optional: usize,
+        args: &[Argument],
+    ) {
+        let method = format!("`{}`", self.tree.text(name.symbol));
+        for (index, argument) in args.iter().enumerate() {
+            if argument.spread {
+                let span = self.tree.expr_span(argument.value);
+                self.unbuilt(span, "arguments spread from an array");
+            }
+            match params.get(index) {
+                Some(&param) if !argument.spread => {
+                    self.expect(body, argument.value, param, |described| {
+                        (name.span, format!("{method} takes {described} here"))
+                    });
+                }
+                _ => {
+                    self.value(body, argument.value);
+                }
+            }
+        }
+        let taken = params.len() - optional..=params.len();
+        if !taken.contains(&args.len()) {
+            let span = self.tree.expr_span(id);
+            self.wrong_argument_count(span, (&method, None), args, taken);
         }
     }
 
     fn wrong_argument_count(
         &mut self,
         span: Span,
-        (name, declared_at): (&str, Span),
+        (name, declared_at): (&str, Option<Span>),
         args: &[Argument],
         taken: RangeInclusive<usize>,
     ) {
@@ -1434,6 +1474,10 @@ impl Checker<'_> {
             place,
             label,
         );
+        let Some(declared_at) = declared_at else {
+            self.diagnostics.push(diagnostic);
+            return;
+        };
         let mut declared = format!(
             "{name} is declared with {}",
             counted(wanted, "parameter", "parameters")

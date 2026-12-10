@@ -193,6 +193,23 @@ impl Checker<'_> {
         match (element, self.resolve(found)) {
             (Some(element), _) => self.narrowed(body, id, element),
             (None, Type::Error) => Type::Error,
+            // types #strings
+            (None, Type::String) => {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        "a character of a string is not read by its number".to_owned(),
+                        span,
+                        "a string is not indexed".to_owned(),
+                    )
+                    .with_help(
+                        "`for...of` goes through the characters, and `first(n)` gives the \
+                         first `n` of them"
+                            .to_owned(),
+                    ),
+                );
+                Type::Error
+            }
             (None, found) => {
                 let described = self.described(found);
                 self.diagnostics.push(Diagnostic::new(
@@ -295,6 +312,29 @@ impl Checker<'_> {
                 };
                 (effect, self.optional(element))
             }
+            // The elements as one string, with the text of `args`, or
+            // a comma, between them.
+            "join" => {
+                self.library_arguments(body, id, name, &[Type::String], 1, args);
+                let has_text = matches!(
+                    self.resolve(element),
+                    Type::String | Type::Number | Type::F32 | Type::Integer(_) | Type::Boolean
+                );
+                if !has_text {
+                    let described = self.described(found);
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        format!(
+                            "`join` takes an array of strings, numbers or `boolean`s, and \
+                             this is {described}"
+                        ),
+                        name.span,
+                        "the elements have no text".to_owned(),
+                    ));
+                    return Some(Type::Error);
+                }
+                return Some(Type::String);
+            }
             _ => {
                 for argument in args {
                     self.value(body, argument.value);
@@ -316,15 +356,18 @@ impl Checker<'_> {
         let element = match (self.element_of(found), self.resolve(found)) {
             (Some(element), _) => element,
             (None, Type::Error) => Type::Error,
+            // types #strings
+            (None, found) if self.used_as_string(iterable, found) => Type::String,
             (None, found) => {
                 let described = self.described(found);
                 self.diagnostics.push(Diagnostic::new(
                     ErrorName::InvalidOperand,
                     format!(
-                        "`for...of` goes through the elements of an array, and this is {described}"
+                        "`for...of` goes through the elements of an array or the characters \
+                         of a string, and this is {described}"
                     ),
                     span,
-                    format!("{described} has no elements to go through"),
+                    format!("{described} has nothing to go through"),
                 ));
                 Type::Error
             }

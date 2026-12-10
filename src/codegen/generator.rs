@@ -106,6 +106,7 @@ pub(super) struct Runtime<'ctx> {
     pub string_compare: FunctionValue<'ctx>,
     pub string_retain: FunctionValue<'ctx>,
     pub string_release: FunctionValue<'ctx>,
+    pub string_methods: StringMethods<'ctx>,
     // ownership #6
     pub array_length: FunctionValue<'ctx>,
     pub array_elements: FunctionValue<'ctx>,
@@ -124,6 +125,21 @@ pub(super) struct Runtime<'ctx> {
     pub panic: FunctionValue<'ctx>,
     pub failed: FunctionValue<'ctx>,
     pub end: FunctionValue<'ctx>,
+}
+
+/// The runtime's functions behind the methods of strings.
+// types #strings
+pub(super) struct StringMethods<'ctx> {
+    pub includes: FunctionValue<'ctx>,
+    pub starts_with: FunctionValue<'ctx>,
+    pub ends_with: FunctionValue<'ctx>,
+    pub trim: FunctionValue<'ctx>,
+    pub cased: FunctionValue<'ctx>,
+    pub repeat: FunctionValue<'ctx>,
+    pub first: FunctionValue<'ctx>,
+    pub pad: FunctionValue<'ctx>,
+    pub replace: FunctionValue<'ctx>,
+    pub split_next: FunctionValue<'ctx>,
 }
 
 /// A group of the runtime's functions that do one thing with the text of a
@@ -253,6 +269,51 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             }
         };
         let one_pointer = nothing.fn_type(&[pointer.into()], false);
+        let string_methods = {
+            let string: [BasicMetadataTypeEnum<'ctx>; 2] = [pointer.into(), size_type.into()];
+            let giving = |name: &str, between: &[BasicMetadataTypeEnum<'ctx>]| {
+                let params = [&string, between, &[pointer.into()]].concat();
+                declare(name, nothing.fn_type(&params, false))
+            };
+            let asking = |name: &str| declare(name, byte.fn_type(&two_strings, false));
+            StringMethods {
+                includes: asking("jolt_string_includes"),
+                starts_with: asking("jolt_string_starts_with"),
+                ends_with: asking("jolt_string_ends_with"),
+                trim: giving("jolt_string_trim", &[byte.into()]),
+                cased: giving("jolt_string_cased", &[byte.into()]),
+                repeat: giving("jolt_string_repeat", &[number.into()]),
+                first: giving("jolt_string_first", &[number.into(), byte.into()]),
+                pad: giving(
+                    "jolt_string_pad",
+                    &[number.into(), pointer.into(), size_type.into(), byte.into()],
+                ),
+                replace: giving(
+                    "jolt_string_replace",
+                    &[
+                        pointer.into(),
+                        size_type.into(),
+                        pointer.into(),
+                        size_type.into(),
+                        byte.into(),
+                    ],
+                ),
+                split_next: declare(
+                    "jolt_string_split_next",
+                    byte.fn_type(
+                        &[
+                            pointer.into(),
+                            size_type.into(),
+                            pointer.into(),
+                            size_type.into(),
+                            pointer.into(),
+                            pointer.into(),
+                        ],
+                        false,
+                    ),
+                ),
+            }
+        };
         let stream = context.i32_type();
         let to_stream = nothing.fn_type(&[stream.into()], false);
         let runtime = Runtime {
@@ -293,6 +354,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ),
             string_retain: declare("jolt_string_retain", one_pointer),
             string_release: declare("jolt_string_release", one_pointer),
+            string_methods,
             array_length: declare(
                 "jolt_array_length",
                 size_type.fn_type(&[pointer.into()], false),

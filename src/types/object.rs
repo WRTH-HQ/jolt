@@ -600,6 +600,10 @@ impl Checker<'_> {
         if self.element_of(ty).is_some() {
             return self.array_member(ty, name);
         }
+        // types #strings
+        if self.used_as_string(object, ty) {
+            return self.string_member(name);
+        }
         // types #optional
         if let Some(&reached) = self.chains.get(&object)
             && !matches!(self.resolve(reached), Type::Optional(_))

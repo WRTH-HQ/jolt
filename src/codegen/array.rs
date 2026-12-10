@@ -134,7 +134,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Adds `value` as the last element of the array of the type `ty`
     /// that the variable at `place` holds.
-    fn push(
+    pub(super) fn push(
         &mut self,
         place: PointerValue<'ctx>,
         ty: Type,
@@ -340,6 +340,33 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.retain(held, ty)?;
                 self.copied(held, ty)?
             }
+            "join" => {
+                let between = match args {
+                    [between] => self.value(between.value)?,
+                    _ => self.string_constant(",")?,
+                };
+                let [between_start, between_length] = self.string_parts(between)?;
+                let text = self.new_text()?;
+                let size = self.size_type;
+                // Nothing goes in front of the first element: the text
+                // between two is added with no bytes there.
+                let length_added = self.room_of(size)?;
+                self.builder.build_store(length_added, size.const_zero())?;
+                let block = self.builder.build_load(pointer, place, "array")?;
+                let text_add = self.runtime.text_add;
+                self.show_elements(block, ty, |generator, held, element| {
+                    let added = generator.builder.build_load(size, length_added, "added")?;
+                    let add_string = text_add.string;
+                    let args = [text.into(), between_start, added.into()];
+                    generator.builder.build_call(add_string, &args, "")?;
+                    generator
+                        .builder
+                        .build_store(length_added, between_length.into_int_value())?;
+                    generator.write(text_add, &[text.into()], held, element)
+                })?;
+                self.release(between, Type::String)?;
+                self.finish(text)?
+            }
             _ => unreachable!("the checker accepts only the methods that are built"),
         };
         self.release_temporary(temporary)?;
@@ -408,6 +435,10 @@ impl<'ctx> Generator<'ctx, '_> {
         iterable: ExprId,
         body: StmtId,
     ) -> Built<()> {
+        // types #strings
+        if self.types.used_as(iterable) == Type::String {
+            return self.for_of_string(pattern, iterable, body);
+        }
         let (_, element) = self.element(self.types.of(iterable));
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let size = self.size_type;

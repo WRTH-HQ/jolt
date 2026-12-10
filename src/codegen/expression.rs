@@ -187,6 +187,10 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Member { object, .. } if matches!(self.types.of(*object), Type::Array(_)) => {
                 self.array_length(*object)?
             }
+            // types #strings
+            Expr::Member { object, .. } if self.types.used_as(*object) == Type::String => {
+                self.byte_length(*object)?
+            }
             Expr::Array(elements) => self.array_written(id, elements)?,
             Expr::Index { .. } => {
                 let kept = self.declared_place(id)?;
@@ -696,6 +700,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 if matches!(self.types.of(*object), Type::Array(_)) =>
             {
                 self.array_method(id, *object, *name, args)
+            }
+            // types #strings
+            Expr::Member { object, name, .. }
+                if self.types.used_as(*object) == Type::String
+                    && self.tree.text(name.symbol) != "clone" =>
+            {
+                Ok(Some(self.string_method(id, *object, *name, args)?))
             }
             Expr::Member { object, .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];

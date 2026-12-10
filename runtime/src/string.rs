@@ -45,8 +45,60 @@ fn layout(size: usize) -> Layout {
     Layout::from_size_align(size, mem::align_of::<Header>()).expect("a string fits in memory")
 }
 
+/// A string of one ASCII character, with its header in front as every
+/// string has.
+#[repr(C)]
+struct Single {
+    header: Header,
+    byte: u8,
+}
+
+/// The strings of one ASCII character, so that none is ever made at run
+/// time.
+static SINGLES: [Single; 128] = {
+    let mut singles = [const {
+        Single {
+            header: Header {
+                count: AtomicUsize::new(0),
+                size: 1,
+            },
+            byte: 0,
+        }
+    }; 128];
+    let mut code = 0;
+    while code < singles.len() {
+        singles[code].byte = code as u8;
+        code += 1;
+    }
+    singles
+};
+
+/// The string that holds one character.
+pub(crate) fn character(character: char) -> JoltString {
+    if let Some(single) = SINGLES.get(character as usize) {
+        return JoltString {
+            start: ptr::from_ref(&single.byte),
+            length: 1,
+        };
+    }
+    new(character.encode_utf8(&mut [0; 4]).as_bytes())
+}
+
+/// The string of `length` bytes that starts at `start`, held by one place
+/// more.
+///
+/// # Safety
+///
+/// `start` must be the start of a string of `length` bytes that has not
+/// been freed.
+pub(crate) unsafe fn shared(start: *const u8, length: usize) -> JoltString {
+    // SAFETY: the caller promises `start` is the start of a live string.
+    unsafe { jolt_string_retain(start) };
+    JoltString { start, length }
+}
+
 /// Makes a string that one place holds.
-fn new(bytes: &[u8]) -> JoltString {
+pub(crate) fn new(bytes: &[u8]) -> JoltString {
     if bytes.is_empty() {
         // SAFETY: one past a `Header` is a valid address to hold, and with
         // a length of zero nothing is read from it.
@@ -286,7 +338,7 @@ pub unsafe extern "C" fn jolt_text_finish(text: *mut Text, result: *mut JoltStri
 mod tests {
     use std::slice;
 
-    use super::{jolt_string_compare, jolt_string_release, jolt_string_retain, new};
+    use super::{character, jolt_string_compare, jolt_string_release, jolt_string_retain, new};
 
     // types #strings
     #[test]
@@ -313,6 +365,32 @@ mod tests {
         unsafe {
             jolt_string_release(string.start);
             jolt_string_release(string.start);
+        }
+    }
+
+    // types #strings
+    #[test]
+    fn a_string_of_one_ascii_character_is_never_freed() {
+        let letter = character('a');
+        // SAFETY: the string is part of the program.
+        unsafe {
+            jolt_string_release(letter.start);
+            jolt_string_release(letter.start);
+            assert_eq!(slice::from_raw_parts(letter.start, letter.length), b"a");
+        }
+    }
+
+    // types #strings
+    #[test]
+    fn a_wider_character_is_a_string_of_its_bytes() {
+        let letter = character('é');
+        // SAFETY: the string is live until it is released.
+        unsafe {
+            assert_eq!(
+                slice::from_raw_parts(letter.start, letter.length),
+                "é".as_bytes()
+            );
+            jolt_string_release(letter.start);
         }
     }
 

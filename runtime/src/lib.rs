@@ -13,6 +13,7 @@ mod memory;
 mod number;
 mod show;
 mod string;
+mod string_method;
 
 pub use array::{
     jolt_array_elements, jolt_array_grow, jolt_array_length, jolt_array_release, jolt_array_retain,
@@ -45,4 +46,9 @@ pub use string::{
     jolt_string_retain, jolt_text_add_boolean, jolt_text_add_f32, jolt_text_add_integer,
     jolt_text_add_number, jolt_text_add_string, jolt_text_add_unsigned, jolt_text_finish,
     jolt_text_new,
+};
+pub use string_method::{
+    jolt_string_cased, jolt_string_ends_with, jolt_string_first, jolt_string_includes,
+    jolt_string_pad, jolt_string_repeat, jolt_string_replace, jolt_string_split_next,
+    jolt_string_starts_with, jolt_string_trim,
 };
