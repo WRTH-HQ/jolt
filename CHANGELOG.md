@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.15
+
+A number is read from text with `parse` on its type: `number.parse(text)`
+gives a `number?`, and `i32.parse(text)`, `u8.parse(text, 16)` and the
+other sized types a `T?`. The whole string must be the number, and
+anything else gives `null`, which has to be checked or replaced with `??`
+before the number is used. `Number(text)`, `parseInt` and `parseFloat` are
+compile errors that name the `parse` to write: no failure hides in a
+`NaN`, and no junk after a number is read past.
+
+feat:
+- add parse on number types, drop Number() and parseInt (2f3c8c1)
+
+test:
+- cover parse and the spellings it replaces (f25eed0)
+
+docs:
+- read a number from text with parse on its type (bf72553)
+- mark text to number built (7b17c4d)
+
 ## v0.4.14
 
 A program's arguments come from `std/os`: `args()` gives what was written
