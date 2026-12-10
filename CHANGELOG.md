@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.7
+
+A program reads what it was started with in `process.argv`, which is laid
+out as in Node, so the arguments are `process.argv.slice(2)`, and `jolt
+run file.jolt a b` passes them on. `process.exit(code)` ends the program
+with an exit code, and nothing after it has to be written. A program can
+now be a command-line tool that takes arguments and tells its caller how
+it went.
+
+feat:
+- add process.argv and process.exit (c0707c1)
+
+test:
+- cover the arguments and the exit of a program (7ed31a7)
+
+docs:
+- say what process.argv holds and what exit does (d05402a)
+- mark process.argv and process.exit built (861838b)
+
 ## v0.4.6
 
 Arrays have the methods that take a function: `forEach`, `map`, `some`,
