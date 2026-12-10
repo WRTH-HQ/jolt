@@ -6518,7 +6518,7 @@ error[unknown-member]: a `View<number>` has no `push`
 4 |   tail.push(4);
   |        ^^^^ a view has `length`, `[i]`, `for...of`, `slice`, `clone` and the methods of an array that only read
   |
-help: a view does not change the array it is a part of: call it on the array, or on an array of its own that `.clone()` gives
+help: a view does not change how many elements its array has: call it on the array, or on an array of its own that `.clone()` gives
 ";
     assert_eq!(found, expected);
 }
@@ -6650,6 +6650,124 @@ error[borrowed-while-changed]: `numbers[…]` is changed while `slice(…)` borr
 help: to keep `slice(…)` apart from `numbers`, use a copy of it
   |
 3 |   console.log(numbers.slice(1).clone(), numbers.push(4));
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn an_array_is_not_read_while_a_mut_view_of_it_is_in_use() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = mut numbers.slice(1);
+  console.log(numbers[0]);
+  tail[0] = 9;
+}
+",
+    );
+    let expected = "\
+error[used-while-borrowed]: `numbers[…]` is used while `tail` borrows `numbers` to change it
+ --> main.jolt:4:15
+  |
+3 |   const tail = mut numbers.slice(1);
+  |                -------------------- `tail` borrows `numbers` here
+4 |   console.log(numbers[0]);
+  |               ^^^^^^^^^^ used here
+5 |   tail[0] = 9;
+  |   ------- `tail` is used here
+  |
+help: to reach it while `tail` is in use, go through `tail`
+  |
+4 |   console.log(tail[…]);
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_mut_parameter_is_given_a_mut_view() {
+    let found = messages(
+        "\
+function clear(mut part: View<number>) {
+  part[0] = 0;
+}
+
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  clear(tail);
+  clear(numbers);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `mut` view, found a `View<number>`
+ --> main.jolt:8:9
+  |
+8 |   clear(tail);
+  |         ^^^^ what takes this writes to the array through it
+  |
+help: put `mut` where the view is made, as in `mut numbers.slice(1, 3)`
+
+error[type-mismatch]: expected a `mut` view, found a `number[]`
+ --> main.jolt:9:9
+  |
+9 |   clear(numbers);
+  |         ^^^^^^^ what takes this writes to the array through it
+  |
+help: put `mut` in front of the array, which gives a `mut` view of all of it
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn mut_does_not_go_in_front_of_a_view_made_without_it() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  const writer = mut tail;
+  console.log(writer.length);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `mut` goes in front of what makes a view, and this view is made already
+ --> main.jolt:4:18
+  |
+4 |   const writer = mut tail;
+  |                  ^^^^^^^^ a view made without `mut` stays one
+  |
+help: put `mut` where the view is made, as in `mut numbers.slice(1, 3)`
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn reverse_is_a_method_of_a_mut_view() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [3, 1, 2];
+  const tail = numbers.slice(1);
+  tail.reverse();
+  console.log(numbers);
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a `View<number>` has no `reverse`
+ --> main.jolt:4:8
+  |
+4 |   tail.reverse();
+  |        ^^^^^^^ a view has `length`, `[i]`, `for...of`, `slice`, `clone` and the methods of an array that only read
+  |
+help: `reverse` moves the elements of the array, which a `mut` view does: put `mut` where the view is made, as in `mut numbers.slice(1, 3)`
 ";
     assert_eq!(found, expected);
 }

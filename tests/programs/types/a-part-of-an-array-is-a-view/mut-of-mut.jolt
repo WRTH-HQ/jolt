@@ -1,0 +1,11 @@
+// types #a-part-of-an-array-is-a-view: `mut` in front of `slice` on a `mut` view gives a smaller `mut` view
+function main() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = mut numbers.slice(1, 4);
+  const inner = mut middle.slice(1);
+  inner[0] = 30;
+  // prints: [30, 4]
+  console.log(inner);
+  // prints: [1, 2, 30, 4, 5]
+  console.log(numbers);
+}

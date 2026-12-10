@@ -1,0 +1,5 @@
+// types #a-part-of-an-array-is-a-view: `mut` in front of what makes a view, and `mut` as a name
+const part = mut numbers.slice(1, 3);
+clear(mut numbers);
+const mut = 1;
+const next = mut + 1;

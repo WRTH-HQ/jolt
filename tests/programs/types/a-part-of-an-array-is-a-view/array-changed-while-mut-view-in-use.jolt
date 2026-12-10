@@ -1,0 +1,8 @@
+// types #a-part-of-an-array-is-a-view: an element of an array is given a value while a `mut` view of the array is in use
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = mut numbers.slice(1);
+  // error: borrowed-while-changed
+  numbers[0] = 5;
+  tail[0] = 9;
+}

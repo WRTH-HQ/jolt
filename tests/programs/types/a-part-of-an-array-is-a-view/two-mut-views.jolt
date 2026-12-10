@@ -1,0 +1,9 @@
+// types #a-part-of-an-array-is-a-view: a second `mut` view of an array is made while the first is in use
+function main() {
+  const numbers = [1, 2, 3];
+  const head = mut numbers.slice(0, 1);
+  // error: used-while-borrowed
+  const tail = mut numbers.slice(1);
+  // error: used-while-borrowed
+  head[0] = tail.length;
+}

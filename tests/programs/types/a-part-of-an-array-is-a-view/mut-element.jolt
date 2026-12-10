@@ -1,0 +1,16 @@
+// types #a-part-of-an-array-is-a-view: an element is given a new value through a `mut` view
+function main() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = mut numbers.slice(1, 4);
+  middle[0] = 20;
+  middle[2] += 1;
+  // prints: [20, 3, 5] 3
+  console.log(middle, middle.length);
+  // prints: [1, 20, 3, 5, 5]
+  console.log(numbers);
+  const words = ["a", "b"];
+  const first = mut words.slice(0, 1);
+  first[0] = "z" + first[0];
+  // prints: ["za", "b"]
+  console.log(words);
+}

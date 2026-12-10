@@ -1,0 +1,8 @@
+// types #a-part-of-an-array-is-a-view: `mut` is put in front of a view made without it
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: invalid-operand
+  const writer = mut tail;
+  console.log(writer.length);
+}
