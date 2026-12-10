@@ -590,6 +590,19 @@ impl Lowering<'_> {
         for argument in args {
             self.taken(argument.value, Taker::Task { started });
         }
+        // The task of a closure keeps the closure, as one that `spawn`
+        // starts does.
+        if let Some(closure) = called.filter(|&called| !self.names.captures(called).is_empty()) {
+            for &variable in self.names.captures(closure) {
+                let (path, into) = (Path::variable(variable), Taker::Task { started });
+                self.step(Step::Take {
+                    path,
+                    at: callee,
+                    into,
+                });
+            }
+            self.flow.started.push((callee, closure));
+        }
         None
     }
 

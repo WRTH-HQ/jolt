@@ -477,14 +477,11 @@ impl Checker<'_> {
         if !written.is_async {
             return false;
         }
-        // The task that `spawn` starts runs the function once, with what
-        // the function uses.
-        if self.names.is_written_for_spawn(self.tree, function) {
-            return false;
-        }
+        // A closure is called by its name or run by `spawn`, and either
+        // way its task works with the variables the closure uses.
         let Some(name) = written.name else {
-            self.unbuilt(self.function_span(function), "`async` closures");
-            return true;
+            self.has_task(self.function_span(function));
+            return false;
         };
         if self.names.captures(function).is_empty() {
             self.has_task(name.span);

@@ -280,13 +280,6 @@ impl Names {
         self.is_spawn(tree, callee).then_some(function)
     }
 
-    /// Whether `function` is written where a call of `spawn` takes it.
-    // concurrency #starting-tasks
-    pub fn is_written_for_spawn(&self, tree: &Tree, function: FunctionId) -> bool {
-        let taker = self.passed_to.get(&function);
-        taker.is_some_and(|&taker| self.is_spawn(tree, taker))
-    }
-
     /// Every function written inside a function that is called by a name,
     /// passed to a call or returned, in the order they are written.
     // ownership #6

@@ -52,6 +52,15 @@ struct Site {
     into: Into,
 }
 
+impl Site {
+    /// Whether the move is a variable of a closure going into the task
+    /// that a call of the closure starts: the call is where it moves.
+    // concurrency #A
+    fn is_call_that_starts_task(&self) -> bool {
+        matches!(self.into, Into::Task(started) if started == self.at)
+    }
+}
+
 #[derive(Debug)]
 enum Into {
     Place(Path),
@@ -467,11 +476,15 @@ impl<'a> Tracker<'a> {
                 _ => sources.concat(),
             };
             let moved_at = self.tree.expr_span(moved.at);
+            let mut would_move = format!("this would move it {}", self.destination(&moved.into));
+            if moved.is_call_that_starts_task() {
+                would_move.push_str(", which no `await` waits for here");
+            }
             let mut diagnostic = Diagnostic::new(
                 ErrorName::MovedOutOfBorrow,
                 format!("`{name}` is borrowed from {from}, and a borrowed object cannot be kept"),
                 moved_at,
-                format!("this would move it {}", self.destination(&moved.into)),
+                would_move,
             );
             let declared = steps().find_map(|step| match step {
                 Step::NamedResult { name, at, .. } if *name == result => Some(*at),
@@ -562,6 +575,11 @@ impl<'a> Tracker<'a> {
         moved: ExprId,
         started: ExprId,
     ) -> Diagnostic {
+        // The call of a closure is where its variables move, and the
+        // label there says both.
+        if moved == started {
+            return diagnostic;
+        }
         let label = match modes.flows.closure_used(moved) {
             Some(_) => NOT_AWAITED_SPAWN,
             None => NOT_AWAITED,
@@ -670,6 +688,8 @@ impl<'a> Tracker<'a> {
         };
         let moves = if awaited {
             format!("`{name}` is awaited here{when}")
+        } else if moved.is_call_that_starts_task() {
+            format!("no `await` stands before this call, so `{name}` moves into its task{when}")
         } else if whole {
             format!("`{name}` moves here{when}")
         } else {
