@@ -1,0 +1,17 @@
+// projects #tests: the tests of a test file run in the order they are written
+import { test, expect } from "std/test";
+
+function double(n: number): number {
+  return n * 2;
+}
+
+// prints: ok   doubles a number
+test("doubles a number", () => {
+  expect(double(4)).toBe(8);
+});
+
+// prints: ok   doubles zero
+// prints: 2 tests, 0 failed
+test("doubles zero", () => {
+  expect(double(0)).toBe(0);
+});

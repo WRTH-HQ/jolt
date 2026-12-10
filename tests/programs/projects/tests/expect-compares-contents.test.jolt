@@ -1,0 +1,22 @@
+// projects #tests: `toEqual` holds an object, an array's text and a `Result` against what they should hold
+import { test, expect } from "std/test";
+
+type Point = { x: number; y: number };
+
+function half(n: number): Result<number, string> {
+  if (n % 2 !== 0) {
+    return Err("odd");
+  }
+  return Ok(n / 2);
+}
+
+// prints: ok   compares what values hold
+// prints: 1 test, 0 failed
+test("compares what values hold", () => {
+  const point: Point = { x: 1, y: 2 };
+  expect(point).toEqual({ x: 1, y: 2 });
+  expect(point.x).toBe(1);
+  expect(half(8)).toEqual(Ok(4));
+  expect(half(3)).toEqual(Err("odd"));
+  expect([1, 2].map((n) => n + 1).join(",")).toBe("2,3");
+});

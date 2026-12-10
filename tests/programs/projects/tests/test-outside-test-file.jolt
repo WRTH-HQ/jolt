@@ -1,0 +1,11 @@
+// projects #tests: `test` is called at the top of a file that is no test file
+import { test, expect } from "std/test";
+
+// error: top-level-statement
+test("adds", () => {
+  expect(1 + 1).toBe(2);
+});
+
+function main() {
+  console.log("done");
+}

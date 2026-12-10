@@ -1,0 +1,12 @@
+// projects #tests: a test still has an object after `expect` is passed it
+import { test, expect } from "std/test";
+
+type User = { name: string };
+
+// prints: ok   reads the object again
+// prints: 1 test, 0 failed
+test("reads the object again", () => {
+  const user: User = { name: "ann" };
+  expect(user).toEqual({ name: "ann" });
+  expect(user.name.toUpperCase()).toBe("ANN");
+});

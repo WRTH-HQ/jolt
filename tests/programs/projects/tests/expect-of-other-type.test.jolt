@@ -1,0 +1,7 @@
+// projects #tests: `toBe` is passed a value of another type than `expect` was
+import { test, expect } from "std/test";
+
+test("compares a number with text", () => {
+  // error: type-mismatch
+  expect(1 + 1).toBe("two");
+});
