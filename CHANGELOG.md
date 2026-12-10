@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.2
+
+Error handling arrives: a function returns `Result<T, E>` with `Ok(value)`
+or `Err(error)`, `try` passes an error up to the caller, and `catch` falls
+back to a value or runs a block that leaves. A `Result` that nothing looks
+at is a compile error, `panic("...")` stops the program with its message
+and line, and `main` can return a `Result`.
+
+feat:
+- build Result, try, catch and panic (8f03632)
+
+test:
+- results, try, catch and panic (a343d3f)
+
+docs:
+- what a Result is and how main fails (045afd7)
+- results are built (82e417b)
+
 ## v0.3.1
 
 Classes gain the rest of their everyday forms: constructor parameters that
