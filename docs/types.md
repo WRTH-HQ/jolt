@@ -236,6 +236,25 @@ Under the hood a copy shares the same text buffer and bumps a thread-safe
 counter. String literals cost nothing to copy. The buffer is freed when the
 last copy goes away. Strings cannot form cycles, so this never leaks.
 
+**A part of a string shares its bytes too.** A `string` is three words:
+where its text starts, how many bytes it has, and the buffer that holds
+them. `slice`, `trim`, `trimStart`, `trimEnd`, `first`, `last` and
+`charAt`, the pieces `split` gives and the characters `for...of` goes
+through are each a start and a length in the text they were cut from.
+None of them copies a byte or allocates.
+
+A part holds the whole buffer it was cut from, which is freed when the
+last string in it is gone. To keep a small part of a large text and let
+the text go, give the part bytes of its own with `part.clone()`:
+
+```ts
+const text = try readText(path);              // a large file
+const title = text.slice(text.start, end);    // shares the file's bytes
+const kept = title.clone();                   // a few bytes of its own
+```
+
+`clone()` of a string that is all of its buffer copies nothing.
+
 Strings are UTF-8, where JavaScript's are UTF-16. A **character** in Jolt
 is one Unicode code point. A position in a string is not a plain number. It
 has its own type, `StringPos`, which comes from searching or stepping.
