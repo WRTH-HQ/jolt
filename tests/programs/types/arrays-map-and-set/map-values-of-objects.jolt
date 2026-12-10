@@ -1,0 +1,13 @@
+// types #arrays-map-and-set: `values` of a `Map` that holds objects gives a view of them
+type User = { name: string; age: number };
+
+function main() {
+  const users = new Map<string, User>();
+  users.set("a", { name: "ann", age: 30 });
+  users.set("b", { name: "ben", age: 17 });
+  for (const user of users.values()) {
+    user.age += 1;
+  }
+  // prints: [31, 18]
+  console.log(users.values().map((user) => user.age));
+}

@@ -1,0 +1,14 @@
+// types #a-part-of-an-array-is-a-view: a function gives back a view of an array it was passed
+function tail(numbers: number[]): View<number> {
+  return numbers.slice(1);
+}
+
+function main() {
+  const numbers = [1, 2, 3, 4];
+  const rest = tail(numbers);
+  numbers[1] = 20;
+  // prints: [20, 3, 4] 3
+  console.log(rest, rest.length);
+  // prints: [40, 6, 8]
+  console.log(tail(numbers).map((n) => n * 2));
+}

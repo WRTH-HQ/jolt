@@ -1,0 +1,16 @@
+// types #arrays-map-and-set: `keys` and `values` give views of what a `Map` and a `Set` keep
+function main() {
+  const scores = new Map<string, number>();
+  scores.set("ann", 3);
+  scores.set("ben", 5);
+  const names = scores.keys();
+  // prints: ["ann", "ben"] [3, 5] 2
+  console.log(names, scores.values(), names.length);
+  // prints: 8 ann+ben
+  console.log(scores.values().reduce((sum, n) => sum + n, 0), names.join("+"));
+  const seen = new Set<number>();
+  seen.add(4);
+  seen.add(2);
+  // prints: [4, 2] true
+  console.log(seen.values(), seen.values().includes(2));
+}

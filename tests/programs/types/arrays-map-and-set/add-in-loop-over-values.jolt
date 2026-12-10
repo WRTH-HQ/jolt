@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: a `Set` is added to in a loop through its values
+function main() {
+  const seen = new Set<number>();
+  seen.add(1);
+  for (const n of seen.values()) {
+    // error: borrowed-while-changed
+    seen.add(n + 1);
+  }
+  console.log(seen.size);
+}

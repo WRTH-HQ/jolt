@@ -6771,3 +6771,122 @@ help: `reverse` moves the elements of the array, which a `mut` view does: put `m
 ";
     assert_eq!(found, expected);
 }
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_of_an_array_a_function_made_is_not_returned() {
+    let found = messages(
+        "\
+function made(): View<number> {
+  const own = [1, 2, 3];
+  return own.slice(1);
+}
+
+function main() {
+  console.log(made());
+}
+",
+    );
+    let expected = "\
+error[view-outlives-array]: this view is of an array that is gone when the function returns
+ --> main.jolt:3:10
+  |
+3 |   return own.slice(1);
+  |          ^^^^^^^^^^^^ the function was not passed the array this is a view of
+  |
+help: return the array itself, or a copy of the part with `.clone()`, and write the result type as an array
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn an_array_does_not_grow_while_a_returned_view_is_in_use() {
+    let found = messages(
+        "\
+function tail(numbers: number[]): View<number> {
+  return numbers.slice(1);
+}
+
+function main() {
+  const numbers = [1, 2, 3];
+  const rest = tail(numbers);
+  numbers.push(4);
+  console.log(rest);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `numbers[…]` is changed while `rest` borrows from `numbers`
+ --> main.jolt:8:3
+  |
+7 |   const rest = tail(numbers);
+  |                ------------- `rest` borrows from `numbers` here
+8 |   numbers.push(4);
+  |   ^^^^^^^^^^^^ changed here
+9 |   console.log(rest);
+  |               ---- `rest` is used here
+  |
+help: to keep `rest` apart from `numbers`, declare it with a copy
+  |
+7 |   const rest = tail(numbers).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_map_is_not_changed_while_a_view_of_its_keys_is_in_use() {
+    let found = messages(
+        "\
+function main() {
+  const scores = new Map<string, number>();
+  scores.set(\"ann\", 3);
+  const names = scores.keys();
+  scores.set(\"ben\", 5);
+  console.log(names);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `set` changes `scores`, while `names` borrows from `scores`
+ --> main.jolt:5:3
+  |
+4 |   const names = scores.keys();
+  |                 ------------- `names` borrows from `scores` here
+5 |   scores.set(\"ben\", 5);
+  |   ^^^^^^ the method is called on it here
+6 |   console.log(names);
+  |               ----- `names` is used here
+  |
+help: to keep `names` apart from `scores`, declare it with a copy
+  |
+4 |   const names = scores.keys().clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn the_keys_of_a_map_with_no_name_are_not_kept() {
+    let found = messages(
+        "\
+function main() {
+  const names = new Map<string, number>().keys();
+  console.log(names.length);
+}
+",
+    );
+    let expected = "\
+error[view-of-unnamed-array]: the value this is a view of has no name, and is gone when the statement ends
+ --> main.jolt:2:17
+  |
+2 |   const names = new Map<string, number>().keys();
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^ nothing holds this value after the statement
+  |
+help: give the value a name of its own first, with a `const` on the line above, or keep a copy of what the view shows with `.clone()`
+  |
+2 |   const names = new Map<string, number>().keys().clone();
+";
+    assert_eq!(found, expected);
+}

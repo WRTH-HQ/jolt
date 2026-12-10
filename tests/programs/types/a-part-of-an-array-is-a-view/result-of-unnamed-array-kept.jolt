@@ -1,0 +1,14 @@
+// types #a-part-of-an-array-is-a-view: a view a function gives back of an array with no name is given a name
+function tail(numbers: number[]): View<number> {
+  return numbers.slice(1);
+}
+
+function load(): number[] {
+  return [1, 2, 3];
+}
+
+function main() {
+  // error: view-of-unnamed-array
+  const rest = tail(load());
+  console.log(rest);
+}

@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: `clone` of the keys of a `Map` gives an array to keep
+function main() {
+  const scores = new Map<string, number>();
+  scores.set("ann", 3);
+  const names = scores.keys().clone();
+  scores.set("ben", 5);
+  names.push("cy");
+  // prints: ["ann", "cy"] ["ann", "ben"]
+  console.log(names, scores.keys());
+}

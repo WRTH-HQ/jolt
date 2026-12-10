@@ -1,0 +1,10 @@
+// types #a-part-of-an-array-is-a-view: one `return` of a function gives a view of an array it made
+function either(flag: boolean, given: number[]): View<number> {
+  const own = [9];
+  // error: view-outlives-array
+  return flag ? given.slice(1) : own.slice(0);
+}
+
+function main() {
+  console.log(either(true, [1, 2]));
+}

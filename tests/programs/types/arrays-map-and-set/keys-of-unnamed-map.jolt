@@ -1,0 +1,6 @@
+// types #arrays-map-and-set: the keys of a `Map` with no name are given a name
+function main() {
+  // error: view-of-unnamed-array
+  const names = new Map<string, number>().keys();
+  console.log(names.length);
+}

@@ -1,0 +1,11 @@
+// types #a-part-of-an-array-is-a-view: a function gives back a view of one of two it was passed
+function longer(a: View<string>, b: View<string>): View<string> {
+  return a.length >= b.length ? a : b;
+}
+
+function main() {
+  const few = ["x", "y"];
+  const many = ["p", "q", "r"];
+  // prints: ["p", "q", "r"] xy
+  console.log(longer(few, many), longer(few, many.slice(2)).join(""));
+}

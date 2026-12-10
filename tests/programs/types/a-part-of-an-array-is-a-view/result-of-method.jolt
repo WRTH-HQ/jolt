@@ -1,0 +1,22 @@
+// types #a-part-of-an-array-is-a-view: a method gives back a view of a field of its object
+class Stack {
+  private items: number[] = [1, 2, 3];
+
+  top(count: number): View<number> {
+    return this.items.slice(-count);
+  }
+
+  push(n: number) {
+    this.items.push(n);
+  }
+}
+
+function main() {
+  const stack = new Stack();
+  const top = stack.top(2);
+  // prints: [2, 3]
+  console.log(top);
+  stack.push(4);
+  // prints: [3, 4]
+  console.log(stack.top(2));
+}

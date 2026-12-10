@@ -1,0 +1,8 @@
+// types #a-part-of-an-array-is-a-view: an array is sorted while a view of it is in use
+function main() {
+  const numbers = [3, 1, 2];
+  const tail = numbers.slice(1);
+  numbers.sort((a, b) => a - b);
+  // prints: [2, 3] [1, 2, 3]
+  console.log(tail, numbers);
+}
