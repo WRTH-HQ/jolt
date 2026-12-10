@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.36
+
+Arrays are now compared with `===`: two are equal when they have the same
+length and equal elements, at any depth, so arrays of arrays and objects
+that hold an array compare too. That makes `expect(list).toEqual([1, 2,
+3])` work in a test, lets `includes` and `indexOf` find an array among
+arrays, and lets an array be the key of a `Map` or a value of a `Set`.
+`names === []` asks whether an array is empty, whatever it holds.
+
+feat:
+- compare arrays with === (b122f88)
+
+test:
+- cover arrays compared with === (fe799a3)
+
+docs:
+- compare arrays at any depth (7a9c9d5)
+- mark comparing arrays built (6a0993a)
+
 ## v0.4.35
 
 An array literal now takes the objects it is written with. `[user]` used
