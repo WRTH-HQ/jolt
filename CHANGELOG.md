@@ -3,6 +3,28 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.32
+
+`filter` now gives a lazy view and allocates nothing. The function runs on
+each element as the view is gone through, so `orders.filter((o) =>
+o.open)` works in `for...of` and in a chain with `forEach`, `map`, `find`,
+`some`, `every` and `reduce`, on arrays of objects as well as of numbers
+and strings. A lazy view has no `length` and no `[i]`; `count()` goes
+through it and gives how many it picks, and `clone()` makes an array of
+them. The borrow checker keeps the array from growing while the lazy view
+is in use.
+
+feat:
+- give a lazy view from filter (451f43c)
+
+test:
+- cover the lazy view (6e04d27)
+
+docs:
+- make filter give a lazy view (4ec2c29)
+- mark the lazy view built (d203267)
+- count the words used once through a lazy view (3f7bf42)
+
 ## v0.4.31
 
 `find`, `at` and `Map.get` now give the element where it is. For an array
