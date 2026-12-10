@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.35
+
+An array literal now takes the objects it is written with. `[user]` used
+to give the array a copy of `user` that nobody asked for, and left the
+name usable; now `user` moves into the array as it moves into a field, a
+use of it afterwards is `used-after-move`, and `[user.clone()]` is how a
+copy is asked for.
+
+fix:
+- move a named object into an array literal (f842197)
+
+test:
+- cover an array literal taking its elements (c39c2be)
+
+docs:
+- move a named object into the array it is written in (5ec8a41)
+
 ## v0.4.34
 
 `Map` and `Set` now find a key through a hash table, so `has`, `get`,
