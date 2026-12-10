@@ -1,0 +1,11 @@
+// types #a-part-of-an-array-is-a-view: `slice` of a view gives a smaller view of the same array
+function main() {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const middle = numbers.slice(1, 5);
+  const inner = middle.slice(1, -1);
+  // prints: [2, 3, 4, 5] [3, 4]
+  console.log(middle, inner);
+  numbers[2] = 30;
+  // prints: 30 30
+  console.log(middle[1], inner[0]);
+}

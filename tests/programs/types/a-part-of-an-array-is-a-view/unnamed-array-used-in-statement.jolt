@@ -1,0 +1,17 @@
+// types #a-part-of-an-array-is-a-view: a view of an array with no name is used in the statement that makes it
+function load(): number[] {
+  return [10, 20, 30, 40];
+}
+
+function first(part: View<number>): number {
+  return part[0];
+}
+
+function main() {
+  // prints: 20 [30, 40] 2
+  console.log(
+    first(load().slice(1)),
+    load().slice(2).clone(),
+    load().slice(2).length,
+  );
+}

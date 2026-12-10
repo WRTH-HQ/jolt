@@ -1,0 +1,11 @@
+// types #a-part-of-an-array-is-a-view: a view is printed as an array of its elements
+type Point = { x: number };
+
+function main() {
+  const points: Point[] = [{ x: 1 }, { x: 2 }, { x: 3 }];
+  const last = points.slice(1);
+  // prints: [{ x: 2 }, { x: 3 }] { part: 1 }
+  console.log(last, { part: last.length - 1 });
+  // prints: []
+  console.log(points.slice(3));
+}

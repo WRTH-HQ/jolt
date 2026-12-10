@@ -1,0 +1,8 @@
+// types #a-part-of-an-array-is-a-view: a `const` declared as a view is given an array
+function main() {
+  const numbers = [1, 2, 3];
+  const all: View<number> = numbers;
+  numbers[0] = 10;
+  // prints: 3 10
+  console.log(all.length, all[0]);
+}

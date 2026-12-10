@@ -1,0 +1,15 @@
+// types #a-part-of-an-array-is-a-view: a function takes a view, and is given a view or an array
+function total(part: View<number>): number {
+  let sum = 0;
+  for (const n of part) {
+    sum += n;
+  }
+  return sum;
+}
+
+function main() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = numbers.slice(1, 4);
+  // prints: 9 15 9
+  console.log(total(middle), total(numbers), total(numbers.slice(-2)));
+}

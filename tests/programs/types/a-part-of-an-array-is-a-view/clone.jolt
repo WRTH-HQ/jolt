@@ -1,0 +1,9 @@
+// types #a-part-of-an-array-is-a-view: `clone` of a view gives an array that has nothing to do with the first
+function main() {
+  const numbers = [1, 2, 3, 4, 5];
+  const copy = numbers.slice(1, 4).clone();
+  copy.push(9);
+  copy[0] = 0;
+  // prints: [0, 3, 4, 9] [1, 2, 3, 4, 5]
+  console.log(copy, numbers);
+}

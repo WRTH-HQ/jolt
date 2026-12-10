@@ -1,0 +1,7 @@
+// types #a-part-of-an-array-is-a-view: a view is put in an array
+function main() {
+  const numbers = [1, 2, 3];
+  // error: moved-out-of-borrow
+  const parts = [numbers.slice(1)];
+  console.log(parts.length);
+}

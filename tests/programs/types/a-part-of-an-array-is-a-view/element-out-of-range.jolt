@@ -1,0 +1,11 @@
+// types #a-part-of-an-array-is-a-view: `[i]` on a view is given a number the view has no element for
+function main() {
+  const numbers = [10, 20, 30, 40, 50];
+  const middle = numbers.slice(1, 4);
+  let at = 2;
+  // prints: 40
+  console.log(middle[at]);
+  at += 1;
+  // stops: index-out-of-range
+  console.log(middle[at]);
+}

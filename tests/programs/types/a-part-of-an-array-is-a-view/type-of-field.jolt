@@ -1,0 +1,7 @@
+// types #a-part-of-an-array-is-a-view: a field is declared as a view
+// error: moved-out-of-borrow
+type Page = { rows: View<number> };
+
+function main() {
+  console.log(1);
+}

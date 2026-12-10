@@ -1,0 +1,8 @@
+// types #a-part-of-an-array-is-a-view: `push` is called on a view
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: unknown-member
+  tail.push(4);
+  console.log(numbers);
+}

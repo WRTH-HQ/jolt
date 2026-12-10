@@ -1,0 +1,12 @@
+// types #a-part-of-an-array-is-a-view: an array is passed to a function that changes it while a view of it is in use
+function grow(numbers: number[]) {
+  numbers.push(1);
+}
+
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: borrowed-while-changed
+  grow(numbers);
+  console.log(tail.length);
+}

@@ -6441,3 +6441,215 @@ help: `writeText(path, text)` makes a file hold a text, gives a `Result<void, Io
 ";
     assert_eq!(found, expected);
 }
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn an_array_does_not_grow_while_a_view_of_it_is_in_use() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  numbers.push(4);
+  console.log(tail.length);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `numbers[…]` is changed while `tail` borrows `numbers`
+ --> main.jolt:4:3
+  |
+3 |   const tail = numbers.slice(1);
+  |                ---------------- `tail` borrows `numbers` here
+4 |   numbers.push(4);
+  |   ^^^^^^^^^^^^ changed here
+5 |   console.log(tail.length);
+  |               ----------- `tail` is used here
+  |
+help: to keep `tail` apart from `numbers`, declare it with a copy
+  |
+3 |   const tail = numbers.slice(1).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn an_element_of_a_view_is_not_given_a_value() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  tail[0] = 99;
+  console.log(numbers);
+}
+",
+    );
+    let expected = "\
+error[not-assignable]: an element of a view cannot be given a new value
+ --> main.jolt:4:3
+  |
+4 |   tail[0] = 99;
+  |   ^^^^^^^ a view does not write to the array it is a part of
+  |
+help: `tail.clone()` gives an array of its own to change, and a `mut` view writes to the array
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_has_no_method_that_changes() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  tail.push(4);
+  console.log(numbers);
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a `View<number>` has no `push`
+ --> main.jolt:4:8
+  |
+4 |   tail.push(4);
+  |        ^^^^ a view has `length`, `[i]`, `for...of`, `slice` and `clone`
+  |
+help: a view does not change the array it is a part of: call it on the array, or on an array of its own that `.clone()` gives
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_is_not_given_to_a_let() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  let tail = numbers.slice(1);
+  console.log(tail.length);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: a view borrows the array it is a part of, and cannot be stored
+ --> main.jolt:3:14
+  |
+3 |   let tail = numbers.slice(1);
+  |              ^^^^^^^^^^^^^^^^ a view is held by a `const` or a parameter
+  |
+help: `.clone()` gives an array of the same elements to keep
+  |
+3 |   let tail = numbers.slice(1).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_is_not_returned_as_an_array() {
+    let found = messages(
+        "\
+function tail(numbers: number[]): number[] {
+  return numbers.slice(1);
+}
+
+function main() {
+  console.log(tail([1, 2, 3]));
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: a view borrows the array it is a part of, and cannot be kept
+ --> main.jolt:2:10
+  |
+2 |   return numbers.slice(1);
+  |          ^^^^^^^^^^^^^^^^ a view is held by a `const` or a parameter
+  |
+help: `.clone()` gives an array of the same elements to keep
+  |
+2 |   return numbers.slice(1).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_field_is_not_declared_as_a_view() {
+    let found = messages(
+        "\
+type Page = { rows: View<number> };
+
+function main() {
+  console.log(1);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: a view borrows the array it is a part of, and cannot be stored or returned
+ --> main.jolt:1:21
+  |
+1 | type Page = { rows: View<number> };
+  |                     ^^^^^^^^^^^^ a view is the type of a `const` or a parameter alone
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_of_an_array_with_no_name_is_not_kept() {
+    let found = messages(
+        "\
+function load(): number[] {
+  return [1, 2, 3];
+}
+
+function main() {
+  const top = load().slice(0, 2);
+  console.log(top.length);
+}
+",
+    );
+    let expected = "\
+error[view-of-unnamed-array]: the array this is a view of has no name, and is gone when the statement ends
+ --> main.jolt:6:15
+  |
+6 |   const top = load().slice(0, 2);
+  |               ^^^^^^ nothing holds this array after the statement
+  |
+help: give the array a name of its own first, with a `const` on the line above, or keep a copy of the part with `.clone()`
+  |
+6 |   const top = load().slice(0, 2).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn an_array_does_not_grow_in_an_argument_after_a_view_of_it() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  console.log(numbers.slice(1), numbers.push(4));
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `numbers[…]` is changed while `slice(…)` borrows `numbers`
+ --> main.jolt:3:33
+  |
+3 |   console.log(numbers.slice(1), numbers.push(4));
+  |               ---------------- `slice(…)` borrows `numbers` here
+  |                                 ^^^^^^^^^^^^ changed here
+  |
+help: to keep `slice(…)` apart from `numbers`, use a copy of it
+  |
+3 |   console.log(numbers.slice(1).clone(), numbers.push(4));
+";
+    assert_eq!(found, expected);
+}

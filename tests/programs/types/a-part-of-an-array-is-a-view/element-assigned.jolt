@@ -1,0 +1,8 @@
+// types #a-part-of-an-array-is-a-view: an element of a view is given a new value
+function main() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: not-assignable
+  tail[0] = 99;
+  console.log(numbers);
+}
