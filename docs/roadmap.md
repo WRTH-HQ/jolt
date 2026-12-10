@@ -215,7 +215,7 @@ listed after each.
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
-applied one row at a time, and none of its rows is built yet: what follows
+applied one row at a time. Built so far: program arguments. What follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -230,8 +230,9 @@ arrays of numbers and strings. Strings are built with their methods,
 `StringPos`, `indexOf`, `lastIndexOf`, `slice`, `charAt`, `start`, `end`,
 `next` and `prev`. A number comes from text with `Number`, `parseFloat`
 and `parseInt`, and text from a value with `String`, `toString` and
-`toFixed`, and `Math` has its functions and numbers. `process.argv` holds
-what the program was started with, and `process.exit` ends it. The modules
+`toFixed`, and `Math` has its functions and numbers. `args()` and
+`program()` from `std/os` give what the program was started with, and
+`process.exit` ends it. The modules
 of the library are written in Jolt, in `library/`, and `std/fs` is the
 first: `readFile`, `writeFile`, `exists` and `IoError`, reached with
 `import`. Views of arrays of objects, what `reverse` and
