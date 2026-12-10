@@ -217,8 +217,9 @@ The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
 applied one row at a time. Built so far: program arguments, text to
 number, no `process`, `console` with its levels and Jolt's own format
-for values, `NaN` and `Infinity` under `Number` alone, and `random` from
-`std/random`. What follows
+for values, `NaN` and `Infinity` under `Number` alone, `random` from
+`std/random`, and `std/fs` with names of its own and a `kind` in its
+errors. What follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -237,7 +238,7 @@ in `number.parse(text)`, and text from a value with `String`, `toString` and
 `program()` from `std/os` give what the program was started with, `env`
 reads the environment and `exit` ends the program. The modules
 of the library are written in Jolt, in `library/`, and `std/fs` is the
-first: `readFile`, `writeFile`, `exists` and `IoError`, reached with
+first: `readText`, `writeText`, `exists` and `IoError`, reached with
 `import`. Views of arrays of objects, what `reverse` and
 `sort` give back, arrays of objects with a cleanup, comparing arrays,
 imports between the files of a program are not built. `std/test` has
