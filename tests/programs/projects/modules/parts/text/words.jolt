@@ -1,0 +1,5 @@
+import { DEFAULT_PORT } from "../config";
+
+export function portText(): string {
+  return `port ${DEFAULT_PORT}`;
+}

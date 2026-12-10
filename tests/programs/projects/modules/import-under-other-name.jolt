@@ -1,0 +1,11 @@
+// projects #modules: a name is imported under another name with `as`
+import { configName as nameOfConfig } from "./parts/config";
+
+function configName(): string {
+  return "main";
+}
+
+function main() {
+  // prints: main config
+  console.log(configName(), nameOfConfig());
+}

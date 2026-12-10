@@ -1,0 +1,19 @@
+export type Config = { port: number; root: string };
+
+function fallback(): number {
+  return 80 * 101;
+}
+
+export const DEFAULT_PORT = fallback();
+
+export function parsePort(text: string): number? {
+  return number.parse(text);
+}
+
+function helper(): string {
+  return "config";
+}
+
+export function configName(): string {
+  return helper();
+}

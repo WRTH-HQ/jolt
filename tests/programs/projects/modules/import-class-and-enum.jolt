@@ -1,0 +1,17 @@
+// projects #modules: a class, an enum and an interface are imported from another file
+import { Counter, Kind, Named } from "./parts/shapes";
+
+function greeting(who: Named): string {
+  return `hello ${who.name}`;
+}
+
+function main() {
+  const counter = new Counter();
+  counter.bump();
+  // prints: 2 true hello ann
+  console.log(
+    counter.bump(),
+    Kind.Round !== Kind.Square,
+    greeting({ name: "ann" }),
+  );
+}

@@ -1,0 +1,7 @@
+// projects #modules: an import names a file that is not there
+// error: unknown-module
+import { nothing } from "./parts/nowhere";
+
+function main() {
+  console.log(nothing());
+}

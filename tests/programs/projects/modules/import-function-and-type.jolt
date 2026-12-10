@@ -1,0 +1,8 @@
+// projects #modules: a function and a type are imported from another file of the program
+import { Config, parsePort } from "./parts/config";
+
+function main() {
+  const config: Config = { port: parsePort("8080") ?? 0, root: "/" };
+  // prints: 8080 /
+  console.log(config.port, config.root);
+}

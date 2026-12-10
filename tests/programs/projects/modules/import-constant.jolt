@@ -1,0 +1,7 @@
+// projects #modules: a constant that another file works out is imported
+import { DEFAULT_PORT } from "./parts/config";
+
+function main() {
+  // prints: 8080
+  console.log(DEFAULT_PORT);
+}

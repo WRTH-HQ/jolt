@@ -1,0 +1,10 @@
+// projects #modules: an object is used after a function of another file kept it
+import { User, keep } from "./parts/shapes";
+
+function main() {
+  const users: User[] = [];
+  const ann: User = { name: "ann" };
+  keep(users, ann);
+  // error: used-after-move
+  console.log(ann.name, users.length);
+}

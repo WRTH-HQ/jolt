@@ -1,0 +1,10 @@
+// projects #modules: a function and a class with type parameters are imported from another file
+import { Stack, first } from "./parts/shapes";
+
+function main() {
+  const stack = new Stack<string>();
+  stack.push("a");
+  stack.push("b");
+  // prints: a 2 7
+  console.log(first(stack.items), stack.items.length, first([7, 8]));
+}

@@ -7461,3 +7461,25 @@ help: a `Map` is gone through itself, with a name for the key and one for the va
 ";
     assert_eq!(found, expected);
 }
+
+// projects #modules
+#[test]
+fn an_import_names_a_file_that_is_there() {
+    let found = messages(
+        "\
+import { nothing } from \"./nowhere\";
+
+function main() {
+  console.log(nothing());
+}
+",
+    );
+    let expected = "\
+error[unknown-module]: there is no file `nowhere.jolt` to import from
+ --> main.jolt:1:1
+  |
+1 | import { nothing } from \"./nowhere\";
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `./nowhere` names the file `nowhere.jolt`
+";
+    assert_eq!(found, expected);
+}

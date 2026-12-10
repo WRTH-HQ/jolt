@@ -69,6 +69,9 @@ console.log(first.name);
   | `tests/programs/` | A whole program: declarations only at the top, every name declared | Every check it has, and a run when it has `// prints:` or `// stops:` lines |
 
   A new test is a whole program unless its point is how a line is read.
+- A program made of more than one file keeps its other files in a folder
+  named `parts` beside it, and imports from `./parts/...`. A file in
+  `parts` is no test: it has no marks and is not run on its own.
 
 ## When a test fails
 

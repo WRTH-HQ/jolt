@@ -1,0 +1,7 @@
+// projects #modules: a file in a folder imports from the folder above it
+import { portText } from "./parts/text/words";
+
+function main() {
+  // prints: port 8080
+  console.log(portText());
+}

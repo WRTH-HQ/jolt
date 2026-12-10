@@ -1,0 +1,35 @@
+export enum Kind {
+  Round,
+  Square,
+}
+
+export interface Named {
+  name: string;
+}
+
+export class Counter {
+  count: number = 0;
+
+  bump(): number {
+    this.count += 1;
+    return this.count;
+  }
+}
+
+export class Stack<T> {
+  items: T[] = [];
+
+  push(item: T): void {
+    this.items.push(item);
+  }
+}
+
+export function first<T>(items: View<T>): T? {
+  return items.at(0);
+}
+
+export type User = { name: string };
+
+export function keep(users: User[], user: User): void {
+  users.push(user);
+}

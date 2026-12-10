@@ -6,8 +6,11 @@
 //! and is only read. One under `tests/programs/` is a whole program and
 //! goes through every check; with `// prints: text` lines it is also built
 //! and run, and must print exactly those lines. A `// stops: name` line
-//! sits above the line a running program must stop at, with that bug.
+//! sits above the line a running program must stop at, with that bug. A
+//! folder named `parts` holds the files that the programs beside it import
+//! from, and none of them is a test.
 
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,6 +23,9 @@ use jolt::source::SourceFile;
 #[test]
 fn jolt_programs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    // A program is named by its path under `tests/`, and the files it
+    // imports from are found from there.
+    env::set_current_dir(&root).expect("the tests directory can be entered");
     let mut files = Vec::new();
     collect_programs(&root, &mut files);
     files.sort();
@@ -56,6 +62,11 @@ fn collect_programs(directory: &Path, files: &mut Vec<PathBuf>) {
     let entries = fs::read_dir(directory).expect("the tests directory can be read");
     for entry in entries {
         let path = entry.expect("a directory entry can be read").path();
+        // A folder named `parts` holds the other files of the programs
+        // beside it, which are no tests themselves.
+        if path.is_dir() && path.file_name().is_some_and(|name| name == "parts") {
+            continue;
+        }
         if path.is_dir() {
             collect_programs(&path, files);
         } else if path

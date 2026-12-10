@@ -1,0 +1,11 @@
+// projects #modules: a function that is not exported has its name to itself in each file
+import { configName } from "./parts/config";
+
+function helper(): string {
+  return "main";
+}
+
+function main() {
+  // prints: main config
+  console.log(helper(), configName());
+}

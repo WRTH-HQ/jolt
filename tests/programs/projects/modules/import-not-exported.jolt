@@ -1,0 +1,7 @@
+// projects #modules: a name that another file declares without `export` is imported
+// error: unknown-name
+import { helper } from "./parts/config";
+
+function main() {
+  console.log(helper());
+}
