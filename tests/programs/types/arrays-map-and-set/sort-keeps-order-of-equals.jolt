@@ -1,0 +1,14 @@
+// types #arrays-map-and-set: `sort` keeps the order of elements its function gives zero for
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [
+    { name: "cat", age: 41 },
+    { name: "ann", age: 30 },
+    { name: "ben", age: 30 },
+    { name: "abe", age: 17 },
+  ];
+  users.sort((a, b) => a.age - b.age);
+  // prints: [ 'abe', 'ann', 'ben', 'cat' ] 17
+  console.log(users.map((user) => user.name), users[0].age);
+}
