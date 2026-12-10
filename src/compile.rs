@@ -29,12 +29,26 @@ pub enum BuildError {
     Failed(String),
 }
 
+/// The part of the library that is written in Jolt. It is read after
+/// every file, as if the file ended with it.
+const LIBRARY: &str = include_str!("../library/array.jolt");
+
+/// `source` with the library after it, and where in the text the library
+/// starts.
+fn with_library(source: &SourceFile) -> (SourceFile, u32) {
+    let own = source.text();
+    let whole = SourceFile::new(source.path().to_owned(), format!("{own}\n{LIBRARY}"));
+    let whole = whole.expect("a file leaves room for the library");
+    (whole, own.len() as u32)
+}
+
 /// Everything wrong with `source`, in the order it is written. A file that
 /// cannot be read as Jolt gets its syntax errors only.
 pub fn check(source: &SourceFile) -> Vec<Diagnostic> {
-    nesting::with_room(|| match checked(source) {
+    let (whole, library_from) = with_library(source);
+    nesting::with_room(|| match checked(&whole, library_from) {
         Ok(_) => Vec::new(),
-        Err(diagnostics) => diagnostics,
+        Err(diagnostics) => of_file(diagnostics, library_from),
     })
 }
 
@@ -44,11 +58,13 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
 }
 
 fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
-    let (tree, names, types, ownership, constants) =
-        checked(source).map_err(BuildError::Rejected)?;
+    let (whole, library_from) = with_library(source);
+    let (tree, names, types, ownership, constants) = checked(&whole, library_from)
+        .map_err(|diagnostics| BuildError::Rejected(of_file(diagnostics, library_from)))?;
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
+    let source = &whole;
     // concurrency #starting-tasks
     if let Some(task) = types.first_task() {
         let not_built = Diagnostic::not_built(task, "running a task").with_help(
@@ -76,11 +92,21 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
 
 type Checked = (Tree, Names, Types, Ownership, Constants);
 
-fn checked(source: &SourceFile) -> Result<Checked, Vec<Diagnostic>> {
+/// `diagnostics` as the file's own text shows them: the library starts
+/// at `library_from`, and a place in it is not a place in the file.
+fn of_file(diagnostics: Vec<Diagnostic>, library_from: u32) -> Vec<Diagnostic> {
+    let within = |diagnostic: Diagnostic| diagnostic.within(library_from);
+    diagnostics.into_iter().map(within).collect()
+}
+
+/// Takes `source`, a file with the library after it from `library_from`
+/// on, through every check.
+fn checked(source: &SourceFile, library_from: u32) -> Result<Checked, Vec<Diagnostic>> {
     let mut parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
     }
+    parsed.tree.set_library_from(library_from);
     let mut methods = flow::Methods::new();
     // types #arrays-map-and-set
     let mut effects = flow::Effects::new();

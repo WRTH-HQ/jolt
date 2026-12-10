@@ -190,6 +190,10 @@ pub struct Names {
     methods: Vec<(FunctionId, StmtId, Option<Symbol>)>,
     /// The variable that stands for `this` in each of them.
     receivers: HashMap<FunctionId, VariableId>,
+    /// The functions of the library that are called as methods of an
+    /// array, by name.
+    // types #arrays-map-and-set
+    array_methods: HashMap<Symbol, FunctionId>,
     /// The variable that the `(e)` of each `catch` declares, by the
     /// expression the `catch` is the end of.
     // errors #catch-deal-with-it-here
@@ -396,6 +400,13 @@ impl Names {
     // objects #classes
     pub fn class_around(&self, function: FunctionId) -> Option<StmtId> {
         self.inside_class.get(&function).copied()
+    }
+
+    /// The function of the library that a call of the method `name` on an
+    /// array runs.
+    // types #arrays-map-and-set
+    pub fn array_method(&self, name: Symbol) -> Option<FunctionId> {
+        self.array_methods.get(&name).copied()
     }
 
     /// The variable that stands for `this` in `function`, when it is a
@@ -621,6 +632,10 @@ impl Names {
 
     pub(super) fn write_in_class(&mut self, function: FunctionId, class: StmtId) {
         self.inside_class.insert(function, class);
+    }
+
+    pub(super) fn add_array_method(&mut self, name: Symbol, function: FunctionId) {
+        self.array_methods.insert(name, function);
     }
 
     pub(super) fn receive(&mut self, method: FunctionId, this: VariableId) {

@@ -1,0 +1,101 @@
+// The methods of arrays that take a function. Each is called on an array,
+// which is `this` in it, and is compiled for the types it is used with.
+// A method that gives elements of the array back gives copies of them,
+// and is used for arrays of numbers and strings alone.
+
+function forEach<T>(this: T[], each: (item: T, index: number) => void): void {
+  let index = 0;
+  for (const item of this) {
+    each(item, index);
+    index += 1;
+  }
+}
+
+function map<T, U>(this: T[], each: (item: T, index: number) => U): U[] {
+  const made: U[] = [];
+  let index = 0;
+  for (const item of this) {
+    made.push(each(item, index));
+    index += 1;
+  }
+  return made;
+}
+
+function filter<T>(this: T[], keep: (item: T, index: number) => boolean): T[] {
+  const kept: T[] = [];
+  let index = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      kept.push(item.clone());
+    }
+    index += 1;
+  }
+  return kept;
+}
+
+function find<T>(this: T[], test: (item: T, index: number) => boolean): T? {
+  let index = 0;
+  for (const item of this) {
+    if (test(item, index)) {
+      return item.clone();
+    }
+    index += 1;
+  }
+  return null;
+}
+
+function findIndex<T>(
+  this: T[],
+  test: (item: T, index: number) => boolean,
+): isize? {
+  let index: isize = 0;
+  for (const item of this) {
+    if (test(item, index as number)) {
+      return index;
+    }
+    index += 1;
+  }
+  return null;
+}
+
+function some<T>(
+  this: T[],
+  test: (item: T, index: number) => boolean,
+): boolean {
+  let index = 0;
+  for (const item of this) {
+    if (test(item, index)) {
+      return true;
+    }
+    index += 1;
+  }
+  return false;
+}
+
+function every<T>(
+  this: T[],
+  test: (item: T, index: number) => boolean,
+): boolean {
+  let index = 0;
+  for (const item of this) {
+    if (!test(item, index)) {
+      return false;
+    }
+    index += 1;
+  }
+  return true;
+}
+
+function reduce<T, A>(
+  this: T[],
+  add: (sum: A, item: T, index: number) => A,
+  start: A,
+): A {
+  let sum = start;
+  let index = 0;
+  for (const item of this) {
+    sum = add(sum, item, index);
+    index += 1;
+  }
+  return sum;
+}

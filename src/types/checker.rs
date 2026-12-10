@@ -978,6 +978,18 @@ impl Checker<'_> {
             params.push(taken);
         }
 
+        // types #arrays-map-and-set
+        // In a function of the library, `this` is the array the function
+        // is called on, of the type written for it.
+        if let (true, Some(receiver), Some(this)) = (
+            self.tree.is_library(id),
+            &function.receiver,
+            self.names.receiver(id),
+        ) {
+            let ty = receiver.ty.map_or(Type::Error, |ty| self.place_type(ty));
+            self.variables.insert(this, ty);
+        }
+
         let result = match &function.result {
             // objects #classes
             None if function.kind == FunctionKind::Constructor => ResultState::Known(Type::Void),

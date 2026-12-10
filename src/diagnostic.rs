@@ -200,6 +200,17 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    /// This diagnostic for a reader who has the text up to `end` alone:
+    /// without the places it shows after that, and at `end` itself when
+    /// it reports one of them.
+    pub fn within(mut self, end: u32) -> Self {
+        self.secondary.retain(|label| label.span.start < end);
+        if self.primary.span.start >= end {
+            self.primary.span = Span::new(end, end);
+        }
+        self
+    }
+
     pub fn new(name: ErrorName, message: String, span: Span, label: String) -> Self {
         Self {
             name,

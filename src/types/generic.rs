@@ -287,6 +287,38 @@ impl Checker<'_> {
         }
     }
 
+    /// What the array that the call `id` is made on says about the type
+    /// parameters of `of`, where that is a function of the library called
+    /// as a method of an array: the type its elements have.
+    // types #arrays-map-and-set
+    fn bound_by_array(&mut self, id: ExprId, of: Generic) -> Vec<(Object, Type)> {
+        let Generic::Function(function) = of else {
+            return Vec::new();
+        };
+        let (Expr::Call { callee, .. }, Some(this)) =
+            (self.tree.expr(id), self.names.receiver(function))
+        else {
+            return Vec::new();
+        };
+        let Expr::Member { object, .. } = self.tree.expr(*callee) else {
+            return Vec::new();
+        };
+        if !self.tree.is_library(function) {
+            return Vec::new();
+        }
+        self.signature(function);
+        let asked = self.variables.get(&this).copied();
+        let asked = asked.and_then(|asked| self.element_of(asked));
+        let found = self.exprs.get(object).copied();
+        let found = found.and_then(|found| self.element_of(found));
+        match (asked.map(|asked| self.resolve(asked)), found) {
+            (Some(Type::Object(wanted)), Some(element)) if self.is_type_parameter(wanted) => {
+                vec![(wanted, element)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The types that the call `id` uses `of` with, one for each of its
     /// type parameters: the ones written between `<` and `>`, or the
     /// types of the arguments passed where a parameter has the type of a
@@ -314,7 +346,19 @@ impl Checker<'_> {
             _ => Vec::new(),
         };
         let name = self.generic_name(of);
+        // types #arrays-map-and-set
+        // The array a method is called on says what the type of its
+        // elements is, and the call writes the other types.
+        let mut bound = self.bound_by_array(id, of);
         if !type_args.is_empty() {
+            let is_open = |parameter: &&Type| {
+                let known = bound.iter();
+                !known
+                    .clone()
+                    .any(|(known, _)| *known == object_of(**parameter))
+            };
+            let open: Vec<Type> = parameters.iter().filter(is_open).copied().collect();
+            let count = open.len();
             if type_args.len() != count {
                 let span = self.tree.type_span(type_args[0]);
                 let span = span.to(self.tree.type_span(type_args[type_args.len() - 1]));
@@ -331,13 +375,17 @@ impl Checker<'_> {
                 ));
                 return None;
             }
-            let mut bound = Vec::new();
-            for (&parameter, &written) in parameters.iter().zip(&type_args) {
+            for (&parameter, &written) in open.iter().zip(&type_args) {
                 bound.push((object_of(parameter), self.written_type(written)));
             }
+            let in_order = parameters.iter().map(|&parameter| {
+                let of = object_of(parameter);
+                let found = bound.iter().find(|(known, _)| *known == of);
+                (of, found.map_or(Type::Error, |&(_, to)| to))
+            });
+            let bound: Vec<(Object, Type)> = in_order.collect();
             return self.extended_types_fit(id, of, &bound).then_some(bound);
         }
-        let mut bound: Vec<(Object, Type)> = Vec::new();
         for (&param, argument) in params.iter().zip(args) {
             let (asked, takes_null) = match self.resolve(param) {
                 Type::Optional(optional) => (self.optionals.inner(optional), true),

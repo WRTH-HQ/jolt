@@ -731,7 +731,8 @@ impl<'ctx> Generator<'ctx, '_> {
             // objects #classes
             // types #arrays-map-and-set
             Expr::Member { object, name, .. }
-                if matches!(self.types.of(*object), Type::Array(_)) =>
+                if matches!(self.types.of(*object), Type::Array(_))
+                    && !self.types.methods_called().contains_key(&callee) =>
             {
                 self.array_method(id, *object, *name, args)
             }

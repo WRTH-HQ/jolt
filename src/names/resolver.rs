@@ -123,6 +123,14 @@ impl Resolver<'_> {
                     self.declare_pattern(declarator.pattern, *kind == VariableKind::Const, false);
                 }
             }
+            // types #arrays-map-and-set
+            // A function of the library is reached as a method of an
+            // array, and by no name of the module.
+            ItemKind::Function { function, .. } if self.tree.is_library(*function) => {
+                if let Some(name) = self.tree.function(*function).name {
+                    self.names.add_array_method(name.symbol, *function);
+                }
+            }
             ItemKind::Function { function, .. } => {
                 if let Some(name) = self.tree.function(*function).name {
                     // ownership #6
@@ -665,7 +673,11 @@ impl Resolver<'_> {
         if let Some(class) = class {
             self.names.write_in_class(id, class);
         }
-        if self.names.has_receiver(id) {
+        // types #arrays-map-and-set
+        // In a function of the library, `this` is the array it is called
+        // on.
+        let is_array_method = self.tree.is_library(id) && function.receiver.is_some();
+        if self.names.has_receiver(id) || is_array_method {
             let span = function.name.map_or(Span::new(0, 0), |name| name.span);
             let symbol = self.tree.this();
             let this = self.names.add_variable(Variable {
@@ -677,6 +689,9 @@ impl Resolver<'_> {
             self.declare(Name { symbol, span }, Definition::Variable(this), true);
         }
         self.type_params(&function.type_params, Some(Generic::Function(id)));
+        if let Some(ty) = function.receiver.as_ref().and_then(|receiver| receiver.ty) {
+            self.ty(ty);
+        }
         for param in &function.params {
             if let Some(ty) = param.ty {
                 self.ty(ty);

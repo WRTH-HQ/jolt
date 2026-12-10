@@ -10,7 +10,7 @@ use crate::names::Definition;
 use crate::syntax::{Argument, Expr, ExprId, Name, Pattern, PatternId, StmtId, TypeId, UnaryOp};
 
 use super::checker::{Body, Checker};
-use super::expression::Side;
+use super::expression::{Call, Side};
 use super::object::Taker;
 use super::ty::{Array, Integer, Type};
 
@@ -283,6 +283,26 @@ impl Checker<'_> {
         }
         let text = self.tree.text(name.symbol);
         let span = self.tree.expr_span(id);
+        // A method that takes a function is a function of the library,
+        // written in Jolt and called with the array as its `this`.
+        if let Some(function) = self.names.array_method(name.symbol) {
+            if let "filter" | "find" = text
+                && !self.gives_copies(name, element, "a view of the elements a function picks")
+            {
+                return Some(Type::Error);
+            }
+            if let ("reduce", [_]) = (text, args) {
+                return Some(self.unbuilt(span, "`reduce` with no value to start from"));
+            }
+            let call = Call {
+                span,
+                callee_span: name.span,
+                function,
+                id,
+                used,
+            };
+            return Some(self.call_function(body, call, args));
+        }
         // Whether the array keeps what the method is passed, and what
         // the method gives.
         let (keeps, result) = match text {
@@ -468,7 +488,7 @@ impl Checker<'_> {
     }
 
     /// Whether `id` is a call of a method that searches and gives where
-    /// it found something, or `null`: `indexOf` or `lastIndexOf`.
+    /// it found something, or `null`.
     // types #numbers
     pub(super) fn is_search(&self, id: ExprId) -> bool {
         let Expr::Call { callee, .. } = self.tree.expr(id) else {
@@ -477,7 +497,10 @@ impl Checker<'_> {
         let Expr::Member { name, .. } = self.tree.expr(*callee) else {
             return false;
         };
-        matches!(self.tree.text(name.symbol), "indexOf" | "lastIndexOf")
+        matches!(
+            self.tree.text(name.symbol),
+            "indexOf" | "lastIndexOf" | "findIndex"
+        )
     }
 
     /// Reports `left === right`, or `!==`, where one side is what a search

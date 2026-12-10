@@ -1127,8 +1127,9 @@ impl Checker<'_> {
         if ty == Type::Error {
             return Type::Error;
         }
+        // A value that is copied wherever it goes is its own copy.
         if !self.holds_object(ty) {
-            return self.unbuilt(name.span, "fields and methods");
+            return ty;
         }
         if let Type::Optional(_) = self.resolve(ty) {
             let described = self.described(ty);
