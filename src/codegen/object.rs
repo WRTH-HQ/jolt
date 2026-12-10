@@ -115,7 +115,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 object, optional, ..
             } => !optional && !self.stops_at_null(*object),
             Expr::Postfix { op, .. } => *op == PostfixOp::NonNull,
-            Expr::Assign { .. } => true,
+            Expr::Assign { .. } | Expr::Index { .. } => true,
             Expr::Call { callee, .. } => self.lender(*callee).is_some(),
             Expr::Conditional { .. } | Expr::Binary { .. } => self.picked_in_place(id).is_some(),
             _ => false,
@@ -324,6 +324,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 let (field, declared) = self.field_place(place, self.types.of(*object), *name)?;
                 Ok(Some((field, declared, temporary)))
             }
+            // types #arrays-map-and-set
+            Expr::Index {
+                object,
+                index,
+                optional: false,
+            } => Ok(Some(self.element_place(id, *object, *index)?)),
             // ownership #3
             Expr::Call { callee, args, .. } => {
                 let Some(function) = self.lender(*callee) else {
@@ -488,6 +494,11 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Where the target of an assignment is kept, and its type: a
     /// variable, or a field of an object that has a place.
     pub(super) fn place(&mut self, id: ExprId) -> Built<(PointerValue<'ctx>, Type)> {
+        // types #arrays-map-and-set
+        if let Expr::Index { object, index, .. } = self.tree.expr(id) {
+            let (place, element, _) = self.element_place(id, *object, *index)?;
+            return Ok((place, element));
+        }
         let Expr::Member { object, name, .. } = self.tree.expr(id) else {
             return Ok(self.variable_place(id));
         };
@@ -624,6 +635,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 |generator| tell(generator, generator.runtime.shown_add_null),
             ),
             Type::Null => tell(self, self.runtime.shown_add_null),
+            // types #arrays-map-and-set
+            Type::Array(_) => {
+                tell(self, self.runtime.shown_open_array)?;
+                self.show_elements(value, ty, |generator, inside, element| {
+                    generator.show(shown, inside, element, depth + 1)
+                })?;
+                tell(self, self.runtime.shown_close)
+            }
             // types #union-types
             Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {
                 generator.show(shown, inside, member, depth)

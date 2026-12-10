@@ -205,6 +205,8 @@ impl Checker<'_> {
                 Some(made) => made,
                 None => self.call(body, id, true),
             },
+            // types #arrays-map-and-set
+            Expr::Array(elements) => self.array_written(body, id, elements, expected),
             Expr::Object(properties) => {
                 let expected = match expected.map(|expected| self.without_null(expected)) {
                     // objects #classes
@@ -253,7 +255,8 @@ impl Checker<'_> {
             // objects #classes
             Expr::This => self.this(body, id),
             Expr::Template { strings, values } => self.template(body, strings, values),
-            Expr::Array(_) => self.unbuilt(span, "arrays"),
+            // types #arrays-map-and-set
+            Expr::Array(elements) => self.array_written(body, id, elements, None),
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
             Expr::As { value, ty } => self.conversion(body, *value, *ty),
             // errors #catch-deal-with-it-here
@@ -268,7 +271,13 @@ impl Checker<'_> {
                 optional: true,
             } => self.optional_member(body, id, *object, *name),
             Expr::Member { object, name, .. } => self.member(body, id, *object, *name),
-            Expr::Index { .. } => self.unbuilt(span, "indexing"),
+            // types #arrays-map-and-set
+            Expr::Index {
+                object,
+                index,
+                optional: false,
+            } => self.indexed(body, id, *object, *index),
+            Expr::Index { .. } => self.unbuilt(span, "an element read with `?.`"),
             // objects #classes
             Expr::New {
                 callee,
@@ -511,6 +520,10 @@ impl Checker<'_> {
                 if self.not_for_function("compared", left)
                     || self.not_for_function("compared", right)
                 {
+                    // types #arrays-map-and-set
+                } else if self.array_in(both.0) || self.array_in(both.1) {
+                    let span = self.tree.expr_span(left.0).to(self.tree.expr_span(right.0));
+                    self.unbuilt(span, "comparing arrays, or values that hold one");
                 } else if both.0.is_number() && both.1.is_number() {
                     self.one_number_type(op, left, right);
                 } else if self.never_equals_null(op, left, right)
@@ -623,6 +636,7 @@ impl Checker<'_> {
             Type::Optional(_) => "null",
             Type::Boolean
             | Type::Object(_)
+            | Type::Array(_)
             | Type::StringSet(_)
             | Type::Union(_)
             | Type::Enum(_)
@@ -895,7 +909,24 @@ impl Checker<'_> {
                 let help = "remove the `!`: the variable or the field itself is given the value";
                 not_assignable("the value that `!` gives".to_owned()).with_help(help.to_owned())
             }
-            Expr::Index { .. } => return (self.unbuilt(span, "assigning to elements"), None),
+            // types #arrays-map-and-set
+            Expr::Index {
+                object,
+                index,
+                optional: false,
+            } => {
+                let found = self.expr(body, *object);
+                self.array_index(body, *index);
+                let element = self.element_of(found);
+                if element.is_none() && self.resolve(found) != Type::Error {
+                    self.diagnostics
+                        .push(not_assignable("an element of this".to_owned()));
+                }
+                return (element.unwrap_or(Type::Error), None);
+            }
+            Expr::Index { .. } => {
+                return (self.unbuilt(span, "an element read with `?.`"), None);
+            }
             Expr::Error => return (Type::Error, None),
             _ => not_assignable("this".to_owned()),
         };
@@ -950,7 +981,7 @@ impl Checker<'_> {
     fn is_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) | Expr::This => true,
-            Expr::Member { object, .. } => self.is_place(*object),
+            Expr::Member { object, .. } | Expr::Index { object, .. } => self.is_place(*object),
             Expr::Postfix {
                 op: PostfixOp::NonNull,
                 operand,
@@ -1147,7 +1178,11 @@ impl Checker<'_> {
                 optional: false,
             } => match self.method_call(body, id, (*object, *name), args, used) {
                 Some(ty) => ty,
-                None => self.unbuilt(name.span, "fields and methods"),
+                // types #arrays-map-and-set
+                None => match self.array_method_call(body, id, (*object, *name), callee, args) {
+                    Some(ty) => ty,
+                    None => self.unbuilt(name.span, "fields and methods"),
+                },
             },
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
             // ownership #6

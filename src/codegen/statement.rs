@@ -85,7 +85,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.release_scopes_from(depth)?;
                 self.builder.build_unconditional_branch(next)?;
             }
-            Stmt::Unsafe(_) | Stmt::ForOf { .. } | Stmt::Import(_) | Stmt::ExportList { .. } => {
+            // types #arrays-map-and-set
+            Stmt::ForOf {
+                pattern,
+                iterable,
+                body,
+                ..
+            } => self.for_of(*pattern, *iterable, *body)?,
+            Stmt::Unsafe(_) | Stmt::Import(_) | Stmt::ExportList { .. } => {
                 unreachable!("the checker reports this statement as not built")
             }
         }

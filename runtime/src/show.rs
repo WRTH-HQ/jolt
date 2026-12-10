@@ -34,16 +34,34 @@ struct Open {
     /// The name of the class the object is of, when it is of one. It is
     /// written before the `{`.
     class: String,
+    /// Whether this is an array: its values have no names.
+    is_array: bool,
+    /// Whether every element of the array so far is a number.
+    numbers: bool,
 }
 
 impl Shown {
     fn add(&mut self, value: String) {
         match self.open.last_mut() {
+            Some(array) if array.is_array => {
+                array.numbers = false;
+                array.fields.push(value);
+            }
             Some(object) => {
                 let field = format!("{}: {value}", object.name);
                 object.fields.push(field);
             }
             None => self.text = value,
+        }
+    }
+
+    /// Adds a number, which an array of numbers lines up by its last
+    /// digit.
+    fn add_number(&mut self, value: String) {
+        let among_numbers = self.open.last().is_some_and(|open| open.numbers);
+        self.add(value);
+        if let Some(array) = self.open.last_mut() {
+            array.numbers = among_numbers;
         }
     }
 
@@ -55,7 +73,12 @@ impl Shown {
 
     fn close(&mut self) {
         let object = self.open.pop().expect("an object is open");
-        let text = object_text(&object.class, &object.fields, self.indentation());
+        let indentation = self.indentation();
+        let text = if object.is_array {
+            array_text(&object.fields, object.numbers, indentation)
+        } else {
+            object_text(&object.class, &object.fields, indentation)
+        };
         self.add(text);
     }
 }
@@ -89,6 +112,102 @@ fn object_text(class: &str, fields: &[String], indentation: usize) -> String {
     let line = format!("\n{}", " ".repeat(indentation));
     let between = format!(",{line}  ");
     format!("{named}{{{line}  {}{line}}}", fields.join(&between))
+}
+
+/// An array shows this many elements at most.
+const MOST_ELEMENTS: usize = 100;
+
+/// An array with these elements, whose first line starts `indentation`
+/// spaces in. One with more than six elements is written in columns, and
+/// `numbers` says that the columns line up on the right.
+fn array_text(elements: &[String], numbers: bool, indentation: usize) -> String {
+    if elements.is_empty() {
+        return "[]".to_owned();
+    }
+    let mut shown: Vec<String> = elements.iter().take(MOST_ELEMENTS).cloned().collect();
+    let entries = shown.len();
+    if elements.len() > MOST_ELEMENTS {
+        let more = elements.len() - MOST_ELEMENTS;
+        let items = if more > 1 { "items" } else { "item" };
+        shown.push(format!("... {more} more {items}"));
+    }
+    let written = shown.len();
+    if written > 6 {
+        shown = in_columns(shown, entries, numbers, indentation);
+    }
+    if shown.len() == written {
+        let mut width = 2 * shown.len() + indentation + 11;
+        let fits = shown.iter().all(|element| {
+            width += length(element);
+            width <= LINE
+        });
+        if fits && shown.iter().all(|element| !element.contains('\n')) {
+            return format!("[ {} ]", shown.join(", "));
+        }
+    }
+    let line = format!("\n{}", " ".repeat(indentation));
+    let between = format!(",{line}  ");
+    format!("[{line}  {}{line}]", shown.join(&between))
+}
+
+/// The elements of an array as lines of several each, in columns of one
+/// width. The first `entries` of `output` are elements, and anything
+/// after them is the note that more were left out. Elements of very
+/// different lengths are left as they are.
+fn in_columns(
+    output: Vec<String>,
+    entries: usize,
+    numbers: bool,
+    indentation: usize,
+) -> Vec<String> {
+    const SEPARATOR: usize = 2;
+    let lengths: Vec<usize> = output[..entries]
+        .iter()
+        .map(|entry| length(entry))
+        .collect();
+    let total: usize = lengths.iter().map(|length| length + SEPARATOR).sum();
+    let longest = lengths.iter().copied().max().unwrap_or(0);
+    let widest = longest + SEPARATOR;
+    let groups =
+        widest * 3 + indentation < LINE && (total as f64 / widest as f64 > 5.0 || longest <= 6);
+    if !groups {
+        return output;
+    }
+    let bias = (widest as f64 - total as f64 / output.len() as f64).sqrt();
+    let biased = (widest as f64 - 3.0 - bias).max(1.0);
+    let square = ((2.5 * biased * entries as f64).sqrt() / biased).round() as usize;
+    let columns = square.min((LINE - indentation) / widest).min(12).min(15);
+    if columns <= 1 {
+        return output;
+    }
+    let column_width = |column: usize| {
+        let in_column = lengths.iter().skip(column).step_by(columns);
+        in_column.copied().max().unwrap_or(0) + SEPARATOR
+    };
+    let widths: Vec<usize> = (0..columns).map(column_width).collect();
+    let mut lines = Vec::new();
+    for start in (0..entries).step_by(columns) {
+        let end = (start + columns).min(entries);
+        let mut line = String::new();
+        for at in start..end {
+            let is_last = at + 1 == end;
+            let entry = if is_last {
+                output[at].clone()
+            } else {
+                format!("{}, ", output[at])
+            };
+            let width = widths[at - start] - if is_last { SEPARATOR } else { 0 };
+            let padding = " ".repeat(width.saturating_sub(length(&entry)));
+            match (numbers, is_last) {
+                (true, _) => line.push_str(&format!("{padding}{entry}")),
+                (false, true) => line.push_str(&entry),
+                (false, false) => line.push_str(&format!("{entry}{padding}")),
+            }
+        }
+        lines.push(line);
+    }
+    lines.extend(output.into_iter().skip(entries));
+    lines
 }
 
 /// A field's name as it is written: as it is when it is a plain word, and
@@ -174,6 +293,23 @@ pub extern "C" fn jolt_shown_new() -> *mut Shown {
     Box::into_raw(Box::default())
 }
 
+/// Starts an array, as the outermost value, as the value of the field
+/// just named or as an element. [`jolt_shown_close`] ends it.
+///
+/// # Safety
+///
+/// `shown` must come from [`jolt_shown_new`] and not be finished.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_shown_open_array(shown: *mut Shown) {
+    let array = Open {
+        is_array: true,
+        numbers: true,
+        ..Open::default()
+    };
+    // SAFETY: the caller promises `shown` is live.
+    unsafe { (*shown).open.push(array) };
+}
+
 /// Starts an object, as the outermost value or as the value of the field
 /// just named.
 ///
@@ -253,7 +389,7 @@ pub unsafe extern "C" fn jolt_shown_close(shown: *mut Shown) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shown_add_number(shown: *mut Shown, value: f64) {
     // SAFETY: the caller promises `shown` is live.
-    unsafe { (*shown).add(number::printed(value)) };
+    unsafe { (*shown).add_number(number::printed(value)) };
 }
 
 /// # Safety
@@ -262,7 +398,7 @@ pub unsafe extern "C" fn jolt_shown_add_number(shown: *mut Shown, value: f64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shown_add_f32(shown: *mut Shown, value: f32) {
     // SAFETY: the caller promises `shown` is live.
-    unsafe { (*shown).add(number::f32_printed(value)) };
+    unsafe { (*shown).add_number(number::f32_printed(value)) };
 }
 
 /// # Safety
@@ -271,7 +407,7 @@ pub unsafe extern "C" fn jolt_shown_add_f32(shown: *mut Shown, value: f32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shown_add_integer(shown: *mut Shown, value: i64) {
     // SAFETY: the caller promises `shown` is live.
-    unsafe { (*shown).add(value.to_string()) };
+    unsafe { (*shown).add_number(value.to_string()) };
 }
 
 /// # Safety
@@ -280,7 +416,7 @@ pub unsafe extern "C" fn jolt_shown_add_integer(shown: *mut Shown, value: i64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shown_add_unsigned(shown: *mut Shown, value: u64) {
     // SAFETY: the caller promises `shown` is live.
-    unsafe { (*shown).add(value.to_string()) };
+    unsafe { (*shown).add_number(value.to_string()) };
 }
 
 /// `value` is 0 for `false` and 1 for `true`.

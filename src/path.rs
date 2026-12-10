@@ -32,7 +32,10 @@ impl Path {
             text.push_str("(…)");
         }
         for &field in &self.fields {
-            text.push('.');
+            // types #arrays-map-and-set
+            if field != tree.element() {
+                text.push('.');
+            }
             text.push_str(tree.text(field));
         }
         text
@@ -61,6 +64,18 @@ impl Path {
             } => {
                 let mut path = Self::named_by(tree, names, calls, *object)?;
                 path.fields.push(name.symbol);
+                Some(path)
+            }
+            // types #arrays-map-and-set
+            // Every element of an array is one place: which element an
+            // expression names is known only when the program runs.
+            Expr::Index {
+                object,
+                optional: false,
+                ..
+            } => {
+                let mut path = Self::named_by(tree, names, calls, *object)?;
+                path.fields.push(tree.element());
                 Some(path)
             }
             _ => None,
@@ -118,6 +133,16 @@ impl Path {
             } => {
                 let mut path = Self::reached_by(tree, names, calls, *object, in_results)?;
                 path.fields.push(name.symbol);
+                Some(path)
+            }
+            // types #arrays-map-and-set
+            Expr::Index {
+                object,
+                optional: false,
+                ..
+            } => {
+                let mut path = Self::reached_by(tree, names, calls, *object, in_results)?;
+                path.fields.push(tree.element());
                 Some(path)
             }
             _ => Self::named_by(tree, names, calls, id),

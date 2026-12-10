@@ -596,6 +596,10 @@ impl Checker<'_> {
             return ty;
         }
         let ty = self.object_of_field(body, object, name);
+        // types #arrays-map-and-set
+        if self.element_of(ty).is_some() {
+            return self.array_member(ty, name);
+        }
         // types #optional
         if let Some(&reached) = self.chains.get(&object)
             && !matches!(self.resolve(reached), Type::Optional(_))
@@ -1140,6 +1144,12 @@ impl Checker<'_> {
         if self.clone_with_cleanup(name.span, ty) {
             return Type::Error;
         }
+        // types #arrays-map-and-set
+        if self.array_in_choice(ty, false) {
+            let what = "a copy of a value with an array in a part that may be `null` or of \
+                        several types";
+            return self.unbuilt(name.span, what);
+        }
         if !args.is_empty() {
             let given = match args.len() {
                 1 => "1 is".to_owned(),
@@ -1172,7 +1182,11 @@ impl Checker<'_> {
         match self.tree.expr(id) {
             // ownership #3
             Expr::Call { .. } => !self.borrowed_calls.contains(&id),
-            Expr::Object(_) | Expr::Null | Expr::New { .. } | Expr::Catch { .. } => true,
+            Expr::Object(_)
+            | Expr::Array(_)
+            | Expr::Null
+            | Expr::New { .. }
+            | Expr::Catch { .. } => true,
             // concurrency #starting-tasks, errors #try-pass-the-error-up
             Expr::Unary {
                 op: UnaryOp::Await | UnaryOp::Try,
@@ -1260,6 +1274,20 @@ impl Checker<'_> {
                 None => self.union_text(union),
             },
             Type::Enum(of) => self.tree.text(self.enums.name(of)).to_owned(),
+            // types #arrays-map-and-set
+            Type::Array(array) => {
+                let element = self.arrays.element(array);
+                let text = self.type_text(element);
+                let needs_brackets = matches!(
+                    self.resolve(element),
+                    Type::Union(_) | Type::Function(_) | Type::StringSet(_)
+                ) && text.contains(' ');
+                if needs_brackets {
+                    format!("({text})[]")
+                } else {
+                    format!("{text}[]")
+                }
+            }
             Type::Function(callable) => self.callable_text(callable),
             Type::Promise(promise) => {
                 format!(

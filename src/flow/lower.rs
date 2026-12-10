@@ -9,8 +9,8 @@ use crate::syntax::{
 
 use std::collections::HashSet;
 
-use super::Methods;
 use super::graph::{Block, Call, Flow, Step, Taker, To};
+use super::{Effects, Methods};
 
 /// A loop or a `switch`: the blocks a `continue` and a `break` go to.
 struct Breakable {
@@ -22,6 +22,7 @@ struct Lowering<'a> {
     tree: &'a Tree,
     names: &'a Names,
     methods: &'a Methods,
+    effects: &'a Effects,
     flow: Flow,
     current: usize,
     breakables: Vec<Breakable>,
@@ -35,7 +36,12 @@ struct Lowering<'a> {
 }
 
 /// The flow of `function`, which has a body.
-pub(super) fn flow_of(tree: &Tree, names: &Names, methods: &Methods, function: FunctionId) -> Flow {
+pub(super) fn flow_of(
+    tree: &Tree,
+    names: &Names,
+    (methods, effects): (&Methods, &Effects),
+    function: FunctionId,
+) -> Flow {
     let params = tree.function(function).params.iter();
     let callbacks = params.filter(|param| {
         let ty = param.ty.map(|ty| tree.ty(ty));
@@ -46,6 +52,7 @@ pub(super) fn flow_of(tree: &Tree, names: &Names, methods: &Methods, function: F
         tree,
         names,
         methods,
+        effects,
         flow: Flow::default(),
         current: 0,
         breakables: Vec::new(),
@@ -316,11 +323,50 @@ impl Lowering<'_> {
                     self.jump(target);
                 }
             }
-            Stmt::Error
-            | Stmt::Empty
-            | Stmt::ForOf { .. }
-            | Stmt::Import(_)
-            | Stmt::ExportList { .. } => {}
+            // types #arrays-map-and-set, ownership #6
+            Stmt::ForOf {
+                kind,
+                pattern,
+                iterable,
+                body,
+                ..
+            } => {
+                let variable = self.names.binding(*pattern);
+                let borrowed = self.path(*iterable);
+                match borrowed {
+                    Some(_) => self.place(*iterable),
+                    None => self.value(*iterable),
+                }
+                let head = self.next_block();
+                let (turn_end, after) = (self.block(), self.block());
+                self.goes_to(after);
+                self.next_block();
+                // The loop variable is a second name for the element of
+                // the round.
+                let element = borrowed.map(|mut path| {
+                    path.fields.push(self.tree.element());
+                    path
+                });
+                if let Some(name) = variable {
+                    if let (VariableKind::Const, Some(path)) = (kind, element.clone()) {
+                        let at = *iterable;
+                        self.step(Step::Named { name, path, at });
+                    }
+                    self.declared(name);
+                }
+                self.breakable(Some(turn_end), after, |lowering| lowering.stmt(*body));
+                self.goes_to(turn_end);
+                self.current = turn_end;
+                // The loop borrows the array for as long as it runs: it
+                // reads the next element through the same borrow.
+                if let (Some(name), Some(_)) = (variable, element) {
+                    let (path, at) = (Path::variable(name), *iterable);
+                    self.step(Step::Read { path, at });
+                }
+                self.goes_to(head);
+                self.current = after;
+            }
+            Stmt::Error | Stmt::Empty | Stmt::Import(_) | Stmt::ExportList { .. } => {}
         }
     }
 
@@ -649,6 +695,11 @@ impl Lowering<'_> {
             Expr::Postfix { operand: inner, .. } | Expr::Member { object: inner, .. } => {
                 self.place(*inner);
             }
+            // types #arrays-map-and-set
+            Expr::Index { object, index, .. } => {
+                self.place(*object);
+                self.value(*index);
+            }
             // ownership #3
             Expr::Call { callee, args, .. } => {
                 let call = self.call(*callee, args);
@@ -752,6 +803,32 @@ impl Lowering<'_> {
                 self.value(argument.value);
             }
             self.current = self.block();
+            return None;
+        }
+        // types #arrays-map-and-set
+        // A method of the library changes its object or keeps what it
+        // is passed, as the type checker has found.
+        if let (Some(&effect), Expr::Member { object, .. }) =
+            (self.effects.get(&callee), self.tree.expr(callee))
+        {
+            let elements = self.path(*object).map(|mut path| {
+                path.fields.push(self.tree.element());
+                path
+            });
+            match elements {
+                Some(_) => self.place(*object),
+                None => self.value(*object),
+            }
+            for argument in args {
+                match (effect.keeps, &elements) {
+                    (true, Some(path)) => self.taken(argument.value, Taker::Place(path.clone())),
+                    (true, None) => self.taken(argument.value, Taker::Object),
+                    (false, _) => self.value(argument.value),
+                }
+            }
+            if let (true, Some(path)) = (effect.changes, elements) {
+                self.step(Step::Change { path, at: callee });
+            }
             return None;
         }
         // The task keeps a function that a variable holds.

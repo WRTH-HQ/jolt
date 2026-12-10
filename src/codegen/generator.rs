@@ -21,7 +21,7 @@ use crate::names::{Names, VariableId};
 use crate::ownership::Ownership;
 use crate::source::SourceFile;
 use crate::syntax::{ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, Stmt, Tree};
-use crate::types::{Callable, Type, Types};
+use crate::types::{Array, Callable, Type, Types};
 
 use super::callback::Holds;
 
@@ -107,6 +107,13 @@ pub(super) struct Runtime<'ctx> {
     pub string_retain: FunctionValue<'ctx>,
     pub string_release: FunctionValue<'ctx>,
     // ownership #6
+    pub array_length: FunctionValue<'ctx>,
+    pub array_elements: FunctionValue<'ctx>,
+    pub array_grow: FunctionValue<'ctx>,
+    pub array_shrink: FunctionValue<'ctx>,
+    pub array_retain: FunctionValue<'ctx>,
+    pub array_release: FunctionValue<'ctx>,
+    pub shown_open_array: FunctionValue<'ctx>,
     pub closure_new: FunctionValue<'ctx>,
     pub closure_retain: FunctionValue<'ctx>,
     pub closure_release: FunctionValue<'ctx>,
@@ -192,6 +199,10 @@ pub(super) struct Generator<'ctx, 'p> {
     /// noted whether the object is still the variable's to clean up.
     // objects #classes
     pub armed: HashMap<PointerValue<'ctx>, PointerValue<'ctx>>,
+    /// The code the runtime runs on the elements of the arrays of each
+    /// type: to hold each once more, and to let go of each.
+    // types #arrays-map-and-set
+    pub element_code: HashMap<(Array, bool), FunctionValue<'ctx>>,
     /// What the function being written returns.
     pub returning: Type,
     /// In a constructor, the place and the type of the object it makes.
@@ -282,6 +293,33 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ),
             string_retain: declare("jolt_string_retain", one_pointer),
             string_release: declare("jolt_string_release", one_pointer),
+            array_length: declare(
+                "jolt_array_length",
+                size_type.fn_type(&[pointer.into()], false),
+            ),
+            array_elements: declare(
+                "jolt_array_elements",
+                pointer.fn_type(&[pointer.into()], false),
+            ),
+            array_grow: declare(
+                "jolt_array_grow",
+                pointer.fn_type(
+                    &[
+                        pointer.into(),
+                        size_type.into(),
+                        pointer.into(),
+                        pointer.into(),
+                    ],
+                    false,
+                ),
+            ),
+            array_shrink: declare(
+                "jolt_array_shrink",
+                pointer.fn_type(&[pointer.into()], false),
+            ),
+            array_retain: declare("jolt_array_retain", one_pointer),
+            array_release: declare("jolt_array_release", one_pointer),
+            shown_open_array: declare("jolt_shown_open_array", one_pointer),
             closure_new: declare(
                 "jolt_closure_new",
                 pointer.fn_type(&[size_type.into(), pointer.into()], false),
@@ -334,6 +372,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             scopes: Vec::new(),
             made: HashMap::new(),
             armed: HashMap::new(),
+            element_code: HashMap::new(),
             returning: Type::Void,
             making: None,
             module,
@@ -412,6 +451,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Boolean => self.context.bool_type().into(),
             Type::String => self.string_type.into(),
             Type::Object(object) => self.object_type(object).into(),
+            // types #arrays-map-and-set
+            Type::Array(_) => self.context.ptr_type(AddressSpace::default()).into(),
             Type::Optional(optional) => self.optional_type(optional),
             // types #union-types
             Type::StringSet(_) => self.context.i32_type().into(),
@@ -464,7 +505,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     pub(super) fn is_lent(&self, ty: Type) -> bool {
         match ty {
             // ownership #6
-            Type::Object(_) | Type::Function(_) => true,
+            Type::Object(_) | Type::Function(_) | Type::Array(_) => true,
             Type::Union(union) => self.types.holds_object(union),
             Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
             _ => false,

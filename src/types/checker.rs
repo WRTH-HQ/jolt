@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
-use crate::flow::{Flows, Methods};
+use crate::flow::{Effects, Flows, Methods};
 use crate::names::{Generic, Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
@@ -12,6 +12,7 @@ use crate::syntax::{
     StmtId, Symbol, Tree, TypeId,
 };
 
+use super::array::Arrays;
 use super::bits::BitOperand;
 use super::callback::{Callables, FunctionType};
 use super::class::{Classes, Start};
@@ -25,7 +26,7 @@ use super::optional::{self, Optionals};
 use super::promise::Promises;
 use super::result::Returns;
 use super::string_set::StringSets;
-use super::ty::{Callable, Enum, Object, Optional, Type, Union};
+use super::ty::{Array, Callable, Enum, Object, Optional, Type, Union};
 use super::undecided::Decisions;
 use super::union::Unions;
 
@@ -82,6 +83,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
         wanted_by: HashMap::new(),
+        arrays: Arrays::default(),
+        effects: Effects::new(),
         interfaces: Interfaces::default(),
         to_implement: Vec::new(),
         implemented: Vec::new(),
@@ -206,6 +209,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         instances_wanted: checker.instances_wanted,
         class_instances_wanted: checker.class_instances_wanted,
         class_patterns: patterns,
+        arrays: checker.arrays,
+        effects: checker.effects,
         interfaces: checker.interfaces,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
@@ -247,6 +252,8 @@ pub struct Types {
     instances_wanted: Vec<(FunctionId, String)>,
     class_instances_wanted: Vec<(StmtId, String)>,
     class_patterns: HashSet<StmtId>,
+    arrays: Arrays,
+    effects: Effects,
     interfaces: Interfaces,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
@@ -453,6 +460,19 @@ impl Types {
     // objects #interfaces-with-methods
     pub fn instances_wanted(&self) -> &[(FunctionId, String)] {
         &self.instances_wanted
+    }
+
+    /// The type of the elements of an array type.
+    // types #arrays-map-and-set
+    pub fn element(&self, array: Array) -> Type {
+        self.arrays.element(array)
+    }
+
+    /// What each call of a method of the library does to its object and
+    /// to what it is passed, by what the call names.
+    // types #arrays-map-and-set
+    pub fn effects(&self) -> &Effects {
+        &self.effects
     }
 
     /// The copies of classes that the code needs and the tree does not
@@ -662,6 +682,11 @@ pub(super) struct Checker<'t> {
     /// The code that wants the result of each function whose result type
     /// is not written and comes from there.
     pub wanted_by: HashMap<FunctionId, Span>,
+    // types #arrays-map-and-set
+    pub arrays: Arrays,
+    /// What each call of a method of the library does, by what the call
+    /// names.
+    pub effects: Effects,
     // objects #interfaces-with-methods
     pub interfaces: Interfaces,
     /// Each class written to implement an interface, with the type of

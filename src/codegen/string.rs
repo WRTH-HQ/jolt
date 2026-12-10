@@ -280,6 +280,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 });
             }
             Type::Object(_)
+            | Type::Array(_)
             | Type::Function(_)
             | Type::Promise(_)
             | Type::Void

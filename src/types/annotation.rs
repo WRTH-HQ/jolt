@@ -78,7 +78,8 @@ impl Checker<'_> {
             }
             syntax::Type::Object(members) => return self.object_type(members),
             syntax::Type::Tuple(_) => "tuples",
-            syntax::Type::Array(_) => "arrays",
+            // types #arrays-map-and-set
+            syntax::Type::Array(element) => return self.array_type(*element),
             syntax::Type::FixedArray { .. } => "fixed-size arrays",
             syntax::Type::Union(members) => return self.union_type(span, members),
             syntax::Type::Function { .. } => "function types",

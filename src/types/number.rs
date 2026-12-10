@@ -21,6 +21,7 @@ impl Checker<'_> {
             Type::Object(object) => self.object_described(object),
             Type::StringSet(set) => self.string_set_described(set),
             ty @ (Type::Optional(_)
+            | Type::Array(_)
             | Type::Union(_)
             | Type::Enum(_)
             | Type::Function(_)

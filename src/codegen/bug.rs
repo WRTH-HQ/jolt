@@ -11,6 +11,7 @@ pub(super) enum Bug {
     FailedConversion,
     ShiftTooFar,
     NullValue,
+    IndexOutOfRange,
 }
 
 impl Bug {
@@ -22,6 +23,7 @@ impl Bug {
             Self::FailedConversion => "failed-conversion",
             Self::ShiftTooFar => "shift-too-far",
             Self::NullValue => "null-value",
+            Self::IndexOutOfRange => "index-out-of-range",
         }
     }
 

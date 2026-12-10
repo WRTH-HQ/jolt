@@ -82,6 +82,8 @@ fn checked(source: &SourceFile) -> Result<Checked, Vec<Diagnostic>> {
         return Err(parsed.diagnostics);
     }
     let mut methods = flow::Methods::new();
+    // types #arrays-map-and-set
+    let mut effects = flow::Effects::new();
     let (mut names, mut flows, mut types) = loop {
         let names = names::resolve(&parsed.tree);
         // objects #classes
@@ -89,12 +91,13 @@ fn checked(source: &SourceFile) -> Result<Checked, Vec<Diagnostic>> {
         // and what a function does to its arguments is known from the
         // methods it calls. The file is read until the two agree.
         let (flows, types) = loop {
-            let flows = flow::read(&parsed.tree, &names, &methods);
+            let flows = flow::read(&parsed.tree, &names, &methods, &effects);
             let types = types::check(&parsed.tree, &names, &flows);
-            if *types.methods_called() == methods {
+            if *types.methods_called() == methods && *types.effects() == effects {
                 break (flows, types);
             }
             methods.clone_from(types.methods_called());
+            effects.clone_from(types.effects());
         };
         // objects #interfaces-with-methods
         // A function that takes an object of any class an interface fits

@@ -2,6 +2,7 @@
 //! used in.
 
 mod annotation;
+mod array;
 mod bits;
 mod callback;
 mod checker;
@@ -32,5 +33,5 @@ pub use class::Start;
 pub use enums::EnumValue;
 pub use failure::Outcome;
 pub use interface::Implemented;
-pub use ty::{Callable, Integer, Object, Optional, Type, Union};
+pub use ty::{Array, Callable, Integer, Object, Optional, Type, Union};
 pub use union::Kind;

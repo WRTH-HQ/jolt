@@ -26,7 +26,7 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn holds_counted(&self, ty: Type) -> bool {
         match ty {
             // ownership #6
-            Type::String | Type::Function(_) => true,
+            Type::String | Type::Function(_) | Type::Array(_) => true,
             Type::Object(object) => {
                 let mut fields = self.types.fields(object).iter();
                 fields.any(|field| self.holds_counted(field.ty))
@@ -147,6 +147,15 @@ impl<'ctx> Generator<'ctx, '_> {
                     Count::OneFewer | Count::Ended => self.runtime.string_release,
                 };
                 self.builder.build_call(change, &[start.into()], "")?;
+                Ok(())
+            }
+            // types #arrays-map-and-set
+            Type::Array(_) => {
+                let change = match count {
+                    Count::OneMore => self.runtime.array_retain,
+                    Count::OneFewer | Count::Ended => self.runtime.array_release,
+                };
+                self.builder.build_call(change, &[value.into()], "")?;
                 Ok(())
             }
             // ownership #6

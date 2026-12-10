@@ -194,7 +194,15 @@ impl Checker<'_> {
                 false
             }
             Stmt::Unsafe(_) => self.unbuilt_statement(span, "unsafe", "`unsafe` blocks"),
-            Stmt::ForOf { .. } => self.unbuilt_statement(span, "for", "`for...of` loops"),
+            // types #arrays-map-and-set
+            Stmt::ForOf {
+                is_await: false,
+                pattern,
+                iterable,
+                body: inner,
+                ..
+            } => self.for_of(body, *pattern, *iterable, *inner),
+            Stmt::ForOf { .. } => self.unbuilt_statement(span, "for", "`for await` loops"),
             Stmt::Switch { subject, cases } => self.switch(body, *subject, cases),
             Stmt::Import(_) => self.unbuilt_statement(span, "import", "imports"),
             Stmt::ExportList { .. } => self.unbuilt_statement(span, "export", "export lists"),
@@ -211,7 +219,7 @@ impl Checker<'_> {
     /// Checks the body of a loop. Returns whether its end is reached, and
     /// what was noted of the ways that leave it and that start its next
     /// turn.
-    fn loop_body(&mut self, body: &mut Body, inner: StmtId) -> (bool, Breakable) {
+    pub(super) fn loop_body(&mut self, body: &mut Body, inner: StmtId) -> (bool, Breakable) {
         body.breakables.push(Breakable {
             is_loop: true,
             left: false,
@@ -226,7 +234,7 @@ impl Checker<'_> {
     /// change, and what is known on every one of the `ways_out` of it,
     /// each a `break` or the condition being false.
     // types #optional
-    fn after_loop(body: &mut Body, known: Known, ways_out: Vec<Known>) {
+    pub(super) fn after_loop(body: &mut Body, known: Known, ways_out: Vec<Known>) {
         body.known = known;
         body.known
             .extend(Self::known_on_every_way(ways_out).unwrap_or_default());

@@ -208,6 +208,7 @@ impl Checker<'_> {
             Type::Optional(optional) => {
                 self.mentions_type_parameter(self.optionals.inner(optional))
             }
+            Type::Array(array) => self.mentions_type_parameter(self.arrays.element(array)),
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
                 members.any(|&member| self.mentions_type_parameter(member))
@@ -241,6 +242,11 @@ impl Checker<'_> {
             Type::Optional(optional) => {
                 let inner = self.with_bound(self.optionals.inner(optional), bound)?;
                 Some(self.optional(inner))
+            }
+            // types #arrays-map-and-set
+            Type::Array(array) => {
+                let element = self.with_bound(self.arrays.element(array), bound)?;
+                Some(self.array_of(element))
             }
             Type::Function(callable) => {
                 let function = self.callables.get(callable).clone();
@@ -337,6 +343,24 @@ impl Checker<'_> {
                 Type::Optional(optional) => (self.optionals.inner(optional), true),
                 param => (param, false),
             };
+            // types #arrays-map-and-set
+            // An array says what the type parameter its elements have is.
+            if let Type::Array(array) = asked {
+                let Type::Object(wanted) = self.resolve(self.arrays.element(array)) else {
+                    continue;
+                };
+                let is_bound = bound.iter().any(|(of, _)| *of == wanted);
+                if !self.is_type_parameter(wanted) || is_bound {
+                    continue;
+                }
+                let reported = self.diagnostics.len();
+                let found = self.value(body, argument.value);
+                self.diagnostics.truncate(reported);
+                if let Some(element) = self.element_of(found) {
+                    bound.push((wanted, element));
+                }
+                continue;
+            }
             let Type::Object(asked) = asked else {
                 continue;
             };
@@ -669,6 +693,7 @@ impl Checker<'_> {
                 }
             },
             Type::Optional(optional) => self.parameters_in(self.optionals.inner(optional), found),
+            Type::Array(array) => self.parameters_in(self.arrays.element(array), found),
             Type::Union(union) => {
                 for &member in self.unions.members(union) {
                     self.parameters_in(member, found);

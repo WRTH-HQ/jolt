@@ -598,6 +598,19 @@ impl Checker<'_> {
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
+    /// Records that a method of the library has changed the object that
+    /// `object` names: what the checks showed of it and of what is in it
+    /// may no longer hold.
+    // types #arrays-map-and-set
+    pub(super) fn changed_in_place(&self, body: &mut Body, object: ExprId) {
+        let Some(path) = self.lent_path(object) else {
+            return;
+        };
+        let mut changes = Changes::default();
+        self.lent_out(&mut changes, &path);
+        body.known.retain(|fact| !self.ends(&changes, fact));
+    }
+
     /// Records that `function`, the closure written after the `catch`
     /// that ends `catch`, may have run: what it gives a new value or
     /// changes is no longer what the checks showed.

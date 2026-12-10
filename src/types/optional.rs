@@ -47,7 +47,9 @@ pub(super) fn can_be_object(optionals: &Optionals, unions: &Unions, ty: Type) ->
     };
     match ty {
         // ownership #6, concurrency #tasks-cannot-outlive-their-owner
-        Type::Object(_) | Type::Function(_) | Type::Promise(_) => true,
+        // types #arrays-map-and-set
+        // An array is owned as an object is.
+        Type::Object(_) | Type::Function(_) | Type::Promise(_) | Type::Array(_) => true,
         Type::Union(union) => unions.holds_object(union),
         _ => false,
     }

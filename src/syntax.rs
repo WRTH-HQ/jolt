@@ -229,6 +229,13 @@ impl Tree {
         &self.comments
     }
 
+    /// The name that stands for the elements of an array in the place an
+    /// expression names: `users[0].name` is `users`, its elements, `name`.
+    // types #arrays-map-and-set
+    pub fn element(&self) -> Symbol {
+        self.symbol_ids["[…]"]
+    }
+
     pub(crate) fn add_expr(&mut self, expr: Expr, span: Span) -> ExprId {
         ExprId(self.exprs.add(expr, span))
     }
@@ -366,7 +373,7 @@ impl Tree {
     }
 
     pub(crate) fn set_root(&mut self, root: Vec<StmtId>, comments: Vec<Span>) {
-        for word in ["this", "ok", "value", "error"] {
+        for word in ["this", "ok", "value", "error", "[…]"] {
             self.intern(word);
         }
         self.root = root;

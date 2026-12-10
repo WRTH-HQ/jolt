@@ -183,6 +183,22 @@ impl<'ctx> Generator<'ctx, '_> {
                 let getter = self.types.methods_called()[&id];
                 return self.value_called(id, getter, &[], Some(*object));
             }
+            // types #arrays-map-and-set
+            Expr::Member { object, .. } if matches!(self.types.of(*object), Type::Array(_)) => {
+                self.array_length(*object)?
+            }
+            Expr::Array(elements) => self.array_written(id, elements)?,
+            Expr::Index { .. } => {
+                let kept = self.declared_place(id)?;
+                let (place, element, temporary) = kept.expect("an element has a place");
+                let held = self
+                    .builder
+                    .build_load(self.llvm_type(element), place, "element")?;
+                let value = self.narrowed(held, element, ty)?;
+                self.retain(value, ty)?;
+                self.release_temporary(temporary)?;
+                value
+            }
             Expr::Member { object, name, .. } => self.member(id, *object, *name)?,
             Expr::Conditional {
                 condition,
@@ -197,7 +213,7 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             // errors #catch-deal-with-it-here
             Expr::Catch { call, handler } => return self.caught(id, *call, handler),
-            Expr::Error | Expr::Array(_) | Expr::Function(_) | Expr::Index { .. } => {
+            Expr::Error | Expr::Function(_) => {
                 unreachable!("the checker reports this expression")
             }
         };
@@ -521,6 +537,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 Ok(same)
             }
             Type::Function(_)
+            | Type::Array(_)
             | Type::Promise(_)
             | Type::Void
             | Type::Error
@@ -674,6 +691,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.value_called(id, function, args, None)
             }
             // objects #classes
+            // types #arrays-map-and-set
+            Expr::Member { object, name, .. }
+                if matches!(self.types.of(*object), Type::Array(_)) =>
+            {
+                self.array_method(id, *object, *name, args)
+            }
             Expr::Member { object, .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];
                 self.value_called(id, method, args, Some(*object))
@@ -685,7 +708,11 @@ impl<'ctx> Generator<'ctx, '_> {
             // ownership #1
             // The value of a place is read as a copy that holds its own
             // strings.
-            Expr::Member { object, .. } if args.is_empty() => Ok(Some(self.value(*object)?)),
+            Expr::Member { object, .. } if args.is_empty() => {
+                let value = self.value(*object)?;
+                // types #arrays-map-and-set
+                Ok(Some(self.copied(value, self.types.of(id))?))
+            }
             Expr::Member { object, .. } => {
                 let (Type::Integer(integer), [divisor]) = (self.types.of(id), args) else {
                     unreachable!("the checker accepts only `div` as a method of a value");
@@ -922,7 +949,7 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
     ) -> Built<()> {
         match ty {
-            Type::Object(_) => self.log_object(stream, value, ty),
+            Type::Object(_) | Type::Array(_) => self.log_object(stream, value, ty),
             Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {
                 generator.log(stream, inside, member)
             }),

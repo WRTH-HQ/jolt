@@ -3,6 +3,7 @@
 //! The generator trusts the checker: it asks [`Types`](crate::types::Types)
 //! for each type and never decides one itself.
 
+mod array;
 mod bug;
 mod callback;
 mod count;

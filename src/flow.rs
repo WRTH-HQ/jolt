@@ -162,10 +162,26 @@ pub(crate) enum ClosureUse {
 // objects #classes
 pub type Methods = HashMap<ExprId, FunctionId>;
 
+/// What a method of the library does to the object it is called on and to
+/// what it is passed.
+// types #arrays-map-and-set
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Effect {
+    /// It changes the object, as `push` changes its array.
+    pub changes: bool,
+    /// The object keeps what the method is passed.
+    pub keeps: bool,
+}
+
+/// The effect of each call of a method of the library, by what the call
+/// names: the type of the object says which method it is, so the type
+/// checker finds them.
+pub type Effects = HashMap<ExprId, Effect>;
+
 /// Reads the flow of every function in `tree`. `methods` are the calls
 /// of methods that are known so far; a call of a method that is not
 /// among them counts as one that can change what it is passed.
-pub fn read(tree: &Tree, names: &Names, methods: &Methods) -> Flows {
+pub fn read(tree: &Tree, names: &Names, methods: &Methods, effects: &Effects) -> Flows {
     let functions = tree.root().iter().filter_map(|&stmt| {
         let Stmt::Item(item) = tree.stmt(stmt) else {
             return None;
@@ -224,7 +240,7 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods) -> Flows {
         for (param, variable) in names.captured_parameters(tree, function) {
             flows.captured.insert((function, variable), param);
         }
-        let flow = lower::flow_of(tree, names, methods, function);
+        let flow = lower::flow_of(tree, names, (methods, effects), function);
         for call in &flow.calls {
             for (_, at, _) in &call.passed {
                 // errors #catch-deal-with-it-here

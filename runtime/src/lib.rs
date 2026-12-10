@@ -4,6 +4,7 @@
 //! the `jolt` tool. Compiled programs call the `jolt_` functions; nothing
 //! else here is visible to them.
 
+mod array;
 mod bug;
 mod closure;
 mod console;
@@ -13,6 +14,10 @@ mod number;
 mod show;
 mod string;
 
+pub use array::{
+    jolt_array_elements, jolt_array_grow, jolt_array_length, jolt_array_release, jolt_array_retain,
+    jolt_array_shrink,
+};
 pub use bug::jolt_bug;
 pub use closure::{jolt_closure_new, jolt_closure_release, jolt_closure_retain};
 pub use console::{
@@ -33,6 +38,7 @@ pub use show::{
     Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_hidden,
     jolt_shown_add_integer, jolt_shown_add_null, jolt_shown_add_number, jolt_shown_add_string,
     jolt_shown_add_unsigned, jolt_shown_close, jolt_shown_field, jolt_shown_new, jolt_shown_open,
+    jolt_shown_open_array,
 };
 pub use string::{
     JoltString, Text, jolt_string_compare, jolt_string_equal, jolt_string_release,
