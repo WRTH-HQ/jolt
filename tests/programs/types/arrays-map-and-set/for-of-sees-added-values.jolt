@@ -6,6 +6,6 @@ function main() {
       numbers.push(n * 10);
     }
   }
-  // prints: [ 1, 2, 10, 20 ]
+  // prints: [1, 2, 10, 20]
   console.log(numbers);
 }

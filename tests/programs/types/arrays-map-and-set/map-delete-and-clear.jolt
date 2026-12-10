@@ -4,7 +4,7 @@ function main() {
   ages.set("ann", 30);
   ages.set("ben", 17);
   ages.set("cat", 41);
-  // prints: true false [ 'ann', 'cat' ] 2
+  // prints: true false ["ann", "cat"] 2
   console.log(ages.delete("ben"), ages.delete("ben"), ages.keys(), ages.size);
   ages.clear();
   // prints: 0 false

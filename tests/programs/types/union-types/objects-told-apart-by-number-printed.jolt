@@ -10,7 +10,7 @@ function show(reply: Reply) {
 }
 
 function main() {
-  // prints: { code: 200, body: 'hi' } number
+  // prints: { code: 200, body: "hi" } number
   show({ code: 200, body: "hi" });
   // prints: { code: 404 } number
   show({ code: 404 });

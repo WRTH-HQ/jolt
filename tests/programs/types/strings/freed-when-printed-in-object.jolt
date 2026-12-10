@@ -5,8 +5,8 @@ function greeting(name: string): { text: string; to: string } {
 
 function main() {
   const name = "a" + "da";
-  // prints: { text: 'hello ada', to: 'ada' }
+  // prints: { text: "hello ada", to: "ada" }
   console.log(greeting(name));
-  // prints: { text: 'bye ada' }
+  // prints: { text: "bye ada" }
   console.log({ text: "bye " + name });
 }

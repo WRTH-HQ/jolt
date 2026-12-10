@@ -15,6 +15,6 @@ function main() {
   const spare: Circle = { kind: "circle", radius: 9 };
   const circle = circleOf(drawing, spare);
   circle.radius += 1;
-  // prints: { kind: 'circle', radius: 3 } 9
+  // prints: { kind: "circle", radius: 3 } 9
   console.log(drawing.shape, spare.radius);
 }

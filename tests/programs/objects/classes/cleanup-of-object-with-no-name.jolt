@@ -15,7 +15,7 @@ function main() {
   // prints: shown passed
   // prints: removed passed
   show(new Temp("passed"));
-  // prints: Temp { path: 'printed' }
+  // prints: Temp { path: "printed" }
   // prints: removed printed
   console.log(new Temp("printed"));
   // prints: removed dropped

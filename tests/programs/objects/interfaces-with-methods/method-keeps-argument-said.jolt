@@ -16,6 +16,6 @@ class Latest implements Sink {
 function main() {
   const latest = new Latest();
   latest.write({ text: "one" });
-  // prints: { text: 'one' }
+  // prints: { text: "one" }
   console.log(latest.entry);
 }

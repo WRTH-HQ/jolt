@@ -16,6 +16,6 @@ function main() {
   box.value = { name: "anna" };
   // prints: anna1
   console.log(show(box));
-  // prints: { value: { name: 'anna' }, count: 1 }
+  // prints: { value: { name: "anna" }, count: 1 }
   console.log(box);
 }

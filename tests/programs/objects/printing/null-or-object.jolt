@@ -9,6 +9,6 @@ function find(found: boolean): Tag? {
 }
 
 function main() {
-  // prints: { label: 'here' } null
+  // prints: { label: "here" } null
   console.log(find(true), find(false));
 }

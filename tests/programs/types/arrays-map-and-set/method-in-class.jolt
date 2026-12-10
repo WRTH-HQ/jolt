@@ -16,6 +16,6 @@ function main() {
   basket.add("fig");
   basket.add("pear");
   basket.add("apple");
-  // prints: [ 'pear', 'apple' ] 3
+  // prints: ["pear", "apple"] 3
   console.log(basket.long(), basket.items.length);
 }

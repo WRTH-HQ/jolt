@@ -1,0 +1,10 @@
+// projects #the-program-entry: only `console.log` writes to the program's output
+function main() {
+  console.error("failed", 1);
+  console.warn("careful");
+  console.info("started", 2);
+  console.debug("step");
+  console.trace("inside");
+  // prints: shown
+  console.log("shown");
+}

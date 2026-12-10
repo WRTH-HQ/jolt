@@ -3,6 +3,6 @@ type Pair<A, B> = { first: A; second: B };
 
 function main() {
   const pair: Pair<number, string> = { first: 1, second: "one" };
-  // prints: { first: 1, second: 'one' }
+  // prints: { first: 1, second: "one" }
   console.log(pair);
 }

@@ -8,6 +8,6 @@ function first(users: User[]): User? {
 function main() {
   const users: User[] = [{ name: "ann" }, { name: "ben" }];
   const taken = first(users);
-  // prints: { name: 'ann' } [ { name: 'ben' } ]
+  // prints: { name: "ann" } [{ name: "ben" }]
   console.log(taken, users);
 }

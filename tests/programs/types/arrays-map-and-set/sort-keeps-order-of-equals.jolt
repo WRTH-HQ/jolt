@@ -9,6 +9,6 @@ function main() {
     { name: "abe", age: 17 },
   ];
   users.sort((a, b) => a.age - b.age);
-  // prints: [ 'abe', 'ann', 'ben', 'cat' ] 17
+  // prints: ["abe", "ann", "ben", "cat"] 17
   console.log(users.map((user) => user.name), users[0].age);
 }

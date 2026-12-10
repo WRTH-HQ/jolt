@@ -8,7 +8,7 @@ function print(v: Named | string | number) {
 function main() {
   // prints: text
   print("text");
-  // prints: { name: 'anna' }
+  // prints: { name: "anna" }
   print({ name: "anna" });
   // prints: 3
   print(3);

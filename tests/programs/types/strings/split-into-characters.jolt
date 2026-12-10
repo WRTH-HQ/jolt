@@ -1,7 +1,7 @@
 // types #strings: `split` with a separator of no characters gives the characters
 function main() {
   const letters = "hé😀".split("");
-  // prints: [ 'h', 'é', '😀' ] 3
+  // prints: ["h", "é", "😀"] 3
   console.log(letters, letters.length);
   // prints: 0
   console.log("".split("").length);

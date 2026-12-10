@@ -8,8 +8,8 @@ function show(shape: Shape) {
 }
 
 function main() {
-  // prints: { kind: 'circle', radius: 2 }
+  // prints: { kind: "circle", radius: 2 }
   show({ kind: "circle", radius: 2 });
-  // prints: { kind: 'square', side: 4 }
+  // prints: { kind: "square", side: 4 }
   show({ kind: "square", side: 4 });
 }

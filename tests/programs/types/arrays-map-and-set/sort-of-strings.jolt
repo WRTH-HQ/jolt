@@ -2,6 +2,6 @@
 function main() {
   const names = ["pear", "apple", "fig", "Banana", "apple", "é"];
   names.sort();
-  // prints: [ 'Banana', 'apple', 'apple', 'fig', 'pear', 'é' ]
+  // prints: ["Banana", "apple", "apple", "fig", "pear", "é"]
   console.log(names);
 }

@@ -2,6 +2,6 @@
 function main() {
   const grid = [[1, 2], [3]];
   grid[1].push(4);
-  // prints: [ [ 1, 2 ], [ 3, 4 ] ] 4
+  // prints: [[1, 2], [3, 4]] 4
   console.log(grid, grid[1][1]);
 }

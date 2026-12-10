@@ -7,6 +7,6 @@ function identity<T>(value: T): T {
 
 function main() {
   const user: User = { name: "ann" };
-  // prints: 5 text true { name: 'ann' }
+  // prints: 5 text true { name: "ann" }
   console.log(identity(5), identity("text"), identity(true), identity(user));
 }

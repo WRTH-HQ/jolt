@@ -8,6 +8,6 @@ function mark(inner: Inner): string {
 
 function main() {
   const either: Inner | string = { text: "un" };
-  // prints: { text: 'un!' } un! { text: 'un!' }
+  // prints: { text: "un!" } un! { text: "un!" }
   console.log(either, mark(either), either);
 }

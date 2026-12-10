@@ -7,6 +7,6 @@ function pick(flag: boolean): Named | string {
 }
 
 function main() {
-  // prints: { name: 'picked' } text
+  // prints: { name: "picked" } text
   console.log(pick(true), pick(false));
 }

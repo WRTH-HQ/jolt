@@ -1,9 +1,0 @@
-// objects #printing: an object more than three deep is written `[Object]`
-function main() {
-  // prints: { a: { b: { c: 1 } } }
-  console.log({ a: { b: { c: 1 } } });
-  // prints: { a: { b: { c: [Object], n: 2 } } }
-  console.log({ a: { b: { c: { d: 1 }, n: 2 } } });
-  // prints: { a: { b: { c: {} } } }
-  console.log({ a: { b: { c: {} } } });
-}

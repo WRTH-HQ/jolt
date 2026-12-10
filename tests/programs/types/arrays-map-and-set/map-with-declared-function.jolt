@@ -6,6 +6,6 @@ function double(n: number): number {
 function main() {
   const numbers = [1, 2, 3];
   const addOne = (n: number): number => n + 1;
-  // prints: [ 2, 4, 6 ] [ 2, 3, 4 ]
+  // prints: [2, 4, 6] [2, 3, 4]
   console.log(numbers.map(double), numbers.map(addOne));
 }

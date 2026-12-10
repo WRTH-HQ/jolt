@@ -10,6 +10,6 @@ function main() {
   customer.name = "ada";
   // prints: 45 46 ada
   console.log(order.customer.age, copy.customer.age, customer.name);
-  // prints: { id: 7, customer: { name: 'grace', age: 45 } }
+  // prints: { id: 7, customer: { name: "grace", age: 45 } }
   console.log(order);
 }

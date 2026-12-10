@@ -7,6 +7,6 @@ function main() {
       sum += cell;
     });
   });
-  // prints: 6 [ 2, 1, 0 ]
+  // prints: 6 [2, 1, 0]
   console.log(sum, grid.map((row) => row.length));
 }

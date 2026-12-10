@@ -6,8 +6,8 @@ function main() {
   const copy = users.clone();
   copy[0].tags.push("b");
   copy.push({ name: "ben", tags: [] });
-  // prints: 1 [ 'a' ]
+  // prints: 1 ["a"]
   console.log(users.length, users[0].tags);
-  // prints: 2 [ 'a', 'b' ]
+  // prints: 2 ["a", "b"]
   console.log(copy.length, copy[0].tags);
 }

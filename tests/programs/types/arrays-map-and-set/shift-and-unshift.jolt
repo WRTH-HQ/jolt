@@ -1,11 +1,11 @@
 // types #arrays-map-and-set: `shift` takes the first element off, and `unshift` puts elements in front
 function main() {
   const names = ["ben", "cat"];
-  // prints: 4 [ 'ann', 'abe', 'ben', 'cat' ]
+  // prints: 4 ["ann", "abe", "ben", "cat"]
   console.log(names.unshift("ann", "abe"), names);
   // prints: ann abe 2
   console.log(names.shift(), names.shift(), names.length);
   const none: number[] = [];
-  // prints: null 1 [ 7 ]
+  // prints: null 1 [7]
   console.log(none.shift(), none.unshift(7), none);
 }

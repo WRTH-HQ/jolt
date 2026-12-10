@@ -9,7 +9,7 @@ function visit(user: User): string {
 
 function main() {
   const user: User = { name: "ada", visits: 0 };
-  // prints: { name: 'ada!', visits: 1 } visited { name: 'ada!', visits: 1 }
+  // prints: { name: "ada!", visits: 1 } visited { name: "ada!", visits: 1 }
   console.log(user, visit(user), user);
   // prints: ada! visited 2
   console.log(user.name, visit(user), user.visits);

@@ -10,7 +10,7 @@ function mark(v: Named | string) {
 function main() {
   const named: Named | string = { name: "anna" };
   mark(named);
-  // prints: { name: 'anna!' }
+  // prints: { name: "anna!" }
   console.log(named);
   const text: Named | string = "text";
   mark(text);

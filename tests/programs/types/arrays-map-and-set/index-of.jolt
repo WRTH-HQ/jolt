@@ -9,7 +9,7 @@ function main() {
     numbers.indexOf(42) === null,
   );
   if (first !== null) {
-    // prints: 3 [ 3, 8, 3 ]
+    // prints: 3 [3, 8, 3]
     console.log(numbers[first], numbers.slice(first));
   }
   // prints: false

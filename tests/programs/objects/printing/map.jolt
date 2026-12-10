@@ -1,0 +1,12 @@
+// objects #printing: a `Map` is written with its keys and values in the order it keeps
+function main() {
+  const ages = new Map<string, number>();
+  // prints: Map {}
+  console.log(ages);
+  ages.set("b", 2);
+  ages.set("a", 1);
+  // prints: Map { "b" => 2, "a" => 1 }
+  console.log(ages);
+  // prints: { ages: Map { "b" => 2, "a" => 1 } }
+  console.log({ ages });
+}

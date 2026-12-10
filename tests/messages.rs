@@ -548,11 +548,14 @@ function main() {
     let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("console-error");
     compile::build(&source, &program, false).expect("the program is correct");
-    let ran = Command::new(&program).output().expect("the program runs");
+    let ran = Command::new(&program)
+        .env_remove("JOLT_LOG")
+        .output()
+        .expect("the program runs");
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "shown\n");
     assert_eq!(
         String::from_utf8_lossy(&ran.stderr),
-        "failed 1\ncareful { code: 2 }\n"
+        "failed 1\n[warn] careful { code: 2 }\n"
     );
 }
 

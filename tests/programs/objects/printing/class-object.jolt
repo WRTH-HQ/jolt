@@ -6,6 +6,6 @@ class Point {
 }
 
 function main() {
-  // prints: Point { x: 1, y: 2, tag: 'p' }
+  // prints: Point { x: 1, y: 2, tag: "p" }
   console.log(new Point());
 }

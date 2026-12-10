@@ -3,14 +3,14 @@ type User = { name: string; age: number };
 
 function main() {
   const numbers = [1, 2, 3];
-  // prints: [ 2, 4, 6 ] [ '0:1', '1:2', '2:3' ] [ 1, 2, 3 ]
+  // prints: [2, 4, 6] ["0:1", "1:2", "2:3"] [1, 2, 3]
   console.log(
     numbers.map((n) => n * 2),
     numbers.map((n, index) => `${index}:${n}`),
     numbers,
   );
   const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 17 }];
-  // prints: [ 'ann', 'ben' ] [ { adult: true }, { adult: false } ]
+  // prints: ["ann", "ben"] [{ adult: true }, { adult: false }]
   console.log(
     users.map((user) => user.name),
     users.map((user) => ({ adult: user.age >= 18 })),

@@ -4,7 +4,7 @@ function main() {
   names.add("ann");
   names.add("ben");
   names.add("cat");
-  // prints: true false [ 'ann', 'cat' ]
+  // prints: true false ["ann", "cat"]
   console.log(names.delete("ben"), names.delete("zed"), names.values());
   names.clear();
   // prints: 0

@@ -6,7 +6,7 @@ function main(): Result<void, IoError> {
   const path = program() + ".txt";
   try writeFile(path, "first\nsécond\n");
   const text = try readFile(path);
-  // prints: 14 [ 'first', 'sécond', '' ]
+  // prints: 14 ["first", "sécond", ""]
   console.log(text.byteLength, text.split("\n"));
   try writeFile(path, "short");
   // prints: short

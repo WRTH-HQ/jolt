@@ -1,11 +1,11 @@
-// objects #printing: a string in an object is in quotes it does not hold
+// objects #printing: a string inside another value is in `"`, and one on its own is its text
 function main() {
   // prints: plain
   console.log("plain");
-  // prints: { text: 'plain', empty: '' }
+  // prints: { text: "plain", empty: "" }
   console.log({ text: "plain", empty: "" });
-  // prints: { one: "it's", two: 'say "hi"' }
+  // prints: { one: "it's", two: "say \"hi\"" }
   console.log({ one: "it's", two: 'say "hi"' });
-  // prints: { both: `it's "here"`, all: 'it\'s "in" `them`' }
-  console.log({ both: "it's \"here\"", all: "it's \"in\" `them`" });
+  // prints: ["a", "it's \"in\" `them`"]
+  console.log(["a", "it's \"in\" `them`"]);
 }

@@ -3,7 +3,7 @@ type Version = { version: 2; name: string };
 
 function main() {
   const made: Version = { version: 2, name: "second" };
-  // prints: { version: 2, name: 'second' }
+  // prints: { version: 2, name: "second" }
   console.log(made);
   // prints: 3 number
   console.log(made.version + 1, typeof made.version);

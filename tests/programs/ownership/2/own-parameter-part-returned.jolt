@@ -10,6 +10,6 @@ function unwrap(own order: Order): Customer {
 function main() {
   const order: Order = { id: 1, customer: { name: "ada" } };
   const shop: Shop = { best: unwrap(order) };
-  // prints: { best: { name: 'ada' } }
+  // prints: { best: { name: "ada" } }
   console.log(shop);
 }

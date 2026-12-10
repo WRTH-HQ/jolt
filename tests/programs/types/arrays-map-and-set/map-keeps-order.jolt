@@ -4,7 +4,7 @@ function main() {
   for (const word of "the cat and the hat".split(" ")) {
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
-  // prints: [ 'the', 'cat', 'and', 'hat' ] [ 2, 1, 1, 1 ]
+  // prints: ["the", "cat", "and", "hat"] [2, 1, 1, 1]
   console.log(counts.keys(), counts.values());
   counts.forEach((count, word) => {
     // prints: the 2

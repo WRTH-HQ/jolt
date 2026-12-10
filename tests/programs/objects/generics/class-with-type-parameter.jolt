@@ -17,6 +17,6 @@ function main() {
   count.set(count.get() + 1);
   // prints: 6 five
   console.log(count.get(), text.get());
-  // prints: Box { value: 6 } Box { value: 'five' }
+  // prints: Box { value: 6 } Box { value: "five" }
   console.log(count, text);
 }

@@ -13,7 +13,7 @@ function other(side: Side): Side {
 function main() {
   const seat: Seat = { side: Side.Left, row: 3 };
   seat.side = other(seat.side);
-  // prints: { side: 'right', row: 3 }
+  // prints: { side: "right", row: 3 }
   console.log(seat);
   // prints: left
   console.log(other(seat.side));

@@ -10,7 +10,7 @@ function main() {
   const user: User = { name: "ada", home: { city: "london" } };
   // prints: london
   console.log(homeOf(user).city);
-  // prints: { city: 'london' }
+  // prints: { city: "london" }
   console.log(homeOf(user));
   // prints: true
   console.log(homeOf(user) === user.home);

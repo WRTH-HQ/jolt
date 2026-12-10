@@ -1,0 +1,8 @@
+// projects #the-program-entry: a `%d` in the first of several arguments of `console.trace`
+function main() {
+  const count = 5;
+  // error: format-in-log
+  console.trace("%d steps", count);
+  // error: format-in-log
+  console.debug("%s", count);
+}

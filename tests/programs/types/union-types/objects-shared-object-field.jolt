@@ -16,6 +16,6 @@ function shift(s: Shape) {
 function main() {
   let s: Shape = { kind: "square", side: 3, at: { x: 1, y: 2 } };
   shift(s);
-  // prints: { kind: 'square', side: 3, at: { x: 2, y: 9 } }
+  // prints: { kind: "square", side: 3, at: { x: 2, y: 9 } }
   console.log(s);
 }

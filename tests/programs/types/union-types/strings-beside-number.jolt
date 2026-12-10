@@ -10,6 +10,6 @@ function main() {
   // prints: 12 number
   console.log(size, typeof size);
   const box: Box = { width: "auto", height: 3 };
-  // prints: { width: 'auto', height: 3 }
+  // prints: { width: "auto", height: 3 }
   console.log(box);
 }

@@ -11,6 +11,6 @@ function main() {
   const team = new Team();
   team.add("ann");
   team.add("ben");
-  // prints: Team { members: [ 'ann', 'ben' ] }
+  // prints: Team { members: ["ann", "ben"] }
   console.log(team);
 }

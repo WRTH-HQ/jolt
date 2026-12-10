@@ -21,15 +21,7 @@ function main() {
     label: 5,
     shape: { kind: "square", side: 3 },
   };
-  // prints: {
-  // prints:   id: 18446744073709551615,
-  // prints:   ratio: 0.1,
-  // prints:   done: false,
-  // prints:   color: 'red',
-  // prints:   label: 5,
-  // prints:   shape: { kind: 'square', side: 3 },
-  // prints:   next: null
-  // prints: }
+  // prints: { id: 18446744073709551615, ratio: 0.1, done: false, color: "red", label: 5, shape: { kind: "square", side: 3 }, next: null }
   console.log(item);
   // prints: { zero: -0, big: 1e+21, small: -128 }
   console.log({ zero: -0, big: 1e21, small: -128 as i8 });

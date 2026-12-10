@@ -8,6 +8,6 @@ function fill(values: number[], count: number): void {
 function main() {
   const squares: number[] = [];
   fill(squares, 4);
-  // prints: [ 0, 1, 4, 9 ]
+  // prints: [0, 1, 4, 9]
   console.log(squares);
 }

@@ -9,8 +9,8 @@ function mark(inner: Inner): string {
 
 function main() {
   const outer: Outer = { inner: { text: "in" }, maybe: { text: "may" } };
-  // prints: { text: 'in!' } in!
+  // prints: { text: "in!" } in!
   console.log(outer.inner, mark(outer.inner));
-  // prints: { text: 'may!' } may!
+  // prints: { text: "may!" } may!
   console.log(outer.maybe!, mark(outer.maybe!));
 }

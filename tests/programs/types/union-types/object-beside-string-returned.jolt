@@ -11,7 +11,7 @@ function make(n: number): Named | string {
 function main() {
   const a = make(1);
   const b = make(0);
-  // prints: { name: 'made1' } text0
+  // prints: { name: "made1" } text0
   console.log(a, b);
   // prints: object string
   console.log(typeof a, typeof b);

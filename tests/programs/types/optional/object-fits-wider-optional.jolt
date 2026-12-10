@@ -26,13 +26,13 @@ function grow(s: Shape?): string {
 function main() {
   const a: Shape? = circle(1);
   const b: Shape? = round(0);
-  // prints: { kind: 'circle', r: 1 } null
+  // prints: { kind: "circle", r: 1 } null
   console.log(a, b);
   const c = circle(2);
   const d = round(3);
   // prints: circle circle none
   console.log(grow(c), grow(d), grow(round(0)));
-  // prints: { kind: 'circle', r: 3 } { kind: 'circle', r: 4 }
+  // prints: { kind: "circle", r: 3 } { kind: "circle", r: 4 }
   console.log(c, d);
   // prints: true false
   console.log(a === circle(1), b === d);

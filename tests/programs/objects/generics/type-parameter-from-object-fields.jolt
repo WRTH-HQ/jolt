@@ -11,6 +11,6 @@ function paired<A, B>(a: A, b: B): Pair<A, B> {
 
 function main() {
   const pair: Pair<number, string> = { first: 1, second: "one" };
-  // prints: 1 { first: 'p', second: 2 }
+  // prints: 1 { first: "p", second: 2 }
   console.log(first(pair), paired("p", 2));
 }

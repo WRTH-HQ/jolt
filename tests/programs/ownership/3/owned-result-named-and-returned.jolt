@@ -14,6 +14,6 @@ function load(text: string): User | string {
 }
 
 function main() {
-  // prints: { name: 'ada!' }
+  // prints: { name: "ada!" }
   console.log(load("ada"));
 }

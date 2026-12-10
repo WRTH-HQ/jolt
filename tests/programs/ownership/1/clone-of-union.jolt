@@ -9,6 +9,6 @@ function main() {
   if (copy.kind === "square") {
     copy.side += 1;
   }
-  // prints: { kind: 'square', side: 3 } { kind: 'square', side: 4 }
+  // prints: { kind: "square", side: 3 } { kind: "square", side: 4 }
   console.log(shape, copy);
 }

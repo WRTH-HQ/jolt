@@ -10,6 +10,6 @@ function make(kind: "circle" | "square"): Circle | Square {
 }
 
 function main() {
-  // prints: { kind: 'circle', version: 1, r: 2 } { kind: 'square', version: 1, side: 3 }
+  // prints: { kind: "circle", version: 1, r: 2 } { kind: "square", version: 1, side: 3 }
   console.log(make("circle"), make("square"));
 }

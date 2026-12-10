@@ -1,8 +1,8 @@
 // types #strings: `split` cuts a string at each separator
 function main() {
   const parts = "one,two,,three".split(",");
-  // prints: [ 'one', 'two', '', 'three' ] 4
+  // prints: ["one", "two", "", "three"] 4
   console.log(parts, parts.length);
-  // prints: [ 'a', 'b' ] [ 'whole' ] [ '' ]
+  // prints: ["a", "b"] ["whole"] [""]
   console.log("a, b".split(", "), "whole".split("-"), "".split("-"));
 }

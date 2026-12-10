@@ -15,6 +15,6 @@ function find(name: string): Result<User, Problem> {
 function main() {
   const guest: User = { name: "guest" };
   const user = find("") catch (e) => guest.clone();
-  // prints: { name: 'guest' } { name: 'guest' }
+  // prints: { name: "guest" } { name: "guest" }
   console.log(user, guest);
 }

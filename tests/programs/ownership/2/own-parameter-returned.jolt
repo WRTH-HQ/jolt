@@ -12,8 +12,8 @@ function normalize(own user: User): User {
 function main() {
   const draft: User = { name: "", age: 36 };
   const team: Team = { lead: normalize(draft) };
-  // prints: { lead: { name: 'anon', age: 36 } }
+  // prints: { lead: { name: "anon", age: 36 } }
   console.log(team);
-  // prints: { name: 'anon', age: 9 }
+  // prints: { name: "anon", age: 9 }
   console.log(normalize({ name: "", age: 9 }));
 }

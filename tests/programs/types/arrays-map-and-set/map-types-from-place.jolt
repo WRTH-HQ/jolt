@@ -16,7 +16,7 @@ function main() {
   numbers.add(4);
   const flags: Map<string, boolean> = new Map();
   flags.set("on", true);
-  // prints: 2 true [ 4 ] true
+  // prints: 2 true [4] true
   console.log(
     index.counts.get("x"),
     index.seen.has("x"),

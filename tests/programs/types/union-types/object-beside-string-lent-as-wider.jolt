@@ -14,6 +14,6 @@ function main() {
   console.log(named.name);
   const either: Named | string = { name: "ben" };
   mark(either);
-  // prints: { name: 'ben!' }
+  // prints: { name: "ben!" }
   console.log(either);
 }

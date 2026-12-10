@@ -3,10 +3,10 @@ function main() {
   const numbers = [1, 2, 3, 4, 5];
   const even = numbers.filter((n) => n % 2 === 0);
   even.push(6);
-  // prints: [ 2, 4, 6 ] [ 1, 2, 3, 4, 5 ]
+  // prints: [2, 4, 6] [1, 2, 3, 4, 5]
   console.log(even, numbers);
   const names = ["ann", "ben", "abe"];
-  // prints: [ 'ann', 'abe' ] [ 'ben', 'abe' ] []
+  // prints: ["ann", "abe"] ["ben", "abe"] []
   console.log(
     names.filter((name) => name.startsWith("a")),
     names.filter((name, index) => index > 0),
