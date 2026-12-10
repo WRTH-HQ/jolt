@@ -1,0 +1,9 @@
+// types #a-part-of-an-array-is-a-view: a function passed to a method of a view makes the array grow
+function main() {
+  const numbers = [1, 2, 3];
+  // error: passed-twice
+  numbers.slice(1).forEach((n) => {
+    numbers.push(n);
+  });
+  console.log(numbers);
+}

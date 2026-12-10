@@ -6516,7 +6516,7 @@ error[unknown-member]: a `View<number>` has no `push`
  --> main.jolt:4:8
   |
 4 |   tail.push(4);
-  |        ^^^^ a view has `length`, `[i]`, `for...of`, `slice` and `clone`
+  |        ^^^^ a view has `length`, `[i]`, `for...of`, `slice`, `clone` and the methods of an array that only read
   |
 help: a view does not change the array it is a part of: call it on the array, or on an array of its own that `.clone()` gives
 ";

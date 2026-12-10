@@ -1,0 +1,18 @@
+// types #a-part-of-an-array-is-a-view: a function passed to `forEach` on a view changes the objects in the array
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [
+    { name: "ann", age: 30 },
+    { name: "ben", age: 17 },
+    { name: "cy", age: 44 },
+  ];
+  users.slice(1).forEach((user) => {
+    user.age += 1;
+  });
+  // prints: [30, 18, 45] ["ben", "cy"]
+  console.log(
+    users.map((user) => user.age),
+    users.slice(1).map((user) => user.name),
+  );
+}

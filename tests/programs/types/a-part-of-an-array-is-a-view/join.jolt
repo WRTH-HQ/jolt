@@ -1,0 +1,10 @@
+// types #a-part-of-an-array-is-a-view: `join` on a view gives its elements as one string
+function main() {
+  const words = ["a", "b", "c", "d"];
+  // prints: b-c bcd []
+  console.log(
+    words.slice(1, 3).join("-"),
+    words.slice(1).join(""),
+    "[" + words.slice(4).join() + "]",
+  );
+}
