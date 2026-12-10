@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.6
+
+An interface can now declare methods, and a class written `implements` is
+checked against it: every field and method is there with the same types,
+and no method changes or keeps more than the interface says. A method says
+what it does to its object with `mut this` or `own this` before its
+parameters, in an interface and, as a checked promise, in a class. Values
+whose type is an interface with methods come next.
+
+feat:
+- declare methods and check implements (0bc4c63)
+
+test:
+- cover implements and modes on this (0928bce)
+
+docs:
+- modes on this and what implements checks (da67831)
+- mark implements built (3f2ae7c)
+
 ## v0.3.5
 
 A class can now clean up after itself: a method written
