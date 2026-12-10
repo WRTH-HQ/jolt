@@ -20,8 +20,12 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
         let ty = self.types.of(object);
         let pointer = self.context.ptr_type(AddressSpace::default());
-        let (place, temporary) = self.object_place(object)?;
         let text = self.tree.text(name.symbol);
+        // types #a-part-of-an-array-is-a-view
+        if text == "slice" {
+            return Ok(Some(self.sliced(object, args)?));
+        }
+        let (place, temporary) = self.object_place(object)?;
         let result = match text {
             "push" | "unshift" => Some(self.elements_added(place, ty, text == "push", args)?),
             "pop" | "shift" => Some(self.element_taken(id, place, ty, text == "pop")?),
@@ -59,7 +63,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 let at = self.array_call(self.runtime.array_at, &[block, index])?;
                 Some(self.element_or_null(at.into_pointer_value(), self.types.of(id), true)?)
             }
-            "slice" => Some(self.elements_sliced(place, ty, args)?),
             "concat" => {
                 let made = self.room_of(pointer)?;
                 self.builder.build_store(made, pointer.const_null())?;
@@ -353,57 +356,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .builder
             .build_load(size, found, "found")?
             .into_int_value())
-    }
-
-    /// Writes `slice`: a new array with copies of the elements that
-    /// `args` pick from the array that the variable at `place` holds.
-    fn elements_sliced(
-        &mut self,
-        place: PointerValue<'ctx>,
-        ty: Type,
-        args: &[Argument],
-    ) -> Built<BasicValueEnum<'ctx>> {
-        let (_, element) = self.element(ty);
-        let pointer = self.context.ptr_type(AddressSpace::default());
-        let number = self.context.f64_type();
-        let mut bounds = Vec::new();
-        for argument in args {
-            bounds.push(self.value(argument.value)?);
-        }
-        let start = bounds.first().copied();
-        let start = start.unwrap_or_else(|| number.const_zero().into());
-        let end = bounds.get(1).copied();
-        let has_end = self
-            .context
-            .i8_type()
-            .const_int(u64::from(end.is_some()), false);
-        let end = end.unwrap_or_else(|| number.const_zero().into());
-        let block = self.builder.build_load(pointer, place, "array")?;
-        let first = self.room_of(self.size_type)?;
-        let range = self.runtime.array_range;
-        let args = [block, start, end, has_end.into(), first.into()];
-        let count = self.array_call(range, &args)?.into_int_value();
-        let first = self.builder.build_load(self.size_type, first, "first")?;
-        let elements = self.array_call(self.runtime.array_elements, &[block])?;
-        let llvm = self.llvm_type(element);
-        // SAFETY: the runtime keeps the part inside the array, and gives
-        // a count of zero for an array with no block.
-        let from = unsafe {
-            self.builder.build_gep(
-                llvm,
-                elements.into_pointer_value(),
-                &[first.into_int_value()],
-                "from",
-            )?
-        };
-        let made = self.room_of(pointer)?;
-        self.builder.build_store(made, pointer.const_null())?;
-        self.over_elements(from, count, element, |generator, kept| {
-            let held = generator.builder.build_load(llvm, kept, "held")?;
-            generator.retain(held, element)?;
-            generator.push(made, ty, held)
-        })?;
-        self.builder.build_load(pointer, made, "part")
     }
 
     /// Adds a copy of each element of the array `block`, of the type

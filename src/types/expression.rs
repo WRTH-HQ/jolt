@@ -100,6 +100,13 @@ impl Checker<'_> {
             return true;
         }
         let (expected, found) = (self.resolve(expected), self.resolve(found));
+        // types #a-part-of-an-array-is-a-view
+        if let (Type::Array(wanted), Type::View(viewed)) = (expected, found)
+            && wanted == viewed
+        {
+            self.view_kept(self.tree.expr_span(id), "kept");
+            return false;
+        }
         let (span, text) = because(&self.described(expected));
         let found_described = match self.set_in(expected) {
             Some(_) => self.value_described(id, found),
@@ -683,6 +690,7 @@ impl Checker<'_> {
             | Type::StringPos
             | Type::Object(_)
             | Type::Array(_)
+            | Type::View(_)
             | Type::StringSet(_)
             | Type::Union(_)
             | Type::Enum(_)
@@ -964,7 +972,10 @@ impl Checker<'_> {
                 let found = self.expr(body, *object);
                 self.array_index(body, *index);
                 let element = self.element_of(found);
-                if element.is_none() && self.resolve(found) != Type::Error {
+                // types #a-part-of-an-array-is-a-view
+                if let Type::View(_) = self.resolve(found) {
+                    self.element_of_view_assigned(target, *object);
+                } else if element.is_none() && self.resolve(found) != Type::Error {
                     self.diagnostics
                         .push(not_assignable("an element of this".to_owned()));
                 }
@@ -1024,7 +1035,7 @@ impl Checker<'_> {
 
     /// Whether the expression is a variable or a field reached from one,
     /// with or without a `!` on the way.
-    fn is_place(&self, id: ExprId) -> bool {
+    pub(super) fn is_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) | Expr::This => true,
             Expr::Member { object, .. } | Expr::Index { object, .. } => self.is_place(*object),

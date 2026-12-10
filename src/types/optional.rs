@@ -49,7 +49,11 @@ pub(super) fn can_be_object(optionals: &Optionals, unions: &Unions, ty: Type) ->
         // ownership #6, concurrency #tasks-cannot-outlive-their-owner
         // types #arrays-map-and-set
         // An array is owned as an object is.
-        Type::Object(_) | Type::Function(_) | Type::Promise(_) | Type::Array(_) => true,
+        // types #a-part-of-an-array-is-a-view
+        // A view borrows an array, as a second name borrows an object.
+        Type::Object(_) | Type::Function(_) | Type::Promise(_) | Type::Array(_) | Type::View(_) => {
+            true
+        }
         Type::Union(union) => unions.holds_object(union),
         _ => false,
     }

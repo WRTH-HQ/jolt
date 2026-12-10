@@ -33,6 +33,13 @@ struct Lowering<'a> {
     /// read past the second `;`.
     // ownership #6
     round: Vec<VariableId>,
+    /// The views with no name that the expression being read has made so
+    /// far, each with the call that made it: the expression may use one
+    /// until all of it is worked out.
+    // types #a-part-of-an-array-is-a-view
+    views: Vec<(VariableId, ExprId)>,
+    /// How many expressions around the one being read are being read.
+    depth: usize,
 }
 
 /// The flow of `function`, which has a body.
@@ -58,6 +65,8 @@ pub(super) fn flow_of(
         breakables: Vec::new(),
         callbacks: callbacks.collect(),
         round: Vec::new(),
+        views: Vec::new(),
+        depth: 0,
     };
     lowering.block();
     let function = tree.function(function);
@@ -123,7 +132,34 @@ impl Lowering<'_> {
         Path::read_by(self.tree, self.names, self.methods, id)
     }
 
+    /// The array that the call that names `callee` gives a view of, when
+    /// it is a call that gives one of an array with a place.
+    // types #a-part-of-an-array-is-a-view
+    fn viewed(&self, callee: ExprId) -> Option<Path> {
+        let effect = self.effects.get(&callee)?;
+        let Expr::Member { object, .. } = self.tree.expr(callee) else {
+            return None;
+        };
+        effect.views.then(|| self.path(*object))?
+    }
+
+    /// The steps that end the use of the views with no name made so far:
+    /// each is read a last time.
+    // types #a-part-of-an-array-is-a-view
+    fn views_used(&mut self) {
+        for (view, at) in std::mem::take(&mut self.views) {
+            let path = Path::variable(view);
+            self.step(Step::Read { path, at });
+        }
+    }
+
     fn stmt(&mut self, id: StmtId) {
+        self.views_used();
+        self.statement(id);
+        self.views_used();
+    }
+
+    fn statement(&mut self, id: StmtId) {
         match self.tree.stmt(id) {
             // Nothing reads the value of an assignment that is a statement.
             Stmt::Expr(expr) if matches!(self.tree.expr(*expr), Expr::Assign { .. }) => {
@@ -153,8 +189,11 @@ impl Lowering<'_> {
                     if let (VariableKind::Const, Some(name), Expr::Call { callee, args, .. }) =
                         (kind, variable, self.tree.expr(init))
                     {
-                        if let Some(call) = self.call(*callee, args) {
-                            let at = init;
+                        let call = self.call(*callee, args);
+                        let at = init;
+                        if let Some(path) = self.viewed(*callee) {
+                            self.step(Step::Named { name, path, at });
+                        } else if let Some(call) = call {
                             self.step(Step::NamedResult { name, call, at });
                         }
                         self.declared(name);
@@ -337,6 +376,10 @@ impl Lowering<'_> {
                     Some(_) => self.place(*iterable),
                     None => self.value(*iterable),
                 }
+                // types #a-part-of-an-array-is-a-view
+                // The loop variable keeps a view the loop goes through
+                // in use.
+                self.views_used();
                 let head = self.next_block();
                 let (turn_end, after) = (self.block(), self.block());
                 self.goes_to(after);
@@ -455,6 +498,17 @@ impl Lowering<'_> {
     /// The steps that working out an expression takes, where its value is
     /// read.
     fn value(&mut self, id: ExprId) {
+        self.depth += 1;
+        self.part(id);
+        self.depth -= 1;
+        if self.depth == 0 {
+            self.views_used();
+        }
+    }
+
+    /// The steps of working out `id`, which may be a part of a larger
+    /// expression.
+    fn part(&mut self, id: ExprId) {
         // objects #classes
         // A read of a member with a getter is a call of the getter.
         if let (Expr::Member { .. }, Some(&getter)) = (self.tree.expr(id), self.methods.get(&id)) {
@@ -706,7 +760,10 @@ impl Lowering<'_> {
                 if let Some(name) = self.names.result(id) {
                     // The promise of a task that starts here is new each
                     // time, and borrows from nothing.
-                    if let Some(call) = call {
+                    if let Some(path) = self.viewed(*callee) {
+                        self.step(Step::Named { name, path, at: id });
+                        self.views.push((name, id));
+                    } else if let Some(call) = call {
                         self.step(Step::NamedResult { name, call, at: id });
                     }
                     self.declared(name);
@@ -827,8 +884,12 @@ impl Lowering<'_> {
                     (false, _) => self.value(argument.value),
                 }
             }
-            if let (true, Some(path)) = (effect.changes, elements) {
-                self.step(Step::Change { path, at: callee });
+            match (effect.changes, elements) {
+                (true, Some(path)) => self.step(Step::Change { path, at: callee }),
+                // types #a-part-of-an-array-is-a-view
+                // A view is made from the elements as they are.
+                (false, Some(path)) => self.step(Step::Read { path, at: callee }),
+                (_, None) => {}
             }
             return None;
         }

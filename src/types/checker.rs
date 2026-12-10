@@ -90,6 +90,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         to_implement: Vec::new(),
         implemented: Vec::new(),
         interface_allowed: false,
+        view_allowed: false,
         instances_wanted: Vec::new(),
         type_parameters: HashMap::new(),
         parameter_types: HashSet::new(),
@@ -721,6 +722,10 @@ pub(super) struct Checker<'t> {
     /// Whether the type being read is that of a parameter that can take
     /// an object of any class an interface fits.
     pub interface_allowed: bool,
+    /// Whether the type being read is that of a parameter or of a
+    /// `const`, which can hold a view.
+    // types #a-part-of-an-array-is-a-view
+    pub view_allowed: bool,
     /// The copies of functions that calls need and the tree does not
     /// have: the function, and the types it is to be copied for, as a
     /// message writes them.
@@ -940,8 +945,10 @@ impl Checker<'_> {
         let is_declared = written.kind == FunctionKind::Declaration && !written.is_async;
         let is_name = matches!(self.tree.ty(ty), syntax::Type::Name { .. });
         self.interface_allowed = is_declared && is_name && !self.names.is_local(function);
+        self.view_allowed = is_name;
         let found = self.place_type(ty);
         self.interface_allowed = false;
+        self.view_allowed = false;
         if !self.is_interface(found) {
             return found;
         }

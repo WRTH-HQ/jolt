@@ -29,6 +29,7 @@ mod string_set;
 mod ty;
 mod undecided;
 mod union;
+mod view;
 
 pub use checker::{Types, check};
 pub use class::Start;

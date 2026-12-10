@@ -631,6 +631,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 })?;
                 tell(self, self.runtime.shown_close)
             }
+            // types #a-part-of-an-array-is-a-view
+            Type::View(_) => {
+                tell(self, self.runtime.shown_open_array)?;
+                self.show_viewed(value, ty, |generator, inside, element| {
+                    generator.show(shown, inside, element)
+                })?;
+                tell(self, self.runtime.shown_close)
+            }
             // errors #returning-a-result
             Type::Union(_) if self.types.outcome(ty).is_some() => {
                 let outcome = self.types.outcome(ty);

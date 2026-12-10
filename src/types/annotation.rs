@@ -65,6 +65,8 @@ impl Checker<'_> {
                     GlobalType::Library if text == "StringPos" => Type::StringPos,
                     // errors #returning-a-result
                     GlobalType::Library if text == "Result" => return self.result_type(id),
+                    // types #a-part-of-an-array-is-a-view
+                    GlobalType::Library if text == "View" => return self.view_type(id),
                     GlobalType::Never | GlobalType::Library => {
                         return self.unbuilt(span, &format!("`{text}`"));
                     }

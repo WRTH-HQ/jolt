@@ -8,7 +8,7 @@ use crate::flow::{By, Call, ClosureUse, Flow, Source, Step, To};
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
-use crate::syntax::{ExprId, Tree};
+use crate::syntax::{Expr, ExprId, Tree};
 use crate::types::Type;
 
 use super::bits::Bits;
@@ -260,6 +260,13 @@ impl Checker<'_> {
             .map(|number| &self.borrows[number])
             .find(|borrow| {
                 let allowed = through.contains(&borrow.name);
+                // types #a-part-of-an-array-is-a-view
+                // A view protects how many elements its array has, and
+                // nothing else of it.
+                let is_view = matches!(self.modes.types.variable(borrow.name), Type::View(_));
+                if is_view && self.keeps_length(&written, at, &access, borrow) {
+                    return false;
+                }
                 // A result with no name is used once, and what is worked
                 // out before that may read what it borrows from.
                 let exclusive = borrow.changes && !self.names.variable(borrow.name).is_result;
@@ -272,6 +279,34 @@ impl Checker<'_> {
             return None;
         }
         Some(self.report(&written, at, &access, protected))
+    }
+
+    /// Whether what the step at `at` does to `written` leaves the array
+    /// that the view `borrow` is a part of with the elements it has: a
+    /// read, a change inside one element, or an element given a new
+    /// value, which `reverse` and `sort` do as well.
+    // types #a-part-of-an-array-is-a-view
+    fn keeps_length(&self, written: &Path, at: ExprId, access: &Access, borrow: &Borrow) -> bool {
+        match access {
+            Access::Read => true,
+            Access::Change => {
+                // The elements are one place inside the array, and what
+                // an element holds is a place inside that.
+                let inside_element = borrow.sources.iter().any(|source| {
+                    written.is_within(&source.path)
+                        && written.fields.len() > source.path.fields.len() + 1
+                });
+                let replaces = match self.tree.expr(at) {
+                    Expr::Index { .. } => true,
+                    Expr::Member { name, .. } => {
+                        matches!(self.tree.text(name.symbol), "reverse" | "sort")
+                    }
+                    _ => false,
+                };
+                inside_element || replaces
+            }
+            Access::GivenNew | Access::Move | Access::PassedToChange(..) => false,
+        }
     }
 
     fn report(&self, written: &Path, at: ExprId, access: &Access, borrow: &Borrow) -> Diagnostic {

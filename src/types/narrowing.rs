@@ -1239,13 +1239,17 @@ impl Checker<'_> {
 
     /// Whether a call of `callee` is one of the language's own that
     /// changes neither the object it is called on nor its arguments:
-    /// `console.log` and the like, `clone` and `div`.
+    /// `console.log` and the like, `clone`, `div`, and a call that gives
+    /// a view.
     fn only_reads(&self, callee: ExprId) -> bool {
         let Expr::Member { object, name, .. } = self.tree.expr(callee) else {
             return false;
         };
+        // types #a-part-of-an-array-is-a-view
+        let views = self.effects.get(&callee).is_some_and(|effect| effect.views);
         self.names.definition(*object) == Some(Definition::Global(Global::Console))
             || matches!(self.tree.text(name.symbol), "clone" | "div")
+            || views
     }
 
     fn changes_in_target(&self, target: ExprId, changes: &mut Changes) {

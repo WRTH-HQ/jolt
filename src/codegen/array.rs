@@ -18,10 +18,11 @@ use super::generator::{Breakable, Built, Generator};
 use super::object::Kept;
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// The type of the elements of the array type `ty`.
+    /// The type of the elements of `ty`, the type of an array or of a
+    /// view of one.
     pub(super) fn element(&self, ty: Type) -> (Array, Type) {
-        let Type::Array(array) = ty else {
-            unreachable!("the checker accepts only an array here");
+        let (Type::Array(array) | Type::View(array)) = ty else {
+            unreachable!("the checker accepts only an array or a view here");
         };
         (array, self.types.element(array))
     }
@@ -274,6 +275,15 @@ impl<'ctx> Generator<'ctx, '_> {
         index: ExprId,
     ) -> Built<Kept<'ctx>> {
         let (_, element) = self.element(self.types.of(object));
+        // types #a-part-of-an-array-is-a-view
+        if let Type::View(_) = self.types.of(object) {
+            let (first, count) = self.elements_of(object)?;
+            let index = self.checked_index(index, count, self.tree.expr_span(id))?;
+            let llvm = self.llvm_type(element);
+            // SAFETY: the index was checked against the count of the view.
+            let place = unsafe { self.builder.build_gep(llvm, first, &[index], "element")? };
+            return Ok((place, element, None));
+        }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let (place, temporary) = self.object_place(object)?;
         let block = self.builder.build_load(pointer, place, "array")?;
@@ -354,6 +364,10 @@ impl<'ctx> Generator<'ctx, '_> {
         // types #strings
         if self.types.used_as(iterable) == Type::String {
             return self.for_of_string(pattern, iterable, body);
+        }
+        // types #a-part-of-an-array-is-a-view
+        if let Type::View(_) = self.types.of(iterable) {
+            return self.for_of_view(pattern, iterable, body);
         }
         let (_, element) = self.element(self.types.of(iterable));
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());

@@ -209,8 +209,12 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok(());
         }
         // ownership #1
+        // types #a-part-of-an-array-is-a-view
+        // A view borrows too, and is a value of its own to keep.
+        let is_view = matches!(self.types.variable(variable), Type::View(_));
         if let Some(init) = declarator.init
             && self.ownership.borrows(variable)
+            && !is_view
         {
             let (place, temporary) = self.object_place(init)?;
             debug_assert!(

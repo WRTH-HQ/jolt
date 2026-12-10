@@ -20,5 +20,6 @@ mod scope;
 mod statement;
 mod string;
 mod union;
+mod view;
 
 pub use generator::{Program, write_object};

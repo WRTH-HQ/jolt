@@ -556,7 +556,12 @@ impl Checker<'_> {
         };
         let written = declarator.ty.map(|ty| {
             let type_span = tree.type_span(ty);
-            match self.place_type(ty) {
+            // types #a-part-of-an-array-is-a-view
+            let is_name = matches!(tree.ty(ty), crate::syntax::Type::Name { .. });
+            self.view_allowed = kind == VariableKind::Const && is_name;
+            let found = self.place_type(ty);
+            self.view_allowed = false;
+            match found {
                 Type::Void => (self.no_value_type(type_span), type_span),
                 written => (written, type_span),
             }

@@ -171,6 +171,9 @@ pub struct Effect {
     pub changes: bool,
     /// The object keeps what the method is passed.
     pub keeps: bool,
+    /// It gives a view of the object, which borrows it, as `slice` does.
+    // types #a-part-of-an-array-is-a-view
+    pub views: bool,
 }
 
 /// The effect of each call of a method of the library, by what the call

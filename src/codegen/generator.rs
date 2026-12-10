@@ -217,8 +217,12 @@ pub(super) struct Generator<'ctx, 'p> {
     pub target: TargetData,
     /// The integer as wide as a pointer, which holds a string's length.
     pub size_type: IntType<'ctx>,
-    /// A string: where its bytes start, and how many there are.
+    /// A string: where its bytes start, how many there are, and the
+    /// buffer they are in.
     pub string_type: StructType<'ctx>,
+    /// A view: where its first element is, and how many it has.
+    // types #a-part-of-an-array-is-a-view
+    pub view_type: StructType<'ctx>,
     pub functions: HashMap<FunctionId, FunctionValue<'ctx>>,
     /// The function that gives the text of a value whose type is a fixed
     /// set of strings, in a program that has such a type.
@@ -501,7 +505,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_array_range",
                 size_type.fn_type(
                     &[
-                        pointer.into(),
+                        size_type.into(),
                         number.into(),
                         number.into(),
                         byte.into(),
@@ -578,6 +582,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             size_type,
             string_type: context
                 .struct_type(&[pointer.into(), size_type.into(), pointer.into()], false),
+            view_type: context.struct_type(&[pointer.into(), size_type.into()], false),
             functions: HashMap::new(),
             string_of_set: None,
             passed: HashMap::new(),
@@ -685,6 +690,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Object(object) => self.object_type(object).into(),
             // types #arrays-map-and-set
             Type::Array(_) => self.context.ptr_type(AddressSpace::default()).into(),
+            Type::View(_) => self.view_type.into(),
             Type::Optional(optional) => self.optional_type(optional),
             // types #union-types
             Type::StringSet(_) => self.context.i32_type().into(),

@@ -22,6 +22,7 @@ impl Checker<'_> {
             Type::StringSet(set) => self.string_set_described(set),
             ty @ (Type::Optional(_)
             | Type::Array(_)
+            | Type::View(_)
             | Type::Union(_)
             | Type::Enum(_)
             | Type::Function(_)
@@ -183,6 +184,12 @@ impl Checker<'_> {
                 true
             }
             (Type::Union(part), Type::Union(whole)) if self.is_part_of_union(part, whole) => {
+                self.conversions.insert(id, expected);
+                true
+            }
+            // types #a-part-of-an-array-is-a-view
+            // An array is given as a view of all of it.
+            (Type::Array(array), Type::View(viewed)) if array == viewed => {
                 self.conversions.insert(id, expected);
                 true
             }

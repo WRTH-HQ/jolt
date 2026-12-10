@@ -208,7 +208,9 @@ impl Checker<'_> {
             Type::Optional(optional) => {
                 self.mentions_type_parameter(self.optionals.inner(optional))
             }
-            Type::Array(array) => self.mentions_type_parameter(self.arrays.element(array)),
+            Type::Array(array) | Type::View(array) => {
+                self.mentions_type_parameter(self.arrays.element(array))
+            }
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
                 members.any(|&member| self.mentions_type_parameter(member))
@@ -741,7 +743,9 @@ impl Checker<'_> {
                 }
             },
             Type::Optional(optional) => self.parameters_in(self.optionals.inner(optional), found),
-            Type::Array(array) => self.parameters_in(self.arrays.element(array), found),
+            Type::Array(array) | Type::View(array) => {
+                self.parameters_in(self.arrays.element(array), found)
+            }
             Type::Union(union) => {
                 for &member in self.unions.members(union) {
                     self.parameters_in(member, found);

@@ -35,6 +35,10 @@ pub enum Type {
     /// elements.
     // types #arrays-map-and-set
     Array(Array),
+    /// A part of an array where it is, `View<T>`: a borrow of the array.
+    /// It is a view of arrays of the type it holds.
+    // types #a-part-of-an-array-is-a-view
+    View(Array),
     /// A function used as a value.
     /// [`Types::callable`](super::Types::callable) gives what it takes
     /// and returns.
@@ -72,6 +76,7 @@ impl Type {
             Self::Object(_) => "an object",
             Self::Optional(_) => "a value that may be `null`",
             Self::Array(_) => "an array",
+            Self::View(_) => "a view",
             Self::StringSet(_) => "one of a set of strings",
             Self::Union(_) => "a value of one of several types",
             Self::Enum(_) => "a member of an `enum`",

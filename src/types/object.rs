@@ -610,7 +610,7 @@ impl Checker<'_> {
         }
         let ty = self.object_of_field(body, object, name);
         // types #arrays-map-and-set
-        if self.element_of(ty).is_some() {
+        if self.elements_of(ty).is_some() {
             return self.array_member(ty, name);
         }
         // types #strings
@@ -830,6 +830,10 @@ impl Checker<'_> {
     /// question for the ownership rules.
     // ownership #1
     pub(super) fn takes(&mut self, id: ExprId, ty: Type, taker: Taker) {
+        // types #a-part-of-an-array-is-a-view
+        if self.view_taken(id, ty, taker) {
+            return;
+        }
         if !self.holds_object(ty) || self.is_new_object(id) {
             return;
         }
@@ -1134,6 +1138,10 @@ impl Checker<'_> {
         if ty == Type::Error {
             return Type::Error;
         }
+        // types #a-part-of-an-array-is-a-view
+        if let Type::View(array) = self.resolve(ty) {
+            return Type::Array(array);
+        }
         // A value that is copied wherever it goes is its own copy.
         if !self.holds_object(ty) {
             return ty;
@@ -1293,6 +1301,8 @@ impl Checker<'_> {
                 None => self.union_text(union),
             },
             Type::Enum(of) => self.tree.text(self.enums.name(of)).to_owned(),
+            // types #a-part-of-an-array-is-a-view
+            Type::View(array) => format!("View<{}>", self.type_text(self.arrays.element(array))),
             // types #arrays-map-and-set
             Type::Array(array) => {
                 let element = self.arrays.element(array);

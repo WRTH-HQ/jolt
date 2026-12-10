@@ -232,26 +232,24 @@ pub unsafe extern "C" fn jolt_array_at(block: *mut u8, index: f64) -> *mut u8 {
     unsafe { block.add(ELEMENTS + at as usize * header.element) }
 }
 
-/// Where the part of the array from `start` up to `end` begins, and how
-/// many elements it has, as `slice` reads the two numbers: each is
-/// counted back from the end when it is below zero, and kept inside the
-/// array. With `has_end` 0 the part runs to the end of the array. Writes
-/// the number of the first element to `first` and returns the count.
+/// Where the part from `start` up to `end` of `length` elements begins,
+/// and how many elements it has, as `slice` reads the two numbers: each
+/// is counted back from the end when it is below zero, and kept inside
+/// the elements. With `has_end` 0 the part runs to the last of them.
+/// Writes the number of the first element to `first` and returns the
+/// count.
 ///
 /// # Safety
 ///
-/// `block` must be null or a block made here that has not been freed,
-/// and `first` must be writable.
+/// `first` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_array_range(
-    block: *mut u8,
+    length: usize,
     start: f64,
     end: f64,
     has_end: u8,
     first: *mut usize,
 ) -> usize {
-    // SAFETY: the caller's promise is the one `jolt_array_length` asks for.
-    let length = unsafe { jolt_array_length(block) };
     let inside = |index: f64| {
         let index = if index.is_nan() { 0.0 } else { index.trunc() };
         let index = if index < 0.0 {
