@@ -103,10 +103,12 @@ let total = 0;                              // a number: nothing asks for an int
   read it, and none of them should decide what it is. `const LIMIT = 10` at
   the top of a file is a `number`, and `const LIMIT: u8 = 10` is a `u8`.
 
-- **A number is written as text the way JavaScript writes it:** the fewest
-  digits that read back as the same number, and an exponent only from
-  `1e+21` up and from `1e-7` down. `console.log(0.1 + 0.2)` prints
-  `0.30000000000000004`.
+- **A number has one text, wherever it is written:** the fewest digits
+  that read back as the same number, and an exponent only from `1e+21` up
+  and from `1e-7` down. `console.log(0.1 + 0.2)` prints
+  `0.30000000000000004`. `console.log(n)`, `String(n)`, `n.toString()`,
+  `${n}` and `+` with a string all write that text, in a value and on its
+  own. A zero with a minus sign is written `-0` in every one of them.
 - **`%` and `**` on a `number` give what they give in JavaScript.** `-7 %
   3` is `-1`, and `1 ** Number.NaN` is `NaN`.
 - **`**` on two integers gives an integer.** A power below zero stops the
@@ -165,8 +167,14 @@ console.log(gain);                // 0.1
 - **A value becomes text with `String(value)`, `value.toString()` or a
   template string**, for a number, a `boolean` and a string.
   `n.toFixed(2)` writes a number with two digits after the point, rounded
-  as in JavaScript. A count of digits below 0 or above 100 is a bug that
-  stops the program.
+  as in JavaScript. It writes every digit however large the number is, and
+  never an exponent: `1e21.toFixed(2)` is `1000000000000000000000.00`. The
+  digits are those of the number that is held, which for a number too
+  large or too fine for a `number` is the nearest one it can hold. A
+  number below zero keeps its `-` where every digit written is `0`, and so
+  does `-0`: `(-0.001).toFixed(2)` and `(-0).toFixed(2)` are both
+  `-0.00`. `NaN` and the infinities are written as they are anywhere. A
+  count of digits below 0 or above 100 is a bug that stops the program.
 
 - **`Math` has the functions and the numbers it has in JavaScript.**
   `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`,
@@ -272,8 +280,8 @@ without the other, and a digit after `\` other than a `\0` with no digit
 behind it.
 
 `+` joins. With a string on either side it gives a new string. The other
-side is a string, a number or a `boolean`, and goes in as its text in
-JavaScript: what `console.log` writes for it, but `0` for `-0`. `+` works
+side is a string, a number or a `boolean`, and goes in as its text: what
+`console.log` writes for it. `+` works
 from the left, as in JavaScript, so `"n: " + 1 + 2` is `"n: 12"` and
 `1 + 2 + " is n"` is `"3 is n"`. `text += more` puts the joined string back
 in `text`.

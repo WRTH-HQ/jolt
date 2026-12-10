@@ -221,7 +221,7 @@ principle it follows.
 | `/=` on an integer | A compile error that points to `div`. | `/` gives a `number`, which the integer cannot hold. |
 | `-` on an unsigned integer | A compile error. | The answer could only be zero or a bug (3). |
 | A bug's message | `bug[name]: what happened`, then ` --> file:line:column`, on the error output, with exit code 70. | The form of the compiler's messages, so a bug is read the same way as an error. 70 is the system's code for a fault inside the program. |
-| A number as text | Written the way JavaScript writes it: `2.5`, `100`, `0.30000000000000004`, `1e+21`, `NaN`. `%` and `**` on numbers give what they give there. | The same code prints the same text (2). |
+| A number as text | The digits JavaScript writes: `2.5`, `100`, `0.30000000000000004`, `1e+21`, `NaN`. `%` and `**` on numbers give what they give there. | The same code prints the same text (2), but for `-0`, which [the owner's table](#the-library-corrected) gives one text. |
 | `%d` in `console.log` | Written as it is, and no argument takes its place. An error where the first of several arguments is text written in the call and holds a `%s`, `%d`, `%i`, `%f`, `%j`, `%o`, `%O`, `%c` or `%%`. | `${}` already puts a value in text (5). The familiar spelling would write something else, so it does not compile (2). |
 | The order an object's fields are printed in | The order its type lists them. Of several orders for the same fields, the first type in the file decides, and the first object where no type is written. | Fields have one order for each type, because the same fields in any order are one type. In TypeScript each object keeps the order it was written in, which a type that is fixed when compiled cannot follow. |
 | `+` beside a string | Joins. The other side may be a number or a `boolean`, and goes in as the text `console.log` writes for it. A `${}` takes the same values. | `"total: " + count` is everyday TypeScript (1). The result is a string wherever it is used, so it is never taken for a sum. |
@@ -345,6 +345,8 @@ review and is probably not complete.
 | `arr[i]` out of range | `undefined` | Stops the program | There is no `undefined`; `arr.at(i)` gives `T?` |
 | `x!` on `null` | Carries on with `null` | Stops the program | Agreed design: `!` is checked |
 | `n % 0`, `n.div(0)` on integers | `NaN` | Stops the program | An integer has no `NaN` |
+| `String(-0)`, `(-0).toString()`, `` `${-0}` ``, `"" + -0` | `"0"`, where `console.log(-0)` prints `-0` | `"-0"`, as `console.log` prints | A number has one text wherever it is written |
+| `1e21.toFixed(2)`, `(-0).toFixed(2)` | `"1e+21"`, `"0.00"` | `"1000000000000000000000.00"`, `"-0.00"` | `toFixed` always writes fixed digits, and the sign of the number |
 | `250 + 10` in a `u8` | No such type | Stops the program | Needs a sized integer type. Inferred lengths and counters are 64-bit and cannot overflow in practice |
 | `null` where TypeScript has `undefined`: defaults, `{ ...a, ...{ x: null } }`, `user?.nick === null` | `null` and absent are different | They are the same: a default applies to `null`, a spread skips it, `?.` gives `null` | Jolt has one "no value" |
 | `text.replace(a, b)` where `b` is not written in the call and holds a `$&` | The text that was found goes in place of the `$&` | `b` is put in as it is | The text is not known when the program is compiled, and text that comes from outside the program must not be read as a pattern |
