@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.17
+
+The compiler now checks tasks: an `async` function gives a `Promise<T>`,
+and `await` waits for one and uses it up. A call that `await` stands right
+before lends what it is passed, and any other call of an `async` function
+moves what it is passed into its task, so a later use of the object is
+reported. Nothing runs a task yet, so `jolt check` accepts such a file and
+`jolt build` says that running it is not built.
+
+feat:
+- check async functions, Promise and await (b0e9f81)
+
+test:
+- tasks awaited, named and passed (65470c8)
+
+docs:
+- say how tasks are checked (236b619)
+- tasks are checked, not run (b105054)
+
 ## v0.2.16
 
 A function can now return a closure, a declared function or a function it
