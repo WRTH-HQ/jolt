@@ -1,0 +1,10 @@
+// concurrency #tasks-cannot-outlive-their-owner: a promise that may be `null` is let go by giving the variable `null`
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+function main() {
+  let waiting: Promise<number>? = double(1);
+  waiting = null;
+  console.log("cancelled");
+}

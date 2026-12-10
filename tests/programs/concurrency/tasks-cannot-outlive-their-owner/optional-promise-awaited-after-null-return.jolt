@@ -1,0 +1,16 @@
+// concurrency #tasks-cannot-outlive-their-owner: a function takes over a promise that may be `null` and returns early where it is
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function settle(waiting: Promise<number>?): Promise<number> {
+  if (waiting === null) {
+    return 0;
+  }
+  return await waiting;
+}
+
+async function main() {
+  console.log(await settle(double(1)));
+  console.log(await settle(null));
+}

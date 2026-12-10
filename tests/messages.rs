@@ -3254,3 +3254,38 @@ error[moved-out-of-borrow]: `oldest` is borrowed from `ann` and `bea`, and a bor
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #tasks-cannot-outlive-their-owner
+#[test]
+fn a_promise_that_may_be_null_is_awaited_where_it_holds_one() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const waiting: Promise<number>? = double(1);
+  const wanted = 2;
+  if (waiting !== null) {
+    if (wanted > 1) {
+      console.log(await waiting);
+    }
+  }
+}
+",
+    );
+    let expected = "\
+error[unused-promise]: `waiting` is not awaited or kept on every way through `main`, so its task could be cancelled
+  --> main.jolt:6:9
+   |
+ 6 |   const waiting: Promise<number>? = double(1);
+   |         ^^^^^^^ `waiting` can hold a promise
+  ...
+10 |       console.log(await waiting);
+   |                         ------- `waiting` is awaited here, on some ways only
+   |
+help: `await` it, return it or store it, on every way through the code
+";
+    assert_eq!(found, expected);
+}
