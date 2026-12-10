@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.0
+
+Arrays are here: `T[]` is written with `[...]`, has a `length`, is read
+and written by index, grows with `push` and shrinks with `pop`, and
+`for...of` goes through it. An array holds numbers, strings, objects or
+other arrays, is printed as Node prints it, and follows the ownership
+rules: it moves like an object, a loop borrows it, and reading past its
+end stops the program.
+
+feat:
+- add T[] with push, pop, indexing and for...of (3527c8b)
+
+test:
+- cover arrays, their elements and for...of (6888d13)
+
+docs:
+- how arrays are indexed, owned and looped over (55aec78)
+- start step 4 with arrays (5a1e89a)
+
 ## v0.3.14
 
 Milestone 3, abstraction, is closed. A program can now be structured with
