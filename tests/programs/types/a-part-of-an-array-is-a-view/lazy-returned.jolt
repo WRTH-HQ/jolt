@@ -1,0 +1,9 @@
+// types #a-part-of-an-array-is-a-view: what `filter` gives is returned as an array
+function big(numbers: number[]): number[] {
+  // error: moved-out-of-borrow
+  return numbers.filter((n) => n > 1);
+}
+
+function main() {
+  console.log(big([1, 2, 3]));
+}

@@ -1,0 +1,7 @@
+// types #a-part-of-an-array-is-a-view: `length` is read from what `filter` gives
+function main() {
+  const numbers = [1, 2, 3];
+  const big = numbers.filter((n) => n > 1);
+  // error: unknown-member
+  console.log(big.length);
+}

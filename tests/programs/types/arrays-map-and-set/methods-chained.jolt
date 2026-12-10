@@ -4,7 +4,8 @@ function main() {
   const words = line
     .split(",")
     .map((word) => word.trim())
-    .filter((word) => word.includes("a"));
+    .filter((word) => word.includes("a"))
+    .clone();
   // prints: DELTA ALPHA CHARLIE BRAVO 4
   console.log(words.map((word) => word.toUpperCase()).join(" "), words.length);
   // prints: 14

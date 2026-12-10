@@ -1,0 +1,23 @@
+// types #a-part-of-an-array-is-a-view: the methods that take a function go through the elements `filter` picks
+function main() {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const even = numbers.filter((n) => n % 2 === 0);
+  // prints: [20, 41, 62] 12
+  console.log(
+    even.map((n, index) => n * 10 + index),
+    even.reduce((sum, n) => sum + n, 0),
+  );
+  // prints: true false 4 null
+  console.log(
+    even.some((n) => n > 5),
+    even.every((n) => n > 5),
+    even.find((n) => n > 3),
+    even.find((n) => n > 9),
+  );
+  let seen = "";
+  even.forEach((n, index) => {
+    seen += `${index}:${n} `;
+  });
+  // prints: 0:2 1:4 2:6
+  console.log(seen.trim());
+}

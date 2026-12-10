@@ -7,7 +7,7 @@ class Basket {
   }
 
   long(): string[] {
-    return this.items.filter((item) => item.byteLength > 3);
+    return this.items.filter((item) => item.byteLength > 3).clone();
   }
 }
 

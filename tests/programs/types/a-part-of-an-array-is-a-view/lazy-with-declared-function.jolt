@@ -1,0 +1,19 @@
+// types #a-part-of-an-array-is-a-view: `filter` is passed a declared function and a parameter
+function isEven(n: number): boolean {
+  return n % 2 === 0;
+}
+
+function picked(
+  numbers: number[],
+  keep: (n: number, index: number) => boolean,
+): number {
+  const kept = numbers.filter(keep);
+  return kept.count();
+}
+
+function main() {
+  const numbers = [1, 2, 3, 4];
+  const even = numbers.filter(isEven);
+  // prints: 2 3
+  console.log(even.count(), picked(numbers, (n) => n > 1));
+}

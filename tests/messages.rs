@@ -6023,7 +6023,7 @@ fn filter_takes_a_function_that_gives_a_boolean() {
         "\
 function main() {
   const numbers = [0, 1, 2];
-  console.log(numbers.filter((n) => n));
+  console.log(numbers.filter((n) => n).count());
 }
 ",
     );
@@ -6031,7 +6031,7 @@ function main() {
 error[type-mismatch]: expected a `(number, number) => boolean`, found a `(number) => number`
  --> main.jolt:3:30
   |
-3 |   console.log(numbers.filter((n) => n));
+3 |   console.log(numbers.filter((n) => n).count());
   |                              ^^^^^^^^ this gives a `number`, and the call needs a `boolean`
 ";
     assert_eq!(found, expected);
@@ -7007,6 +7007,158 @@ error[borrowed-while-changed]: `grid[…]` is changed while `row` borrows it
 help: to keep `row` apart from `grid[…]`, declare it with a copy
   |
 3 |   const row = grid[0].slice(1).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_lazy_view_has_no_length() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  const big = numbers.filter((n) => n > 1);
+  console.log(big.length);
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a lazy view has no `length`
+ --> main.jolt:4:19
+  |
+4 |   console.log(big.length);
+  |                   ^^^^^^ which elements it picks is not known before it is gone through
+  |
+help: `count()` gives how many it picks, and `clone()` an array of them, which has a `length`, `[i]` and every method of an array
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_lazy_view_is_not_filtered_again() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  console.log(numbers.filter((n) => n > 1).filter((n) => n > 2).count());
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a lazy view is not filtered again
+ --> main.jolt:3:44
+  |
+3 |   console.log(numbers.filter((n) => n > 1).filter((n) => n > 2).count());
+  |                                            ^^^^^^ the view this is called on already picks with a function
+  |
+help: put both tests in the one function, as in `filter((x) => first(x) && second(x))`
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_lazy_view_is_not_printed() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  console.log(numbers.filter((n) => n > 1));
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a lazy view is not printed
+ --> main.jolt:3:15
+  |
+3 |   console.log(numbers.filter((n) => n > 1));
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ which elements it picks is not known before it is gone through
+  |
+help: `.clone()` gives an array of the elements it picks, which is printed
+  |
+3 |   console.log(numbers.filter((n) => n > 1).clone());
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_lazy_view_is_not_returned_as_an_array() {
+    let found = messages(
+        "\
+function big(numbers: number[]): number[] {
+  return numbers.filter((n) => n > 1);
+}
+
+function main() {
+  console.log(big([1, 2, 3]));
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: a view borrows the array it is a part of, and cannot be kept
+ --> main.jolt:2:10
+  |
+2 |   return numbers.filter((n) => n > 1);
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a view is held by a `const` or a parameter
+  |
+help: `.clone()` gives an array of the same elements to keep
+  |
+2 |   return numbers.filter((n) => n > 1).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_const_holds_a_lazy_view_of_a_named_view() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  const big = numbers.slice(1).filter((n) => n > 1);
+  console.log(big.count());
+}
+",
+    );
+    let expected = "\
+error[view-of-unnamed-array]: the view this lazy view picks from has no name, and a `const` holds a lazy view of one that has
+ --> main.jolt:3:15
+  |
+3 |   const big = numbers.slice(1).filter((n) => n > 1);
+  |               ^^^^^^^^^^^^^^^^ made here, and gone through later
+  |
+help: give the view a name of its own first, with a `const` on the line above
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn the_function_of_a_lazy_view_does_not_grow_the_array() {
+    let found = messages(
+        "\
+function main() {
+  const numbers = [1, 2, 3];
+  const all = numbers.filter((n) => {
+    numbers.push(n);
+    return true;
+  });
+  console.log(all.count());
+}
+",
+    );
+    let expected = "\
+error[passed-twice]: `all` and `numbers` name one object: `countPicked` uses `all` itself and is passed a function that uses `numbers` itself, and that function changes one
+ --> main.jolt:3:30
+  |
+3 |   const all = numbers.filter((n) => {
+  |                              ^^^^^^^^ passed with this function
+4 |     numbers.push(n);
+  |     ------- the function uses `numbers` here
+  |     ------------ the function changes it here
 ";
     assert_eq!(found, expected);
 }

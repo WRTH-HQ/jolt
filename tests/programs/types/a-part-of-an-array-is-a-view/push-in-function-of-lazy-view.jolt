@@ -1,0 +1,10 @@
+// types #a-part-of-an-array-is-a-view: the function of a lazy view makes the array grow
+function main() {
+  const numbers = [1, 2, 3];
+  // error: passed-twice
+  const all = numbers.filter((n) => {
+    numbers.push(n);
+    return true;
+  });
+  console.log(all.count());
+}

@@ -2,5 +2,5 @@
 function main() {
   const numbers = [0, 1, 2];
   // error: type-mismatch
-  console.log(numbers.filter((n) => n));
+  console.log(numbers.filter((n) => n).count());
 }
