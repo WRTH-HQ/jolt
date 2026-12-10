@@ -217,7 +217,15 @@ in the application's own code without an import, as in Node. A dependency
 needs a permission to use them. See
 [what a dependency is allowed to do](#what-a-dependency-is-allowed-to-do).
 
-`process.exit` ends the program at once, as in Node, and runs no cleanup.
+`process.argv` is an array of strings with what the program was started
+with. As in Node, the first two are not arguments: `process.argv[0]` is
+`jolt` and `process.argv[1]` is the program, so what was written after the
+program's name starts at `process.argv[2]`, and `process.argv.slice(2)`
+is the arguments alone.
+
+`process.exit(code)` ends the program at once with that exit code, or
+with 0 when it is given none, as in Node, and runs no cleanup. Nothing
+written after it runs, so a function that ends with it needs no `return`.
 Returning from `main` cleans up everything, so prefer that.
 
 ## Tests
