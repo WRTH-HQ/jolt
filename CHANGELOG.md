@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.14
+
+A program's arguments come from `std/os`: `args()` gives what was written
+after the program's name and nothing else, and `program()` gives the
+program's path. The list that put the tool and the program in front is
+gone, and `process.argv` is a compile error whose help names `args()`. The
+first argument is now `args()[0]`.
+
+feat:
+- add args and program in std/os, drop process.argv (3a656a2)
+
+test:
+- read arguments with args and program (f8f0f54)
+
+docs:
+- take a program's arguments from std/os (afc23fc)
+- mark arguments from std/os built (c066c62)
+
 ## v0.4.13
 
 The first principle is rewritten by the owner's decision: a TypeScript
