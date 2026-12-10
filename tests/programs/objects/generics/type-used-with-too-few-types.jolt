@@ -1,0 +1,8 @@
+// objects #generics: a type with two type parameters is written with one type
+type Pair<A, B> = { first: A; second: B };
+
+function main() {
+  // error: type-arguments
+  const pair: Pair<number> = { first: 1, second: 2 };
+  console.log(pair);
+}

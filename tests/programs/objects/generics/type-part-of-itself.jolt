@@ -1,0 +1,7 @@
+// objects #generics: a type with a type parameter holds itself
+// error: recursive-type
+type Chain<T> = { value: T; next: Chain<T> };
+
+function main() {
+  console.log(1);
+}

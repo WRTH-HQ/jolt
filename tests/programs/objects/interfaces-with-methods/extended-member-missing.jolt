@@ -1,0 +1,19 @@
+// objects #interfaces-with-methods: a class lacks a field of the interface that the one it implements extends
+interface Named {
+  name: string;
+}
+
+interface Shape extends Named {
+  area(): number;
+}
+
+// error: not-implemented
+class Square implements Shape {
+  area(): number {
+    return 4;
+  }
+}
+
+function main() {
+  console.log(new Square().area());
+}

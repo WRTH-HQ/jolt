@@ -1,0 +1,29 @@
+// objects #interfaces-with-methods: a class that fits an interface fits the interface that one extends
+interface Shape {
+  area(): number;
+}
+
+interface Solid extends Shape {
+  volume(): number;
+}
+
+class Cube implements Solid {
+  constructor(public side: number) {}
+
+  area(): number {
+    return 6 * this.side * this.side;
+  }
+
+  volume(): number {
+    return this.side * this.side * this.side;
+  }
+}
+
+function area(shape: Shape): number {
+  return shape.area();
+}
+
+function main() {
+  // prints: 24
+  console.log(area(new Cube(2)));
+}

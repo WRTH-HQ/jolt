@@ -1,0 +1,11 @@
+// objects #generics: an interface with fields alone has a type parameter
+interface Named<T> {
+  name: string;
+  value: T;
+}
+
+function main() {
+  const flag: Named<boolean> = { name: "flag", value: true };
+  // prints: flag true
+  console.log(flag.name, flag.value);
+}
