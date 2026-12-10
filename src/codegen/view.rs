@@ -7,7 +7,7 @@
 use inkwell::IntPredicate;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
-use crate::syntax::{Argument, ExprId, PatternId, StmtId};
+use crate::syntax::{Argument, ExprId, Name, PatternId, StmtId};
 use crate::types::Type;
 
 use super::generator::{Breakable, Built, Generator};
@@ -48,10 +48,22 @@ impl<'ctx> Generator<'ctx, '_> {
             return self.view_parts(view);
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let (place, temporary) = self.object_place(id)?;
-        if let Some((place, ty)) = temporary {
+        let place = if self.has_place(id) {
+            let (place, temporary) = self.object_place(id)?;
+            if let Some((place, ty)) = temporary {
+                self.own(place, ty);
+            }
+            place
+        } else {
+            // The array itself is asked for, whatever it is used as.
+            let ty = self.types.of(id);
+            let array = self.own_value(id)?;
+            let array = array.expect("an array is a value");
+            let place = self.room(ty)?;
+            self.builder.build_store(place, array)?;
             self.own(place, ty);
-        }
+            place
+        };
         let block = self.builder.build_load(pointer, place, "array")?;
         let count = self.length(block)?;
         let first = self.array_call(self.runtime.array_elements, &[block])?;
@@ -102,6 +114,25 @@ impl<'ctx> Generator<'ctx, '_> {
         self.view_made(from, count)
     }
 
+    /// Writes the call `id` of `object.name(args)`, a method of a view
+    /// that is not written in the library.
+    pub(super) fn view_method(
+        &mut self,
+        id: ExprId,
+        object: ExprId,
+        name: Name,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        match self.tree.text(name.symbol) {
+            "clone" => self.view_cloned(object),
+            "slice" => self.sliced(object, args),
+            method => {
+                let elements = self.elements_of(object)?;
+                self.elements_read(id, elements, self.types.of(object), method, args)
+            }
+        }
+    }
+
     /// Writes `object.length` for a view.
     pub(super) fn view_length(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let (_, count) = self.elements_of(object)?;
@@ -114,7 +145,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Writes `object.clone()` for a view: a new array that holds a copy
     /// of each element.
-    pub(super) fn view_cloned(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
+    fn view_cloned(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let (array, element) = self.element(self.types.of(object));
         let ty = Type::Array(array);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());

@@ -1034,7 +1034,10 @@ impl Checker<'_> {
             &function.receiver,
             self.names.receiver(id),
         ) {
+            // types #a-part-of-an-array-is-a-view
+            self.view_allowed = true;
             let ty = receiver.ty.map_or(Type::Error, |ty| self.place_type(ty));
+            self.view_allowed = false;
             self.variables.insert(this, ty);
         }
 

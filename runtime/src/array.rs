@@ -209,27 +209,29 @@ pub unsafe extern "C" fn jolt_array_shrink(block: *mut u8) -> *mut u8 {
     unsafe { block.add(ELEMENTS + header.length * header.element) }
 }
 
-/// The place of the element that `index` counts to, from the start of
-/// the array, or back from its end when `index` is below zero. Null when
-/// the array has no such element.
+/// The place of the element that `index` counts to among the `count`
+/// elements of `element` bytes each that start at `first`: from the
+/// first one, or back from the last when `index` is below zero. Null
+/// when there is no such element.
 ///
 /// # Safety
 ///
-/// `block` must be null or a block made here that has not been freed.
+/// `first` must be where `count` elements of that size start.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_array_at(block: *mut u8, index: f64) -> *mut u8 {
-    // SAFETY: the caller's promise is the one `header` asks for.
-    let Some(header) = (unsafe { header(block) }) else {
-        return ptr::null_mut();
-    };
-    let length = header.length as f64;
+pub unsafe extern "C" fn jolt_array_at(
+    first: *mut u8,
+    count: usize,
+    element: usize,
+    index: f64,
+) -> *mut u8 {
+    let length = count as f64;
     let index = if index.is_nan() { 0.0 } else { index.trunc() };
     let at = if index < 0.0 { length + index } else { index };
     if !(0.0..length).contains(&at) {
         return ptr::null_mut();
     }
-    // SAFETY: the element is inside the block.
-    unsafe { block.add(ELEMENTS + at as usize * header.element) }
+    // SAFETY: the caller promises that many elements, and `at` is one.
+    unsafe { first.add(at as usize * element) }
 }
 
 /// Where the part from `start` up to `end` of `length` elements begins,

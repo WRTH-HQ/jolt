@@ -281,7 +281,8 @@ impl Checker<'_> {
         let found = self.exprs.get(&object).copied()?;
         // types #a-part-of-an-array-is-a-view
         if let Type::View(_) = self.resolve(found) {
-            return Some(self.view_method_call(body, (id, callee), (found, name), args));
+            let call = (id, callee, used);
+            return Some(self.view_method_call(body, call, (found, name), args));
         }
         let element = self.element_of(found)?;
         if let Some(read) = self.array_read(body, id, (found, name), args) {
@@ -310,6 +311,13 @@ impl Checker<'_> {
             }
             if let ("reduce", [_]) = (text, args) {
                 return Some(self.unbuilt(span, "`reduce` with no value to start from"));
+            }
+            // types #a-part-of-an-array-is-a-view
+            // A method that only reads takes a view, and is given the
+            // array as a view of all of it.
+            if self.reads_view(function) {
+                let all = self.view_of(found);
+                self.conversions.insert(object, all);
             }
             let call = Call {
                 span,
@@ -429,7 +437,7 @@ impl Checker<'_> {
     /// The type of the call `id` of `name(args)` on an array of the type
     /// `array`, where `name` is a method that leaves the array as it is.
     /// `None` for any other method.
-    fn array_read(
+    pub(super) fn array_read(
         &mut self,
         body: &mut Body,
         id: ExprId,

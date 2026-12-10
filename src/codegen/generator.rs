@@ -499,7 +499,15 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ),
             array_at: declare(
                 "jolt_array_at",
-                pointer.fn_type(&[pointer.into(), number.into()], false),
+                pointer.fn_type(
+                    &[
+                        pointer.into(),
+                        size_type.into(),
+                        size_type.into(),
+                        number.into(),
+                    ],
+                    false,
+                ),
             ),
             array_range: declare(
                 "jolt_array_range",

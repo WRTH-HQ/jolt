@@ -53,15 +53,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.retain(held, ty)?;
                 Some(self.copied(held, ty)?)
             }
-            "join" => Some(self.elements_joined(place, ty, args)?),
-            "includes" | "indexOf" | "lastIndexOf" => {
-                Some(self.element_searched(id, place, ty, text, args)?)
-            }
-            "at" => {
+            "join" | "includes" | "indexOf" | "lastIndexOf" | "at" => {
                 let block = self.builder.build_load(pointer, place, "array")?;
-                let index = self.value(args[0].value)?;
-                let at = self.array_call(self.runtime.array_at, &[block, index])?;
-                Some(self.element_or_null(at.into_pointer_value(), self.types.of(id), true)?)
+                let count = self.length(block)?;
+                let first = self.array_call(self.runtime.array_elements, &[block])?;
+                let elements = (first.into_pointer_value(), count);
+                Some(self.elements_read(id, elements, ty, text, args)?)
             }
             "concat" => {
                 let made = self.room_of(pointer)?;
@@ -192,16 +189,44 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_load(self.llvm_type(optional), result, "found")
     }
 
-    /// Writes `join`: the elements of the array that the variable at
-    /// `place` holds as one string, with what `args` give, or a comma,
-    /// between them.
+    /// Writes the call `id` of `join`, `includes`, `indexOf`,
+    /// `lastIndexOf` or `at`, the method named `method`, on `elements`:
+    /// where the first element of an array or a view of the type `ty`
+    /// is, and how many it has.
+    // types #a-part-of-an-array-is-a-view
+    pub(super) fn elements_read(
+        &mut self,
+        id: ExprId,
+        elements: (PointerValue<'ctx>, IntValue<'ctx>),
+        ty: Type,
+        method: &str,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        match method {
+            "join" => self.elements_joined(elements, ty, args),
+            "at" => {
+                let (_, element) = self.element(ty);
+                let (first, count) = elements;
+                let index = self.value(args[0].value)?;
+                let size = self.element_size(element);
+                let args = [first.into(), count.into(), size.into(), index];
+                let at = self.array_call(self.runtime.array_at, &args)?;
+                self.element_or_null(at.into_pointer_value(), self.types.of(id), true)
+            }
+            _ => self.element_searched(id, elements, ty, method, args),
+        }
+    }
+
+    /// Writes `join`: the `elements` as one string, with what `args`
+    /// give, or a comma, between them.
     fn elements_joined(
         &mut self,
-        place: PointerValue<'ctx>,
+        (first, count): (PointerValue<'ctx>, IntValue<'ctx>),
         ty: Type,
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
-        let pointer = self.context.ptr_type(AddressSpace::default());
+        let (_, element) = self.element(ty);
+        let llvm = self.llvm_type(element);
         let between = match args {
             [between] => self.value(between.value)?,
             _ => self.string_constant(",")?,
@@ -213,9 +238,9 @@ impl<'ctx> Generator<'ctx, '_> {
         // two is added with no bytes there.
         let length_added = self.room_of(size)?;
         self.builder.build_store(length_added, size.const_zero())?;
-        let block = self.builder.build_load(pointer, place, "array")?;
         let text_add = self.runtime.text_add;
-        self.show_elements(block, ty, |generator, held, element| {
+        self.over_elements(first, count, element, |generator, place| {
+            let held = generator.builder.build_load(llvm, place, "held")?;
             let added = generator.builder.build_load(size, length_added, "added")?;
             let add_string = text_add.string;
             let args = [text.into(), between_start, added.into()];
@@ -230,20 +255,17 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Writes `includes`, `indexOf` or `lastIndexOf`, the method named
-    /// `method` of the call `id`, on the array that the variable at
-    /// `place` holds.
+    /// `method` of the call `id`, on `elements`.
     fn element_searched(
         &mut self,
         id: ExprId,
-        place: PointerValue<'ctx>,
+        elements: (PointerValue<'ctx>, IntValue<'ctx>),
         ty: Type,
         method: &str,
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
         let (_, element) = self.element(ty);
-        let pointer = self.context.ptr_type(AddressSpace::default());
         let wanted = self.value(args[0].value)?;
-        let block = self.builder.build_load(pointer, place, "array")?;
         let search = Search {
             element,
             wanted,
@@ -251,7 +273,7 @@ impl<'ctx> Generator<'ctx, '_> {
             // `includes` finds `NaN`, which `===` does not.
             finds_nan: method == "includes",
         };
-        let found = self.position_of(block, &search)?;
+        let found = self.position_of(elements, &search)?;
         self.release(wanted, element)?;
         let none = self.size_type.const_all_ones();
         let is_found = self
@@ -266,12 +288,13 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_select(is_found, some, self.null(optional), "found")
     }
 
-    /// The number of the first element of the array `block` that equals
-    /// what `search` looks for, or of the last one when it looks from the
-    /// end. The highest number there is when no element does.
+    /// The number of the first of the `length` elements at `elements`
+    /// that equals what `search` looks for, or of the last one when it
+    /// looks from the end. The highest number there is when no element
+    /// does.
     fn position_of(
         &mut self,
-        block: BasicValueEnum<'ctx>,
+        (elements, length): (PointerValue<'ctx>, IntValue<'ctx>),
         search: &Search<'ctx>,
     ) -> Built<IntValue<'ctx>> {
         let Search {
@@ -282,9 +305,6 @@ impl<'ctx> Generator<'ctx, '_> {
         } = *search;
         let size = self.size_type;
         let one = size.const_int(1, false);
-        let length = self.length(block)?;
-        let elements = self.array_call(self.runtime.array_elements, &[block])?;
-        let elements = elements.into_pointer_value();
         // Looking from the start, `at` is the element to look at next.
         // Looking from the end, it is the one after it.
         let at = self.room_of(size)?;

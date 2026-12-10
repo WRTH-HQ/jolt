@@ -36,7 +36,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// The value of an expression before it is turned into the type it is
     /// used as.
-    fn own_value(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
+    pub(super) fn own_value(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
         let span = self.tree.expr_span(id);
         let ty = self.types.of(id);
         let value: BasicValueEnum = match self.tree.expr(id) {
@@ -759,12 +759,10 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             // types #a-part-of-an-array-is-a-view
             Expr::Member { object, name, .. }
-                if matches!(self.types.of(*object), Type::View(_)) =>
+                if matches!(self.types.of(*object), Type::View(_))
+                    && !self.types.methods_called().contains_key(&callee) =>
             {
-                match self.tree.text(name.symbol) {
-                    "clone" => Ok(Some(self.view_cloned(*object)?)),
-                    _ => Ok(Some(self.sliced(*object, args)?)),
-                }
+                Ok(Some(self.view_method(id, *object, *name, args)?))
             }
             // types #strings
             Expr::Member { object, name, .. }

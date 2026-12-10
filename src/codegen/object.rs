@@ -423,6 +423,15 @@ impl<'ctx> Generator<'ctx, '_> {
             let temporary = None;
             return Ok((self.null_place(wider), Lent { temporary, moved }));
         }
+        // types #a-part-of-an-array-is-a-view
+        // A view is a value of its own, with nothing to give back.
+        if let Type::View(_) = wider {
+            let view = self.value(id)?;
+            let place = self.room(wider)?;
+            self.builder.build_store(place, view)?;
+            let temporary = None;
+            return Ok((place, Lent { temporary, moved }));
+        }
         if ty != wider && !self.has_place(id) {
             let value = self.value(id)?;
             let place = self.room(wider)?;

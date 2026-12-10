@@ -310,9 +310,9 @@ impl Checker<'_> {
         }
         self.signature(function);
         let asked = self.variables.get(&this).copied();
-        let asked = asked.and_then(|asked| self.element_of(asked));
+        let asked = asked.and_then(|asked| self.elements_of(asked));
         let found = self.exprs.get(object).copied();
-        let found = found.and_then(|found| self.element_of(found));
+        let found = found.and_then(|found| self.elements_of(found));
         match (asked.map(|asked| self.resolve(asked)), found) {
             (Some(Type::Object(wanted)), Some(element)) if self.is_type_parameter(wanted) => {
                 vec![(wanted, element)]

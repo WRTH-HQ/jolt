@@ -6,9 +6,10 @@
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::flow::Effect;
 use crate::source::Span;
-use crate::syntax::{self, Argument, Expr, ExprId, Name, TypeId};
+use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, Name, TypeId};
 
 use super::checker::{Body, Checker};
+use super::expression::Call;
 use super::object::Taker;
 use super::ty::Type;
 
@@ -19,6 +20,15 @@ impl Checker<'_> {
             Type::Array(array) | Type::View(array) => Type::View(array),
             _ => Type::Error,
         }
+    }
+
+    /// Whether `function`, a method of the library, is called on a view:
+    /// it only reads the elements.
+    pub(super) fn reads_view(&mut self, function: FunctionId) -> bool {
+        self.signature(function);
+        let this = self.names.receiver(function);
+        let this = this.and_then(|this| self.variables.get(&this).copied());
+        matches!(this.map(|this| self.resolve(this)), Some(Type::View(_)))
     }
 
     /// The type of the elements of `ty`, when it is an array or a view of
@@ -81,7 +91,7 @@ impl Checker<'_> {
     pub(super) fn view_method_call(
         &mut self,
         body: &mut Body,
-        (id, callee): (ExprId, ExprId),
+        (id, callee, used): (ExprId, ExprId, bool),
         (view, name): (Type, Name),
         args: &[Argument],
     ) -> Type {
@@ -92,6 +102,37 @@ impl Checker<'_> {
             self.view_given(id, callee, view);
             return view;
         }
+        if let "join" | "includes" | "indexOf" | "lastIndexOf" | "at" = text {
+            let Type::View(array) = self.resolve(view) else {
+                unreachable!("the method is called on a view");
+            };
+            let read = self.array_read(body, id, (Type::Array(array), name), args);
+            return read.unwrap_or(Type::Error);
+        }
+        // A method of the library that only reads is called on a view
+        // as it is on an array.
+        if let Some(function) = self.names.array_method(name.symbol)
+            && self.reads_view(function)
+        {
+            let element = self.elements_of(view).unwrap_or(Type::Error);
+            if let "filter" | "find" = text
+                && self.holds_object(element)
+            {
+                return self.unbuilt(name.span, "a view of the elements a function picks");
+            }
+            if let ("reduce", [_]) = (text, args) {
+                let span = self.tree.expr_span(id);
+                return self.unbuilt(span, "`reduce` with no value to start from");
+            }
+            let call = Call {
+                span: self.tree.expr_span(id),
+                callee_span: name.span,
+                function,
+                id,
+                used,
+            };
+            return self.call_function(body, call, args);
+        }
         for argument in args {
             self.value(body, argument.value);
         }
@@ -100,7 +141,9 @@ impl Checker<'_> {
             ErrorName::UnknownMember,
             format!("{described} has no `{text}`"),
             name.span,
-            "a view has `length`, `[i]`, `for...of`, `slice` and `clone`".to_owned(),
+            "a view has `length`, `[i]`, `for...of`, `slice`, `clone` and the methods of an \
+             array that only read"
+                .to_owned(),
         );
         let changes = matches!(
             text,

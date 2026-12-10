@@ -1,11 +1,12 @@
-// The methods of arrays that take a function. Each is called on an array,
-// which is `this` in it, and is compiled for the types it is used with.
+// The methods of arrays that take a function. Each that only reads is
+// called on an array or on a view of one, which is the view `this` in it,
+// and is compiled for the types it is used with.
 // A method that gives elements of the array back gives copies of them,
 // and is used for arrays of numbers and strings alone.
 
 declare function jolt_array_order(length: number): number[];
 
-function forEach<T>(this: T[], each: (item: T, index: number) => void): void {
+function forEach<T>(this: View<T>, each: (item: T, index: number) => void): void {
   let index = 0;
   for (const item of this) {
     each(item, index);
@@ -13,7 +14,7 @@ function forEach<T>(this: T[], each: (item: T, index: number) => void): void {
   }
 }
 
-function map<T, U>(this: T[], each: (item: T, index: number) => U): U[] {
+function map<T, U>(this: View<T>, each: (item: T, index: number) => U): U[] {
   const made: U[] = [];
   let index = 0;
   for (const item of this) {
@@ -23,7 +24,7 @@ function map<T, U>(this: T[], each: (item: T, index: number) => U): U[] {
   return made;
 }
 
-function filter<T>(this: T[], keep: (item: T, index: number) => boolean): T[] {
+function filter<T>(this: View<T>, keep: (item: T, index: number) => boolean): T[] {
   const kept: T[] = [];
   let index = 0;
   for (const item of this) {
@@ -35,7 +36,7 @@ function filter<T>(this: T[], keep: (item: T, index: number) => boolean): T[] {
   return kept;
 }
 
-function find<T>(this: T[], test: (item: T, index: number) => boolean): T? {
+function find<T>(this: View<T>, test: (item: T, index: number) => boolean): T? {
   let index = 0;
   for (const item of this) {
     if (test(item, index)) {
@@ -47,7 +48,7 @@ function find<T>(this: T[], test: (item: T, index: number) => boolean): T? {
 }
 
 function findIndex<T>(
-  this: T[],
+  this: View<T>,
   test: (item: T, index: number) => boolean,
 ): isize? {
   let index: isize = 0;
@@ -61,7 +62,7 @@ function findIndex<T>(
 }
 
 function some<T>(
-  this: T[],
+  this: View<T>,
   test: (item: T, index: number) => boolean,
 ): boolean {
   let index = 0;
@@ -75,7 +76,7 @@ function some<T>(
 }
 
 function every<T>(
-  this: T[],
+  this: View<T>,
   test: (item: T, index: number) => boolean,
 ): boolean {
   let index = 0;
@@ -89,7 +90,7 @@ function every<T>(
 }
 
 function reduce<T, A>(
-  this: T[],
+  this: View<T>,
   add: (sum: A, item: T, index: number) => A,
   start: A,
 ): A {
