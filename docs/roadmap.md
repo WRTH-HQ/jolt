@@ -224,8 +224,8 @@ have to be whole numbers from zero up, the rule of `Math.round`
 written down as Jolt's own, `sort` working in one buffer, parts of a
 string that share its bytes, `slice` giving a view, the reading
 methods of an array on a view, `mut` views, views as results, `find`,
-`at` and `Map.get` giving the element where it is, and `filter` giving
-a lazy view. What follows
+`at` and `Map.get` giving the element where it is, `filter` giving
+a lazy view, and `expect` borrowing its value. What follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -262,6 +262,9 @@ first: `readText`, `writeText`, `exists` and `IoError`, reached with
 imports between the files of a program are not built. `std/test` has
 `test` and `expect` with `toBe` and `toEqual`, and `jolt test` runs the
 `*.test.jolt` files it finds: a test that is `async` waits for tasks.
+`expect` borrows the value it is passed, and its `Expectation` is that
+value where it is kept. A function with type parameters takes a
+`View<T>`, and a type parameter cannot stand for a view.
 `Map` and `Set` are built as classes written in Jolt, with `size`,
 `has`, `get`, `set`, `add`, `delete`, `clear`, `forEach`, `keys` and
 `values`. They look for a key by comparing it with each one they hold: a
