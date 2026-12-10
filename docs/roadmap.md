@@ -219,7 +219,8 @@ arrays of numbers and strings. Strings are built with their methods,
 `StringPos`, `indexOf`, `lastIndexOf`, `slice`, `charAt`, `start`, `end`,
 `next` and `prev`. A number comes from text with `Number`, `parseFloat`
 and `parseInt`, and text from a value with `String`, `toString` and
-`toFixed`, and `Math` has its functions and numbers. `sort` with a
+`toFixed`, and `Math` has its functions and numbers. `process.argv` holds
+what the program was started with, and `process.exit` ends it. `sort` with a
 function that compares, views of arrays of objects, what `reverse` and
 `sort` give back, arrays of objects with a cleanup, comparing arrays,
 `Map`, `Set`, imports and the library modules are not built. What steps 2 and 3 leave
