@@ -226,8 +226,13 @@ first: `readFile`, `writeFile`, `exists` and `IoError`, reached with
 `import`. `sort` with a
 function that compares, views of arrays of objects, what `reverse` and
 `sort` give back, arrays of objects with a cleanup, comparing arrays,
-`Map`, `Set`, imports between the files of a program, `std/test` and
-`jolt test` are not built. What steps 2 and 3 leave
+imports between the files of a program, `std/test` and `jolt test` are not
+built. `Map` and `Set` are built as classes written in Jolt, with `size`,
+`has`, `get`, `set`, `add`, `delete`, `clear`, `forEach`, `keys` and
+`values`. They look for a key by comparing it with each one they hold: a
+table that finds a key at once is not built, and neither are `for...of`
+through one, `entries`, `getOrInsert`, printing one, `NaN` as a key, and
+`get` and `values` on a `Map` whose values are objects. What steps 2 and 3 leave
 for later steps is listed under
 [what step 2 leaves](#what-step-2-leaves) and
 [what step 3 leaves](#what-step-3-leaves).
