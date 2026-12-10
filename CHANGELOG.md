@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.30
+
+A function can now give back a view of what it was passed: its result type
+is `View<T>`, and the caller's name for the result borrows from the
+arguments, so the array cannot change in length while it is in use.
+`keys()` and `values()` of a `Map` and a `Set` are such views and copy
+nothing, and `values()` works on a `Map` of objects. An array can be
+sorted, or passed as a `mut` view, while a plain view of it is in use.
+
+feat:
+- give back views from functions, Map and Set (7ab2b61)
+
+test:
+- cover views as results and views of keys and values (86811af)
+
+docs:
+- let a function give back a view, make keys and values views (6c96fd0)
+- mark views as results built (dc348f2)
+
 ## v0.4.29
 
 A `mut` view writes to its array. It is made with `mut` in front of what
