@@ -223,8 +223,9 @@ errors, one text for a number wherever it is written, counts that
 have to be whole numbers from zero up, the rule of `Math.round`
 written down as Jolt's own, `sort` working in one buffer, parts of a
 string that share its bytes, `slice` giving a view, the reading
-methods of an array on a view, `mut` views, views as results, and
-`find`, `at` and `Map.get` giving the element where it is. What follows
+methods of an array on a view, `mut` views, views as results, `find`,
+`at` and `Map.get` giving the element where it is, and `filter` giving
+a lazy view. What follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -240,9 +241,13 @@ makes the view, writes to its array with `[i] = value`, `reverse` and
 passed, and `keys` and `values` of a `Map` and a `Set` are such views.
 A `mut` view as a result is not built. The methods that take a
 function are written in Jolt, in `library/array.jolt`: `forEach`, `map`,
-`some`, `every`, `findIndex`, `reduce`, `find` and `at`, with `filter`
-for arrays of numbers and strings. `find`, `at` and `Map.get` give an
-object where it is, as a borrow that may be `null`. Strings are built with their methods,
+`some`, `every`, `findIndex`, `reduce`, `find` and `at`. `find`, `at`
+and `Map.get` give an object where it is, as a borrow that may be
+`null`. `filter` gives a lazy view, which is gone through with
+`for...of`, `forEach`, `map`, `find`, `some`, `every`, `reduce`,
+`count` and `clone`, where it is made or under the `const` that holds
+it. Not built of it are `join` and the methods that search, a lazy view
+passed to a function, and one gone through in a closure. Strings are built with their methods,
 `byteLength`, `for...of` through their characters, and positions:
 `StringPos`, `indexOf`, `lastIndexOf`, `slice`, `charAt`, `start`, `end`,
 `next` and `prev`. A number comes from text with `parse` on its type, as
@@ -252,7 +257,7 @@ in `number.parse(text)`, and text from a value with `String`, `toString` and
 reads the environment and `exit` ends the program. The modules
 of the library are written in Jolt, in `library/`, and `std/fs` is the
 first: `readText`, `writeText`, `exists` and `IoError`, reached with
-`import`. `filter` on arrays of objects, what `reverse` and
+`import`. What `reverse` and
 `sort` give back, arrays of objects with a cleanup, comparing arrays,
 imports between the files of a program are not built. `std/test` has
 `test` and `expect` with `toBe` and `toEqual`, and `jolt test` runs the
