@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::library;
 use crate::literal;
 use crate::names::{Definition, Names, VariableId};
 use crate::source::Span;
@@ -208,6 +209,19 @@ impl Evaluator<'_> {
                 Ok(Value::String(
                     text.expect("the checker reports a wrong escape"),
                 ))
+            }
+            // types #numbers
+            Expr::Name(name) if library::value(self.tree.text(*name)).is_some() => {
+                let number = library::value(self.tree.text(*name));
+                Ok(Value::Number(number.expect("the arm is for a number")))
+            }
+            Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => {
+                let member = self.names.library_member(self.tree, id);
+                let (object, name) = member.expect("the arm is for a part of the library");
+                let number = library::member(object, self.tree.text(name.symbol));
+                number
+                    .map(Value::Number)
+                    .ok_or(Stopped::NotBuilt(span, "this name"))
             }
             Expr::Name(_) => {
                 let Some(Definition::Variable(variable)) = self.names.definition(id) else {

@@ -106,6 +106,7 @@ pub(super) struct Runtime<'ctx> {
     pub number_parse_int: FunctionValue<'ctx>,
     pub number_fixed: FunctionValue<'ctx>,
     pub number_is_integer: FunctionValue<'ctx>,
+    pub math: MathFunctions<'ctx>,
     pub integer_power: FunctionValue<'ctx>,
     pub string_equal: FunctionValue<'ctx>,
     pub string_compare: FunctionValue<'ctx>,
@@ -130,6 +131,22 @@ pub(super) struct Runtime<'ctx> {
     pub panic: FunctionValue<'ctx>,
     pub failed: FunctionValue<'ctx>,
     pub end: FunctionValue<'ctx>,
+}
+
+/// The runtime's functions behind `Math`.
+// types #numbers
+#[derive(Clone, Copy)]
+pub(super) struct MathFunctions<'ctx> {
+    pub round: FunctionValue<'ctx>,
+    pub sign: FunctionValue<'ctx>,
+    pub cbrt: FunctionValue<'ctx>,
+    pub tan: FunctionValue<'ctx>,
+    pub asin: FunctionValue<'ctx>,
+    pub acos: FunctionValue<'ctx>,
+    pub atan: FunctionValue<'ctx>,
+    pub atan2: FunctionValue<'ctx>,
+    pub hypot: FunctionValue<'ctx>,
+    pub random: FunctionValue<'ctx>,
 }
 
 /// The runtime's functions behind the methods of strings.
@@ -342,6 +359,23 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 ),
             }
         };
+        let math = {
+            let of_one = |name: &str| declare(name, number.fn_type(&[number.into()], false));
+            let of_two =
+                |name: &str| declare(name, number.fn_type(&[number.into(), number.into()], false));
+            MathFunctions {
+                round: of_one("jolt_math_round"),
+                sign: of_one("jolt_math_sign"),
+                cbrt: of_one("jolt_math_cbrt"),
+                tan: of_one("jolt_math_tan"),
+                asin: of_one("jolt_math_asin"),
+                acos: of_one("jolt_math_acos"),
+                atan: of_one("jolt_math_atan"),
+                atan2: of_two("jolt_math_atan2"),
+                hypot: of_two("jolt_math_hypot"),
+                random: declare("jolt_math_random", number.fn_type(&[], false)),
+            }
+        };
         let stream = context.i32_type();
         let to_stream = nothing.fn_type(&[stream.into()], false);
         let runtime = Runtime {
@@ -394,6 +428,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_number_is_integer",
                 byte.fn_type(&[number.into()], false),
             ),
+            math,
             integer_power: declare("jolt_integer_power", byte.fn_type(&power_params, false)),
             string_equal: declare("jolt_string_equal", byte.fn_type(&two_strings, false)),
             string_compare: declare(

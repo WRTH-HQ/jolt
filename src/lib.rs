@@ -7,6 +7,7 @@ mod evaluate;
 mod flow;
 pub mod format;
 mod lexer;
+mod library;
 mod link;
 mod literal;
 mod names;

@@ -6,6 +6,7 @@
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
+use crate::library;
 use crate::syntax::{Argument, ExprId, Name};
 use crate::types::Type;
 
@@ -13,15 +14,12 @@ use super::bug::Bug;
 use super::generator::{Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// The value the library has under the name `text`: `NaN` or
+    /// The number the library has under the name `text`: `NaN` or
     /// `Infinity`.
     pub(super) fn library_value(&self, text: &str) -> BasicValueEnum<'ctx> {
-        let number = self.context.f64_type();
-        match text {
-            "NaN" => number.const_float(f64::NAN).into(),
-            "Infinity" => number.const_float(f64::INFINITY).into(),
-            _ => unreachable!("the checker accepts only the values that are built"),
-        }
+        let number = library::value(text);
+        let number = number.expect("the checker accepts only the numbers the library has");
+        self.context.f64_type().const_float(number).into()
     }
 
     /// Writes the call `id` of `name(args)`, a function of the library

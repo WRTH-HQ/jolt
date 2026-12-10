@@ -595,6 +595,12 @@ impl Checker<'_> {
         if let Some(ty) = self.static_member(body, id, object, name) {
             return ty;
         }
+        // types #numbers
+        if let Some((library @ ("Math" | "Number"), name)) =
+            self.names.library_member(self.tree, id)
+        {
+            return self.library_number(library, name);
+        }
         let ty = self.object_of_field(body, object, name);
         // types #arrays-map-and-set
         if self.element_of(ty).is_some() {

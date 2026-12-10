@@ -9,6 +9,7 @@ mod bug;
 mod closure;
 mod console;
 mod integer;
+mod math;
 mod memory;
 mod number;
 mod number_text;
@@ -36,6 +37,10 @@ pub use number::jolt_number_power;
 pub fn number_text(value: f64) -> String {
     number::text(value)
 }
+pub use math::{
+    jolt_math_acos, jolt_math_asin, jolt_math_atan, jolt_math_atan2, jolt_math_cbrt,
+    jolt_math_hypot, jolt_math_random, jolt_math_round, jolt_math_sign, jolt_math_tan,
+};
 pub use number_text::{
     jolt_number_fixed, jolt_number_from_text, jolt_number_is_integer, jolt_number_parse_float,
     jolt_number_parse_int,

@@ -16,6 +16,7 @@ mod expression;
 mod failure;
 mod generic;
 mod interface;
+mod math;
 mod narrowing;
 mod number;
 mod object;

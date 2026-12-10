@@ -10,12 +10,6 @@ use super::checker::{Body, Checker};
 use super::ty::Type;
 
 impl Checker<'_> {
-    /// The type of the value the library has under the name `text`:
-    /// `NaN` and `Infinity` are numbers. `None` for any other name.
-    pub(super) fn library_value(text: &str) -> Option<Type> {
-        matches!(text, "NaN" | "Infinity").then_some(Type::Number)
-    }
-
     /// The type of the call `id` of `name(args)`, where `name` is a
     /// function of the library that gives a number from text or text from
     /// a value. `None` for any other function.

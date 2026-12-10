@@ -173,6 +173,12 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Object(properties) => self.object_literal(id, properties)?,
             // types #enums
             Expr::Member { .. } if self.types.enum_member(id).is_some() => self.enum_member(id),
+            // types #numbers
+            Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => {
+                let member = self.names.library_member(self.tree, id);
+                let (object, name) = member.expect("the arm is for a part of the library");
+                self.library_number(object, name)
+            }
             Expr::Member {
                 object,
                 name,
@@ -699,8 +705,10 @@ impl<'ctx> Generator<'ctx, '_> {
             Some(name) => return Ok(Some(self.conversion_called(name, args)?)),
             None => {}
         }
-        if let Some(("Number", name)) = self.names.library_member(self.tree, callee) {
-            return Ok(Some(self.number_asked(name, args)?));
+        match self.names.library_member(self.tree, callee) {
+            Some(("Number", name)) => return Ok(Some(self.number_asked(name, args)?)),
+            Some(("Math", name)) => return Ok(Some(self.math_called(name, args)?)),
+            _ => {}
         }
         match self.tree.expr(callee) {
             // ownership #6

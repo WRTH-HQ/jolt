@@ -70,6 +70,10 @@ impl Checker<'_> {
             | Expr::Error => return true,
             // types #enums
             Expr::Member { .. } if self.enum_members.contains_key(&id) => return true,
+            // types #numbers
+            Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => {
+                return true;
+            }
             Expr::Unary { operand, .. }
             | Expr::Postfix {
                 op: PostfixOp::NonNull,

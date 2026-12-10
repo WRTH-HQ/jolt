@@ -4,6 +4,7 @@ use std::mem;
 use std::ops::RangeInclusive;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::library;
 use crate::names::{Definition, Generic, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{
@@ -365,8 +366,8 @@ impl Checker<'_> {
                     unreachable!("a name is checked as one");
                 };
                 // types #numbers
-                match Self::library_value(self.tree.text(*name)) {
-                    Some(ty) => ty,
+                match library::value(self.tree.text(*name)) {
+                    Some(_) => Type::Number,
                     None => self.unbuilt(span, "the standard library"),
                 }
             }
@@ -1206,6 +1207,17 @@ impl Checker<'_> {
             ) =>
             {
                 self.number_asked(body, id, *name, args)
+            }
+            Expr::Member {
+                name,
+                optional: false,
+                ..
+            } if matches!(
+                self.names.library_member(self.tree, callee),
+                Some(("Math", _))
+            ) =>
+            {
+                self.math_called(body, id, *name, args)
             }
             Expr::Member {
                 object,
