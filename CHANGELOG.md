@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.19
+
+A random number now comes from a module: `import { random } from
+"std/random"`, then `random()` gives a number from 0 up to 1. `Math` has
+no `random`, so every function of `Math` gives the same number for the
+same arguments, and `Math.random()` is a compile error whose help names
+the import.
+
+feat:
+- add std/random, drop Math.random (ae8257a)
+
+test:
+- take random numbers from std/random (dbc6e8f)
+
+docs:
+- take random from std/random, drop Math.random (82692b0)
+- mark std/random built (52de414)
+
 ## v0.4.18
 
 `NaN` and `Infinity` are no longer names on their own. The same numbers
