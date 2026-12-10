@@ -66,61 +66,51 @@ const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
 
 ### Printing
 
-`console.log` writes an object with its fields. The text is the one Node
-writes for the same object.
+`console.log` writes a value the way it is written in code, on one line.
+The format is Jolt's own, and a version of Jolt does not change it.
 
 ```ts
 type User = { name: string; age: number; nickname: string? };
 
 const user: User = { name: "ada", age: 36 };
-console.log(user);              // { name: 'ada', age: 36, nickname: null }
-console.log("user", user, 1);   // user { name: 'ada', age: 36, nickname: null } 1
+console.log(user);              // { name: "ada", age: 36, nickname: null }
+console.log("user", user, 1);   // user { name: "ada", age: 36, nickname: null } 1
+console.log([1, 2, 3], ["a"]);  // [1, 2, 3] ["a"]
 ```
 
-- **One line while it is short.** An object is written on one line when
-  that takes at most 71 characters, less two for each object it is inside.
-  A longer one has each field on a line of its own, two spaces further in
-  than the line its `{` is on. An object with no fields is `{}`.
-
-  ```ts
-  console.log({ title: "The Left Hand of Darkness", author: { name: "ursula", born: 1929 }, pages: 304 });
-  // {
-  //   title: 'The Left Hand of Darkness',
-  //   author: { name: 'ursula', born: 1929 },
-  //   pages: 304
-  // }
-  ```
-
-- **A string is in quotes** inside an object, and has none when it is
-  printed on its own. The quotes are `'`. A string that holds a `'` is put
-  in `"`, and one that holds both in `` ` ``; one that holds all three keeps
-  `'` and has each `'` inside written `\'`. A `\` and what cannot be seen
-  are written as their escapes, such as `\\`, `\n` and `\x1B`.
+- **A string printed on its own is its text.** Inside another value it is
+  in `"`, with a `"` in it written `\"`, a `\` written `\\`, and a
+  control character written as its escape: `\n`, `\t`, `\r`, and for any
+  other its number in `\u{}`, as in `\u{1b}` and `\u{7}`. The number is in
+  base 16 with small letters and no `0` in front. The control characters
+  are those below `\u{20}` and from `\u{7f}` to `\u{9f}`. Every other
+  character is written as it is.
+- **An object is `{ name: value, ... }`**, and `{}` with no fields. A
+  field's name is written as it is where it is made of the letters `a` to
+  `z` and `A` to `Z`, digits and `_`, and does not start with a digit. Any
+  other name is in `"`, written as a string is.
+- **An object of a class has the name of its class in front**, as in
+  `Point { x: 1, y: 2 }`. One with no fields is `Point {}`. Private fields
+  are written like the others.
+- **An array is `[a, b, c]`**, and `[]` with no elements.
+- **A `Map` is `Map { "a" => 1, "b" => 2 }` and a `Set` is `Set { 1, 2 }`**,
+  in the order they keep. With nothing in them they are `Map {}` and
+  `Set {}`.
+- **A `Result` is `Ok(value)` or `Err(error)`**, and `Ok()` where it holds
+  no value.
 - **Other values** are written as `console.log` writes them on their own. A
   `T?` that holds nothing is `null`, and a value of a union is written as
   the type it holds.
+- **All of a value is written, on the one line.** No line is broken
+  however long it gets, nothing is left out however deep an object goes or
+  however many elements an array has, and nothing is lined up in columns.
 - **An object is printed as it is once every argument is worked out.** In
   `console.log(user, rename(user))` the call changes `user` before the line
-  is written, so the line shows the new name, as it does in TypeScript.
-- **A field's name** is written as it is. One that has anything but the
-  letters `a` to `z` and `A` to `Z`, digits and `_` in it is put in quotes.
-- **Three objects deep.** An object, the objects in its fields and the
-  objects in theirs are written out. One further in is written as
-  `[Object]`, unless it has no fields.
-- **An object of a class has the name of its class in front**, as in
-  `Point { x: 1, y: 2 }`, and counts the name towards the width of its
-  line. One with no fields is `Point {}`, and one too deep to be written
-  out is `[Point]`. Private fields are written like the others.
-- **Long strings.** A string too long for its line that has line breaks in
-  it is written as one piece for each of its lines, joined by `+`. Of a
-  string of more than 10,000 characters, the first 10,000 are written, and
-  then how many more there are.
+  is written, so the line shows the new name.
 - **Fields are in the order the type lists them.** Where the same fields
   are listed in more than one order, the first type in the file that lists
   them decides. Where no type lists them, the first object written with
   them does.
-- **Lengths are counted as JavaScript counts them**, so that the text is the
-  same: a character outside its first 65,536 counts as two.
 
 ### Passing an object with extra fields
 

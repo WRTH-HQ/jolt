@@ -190,15 +190,18 @@ cannot be built into a program.
 `Result`. An `Err` from `main` prints the error and exits with a failure
 code.
 
-`console.log` writes its arguments on one line of the program's output,
-with a space between them. Each argument is written as it is: a `%d` in a
-string is written as those two characters, and no other argument takes its
-place. A value goes into text with `${}`.
+`console` is how a program prints and logs, and it is there with no
+import. `console.log` writes its arguments on one line of the program's
+output, with a space between them, each as [its value is
+written](objects.md#printing). Each argument is written as it is: a `%d`
+in a string is written as those two characters, and no other argument
+takes its place. A value goes into text with `${}`.
 
-Node would put the next argument in place of a `%s`, `%d`, `%i`, `%f`,
-`%j`, `%o`, `%O` or `%c` in the first argument, and write a `%%` there as
-one `%`. So where the first of several arguments is text written in the call
-and holds one of them, the call is rejected. The text may be joined in the
+A `%s`, `%d`, `%i`, `%f`, `%j`, `%o`, `%O` or `%c` in the first argument
+is where a JavaScript program would have the next argument put, and a
+`%%` there is written by one as a single `%`. So where the first of
+several arguments is text written in the call and holds one of them, the
+call is rejected. The text may be joined in the
 call from written pieces, with `+` or `${}`, or chosen from them with `? :`:
 
 ```ts
@@ -208,10 +211,29 @@ console.log(`${count} items`);     // fine
 console.log("100%", count);        // fine: `%` and a quote is none of them
 ```
 
-`console.error` and `console.warn` write the same line to the program's
-error output, where `console.log` writes it to its output. `console.info`
-and `console.debug` write it where `console.log` does. All four take what
-`console.log` takes, under the same rules.
+`console.error` writes the same line to the program's error output. The
+other four are log lines, each with a level:
+
+| Call | Level | Written |
+| ---- | ----- | ------- |
+| `console.warn` | `warn` | Unless `JOLT_LOG` is `off` |
+| `console.info` | `info` | Unless `JOLT_LOG` is `warn` or `off` |
+| `console.debug` | `debug` | Only when `JOLT_LOG` is `debug` or `trace` |
+| `console.trace` | `trace` | Only when `JOLT_LOG` is `trace` |
+
+- **A log line goes to the error output, with its level in front**:
+  `console.warn("disk is", 91, "% full")` writes `[warn] disk is 91 %
+  full`. The program's output stays what the program printed.
+- **`JOLT_LOG` says how much is logged.** It is a variable of the
+  environment the program is started in: `trace`, `debug`, `info`, `warn`
+  or `off`, each writing its own level and the ones above it in the
+  table. With no `JOLT_LOG`, or one that is none of those, the level is
+  `info`: `debug` and `trace` are off unless `JOLT_LOG` turns them on.
+- **The arguments of a log line are worked out whether it is written or
+  not.** A call in an argument runs either way, so a program does the same
+  with logging on and off.
+- **`console.trace` is the lowest level, and writes no stack trace.**
+- All of them take what `console.log` takes, under the same rules.
 
 `console` is available in the application's own code without an import. A
 dependency needs a permission to use it. See
