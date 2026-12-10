@@ -563,9 +563,15 @@ impl Lowering<'_> {
                     }
                 }
             }
+            // types #arrays-map-and-set
+            // An array owns its elements, as an object owns its fields.
             Expr::Array(elements) => {
                 for element in elements {
-                    self.value(element.value);
+                    if element.spread {
+                        self.value(element.value);
+                    } else {
+                        self.taken(element.value, Taker::Array);
+                    }
                 }
             }
             Expr::Unary {

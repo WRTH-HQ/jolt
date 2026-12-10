@@ -95,6 +95,7 @@ enum Into {
     /// from it.
     Name(VariableId, Span),
     Object,
+    Array,
     Caller,
     Function(FunctionId, Done),
     /// A closure that is kept, and takes each variable it uses.
@@ -302,6 +303,7 @@ impl<'a> Tracker<'a> {
                         let into = match into {
                             Taker::Place(place) => Into::Place(place.clone()),
                             Taker::Object | Taker::Result => Into::Object,
+                            Taker::Array => Into::Array,
                             Taker::Return => Into::Caller,
                             Taker::Closure(closure) => Into::Closure(*closure),
                             Taker::Task { started } => Into::Task(*started),
@@ -543,7 +545,12 @@ impl<'a> Tracker<'a> {
                 Into::Task(started) => {
                     diagnostic = self.with_task_start(modes, diagnostic, moved.at, *started);
                 }
-                Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) | Into::Await => {}
+                Into::Place(_)
+                | Into::Object
+                | Into::Array
+                | Into::Caller
+                | Into::Closure(_)
+                | Into::Await => {}
             }
             if let Some((closure, edits)) = self.copy_in_place(modes, moved) {
                 let help = match closure {
@@ -584,6 +591,7 @@ impl<'a> Tracker<'a> {
             Into::Place(place) => format!("into `{}`", self.path_text(place)),
             Into::Name(to, _) => format!("into `{}`", self.path_text(&Path::variable(*to))),
             Into::Object => "into a new object".to_owned(),
+            Into::Array => "into a new array".to_owned(),
             Into::Caller => "to the caller".to_owned(),
             Into::Function(function, _) | Into::Closure(function) => {
                 format!("into {}", self.function_name(*function))
@@ -823,7 +831,9 @@ impl<'a> Tracker<'a> {
                 );
                 return diagnostic.with_help(help);
             }
-            Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) => return diagnostic,
+            Into::Place(_) | Into::Object | Into::Array | Into::Caller | Into::Closure(_) => {
+                return diagnostic;
+            }
         };
         let function = self.function_name(*function);
         diagnostic.with_secondary(kept.at, kept.label(&function, "keeps"))

@@ -134,6 +134,9 @@ pub(crate) enum Taker {
     Place(Path),
     /// An object being made, or a place with no name.
     Object,
+    /// An array being made with the value as an element.
+    // types #arrays-map-and-set
+    Array,
     /// The caller of the function.
     Return,
     /// The `Result` that a `return` makes with `Ok` or `Err` and gives
