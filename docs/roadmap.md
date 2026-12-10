@@ -242,8 +242,7 @@ every field a value before it uses `this`, and a method is checked against
 the ownership rules with the object it is called on as one more thing it
 is passed. Not built are a constructor parameter that is a field as well,
 getters and setters, `static`, `implements`, cleanup with
-`[Symbol.dispose]`, a class with type parameters and printing an object of
-a class.
+`[Symbol.dispose]` and a class with type parameters.
 
 An object can be made, read, changed, compared, copied with `clone`, given
 a second name with `const`, moved into a field, a new object or a function
