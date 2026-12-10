@@ -141,12 +141,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 if string.is_const() {
                     return Ok(());
                 }
-                let start = self.builder.build_extract_value(string, 0, "start")?;
+                let buffer = self.builder.build_extract_value(string, 2, "buffer")?;
                 let change = match count {
                     Count::OneMore => self.runtime.string_retain,
                     Count::OneFewer | Count::Ended => self.runtime.string_release,
                 };
-                self.builder.build_call(change, &[start.into()], "")?;
+                self.builder.build_call(change, &[buffer.into()], "")?;
                 Ok(())
             }
             // types #arrays-map-and-set

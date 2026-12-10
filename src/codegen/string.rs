@@ -42,7 +42,8 @@ impl<'ctx> Generator<'ctx, '_> {
             2,
             "start",
         )?;
-        let fields = [start.into(), length.into()];
+        // The string is all of its buffer.
+        let fields = [start.into(), length.into(), start.into()];
         Ok(self.string_type.const_named_struct(&fields).into())
     }
 
@@ -99,7 +100,8 @@ impl<'ctx> Generator<'ctx, '_> {
             .expect_basic("the function returns a string"))
     }
 
-    /// The two parts of a string, as the runtime's functions take them.
+    /// The start and the length of a string, as the runtime's functions
+    /// that read its bytes take them.
     pub(super) fn string_parts(
         &mut self,
         string: BasicValueEnum<'ctx>,
@@ -108,6 +110,31 @@ impl<'ctx> Generator<'ctx, '_> {
         let start = self.builder.build_extract_value(string, 0, "start")?;
         let length = self.builder.build_extract_value(string, 1, "length")?;
         Ok([start.into(), length.into()])
+    }
+
+    /// The buffer the bytes of a string are in, which is what is counted
+    /// and what a part of the string shares.
+    pub(super) fn string_buffer(
+        &mut self,
+        string: BasicValueEnum<'ctx>,
+    ) -> Built<BasicMetadataValueEnum<'ctx>> {
+        let string = string.into_struct_value();
+        let buffer = self.builder.build_extract_value(string, 2, "buffer")?;
+        Ok(buffer.into())
+    }
+
+    /// `string` with bytes of its own: a copy where it is a part of a
+    /// larger buffer. `string` is let go of.
+    pub(super) fn string_owned(
+        &mut self,
+        string: BasicValueEnum<'ctx>,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let [start, length] = self.string_parts(string)?;
+        let buffer = self.string_buffer(string)?;
+        let own = self.runtime.string_methods.own;
+        let owned = self.string_given(own, &[start, length, buffer])?;
+        self.release(string, Type::String)?;
+        Ok(owned)
     }
 
     /// Writes `<`, `>`, `<=` or `>=` between two strings.
@@ -246,6 +273,7 @@ impl<'ctx> Generator<'ctx, '_> {
             given.push(self.value(argument.value)?);
         }
         let [start, length] = self.string_parts(string)?;
+        let buffer = self.string_buffer(string)?;
         let byte = self.context.i8_type();
         let flag = |value: u64| BasicMetadataValueEnum::from(byte.const_int(value, false));
         let StringMethods {
@@ -288,19 +316,19 @@ impl<'ctx> Generator<'ctx, '_> {
                 )?;
                 answer.into()
             }
-            ("trim", []) => self.string_given(trim, &[start, length, flag(0)])?,
-            ("trimStart", []) => self.string_given(trim, &[start, length, flag(1)])?,
-            ("trimEnd", []) => self.string_given(trim, &[start, length, flag(2)])?,
+            ("trim", []) => self.string_given(trim, &[start, length, buffer, flag(0)])?,
+            ("trimStart", []) => self.string_given(trim, &[start, length, buffer, flag(1)])?,
+            ("trimEnd", []) => self.string_given(trim, &[start, length, buffer, flag(2)])?,
             ("toLowerCase", []) => self.string_given(cased, &[start, length, flag(0)])?,
             ("toUpperCase", []) => self.string_given(cased, &[start, length, flag(1)])?,
             ("repeat", &[count]) => {
                 self.count_given(count.into_float_value(), method, "count", span)?;
-                self.string_given(repeat, &[start, length, count.into()])?
+                self.string_given(repeat, &[start, length, buffer, count.into()])?
             }
             ("first" | "last", &[count]) => {
                 self.count_given(count.into_float_value(), method, "count", span)?;
                 let from_end = flag(u64::from(method == "last"));
-                self.string_given(first, &[start, length, count.into(), from_end])?
+                self.string_given(first, &[start, length, buffer, count.into(), from_end])?
             }
             ("padStart" | "padEnd", &[target, ..]) => {
                 self.count_given(target.into_float_value(), method, "length", span)?;
@@ -310,7 +338,15 @@ impl<'ctx> Generator<'ctx, '_> {
                 };
                 let [fill, fill_length] = self.string_parts(fill)?;
                 let at_end = flag(u64::from(method == "padEnd"));
-                let args = [start, length, target.into(), fill, fill_length, at_end];
+                let args = [
+                    start,
+                    length,
+                    buffer,
+                    target.into(),
+                    fill,
+                    fill_length,
+                    at_end,
+                ];
                 self.string_given(pad, &args)?
             }
             ("replace" | "replaceAll", &[from, to]) => {
@@ -382,11 +418,11 @@ impl<'ctx> Generator<'ctx, '_> {
                     }
                     None => length,
                 };
-                self.string_given(slice, &[start, length, from.into(), to])?
+                self.string_given(slice, &[start, length, buffer, from.into(), to])?
             }
             ("charAt", &[at]) => {
                 self.checked_position([start, length], at, method, span)?;
-                self.string_given(char_at, &[start, length, at.into()])?
+                self.string_given(char_at, &[start, length, buffer, at.into()])?
             }
             ("next" | "prev", &[at]) => {
                 self.checked_position([start, length], at, method, span)?;
@@ -462,6 +498,7 @@ impl<'ctx> Generator<'ctx, '_> {
         separator: BasicValueEnum<'ctx>,
     ) -> Built<Pieces<'ctx>> {
         let [start, length] = self.string_parts(string)?;
+        let buffer = self.string_buffer(string)?;
         let [separator, separator_length] = self.string_parts(separator)?;
         let at = self.room_of(self.size_type)?;
         self.builder.build_store(at, self.size_type.const_zero())?;
@@ -470,6 +507,7 @@ impl<'ctx> Generator<'ctx, '_> {
             args: [
                 start,
                 length,
+                buffer,
                 separator,
                 separator_length,
                 at.into(),
@@ -689,7 +727,7 @@ impl<'ctx> Generator<'ctx, '_> {
 /// The pieces of a string as the runtime gives them one by one.
 struct Pieces<'ctx> {
     /// What `jolt_string_split_next` is passed for the next piece.
-    args: [BasicMetadataValueEnum<'ctx>; 6],
+    args: [BasicMetadataValueEnum<'ctx>; 7],
     /// Where the piece it gave last is held.
     piece: PointerValue<'ctx>,
 }

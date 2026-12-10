@@ -778,6 +778,10 @@ impl<'ctx> Generator<'ctx, '_> {
             // strings.
             Expr::Member { object, .. } if args.is_empty() => {
                 let value = self.value(*object)?;
+                // types #strings
+                if self.types.of(id) == Type::String {
+                    return Ok(Some(self.string_owned(value)?));
+                }
                 // types #arrays-map-and-set
                 Ok(Some(self.copied(value, self.types.of(id))?))
             }

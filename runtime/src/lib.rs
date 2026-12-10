@@ -60,7 +60,7 @@ pub use show::{
     jolt_shown_open_array, jolt_shown_open_call, jolt_shown_open_collection,
 };
 pub use string::{
-    JoltString, Text, jolt_string_compare, jolt_string_equal, jolt_string_release,
+    JoltString, Text, jolt_string_compare, jolt_string_equal, jolt_string_own, jolt_string_release,
     jolt_string_retain, jolt_text_add_boolean, jolt_text_add_f32, jolt_text_add_integer,
     jolt_text_add_number, jolt_text_add_string, jolt_text_add_unsigned, jolt_text_finish,
     jolt_text_new,

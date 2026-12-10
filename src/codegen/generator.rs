@@ -167,6 +167,7 @@ pub(super) struct StringMethods<'ctx> {
     pub cased: FunctionValue<'ctx>,
     pub repeat: FunctionValue<'ctx>,
     pub first: FunctionValue<'ctx>,
+    pub own: FunctionValue<'ctx>,
     pub pad: FunctionValue<'ctx>,
     pub replace: FunctionValue<'ctx>,
     pub split_next: FunctionValue<'ctx>,
@@ -311,6 +312,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 let params = [&string, between, &[pointer.into()]].concat();
                 declare(name, nothing.fn_type(&params, false))
             };
+            // A method that cuts a part out of the string takes the
+            // buffer of the string as well, which the part shares.
+            let cutting = |name: &str, between: &[BasicMetadataTypeEnum<'ctx>]| {
+                let params = [&string[..], &[pointer.into()], between, &[pointer.into()]].concat();
+                declare(name, nothing.fn_type(&params, false))
+            };
             let asking = |name: &str| declare(name, byte.fn_type(&two_strings, false));
             let at = BasicMetadataTypeEnum::from(size_type);
             let searching = |name: &str, after: &[BasicMetadataTypeEnum<'ctx>]| {
@@ -321,11 +328,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 includes: asking("jolt_string_includes"),
                 starts_with: asking("jolt_string_starts_with"),
                 ends_with: asking("jolt_string_ends_with"),
-                trim: giving("jolt_string_trim", &[byte.into()]),
+                trim: cutting("jolt_string_trim", &[byte.into()]),
                 cased: giving("jolt_string_cased", &[byte.into()]),
-                repeat: giving("jolt_string_repeat", &[number.into()]),
-                first: giving("jolt_string_first", &[number.into(), byte.into()]),
-                pad: giving(
+                repeat: cutting("jolt_string_repeat", &[number.into()]),
+                first: cutting("jolt_string_first", &[number.into(), byte.into()]),
+                own: cutting("jolt_string_own", &[]),
+                pad: cutting(
                     "jolt_string_pad",
                     &[number.into(), pointer.into(), size_type.into(), byte.into()],
                 ),
@@ -345,8 +353,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 ),
                 index_of: searching("jolt_string_index_of", &[at]),
                 last_index_of: searching("jolt_string_last_index_of", &[]),
-                slice: giving("jolt_string_slice", &[at, at]),
-                char_at: giving("jolt_string_char_at", &[at]),
+                slice: cutting("jolt_string_slice", &[at, at]),
+                char_at: cutting("jolt_string_char_at", &[at]),
                 step: declare(
                     "jolt_string_step",
                     size_type.fn_type(&[pointer.into(), size_type.into(), at, byte.into()], false),
@@ -357,6 +365,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                         &[
                             pointer.into(),
                             size_type.into(),
+                            pointer.into(),
                             pointer.into(),
                             size_type.into(),
                             pointer.into(),
@@ -567,7 +576,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             runtime,
             target,
             size_type,
-            string_type: context.struct_type(&[pointer.into(), size_type.into()], false),
+            string_type: context
+                .struct_type(&[pointer.into(), size_type.into(), pointer.into()], false),
             functions: HashMap::new(),
             string_of_set: None,
             passed: HashMap::new(),

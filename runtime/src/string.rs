@@ -1,8 +1,11 @@
 //! Strings: text that is shared by counting who holds it.
 //!
-//! A string is the address of its first byte and its length. In front of
-//! the bytes sits a [`Header`] with the count. A string that is part of the
-//! program, such as a literal, has a count of zero and is never freed.
+//! A string is the address of its first byte, its length, and the buffer
+//! those bytes are in. In front of the bytes of a buffer sits a [`Header`]
+//! with the count. A string may be all of its buffer or a part of it, and
+//! each string in a buffer is one place that holds the buffer. A buffer
+//! that is part of the program, such as a literal, has a count of zero
+//! and is never freed.
 
 use std::alloc::{self, Layout};
 use std::cmp;
@@ -20,6 +23,9 @@ use crate::number;
 pub struct JoltString {
     start: *const u8,
     length: usize,
+    /// The first byte of the buffer the string is in, which is where its
+    /// header ends.
+    buffer: *const u8,
 }
 
 impl JoltString {
@@ -28,6 +34,7 @@ impl JoltString {
         Self {
             start: ptr::null(),
             length: 0,
+            buffer: ptr::null(),
         }
     }
 
@@ -71,56 +78,41 @@ fn layout(size: usize) -> Layout {
     Layout::from_size_align(size, mem::align_of::<Header>()).expect("a string fits in memory")
 }
 
-/// A string of one ASCII character, with its header in front as every
-/// string has.
-#[repr(C)]
-struct Single {
-    header: Header,
-    byte: u8,
-}
-
-/// The strings of one ASCII character, so that none is ever made at run
-/// time.
-static SINGLES: [Single; 128] = {
-    let mut singles = [const {
-        Single {
-            header: Header {
-                count: AtomicUsize::new(0),
-                size: 1,
-            },
-            byte: 0,
-        }
-    }; 128];
-    let mut code = 0;
-    while code < singles.len() {
-        singles[code].byte = code as u8;
-        code += 1;
-    }
-    singles
-};
-
-/// The string that holds one character.
-pub(crate) fn character(character: char) -> JoltString {
-    if let Some(single) = SINGLES.get(character as usize) {
-        return JoltString {
-            start: ptr::from_ref(&single.byte),
-            length: 1,
-        };
-    }
-    new(character.encode_utf8(&mut [0; 4]).as_bytes())
-}
-
-/// The string of `length` bytes that starts at `start`, held by one place
-/// more.
+/// `part` as a string that shares the bytes of the buffer it is in, which
+/// one place more holds for it. A part of no bytes holds no buffer.
 ///
 /// # Safety
 ///
-/// `start` must be the start of a string of `length` bytes that has not
-/// been freed.
-pub(crate) unsafe fn shared(start: *const u8, length: usize) -> JoltString {
-    // SAFETY: the caller promises `start` is the start of a live string.
-    unsafe { jolt_string_retain(start) };
-    JoltString { start, length }
+/// `buffer` must be the buffer of a string that has not been freed, and
+/// `part` must lie inside that string.
+pub(crate) unsafe fn part(buffer: *const u8, part: &[u8]) -> JoltString {
+    if part.is_empty() {
+        return new(&[]);
+    }
+    // SAFETY: the caller promises `buffer` is a live buffer.
+    unsafe { jolt_string_retain(buffer) };
+    JoltString {
+        start: part.as_ptr(),
+        length: part.len(),
+        buffer,
+    }
+}
+
+/// The string of `length` bytes at `start` with bytes of its own: the
+/// same string, held by one place more, where it is all of its buffer,
+/// and a copy where it is a part of a larger one.
+///
+/// # Safety
+///
+/// `start` must be a live string of `length` bytes in `buffer`.
+pub(crate) unsafe fn own(start: *const u8, length: usize, buffer: *const u8) -> JoltString {
+    // SAFETY: the caller promises a live string in that buffer.
+    let (bytes, held) = unsafe { (bytes(start, length), header(buffer).size) };
+    if length == held {
+        // SAFETY: the caller promises a live string in that buffer.
+        return unsafe { part(buffer, bytes) };
+    }
+    new(bytes)
 }
 
 /// Makes a string that one place holds.
@@ -128,10 +120,11 @@ pub(crate) fn new(bytes: &[u8]) -> JoltString {
     if bytes.is_empty() {
         // SAFETY: one past a `Header` is a valid address to hold, and with
         // a length of zero nothing is read from it.
-        let start = unsafe { ptr::from_ref(&EMPTY).add(1) };
+        let start = unsafe { ptr::from_ref(&EMPTY).add(1) }.cast();
         return JoltString {
-            start: start.cast(),
+            start,
             length: 0,
+            buffer: start,
         };
     }
     let layout = layout(bytes.len());
@@ -154,36 +147,41 @@ pub(crate) fn new(bytes: &[u8]) -> JoltString {
         JoltString {
             start,
             length: bytes.len(),
+            buffer: start,
         }
     }
 }
 
-/// The header of the string that starts at `start`.
+/// The header of the buffer whose bytes start at `buffer`.
 ///
 /// # Safety
 ///
-/// `start` must be the start of a string made by the compiler or by
+/// `buffer` must be the buffer of a string made by the compiler or by
 /// [`new`].
-unsafe fn header<'a>(start: *const u8) -> &'a Header {
-    // SAFETY: every such string has a header in front of its bytes.
-    unsafe { &*start.cast::<Header>().sub(1) }
+unsafe fn header<'a>(buffer: *const u8) -> &'a Header {
+    // SAFETY: every such buffer has a header in front of its bytes.
+    unsafe { &*buffer.cast::<Header>().sub(1) }
 }
 
+/// What the memory check writes over the bytes of a buffer it frees. No
+/// text has this byte in it, so a string that starts with it was freed.
+const FREED_BYTE: u8 = 0xff;
+
 /// The bytes of a string. With the memory check on, ends the program when
-/// the string was freed.
+/// the buffer they are in was freed.
 ///
 /// # Safety
 ///
 /// `start` must be the start of a string of `length` bytes that has not
-/// been freed, made by the compiler or by [`new`].
+/// been freed, made by the compiler or by [`new`] or a part of one.
 pub(crate) unsafe fn bytes<'a>(start: *const u8, length: usize) -> &'a [u8] {
-    // SAFETY: the caller promises `start` is the start of a string, and
-    // the check keeps the header of one that was freed.
-    if memory::is_checked() && unsafe { header(start) }.count.load(Ordering::Relaxed) == FREED {
+    // SAFETY: the caller promises the string has `length` bytes, and the
+    // check keeps the bytes of a buffer that was freed.
+    let bytes = unsafe { slice::from_raw_parts(start, length) };
+    if memory::is_checked() && bytes.first() == Some(&FREED_BYTE) {
         memory::used_after_free("string");
     }
-    // SAFETY: the caller promises the string has `length` bytes.
-    unsafe { slice::from_raw_parts(start, length) }
+    bytes
 }
 
 /// The text of a string.
@@ -204,15 +202,35 @@ pub(crate) fn is_space(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
-/// Records one more place that holds the string.
+/// Writes the string with bytes of its own to `result`: a copy where the
+/// string is a part of a larger buffer, and the string itself where it
+/// is all of its buffer.
 ///
 /// # Safety
 ///
-/// `start` must be the start of a string that has not been freed.
+/// `start` must be a live string of `length` bytes in `buffer`, and
+/// `result` must be writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_string_retain(start: *const u8) {
-    // SAFETY: the caller promises `start` is the start of a string.
-    let header = unsafe { header(start) };
+pub unsafe extern "C" fn jolt_string_own(
+    start: *const u8,
+    length: usize,
+    buffer: *const u8,
+    result: *mut JoltString,
+) {
+    // SAFETY: the caller promises a live string in that buffer and a
+    // writable `result`.
+    unsafe { result.write(own(start, length, buffer)) };
+}
+
+/// Records one more place that holds the buffer of a string.
+///
+/// # Safety
+///
+/// `buffer` must be the buffer of a string that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_retain(buffer: *const u8) {
+    // SAFETY: the caller promises `buffer` is the buffer of a string.
+    let header = unsafe { header(buffer) };
     match header.count.load(Ordering::Relaxed) {
         0 => {}
         FREED => memory::used_after_free("string"),
@@ -222,17 +240,17 @@ pub unsafe extern "C" fn jolt_string_retain(start: *const u8) {
     }
 }
 
-/// Records one place fewer that holds the string, and frees the string
-/// when that was the last.
+/// Records one place fewer that holds the buffer of a string, and frees
+/// the buffer when that was the last.
 ///
 /// # Safety
 ///
-/// `start` must be the start of a string that has not been freed, and the
-/// caller must not use it again.
+/// `buffer` must be the buffer of a string that has not been freed, and
+/// the caller must not use the string it held again.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_string_release(start: *const u8) {
-    // SAFETY: the caller promises `start` is the start of a string.
-    let header = unsafe { header(start) };
+pub unsafe extern "C" fn jolt_string_release(buffer: *const u8) {
+    // SAFETY: the caller promises `buffer` is the buffer of a string.
+    let header = unsafe { header(buffer) };
     match header.count.load(Ordering::Relaxed) {
         0 => return,
         FREED => memory::used_after_free("string"),
@@ -247,6 +265,9 @@ pub unsafe extern "C" fn jolt_string_release(start: *const u8) {
     memory::freed();
     if memory::is_checked() {
         header.count.store(FREED, Ordering::Relaxed);
+        // SAFETY: the buffer has `size` bytes that no place holds any
+        // more, and the check keeps them.
+        unsafe { ptr::write_bytes(buffer.cast_mut(), FREED_BYTE, header.size) };
         return;
     }
     let layout = layout(header.size);
@@ -382,7 +403,7 @@ pub unsafe extern "C" fn jolt_text_finish(text: *mut Text, result: *mut JoltStri
 mod tests {
     use std::slice;
 
-    use super::{character, jolt_string_compare, jolt_string_release, jolt_string_retain, new};
+    use super::{jolt_string_compare, jolt_string_release, jolt_string_retain, new, own, part};
 
     // types #strings
     #[test]
@@ -390,13 +411,13 @@ mod tests {
         let string = new(b"shared");
         // SAFETY: the string is live until the second release.
         unsafe {
-            jolt_string_retain(string.start);
-            jolt_string_release(string.start);
+            jolt_string_retain(string.buffer);
+            jolt_string_release(string.buffer);
             assert_eq!(
                 slice::from_raw_parts(string.start, string.length),
                 b"shared"
             );
-            jolt_string_release(string.start);
+            jolt_string_release(string.buffer);
         }
     }
 
@@ -407,34 +428,57 @@ mod tests {
         assert_eq!(string.length, 0);
         // SAFETY: the empty string is part of the program.
         unsafe {
-            jolt_string_release(string.start);
-            jolt_string_release(string.start);
+            jolt_string_release(string.buffer);
+            jolt_string_release(string.buffer);
         }
     }
 
     // types #strings
     #[test]
-    fn a_string_of_one_ascii_character_is_never_freed() {
-        let letter = character('a');
-        // SAFETY: the string is part of the program.
+    fn a_part_shares_the_bytes_of_its_buffer() {
+        let whole = new(b"hello world");
+        // SAFETY: the buffer is live until the part, its last holder,
+        // lets go.
         unsafe {
-            jolt_string_release(letter.start);
-            jolt_string_release(letter.start);
-            assert_eq!(slice::from_raw_parts(letter.start, letter.length), b"a");
+            let text = slice::from_raw_parts(whole.start, whole.length);
+            let end = part(whole.buffer, &text[6..]);
+            assert_eq!(end.start, whole.start.add(6));
+            assert_eq!(end.buffer, whole.buffer);
+            jolt_string_release(whole.buffer);
+            assert_eq!(slice::from_raw_parts(end.start, end.length), b"world");
+            jolt_string_release(end.buffer);
         }
     }
 
     // types #strings
     #[test]
-    fn a_wider_character_is_a_string_of_its_bytes() {
-        let letter = character('é');
-        // SAFETY: the string is live until it is released.
+    fn a_part_of_no_bytes_holds_no_buffer() {
+        let whole = new(b"hello");
+        // SAFETY: the buffer is live until it is released.
         unsafe {
-            assert_eq!(
-                slice::from_raw_parts(letter.start, letter.length),
-                "é".as_bytes()
-            );
-            jolt_string_release(letter.start);
+            let text = slice::from_raw_parts(whole.start, whole.length);
+            let none = part(whole.buffer, &text[2..2]);
+            assert_eq!(none.length, 0);
+            assert_ne!(none.buffer, whole.buffer);
+            jolt_string_release(whole.buffer);
+        }
+    }
+
+    // types #strings
+    #[test]
+    fn a_part_is_given_bytes_of_its_own() {
+        let whole = new(b"hello world");
+        // SAFETY: each buffer is live until it is released.
+        unsafe {
+            let same = own(whole.start, whole.length, whole.buffer);
+            assert_eq!(same.start, whole.start);
+            let copy = own(whole.start.add(6), 5, whole.buffer);
+            assert_ne!(copy.buffer, whole.buffer);
+            assert_eq!(copy.start, copy.buffer);
+            assert_eq!(slice::from_raw_parts(copy.start, copy.length), b"world");
+            jolt_string_release(same.buffer);
+            jolt_string_release(whole.buffer);
+            jolt_string_release(copy.buffer);
         }
     }
 
@@ -446,8 +490,8 @@ mod tests {
             // SAFETY: both strings are live until they are released.
             unsafe {
                 let order = jolt_string_compare(left.start, left.length, right.start, right.length);
-                jolt_string_release(left.start);
-                jolt_string_release(right.start);
+                jolt_string_release(left.buffer);
+                jolt_string_release(right.buffer);
                 order
             }
         };

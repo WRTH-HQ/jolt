@@ -1,23 +1,10 @@
 //! The methods of strings that search, cut and change text. Each one
-//! that gives a string gives a new one, held by one place, and leaves the
-//! string it is called on as it was.
+//! that gives a string leaves the string it is called on as it was. One
+//! that cuts a part out gives a string that shares the bytes of the
+//! buffer the part is in, and so takes that buffer as well.
 // types #strings
 
 use crate::string::{self, JoltString, is_space, text};
-
-/// `part`, a part of the string that starts at `start`, as a string of
-/// its own. The string itself is shared when the part is all of it.
-///
-/// # Safety
-///
-/// `start` must be a live string of `length` bytes.
-unsafe fn part_of(start: *const u8, length: usize, part: &str) -> JoltString {
-    if part.len() == length {
-        // SAFETY: the caller promises a live string of that length.
-        return unsafe { string::shared(start, length) };
-    }
-    string::new(part.as_bytes())
-}
 
 /// A count a program gives as a number: no part after the point, and
 /// zero for a number below zero or one that is no number.
@@ -91,6 +78,7 @@ pub unsafe extern "C" fn jolt_string_ends_with(
 pub unsafe extern "C" fn jolt_string_trim(
     start: *const u8,
     length: usize,
+    buffer: *const u8,
     ends: u8,
     result: *mut JoltString,
 ) {
@@ -102,7 +90,7 @@ pub unsafe extern "C" fn jolt_string_trim(
         _ => text.trim_end_matches(is_space),
     };
     // SAFETY: the caller promises a live string and a writable `result`.
-    unsafe { result.write(part_of(start, length, trimmed)) };
+    unsafe { result.write(string::part(buffer, trimmed.as_bytes())) };
 }
 
 /// Writes the string in upper case to `result` when `upper` is not 0, and
@@ -140,6 +128,7 @@ pub unsafe extern "C" fn jolt_string_cased(
 pub unsafe extern "C" fn jolt_string_repeat(
     start: *const u8,
     length: usize,
+    buffer: *const u8,
     count: f64,
     result: *mut JoltString,
 ) {
@@ -147,7 +136,7 @@ pub unsafe extern "C" fn jolt_string_repeat(
     let text = unsafe { text(start, length) };
     let repeated = match count_of(count) {
         // SAFETY: the caller promises a live string of that length.
-        1 => unsafe { string::shared(start, length) },
+        1 => unsafe { string::part(buffer, text.as_bytes()) },
         count => string::new(text.repeat(count).as_bytes()),
     };
     // SAFETY: the caller promises `result` is writable.
@@ -166,6 +155,7 @@ pub unsafe extern "C" fn jolt_string_repeat(
 pub unsafe extern "C" fn jolt_string_first(
     start: *const u8,
     length: usize,
+    buffer: *const u8,
     count: f64,
     from_end: u8,
     result: *mut JoltString,
@@ -180,7 +170,7 @@ pub unsafe extern "C" fn jolt_string_first(
         (_, _) => &text[starts.nth_back(count - 1).unwrap_or(0)..],
     };
     // SAFETY: the caller promises a live string and a writable `result`.
-    unsafe { result.write(part_of(start, length, part)) };
+    unsafe { result.write(string::part(buffer, part.as_bytes())) };
 }
 
 /// Writes the string to `result`, made `target` characters long with
@@ -195,6 +185,7 @@ pub unsafe extern "C" fn jolt_string_first(
 pub unsafe extern "C" fn jolt_string_pad(
     start: *const u8,
     length: usize,
+    buffer: *const u8,
     target: f64,
     fill: *const u8,
     fill_length: usize,
@@ -207,7 +198,7 @@ pub unsafe extern "C" fn jolt_string_pad(
     if missing == 0 || fill.is_empty() {
         // SAFETY: the caller promises a live string and a writable
         // `result`.
-        unsafe { result.write(string::shared(start, length)) };
+        unsafe { result.write(string::part(buffer, text.as_bytes())) };
         return;
     }
     let padding: String = fill.chars().cycle().take(missing).collect();
@@ -322,6 +313,7 @@ pub unsafe extern "C" fn jolt_string_last_index_of(
 pub unsafe extern "C" fn jolt_string_slice(
     start: *const u8,
     length: usize,
+    buffer: *const u8,
     from: usize,
     to: usize,
     result: *mut JoltString,
@@ -330,7 +322,7 @@ pub unsafe extern "C" fn jolt_string_slice(
     let text = unsafe { text(start, length) };
     let part = text.get(from..to).unwrap_or("");
     // SAFETY: the caller promises a live string and a writable `result`.
-    unsafe { result.write(part_of(start, length, part)) };
+    unsafe { result.write(string::part(buffer, part.as_bytes())) };
 }
 
 /// Writes the character at `at` to `result`, or a string of no characters
@@ -344,17 +336,16 @@ pub unsafe extern "C" fn jolt_string_slice(
 pub unsafe extern "C" fn jolt_string_char_at(
     start: *const u8,
     length: usize,
+    buffer: *const u8,
     at: usize,
     result: *mut JoltString,
 ) {
     // SAFETY: the caller promises a live string of that length.
     let text = unsafe { text(start, length) };
-    let found = match text[at..].chars().next() {
-        Some(character) => string::character(character),
-        None => string::new(&[]),
-    };
-    // SAFETY: the caller promises `result` is writable.
-    unsafe { result.write(found) };
+    let size = text[at..].chars().next().map_or(0, char::len_utf8);
+    let found = &text.as_bytes()[at..at + size];
+    // SAFETY: the caller promises a live string and a writable `result`.
+    unsafe { result.write(string::part(buffer, found)) };
 }
 
 /// The position one character after `at`, or one before it when `back` is
@@ -400,6 +391,7 @@ const DONE: usize = usize::MAX;
 pub unsafe extern "C" fn jolt_string_split_next(
     start: *const u8,
     length: usize,
+    buffer: *const u8,
     separator: *const u8,
     separator_length: usize,
     at: *mut usize,
@@ -416,20 +408,19 @@ pub unsafe extern "C" fn jolt_string_split_next(
         let Some(character) = rest.chars().next() else {
             return 0;
         };
-        (string::character(character), from + character.len_utf8())
+        let size = character.len_utf8();
+        (&rest.as_bytes()[..size], from + size)
     } else {
         match rest.find(separator) {
-            Some(found) => {
-                let piece = string::new(&rest.as_bytes()[..found]);
-                (piece, from + found + separator.len())
-            }
-            None => (string::new(rest.as_bytes()), DONE),
+            Some(found) => (&rest.as_bytes()[..found], from + found + separator.len()),
+            None => (rest.as_bytes(), DONE),
         }
     };
-    // SAFETY: the caller promises `at` and `result` are writable.
+    // SAFETY: the caller promises a live string, and that `at` and
+    // `result` are writable.
     unsafe {
         at.write(next);
-        result.write(piece);
+        result.write(string::part(buffer, piece));
     }
     1
 }
