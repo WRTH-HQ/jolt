@@ -265,6 +265,27 @@ test("gives up after the time limit", async () => {
 | `std/test`     | `test`, `expect`                                           |
 | `std/mem`      | `Ptr`, allocators (`unsafe` packages only)                 |
 
+`std/fs` reads and writes a file whole, and waits for the system while it
+does: its functions are called with no `await`.
+
+```ts
+import { readFile, writeFile, exists, IoError } from "std/fs";
+
+function copy(from: string, to: string): Result<void, IoError> {
+  const text = try readFile(from);
+  try writeFile(to, text);
+  return Ok();
+}
+```
+
+- `readFile(path)` gives the text of the file, a `Result<string, IoError>`.
+  A file that holds something other than text is an error.
+- `writeFile(path, text)` makes the file hold `text` and nothing else, and
+  gives a `Result<void, IoError>`.
+- `exists(path)` says whether there is a file or a folder at `path`.
+- An `IoError` has the `path` that was asked for and the `message` the
+  system gave.
+
 Method names follow JavaScript where a JavaScript equivalent exists: `push`,
 `map`, `filter`, `includes`, `startsWith`, `padStart`, `Map.get`, `Set.has`.
 HTTP, regular expressions, compression and cryptography are packages, not
