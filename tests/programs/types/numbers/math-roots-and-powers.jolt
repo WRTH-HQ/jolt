@@ -1,0 +1,19 @@
+// types #numbers: `Math` has roots, powers, the size and the sign of a number
+function main() {
+  // prints: 4 3 1024 5 3
+  console.log(
+    Math.sqrt(16),
+    Math.cbrt(27),
+    Math.pow(2, 10),
+    Math.hypot(3, 4),
+    Math.hypot(1, 2, 2),
+  );
+  // prints: 3 -1 1 0 NaN
+  console.log(
+    Math.abs(-3),
+    Math.sign(-5),
+    Math.sign(2),
+    Math.sign(0),
+    Math.sqrt(-1),
+  );
+}

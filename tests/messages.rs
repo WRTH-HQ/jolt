@@ -5753,3 +5753,64 @@ error[unknown-member]: `Number` has no `isOdd`
 ";
     assert_eq!(found, expected);
 }
+
+// types #numbers
+#[test]
+fn math_has_no_such_function() {
+    let found = messages(
+        "\
+function main() {
+  console.log(Math.double(2));
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: `Math` has no `double`
+ --> main.jolt:2:20
+  |
+2 |   console.log(Math.double(2));
+  |                    ^^^^^^ not a part of `Math`
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn math_max_takes_a_number_or_more() {
+    let found = messages(
+        "\
+function main() {
+  console.log(Math.max());
+}
+",
+    );
+    let expected = "\
+error[wrong-argument-count]: `max` takes one number or more, and none is given
+ --> main.jolt:2:15
+  |
+2 |   console.log(Math.max());
+  |               ^^^^^^^^^^ no number to work with
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn a_function_of_math_takes_a_number() {
+    let found = messages(
+        "\
+function main() {
+  console.log(Math.floor(\"2.5\"));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `string`
+ --> main.jolt:2:26
+  |
+2 |   console.log(Math.floor(\"2.5\"));
+  |                    ----- `floor` takes a `number` here
+  |                          ^^^^^ this is a `string`
+";
+    assert_eq!(found, expected);
+}

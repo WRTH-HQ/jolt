@@ -1,0 +1,7 @@
+// types #numbers: `Math` and `Number` hold numbers under a name
+function main() {
+  // prints: 3.141592653589793 2.718281828459045 1.4142135623730951
+  console.log(Math.PI, Math.E, Math.SQRT2);
+  // prints: 9007199254740991 1.7976931348623157e+308 5e-324
+  console.log(Number.MAX_SAFE_INTEGER, Number.MAX_VALUE, Number.MIN_VALUE);
+}

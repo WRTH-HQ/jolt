@@ -1,0 +1,14 @@
+// types #numbers: `Math.random` gives a number from 0 up to 1
+function main() {
+  let inside = true;
+  let changes = false;
+  let last = Math.random();
+  for (let round = 0; round < 100; round += 1) {
+    const next = Math.random();
+    inside = inside && next >= 0 && next < 1;
+    changes = changes || next !== last;
+    last = next;
+  }
+  // prints: true true
+  console.log(inside, changes);
+}

@@ -1,0 +1,5 @@
+// types #numbers: `Math.max` is called with no number
+function main() {
+  // error: wrong-argument-count
+  console.log(Math.max());
+}

@@ -1,0 +1,17 @@
+// types #numbers: `Math.floor`, `ceil`, `round` and `trunc` give a whole number
+function main() {
+  // prints: 2 3 -3 -2
+  console.log(
+    Math.floor(2.7),
+    Math.ceil(2.1),
+    Math.floor(-2.1),
+    Math.trunc(-2.7),
+  );
+  // prints: 3 -2 2 -0
+  console.log(
+    Math.round(2.5),
+    Math.round(-2.5),
+    Math.round(2.4),
+    Math.round(-0.4),
+  );
+}

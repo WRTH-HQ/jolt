@@ -1,0 +1,7 @@
+// types #numbers: `Math.min` and `Math.max` pick from one number or more
+function main() {
+  // prints: 1 3 5
+  console.log(Math.min(3, 1, 2), Math.max(3, 1, 2), Math.min(5));
+  // prints: NaN 0 -0
+  console.log(Math.max(1, NaN), Math.max(-0, 0), Math.min(0, -0));
+}
