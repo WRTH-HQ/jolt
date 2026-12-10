@@ -347,6 +347,38 @@ pub unsafe extern "C" fn jolt_array_grow_front(
     }
 }
 
+/// Puts the elements of the array in a new order: element `i` becomes
+/// the one that had the number `order[i]`. `order` is an array of
+/// numbers that names each element of the array once.
+///
+/// # Safety
+///
+/// `block` and `order` must each be null or a block made here that has
+/// not been freed. The elements of `order` must be numbers, as many as
+/// `block` has elements, and each the number of an element of `block`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_reorder(block: *mut u8, order: *mut u8) {
+    // SAFETY: the caller's promise is the one `header` asks for.
+    let Some(header) = (unsafe { header(block) }) else {
+        return;
+    };
+    let (length, element) = (header.length, header.element);
+    // SAFETY: the caller promises `order` holds `length` numbers.
+    let order = unsafe { slice::from_raw_parts(order.add(ELEMENTS).cast::<f64>(), length) };
+    let mut moved = vec![0_u8; length * element];
+    // SAFETY: both ranges hold `length` whole elements, the caller
+    // promises each number names one of them, and `moved` is apart from
+    // the block.
+    unsafe {
+        let elements = block.add(ELEMENTS);
+        for (to, &from) in order.iter().enumerate() {
+            let from = elements.add(from as usize * element);
+            ptr::copy_nonoverlapping(from, moved.as_mut_ptr().add(to * element), element);
+        }
+        ptr::copy_nonoverlapping(moved.as_ptr(), elements, length * element);
+    }
+}
+
 /// Puts the elements of an array of strings in order, the lower code
 /// point first. Strings that are equal keep the order they had.
 ///

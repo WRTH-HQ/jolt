@@ -287,7 +287,15 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         // A method that takes a function is a function of the library,
         // written in Jolt and called with the array as its `this`.
-        if let Some(function) = self.names.array_method(name.symbol) {
+        // `sort` with nothing to compare with puts strings in order, and
+        // is not written in Jolt.
+        let is_plain_sort = text == "sort" && args.is_empty();
+        if let (Some(function), false) = (self.names.array_method(name.symbol), is_plain_sort) {
+            // In JavaScript the result is the array itself, under a
+            // second name.
+            if text == "sort" && used {
+                return Some(self.unbuilt(span, "the array that `sort` gives back"));
+            }
             if let "filter" | "find" = text
                 && !self.gives_copies(name, element, "a view of the elements a function picks")
             {
@@ -334,6 +342,17 @@ impl Checker<'_> {
                 }
                 (false, self.optional(element))
             }
+            // The library moves the elements of an array it has sorted
+            // the numbers of.
+            "reorder"
+                if body
+                    .function
+                    .is_some_and(|around| self.tree.is_library(around)) =>
+            {
+                let order = self.array_of(Type::Number);
+                self.library_arguments(body, id, name, &[order], 0, args);
+                (false, Type::Void)
+            }
             "reverse" | "sort" => {
                 if !self.sorts_as_written(body, id, (found, name), args) {
                     return Some(Type::Error);
@@ -371,11 +390,6 @@ impl Checker<'_> {
         args: &[Argument],
     ) -> bool {
         let text = self.tree.text(name.symbol);
-        if let ("sort", [compare, ..]) = (text, args) {
-            let span = self.tree.expr_span(compare.value);
-            self.unbuilt(span, "`sort` with a function that compares");
-            return false;
-        }
         let before = self.diagnostics.len();
         self.library_arguments(body, id, name, &[], 0, args);
         let element = self.element_of(array).map(|element| self.resolve(element));

@@ -126,6 +126,7 @@ pub(super) struct Runtime<'ctx> {
     pub array_shift: FunctionValue<'ctx>,
     pub array_grow_front: FunctionValue<'ctx>,
     pub array_sort_strings: FunctionValue<'ctx>,
+    pub array_reorder: FunctionValue<'ctx>,
     pub array_retain: FunctionValue<'ctx>,
     pub array_release: FunctionValue<'ctx>,
     pub shown_open_array: FunctionValue<'ctx>,
@@ -513,6 +514,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 ),
             ),
             array_sort_strings: declare("jolt_array_sort_strings", one_pointer),
+            array_reorder: declare(
+                "jolt_array_reorder",
+                nothing.fn_type(&[pointer.into(), pointer.into()], false),
+            ),
             array_retain: declare("jolt_array_retain", one_pointer),
             array_release: declare("jolt_array_release", one_pointer),
             shown_open_array: declare("jolt_shown_open_array", one_pointer),

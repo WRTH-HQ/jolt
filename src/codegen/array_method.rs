@@ -35,6 +35,15 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder.build_call(change, &[block.into()], "")?;
                 None
             }
+            "reorder" => {
+                let order = self.value(args[0].value)?;
+                let block = self.builder.build_load(pointer, place, "array")?;
+                let reorder = self.runtime.array_reorder;
+                self.builder
+                    .build_call(reorder, &[block.into(), order.into()], "")?;
+                self.release(order, self.types.used_as(args[0].value))?;
+                None
+            }
             "clone" => {
                 let held = self.builder.build_load(pointer, place, "array")?;
                 self.retain(held, ty)?;

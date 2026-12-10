@@ -16,9 +16,15 @@ pub(super) fn passed_twice(
     tree: &Tree,
     names: &Names,
     modes: &Modes,
-    flow: &Flow,
+    (function, flow): (FunctionId, &Flow),
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    // types #arrays-map-and-set
+    // The library passes a function two elements of one array where it
+    // has picked them by two different numbers, as `sort` does: they are
+    // two objects, which the rules for a program's own code cannot tell.
+    let picks_apart =
+        |path: &Path| tree.is_library(function) && path.fields.last() == Some(&tree.element());
     for call in &flow.calls {
         // Two names for one object are one object here.
         let objects = call.passed.iter().map(|(path, at, _)| {
@@ -34,7 +40,11 @@ pub(super) fn passed_twice(
             let overlaps =
                 |earlier: &Vec<Source>| inside(object, earlier) || inside(earlier, object);
             // The two sides of a `? :` or a `??` are one argument.
-            let apart = |earlier: usize| call.passed[earlier].2 != call.passed[later].2;
+            let apart = |earlier: usize| {
+                let both_picked =
+                    picks_apart(&call.passed[earlier].0) && picks_apart(&call.passed[later].0);
+                call.passed[earlier].2 != call.passed[later].2 && !both_picked
+            };
             let earlier =
                 (0..later).filter(|&earlier| apart(earlier) && overlaps(&objects[earlier]));
             let mut wrong = earlier.filter_map(|earlier| {

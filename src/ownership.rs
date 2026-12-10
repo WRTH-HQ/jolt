@@ -92,7 +92,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         found.extend(moved.diagnostics);
         handed_on.extend(moved.handed_on);
         found.extend(moves::wrong_moves(tree, names, &modes, (*function, flow)));
-        found.extend(calls::passed_twice(tree, names, &modes, flow));
+        found.extend(calls::passed_twice(tree, names, &modes, (*function, flow)));
         found.extend(borrows::protected(tree, names, &modes, flow));
     }
     // objects #interfaces-with-methods
