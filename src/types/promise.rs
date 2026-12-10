@@ -390,10 +390,22 @@ impl Checker<'_> {
     /// only lent cannot be kept.
     // concurrency #A
     fn spawned_with_held(&mut self, body: &mut Body, id: ExprId, value: ExprId) -> Type {
-        let held = match self.names.definition(value) {
-            Some(Definition::Variable(variable)) if self.is_callback(variable) => variable,
+        // The function that a call returns is held by the result of the
+        // call.
+        let returned = match self.tree.expr(value) {
+            Expr::Call { .. } => self.names.result(value),
+            _ => None,
+        };
+        let given = returned.map(|_| self.value(body, value));
+        let held = match (self.names.definition(value), returned) {
+            (Some(Definition::Variable(variable)), _) if self.is_callback(variable) => variable,
+            (_, Some(result)) if self.is_callback(result) => result,
             _ => {
-                self.not_a_task(body, value);
+                let found = match given {
+                    Some(found) => found,
+                    None => self.value(body, value),
+                };
+                self.not_a_task(value, found);
                 return Type::Error;
             }
         };
@@ -407,7 +419,7 @@ impl Checker<'_> {
         let result = if self.awaited_calls.contains(&id) {
             self.exprs.insert(value, Type::Function(callable));
             self.call_callback(body, self.tree.expr_span(value), held, callable, &[])
-        } else if self.value(body, value) == Type::Error {
+        } else if returned.is_none() && self.value(body, value) == Type::Error {
             Type::Error
         } else {
             self.callables.get(callable).result
@@ -445,15 +457,14 @@ impl Checker<'_> {
         );
     }
 
-    /// Reports `value`, which `spawn` is passed and which names no
-    /// function of the file.
-    fn not_a_task(&mut self, body: &mut Body, value: ExprId) {
-        let found = self.value(body, value);
+    /// Reports `value`, a `found` that `spawn` is passed and that is no
+    /// function it can run.
+    fn not_a_task(&mut self, value: ExprId, found: Type) {
         let span = self.tree.expr_span(value);
         match self.resolve(found) {
             Type::Error => {}
             Type::Function(_) => {
-                self.unbuilt(span, "starting a task with a function that a call returns");
+                self.unbuilt(span, "starting a task with what a held function returns");
             }
             found => {
                 let described = self.described(found);

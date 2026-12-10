@@ -57,7 +57,12 @@ impl Checker<'_> {
         };
         let path = self.lent_path(value).filter(|_| self.holds_object(found));
         let is_local = path.is_some();
-        if path.is_some_and(of_parameter) || self.borrowed_call_in(value).is_some() {
+        // concurrency #A
+        // The result of a task is delivered after its call has ended, so
+        // a parameter that an `async` function returns moves into it.
+        let is_async = function.is_some_and(|function| self.tree.function(function).is_async);
+        let of_parameter = path.is_some_and(of_parameter) && !is_async;
+        if of_parameter || self.borrowed_call_in(value).is_some() {
             body.returns.borrowed.push((value, with_null));
         } else if is_local || self.is_new_object(value) {
             body.returns.owned.push(value);
@@ -73,9 +78,14 @@ impl Checker<'_> {
         let first = returns.borrowed.first().filter(|_| reached);
         let first = first.map(|&(value, _)| value);
         // concurrency #A
-        if let (Some(value), true) = (first, self.tree.function(function).is_async) {
-            let span = self.tree.expr_span(value);
-            self.unbuilt(span, "an `async` function that returns a borrow");
+        if self.tree.function(function).is_async {
+            // What another function returns as a borrow stays where it
+            // is, and a task cannot give that back.
+            for &(value, _) in &returns.borrowed {
+                if let Some(call) = self.borrowed_call_in(value) {
+                    self.moved_out_of_borrow(value, call);
+                }
+            }
             self.borrowed_results.insert(function, None);
             return;
         }
@@ -258,7 +268,7 @@ impl Checker<'_> {
             if self.conversions.contains_key(&argument.value) {
                 self.unbuilt(span, "borrowing from an object lent as a wider type");
             } else if !self.is_lent_in_place(argument.value) {
-                self.unbuilt(span, "borrowing from an object made for the call");
+                self.borrows_made.insert(id);
             }
         }
         result

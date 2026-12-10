@@ -628,8 +628,14 @@ impl<'ctx> Generator<'ctx, '_> {
         let call = self
             .builder
             .build_call(self.functions[&function], &values, "")?;
+        // ownership #3
+        let borrows = self.types.returns_borrow(function);
         for argument in lent {
-            self.take_back(argument)?;
+            if borrows {
+                self.take_back_later(argument)?;
+            } else {
+                self.take_back(argument)?;
+            }
         }
         Ok(call.try_as_basic_value().basic())
     }

@@ -57,6 +57,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         borrowed_results: HashMap::new(),
         borrowed_calls: HashSet::new(),
         taken_as_borrowed: HashMap::new(),
+        borrows_made: HashSet::new(),
         covered: HashSet::new(),
         widened: HashSet::new(),
         callables: Callables::default(),
@@ -117,6 +118,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         constants: checker.constants,
         widened: checker.widened,
         covered: checker.covered,
+        borrows_made: checker.borrows_made,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -144,6 +146,7 @@ pub struct Types {
     borrowed_results: HashSet<FunctionId>,
     widened: HashSet<ExprId>,
     covered: HashSet<ExprId>,
+    borrows_made: HashSet<ExprId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -281,6 +284,14 @@ impl Types {
         self.widened.contains(&value)
     }
 
+    /// Whether the result of `call` is a borrow that can be a part of an
+    /// object made for the call, which lives until the block the call
+    /// stands in ends.
+    // ownership #3
+    pub fn borrows_made_object(&self, call: ExprId) -> bool {
+        self.borrows_made.contains(&call)
+    }
+
     /// Whether `subject` is the subject of a `switch` with no `default`
     /// whose cases hold every value it can have.
     pub fn covers_every_value(&self, subject: ExprId) -> bool {
@@ -352,6 +363,10 @@ pub(super) struct Checker<'t> {
     pub borrowed_results: HashMap<FunctionId, Option<ExprId>>,
     /// The calls whose result is borrowed from their arguments.
     pub borrowed_calls: HashSet<ExprId>,
+    /// The calls whose result is borrowed and can be a part of an object
+    /// that was made for the call.
+    // ownership #3
+    pub borrows_made: HashSet<ExprId>,
     /// The subject of each `switch` with no `default` whose cases hold
     /// every value the subject can have.
     pub covered: HashSet<ExprId>,

@@ -281,7 +281,7 @@ impl<'a> Tracker<'a> {
                         path,
                         at,
                         into: Taker::Return,
-                    } if modes.is_of_parameter(function, path) => {
+                    } if modes.returns_borrow_of(function, path) => {
                         if let Some(kept) = modes.kept_parameter_of(function, path) {
                             let returned = tree.expr_span(*at);
                             not_built
@@ -494,10 +494,13 @@ impl<'a> Tracker<'a> {
         let moves = first_moves.into_iter().map(|(result, moved)| {
             let name = self.path_text(&Path::variable(moved.path.root));
             let sources = modes.first_places(&Path::variable(result));
-            let sources: Vec<String> = sources
+            let mut sources: Vec<String> = sources
                 .iter()
                 .map(|source| format!("`{}`", self.path_text(&source.path)))
                 .collect();
+            if modes.is_of_made_object(result) {
+                sources.push("an object made for the call".to_owned());
+            }
             let from = match sources.as_slice() {
                 [.., last] if sources.len() > 1 => {
                     format!("{} and {last}", sources[..sources.len() - 1].join(", "))

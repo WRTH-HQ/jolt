@@ -23,6 +23,10 @@ pub(super) struct Modes<'a> {
     /// The constants declared with a path that the code changes the
     /// object through.
     changing: HashSet<VariableId>,
+    /// The names of results that can be a part of an object made for the
+    /// call, which the function owns.
+    // ownership #3
+    of_made: HashSet<VariableId>,
     /// The variables that are given a new value after they are declared,
     /// by more than a `for` loop that starts its next round.
     given_again: HashSet<VariableId>,
@@ -54,6 +58,7 @@ impl<'a> Modes<'a> {
             owners: HashMap::new(),
             changing: HashSet::new(),
             given_again: HashSet::new(),
+            of_made: HashSet::new(),
         };
         let flows_of = flows.functions.iter();
         let next_round: HashSet<ExprId> = flows_of
@@ -66,7 +71,11 @@ impl<'a> Modes<'a> {
                     path,
                     into: Taker::Return,
                     ..
-                } if modes.is_of_parameter(inside, path) => {}
+                } if modes.returns_borrow_of(inside, path) => {}
+                // ownership #3
+                Step::NamedResult { name, at, .. } if types.borrows_made_object(*at) => {
+                    modes.of_made.insert(*name);
+                }
                 // ownership #1
                 Step::Named { name, at, .. } if types.taken_as_wider(*at) => {
                     modes.owns(*name, tree.expr_span(*at));
@@ -299,15 +308,15 @@ impl<'a> Modes<'a> {
         kept.collect()
     }
 
-    /// Every closure given to a caller, or to a task that no `await`
-    /// waits for, that the compiler cannot keep yet.
+    /// Every closure that is kept, by a caller, a variable or a task that
+    /// no `await` waits for, that the compiler cannot keep yet.
     ///
-    /// One given to a caller gives away a variable it uses: it can run
-    /// once, and what holds it would have to say so. A task runs its
-    /// function once. Another uses a number or a string of a function
-    /// around the one that gives it: the closure takes the variable with
-    /// it, and the code that still runs there would have to stop using
-    /// it.
+    /// One given to a caller or a variable gives away a variable it uses:
+    /// it can run once, and what holds it would have to say so. A task
+    /// runs its function once. Another uses a number or a string that is
+    /// given new values and belongs to a function around the one that
+    /// keeps it: the closure takes the variable with it, and the code
+    /// that still runs there would have to stop using it.
     // ownership #6
     pub(super) fn kept_closures_not_built(&self, names: &Names) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
@@ -324,7 +333,8 @@ impl<'a> Modes<'a> {
                 let used = names.captures(closure).iter();
                 let taken = used.filter(|&variable| {
                     let is_object = self.types.can_be_object(self.types.variable(*variable));
-                    from_around.contains(variable) && !is_object
+                    let shared = self.given_again.contains(variable);
+                    from_around.contains(variable) && !is_object && shared
                 });
                 for &variable in taken {
                     let Some(at) = names.captured_at(closure, variable) else {
@@ -421,14 +431,35 @@ impl<'a> Modes<'a> {
     /// and nothing that `function` owns. Returning it from `function`
     /// returns a borrow.
     // ownership #3
-    pub(super) fn is_of_parameter(&self, function: FunctionId, path: &Path) -> bool {
+    /// Whether a `return` of `path` in `function` gives the caller a
+    /// borrow: the path names a parameter or a part of one, and the
+    /// function is not `async`, whose result outlasts its call.
+    // ownership #3, concurrency #A
+    pub(super) fn returns_borrow_of(&self, function: FunctionId, path: &Path) -> bool {
+        !self.tree.function(function).is_async && self.is_of_parameter(function, path)
+    }
+
+    fn is_of_parameter(&self, function: FunctionId, path: &Path) -> bool {
         // ownership #6
         if self.flows.lent_parameter_in(function, path.root).is_some() {
             return true;
         }
+        // ownership #3
+        // An object made for a call is the function's own.
+        let mut names = self.names_before(path.root).into_iter();
+        if names.any(|name| self.of_made.contains(&name)) {
+            return false;
+        }
         let sources = self.first_places(path);
         let mut roots = sources.iter().map(|source| source.path.root);
         roots.all(|root| self.flows.lent_parameter_in(function, root).is_some())
+    }
+
+    /// Whether `name` is the name of a result that can be a part of an
+    /// object made for the call that gives it.
+    // ownership #3
+    pub(super) fn is_of_made_object(&self, name: VariableId) -> bool {
+        self.of_made.contains(&name)
     }
 
     /// Where `function` keeps the parameter that `path` names, or names

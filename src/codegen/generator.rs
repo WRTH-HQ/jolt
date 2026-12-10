@@ -177,6 +177,10 @@ pub(super) struct Generator<'ctx, 'p> {
     /// The open scopes, innermost last, each with the places and types of
     /// its variables that hold a counted value.
     pub scopes: Vec<Vec<(PointerValue<'ctx>, Type)>>,
+    /// For each place in a scope that holds a value only once the code
+    /// has made one there, the place of the flag that says it has.
+    // ownership #3
+    pub made: HashMap<PointerValue<'ctx>, PointerValue<'ctx>>,
 }
 
 impl<'ctx, 'p> Generator<'ctx, 'p> {
@@ -290,6 +294,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             borrowed_result: None,
             breakables: Vec::new(),
             scopes: Vec::new(),
+            made: HashMap::new(),
             module,
         }
     }
@@ -427,6 +432,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.builder.position_at_end(entry);
         self.variables.clear();
         self.scopes.clear();
+        self.made.clear();
         let returns_borrow = self.types.returns_borrow(id);
         self.borrowed_result = returns_borrow.then(|| self.types.result(id));
         self.enter();

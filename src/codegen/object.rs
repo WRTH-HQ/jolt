@@ -425,6 +425,17 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok((place, Lent { temporary, moved }))
     }
 
+    /// Ends the loan of an argument of a call whose result can be a part
+    /// of what it was passed: an object made for the call stays until the
+    /// scope ends.
+    // ownership #3
+    pub(super) fn take_back_later(&mut self, lent: Lent<'ctx>) -> Built<()> {
+        match (lent.temporary, &lent.moved) {
+            (Some((place, ty)), None) => self.own_once_made(place, ty),
+            _ => self.take_back(lent),
+        }
+    }
+
     /// Ends the loan of an argument once the call is over.
     // ownership #2
     pub(super) fn take_back(&mut self, lent: Lent<'ctx>) -> Built<()> {
