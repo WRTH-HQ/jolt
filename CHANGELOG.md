@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.4
+
+`Math` is here with the functions and numbers it has in JavaScript:
+rounding, roots and powers, logs, the functions of an angle, `min`, `max`,
+`random`, `Math.PI` and the rest, and `Number` holds `MAX_SAFE_INTEGER`
+and its other numbers. A module-level constant can be made from them. A
+program can now do the arithmetic a calculation needs beyond the
+operators.
+
+feat:
+- add Math and the numbers Number holds (188a639)
+
+test:
+- cover Math (1d38960)
+
+docs:
+- list what Math has (63b300c)
+- mark Math built (48361f3)
+
 ## v0.4.3
 
 A number is read from text with `Number`, `parseFloat` and `parseInt`, and
