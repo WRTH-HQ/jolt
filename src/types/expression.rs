@@ -556,7 +556,9 @@ impl Checker<'_> {
                     || self.not_for_function("compared", right)
                 {
                     // types #arrays-map-and-set
-                } else if self.array_in(both.0) || self.array_in(both.1) {
+                } else if !matches!(both, (Type::Null, _) | (_, Type::Null))
+                    && (self.array_in(both.0) || self.array_in(both.1))
+                {
                     let span = self.tree.expr_span(left.0).to(self.tree.expr_span(right.0));
                     self.unbuilt(span, "comparing arrays, or values that hold one");
                     // types #numbers
