@@ -135,6 +135,22 @@ impl Resolver<'_> {
             ItemKind::Class(Class { name, .. }) | ItemKind::Enum { name, .. } => {
                 self.declare(*name, Definition::Item(stmt), true);
                 self.declare_type(*name, TypeDefinition::Item(stmt));
+                // objects #classes
+                // A `static` method is called by its name on the class,
+                // from anywhere in the file.
+                if let ItemKind::Class(class) = &item.kind {
+                    for member in &class.members {
+                        if let ClassMember::Method {
+                            modifiers,
+                            name: PropertyName::Name(called),
+                            function,
+                        } = &member.node
+                            && modifiers.is_static
+                        {
+                            self.names.add_method(*function, stmt, Some(called.symbol));
+                        }
+                    }
+                }
             }
             ItemKind::Interface { name, .. } | ItemKind::TypeAlias { name, .. } => {
                 self.declare_type(*name, TypeDefinition::Item(stmt));
@@ -531,7 +547,7 @@ impl Resolver<'_> {
                 } => {
                     self.property_name(name);
                     if !modifiers.is_static {
-                        self.names.add_method(*function, stmt);
+                        self.names.add_method(*function, stmt, None);
                     }
                     self.function(*function);
                 }
@@ -621,7 +637,7 @@ impl Resolver<'_> {
         if let Some(class) = class {
             self.names.write_in_class(id, class);
         }
-        if self.names.class_of(id).is_some() {
+        if self.names.has_receiver(id) {
             let span = function.name.map_or(Span::new(0, 0), |name| name.span);
             let symbol = self.tree.this();
             let this = self.names.add_variable(Variable {
@@ -861,7 +877,15 @@ impl Resolver<'_> {
                 self.expr(*call);
                 self.catch_handler(handler);
             }
-            Expr::Member { object, .. } => self.expr(*object),
+            Expr::Member { object, name, .. } => {
+                self.expr(*object);
+                // objects #classes
+                if let Some(Definition::Item(class)) = self.names.definition(*object)
+                    && let Some(method) = self.names.static_method(class, name.symbol)
+                {
+                    self.names.record(id, Definition::Function(method));
+                }
+            }
             Expr::Index { object, index, .. } => {
                 self.expr(*object);
                 self.expr(*index);
@@ -890,6 +914,14 @@ impl Resolver<'_> {
                     let span = self.tree.expr_span(*callee);
                     let symbol = *symbol;
                     self.names.name_result(id, Name { symbol, span });
+                }
+                // objects #classes
+                // What a method returns can be a part of its object.
+                if let (Expr::Call { .. }, Expr::Member { object, name, .. }) =
+                    (self.tree.expr(id), self.tree.expr(*callee))
+                    && !matches!(self.names.definition(*object), Some(Definition::Global(_)))
+                {
+                    self.names.name_result(id, *name);
                 }
                 for &ty in type_args {
                     self.ty(ty);

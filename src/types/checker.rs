@@ -14,7 +14,7 @@ use crate::syntax::{
 
 use super::bits::BitOperand;
 use super::callback::{Callables, FunctionType};
-use super::class::Classes;
+use super::class::{Classes, Start};
 use super::enums::{EnumValue, Enums};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
@@ -48,6 +48,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         classes: Classes::default(),
         methods_called: Methods::new(),
         set_through: None,
+        property_parameters: HashSet::new(),
+        static_values: HashMap::new(),
         enums: Enums::default(),
         enum_members: HashMap::new(),
         optionals: Optionals::default(),
@@ -124,6 +126,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         widened: checker.widened,
         classes: checker.classes,
         methods_called: checker.methods_called,
+        static_values: checker.static_values,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
         main: checker.main,
@@ -154,6 +157,7 @@ pub struct Types {
     widened: HashSet<ExprId>,
     classes: Classes,
     methods_called: Methods,
+    static_values: HashMap<ExprId, ExprId>,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
     main: Option<FunctionId>,
@@ -299,6 +303,13 @@ impl Types {
         &self.methods_called
     }
 
+    /// The value that `expr` stands for, when it names a `static` field
+    /// of a class. A constant has no place of its own.
+    // objects #classes
+    pub fn static_value(&self, expr: ExprId) -> Option<ExprId> {
+        self.static_values.get(&expr).copied()
+    }
+
     /// The name of the class whose type is `object`, when it is the type
     /// of a class.
     // objects #classes
@@ -317,7 +328,7 @@ impl Types {
     /// before its constructor runs, each with the value it is written
     /// with: `None` for a field that starts as `null`.
     // objects #classes
-    pub fn fields_given(&self, object: Object) -> &[(Symbol, Option<ExprId>)] {
+    pub fn fields_given(&self, object: Object) -> &[(Symbol, Start)] {
         self.classes.given(object)
     }
 
@@ -401,6 +412,13 @@ pub(super) struct Checker<'t> {
     /// about to set.
     // objects #classes
     pub set_through: Option<ExprId>,
+    /// The value that each expression which names a `static` field
+    /// stands for.
+    // objects #classes
+    pub static_values: HashMap<ExprId, ExprId>,
+    /// The parameters of constructors that are written as fields.
+    // objects #classes
+    pub property_parameters: HashSet<VariableId>,
     /// The variables that are parameters.
     pub parameters: HashSet<VariableId>,
     /// For each function whose body has been checked, the first `return`

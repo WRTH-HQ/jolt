@@ -195,6 +195,14 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods) -> Flows {
                 let written = (mode.node, mode.place.0);
                 flows.modes.insert((function, index), written);
             }
+            // objects #classes
+            // A parameter that is written as a field is kept in the field.
+            let field = written
+                .filter(|param| param.modifiers.visibility.is_some() || param.modifiers.readonly);
+            if let Some(param) = field {
+                let kept = (Mode::Own, tree.pattern_span(param.pattern));
+                flows.modes.insert((function, index), kept);
+            }
         }
         for (param, variable) in names.captured_parameters(tree, function) {
             flows.captured.insert((function, variable), param);

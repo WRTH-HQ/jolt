@@ -9,8 +9,8 @@ use crate::names::{Definition, VariableId};
 use crate::path::Path;
 use crate::source::Span;
 use crate::syntax::{
-    self, Argument, ClassMember, Expr, ExprId, FunctionId, FunctionKind, ItemKind, Name,
-    PropertyName, Stmt, StmtId, Symbol, Visibility,
+    self, Argument, ClassMember, Expr, ExprId, FunctionId, FunctionKind, ItemKind, Name, Pattern,
+    PropertyName, Stmt, StmtId, Symbol, TypeId, Visibility,
 };
 
 use super::checker::{Body, Checker};
@@ -26,11 +26,29 @@ pub(super) struct Class {
     object: Object,
     methods: HashMap<Symbol, FunctionId>,
     constructor: Option<FunctionId>,
+    /// The functions that a read of a member runs, and those that giving
+    /// one a value runs.
+    getters: HashMap<Symbol, FunctionId>,
+    setters: HashMap<Symbol, FunctionId>,
     private: HashSet<Symbol>,
-    /// The fields that have a value before the constructor runs, each
-    /// with the value it is written with. A field that may be `null` and
-    /// is written with none holds `null`.
-    given: Vec<(Symbol, Option<ExprId>)>,
+    /// The `static` fields, each with its type and the value it is
+    /// written with.
+    constants: HashMap<Symbol, (Type, ExprId)>,
+    /// The fields that have a value before the first line of the
+    /// constructor runs, each with where the value comes from.
+    given: Vec<(Symbol, Start)>,
+}
+
+/// Where a field gets the value it has before the first line of the
+/// constructor runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// The value the field is written with.
+    Value(ExprId),
+    /// `null`: the field may be `null` and is written with no value.
+    Null,
+    /// A parameter of the constructor that is written as a field.
+    Parameter(VariableId),
 }
 
 /// The classes of a program, by the statement that declares each and by
@@ -61,9 +79,9 @@ impl Classes {
     }
 
     /// The fields of the class whose type is `object` that have a value
-    /// before its constructor runs, each with the value it is written
-    /// with.
-    pub(super) fn given(&self, object: Object) -> &[(Symbol, Option<ExprId>)] {
+    /// before the first line of its constructor runs, each with where
+    /// the value comes from.
+    pub(super) fn given(&self, object: Object) -> &[(Symbol, Start)] {
         match self.by_object.get(&object) {
             Some(class) => &self.by_statement[class].given,
             None => &[],
@@ -86,10 +104,14 @@ impl Checker<'_> {
             object: Object::new(0),
             methods: HashMap::new(),
             constructor: None,
+            getters: HashMap::new(),
+            setters: HashMap::new(),
             private: HashSet::new(),
+            constants: HashMap::new(),
             given: Vec::new(),
         };
         let mut is_whole = true;
+        let mut from_parameters: Vec<Field> = Vec::new();
         for member in &class.members {
             let (modifiers, name) = match &member.node {
                 ClassMember::Field {
@@ -104,9 +126,8 @@ impl Checker<'_> {
                 ClassMember::Field { .. } => None,
             };
             let unbuilt = match (name, kind) {
-                _ if modifiers.is_static => Some("`static`"),
-                (_, Some(FunctionKind::Getter | FunctionKind::Setter)) => {
-                    Some("getters and setters")
+                (_, Some(FunctionKind::Getter | FunctionKind::Setter)) if modifiers.is_static => {
+                    Some("`static` getters and setters")
                 }
                 (PropertyName::Name(_), _) | (_, Some(FunctionKind::Constructor)) => None,
                 _ => Some("members whose name is not a plain word"),
@@ -117,19 +138,38 @@ impl Checker<'_> {
                 continue;
             }
             let is_private = modifiers.visibility == Some(Visibility::Private);
+            if let (true, PropertyName::Name(name)) = (is_private, name) {
+                known.private.insert(name.symbol);
+            }
+            // A `static` method is a function, and a `static` field is a
+            // constant: neither is a part of an object.
+            if modifiers.is_static {
+                if let ClassMember::Field { ty, init, .. } = &member.node {
+                    let PropertyName::Name(name) = name else {
+                        unreachable!("a field that is built has a plain name");
+                    };
+                    is_whole &= self.static_field(&mut known, *name, *ty, *init);
+                }
+                continue;
+            }
             match &member.node {
                 ClassMember::Method { function, .. } if kind == Some(FunctionKind::Constructor) => {
-                    is_whole &= self.constructor_takes_values(*function);
+                    match self.parameter_fields(*function, &mut known) {
+                        Some(written) => from_parameters = written,
+                        None => is_whole = false,
+                    }
                     known.constructor = Some(*function);
                 }
                 ClassMember::Method { function, .. } => {
                     let PropertyName::Name(name) = name else {
                         unreachable!("a method that is built has a plain name");
                     };
-                    known.methods.insert(name.symbol, *function);
-                    if is_private {
-                        known.private.insert(name.symbol);
-                    }
+                    let of_kind = match kind {
+                        Some(FunctionKind::Getter) => &mut known.getters,
+                        Some(FunctionKind::Setter) => &mut known.setters,
+                        _ => &mut known.methods,
+                    };
+                    of_kind.insert(name.symbol, *function);
                 }
                 ClassMember::Field { ty, init, .. } => {
                     let PropertyName::Name(name) = name else {
@@ -141,11 +181,10 @@ impl Checker<'_> {
                         (None, None) => self.field_needs_type(*name),
                     };
                     let is_optional = matches!(self.resolve(ty), Type::Optional(_));
-                    if init.is_some() || is_optional {
-                        known.given.push((name.symbol, *init));
-                    }
-                    if is_private {
-                        known.private.insert(name.symbol);
+                    match init {
+                        Some(init) => known.given.push((name.symbol, Start::Value(*init))),
+                        None if is_optional => known.given.push((name.symbol, Start::Null)),
+                        None => {}
                     }
                     fields.push(Field {
                         name: name.symbol,
@@ -156,6 +195,11 @@ impl Checker<'_> {
                 }
             }
         }
+        // A field that a parameter of the constructor declares comes
+        // before the fields of the class body, as it does when the object
+        // is printed.
+        from_parameters.append(&mut fields);
+        let fields = from_parameters;
         if !is_whole || fields.iter().any(|field| field.ty == Type::Error) {
             return Type::Error;
         }
@@ -166,18 +210,81 @@ impl Checker<'_> {
         Type::Object(object)
     }
 
-    /// Reports a constructor parameter that is written as a field of the
-    /// class as well. Returns whether there is none.
-    fn constructor_takes_values(&mut self, constructor: FunctionId) -> bool {
-        let params = &self.tree.function(constructor).params;
-        let property = params
-            .iter()
-            .find(|param| param.modifiers.visibility.is_some() || param.modifiers.readonly);
-        if let Some(property) = property {
-            let span = self.tree.pattern_span(property.pattern);
-            self.unbuilt(span, "a constructor parameter that is a field as well");
+    /// The fields that the parameters of `constructor` declare: each one
+    /// written with `public`, `private` or `readonly` is a field that the
+    /// parameter gives its value. Notes them in `known`. `None` when one
+    /// of them is written in a way that is not built.
+    fn parameter_fields(
+        &mut self,
+        constructor: FunctionId,
+        known: &mut Class,
+    ) -> Option<Vec<Field>> {
+        let tree = self.tree;
+        let mut fields = Vec::new();
+        for param in &tree.function(constructor).params {
+            if param.modifiers.visibility.is_none() && !param.modifiers.readonly {
+                continue;
+            }
+            let span = tree.pattern_span(param.pattern);
+            let (Pattern::Name(name), Some(variable)) = (
+                tree.pattern(param.pattern),
+                self.names.binding(param.pattern),
+            ) else {
+                self.unbuilt(
+                    span,
+                    "a field declared by a parameter that takes a value apart",
+                );
+                return None;
+            };
+            let Some(ty) = param.ty else {
+                self.parameter_needs_type(span);
+                return None;
+            };
+            let ty = self.written_type(ty);
+            if param.modifiers.visibility == Some(Visibility::Private) {
+                known.private.insert(name.symbol);
+            }
+            known.given.push((name.symbol, Start::Parameter(variable)));
+            self.property_parameters.insert(variable);
+            fields.push(Field {
+                name: name.symbol,
+                ty,
+                readonly: param.modifiers.readonly,
+                always: None,
+            });
         }
-        property.is_none()
+        Some(fields)
+    }
+
+    /// Notes in `known` the `static` field `name`, written with the type
+    /// `ty` and the value `value`. Returns whether it has both a type and
+    /// a value.
+    fn static_field(
+        &mut self,
+        known: &mut Class,
+        name: Name,
+        ty: Option<TypeId>,
+        value: Option<ExprId>,
+    ) -> bool {
+        let Some(value) = value else {
+            let text = self.tree.text(name.symbol);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::ConstWithoutValue,
+                    format!("the `static` field `{text}` has no value"),
+                    name.span,
+                    "a `static` field is a constant, and is given its value here".to_owned(),
+                )
+                .with_help(format!("write `static {text} = ...`")),
+            );
+            return false;
+        };
+        let ty = match ty {
+            Some(ty) => self.written_type(ty),
+            None => self.type_of_field_value(name, value),
+        };
+        known.constants.insert(name.symbol, (ty, value));
+        ty != Type::Error
     }
 
     fn type_of_field_value(&mut self, name: Name, value: ExprId) -> Type {
@@ -240,6 +347,20 @@ impl Checker<'_> {
                 self.parameters.insert(this);
             }
         }
+        let constants: Vec<(Type, ExprId)> = self.classes.by_statement[&stmt]
+            .constants
+            .values()
+            .copied()
+            .collect();
+        for (ty, value) in constants {
+            let mut body = Body::of_module();
+            let tree = self.tree;
+            self.settled(|checker| {
+                checker.expect(&mut body, value, ty, |described| {
+                    (tree.expr_span(value), format!("the field is {described}"))
+                })
+            });
+        }
         if self.classes.constructor(object).is_none() {
             let mut body = Body::of_module();
             self.settled(|checker| checker.field_values(&mut body, object));
@@ -257,7 +378,8 @@ impl Checker<'_> {
     fn field_values(&mut self, body: &mut Body, object: Object) {
         let tree = self.tree;
         for (name, value) in self.classes.given(object).to_vec() {
-            let (Some(value), Some(field)) = (value, self.objects.field(object, name)) else {
+            let (Start::Value(value), Some(field)) = (value, self.objects.field(object, name))
+            else {
                 continue;
             };
             let text = tree.text(name);
@@ -397,6 +519,24 @@ impl Checker<'_> {
         if let Expr::This = self.tree.expr(object) {
             self.set_through = Some(object);
         }
+    }
+
+    /// Reports `id`, which names a parameter of a constructor that is
+    /// written as a field: the value is in the field from the first line
+    /// on.
+    pub(super) fn field_parameter_used(&mut self, id: ExprId, parameter: VariableId) {
+        let name = self.names.variable(parameter).name;
+        let text = self.tree.text(name.symbol);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::UsedAfterMove,
+                format!("`{text}` is used after it became the field `this.{text}`"),
+                self.tree.expr_span(id),
+                "used here".to_owned(),
+            )
+            .with_secondary(name.span, format!("`{text}` is written as a field here"))
+            .with_help(format!("write `this.{text}`")),
+        );
     }
 
     /// Whether `object` is `this` in a constructor, which gives the
@@ -552,6 +692,155 @@ impl Checker<'_> {
             used,
         };
         Some(self.call_function(body, call, args))
+    }
+
+    /// The type of `object.name`, the expression `id`, where `object` is
+    /// an object of a class with a getter of that name: what the getter
+    /// returns. `None` when it has none.
+    pub(super) fn getter_read(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        receiver: Type,
+        name: Name,
+    ) -> Option<Type> {
+        let Type::Object(of) = self.resolve(receiver) else {
+            return None;
+        };
+        let class = self.classes.of(of)?;
+        let getter = *self.classes.by_statement[&class]
+            .getters
+            .get(&name.symbol)?;
+        if self.classes.by_statement[&class]
+            .private
+            .contains(&name.symbol)
+        {
+            self.private_used(body, class, name, "getter");
+        }
+        self.methods_called.insert(id, getter);
+        let Some(result) = self.result(getter) else {
+            return Some(self.result_type_needed(name.span, getter));
+        };
+        self.lent(body, id, getter, &[]);
+        // ownership #3
+        if let Some(Some(_)) = self.borrowed_results.get(&getter) {
+            return Some(self.unbuilt(name.span, "a getter that returns a borrow"));
+        }
+        Some(result)
+    }
+
+    /// The type of the value that `target`, which is `object.name`, is
+    /// given, where `object` is an object of a class with a setter of
+    /// that name: what the setter takes. `None` when the class has no
+    /// getter or setter of that name.
+    pub(super) fn setter_target(
+        &mut self,
+        body: &Body,
+        target: ExprId,
+        receiver: Type,
+        name: Name,
+    ) -> Option<Type> {
+        let Type::Object(of) = self.resolve(receiver) else {
+            return None;
+        };
+        let class = self.classes.of(of)?;
+        let known = &self.classes.by_statement[&class];
+        let Some(&setter) = known.setters.get(&name.symbol) else {
+            known.getters.get(&name.symbol)?;
+            let text = self.tree.text(name.symbol);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::ReadonlyField,
+                format!("`{text}` has a getter and no setter, and cannot be given a value"),
+                name.span,
+                "changed here".to_owned(),
+            ));
+            return Some(Type::Error);
+        };
+        if known.private.contains(&name.symbol) {
+            self.private_used(body, class, name, "setter");
+        }
+        self.methods_called.insert(target, setter);
+        let params = self.signature(setter).params.clone()?;
+        Some(params.first().copied().unwrap_or(Type::Error))
+    }
+
+    /// The setter that giving `target` a value runs, when it runs one.
+    pub(super) fn setter_of(&self, target: ExprId) -> Option<FunctionId> {
+        let method = self.methods_called.get(&target).copied()?;
+        (self.tree.function(method).kind == FunctionKind::Setter).then_some(method)
+    }
+
+    /// The type of `object.name`, the expression `id`, where `object`
+    /// names a class: the `static` field of that name. `None` when
+    /// `object` names no class.
+    pub(super) fn static_member(
+        &mut self,
+        body: &Body,
+        id: ExprId,
+        object: ExprId,
+        name: Name,
+    ) -> Option<Type> {
+        let Some(Definition::Item(stmt)) = self.names.definition(object) else {
+            return None;
+        };
+        let Stmt::Item(item) = self.tree.stmt(stmt) else {
+            return None;
+        };
+        let ItemKind::Class(class) = &item.kind else {
+            return None;
+        };
+        self.declared_type(stmt, self.tree.expr_span(object));
+        let known = self.classes.by_statement.get(&stmt)?;
+        let text = self.tree.text(name.symbol);
+        let class_name = self.tree.text(class.name.symbol);
+        let Some(&(ty, value)) = known.constants.get(&name.symbol) else {
+            let what = match self.names.static_method(stmt, name.symbol) {
+                Some(_) => {
+                    return Some(self.unbuilt(name.span, "a `static` method used as a value"));
+                }
+                None => format!("`{class_name}` has no `static` field `{text}`"),
+            };
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::UnknownMember,
+                what,
+                name.span,
+                format!("not a `static` field of `{class_name}`"),
+            ));
+            return Some(Type::Error);
+        };
+        if known.private.contains(&name.symbol) {
+            self.private_used(body, stmt, name, "field");
+        }
+        self.static_values.insert(id, value);
+        Some(ty)
+    }
+
+    /// Whether `id` is the name of a class.
+    pub(super) fn is_class(&self, id: ExprId) -> bool {
+        let Some(Definition::Item(stmt)) = self.names.definition(id) else {
+            return false;
+        };
+        match self.tree.stmt(stmt) {
+            Stmt::Item(item) => matches!(item.kind, ItemKind::Class(_)),
+            _ => false,
+        }
+    }
+
+    /// Reports the call of the `static` method `function` by `name` on
+    /// the class `object` names, outside the class, when it is private.
+    pub(super) fn static_method_called(&mut self, body: &Body, object: ExprId, name: Name) {
+        let Some(Definition::Item(stmt)) = self.names.definition(object) else {
+            return;
+        };
+        self.declared_type(stmt, self.tree.expr_span(object));
+        let is_private = self
+            .classes
+            .by_statement
+            .get(&stmt)
+            .is_some_and(|known| known.private.contains(&name.symbol));
+        if is_private {
+            self.private_used(body, stmt, name, "method");
+        }
     }
 
     /// Reports the use of `name`, a private field or method of the class

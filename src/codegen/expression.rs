@@ -7,7 +7,7 @@ use crate::literal;
 use crate::names::{Definition, Global};
 use crate::source::Span;
 use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, PostfixOp, UnaryOp};
-use crate::types::{EnumValue, Type};
+use crate::types::{EnumValue, Start, Type};
 
 use super::generator::{Built, Generator};
 use super::object::Lent;
@@ -50,6 +50,12 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Null => self.null(Type::Null),
             // objects #classes
             Expr::New { args, .. } => self.new_object(id, args)?,
+            Expr::Member { .. } if self.types.static_value(id).is_some() => {
+                let constant = self.types.static_value(id);
+                let constant = constant.expect("the arm is for a constant");
+                let value = self.value(constant)?;
+                self.narrowed(value, self.types.used_as(constant), ty)?
+            }
             Expr::Name(_) | Expr::This => match self.constant_value(id) {
                 // projects #modules
                 Some(constant) => {
@@ -157,6 +163,11 @@ impl<'ctx> Generator<'ctx, '_> {
             // types #optional
             Expr::Member { object, name, .. } if self.stops_at_null(*object) => {
                 self.optional_member(id, *object, *name)?
+            }
+            // objects #classes
+            Expr::Member { object, .. } if self.types.methods_called().contains_key(&id) => {
+                let getter = self.types.methods_called()[&id];
+                return self.value_called(id, getter, &[], Some(*object));
             }
             Expr::Member { object, name, .. } => self.member(id, *object, *name)?,
             Expr::Conditional {
@@ -482,6 +493,19 @@ impl<'ctx> Generator<'ctx, '_> {
         if op == AssignOp::Binary(BinaryOp::NullishOr) {
             return self.assign_if_null(id, target, value);
         }
+        // objects #classes
+        // The checker has shown that nothing uses what this gives.
+        if let (Some(&setter), Expr::Member { object, .. }) = (
+            self.types.methods_called().get(&target),
+            self.tree.expr(target),
+        ) {
+            let args = [Argument {
+                spread: false,
+                value,
+            }];
+            self.called_on(setter, &args, Some(*object))?;
+            return Ok(self.context.bool_type().const_zero().into());
+        }
         let span = self.tree.expr_span(id);
         let (place, declared) = self.place(target)?;
         // An operator works on the value the checker has shown the target
@@ -568,6 +592,12 @@ impl<'ctx> Generator<'ctx, '_> {
         match self.tree.expr(callee) {
             // ownership #6
             Expr::Call { .. } => self.call_returned(callee, args),
+            // objects #classes
+            Expr::Member { .. } if self.names.function_called(callee).is_some() => {
+                let function = self.names.function_called(callee);
+                let function = function.expect("the arm is for a function");
+                self.value_called(id, function, args, None)
+            }
             Expr::Name(_) => {
                 // ownership #6
                 let Some(function) = self.names.function_called(callee) else {
@@ -704,14 +734,25 @@ impl<'ctx> Generator<'ctx, '_> {
         let place = self.room(ty)?;
         let blank = self.blank(ty)?;
         self.builder.build_store(place, blank)?;
-        for (name, value) in self.types.fields_given(object).to_vec() {
-            let Some(value) = value else {
-                continue;
-            };
+        for (name, start) in self.types.fields_given(object).to_vec() {
             let fields = self.types.fields(object);
             let index = fields.iter().position(|field| field.name == name);
             let index = index.expect("the class has the field");
-            let value = self.value(value)?;
+            let value = match start {
+                Start::Value(value) => self.value(value)?,
+                Start::Null => continue,
+                // The field keeps a copy that holds its own strings, as
+                // a value read from any place is.
+                Start::Parameter(parameter) => {
+                    let kept = self.types.variable(parameter);
+                    let place = self.variables[&parameter];
+                    let held = self
+                        .builder
+                        .build_load(self.llvm_type(kept), place, "kept")?;
+                    self.retain(held, kept)?;
+                    held
+                }
+            };
             let field =
                 self.builder
                     .build_struct_gep(self.llvm_type(ty), place, index as u32, "field")?;

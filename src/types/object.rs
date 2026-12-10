@@ -553,6 +553,10 @@ impl Checker<'_> {
         object: ExprId,
         name: Name,
     ) -> Type {
+        // objects #classes
+        if let Some(ty) = self.static_member(body, id, object, name) {
+            return ty;
+        }
         let ty = self.object_of_field(body, object, name);
         // types #optional
         if let Some(&reached) = self.chains.get(&object)
@@ -573,6 +577,9 @@ impl Checker<'_> {
             }
         }
         // objects #classes
+        if let Some(read) = self.getter_read(body, id, ty, name) {
+            return read;
+        }
         if let Type::Object(of) = self.resolve(ty) {
             self.private_field_used(body, of, name);
         }

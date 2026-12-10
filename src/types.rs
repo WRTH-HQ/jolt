@@ -24,6 +24,7 @@ mod undecided;
 mod union;
 
 pub use checker::{Types, check};
+pub use class::Start;
 pub use enums::EnumValue;
 pub use ty::{Callable, Integer, Object, Optional, Type, Union};
 pub use union::Kind;

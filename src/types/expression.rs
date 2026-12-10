@@ -309,6 +309,10 @@ impl Checker<'_> {
                     return ty;
                 }
                 self.check_given(body, id);
+                // objects #classes
+                if self.property_parameters.contains(&variable) {
+                    self.field_parameter_used(id, variable);
+                }
                 self.narrowed(body, id, self.variable_type(variable))
             }
             Some(Definition::Function(_)) => self.unbuilt(span, "functions used as values"),
@@ -644,6 +648,29 @@ impl Checker<'_> {
     ) -> Type {
         let (declared, variable) = self.assign_target(body, target);
         self.given_inside_closure(body, target, declared);
+        // objects #classes
+        // Giving a member with a setter a value is a call of the setter,
+        // and gives no value itself.
+        if let Some(setter) = self.setter_of(target) {
+            if op != AssignOp::Assign {
+                let what = "changing a value through a getter and a setter in one step";
+                self.value(body, value);
+                return self.unbuilt(span, what);
+            }
+            let tree = self.tree;
+            self.expect(body, value, declared, |described| {
+                (
+                    tree.expr_span(target),
+                    format!("the setter takes {described}"),
+                )
+            });
+            let args = [Argument {
+                spread: false,
+                value,
+            }];
+            self.lent(body, target, setter, &args);
+            return Type::Void;
+        }
         if op == AssignOp::Binary(BinaryOp::NullishOr) {
             self.kept_while_assigned(target, value);
             self.keeps_its_object(target, declared, variable);
@@ -820,11 +847,15 @@ impl Checker<'_> {
             Expr::Member { object, .. } if self.is_enum(*object) => {
                 not_assignable("a member of an `enum`".to_owned())
             }
+            // objects #classes
+            Expr::Member { object, .. } if self.is_class(*object) => {
+                not_assignable("a `static` field, which is a constant,".to_owned())
+            }
             Expr::Member {
                 object,
                 name,
                 optional: false,
-            } => return (self.field_target(body, *object, *name), None),
+            } => return (self.field_target(body, target, *object, *name), None),
             // types #optional
             Expr::Member { .. } => {
                 let help =
@@ -848,10 +879,19 @@ impl Checker<'_> {
 
     /// The type of the field `object.name` as the target of an assignment.
     // objects #objects
-    fn field_target(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
+    fn field_target(
+        &mut self,
+        body: &mut Body,
+        target: ExprId,
+        object: ExprId,
+        name: Name,
+    ) -> Type {
         // objects #classes
         self.field_about_to_be_set(object);
         let ty = self.object_of_field(body, object, name);
+        if let Some(taken) = self.setter_target(body, target, ty, name) {
+            return taken;
+        }
         if let Type::Object(of) = self.resolve(ty) {
             self.private_field_used(body, of, name);
         }
@@ -954,6 +994,21 @@ impl Checker<'_> {
         }
         let callee = *callee;
         let callee_span = self.tree.expr_span(callee);
+        // objects #classes
+        // A `static` method is called by its name on its class.
+        if let (Expr::Member { object, name, .. }, Some(function)) =
+            (self.tree.expr(callee), self.names.function_called(callee))
+        {
+            self.static_method_called(body, *object, *name);
+            let call = Call {
+                span,
+                callee_span: name.span,
+                function,
+                id,
+                used,
+            };
+            return self.call_function(body, call, args);
+        }
         match self.tree.expr(callee) {
             Expr::Name(symbol) => {
                 let text = self.tree.text(*symbol);

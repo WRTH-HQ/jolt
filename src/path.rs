@@ -1,8 +1,10 @@
 //! The place an expression names: a variable, or a field reached from one
 //! through plain fields.
 
+use std::collections::HashMap;
+
 use crate::names::{Definition, Names, VariableId};
-use crate::syntax::{Expr, ExprId, PostfixOp, Symbol, Tree};
+use crate::syntax::{Expr, ExprId, FunctionId, PostfixOp, Symbol, Tree};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Path {
@@ -37,8 +39,16 @@ impl Path {
     }
 
     /// The path an expression names, when it names one.
-    pub(crate) fn named_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
+    pub(crate) fn named_by(
+        tree: &Tree,
+        names: &Names,
+        calls: &HashMap<ExprId, FunctionId>,
+        id: ExprId,
+    ) -> Option<Self> {
         match tree.expr(id) {
+            // objects #classes
+            // A member that runs a getter gives a value, and names no place.
+            Expr::Member { .. } if calls.contains_key(&id) => None,
             // objects #classes
             Expr::Name(_) | Expr::This => match names.definition(id) {
                 Some(Definition::Variable(variable)) => Some(Self::variable(variable)),
@@ -49,7 +59,7 @@ impl Path {
                 name,
                 optional: false,
             } => {
-                let mut path = Self::named_by(tree, names, *object)?;
+                let mut path = Self::named_by(tree, names, calls, *object)?;
                 path.fields.push(name.symbol);
                 Some(path)
             }
@@ -62,38 +72,55 @@ impl Path {
     /// `user.home!` and `user.home = home` both stand for what `user.home`
     /// holds.
     // ownership #2
-    pub(crate) fn held_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
-        Self::reached_by(tree, names, id, false)
+    pub(crate) fn held_by(
+        tree: &Tree,
+        names: &Names,
+        calls: &HashMap<ExprId, FunctionId>,
+        id: ExprId,
+    ) -> Option<Self> {
+        Self::reached_by(tree, names, calls, id, false)
     }
 
     /// The path of the place an expression reads its value from: the one
     /// it holds, or one in the result of a call, which has a variable to
     /// stand for it.
     // ownership #3
-    pub(crate) fn read_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
-        Self::reached_by(tree, names, id, true)
+    pub(crate) fn read_by(
+        tree: &Tree,
+        names: &Names,
+        calls: &HashMap<ExprId, FunctionId>,
+        id: ExprId,
+    ) -> Option<Self> {
+        Self::reached_by(tree, names, calls, id, true)
     }
 
-    fn reached_by(tree: &Tree, names: &Names, id: ExprId, in_results: bool) -> Option<Self> {
+    fn reached_by(
+        tree: &Tree,
+        names: &Names,
+        calls: &HashMap<ExprId, FunctionId>,
+        id: ExprId,
+        in_results: bool,
+    ) -> Option<Self> {
         match tree.expr(id) {
+            Expr::Member { .. } if calls.contains_key(&id) => None,
             Expr::Call { .. } if in_results => names.result(id).map(Self::variable),
             Expr::Postfix {
                 op: PostfixOp::NonNull,
                 operand: inner,
             }
             | Expr::Assign { target: inner, .. } => {
-                Self::reached_by(tree, names, *inner, in_results)
+                Self::reached_by(tree, names, calls, *inner, in_results)
             }
             Expr::Member {
                 object,
                 name,
                 optional: false,
             } => {
-                let mut path = Self::reached_by(tree, names, *object, in_results)?;
+                let mut path = Self::reached_by(tree, names, calls, *object, in_results)?;
                 path.fields.push(name.symbol);
                 Some(path)
             }
-            _ => Self::named_by(tree, names, id),
+            _ => Self::named_by(tree, names, calls, id),
         }
     }
 }

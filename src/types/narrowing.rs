@@ -147,19 +147,19 @@ impl Changes {
 impl Checker<'_> {
     /// The path an expression names, when it names one.
     pub(super) fn path(&self, id: ExprId) -> Option<Path> {
-        Path::named_by(self.tree, self.names, id)
+        Path::named_by(self.tree, self.names, &self.methods_called, id)
     }
 
     // ownership #2
     pub(super) fn lent_path(&self, id: ExprId) -> Option<Path> {
-        Path::held_by(self.tree, self.names, id)
+        Path::held_by(self.tree, self.names, &self.methods_called, id)
     }
 
     /// The path of the place `id` reads its value from, where a call's
     /// result stands for a place too.
     // ownership #3
     pub(super) fn read_path(&self, id: ExprId) -> Option<Path> {
-        Path::read_by(self.tree, self.names, id)
+        Path::read_by(self.tree, self.names, &self.methods_called, id)
     }
 
     /// The places `path` can name, each written from the variable its

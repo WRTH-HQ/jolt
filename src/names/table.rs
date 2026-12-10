@@ -6,7 +6,7 @@ use crate::diagnostic::Diagnostic;
 use crate::source::Span;
 use crate::syntax::{
     Argument, ClassMember, Expr, ExprId, FunctionId, FunctionKind, ItemKind, Name, PatternId,
-    PropertyName, Stmt, StmtId, Tree, TypeId,
+    PropertyName, Stmt, StmtId, Symbol, Tree, TypeId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -165,9 +165,10 @@ pub struct Names {
     /// The `const` each closure is declared with.
     closure_names: HashMap<FunctionId, VariableId>,
     /// The methods and constructors of the classes, in the order they
-    /// are written, each with the statement that declares its class.
+    /// are written, each with the statement that declares its class and
+    /// the name it is called by on the class itself when it is `static`.
     // objects #classes
-    methods: Vec<(FunctionId, StmtId)>,
+    methods: Vec<(FunctionId, StmtId, Option<Symbol>)>,
     /// The variable that stands for `this` in each of them.
     receivers: HashMap<FunctionId, VariableId>,
     /// The class each function is written in: a method of the class, or
@@ -320,7 +321,7 @@ impl Names {
     /// order they are written.
     // objects #classes
     pub fn methods(&self) -> impl Iterator<Item = FunctionId> + '_ {
-        self.methods.iter().map(|&(method, _)| method)
+        self.methods.iter().map(|&(method, _, _)| method)
     }
 
     /// The statement that declares the class `function` is a method or
@@ -328,7 +329,25 @@ impl Names {
     // objects #classes
     pub fn class_of(&self, function: FunctionId) -> Option<StmtId> {
         let mut methods = self.methods.iter();
-        methods.find_map(|&(method, class)| (method == function).then_some(class))
+        methods.find_map(|&(method, class, _)| (method == function).then_some(class))
+    }
+
+    /// The `static` method named `name` of the class that `class`
+    /// declares.
+    // objects #classes
+    pub fn static_method(&self, class: StmtId, name: Symbol) -> Option<FunctionId> {
+        let mut methods = self.methods.iter();
+        methods.find_map(|&(method, of, called)| {
+            (of == class && called == Some(name)).then_some(method)
+        })
+    }
+
+    /// Whether `function` is a method that is called on an object, or a
+    /// constructor: `this` stands for the object in it.
+    // objects #classes
+    pub fn has_receiver(&self, function: FunctionId) -> bool {
+        let mut methods = self.methods.iter();
+        methods.any(|&(method, _, called)| method == function && called.is_none())
     }
 
     /// The statement that declares the class `function` is written in,
@@ -364,7 +383,7 @@ impl Names {
     // objects #classes
     pub fn constructor(&self, tree: &Tree, class: StmtId) -> Option<FunctionId> {
         let mut methods = self.methods.iter();
-        methods.find_map(|&(method, of)| {
+        methods.find_map(|&(method, of, _)| {
             let is_constructor = tree.function(method).kind == FunctionKind::Constructor;
             (of == class && is_constructor).then_some(method)
         })
@@ -472,8 +491,8 @@ impl Names {
         self.passed_to.insert(function, to);
     }
 
-    pub(super) fn add_method(&mut self, method: FunctionId, class: StmtId) {
-        self.methods.push((method, class));
+    pub(super) fn add_method(&mut self, method: FunctionId, class: StmtId, called: Option<Symbol>) {
+        self.methods.push((method, class, called));
     }
 
     pub(super) fn write_in_class(&mut self, function: FunctionId, class: StmtId) {

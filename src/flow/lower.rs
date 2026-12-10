@@ -113,7 +113,7 @@ impl Lowering<'_> {
     }
 
     fn path(&self, id: ExprId) -> Option<Path> {
-        Path::read_by(self.tree, self.names, id)
+        Path::read_by(self.tree, self.names, self.methods, id)
     }
 
     fn stmt(&mut self, id: StmtId) {
@@ -409,6 +409,12 @@ impl Lowering<'_> {
     /// The steps that working out an expression takes, where its value is
     /// read.
     fn value(&mut self, id: ExprId) {
+        // objects #classes
+        // A read of a member with a getter is a call of the getter.
+        if let (Expr::Member { .. }, Some(&getter)) = (self.tree.expr(id), self.methods.get(&id)) {
+            self.call_of(id, Some(getter), &[]);
+            return;
+        }
         if let Some(path) = self.path(id) {
             self.place(id);
             self.step(Step::Read { path, at: id });
@@ -603,6 +609,16 @@ impl Lowering<'_> {
     /// and one worked out already when not. `found` is whether the steps
     /// that find the target's place are taken already.
     fn assigned(&mut self, target: ExprId, value: Option<ExprId>, found: bool) {
+        // objects #classes
+        // Giving a member with a setter a value is a call of the setter.
+        if let (Some(&setter), Some(value)) = (self.methods.get(&target), value) {
+            let args = [Argument {
+                spread: false,
+                value,
+            }];
+            self.call_of(target, Some(setter), &args);
+            return;
+        }
         let path = self.path(target);
         if path.is_some() && !found {
             self.place(target);

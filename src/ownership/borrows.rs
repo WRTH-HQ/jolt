@@ -481,7 +481,8 @@ impl Checker<'_> {
         let ([place], [source]) = (places.as_slice(), borrow.sources.as_slice()) else {
             return None;
         };
-        let plain = Path::named_by(self.tree, self.names, at).as_ref() == Some(written);
+        let calls = self.modes.types.methods_called();
+        let plain = Path::named_by(self.tree, self.names, calls, at).as_ref() == Some(written);
         if !plain || !place.exact || !source.exact || !place.path.is_within(&source.path) {
             return None;
         }
