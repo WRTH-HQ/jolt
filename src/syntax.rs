@@ -116,9 +116,10 @@ pub struct Tree {
 pub struct Instance {
     /// The function as it is written.
     pub of: FunctionId,
-    /// The declarations of the types the copy is for, one for each
-    /// parameter of the function that takes any type an interface fits.
-    pub types: Vec<StmtId>,
+    /// The types the copy is for, as a message writes them: one for each
+    /// type parameter of the function, then one for each parameter that
+    /// takes an object of any class an interface fits.
+    pub types: String,
     /// The copy.
     pub function: FunctionId,
 }
@@ -246,9 +247,9 @@ impl Tree {
     }
 
     /// The copy of the function `of` that is made for `types`, the
-    /// declarations of the types it is used with. It is made when there
-    /// is none yet. `None` for a function that cannot be copied.
-    pub(crate) fn instance(&mut self, of: FunctionId, types: &[StmtId]) -> Option<FunctionId> {
+    /// types it is used with as a message writes them. It is made when
+    /// there is none yet. `None` for a function that cannot be copied.
+    pub(crate) fn instance(&mut self, of: FunctionId, types: &str) -> Option<FunctionId> {
         if let Some(made) = self.instance_for(of, types) {
             return Some(made);
         }
@@ -256,7 +257,7 @@ impl Tree {
         let function = self.copy_of(of)?;
         self.instances.push(Instance {
             of,
-            types: types.to_vec(),
+            types: types.to_owned(),
             function,
         });
         Some(function)
@@ -264,7 +265,7 @@ impl Tree {
 
     /// The copy of the function `of` that was made for `types`, when
     /// there is one.
-    pub fn instance_for(&self, of: FunctionId, types: &[StmtId]) -> Option<FunctionId> {
+    pub fn instance_for(&self, of: FunctionId, types: &str) -> Option<FunctionId> {
         let mut made = self.instances.iter();
         let made = made.find(|made| made.of == of && made.types == types)?;
         Some(made.function)
@@ -282,10 +283,12 @@ impl Tree {
         &self.instances
     }
 
-    /// What `function` is a copy of and what it is made for, when it is
-    /// a copy.
-    pub fn instance_of(&self, function: FunctionId) -> Option<&Instance> {
-        self.instances.iter().find(|made| made.function == function)
+    /// Whether `function` is written inside `outer`.
+    pub fn is_inside(&self, function: FunctionId, outer: FunctionId) -> bool {
+        let extent = self.extents.get(outer.0 as usize).copied().flatten();
+        extent.is_some_and(|(start, _)| {
+            (start.functions..outer.0 as usize).contains(&(function.0 as usize))
+        })
     }
 
     pub(crate) fn intern(&mut self, text: &str) -> Symbol {

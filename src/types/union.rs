@@ -117,7 +117,7 @@ impl Told {
 
 impl Unions {
     /// The union of `written`.
-    fn intern(&mut self, written: Vec<Type>, told_by: Option<Symbol>) -> Union {
+    pub(super) fn intern(&mut self, written: Vec<Type>, told_by: Option<Symbol>) -> Union {
         let mut by_tag: Vec<(Type, u32)> = written
             .iter()
             .map(|&member| (member, label(member)))

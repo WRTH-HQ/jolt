@@ -55,7 +55,9 @@ impl Checker<'_> {
     /// Whether no object written as `{ ... }` is of the type `object`:
     /// it is the type of a class, or of an interface with methods.
     pub(super) fn is_made_by_class(&self, object: Object) -> bool {
-        self.classes.of(object).is_some() || self.interfaces.methods(object).is_some()
+        self.classes.of(object).is_some()
+            || self.interfaces.methods(object).is_some()
+            || self.is_type_parameter(object)
     }
 
     /// Whether the type is that of an interface with methods.
@@ -157,56 +159,59 @@ impl Checker<'_> {
     }
 
     /// The copy of `function` that a call which names `callee` runs,
-    /// when `function` takes an object of any class that an interface
-    /// fits and the call passes objects of classes: the copy that is
-    /// checked and compiled for those classes. Where the copy is not
-    /// made yet, it is noted as wanted, and `function` itself is given.
-    pub(super) fn instance_called(
+    /// when `function` is compiled as its copies: the one for the types
+    /// the call uses it with. Those are `bound`, the types its type
+    /// parameters stand for in the call, and the classes of the objects
+    /// passed where it takes any class that an interface fits. Where the
+    /// copy is not made yet, it is noted as wanted, and `function` itself
+    /// is given.
+    pub(super) fn copy_called(
         &mut self,
         callee: ExprId,
         function: FunctionId,
         args: &[Argument],
         params: &[Type],
+        bound: &[(Object, Type)],
     ) -> FunctionId {
-        let mut classes = Vec::new();
+        let mut types: Vec<Type> = bound.iter().map(|&(_, to)| to).collect();
         for (index, &param) in params.iter().enumerate() {
-            if !self.is_interface(self.resolve(param)) {
+            let Type::Object(asked) = self.resolve(param) else {
+                continue;
+            };
+            if self.interfaces.methods(asked).is_none() || self.is_type_parameter(asked) {
                 continue;
             }
             let passed = args
                 .get(index)
                 .and_then(|argument| self.exprs.get(&argument.value));
-            let class = match passed.map(|&passed| self.resolve(passed)) {
-                Some(Type::Object(passed)) => self.classes.of(passed),
-                _ => None,
-            };
-            // An object that is itself of any class the interface fits is
-            // passed on by a function that is copied for each of them.
-            let Some(class) = class else {
+            // An object of any class the interface fits is passed on by
+            // a function that is copied for each of them, and a class
+            // that lacks what the interface asks for is reported where
+            // it is passed.
+            let Some(Type::Object(passed)) = passed.map(|&passed| self.resolve(passed)) else {
                 return function;
             };
-            let (Some(&Type::Object(passed)), Type::Object(asked)) = (passed, self.resolve(param))
-            else {
-                return function;
-            };
-            // A class that lacks what the interface asks for is reported
-            // where it is passed.
-            if self.lacks(passed, asked).is_some() {
+            if self.classes.of(passed).is_none() || self.lacks(passed, asked).is_some() {
                 return function;
             }
             self.implemented_by(passed, asked);
-            classes.push(class);
+            types.push(Type::Object(passed));
         }
-        if classes.is_empty() {
+        // A copy is made for types that are known in full.
+        let known = |ty: &Type| *ty != Type::Error && !self.mentions_type_parameter(*ty);
+        if types.is_empty() || !types.iter().all(known) {
             return function;
         }
-        match self.tree.instance_for(function, &classes) {
-            Some(instance) => {
-                self.methods_called.insert(callee, instance);
-                instance
+        let texts: Vec<String> = types.iter().map(|&ty| self.type_text(ty)).collect();
+        let texts = texts.join(", ");
+        match self.tree.instance_for(function, &texts) {
+            Some(copy) => {
+                self.bound.insert(copy, types);
+                self.methods_called.insert(callee, copy);
+                copy
             }
             None => {
-                self.instances_wanted.push((function, classes));
+                self.instances_wanted.push((function, texts));
                 function
             }
         }

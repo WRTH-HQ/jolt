@@ -70,6 +70,12 @@ impl Checker<'_> {
         if value == Type::Error || error == Type::Error {
             return Type::Error;
         }
+        self.result_made_of(value, error, span.start)
+    }
+
+    /// The `Result` type that holds a `value` when a call worked and an
+    /// `error` when it did not. `at` is where it is first written.
+    pub(super) fn result_made_of(&mut self, value: Type, error: Type, at: u32) -> Type {
         let tree = self.tree;
         let told = |holds: bool| Field {
             name: tree.result_field("ok"),
@@ -87,10 +93,11 @@ impl Checker<'_> {
         if value != Type::Void {
             ok.push(held("value", value));
         }
-        let ok = Type::Object(self.objects.listed(ok, span.start));
+        let ok = Type::Object(self.objects.listed(ok, at));
         let err = vec![told(false), held("error", error)];
-        let err = Type::Object(self.objects.listed(err, span.start));
-        let ty = self.union_of(span, &[(id, ok), (id, err)]);
+        let err = Type::Object(self.objects.listed(err, at));
+        let told_by = Some(tree.result_field("ok"));
+        let ty = Type::Union(self.unions.intern(vec![ok, err], told_by));
         let outcome = Outcome {
             ok,
             err,

@@ -1001,11 +1001,19 @@ impl Checker<'_> {
         if *optional {
             return self.unbuilt(span, "`?.`");
         }
-        if let Some(&first) = type_args.first() {
-            return self.unbuilt(self.tree.type_span(first), "type arguments");
-        }
         let callee = *callee;
         let callee_span = self.tree.expr_span(callee);
+        // objects #generics
+        // A function the file declares with type parameters takes them.
+        let generic = match self.names.definition(callee) {
+            Some(Definition::Function(function)) => {
+                !self.tree.function(function).type_params.is_empty()
+            }
+            _ => false,
+        };
+        if let (Some(&first), false) = (type_args.first(), generic) {
+            return self.unbuilt(self.tree.type_span(first), "type arguments");
+        }
         // objects #classes
         if self.cleanup_called(callee) {
             return Type::Error;
@@ -1177,7 +1185,7 @@ impl Checker<'_> {
         } = call;
         let tree = self.tree;
         let name = self.function_name(function);
-        let Some(params) = self.signature(function).params.clone() else {
+        let Some(mut params) = self.signature(function).params.clone() else {
             return Type::Error;
         };
         if let Some(spread) = args.iter().find(|argument| argument.spread) {
@@ -1185,6 +1193,35 @@ impl Checker<'_> {
                 tree.expr_span(spread.value),
                 "arguments spread from an array",
             );
+        }
+        // objects #generics
+        // The call is checked against what the function takes once each
+        // type parameter stands for the type the call uses it with.
+        let mut bound = Vec::new();
+        let mut result_as_written = None;
+        let is_generic = !tree.function(function).type_params.is_empty() && !tree.is_copy(function);
+        if is_generic {
+            let Some(found) = self.bound_by_call(body, id, function, args, &params) else {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                return Type::Error;
+            };
+            bound = found;
+            let taken: Option<Vec<Type>> = params
+                .iter()
+                .map(|&param| self.with_bound(param, &bound))
+                .collect();
+            let result = self.result(function);
+            let result = result.map(|result| self.with_bound(result, &bound));
+            let (Some(taken), Some(result)) = (taken, result.unwrap_or(Some(Type::Error))) else {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                return self.unbuilt(callee_span, "a type parameter inside a type of this kind");
+            };
+            params = taken;
+            result_as_written = Some(result);
         }
 
         let written = &tree.function(function).params;
@@ -1227,7 +1264,14 @@ impl Checker<'_> {
             unreachable!("a call is checked as one");
         };
         // objects #interfaces-with-methods
-        let function = self.instance_called(*callee, function, args, &params);
+        let written = function;
+        let function = self.copy_called(*callee, function, args, &params, &bound);
+        // objects #generics
+        // Until its copy is made, a generic function is not called as
+        // what it is written as: the file is read again with the copy.
+        if is_generic && function == written {
+            return result_as_written.unwrap_or(Type::Error);
+        }
         self.lent_once(*callee, function, args, &params);
         self.lent(body, *callee, function, args);
         self.functions_kept_by_task(id, function, args, &params);

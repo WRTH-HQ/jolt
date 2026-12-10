@@ -31,7 +31,12 @@ impl Checker<'_> {
                         return ty;
                     }
                     // The declaration behind the name has the error.
-                    Some(TypeDefinition::Parameter) | None => return Type::Error,
+                    // objects #generics
+                    Some(TypeDefinition::Parameter(Some((function, index)))) => {
+                        self.takes_no_type_arguments(text, args);
+                        return self.type_parameter(function, index);
+                    }
+                    Some(TypeDefinition::Parameter(None)) | None => return Type::Error,
                 };
                 let ty = match global {
                     GlobalType::Number => Type::Number,

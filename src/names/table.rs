@@ -81,8 +81,10 @@ pub enum TypeDefinition {
     /// A class, an interface, a type alias, an enum or an imported name: the
     /// statement that declares it.
     Item(StmtId),
-    /// A type parameter of the function or declaration around the name.
-    Parameter,
+    /// A type parameter of the function or declaration around the name:
+    /// for one of a function, the function and the number of the
+    /// parameter among those it is written with.
+    Parameter(Option<(FunctionId, usize)>),
 }
 
 /// A type every module can use without declaring it.

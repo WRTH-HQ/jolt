@@ -84,6 +84,9 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         implemented: Vec::new(),
         interface_allowed: false,
         instances_wanted: Vec::new(),
+        type_parameters: HashMap::new(),
+        parameter_types: HashSet::new(),
+        bound: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
     };
@@ -91,9 +94,17 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
     // objects #interfaces-with-methods
     // What is wrong in a function is wrong in each copy of it, and is
     // reported for the function as it is written.
+    // A copy is checked once a call has said which types it is for,
+    // and a copy can hold the call that says so for another.
     let written = checker.diagnostics.len();
-    for instance in tree.instances() {
-        checker.function(instance.function);
+    loop {
+        let ready = tree.instances().iter().find(|copy| {
+            checker.bound.contains_key(&copy.function) && !checker.checked.contains(&copy.function)
+        });
+        match ready {
+            Some(copy) => checker.function(copy.function),
+            None => break,
+        }
     }
     let in_copies = checker.diagnostics.split_off(written);
     for diagnostic in in_copies {
@@ -196,7 +207,7 @@ pub struct Types {
     static_values: HashMap<ExprId, ExprId>,
     instance_checks: HashMap<ExprId, Type>,
     implemented: Vec<Implemented>,
-    instances_wanted: Vec<(FunctionId, Vec<StmtId>)>,
+    instances_wanted: Vec<(FunctionId, String)>,
     interfaces: Interfaces,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
@@ -391,10 +402,10 @@ impl Types {
     }
 
     /// The copies of functions that calls need and the tree does not
-    /// have yet: each function, with the declarations of the classes it
-    /// is to be copied for.
+    /// have yet: each function, with the types it is to be copied for as
+    /// a message writes them.
     // objects #interfaces-with-methods
-    pub fn instances_wanted(&self) -> &[(FunctionId, Vec<StmtId>)] {
+    pub fn instances_wanted(&self) -> &[(FunctionId, String)] {
         &self.instances_wanted
     }
 
@@ -583,8 +594,18 @@ pub(super) struct Checker<'t> {
     /// an object of any class an interface fits.
     pub interface_allowed: bool,
     /// The copies of functions that calls need and the tree does not
-    /// have: the function, and the classes it is to be copied for.
-    pub instances_wanted: Vec<(FunctionId, Vec<StmtId>)>,
+    /// have: the function, and the types it is to be copied for, as a
+    /// message writes them.
+    pub instances_wanted: Vec<(FunctionId, String)>,
+    /// What each type parameter of a function stands for in the function
+    /// as it is written, and the object types that are such types.
+    // objects #generics
+    pub type_parameters: HashMap<(FunctionId, usize), Type>,
+    pub parameter_types: HashSet<Object>,
+    /// The types each copy of a function is made for, as the calls that
+    /// run it have them: one for each type parameter, then one for each
+    /// parameter whose type is an interface with methods.
+    pub bound: HashMap<FunctionId, Vec<Type>>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -756,21 +777,24 @@ impl Checker<'_> {
         if !self.is_interface(found) {
             return found;
         }
-        let class = self.tree.instance_of(function);
-        let class = class.and_then(|instance| instance.types.get(*taken_for).copied());
+        let after = written.type_params.len() + *taken_for;
         *taken_for += 1;
-        match class {
-            Some(class) => self.declared_type(class, self.tree.type_span(ty)),
-            None => found,
+        if !self.tree.is_copy(function) {
+            return found;
         }
+        let bound = self.bound.get(&function);
+        bound
+            .and_then(|bound| bound.get(after))
+            .copied()
+            .unwrap_or(Type::Error)
     }
 
     fn read_signature(&mut self, id: FunctionId) -> Signature {
         let function = self.tree.function(id);
         let mut handled = true;
         self.note_task(id);
-        if let Some(type_param) = function.type_params.first() {
-            self.unbuilt(type_param.name.span, "functions with type parameters");
+        // objects #generics
+        if !self.type_parameters_built(id) {
             handled = false;
         }
 

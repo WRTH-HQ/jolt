@@ -12,6 +12,7 @@ mod constant;
 mod enums;
 mod expression;
 mod failure;
+mod generic;
 mod interface;
 mod narrowing;
 mod number;

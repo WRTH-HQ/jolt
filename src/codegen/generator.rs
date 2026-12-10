@@ -353,7 +353,23 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         let closures = self.names.local_functions();
         let methods = self.names.methods();
         let functions = functions.chain(methods).chain(closures);
-        let functions = functions.filter(|&function| !self.types.is_copied(function));
+        // objects #generics
+        let tree = self.tree;
+        let is_written_to_copy = |function: FunctionId| {
+            let generic = !tree.function(function).type_params.is_empty();
+            !tree.is_copy(function) && (generic || self.types.is_copied(function))
+        };
+        let functions: Vec<FunctionId> = functions.collect();
+        let copied: Vec<FunctionId> = functions
+            .iter()
+            .copied()
+            .filter(|&function| is_written_to_copy(function))
+            .collect();
+        let functions = functions.into_iter().filter(|&function| {
+            !copied
+                .iter()
+                .any(|&outer| function == outer || tree.is_inside(function, outer))
+        });
         let functions: Vec<FunctionId> = functions.collect();
         // Every function is declared before any body is written, so a call
         // can name a function that comes later in the file.

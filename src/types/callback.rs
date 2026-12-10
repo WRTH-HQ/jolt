@@ -55,6 +55,11 @@ pub(super) struct Passing<'a> {
 }
 
 impl Checker<'_> {
+    /// The type of a function that takes and returns what `ty` says.
+    pub(super) fn function_type(&mut self, ty: FunctionType) -> Type {
+        Type::Function(self.callables.of(ty))
+    }
+
     /// The type that a parameter, a result or a variable is written with
     /// as `id`. A function type and a `Promise`, with or without a `?`,
     /// are taken there and nowhere else.

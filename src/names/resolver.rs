@@ -497,7 +497,7 @@ impl Resolver<'_> {
                 ..
             } => {
                 self.scopes.push();
-                self.type_params(type_params);
+                self.type_params(type_params, None);
                 for &ty in extends {
                     self.ty(ty);
                 }
@@ -508,7 +508,7 @@ impl Resolver<'_> {
                 type_params, ty, ..
             } => {
                 self.scopes.push();
-                self.type_params(type_params);
+                self.type_params(type_params, None);
                 self.ty(*ty);
                 self.scopes.pop();
             }
@@ -532,7 +532,7 @@ impl Resolver<'_> {
 
     fn class(&mut self, stmt: StmtId, class: &Class) {
         self.scopes.push();
-        self.type_params(&class.type_params);
+        self.type_params(&class.type_params, None);
         for &ty in &class.implements {
             self.ty(ty);
         }
@@ -568,9 +568,12 @@ impl Resolver<'_> {
         self.scopes.pop();
     }
 
-    fn type_params(&mut self, type_params: &[TypeParam]) {
-        for type_param in type_params {
-            self.declare_type(type_param.name, TypeDefinition::Parameter);
+    /// Declares `type_params`, which `of` is written with when they are
+    /// those of a function.
+    fn type_params(&mut self, type_params: &[TypeParam], of: Option<FunctionId>) {
+        for (index, type_param) in type_params.iter().enumerate() {
+            let of = of.map(|of| (of, index));
+            self.declare_type(type_param.name, TypeDefinition::Parameter(of));
         }
         for type_param in type_params {
             for ty in [type_param.constraint, type_param.default]
@@ -660,7 +663,7 @@ impl Resolver<'_> {
             self.names.receive(id, this);
             self.declare(Name { symbol, span }, Definition::Variable(this), true);
         }
-        self.type_params(&function.type_params);
+        self.type_params(&function.type_params, Some(id));
         for param in &function.params {
             if let Some(ty) = param.ty {
                 self.ty(ty);

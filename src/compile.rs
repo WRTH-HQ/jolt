@@ -96,9 +96,9 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<D
         // is copied for each class it is passed, and each copy is read as
         // a function of its own. A copy can need another.
         let mut copied = false;
-        for (function, classes) in types.instances_wanted() {
+        for (function, made_for) in types.instances_wanted() {
             let before = parsed.tree.instances().len();
-            parsed.tree.instance(*function, classes);
+            parsed.tree.instance(*function, made_for);
             copied |= parsed.tree.instances().len() > before;
         }
         if !copied {
