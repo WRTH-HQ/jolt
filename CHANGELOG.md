@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.12
+
+`examples/words.jolt` is a command-line tool written in Jolt: it reads a
+file named on the command line, counts its words in a `Map`, sorts them
+and prints the most frequent, with a `Result` for a file that cannot be
+read. It is checked with every test run. The roadmap says where the
+library stands and what each part of it still lacks.
+
+test:
+- add a word-count tool and check it stays accepted (8b9e509)
+
+docs:
+- say where step 4 stands and what it lacks (3a0161b)
+
 ## v0.4.11
 
 `sort` takes a function that compares two elements, as in
