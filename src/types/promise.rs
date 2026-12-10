@@ -349,8 +349,16 @@ impl Checker<'_> {
             self.task_takes_nothing(value, Some(function));
             return Type::Error;
         }
-        if let Expr::Function(_) = self.tree.expr(value) {
-            self.closure_checked(body, function);
+        // A task that keeps its function owns what the function uses, so
+        // what the function returns of it moves out with the result.
+        // Awaited here, the function is called, and would return a
+        // borrow.
+        // concurrency #A
+        let is_called = self.awaited_calls.contains(&id);
+        match self.tree.expr(value) {
+            Expr::Function(_) if is_called => self.closure_checked(body, function),
+            Expr::Function(_) => self.function_knowing(function, self.lasting(&body.known)),
+            _ => {}
         }
         if self.signature(function).params.is_none() {
             return Type::Error;
@@ -361,7 +369,9 @@ impl Checker<'_> {
         // ownership #5
         self.lent(body, value, function, &[]);
         // ownership #3
-        self.passed_for_result.push((value, function));
+        if is_called {
+            self.passed_for_result.push((value, function));
+        }
         let result = self.decided_result(result, None);
         let promise = match result {
             Type::Promise(_) => result,
