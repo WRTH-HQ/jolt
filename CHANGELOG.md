@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.3
+
+A number is read from text with `Number`, `parseFloat` and `parseInt`, and
+a value is written as text with `String`, `toString` and `toFixed`, each
+giving what it gives in JavaScript. `NaN` and `Infinity` are written by
+name, and `Number.isNaN`, `Number.isFinite` and `Number.isInteger` ask
+about a number. A program can now take numbers out of the text it is given
+and print its results with the digits it chooses.
+
+feat:
+- add Number, parseInt, parseFloat, String and toFixed (c113b21)
+
+test:
+- cover numbers from text and text from values (f29a774)
+
+docs:
+- say how a number is read from text and written as text (8ae165c)
+- mark number and text conversions built (8a51015)
+
 ## v0.4.2
 
 A string has positions: `indexOf` and `lastIndexOf` give a `StringPos`, or
