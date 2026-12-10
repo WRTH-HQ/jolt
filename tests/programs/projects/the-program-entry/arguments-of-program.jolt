@@ -1,0 +1,13 @@
+// projects #the-program-entry: `process.argv` starts with `jolt` and the program, and the arguments follow
+function main() {
+  const given = process.argv.slice(2);
+  // prints: 2 jolt [] true
+  console.log(
+    process.argv.length,
+    process.argv[0],
+    given,
+    process.argv[1].includes("arguments-of-program"),
+  );
+  // prints: none
+  console.log(process.argv.at(2) ?? "none");
+}

@@ -1,0 +1,5 @@
+// projects #the-program-entry: `process.exit` is passed a string
+function main() {
+  // error: type-mismatch
+  process.exit("done");
+}

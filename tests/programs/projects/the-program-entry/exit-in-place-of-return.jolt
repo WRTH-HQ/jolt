@@ -1,0 +1,13 @@
+// projects #the-program-entry: a function that ends with `process.exit` needs no `return`
+function checked(count: number): number {
+  if (count >= 0) {
+    return count;
+  }
+  console.error("a count below zero");
+  process.exit(2);
+}
+
+function main() {
+  // prints: 3
+  console.log(checked(3));
+}

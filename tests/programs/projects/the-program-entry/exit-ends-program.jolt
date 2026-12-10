@@ -1,0 +1,7 @@
+// projects #the-program-entry: `process.exit` ends the program before what is written after it
+function main() {
+  // prints: before
+  console.log("before");
+  process.exit(0);
+  console.log("after");
+}

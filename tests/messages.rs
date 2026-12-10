@@ -6075,3 +6075,44 @@ error[wrong-argument-count]: `forEach` takes 1 argument, and 0 are given
 ";
     assert_eq!(found, expected);
 }
+
+// projects #the-program-entry
+#[test]
+fn process_exit_takes_a_number() {
+    let found = messages(
+        "\
+function main() {
+  process.exit(\"done\");
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `string`
+ --> main.jolt:2:16
+  |
+2 |   process.exit(\"done\");
+  |           ---- `exit` takes a `number` here
+  |                ^^^^^^ this is a `string`
+";
+    assert_eq!(found, expected);
+}
+
+// projects #the-program-entry
+#[test]
+fn process_has_no_such_part() {
+    let found = messages(
+        "\
+function main() {
+  console.log(process.arguments);
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: `process` has no `arguments`
+ --> main.jolt:2:23
+  |
+2 |   console.log(process.arguments);
+  |                       ^^^^^^^^^ not a part of `process`
+";
+    assert_eq!(found, expected);
+}
