@@ -327,9 +327,9 @@ place, and nothing that breaks one of them is accepted.
 
 Of the errors, `Result<T, E>`, `Ok`, `Err`, `try`, `catch` with a value or
 with a block, a `Result` left unused, `panic` and a `main` that returns a
-`Result` are built. Not built are `catch` with an arrow function,
-`instanceof` to tell the classes of an error apart, `try` together with
-`await`, and `isolate`.
+`Result` are built, and so is `instanceof`, which tells the classes of an
+error apart. Not built are `catch` with an arrow function, `try` together
+with `await`, and `isolate`.
 
 A module-level `const` is built from literals, operators and the constants
 above it. One made by a call, one that holds an object and one that joins
