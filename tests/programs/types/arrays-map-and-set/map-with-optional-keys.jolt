@@ -1,0 +1,14 @@
+// types #arrays-map-and-set: `null` is one key of a `Map` whose keys may be `null`
+function main() {
+  const counts = new Map<string?, number>();
+  counts.set(null, 1);
+  counts.set("ann", 2);
+  counts.set(null, 3);
+  // prints: 2 3 2 null
+  console.log(
+    counts.size,
+    counts.get(null),
+    counts.get("ann"),
+    counts.get("ben"),
+  );
+}

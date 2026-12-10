@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: a key that was deleted and is set again comes after the others
+function main() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  ages.set("ben", 17);
+  ages.set("cat", 41);
+  ages.delete("ann");
+  ages.set("ann", 31);
+  // prints: ["ben", "cat", "ann"] [17, 41, 31] 31
+  console.log(ages.keys(), ages.values(), ages.get("ann"));
+}

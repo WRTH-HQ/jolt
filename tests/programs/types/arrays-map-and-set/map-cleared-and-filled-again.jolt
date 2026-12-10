@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: a `Map` that was cleared takes keys again and finds them
+function main() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  ages.set("ben", 17);
+  ages.clear();
+  ages.set("ben", 18);
+  // prints: 1 18 null
+  console.log(ages.size, ages.get("ben"), ages.get("ann"));
+}

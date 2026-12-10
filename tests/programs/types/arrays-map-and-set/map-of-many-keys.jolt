@@ -1,0 +1,18 @@
+// types #arrays-map-and-set: a `Map` of a thousand keys finds each one, and none it was not given
+function main() {
+  const squares = new Map<string, number>();
+  let n = 0;
+  while (n < 1000) {
+    squares.set(`key ${n}`, n * n);
+    n += 1;
+  }
+  // prints: 1000 0 998001 null
+  console.log(
+    squares.size,
+    squares.get("key 0"),
+    squares.get("key 999"),
+    squares.get("key 1000"),
+  );
+  // prints: ["key 0", "key 1", "key 2"]
+  console.log(squares.keys().slice(0, 3));
+}
