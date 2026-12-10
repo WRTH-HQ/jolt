@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.39
+
+A program can now be more than one file. `import { parsePort, Config }
+from "./config"` takes what `config.jolt` exports: functions, classes,
+types, interfaces, enums and constants, from the same folder, a folder
+below or one above. `jolt build`, `run`, `check` and `test` follow the
+imports of the file they are given, so a test file imports the code it
+tests. An error in another file is shown with that file's path and line, a
+file that is not there is `unknown-module`, and files that import each
+other are `import-cycle`.
+
+feat:
+- import from the other files of a program (c3b652f)
+
+test:
+- cover imports between files (2e53e82)
+
+docs:
+- say which file an import names and where a program starts (876cd21)
+- mark imports between files built (a6ac422)
+
 ## v0.4.38
 
 `Map` and `Set` are gone through with `for...of`: one name for each value
