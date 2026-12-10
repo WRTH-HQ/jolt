@@ -18,6 +18,7 @@ use super::class::{Classes, Start};
 use super::cleanup;
 use super::enums::{EnumValue, Enums};
 use super::failure::{Outcome, Outcomes};
+use super::interface::{Implemented, Interfaces};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
 use super::optional::{self, Optionals};
@@ -78,11 +79,15 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
         wanted_by: HashMap::new(),
+        interfaces: Interfaces::default(),
+        to_implement: Vec::new(),
+        implemented: Vec::new(),
         main: None,
         diagnostics: Vec::new(),
     };
     checker.module();
     checker.borrows_passed_for_result();
+    checker.implements_checked();
     checker.cleanup_limits();
     for (call, function) in mem::take(&mut checker.calls_before_result) {
         let Expr::Call { args, .. } = tree.expr(call) else {
@@ -137,6 +142,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         methods_called: checker.methods_called,
         static_values: checker.static_values,
         instance_checks: checker.instance_checks,
+        implemented: checker.implemented,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
         main: checker.main,
@@ -171,6 +177,7 @@ pub struct Types {
     methods_called: Methods,
     static_values: HashMap<ExprId, ExprId>,
     instance_checks: HashMap<ExprId, Type>,
+    implemented: Vec<Implemented>,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
     main: Option<FunctionId>,
@@ -349,6 +356,13 @@ impl Types {
         self.classes.name(object)
     }
 
+    /// Each method of a class that stands in for a method of an
+    /// interface the class is written to implement.
+    // objects #interfaces-with-methods
+    pub fn implemented(&self) -> &[Implemented] {
+        &self.implemented
+    }
+
     /// The cleanup of the class whose type is `object`, when it is a
     /// class and has one: the method written `[Symbol.dispose]`.
     // objects #classes
@@ -516,6 +530,13 @@ pub(super) struct Checker<'t> {
     /// The code that wants the result of each function whose result type
     /// is not written and comes from there.
     pub wanted_by: HashMap<FunctionId, Span>,
+    // objects #interfaces-with-methods
+    pub interfaces: Interfaces,
+    /// Each class written to implement an interface, with the type of
+    /// the interface and where the class names it.
+    pub to_implement: Vec<(StmtId, Object, Span)>,
+    /// Each method of a class that stands in for one of an interface.
+    pub implemented: Vec<Implemented>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }

@@ -203,9 +203,12 @@ impl<'a> Modes<'a> {
         let kept = lent.filter_map(|(parameter, marked)| {
             let kept = self.kept.get(&parameter)?;
             let (function, index) = parameter;
-            let pattern = tree.function(function).params[index].pattern;
-            let name = names.binding(pattern).map(|name| names.variable(name).name);
-            let name = name.map_or("the parameter", |name| tree.text(name.symbol));
+            // objects #classes
+            // The mode of a method can be written on `this`.
+            let written = tree.function(function).params.get(index);
+            let name = written.and_then(|param| names.binding(param.pattern));
+            let name = name.map(|name| names.variable(name).name);
+            let name = name.map_or("this", |name| tree.text(name.symbol));
             let function = names.function_name(tree, function);
             let function = &function;
             let label = match kept.by {

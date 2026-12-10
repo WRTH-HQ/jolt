@@ -5,6 +5,7 @@ mod bits;
 mod borrows;
 mod calls;
 mod cleanup;
+mod interfaces;
 mod modes;
 mod moves;
 
@@ -44,6 +45,8 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     diagnostics.extend(modes.kept_closures_not_built(names));
     // objects #classes
     diagnostics.extend(cleanup::given_away_by_cleanup(tree, names, &modes));
+    // objects #interfaces-with-methods
+    diagnostics.extend(interfaces::does_more_than_asked(tree, names, &modes));
     let borrowing = modes.borrowing();
     for (function, flow) in &flows.functions {
         let of = (*function, flow);

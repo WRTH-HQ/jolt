@@ -14,7 +14,7 @@ impl<'s> Formatter<'s> {
     pub(super) fn function_rest(&mut self, function: &'s Function, lower: u32) -> Doc {
         let mut parts = vec![self.type_params(&function.type_params)];
         let lower = self.type_params_end(&function.type_params).unwrap_or(lower);
-        parts.push(self.params(&function.params, lower));
+        parts.push(self.params_after(function.receiver.as_slice(), &function.params, lower));
         if let Some(result) = &function.result {
             parts.extend([doc::text(": "), self.result_type(result)]);
         }
@@ -96,19 +96,29 @@ impl<'s> Formatter<'s> {
     /// `(a: A, b: B)`. `lower` is an offset before the `(` with only
     /// punctuation between them.
     pub(super) fn params(&mut self, params: &'s [Param], lower: u32) -> Doc {
+        self.params_after(&[], params, lower)
+    }
+
+    /// As `params`, with `this` before them where a method is written
+    /// with it: `receiver` holds it, or nothing.
+    fn params_after(&mut self, receiver: &'s [Param], params: &'s [Param], lower: u32) -> Doc {
         let open = self.find(lower, '(');
-        let last_end = params
-            .last()
-            .map_or(open + 1, |last| self.param_span(last).end);
+        let last = params.last().or(receiver.last());
+        let last_end = last.map_or(open + 1, |last| self.param_span(last).end);
         let close = self.find(last_end, ')');
-        let inside = self.list(
-            params,
-            Span::new(open + 1, close),
-            ",",
-            true,
-            Self::param_span,
-            Self::param,
-        );
+        let first = params.first().map(|first| self.param_span(first).start);
+        let after_receiver = match receiver.last() {
+            Some(receiver) => self.param_span(receiver).end,
+            None => open + 1,
+        };
+        let range = Span::new(open + 1, first.unwrap_or(close));
+        let (span_of, layout) = (Self::param_span, Self::param);
+        let mut inside = self.list(receiver, range, ",", params.is_empty(), span_of, layout);
+        if !receiver.is_empty() && !params.is_empty() {
+            inside.extend([doc::text(","), Doc::Line]);
+        }
+        let range = Span::new(after_receiver, close);
+        inside.extend(self.list(params, range, ",", true, span_of, layout));
         doc::bracketed("(", inside, ")", false)
     }
 

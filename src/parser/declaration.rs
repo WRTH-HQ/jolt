@@ -163,7 +163,8 @@ impl Parser<'_> {
         has_body: bool,
     ) -> FunctionId {
         let type_params = self.parse_type_params();
-        let params = self.parse_params();
+        let mut params = self.parse_params();
+        let receiver = self.receiver_of(&mut params);
         let result = self.eat(Punct::Colon).then(|| self.parse_result_type());
         let body = if has_body {
             FunctionBody::Block(self.parse_block())
@@ -175,10 +176,19 @@ impl Parser<'_> {
             name,
             is_async,
             type_params,
+            receiver,
             params,
             result,
             body,
         })
+    }
+
+    /// Takes `this` out of `params` when it is written first: it stands
+    /// for the object a method is called on, and is no value a call
+    /// passes.
+    pub(super) fn receiver_of(&self, params: &mut Vec<Param>) -> Option<Param> {
+        let first = params.first()?;
+        matches!(self.tree.pattern(first.pattern), Pattern::This).then(|| params.remove(0))
     }
 
     pub(super) fn parse_params(&mut self) -> Vec<Param> {

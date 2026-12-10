@@ -203,6 +203,15 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods) -> Flows {
                 let kept = (Mode::Own, tree.pattern_span(param.pattern));
                 flows.modes.insert((function, index), kept);
             }
+            // objects #classes
+            // The mode of a method is written on `this`.
+            let receiver = tree.function(function).receiver.as_ref();
+            let on_this = receiver.and_then(|receiver| receiver.mode.as_ref());
+            if let (Some(mode), true) = (on_this, index == tree.function(function).params.len()) {
+                flows
+                    .modes
+                    .insert((function, index), (mode.node, mode.place.0));
+            }
             // errors #catch-deal-with-it-here
             // The error is the handler's own: nothing else holds it.
             if let (true, Some(param)) = (names.is_handler(function), written) {
@@ -693,6 +702,16 @@ impl Flows {
         let callee = self.callee_of.get(&at);
         let changing = callee.is_some_and(|callee| self.with_changing.contains(callee));
         changing && !self.changed[Callbacks::Read as usize].contains_key(&(function, param))
+    }
+
+    /// Where a function changes what it takes for `parameter`, whatever
+    /// the functions it is passed do: where it gives a field of it a new
+    /// value, or passes it on to a function that does.
+    // objects #interfaces-with-methods
+    pub(crate) fn changes(&self, parameter: Parameter) -> Option<Done> {
+        self.changed[Callbacks::Read as usize]
+            .get(&parameter)
+            .copied()
     }
 
     /// Whether the call that names `callee` changes what `function`,

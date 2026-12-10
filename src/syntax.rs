@@ -538,6 +538,9 @@ pub struct Function {
     pub name: Option<Name>,
     pub is_async: bool,
     pub type_params: Vec<TypeParam>,
+    /// `this` written before the parameters of a method, to say with
+    /// `mut` or `own` what the method does to the object it is called on.
+    pub receiver: Option<Param>,
     pub params: Vec<Param>,
     pub result: Option<ResultType>,
     pub body: FunctionBody,

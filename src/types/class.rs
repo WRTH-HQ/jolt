@@ -74,6 +74,21 @@ impl Classes {
         Some(self.by_statement[self.by_object.get(&object)?].name)
     }
 
+    /// The method named `name` of the class whose type is `object` that
+    /// code outside the class can call, when it has one.
+    pub(super) fn method(&self, object: Object, name: Symbol) -> Option<FunctionId> {
+        let class = &self.by_statement[self.by_object.get(&object)?];
+        let method = class.methods.get(&name).copied();
+        method.filter(|_| !class.private.contains(&name))
+    }
+
+    /// Whether the member named `name` of the class whose type is
+    /// `object` is private.
+    pub(super) fn is_private(&self, object: Object, name: Symbol) -> bool {
+        let class = self.by_object.get(&object);
+        class.is_some_and(|class| self.by_statement[class].private.contains(&name))
+    }
+
     /// The cleanup of the class whose type is `object`, when it is a
     /// class and has one.
     pub(super) fn cleanup(&self, object: Object) -> Option<FunctionId> {
@@ -103,8 +118,9 @@ impl Checker<'_> {
         if let Some(type_param) = class.type_params.first() {
             return self.unbuilt(type_param.name.span, "types with type parameters");
         }
-        if let Some(&first) = class.implements.first() {
-            return self.unbuilt(self.tree.type_span(first), "`implements`");
+        // objects #interfaces-with-methods
+        for &named in &class.implements {
+            self.implements(stmt, named);
         }
         let mut fields: Vec<Field> = Vec::new();
         let mut known = Class {

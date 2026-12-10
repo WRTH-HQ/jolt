@@ -120,6 +120,7 @@ impl Parser<'_> {
             name: None,
             is_async,
             type_params: Vec::new(),
+            receiver: None,
             params,
             result,
             body: FunctionBody::None,

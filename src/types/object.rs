@@ -220,6 +220,14 @@ impl Checker<'_> {
                 let span = self.tree.type_span(extends[0]);
                 self.unbuilt(span, "interfaces that extend another")
             }
+            // objects #interfaces-with-methods
+            ItemKind::Interface { name, members, .. }
+                if members
+                    .iter()
+                    .any(|member| matches!(member.node, TypeMember::Method { .. })) =>
+            {
+                return self.interface_type(*name, members);
+            }
             ItemKind::Interface { members, .. } => self.object_type(members),
             ItemKind::TypeAlias { ty, .. } => self.written_type(*ty),
             _ => Type::Error,
@@ -270,9 +278,24 @@ impl Checker<'_> {
     }
 
     /// The type written as `{ name: T; ... }`, or by the members of an
-    /// `interface`.
+    /// `interface` that has no methods.
     // objects #objects
     pub(super) fn object_type(&mut self, members: &[Placed<TypeMember>]) -> Type {
+        match self.fields_written(members, None) {
+            Some((fields, start)) => Type::Object(self.objects.intern(fields, Listed::Type(start))),
+            None => Type::Error,
+        }
+    }
+
+    /// The fields that `members` write, and where the first is written.
+    /// The methods among them are added to `methods`, where an interface
+    /// collects them. `None` when a member is written in a way that is
+    /// not built.
+    pub(super) fn fields_written(
+        &mut self,
+        members: &[Placed<TypeMember>],
+        mut methods: Option<&mut Vec<(Name, FunctionId)>>,
+    ) -> Option<(Vec<Field>, u32)> {
         let mut fields: Vec<Field> = Vec::new();
         let mut written: Vec<Span> = Vec::new();
         let mut known = true;
@@ -286,6 +309,15 @@ impl Checker<'_> {
                 TypeMember::Field { .. } => {
                     self.unbuilt(member.place.0, "fields whose name is not a plain word");
                     known = false;
+                    continue;
+                }
+                // objects #interfaces-with-methods
+                TypeMember::Method {
+                    name: PropertyName::Name(name),
+                    function,
+                } if methods.is_some() => {
+                    let methods = methods.as_mut().expect("the arm is for an interface");
+                    methods.push((*name, *function));
                     continue;
                 }
                 TypeMember::Method { .. } => {
@@ -329,12 +361,8 @@ impl Checker<'_> {
             });
             written.push(name.span);
         }
-        if known {
-            let start = written.first().map_or(0, |name| name.start);
-            Type::Object(self.objects.intern(fields, Listed::Type(start)))
-        } else {
-            Type::Error
-        }
+        let start = written.first().map_or(0, |name| name.start);
+        known.then_some((fields, start))
     }
 
     fn duplicate_field(&mut self, name: Name, first: Span) {
