@@ -1,0 +1,14 @@
+// concurrency #A: `spawn` inside an `await` calls a held function and leaves it with its owner
+function counter(): () => number {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+
+async function main() {
+  const next = counter();
+  console.log(await spawn(next));
+  console.log(next());
+}

@@ -1,0 +1,14 @@
+// concurrency #starting-tasks: `spawn` takes a function that a variable holds
+function counter(): () => number {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+
+async function main() {
+  const next = counter();
+  const one: number = await spawn(next);
+  console.log(one);
+}
