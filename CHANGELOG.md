@@ -3,6 +3,16 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.26
+
+A value that holds an array can now be compared with `null`, as in `if
+(found !== null)` for a `number[]?`. That makes a `Map` with arrays as its
+values usable, such as a `Map<string, string[]>` of groups, which did not
+compile before.
+
+fix:
+- compare a value that holds an array with null (c326a59)
+
 ## v0.4.25
 
 A part of a string now shares the bytes of the string it is cut from.
