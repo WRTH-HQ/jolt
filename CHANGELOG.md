@@ -3,6 +3,21 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.24
+
+`sort` with a function now works in one buffer, which the runtime makes
+for the call and frees before it returns, and the docs say so. Before,
+each pass of the merge took a new array and every element was copied once
+more at the end; now the elements change places inside the array. What a
+program prints is unchanged.
+
+perf:
+- sort in one buffer, move elements in place (ac57256)
+
+docs:
+- say sort works in one buffer (8d8e5e0)
+- mark sort in one buffer built (bbf4e87)
+
 ## v0.4.23
 
 The docs now state how `Math.round` and `toFixed` round as rules of Jolt's
