@@ -1,0 +1,12 @@
+// concurrency #A: the function of a named task returns the object it took, and the `await` gives it back
+type User = { name: string; age: number };
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const worker = spawn(() => {
+    user.age += 1;
+    return user;
+  });
+  const back: User = await worker;
+  console.log(back.age);
+}
