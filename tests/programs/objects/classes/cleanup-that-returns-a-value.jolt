@@ -1,0 +1,12 @@
+// objects #classes: a cleanup is written to return a value
+class Temp {
+  // error: invalid-cleanup
+  [Symbol.dispose](): number {
+    return 1;
+  }
+}
+
+function main() {
+  const temp = new Temp();
+  console.log(temp);
+}

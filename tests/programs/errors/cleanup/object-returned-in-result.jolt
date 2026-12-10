@@ -1,0 +1,33 @@
+// errors #cleanup: an object returned with `Ok` is cleaned up by the caller that keeps it
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+function open(path: string): Result<Temp, string> {
+  const temp = new Temp(path);
+  if (path === "bad") {
+    return Err("bad path");
+  }
+  return Ok(temp);
+}
+
+function show(path: string): void {
+  const temp = open(path) catch (e) {
+    console.log("failed:", e);
+    return;
+  };
+  console.log("opened", temp.path);
+}
+
+function main() {
+  // prints: removed bad
+  // prints: failed: bad path
+  show("bad");
+  // prints: opened kept
+  // prints: removed kept
+  show("kept");
+}

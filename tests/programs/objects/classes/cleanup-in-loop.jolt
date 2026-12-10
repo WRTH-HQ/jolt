@@ -1,0 +1,27 @@
+// objects #classes: a cleanup runs at the end of each round of a loop, and when `break` or `continue` leaves one
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+function main() {
+  for (let i = 0; i < 4; i++) {
+    const temp = new Temp("round " + i);
+    if (i === 1) {
+      continue;
+    }
+    if (i === 2) {
+      break;
+    }
+    console.log("used", temp.path);
+  }
+  // prints: used round 0
+  // prints: removed round 0
+  // prints: removed round 1
+  // prints: removed round 2
+  // prints: done
+  console.log("done");
+}

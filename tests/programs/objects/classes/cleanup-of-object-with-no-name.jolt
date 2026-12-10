@@ -1,0 +1,25 @@
+// objects #classes: an object with no name is cleaned up once the statement that made it has used it
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+function show(temp: Temp): void {
+  console.log("shown", temp.path);
+}
+
+function main() {
+  // prints: shown passed
+  // prints: removed passed
+  show(new Temp("passed"));
+  // prints: Temp { path: 'printed' }
+  // prints: removed printed
+  console.log(new Temp("printed"));
+  // prints: removed dropped
+  new Temp("dropped");
+  // prints: done
+  console.log("done");
+}

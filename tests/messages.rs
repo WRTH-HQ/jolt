@@ -4404,3 +4404,136 @@ help: wait for it first
 ";
     assert_eq!(found, expected);
 }
+
+// objects #classes
+#[test]
+fn a_cleanup_called_by_hand_says_the_compiler_calls_it() {
+    let found = messages(
+        "\
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log(\"removed\", this.path);
+  }
+}
+
+function main() {
+  const temp = new Temp(\"mine\");
+  temp[Symbol.dispose]();
+}
+",
+    );
+    let expected = "\
+error[cleanup-called]: `[Symbol.dispose]` is called by the compiler, when the object is done with
+  --> main.jolt:11:3
+   |
+11 |   temp[Symbol.dispose]();
+   |   ^^^^^^^^^^^^^^^^^^^^ called here
+   |
+help: remove the call; to clean up earlier, declare the object in a block that ends earlier
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_cleanup_with_a_parameter_says_how_one_is_written() {
+    let found = messages(
+        "\
+class Temp {
+  [Symbol.dispose](force: boolean): void {
+    console.log(force);
+  }
+}
+
+function main() {
+  const temp = new Temp();
+  console.log(temp);
+}
+",
+    );
+    let expected = "\
+error[invalid-cleanup]: `[Symbol.dispose]` cleans up one object, takes nothing and returns nothing, and this one takes a value
+ --> main.jolt:2:20
+  |
+2 |   [Symbol.dispose](force: boolean): void {
+  |                    ^^^^^ not what a cleanup has
+  |
+help: write it as `[Symbol.dispose](): void { ... }`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_cleanup_that_gives_a_field_away_names_where() {
+    let found = messages(
+        "\
+type Log = { lines: string };
+
+class Keeper {
+  log: Log = { lines: \"\" };
+
+  keep(log: Log): void {
+    this.log = log;
+  }
+}
+
+class Session {
+  log: Log = { lines: \"started\" };
+
+  constructor(private keeper: Keeper) {}
+
+  [Symbol.dispose](): void {
+    this.keeper.keep(this.log);
+  }
+}
+
+function main() {
+  const session = new Session(new Keeper());
+  console.log(session.log);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: the cleanup of `Session` gives away what it cleans up, and a cleanup leaves its object whole
+  --> main.jolt:17:22
+   |
+17 |     this.keeper.keep(this.log);
+   |                      ^^^^^^^^ the cleanup of `Session` passes it on here, to a function that keeps it
+   |
+help: the fields are cleaned up once the cleanup returns; to keep what one holds, move a copy of it, with `clone`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn clone_of_an_object_with_a_cleanup_says_why_there_is_none() {
+    let found = messages(
+        "\
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log(\"removed\", this.path);
+  }
+}
+
+function main() {
+  const temp = new Temp(\"one\");
+  const copy = temp.clone();
+  console.log(copy.path);
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a `Temp` has a cleanup, so it has no `clone`
+  --> main.jolt:11:21
+   |
+11 |   const copy = temp.clone();
+   |                     ^^^^^ an object with a cleanup stands for one thing, and is not copied
+";
+    assert_eq!(found, expected);
+}

@@ -1,0 +1,25 @@
+// objects #classes: a cleanup runs when a `return` leaves the block early
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+function check(early: boolean): string {
+  const temp = new Temp("checked");
+  if (early) {
+    return "early";
+  }
+  return "late " + temp.path;
+}
+
+function main() {
+  // prints: removed checked
+  // prints: early
+  console.log(check(true));
+  // prints: removed checked
+  // prints: late checked
+  console.log(check(false));
+}

@@ -1,0 +1,21 @@
+// objects #classes: a cleanup calls a function that can fail and does not handle the error
+function remove(path: string): Result<void, string> {
+  if (path === "") {
+    return Err("no path");
+  }
+  return Ok();
+}
+
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    // error: unused-result
+    remove(this.path);
+  }
+}
+
+function main() {
+  const temp = new Temp("");
+  console.log(temp.path);
+}

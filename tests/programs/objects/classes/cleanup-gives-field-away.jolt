@@ -1,0 +1,26 @@
+// objects #classes: a cleanup moves a field out of the object it cleans up
+type Log = { lines: string };
+
+class Keeper {
+  log: Log = { lines: "" };
+
+  keep(log: Log): void {
+    this.log = log;
+  }
+}
+
+class Session {
+  log: Log = { lines: "started" };
+
+  constructor(private keeper: Keeper) {}
+
+  [Symbol.dispose](): void {
+    // error: moved-out-of-borrow
+    this.keeper.keep(this.log);
+  }
+}
+
+function main() {
+  const session = new Session(new Keeper());
+  console.log(session.log);
+}

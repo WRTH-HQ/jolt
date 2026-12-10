@@ -1,0 +1,20 @@
+// objects #classes: an object that is lent to a function is cleaned up once, where its variable ends
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+function read(temp: Temp): string {
+  return temp.path;
+}
+
+function main() {
+  const temp = new Temp("lent");
+  const second = temp;
+  // prints: lent lent
+  console.log(read(temp), read(second));
+  // prints: removed lent
+}

@@ -1,0 +1,14 @@
+// objects #classes: the code calls a cleanup itself
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+function main() {
+  const temp = new Temp("mine");
+  // error: cleanup-called
+  temp[Symbol.dispose]();
+}

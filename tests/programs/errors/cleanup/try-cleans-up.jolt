@@ -1,0 +1,32 @@
+// errors #cleanup: the early return that `try` makes cleans up what the function holds
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+function open(path: string): Result<Temp, string> {
+  if (path === "") {
+    return Err("no path");
+  }
+  return Ok(new Temp(path));
+}
+
+function copy(from: string, to: string): Result<void, string> {
+  const source = try open(from);
+  const target = try open(to);
+  console.log("copying", source.path, target.path);
+  return Ok();
+}
+
+function main() {
+  // prints: copying a b
+  // prints: removed b
+  // prints: removed a
+  copy("a", "b") catch (e) => console.log("failed:", e);
+  // prints: removed a
+  // prints: failed: no path
+  copy("a", "") catch (e) => console.log("failed:", e);
+}
