@@ -875,9 +875,8 @@ interface Reading {
   it. `findIndex` gives a number that may be `null`, as `indexOf` does,
   and `reduce` takes the value to start from after the function.
 - **`filter` and `find` give the elements a function picks.** `find`
-  gives the first one, or `null`. For an array of numbers or strings
-  `filter` gives a new array. See [a part of an array is a
-  view](#a-part-of-an-array-is-a-view).
+  gives the first one, or `null`. `filter` gives all of them as [a lazy
+  view](#filter-gives-a-lazy-view), which copies nothing.
 - **`join(between)` gives the elements as one string**, with `between`
   or a comma between them. The elements are strings, numbers or
   `boolean`s. An array of anything else has no text to join, and
@@ -1060,13 +1059,43 @@ clear(mut numbers);                        // all of it
   there. `slice` on a `mut` view gives a view, and `mut part.slice(1)`
   gives a smaller `mut` view.
 
-`filter` is older than this rule and still follows the one before it,
-until it is rebuilt on views:
+#### `filter` gives a lazy view
 
-| Called on | Elements | Result of `filter` |
-| --------- | -------- | ------------------ |
-| A variable or field | Numbers, strings, other copied types | A new array, copied |
-| A variable or field | Objects | Not built |
+`filter` picks elements with a function and copies none of them. What it
+gives is a lazy view: the array or the view it was called on, and the
+function. Nothing is allocated, and the function runs when the elements
+are gone through.
+
+```ts
+const adults = users.filter((u) => u.age >= 18);    // nothing runs yet
+for (const u of adults) u.verified = true;          // changes the users in `users`
+console.log(adults.count());                        // how many the function picks now
+const names = users.filter((u) => u.age >= 18).map((u) => u.name);   // string[]
+const kept = adults.clone();                        // User[]: copies, to keep
+```
+
+- **A lazy view is gone through**: with `for...of`, and with `forEach`,
+  `map`, `find`, `some`, `every` and `reduce`, which go through the
+  elements the function picks, each where it is in the array. A number
+  these give their own function counts the elements picked. `count()`
+  gives how many are picked, and `clone()` gives a `T[]` with a copy of
+  each.
+- **It has no `length` and no `[i]`.** Neither is known before the
+  elements are gone through. Both are the compile error
+  `unknown-member`, whose help names `count()` and `clone()`.
+- **The function runs each time the lazy view is gone through**, on the
+  elements as they are then. After `adults` above is made, a user who
+  turns 18 is in it the next time it is gone through.
+- **A lazy view borrows as a view does.** While it is in use the array
+  cannot change in length. It is held by a `const` or used where it is
+  made. It is not stored, returned, passed to a function or printed:
+  each is a compile error whose help offers `.clone()`.
+- **A lazy view is not filtered again.** `xs.filter(a).filter(b)` is a
+  compile error, whose help is to put both tests in one function:
+  `xs.filter((x) => a(x) && b(x))`.
+- **A `const` holds a lazy view of an array or a view that has a name.**
+  The function is one written in the call, a declared function or a
+  parameter.
 
 A view is the same thing `buffer.view(a, b)` gives (see
 [low-level programming](low-level.md)).
