@@ -1,0 +1,17 @@
+// ownership #3: a function returns a result that can be a part of an object it made for the call
+type User = { name: string; age: number };
+
+function older(a: User, b: User): User {
+  return a.age > b.age ? a : b;
+}
+
+function best(a: User): User {
+  const top = older({ name: "Mine", age: 9 }, a);
+  // error: moved-out-of-borrow
+  return top;
+}
+
+function main() {
+  const ann: User = { name: "Ann", age: 3 };
+  console.log(best(ann).name);
+}

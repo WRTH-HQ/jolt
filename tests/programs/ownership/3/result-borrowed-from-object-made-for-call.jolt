@@ -1,0 +1,14 @@
+// ownership #3: an object made for a call is kept as long as the name that borrows from it
+type User = { name: string; age: number };
+
+function older(a: User, b: User): User {
+  return a.age > b.age ? a : b;
+}
+
+function main() {
+  const bea: User = { name: "Bea", age: 4 };
+  const top = older({ name: "Made" + "!", age: 9 }, bea);
+  top.age += 1;
+  // prints: Made! 10
+  console.log(top.name, top.age);
+}

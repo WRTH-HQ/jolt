@@ -1,0 +1,17 @@
+// concurrency #A: an `async` function returns what another function gave it as a borrow
+type User = { name: string; age: number };
+
+function older(a: User, b: User): User {
+  return a.age > b.age ? a : b;
+}
+
+async function oldest(a: User, b: User): Promise<User> {
+  // error: moved-out-of-borrow
+  return older(a, b);
+}
+
+async function main() {
+  const ann: User = { name: "Ann", age: 3 };
+  const bea: User = { name: "Bea", age: 4 };
+  console.log((await oldest(ann, bea)).name);
+}
