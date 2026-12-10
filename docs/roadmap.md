@@ -247,10 +247,9 @@ moves or is passed. A function that changes what it is passed is not
 passed an object picked between a new one and a named one, or between two
 types, and an object lent as a wider type is not changed by a later
 argument of the same call. Printing an object, or comparing one, together
-with a value that changes it is not built. Not built either are a borrow
-of an object that was made for the call, a returned parameter that has a
-default, a name for an object outside every function, and a mode on `this`
-or on a function type.
+with a value that changes it is not built. Not built either are a
+returned parameter that has a default, a name for an object outside every
+function, and a mode on `this` or on a function type.
 Spreading an object, passing one with extra fields and interfaces with
 methods are not built either.
 
@@ -273,17 +272,16 @@ A function that returns a borrow is passed only where its result is not
 used, and a callback is used only by the function that was passed it, not
 by a closure inside that function and not as a value to keep.
 
-Of the tasks, the checker reads `async` functions declared at the top of a
-file, `async` closures called by their name, `Promise<T>` and
-`Promise<T>?` on a parameter, a result or a variable, `await`, and `spawn`
-with a function written in place, a closure, a declared function or a
-function that a variable holds. Not
+Of the tasks, the checker reads `async` functions, `async` closures called
+by their name, `Promise<T>` and `Promise<T>?` on a parameter, a result or
+a variable, `await`, and `spawn` with a function written in place, a
+closure, a declared function or a function that a variable or a call
+gives. Not
 built are `Promise.all` and the other ways to wait for several tasks, and
 with them rule B, which is about tasks that run at the same time: both
 wait for arrays. Not built either are an `async` function or closure used
-as a value or one that returns a borrow, a promise in a field, a function
-passed to a task that no `await` waits for, and `spawn` with a function
-that a call returns. Nothing runs a task: `jolt build` and `jolt run` say
+as a value, a promise in a field, and a function passed to a task that no
+`await` waits for. Nothing runs a task: `jolt build` and `jolt run` say
 so for a file that has one.
 
 A module-level `const` is built from literals, operators and the constants
