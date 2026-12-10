@@ -1,0 +1,11 @@
+// ownership #6: a number that a kept function changes is the function's own
+function main() {
+  let count = 0;
+  let bump = () => {
+    count += 1;
+    return count;
+  };
+  // error: used-after-move
+  console.log(count);
+  console.log(bump());
+}

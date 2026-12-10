@@ -1,0 +1,9 @@
+// ownership #6: the function that a call returns is called where it stands
+function adder(by: number): (n: number) => number {
+  return (n: number) => n + by;
+}
+
+function main() {
+  // prints: 5
+  console.log(adder(2)(3));
+}

@@ -1,0 +1,14 @@
+// ownership #6: a function that a `let` takes is kept and can be replaced
+function double(n: number): number {
+  return n * 2;
+}
+
+function main() {
+  const base = 10;
+  let change = (n: number) => n + base;
+  // prints: 11
+  console.log(change(1));
+  change = double;
+  // prints: 8
+  console.log(change(4));
+}

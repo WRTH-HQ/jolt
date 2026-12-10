@@ -1,0 +1,7 @@
+// ownership #6: a closure declared with a type gets its parameter types from it
+function main() {
+  const base = 10;
+  const add: (a: number, b: number) => number = (a, b) => a + b + base;
+  // prints: 13
+  console.log(add(1, 2));
+}

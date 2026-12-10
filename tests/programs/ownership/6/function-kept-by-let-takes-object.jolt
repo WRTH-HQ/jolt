@@ -1,0 +1,13 @@
+// ownership #6: a function that a `let` takes owns the object it uses
+type User = { name: string; age: number };
+
+function main() {
+  const user: User = { name: "Ann", age: 3 };
+  let grow = () => {
+    user.age += 1;
+    return user.age;
+  };
+  // error: used-after-move
+  console.log(user.age);
+  console.log(grow());
+}

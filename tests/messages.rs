@@ -3435,3 +3435,96 @@ help: work this value out in a `const` on the line before
 ";
     assert_eq!(found, expected);
 }
+
+// ownership #6
+#[test]
+fn a_kept_function_has_its_own_number() {
+    let found = messages(
+        "\
+function main() {
+  let count = 0;
+  let bump = () => {
+    count += 1;
+    return count;
+  };
+  console.log(count);
+  console.log(bump());
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `count` is used after it moved into the function that `bump` holds
+ --> main.jolt:7:15
+  |
+3 |   let bump = () => {
+  |              ------- `count` moves here
+ ...
+7 |   console.log(count);
+  |               ^^^^^ used after the move
+  |
+help: the function that is kept has its own `count` from here: have a call of it return the value, or keep a copy in a `const` before the function is kept
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_closure_replaces_a_borrowed_variable() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function main() {
+  let user: User = { name: \"Ann\", age: 3 };
+  const first = user;
+  const reset = () => {
+    user = { name: \"Bea\", age: 4 };
+  };
+  reset();
+  console.log(first.name);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `user` is given a new value by `reset` while `first` borrows it
+  --> main.jolt:9:3
+   |
+ 5 |   const first = user;
+   |                 ---- `first` borrows `user` here
+  ...
+ 7 |     user = { name: \"Bea\", age: 4 };
+   |     ---- `reset` replaces it here
+  ...
+ 9 |   reset();
+   |   ^^^^^ called here
+10 |   console.log(first.name);
+   |               ---------- `first` is used here
+   |
+help: to keep `first` apart from `user`, declare it with a copy
+   |
+ 5 |   const first = user.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #6
+#[test]
+fn a_closure_is_declared_with_a_type_it_fits() {
+    let found = messages(
+        "\
+function main() {
+  const label: (n: number) => string = (n) => n + 1;
+  console.log(label(1));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `(number) => string`, found a `(number) => number`
+ --> main.jolt:2:40
+  |
+2 |   const label: (n: number) => string = (n) => n + 1;
+  |                --------------------- declared as a `(number) => string` here
+  |                                        ^^^^^^^^^^^^ this gives a `number`, and the call needs a `string`
+";
+    assert_eq!(found, expected);
+}

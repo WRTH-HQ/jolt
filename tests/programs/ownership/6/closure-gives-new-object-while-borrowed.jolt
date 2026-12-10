@@ -1,0 +1,13 @@
+// ownership #6: a closure gives a variable a new object while a second name borrows the old one
+type User = { name: string; age: number };
+
+function main() {
+  let user: User = { name: "Ann", age: 3 };
+  const first = user;
+  const reset = () => {
+    user = { name: "Bea", age: 4 };
+  };
+  // error: borrowed-while-changed
+  reset();
+  console.log(first.name);
+}

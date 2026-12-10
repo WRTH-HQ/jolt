@@ -1,0 +1,12 @@
+// ownership #6: what a closure returns is borrowed from the variable it uses
+type User = { name: string; age: number };
+
+function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const get = () => user;
+  get().age += 1;
+  const same = get();
+  same.age += 1;
+  // prints: 5
+  console.log(user.age);
+}
