@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.9
+
+A type parameter can now extend an interface or an object type, as in
+`function larger<T extends Shape>(a: T, b: T): T`. Inside the function a
+value of type `T` has the fields and methods that type names, a call is
+checked to use `T` with a type that has them, and what the function
+returns keeps the type the call passed.
+
+feat:
+- let a type parameter extend an interface (c5ed6d3)
+
+test:
+- cover extends on a type parameter (a3ba21a)
+
+docs:
+- what extends gives a type parameter (b32749c)
+- mark extends on type parameters built (2acefb1)
+
 ## v0.3.8
 
 A function can now have type parameters, as in `function
