@@ -1,0 +1,35 @@
+// `std/fs`: files, read and written whole.
+
+declare function jolt_fs_read(path: string): string?;
+declare function jolt_fs_write(path: string, text: string): boolean;
+declare function jolt_fs_exists(path: string): boolean;
+declare function jolt_fs_error(): string;
+
+// What went wrong with a file: the path that was asked for, and what the
+// system said about it.
+export class IoError {
+  constructor(public path: string, public message: string) {}
+}
+
+// The whole of a file as a string. An error for a file that cannot be
+// read, or that holds something other than text.
+export function readFile(path: string): Result<string, IoError> {
+  const text = jolt_fs_read(path);
+  if (text === null) {
+    return Err(new IoError(path, jolt_fs_error()));
+  }
+  return Ok(text);
+}
+
+// Makes the file at `path` hold `text` and nothing else.
+export function writeFile(path: string, text: string): Result<void, IoError> {
+  if (!jolt_fs_write(path, text)) {
+    return Err(new IoError(path, jolt_fs_error()));
+  }
+  return Ok();
+}
+
+// Whether there is a file or a folder at `path`.
+export function exists(path: string): boolean {
+  return jolt_fs_exists(path);
+}

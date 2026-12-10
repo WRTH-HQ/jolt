@@ -29,26 +29,45 @@ pub enum BuildError {
     Failed(String),
 }
 
-/// The part of the library that is written in Jolt. It is read after
+/// The part of the library that is written in Jolt, one module after
+/// another: the name a program imports each by, and its text. The one
+/// with no name holds the methods of arrays. The library is read after
 /// every file, as if the file ended with it.
-const LIBRARY: &str = include_str!("../library/array.jolt");
+const LIBRARY: &[(&str, &str)] = &[
+    ("", include_str!("../library/array.jolt")),
+    ("std/fs", include_str!("../library/fs.jolt")),
+];
 
-/// `source` with the library after it, and where in the text the library
-/// starts.
-fn with_library(source: &SourceFile) -> (SourceFile, u32) {
-    let own = source.text();
-    let whole = SourceFile::new(source.path().to_owned(), format!("{own}\n{LIBRARY}"));
+/// Where a file ends and each module of the library starts in the text
+/// that is read as a whole.
+struct Libraries {
+    file_end: u32,
+    modules: Vec<(&'static str, u32)>,
+}
+
+/// `source` with the library after it, and where each part starts.
+fn with_library(source: &SourceFile) -> (SourceFile, Libraries) {
+    let mut whole = source.text().to_owned();
+    let file_end = whole.len() as u32;
+    let mut modules = Vec::new();
+    for &(name, text) in LIBRARY {
+        whole.push('\n');
+        modules.push((name, whole.len() as u32));
+        whole.push_str(text);
+    }
+    let whole = SourceFile::new(source.path().to_owned(), whole);
     let whole = whole.expect("a file leaves room for the library");
-    (whole, own.len() as u32)
+    (whole, Libraries { file_end, modules })
 }
 
 /// Everything wrong with `source`, in the order it is written. A file that
 /// cannot be read as Jolt gets its syntax errors only.
 pub fn check(source: &SourceFile) -> Vec<Diagnostic> {
-    let (whole, library_from) = with_library(source);
-    nesting::with_room(|| match checked(&whole, library_from) {
+    let (whole, libraries) = with_library(source);
+    let file_end = libraries.file_end;
+    nesting::with_room(|| match checked(&whole, libraries) {
         Ok(_) => Vec::new(),
-        Err(diagnostics) => of_file(diagnostics, library_from),
+        Err(diagnostics) => of_file(diagnostics, file_end),
     })
 }
 
@@ -58,9 +77,10 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
 }
 
 fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
-    let (whole, library_from) = with_library(source);
-    let (tree, names, types, ownership, constants) = checked(&whole, library_from)
-        .map_err(|diagnostics| BuildError::Rejected(of_file(diagnostics, library_from)))?;
+    let (whole, libraries) = with_library(source);
+    let file_end = libraries.file_end;
+    let (tree, names, types, ownership, constants) = checked(&whole, libraries)
+        .map_err(|diagnostics| BuildError::Rejected(of_file(diagnostics, file_end)))?;
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
@@ -92,21 +112,22 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
 
 type Checked = (Tree, Names, Types, Ownership, Constants);
 
-/// `diagnostics` as the file's own text shows them: the library starts
-/// at `library_from`, and a place in it is not a place in the file.
-fn of_file(diagnostics: Vec<Diagnostic>, library_from: u32) -> Vec<Diagnostic> {
-    let within = |diagnostic: Diagnostic| diagnostic.within(library_from);
+/// `diagnostics` as the file's own text shows them: the file ends at
+/// `file_end`, and a place in the library after it is not a place in the
+/// file.
+fn of_file(diagnostics: Vec<Diagnostic>, file_end: u32) -> Vec<Diagnostic> {
+    let within = |diagnostic: Diagnostic| diagnostic.within(file_end);
     diagnostics.into_iter().map(within).collect()
 }
 
-/// Takes `source`, a file with the library after it from `library_from`
-/// on, through every check.
-fn checked(source: &SourceFile, library_from: u32) -> Result<Checked, Vec<Diagnostic>> {
+/// Takes `source`, a file with the `libraries` after it, through every
+/// check.
+fn checked(source: &SourceFile, libraries: Libraries) -> Result<Checked, Vec<Diagnostic>> {
     let mut parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
     }
-    parsed.tree.set_library_from(library_from);
+    parsed.tree.set_libraries(libraries.modules);
     let mut methods = flow::Methods::new();
     // types #arrays-map-and-set
     let mut effects = flow::Effects::new();

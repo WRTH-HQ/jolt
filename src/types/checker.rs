@@ -8,8 +8,8 @@ use crate::flow::{Effects, Flows, Methods};
 use crate::names::{Generic, Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
-    self, Expr, ExprId, FunctionBody, FunctionId, FunctionKind, Item, ItemKind, Pattern, Stmt,
-    StmtId, Symbol, Tree, TypeId,
+    self, Expr, ExprId, FunctionBody, FunctionId, FunctionKind, Import, ImportNames, Item,
+    ItemKind, Pattern, Stmt, StmtId, Symbol, Tree, TypeId,
 };
 
 use super::array::Arrays;
@@ -804,6 +804,10 @@ impl Checker<'_> {
         for &stmt in self.tree.root() {
             match self.tree.stmt(stmt) {
                 Stmt::Item(item) => self.module_item(stmt, item),
+                // projects #the-standard-library
+                // The names an import takes from a module of the library
+                // are the names of what that module declares.
+                Stmt::Import(import) if self.is_from_library(import) => {}
                 Stmt::Import(_) => {
                     self.unbuilt(self.tree.stmt_span(stmt), "imports");
                 }
@@ -827,6 +831,15 @@ impl Checker<'_> {
                 declared: false,
                 function,
             } => self.function(*function),
+            // projects #the-standard-library
+            // The library declares the functions of the runtime it
+            // calls, which have no body to check.
+            ItemKind::Function {
+                declared: true,
+                function,
+            } if self.tree.is_library(*function) => {
+                self.signature(*function);
+            }
             ItemKind::TypeAlias { name, .. }
             | ItemKind::Interface { name, .. }
             | ItemKind::Enum { name, .. } => {
@@ -839,6 +852,15 @@ impl Checker<'_> {
             ItemKind::Variable { .. } => {}
             _ => self.unbuilt_item(item),
         }
+    }
+
+    /// Whether `import` takes names from a module of the library.
+    // projects #the-standard-library
+    fn is_from_library(&self, import: &Import) -> bool {
+        let source = self.tree.text(import.source);
+        let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
+        let is_named = matches!(import.names, ImportNames::Named(_));
+        is_named && self.tree.libraries().any(|library| library == source)
     }
 
     /// Reports a declaration the checker does not handle. Uses of its name

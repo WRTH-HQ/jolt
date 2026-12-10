@@ -104,9 +104,11 @@ pub struct Tree {
     /// How many functions the file had as it was read, once a copy has
     /// been added after them.
     read_functions: Option<usize>,
-    /// Where the text of the library starts, when the file was read with
-    /// the library after it.
-    library_from: Option<u32>,
+    /// The modules of the library, when the file was read with the
+    /// library after it: the name each is imported by and where its text
+    /// starts, in the order they are written. The one with no name holds
+    /// the methods of the types the language has.
+    libraries: Vec<(&'static str, u32)>,
     /// For each class, how much of the tree there was before it and
     /// after its end: its nodes are the ones in between.
     class_extents: HashMap<StmtId, (TreeLength, TreeLength)>,
@@ -222,19 +224,30 @@ impl Tree {
         self.symbol_ids[name]
     }
 
-    /// Notes that everything written from `offset` on is the library, and
-    /// not the file itself.
-    pub fn set_library_from(&mut self, offset: u32) {
-        self.library_from = Some(offset);
+    /// Notes that the file ends where the first of `libraries` starts:
+    /// each is a module of the library, by its name and where its text
+    /// starts.
+    pub fn set_libraries(&mut self, libraries: Vec<(&'static str, u32)>) {
+        self.libraries = libraries;
+    }
+
+    /// The name of the module of the library that is written at `offset`.
+    /// `None` for a place in the file itself.
+    pub fn library_at(&self, offset: u32) -> Option<&'static str> {
+        let mut libraries = self.libraries.iter().rev();
+        let found = libraries.find(|(_, from)| offset >= *from);
+        found.map(|&(name, _)| name)
+    }
+
+    /// The names of the modules of the library.
+    pub fn libraries(&self) -> impl Iterator<Item = &'static str> {
+        self.libraries.iter().map(|&(name, _)| name)
     }
 
     /// Whether `function` is a function of the library, or a copy of one.
     pub fn is_library(&self, function: FunctionId) -> bool {
         let name = self.function(function).name;
-        match (self.library_from, name) {
-            (Some(from), Some(name)) => name.span.start >= from,
-            _ => false,
-        }
+        name.is_some_and(|name| self.library_at(name.span.start).is_some())
     }
 
     /// The statements at the top of the file, in order.

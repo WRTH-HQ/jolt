@@ -40,15 +40,64 @@ struct Resolver<'t> {
 
 impl Resolver<'_> {
     fn module(&mut self) {
-        let root = self.tree.root();
+        let tree = self.tree;
+        let module_of = |stmt: &StmtId| tree.library_at(tree.stmt_span(*stmt).start);
+        // projects #the-standard-library
+        // Each module of the library is read on its own, before the file:
+        // an import of the file names what one of them exports.
+        for library in tree.libraries() {
+            let written = tree.root().iter().copied();
+            let stmts: Vec<StmtId> = written
+                .filter(|stmt| module_of(stmt) == Some(library))
+                .collect();
+            self.scopes.push();
+            self.declare_ahead(&stmts);
+            for &stmt in &stmts {
+                self.export(library, stmt);
+                self.at_top_level = true;
+                self.stmt(stmt);
+            }
+            self.scopes.pop();
+        }
+        let written = tree.root().iter().copied();
+        let own: Vec<StmtId> = written.filter(|stmt| module_of(stmt).is_none()).collect();
         self.scopes.push();
-        self.declare_ahead(root);
-        for &stmt in root {
+        self.declare_ahead(&own);
+        for &stmt in &own {
             self.check_top_level(stmt);
             self.at_top_level = true;
             self.stmt(stmt);
         }
         self.scopes.pop();
+    }
+
+    /// Notes what `stmt`, a statement at the top of the module `library`
+    /// of the library, exports under its name.
+    // projects #the-standard-library
+    fn export(&mut self, library: &'static str, stmt: StmtId) {
+        let Stmt::Item(item) = self.tree.stmt(stmt) else {
+            return;
+        };
+        if !item.exported {
+            return;
+        }
+        let (name, value, ty) = match &item.kind {
+            ItemKind::Function { function, .. } => {
+                let Some(name) = self.tree.function(*function).name else {
+                    return;
+                };
+                (name, Some(Definition::Function(*function)), None)
+            }
+            ItemKind::Class(Class { name, .. }) | ItemKind::Enum { name, .. } => {
+                let ty = TypeDefinition::Item(stmt);
+                (*name, Some(Definition::Item(stmt)), Some(ty))
+            }
+            ItemKind::Interface { name, .. } | ItemKind::TypeAlias { name, .. } => {
+                (*name, None, Some(TypeDefinition::Item(stmt)))
+            }
+            ItemKind::Variable { .. } => return,
+        };
+        self.names.export(library, name.symbol, (value, ty));
     }
 
     // projects #modules
@@ -126,7 +175,10 @@ impl Resolver<'_> {
             // types #arrays-map-and-set
             // A function of the library is reached as a method of an
             // array, and by no name of the module.
-            ItemKind::Function { function, .. } if self.tree.is_library(*function) => {
+            ItemKind::Function { function, .. }
+                if self.tree.is_library(*function)
+                    && self.tree.function(*function).receiver.is_some() =>
+            {
                 if let Some(name) = self.tree.function(*function).name {
                     self.names.add_array_method(name.symbol, *function);
                 }
@@ -167,6 +219,38 @@ impl Resolver<'_> {
     }
 
     fn declare_import(&mut self, stmt: StmtId, import: &Import) {
+        // projects #the-standard-library
+        // A name imported from a module of the library is a name for
+        // what that module declares.
+        let source = self.tree.text(import.source);
+        let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
+        let library = self.tree.libraries().find(|&library| library == source);
+        if let (Some(library), ImportNames::Named(names)) = (library, &import.names) {
+            self.names.import(library);
+            for imported in names {
+                let named = imported.alias.unwrap_or(imported.name);
+                match self.names.exported(library, imported.name.symbol) {
+                    Some((value, ty)) => {
+                        if let Some(value) = value {
+                            self.declare(named, value, true);
+                        }
+                        if let Some(ty) = ty {
+                            self.declare_type(named, ty);
+                        }
+                    }
+                    None => {
+                        let text = self.tree.text(imported.name.symbol);
+                        self.names.diagnostics.push(Diagnostic::new(
+                            ErrorName::UnknownName,
+                            format!("`{library}` has no `{text}`"),
+                            imported.name.span,
+                            format!("not exported by `{library}`"),
+                        ));
+                    }
+                }
+            }
+            return;
+        }
         let mut declare = |name: Name| {
             self.declare(name, Definition::Item(stmt), true);
             self.declare_type(name, TypeDefinition::Item(stmt));

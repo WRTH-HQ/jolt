@@ -8,6 +8,7 @@ mod array;
 mod bug;
 mod closure;
 mod console;
+mod fs;
 mod integer;
 mod math;
 mod memory;
@@ -39,6 +40,7 @@ pub use number::jolt_number_power;
 pub fn number_text(value: f64) -> String {
     number::text(value)
 }
+pub use fs::{jolt_fs_error, jolt_fs_exists, jolt_fs_read, jolt_fs_write};
 pub use math::{
     jolt_math_acos, jolt_math_asin, jolt_math_atan, jolt_math_atan2, jolt_math_cbrt,
     jolt_math_hypot, jolt_math_random, jolt_math_round, jolt_math_sign, jolt_math_tan,

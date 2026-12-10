@@ -7,7 +7,9 @@ use crate::evaluate::Value;
 use crate::literal;
 use crate::names::{Definition, Global};
 use crate::source::Span;
-use crate::syntax::{Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, PostfixOp, UnaryOp};
+use crate::syntax::{
+    Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, PostfixOp, UnaryOp,
+};
 use crate::types::{EnumValue, Start, Type};
 
 use super::generator::{Built, Generator};
@@ -801,6 +803,10 @@ impl<'ctx> Generator<'ctx, '_> {
         args: &[Argument],
         receiver: Option<ExprId>,
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        // projects #the-standard-library
+        if matches!(self.tree.function(function).body, FunctionBody::None) {
+            return self.runtime_called(id, function, args);
+        }
         let result = self.called_on(function, args, receiver)?;
         // ownership #3
         // The value of a borrowed result is a copy that holds its own

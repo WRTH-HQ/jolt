@@ -3,11 +3,12 @@
 //! `NaN`, `Infinity` and what `Number` tells about a number.
 // types #numbers
 
+use inkwell::types::BasicMetadataTypeEnum;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue};
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 use crate::library;
-use crate::syntax::{Argument, ExprId, Name};
+use crate::syntax::{Argument, ExprId, FunctionId, Name};
 use crate::types::Type;
 
 use super::bug::Bug;
@@ -78,6 +79,95 @@ impl<'ctx> Generator<'ctx, '_> {
         let text = self.new_text()?;
         self.write(self.runtime.text_add, &[text.into()], value, ty)?;
         self.finish(text)
+    }
+
+    /// Writes the call `id` of `function`, which the library declares and
+    /// the runtime has under the same name. A string goes in as its
+    /// address and its size, a number as it is and a `boolean` as a byte.
+    /// A string, or one that may be `null`, comes back through a place
+    /// the runtime writes it to, after the arguments.
+    // projects #the-standard-library
+    pub(super) fn runtime_called(
+        &mut self,
+        id: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let byte = self.context.i8_type();
+        let mut given = Vec::new();
+        let mut held = Vec::new();
+        let mut passed: Vec<BasicMetadataValueEnum> = Vec::new();
+        let mut taken: Vec<BasicMetadataTypeEnum> = Vec::new();
+        for argument in args {
+            let ty = self.types.used_as(argument.value);
+            let value = self.value(argument.value)?;
+            held.push((value, ty));
+            match ty {
+                Type::String => {
+                    passed.extend(self.string_parts(value)?);
+                    taken.push(pointer.into());
+                    taken.push(self.size_type.into());
+                }
+                Type::Boolean => {
+                    let value = value.into_int_value();
+                    let value = self.builder.build_int_z_extend(value, byte, "byte")?;
+                    passed.push(value.into());
+                    taken.push(byte.into());
+                }
+                _ => {
+                    passed.push(value.into());
+                    taken.push(self.llvm_type(ty).into());
+                }
+            }
+            given.push(ty);
+        }
+        let result = self.types.of(id);
+        let gives_string = matches!(result, Type::String | Type::Optional(_));
+        let place = match gives_string {
+            true => {
+                let place = self.room(result)?;
+                passed.push(place.into());
+                taken.push(pointer.into());
+                Some(place)
+            }
+            false => None,
+        };
+        let signature = match result {
+            Type::Number => self.context.f64_type().fn_type(&taken, false),
+            Type::Boolean => byte.fn_type(&taken, false),
+            _ => self.context.void_type().fn_type(&taken, false),
+        };
+        let name = self.tree.function(function).name;
+        let name = name.expect("a function the library declares has a name");
+        let name = self.tree.text(name.symbol);
+        let declared = self.module.get_function(name);
+        let declared = declared.unwrap_or_else(|| self.module.add_function(name, signature, None));
+        let call = self.builder.build_call(declared, &passed, "")?;
+        for (value, ty) in held {
+            self.release(value, ty)?;
+        }
+        let value = match (result, place) {
+            (_, Some(place)) => {
+                let llvm = self.llvm_type(result);
+                Some(self.builder.build_load(llvm, place, "given")?)
+            }
+            (Type::Boolean, None) => {
+                let answer = call
+                    .try_as_basic_value()
+                    .expect_basic("the runtime answers with a byte");
+                let zero = byte.const_zero();
+                let answer = self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    answer.into_int_value(),
+                    zero,
+                    "answer",
+                )?;
+                Some(answer.into())
+            }
+            (_, None) => call.try_as_basic_value().basic(),
+        };
+        Ok(value)
     }
 
     /// Writes `process.argv`, the expression `id`: a new array with what

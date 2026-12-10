@@ -23,6 +23,14 @@ pub struct JoltString {
 }
 
 impl JoltString {
+    /// What a `string?` holds for `null`: a string with no address.
+    pub(crate) fn null() -> Self {
+        Self {
+            start: ptr::null(),
+            length: 0,
+        }
+    }
+
     /// Which of two live strings comes first, the lower code point
     /// deciding.
     pub(crate) fn compare(&self, other: &Self) -> cmp::Ordering {

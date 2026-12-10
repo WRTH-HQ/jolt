@@ -24,6 +24,10 @@ pub struct Variable {
     pub is_result: bool,
 }
 
+/// What a module of the library exports under one name: the value and
+/// the type the name stands for.
+pub(super) type Exported = (Option<Definition>, Option<TypeDefinition>);
+
 /// What a name in an expression refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Definition {
@@ -194,6 +198,13 @@ pub struct Names {
     /// array, by name.
     // types #arrays-map-and-set
     array_methods: HashMap<Symbol, FunctionId>,
+    /// What each module of the library exports under a name: a value, a
+    /// type, or both.
+    // projects #the-standard-library
+    exports: HashMap<(&'static str, Symbol), Exported>,
+    /// The modules of the library that the file imports from.
+    // projects #the-standard-library
+    imported: HashSet<&'static str>,
     /// The variable that the `(e)` of each `catch` declares, by the
     /// expression the `catch` is the end of.
     // errors #catch-deal-with-it-here
@@ -400,6 +411,13 @@ impl Names {
     // objects #classes
     pub fn class_around(&self, function: FunctionId) -> Option<StmtId> {
         self.inside_class.get(&function).copied()
+    }
+
+    /// Whether the file imports from the module of the library named
+    /// `library`.
+    // projects #the-standard-library
+    pub fn imports(&self, library: &str) -> bool {
+        self.imported.contains(library)
     }
 
     /// The function of the library that a call of the method `name` on an
@@ -646,6 +664,18 @@ impl Names {
 
     pub(super) fn write_in_class(&mut self, function: FunctionId, class: StmtId) {
         self.inside_class.insert(function, class);
+    }
+
+    pub(super) fn export(&mut self, library: &'static str, name: Symbol, exported: Exported) {
+        self.exports.insert((library, name), exported);
+    }
+
+    pub(super) fn exported(&self, library: &'static str, name: Symbol) -> Option<Exported> {
+        self.exports.get(&(library, name)).copied()
+    }
+
+    pub(super) fn import(&mut self, library: &'static str) {
+        self.imported.insert(library);
     }
 
     pub(super) fn add_array_method(&mut self, name: Symbol, function: FunctionId) {

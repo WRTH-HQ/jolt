@@ -626,6 +626,20 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 .iter()
                 .any(|&outer| function == outer || tree.is_inside(function, outer))
         });
+        // projects #the-standard-library
+        // A function of the runtime has no body to compile, and a module
+        // of the library that the file does not import is left out.
+        let functions = functions.filter(|&function| {
+            let body_at = match tree.function(function).body {
+                FunctionBody::None => return false,
+                FunctionBody::Block(body) => tree.stmt_span(body).start,
+                FunctionBody::Expr(body) => tree.expr_span(body).start,
+            };
+            match tree.library_at(body_at) {
+                Some(library) => library.is_empty() || self.names.imports(library),
+                None => true,
+            }
+        });
         let functions: Vec<FunctionId> = functions.collect();
         // Every function is declared before any body is written, so a call
         // can name a function that comes later in the file.
