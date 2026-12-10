@@ -108,7 +108,7 @@ let total = 0;                              // a number: nothing asks for an int
   `1e+21` up and from `1e-7` down. `console.log(0.1 + 0.2)` prints
   `0.30000000000000004`.
 - **`%` and `**` on a `number` give what they give in JavaScript.** `-7 %
-  3` is `-1`, and `1 ** NaN` is `NaN`.
+  3` is `-1`, and `1 ** Number.NaN` is `NaN`.
 - **`**` on two integers gives an integer.** A power below zero stops the
   program, because the answer is not a whole number.
 - **Integer overflow is always checked.** `+`, `-`, `*`, `**`, `++`, `--`
@@ -155,9 +155,13 @@ console.log(gain);                // 0.1
   `0` for an empty string and `NaN` for text that is no number, and the
   other two read `"42px"` as `42`: a failure there is a value that looks
   like a number.
-- `Number.isNaN(n)`, `Number.isFinite(n)` and `Number.isInteger(n)` ask
-  about a number what their names say. `NaN` and `Infinity` are written
-  as in JavaScript.
+- **The numbers that `/` gives for a division by zero have names under
+  `Number`**: `Number.NaN`, `Number.POSITIVE_INFINITY` and
+  `Number.NEGATIVE_INFINITY`. Printed, they are `NaN`, `Infinity` and
+  `-Infinity`. `NaN` and `Infinity` are no names on their own: written so,
+  each is the compile error `unknown-name`, whose help gives the name to
+  write. `Number.isNaN(n)`, `Number.isFinite(n)` and `Number.isInteger(n)`
+  ask about a number what their names say.
 - **A value becomes text with `String(value)`, `value.toString()` or a
   template string**, for a number, a `boolean` and a string.
   `n.toFixed(2)` writes a number with two digits after the point, rounded
