@@ -924,9 +924,14 @@ total(numbers);                              // 15: an array is given as a view 
 - **A view has `length`, `[i]`, `for...of`, `slice` and `clone()`.**
   `[i]` and `for...of` give each element where it is in the array.
   `slice` gives a smaller view of the same array. `clone()` gives a `T[]`
-  that holds copies and has nothing to do with the array any more. The
-  methods that change an array, such as `push`, `pop` and `sort`, are no
-  methods of a view: a call of one is the compile error `unknown-member`.
+  that holds copies and has nothing to do with the array any more.
+- **A view has the methods of an array that only read**, and each does
+  on a view what it does on an array: `at`, `includes`, `indexOf`,
+  `lastIndexOf`, `join`, `forEach`, `map`, `some`, `every`, `findIndex`
+  and `reduce`, with `filter` and `find` as an array has them. A number
+  they give or take counts from the start of the view. The methods that
+  change an array, such as `push`, `pop` and `sort`, are no methods of a
+  view: a call of one is the compile error `unknown-member`.
 - **A view borrows the array.** While the view is in use, the array
   cannot change in length, be given a new value or be moved: `push`,
   `pop`, `shift` and `unshift` on it are the compile error
