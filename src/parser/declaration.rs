@@ -77,6 +77,7 @@ impl Parser<'_> {
                 .tree
                 .add_stmt(Stmt::ExportList { names, source }, self.span_from(start));
         }
+        let before = self.tree.length();
         let kind = match self.peek().kind {
             TokenKind::Keyword(Keyword::Const | Keyword::Let) => self.parse_variable(),
             TokenKind::Keyword(Keyword::Function) => self.parse_function_item(false, false),
@@ -96,13 +97,17 @@ impl Parser<'_> {
                 return self.tree.add_stmt(Stmt::Error, self.span_from(start));
             }
         };
+        let is_class = matches!(kind, ItemKind::Class(_));
         let item = Item {
             attributes,
             exported,
             kind,
         };
-        self.tree
-            .add_stmt(Stmt::Item(Box::new(item)), self.span_from(start))
+        let item = Stmt::Item(Box::new(item));
+        if is_class {
+            return self.tree.add_class(item, self.span_from(start), before);
+        }
+        self.tree.add_stmt(item, self.span_from(start))
     }
 
     fn parse_variable(&mut self) -> ItemKind {

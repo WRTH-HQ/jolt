@@ -104,6 +104,12 @@ pub struct Tree {
     /// How many functions the file had as it was read, once a copy has
     /// been added after them.
     read_functions: Option<usize>,
+    /// For each class, how much of the tree there was before it and
+    /// after its end: its nodes are the ones in between.
+    class_extents: HashMap<StmtId, (TreeLength, TreeLength)>,
+    /// The copies made of classes, each with the class it is a copy of
+    /// and the types it is made for.
+    class_instances: Vec<ClassInstance>,
     symbols: Vec<String>,
     symbol_ids: HashMap<String, Symbol>,
     comments: Vec<Span>,
@@ -122,6 +128,18 @@ pub struct Instance {
     pub types: String,
     /// The copy.
     pub function: FunctionId,
+}
+
+/// A copy of a class that is checked and compiled for the types its type
+/// parameters stand for there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassInstance {
+    /// The statement that declares the class as it is written.
+    pub of: StmtId,
+    /// The types the copy is for, as a message writes them.
+    pub types: String,
+    /// The statement that declares the copy.
+    pub class: StmtId,
 }
 
 /// How much of a [`Tree`] existed at some moment, so that everything added
@@ -231,6 +249,52 @@ impl Tree {
         self.functions.push(function);
         self.extents.push(None);
         FunctionId(self.functions.len() as u32 - 1)
+    }
+
+    /// Adds the statement that declares a class, whose nodes are the
+    /// ones added since the tree had the length `start`.
+    pub(crate) fn add_class(&mut self, class: Stmt, span: Span, start: TreeLength) -> StmtId {
+        let extent = (start, self.length());
+        let stmt = self.add_stmt(class, span);
+        self.class_extents.insert(stmt, extent);
+        stmt
+    }
+
+    /// The copy of the class that `of` declares that is made for
+    /// `types`, the types its type parameters stand for as a message
+    /// writes them. It is made when there is none yet. `None` for a
+    /// class that cannot be copied.
+    pub(crate) fn class_instance(&mut self, of: StmtId, types: &str) -> Option<StmtId> {
+        if let Some(made) = self.class_instance_for(of, types) {
+            return Some(made);
+        }
+        self.read_functions.get_or_insert(self.functions.len());
+        let class = self.copy_of_class(of)?;
+        self.class_instances.push(ClassInstance {
+            of,
+            types: types.to_owned(),
+            class,
+        });
+        Some(class)
+    }
+
+    /// The copy of the class that `of` declares that was made for
+    /// `types`, when there is one.
+    pub fn class_instance_for(&self, of: StmtId, types: &str) -> Option<StmtId> {
+        let mut made = self.class_instances.iter();
+        let made = made.find(|made| made.of == of && made.types == types)?;
+        Some(made.class)
+    }
+
+    /// The copies made of classes, in the order they were made.
+    pub fn class_instances(&self) -> &[ClassInstance] {
+        &self.class_instances
+    }
+
+    /// The class that `class` is a copy of, when it is a copy.
+    pub fn class_copied(&self, class: StmtId) -> Option<StmtId> {
+        let mut made = self.class_instances.iter();
+        made.find(|made| made.class == class).map(|made| made.of)
     }
 
     /// Adds a function whose nodes are the ones added since the tree had

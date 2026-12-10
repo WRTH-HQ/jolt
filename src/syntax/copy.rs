@@ -429,11 +429,9 @@ impl Copied for Function {
 }
 
 impl Tree {
-    /// A copy of the function `of`, with everything written inside it,
-    /// as a function of its own. `None` for a function that was not read
-    /// in one go from its parameters to its end.
-    pub(crate) fn copy_of(&mut self, of: FunctionId) -> Option<FunctionId> {
-        let (start, end) = self.extents[of.0 as usize]?;
+    /// Copies every node from `start` up to `end`, each under a new id,
+    /// and gives how far the ids moved.
+    fn copy_between(&mut self, start: TreeLength, end: TreeLength) -> Moved {
         let by = Moved {
             start,
             end,
@@ -465,10 +463,32 @@ impl Tree {
             self.functions.push(inner);
             self.extents.push(None);
         }
+        by
+    }
+
+    /// A copy of the function `of`, with everything written inside it,
+    /// as a function of its own. `None` for a function that was not read
+    /// in one go from its parameters to its end.
+    pub(crate) fn copy_of(&mut self, of: FunctionId) -> Option<FunctionId> {
+        let (start, end) = self.extents[of.0 as usize]?;
+        let by = self.copy_between(start, end);
         let mut copy = self.functions[of.0 as usize].clone();
         copy.moved(&by);
         self.functions.push(copy);
         self.extents.push(None);
         Some(FunctionId(self.functions.len() as u32 - 1))
+    }
+
+    /// A copy of the class that `of` declares, with everything written
+    /// inside it, as a class of its own that no name refers to. `None`
+    /// for a statement that declares no class.
+    pub(crate) fn copy_of_class(&mut self, of: StmtId) -> Option<StmtId> {
+        let &(start, end) = self.class_extents.get(&of)?;
+        let by = self.copy_between(start, end);
+        let mut copy = self.stmts.nodes[of.0 as usize].clone();
+        copy.moved(&by);
+        Some(StmtId(
+            self.stmts.add(copy, self.stmts.spans[of.0 as usize]),
+        ))
     }
 }

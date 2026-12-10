@@ -5,7 +5,7 @@ use std::mem;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::flow::{Flows, Methods};
-use crate::names::{Names, VariableId};
+use crate::names::{Generic, Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
     self, Expr, ExprId, FunctionBody, FunctionId, FunctionKind, Item, ItemKind, Pattern, Stmt,
@@ -87,6 +87,10 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         type_parameters: HashMap::new(),
         parameter_types: HashSet::new(),
         extended: HashMap::new(),
+        bound_classes: HashMap::new(),
+        class_args: HashMap::new(),
+        class_instances_wanted: Vec::new(),
+        checked_classes: HashSet::new(),
         bound: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
@@ -102,11 +106,32 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         let ready = tree.instances().iter().find(|copy| {
             checker.bound.contains_key(&copy.function) && !checker.checked.contains(&copy.function)
         });
-        match ready {
-            Some(copy) => checker.function(copy.function),
-            None => break,
+        if let Some(copy) = ready {
+            checker.function(copy.function);
+            continue;
+        }
+        // objects #generics
+        let ready = tree.class_instances().iter().find(|copy| {
+            checker.bound_classes.contains_key(&copy.class)
+                && !checker.checked_classes.contains(&copy.class)
+        });
+        let Some(copy) = ready else {
+            break;
+        };
+        checker.checked_classes.insert(copy.class);
+        if let Stmt::Item(item) = tree.stmt(copy.class)
+            && let ItemKind::Class(class) = &item.kind
+        {
+            checker.class(copy.class, class);
         }
     }
+    // A copy of a class for a type parameter of the code around it is
+    // checked, and no code is made for it.
+    let patterns = checker.bound_classes.iter().filter(|(_, types)| {
+        let mut types = types.iter();
+        types.any(|&ty| checker.mentions_type_parameter(ty))
+    });
+    let patterns: HashSet<StmtId> = patterns.map(|(&class, _)| class).collect();
     let in_copies = checker.diagnostics.split_off(written);
     for diagnostic in in_copies {
         let mut known = checker.diagnostics.iter();
@@ -172,6 +197,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         instance_checks: checker.instance_checks,
         implemented: checker.implemented,
         instances_wanted: checker.instances_wanted,
+        class_instances_wanted: checker.class_instances_wanted,
+        class_patterns: patterns,
         interfaces: checker.interfaces,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
@@ -209,6 +236,8 @@ pub struct Types {
     instance_checks: HashMap<ExprId, Type>,
     implemented: Vec<Implemented>,
     instances_wanted: Vec<(FunctionId, String)>,
+    class_instances_wanted: Vec<(StmtId, String)>,
+    class_patterns: HashSet<StmtId>,
     interfaces: Interfaces,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
@@ -410,6 +439,22 @@ impl Types {
         &self.instances_wanted
     }
 
+    /// The copies of classes that the code needs and the tree does not
+    /// have yet: each class, with the types it is to be copied for as a
+    /// message writes them.
+    // objects #generics
+    pub fn class_instances_wanted(&self) -> &[(StmtId, String)] {
+        &self.class_instances_wanted
+    }
+
+    /// Whether the copy of a class that `class` declares is made for a
+    /// type parameter of the code around it: it is checked, and no code
+    /// is made for it.
+    // objects #generics
+    pub fn is_class_pattern(&self, class: StmtId) -> bool {
+        self.class_patterns.contains(&class)
+    }
+
     /// Each method of a class that stands in for a method of an
     /// interface the class is written to implement.
     // objects #interfaces-with-methods
@@ -601,10 +646,21 @@ pub(super) struct Checker<'t> {
     /// What each type parameter of a function stands for in the function
     /// as it is written, and the object types that are such types.
     // objects #generics
-    pub type_parameters: HashMap<(FunctionId, usize), Type>,
+    pub type_parameters: HashMap<(Generic, usize), Type>,
     pub parameter_types: HashSet<Object>,
     /// For each such type, the type its type parameter extends.
     pub extended: HashMap<Object, Object>,
+    /// The types each copy of a class is made for, one for each of its
+    /// type parameters, by the statement that declares the copy.
+    pub bound_classes: HashMap<StmtId, Vec<Type>>,
+    /// For the type of each copy of a class, the class as it is written
+    /// and the types the copy is made for.
+    pub class_args: HashMap<Object, (StmtId, Vec<Type>)>,
+    /// The copies of classes that the code needs and the tree does not
+    /// have: the class, and the types it is to be copied for.
+    pub class_instances_wanted: Vec<(StmtId, String)>,
+    /// The copies of classes whose members have been checked.
+    pub checked_classes: HashSet<StmtId>,
     /// The types each copy of a function is made for, as the calls that
     /// run it have them: one for each type parameter, then one for each
     /// parameter whose type is an interface with methods.

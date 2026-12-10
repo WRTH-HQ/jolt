@@ -113,10 +113,37 @@ impl Classes {
 }
 
 impl Checker<'_> {
+    /// Gives `this` its type, `ty`, in each method of the class that
+    /// `stmt` declares.
+    pub(super) fn receivers_of(&mut self, stmt: StmtId, ty: Type) {
+        for method in self.names.methods() {
+            if self.names.class_of(method) != Some(stmt) {
+                continue;
+            }
+            if let Some(this) = self.names.receiver(method) {
+                self.variables.insert(this, ty);
+            }
+            if let Some((_, this)) = self.names.receiver_parameter(self.tree, method) {
+                self.parameters.insert(this);
+            }
+        }
+    }
+
     /// The type that the class `class`, declared by `stmt`, is.
     pub(super) fn class_type(&mut self, stmt: StmtId, class: &syntax::Class) -> Type {
-        if let Some(type_param) = class.type_params.first() {
-            return self.unbuilt(type_param.name.span, "types with type parameters");
+        // objects #generics
+        for param in &class.type_params {
+            for (written, what) in [
+                (
+                    param.constraint,
+                    "a type parameter of a class with `extends`",
+                ),
+                (param.default, "a type parameter with a default"),
+            ] {
+                if let Some(written) = written {
+                    return self.unbuilt(self.tree.type_span(written), what);
+                }
+            }
         }
         // objects #interfaces-with-methods
         for &named in &class.implements {
@@ -381,17 +408,7 @@ impl Checker<'_> {
         let Type::Object(object) = ty else {
             return;
         };
-        for method in self.names.methods() {
-            if self.names.class_of(method) != Some(stmt) {
-                continue;
-            }
-            if let Some(this) = self.names.receiver(method) {
-                self.variables.insert(this, ty);
-            }
-            if let Some((_, this)) = self.names.receiver_parameter(self.tree, method) {
-                self.parameters.insert(this);
-            }
-        }
+        self.receivers_of(stmt, ty);
         let constants: Vec<(Type, ExprId)> = self.classes.by_statement[&stmt]
             .constants
             .values()
@@ -655,8 +672,19 @@ impl Checker<'_> {
             }
             return Type::Error;
         };
-        let ty = self.declared_type(stmt, callee_span);
+        // objects #generics
+        let ty = if class.type_params.is_empty() {
+            self.declared_type(stmt, callee_span)
+        } else {
+            match self.generic_class_made(body, id, stmt, args) {
+                Some(ty) => ty,
+                None => return Type::Error,
+            }
+        };
         let Type::Object(object) = ty else {
+            for argument in args {
+                self.value(body, argument.value);
+            }
             return Type::Error;
         };
         match self.classes.constructor(object) {

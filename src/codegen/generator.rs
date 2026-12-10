@@ -356,8 +356,20 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         // objects #generics
         let tree = self.tree;
         let is_written_to_copy = |function: FunctionId| {
+            // A method of a class with type parameters is compiled in
+            // the copies of the class.
+            let of_generic_class = self.names.class_of(function).is_some_and(|class| {
+                let generic = match tree.stmt(class) {
+                    Stmt::Item(item) => matches!(&item.kind,
+                        ItemKind::Class(class) if !class.type_params.is_empty()),
+                    _ => false,
+                };
+                (generic && tree.class_copied(class).is_none())
+                    || self.types.is_class_pattern(class)
+            });
             let generic = !tree.function(function).type_params.is_empty();
-            !tree.is_copy(function) && (generic || self.types.is_copied(function))
+            of_generic_class
+                || (!tree.is_copy(function) && (generic || self.types.is_copied(function)))
         };
         let functions: Vec<FunctionId> = functions.collect();
         let copied: Vec<FunctionId> = functions

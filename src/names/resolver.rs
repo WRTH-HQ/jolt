@@ -11,7 +11,7 @@ use crate::syntax::{
 };
 
 use super::scope::{Found, Scopes};
-use super::table::{Definition, Global, GlobalType, Names, TypeDefinition, Variable};
+use super::table::{Definition, Generic, Global, GlobalType, Names, TypeDefinition, Variable};
 
 /// Looks up every name in `tree`.
 pub fn resolve(tree: &Tree) -> Names {
@@ -489,7 +489,20 @@ impl Resolver<'_> {
                     self.function(copy.function);
                 }
             }
-            ItemKind::Class(class) => self.class(stmt, class),
+            ItemKind::Class(class) => {
+                self.class(stmt, class);
+                // objects #generics
+                // A copy of the class uses the names the class does.
+                let tree = self.tree;
+                let copies = tree.class_instances().iter().filter(|copy| copy.of == stmt);
+                for copy in copies {
+                    if let Stmt::Item(item) = tree.stmt(copy.class)
+                        && let ItemKind::Class(class) = &item.kind
+                    {
+                        self.class(copy.class, class);
+                    }
+                }
+            }
             ItemKind::Interface {
                 type_params,
                 extends,
@@ -532,7 +545,7 @@ impl Resolver<'_> {
 
     fn class(&mut self, stmt: StmtId, class: &Class) {
         self.scopes.push();
-        self.type_params(&class.type_params, None);
+        self.type_params(&class.type_params, Some(Generic::Class(stmt)));
         for &ty in &class.implements {
             self.ty(ty);
         }
@@ -570,7 +583,7 @@ impl Resolver<'_> {
 
     /// Declares `type_params`, which `of` is written with when they are
     /// those of a function.
-    fn type_params(&mut self, type_params: &[TypeParam], of: Option<FunctionId>) {
+    fn type_params(&mut self, type_params: &[TypeParam], of: Option<Generic>) {
         for (index, type_param) in type_params.iter().enumerate() {
             let of = of.map(|of| (of, index));
             self.declare_type(type_param.name, TypeDefinition::Parameter(of));
@@ -663,7 +676,7 @@ impl Resolver<'_> {
             self.names.receive(id, this);
             self.declare(Name { symbol, span }, Definition::Variable(this), true);
         }
-        self.type_params(&function.type_params, Some(id));
+        self.type_params(&function.type_params, Some(Generic::Function(id)));
         for param in &function.params {
             if let Some(ty) = param.ty {
                 self.ty(ty);

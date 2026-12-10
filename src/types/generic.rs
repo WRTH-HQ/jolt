@@ -1,33 +1,71 @@
-//! Generic functions: what a type parameter stands for, in the function
-//! as it is written and in each copy of it, and the types a call uses
-//! the function with.
+//! Generic functions and classes: what a type parameter stands for, in
+//! the code as it is written and in each copy of it, and the types a
+//! call or a written type uses the function or the class with.
 // objects #generics
 
 use crate::diagnostic::{Diagnostic, ErrorName};
-use crate::syntax::{Argument, Expr, ExprId, FunctionId, FunctionKind};
+use crate::names::Generic;
+use crate::source::Span;
+use crate::syntax::{
+    Argument, Expr, ExprId, FunctionId, FunctionKind, ItemKind, Stmt, StmtId, TypeId, TypeParam,
+};
 
 use super::callback::FunctionType;
 use super::checker::{Body, Checker};
 use super::ty::{Object, Type};
 
 impl Checker<'_> {
-    /// The type that the type parameter number `index` of `function`
-    /// stands for. In a copy of a function it is the type the copy is
-    /// made for. In the function as it is written it is a type of its
-    /// own, of which nothing is known: a value of it can be passed on,
-    /// kept and returned, and nothing else.
-    pub(super) fn type_parameter(&mut self, function: FunctionId, index: usize) -> Type {
-        if self.tree.is_copy(function) {
-            let bound = self.bound.get(&function);
-            return bound
-                .and_then(|bound| bound.get(index))
-                .copied()
-                .unwrap_or(Type::Error);
+    /// The type parameters that `of` is written with.
+    fn type_params_of(&self, of: Generic) -> &[TypeParam] {
+        match of {
+            Generic::Function(function) => &self.tree.function(function).type_params,
+            Generic::Class(class) => match self.tree.stmt(class) {
+                Stmt::Item(item) => match &item.kind {
+                    ItemKind::Class(class) => &class.type_params,
+                    _ => &[],
+                },
+                _ => &[],
+            },
         }
-        if let Some(&known) = self.type_parameters.get(&(function, index)) {
+    }
+
+    /// What a message calls `of`.
+    fn generic_name(&self, of: Generic) -> String {
+        match of {
+            Generic::Function(function) => self.function_name(function),
+            Generic::Class(class) => match self.tree.stmt(class) {
+                Stmt::Item(item) => match &item.kind {
+                    ItemKind::Class(class) => format!("`{}`", self.tree.text(class.name.symbol)),
+                    _ => "the class".to_owned(),
+                },
+                _ => "the class".to_owned(),
+            },
+        }
+    }
+
+    /// The type that the type parameter number `index` of `of` stands
+    /// for. In a copy of a function or of a class it is the type the
+    /// copy is made for. In the code as it is written it is a type of
+    /// its own, of which nothing is known: a value of it can be passed
+    /// on, kept and returned, and nothing else.
+    pub(super) fn type_parameter(&mut self, of: Generic, index: usize) -> Type {
+        let bound = match of {
+            Generic::Function(function) if self.tree.is_copy(function) => {
+                Some(self.bound.get(&function))
+            }
+            Generic::Class(class) if self.tree.class_copied(class).is_some() => {
+                Some(self.bound_classes.get(&class))
+            }
+            _ => None,
+        };
+        if let Some(bound) = bound {
+            let bound = bound.and_then(|bound| bound.get(index));
+            return bound.copied().unwrap_or(Type::Error);
+        }
+        if let Some(&known) = self.type_parameters.get(&(of, index)) {
             return known;
         }
-        let written = &self.tree.function(function).type_params[index];
+        let written = self.type_params_of(of)[index].clone();
         // What `extends` names is what is known of the type: its fields
         // and its methods.
         let asked = written.constraint.and_then(|constraint| {
@@ -59,19 +97,14 @@ impl Checker<'_> {
             self.extends_interface(object, asked);
         }
         self.type_parameters
-            .insert((function, index), Type::Object(object));
+            .insert((of, index), Type::Object(object));
         Type::Object(object)
     }
 
     /// Reports a type parameter of `function` that the call `id` uses
     /// with a type that lacks what the parameter extends. `bound` is what
     /// each stands for in the call. Returns whether every one fits.
-    fn extended_types_fit(
-        &mut self,
-        id: ExprId,
-        function: FunctionId,
-        bound: &[(Object, Type)],
-    ) -> bool {
+    fn extended_types_fit(&mut self, id: ExprId, of: Generic, bound: &[(Object, Type)]) -> bool {
         let mut fits = true;
         for &(parameter, to) in bound {
             let Some(&asked) = self.extended.get(&parameter) else {
@@ -87,10 +120,10 @@ impl Checker<'_> {
                 continue;
             };
             fits = false;
-            let Expr::Call { callee, .. } = self.tree.expr(id) else {
-                unreachable!("a generic function is called by a call");
+            let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = self.tree.expr(id) else {
+                unreachable!("a type parameter is given its type by a call");
             };
-            let name = self.function_name(function);
+            let name = self.generic_name(of);
             let (parameter, asked) = (
                 self.type_text(Type::Object(parameter)),
                 self.type_text(Type::Object(asked)),
@@ -148,7 +181,13 @@ impl Checker<'_> {
     pub(super) fn mentions_type_parameter(&self, ty: Type) -> bool {
         match self.resolve(ty) {
             Type::Object(object) => {
+                let of_class = self.class_args.get(&object);
+                let in_class = of_class.is_some_and(|(_, args)| {
+                    let mut args = args.iter();
+                    args.any(|&arg| self.mentions_type_parameter(arg))
+                });
                 self.is_type_parameter(object)
+                    || in_class
                     || self
                         .objects
                         .fields(object)
@@ -201,6 +240,15 @@ impl Checker<'_> {
                 let result = self.with_bound(function.result, bound)?;
                 Some(self.function_type(FunctionType { params, result }))
             }
+            // A class with type parameters, used with other types.
+            Type::Object(object) => {
+                let (class, args) = self.class_args.get(&object)?.clone();
+                let mut types = Vec::new();
+                for arg in args {
+                    types.push(self.with_bound(arg, bound)?);
+                }
+                Some(self.class_for(class, types, Span::new(0, 0)))
+            }
             // errors #returning-a-result
             Type::Union(_) => {
                 let outcome = self.outcome(ty)?;
@@ -212,33 +260,33 @@ impl Checker<'_> {
         }
     }
 
-    /// The types that the call `id` of the generic function `function`
-    /// uses it with, one for each of its type parameters: the ones
-    /// written between `<` and `>`, or the types of the arguments passed
-    /// where a parameter has the type of a type parameter. With an error
-    /// when one cannot be told. `params` is what the function takes as
-    /// it is written.
+    /// The types that the call `id` uses `of` with, one for each of its
+    /// type parameters: the ones written between `<` and `>`, or the
+    /// types of the arguments passed where a parameter has the type of a
+    /// type parameter. With an error when one cannot be told. `params`
+    /// is what the function, or the constructor of the class, takes as it
+    /// is written.
     pub(super) fn bound_by_call(
         &mut self,
         body: &mut Body,
         id: ExprId,
-        function: FunctionId,
+        of: Generic,
         args: &[Argument],
         params: &[Type],
     ) -> Option<Vec<(Object, Type)>> {
-        let count = self.tree.function(function).type_params.len();
+        let count = self.type_params_of(of).len();
         let parameters: Vec<Type> = (0..count)
-            .map(|index| self.type_parameter(function, index))
+            .map(|index| self.type_parameter(of, index))
             .collect();
         let object_of = |ty: Type| match ty {
             Type::Object(object) => object,
             _ => unreachable!("a type parameter stands for a type of its own"),
         };
         let type_args = match self.tree.expr(id) {
-            Expr::Call { type_args, .. } => type_args.clone(),
+            Expr::Call { type_args, .. } | Expr::New { type_args, .. } => type_args.clone(),
             _ => Vec::new(),
         };
-        let name = self.function_name(function);
+        let name = self.generic_name(of);
         if !type_args.is_empty() {
             if type_args.len() != count {
                 let span = self.tree.type_span(type_args[0]);
@@ -260,9 +308,7 @@ impl Checker<'_> {
             for (&parameter, &written) in parameters.iter().zip(&type_args) {
                 bound.push((object_of(parameter), self.written_type(written)));
             }
-            return self
-                .extended_types_fit(id, function, &bound)
-                .then_some(bound);
+            return self.extended_types_fit(id, of, &bound).then_some(bound);
         }
         let mut bound: Vec<(Object, Type)> = Vec::new();
         for (&param, argument) in params.iter().zip(args) {
@@ -273,6 +319,36 @@ impl Checker<'_> {
             let Type::Object(asked) = asked else {
                 continue;
             };
+            // A class with type parameters says what they are where the
+            // argument is the same class with types of its own.
+            if let Some((class, wanted)) = self.class_args.get(&asked).cloned() {
+                let reported = self.diagnostics.len();
+                let found = self.value(body, argument.value);
+                self.diagnostics.truncate(reported);
+                let found = match self.resolve(found) {
+                    Type::Optional(optional) if takes_null => self.optionals.inner(optional),
+                    found => found,
+                };
+                let Type::Object(found) = found else {
+                    continue;
+                };
+                let Some((of, given)) = self.class_args.get(&found).cloned() else {
+                    continue;
+                };
+                if of != class {
+                    continue;
+                }
+                for (wanted, given) in wanted.into_iter().zip(given) {
+                    let Type::Object(wanted) = self.resolve(wanted) else {
+                        continue;
+                    };
+                    let is_bound = bound.iter().any(|(of, _)| *of == wanted);
+                    if self.is_type_parameter(wanted) && !is_bound {
+                        bound.push((wanted, given));
+                    }
+                }
+                continue;
+            }
             let is_bound = bound.iter().any(|(of, _)| *of == asked);
             if !self.is_type_parameter(asked) || is_bound {
                 continue;
@@ -329,10 +405,10 @@ impl Checker<'_> {
             .iter()
             .position(|&parameter| !bound.iter().any(|(of, _)| *of == object_of(parameter)));
         if let Some(unbound) = unbound {
-            let written = self.tree.function(function).type_params[unbound].name;
+            let written = self.type_params_of(of)[unbound].name;
             let text = self.tree.text(written.symbol);
-            let Expr::Call { callee, .. } = self.tree.expr(id) else {
-                unreachable!("a generic function is called by a call");
+            let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = self.tree.expr(id) else {
+                unreachable!("a type parameter is given its type by a call");
             };
             let callee = self.tree.expr_span(*callee);
             self.diagnostics.push(
@@ -344,7 +420,12 @@ impl Checker<'_> {
                 )
                 .with_secondary(written.span, format!("`{text}` is declared here"))
                 .with_help(format!(
-                    "write the type after the name, as in `{}<number>(...)`",
+                    "write the type after the name, as in `{}{}<number>(...)`",
+                    if matches!(of, Generic::Class(_)) {
+                        "new "
+                    } else {
+                        ""
+                    },
                     name.trim_matches('`')
                 )),
             );
@@ -357,7 +438,154 @@ impl Checker<'_> {
             (of, found.map_or(Type::Error, |&(_, to)| to))
         });
         let bound: Vec<(Object, Type)> = in_order.collect();
-        self.extended_types_fit(id, function, &bound)
-            .then_some(bound)
+        self.extended_types_fit(id, of, &bound).then_some(bound)
+    }
+
+    /// The class that `class` declares with type parameters, used with
+    /// the types written as `args`: `Pair<number, string>`. `span` is
+    /// where the whole type is written.
+    pub(super) fn class_used_with(&mut self, class: StmtId, args: &[TypeId], span: Span) -> Type {
+        let of = Generic::Class(class);
+        let count = self.type_params_of(of).len();
+        if args.len() != count {
+            let name = self.generic_name(of);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::TypeArguments,
+                format!(
+                    "{name} takes {count} type argument{}, and {} {} given",
+                    if count == 1 { "" } else { "s" },
+                    args.len(),
+                    if args.len() == 1 { "is" } else { "are" }
+                ),
+                span,
+                "one for each type parameter".to_owned(),
+            ));
+            return Type::Error;
+        }
+        let types: Vec<Type> = args.iter().map(|&arg| self.written_type(arg)).collect();
+        self.class_for(class, types, span)
+    }
+
+    /// The class that `class` declares with type parameters, where those
+    /// stand for `types`: the type of the copy of the class that is made
+    /// for them. Where the copy is not made yet, it is noted as wanted,
+    /// and the file is read again with it.
+    pub(super) fn class_for(&mut self, class: StmtId, types: Vec<Type>, span: Span) -> Type {
+        if types.contains(&Type::Error) {
+            return Type::Error;
+        }
+        // Inside the class as it is written, the class with its own type
+        // parameters is the class itself.
+        let own: Vec<Type> = (0..types.len())
+            .map(|index| self.type_parameter(Generic::Class(class), index))
+            .collect();
+        if own == types && self.tree.class_copied(class).is_none() {
+            return self.declared_type(class, span);
+        }
+        let key = self.key_of(&types);
+        let Some(copy) = self.tree.class_instance_for(class, &key) else {
+            self.class_instances_wanted.push((class, key));
+            return Type::Error;
+        };
+        self.bound_classes.insert(copy, types.clone());
+        let ty = self.declared_type(copy, span);
+        if let Type::Object(object) = ty {
+            self.class_args.insert(object, (class, types));
+            self.receivers_of(copy, ty);
+        }
+        ty
+    }
+
+    /// The text that names a copy made for `types`: each as a message
+    /// writes it, and for a type parameter of the code around, what
+    /// declares it, since two of them can have one name.
+    fn key_of(&self, types: &[Type]) -> String {
+        let texts: Vec<String> = types
+            .iter()
+            .map(|&ty| {
+                let mut text = self.type_text(ty);
+                let mut owners = Vec::new();
+                self.parameters_in(ty, &mut owners);
+                for (of, index) in owners {
+                    text.push_str(&format!(" #{of:?}.{index}"));
+                }
+                text
+            })
+            .collect();
+        texts.join(", ")
+    }
+
+    /// Adds to `found` what declares each type parameter that is a part
+    /// of the type, in the order they are met.
+    fn parameters_in(&self, ty: Type, found: &mut Vec<(Generic, usize)>) {
+        match self.resolve(ty) {
+            Type::Object(object) if self.is_type_parameter(object) => {
+                let declared = self.type_parameters.iter();
+                let mut declared: Vec<(Generic, usize)> = declared
+                    .filter(|&(_, &known)| known == Type::Object(object))
+                    .map(|(&of, _)| of)
+                    .collect();
+                declared.sort_by_key(|&(of, index)| (format!("{of:?}"), index));
+                found.extend(declared);
+            }
+            Type::Object(object) => match self.class_args.get(&object) {
+                Some((_, args)) => {
+                    for &arg in args {
+                        self.parameters_in(arg, found);
+                    }
+                }
+                None => {
+                    for field in self.objects.fields(object) {
+                        self.parameters_in(field.ty, found);
+                    }
+                }
+            },
+            Type::Optional(optional) => self.parameters_in(self.optionals.inner(optional), found),
+            Type::Union(union) => {
+                for &member in self.unions.members(union) {
+                    self.parameters_in(member, found);
+                }
+            }
+            Type::Function(callable) => {
+                let function = self.callables.get(callable);
+                for &part in function.params.iter().chain([&function.result]) {
+                    self.parameters_in(part, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The type of `new Class<...>(args)`, the expression `id`, where the
+    /// class that `class` declares has type parameters: the copy of the
+    /// class for the types written, or for the types of what its
+    /// constructor is passed. `None` when those cannot be told, with the
+    /// arguments checked.
+    pub(super) fn generic_class_made(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        class: StmtId,
+        args: &[Argument],
+    ) -> Option<Type> {
+        let span = self.tree.expr_span(id);
+        let written = self.declared_type(class, span);
+        let constructor = match written {
+            Type::Object(object) => self.classes.constructor(object),
+            _ => None,
+        };
+        let params = match constructor {
+            Some(constructor) => self.signature(constructor).params.clone()?,
+            None => Vec::new(),
+        };
+        let bound = self.bound_by_call(body, id, Generic::Class(class), args, &params);
+        let Some(bound) = bound else {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            return None;
+        };
+        let types = bound.into_iter().map(|(_, to)| to).collect();
+        Some(self.class_for(class, types, span))
     }
 }

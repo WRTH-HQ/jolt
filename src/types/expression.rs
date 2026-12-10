@@ -4,10 +4,11 @@ use std::mem;
 use std::ops::RangeInclusive;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::names::{Definition, Global, VariableId};
+use crate::names::{Definition, Generic, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{
-    Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, Name, PostfixOp, UnaryOp,
+    Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, ItemKind, Name, PostfixOp, Stmt,
+    UnaryOp,
 };
 
 use super::callback::Passing;
@@ -273,10 +274,23 @@ impl Checker<'_> {
                 callee,
                 type_args,
                 args,
-            } => match type_args.first() {
-                Some(&first) => self.unbuilt(self.tree.type_span(first), "type arguments"),
-                None => self.new_object(body, id, *callee, args),
-            },
+            } => {
+                // objects #generics
+                let generic = match self.names.definition(*callee) {
+                    Some(Definition::Item(class)) => match self.tree.stmt(class) {
+                        Stmt::Item(item) => matches!(&item.kind,
+                            ItemKind::Class(class) if !class.type_params.is_empty()),
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                match type_args.first() {
+                    Some(&first) if !generic => {
+                        self.unbuilt(self.tree.type_span(first), "type arguments")
+                    }
+                    _ => self.new_object(body, id, *callee, args),
+                }
+            }
         }
     }
 
@@ -1201,7 +1215,8 @@ impl Checker<'_> {
         let mut result_as_written = None;
         let is_generic = !tree.function(function).type_params.is_empty() && !tree.is_copy(function);
         if is_generic {
-            let Some(found) = self.bound_by_call(body, id, function, args, &params) else {
+            let of = Generic::Function(function);
+            let Some(found) = self.bound_by_call(body, id, of, args, &params) else {
                 for argument in args {
                     self.value(body, argument.value);
                 }

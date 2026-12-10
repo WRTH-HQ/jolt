@@ -1228,7 +1228,7 @@ impl Checker<'_> {
     pub(super) fn object_described(&self, object: Object) -> String {
         let shape = &self.objects.shapes[object.index()];
         match shape.name {
-            Some(name) => Self::with_article(self.tree.text(name)),
+            Some(_) => Self::with_article(&self.type_text(Type::Object(object))),
             None => format!("an object `{}`", self.type_text(Type::Object(object))),
         }
     }
@@ -1290,6 +1290,11 @@ impl Checker<'_> {
             Type::Error => "?".to_owned(),
             Type::Object(object) => {
                 let shape = &self.objects.shapes[object.index()];
+                // objects #generics
+                if let (Some(name), Some((_, args))) = (shape.name, self.class_args.get(&object)) {
+                    let args: Vec<String> = args.iter().map(|&arg| self.type_text(arg)).collect();
+                    return format!("{}<{}>", self.tree.text(name), args.join(", "));
+                }
                 if let Some(name) = shape.name {
                     return self.tree.text(name).to_owned();
                 }

@@ -101,6 +101,12 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<D
             parsed.tree.instance(*function, made_for);
             copied |= parsed.tree.instances().len() > before;
         }
+        // objects #generics
+        for (class, made_for) in types.class_instances_wanted() {
+            let before = parsed.tree.class_instances().len();
+            parsed.tree.class_instance(*class, made_for);
+            copied |= parsed.tree.class_instances().len() > before;
+        }
         if !copied {
             break (names, flows, types);
         }

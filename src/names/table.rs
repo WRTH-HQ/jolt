@@ -82,9 +82,17 @@ pub enum TypeDefinition {
     /// statement that declares it.
     Item(StmtId),
     /// A type parameter of the function or declaration around the name:
-    /// for one of a function, the function and the number of the
-    /// parameter among those it is written with.
-    Parameter(Option<(FunctionId, usize)>),
+    /// for one of a function or a class, what declares it and the number
+    /// of the parameter among those that is written with.
+    Parameter(Option<(Generic, usize)>),
+}
+
+/// What is written with type parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Generic {
+    Function(FunctionId),
+    /// A class, by the statement that declares it.
+    Class(StmtId),
 }
 
 /// A type every module can use without declaring it.

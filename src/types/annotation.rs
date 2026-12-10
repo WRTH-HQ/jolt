@@ -2,7 +2,7 @@
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::{GlobalType, TypeDefinition};
-use crate::syntax::{self, TypeId};
+use crate::syntax::{self, ItemKind, Stmt, TypeId};
 
 use super::checker::Checker;
 use super::ty::{Integer, Type};
@@ -20,6 +20,13 @@ impl Checker<'_> {
                 let global = match self.names.type_definition(id) {
                     Some(TypeDefinition::Global(global)) => global,
                     Some(TypeDefinition::Item(stmt)) => {
+                        // objects #generics
+                        if let Stmt::Item(item) = self.tree.stmt(stmt)
+                            && let ItemKind::Class(class) = &item.kind
+                            && !class.type_params.is_empty()
+                        {
+                            return self.class_used_with(stmt, args, span);
+                        }
                         let ty = self.declared_type(stmt, span);
                         self.takes_no_type_arguments(text, args);
                         // objects #interfaces-with-methods
@@ -32,9 +39,9 @@ impl Checker<'_> {
                     }
                     // The declaration behind the name has the error.
                     // objects #generics
-                    Some(TypeDefinition::Parameter(Some((function, index)))) => {
+                    Some(TypeDefinition::Parameter(Some((of, index)))) => {
                         self.takes_no_type_arguments(text, args);
-                        return self.type_parameter(function, index);
+                        return self.type_parameter(of, index);
                     }
                     Some(TypeDefinition::Parameter(None)) | None => return Type::Error,
                 };
