@@ -1,0 +1,30 @@
+// objects #classes: an object in a field is cleaned up with the object that holds it, after that object's own cleanup
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+class Session {
+  log: Temp = new Temp("log");
+  data: Temp;
+
+  constructor(name: string) {
+    this.data = new Temp(name);
+  }
+
+  [Symbol.dispose](): void {
+    console.log("session over");
+  }
+}
+
+function main() {
+  const session = new Session("data");
+  // prints: log data
+  console.log(session.log.path, session.data.path);
+  // prints: session over
+  // prints: removed log
+  // prints: removed data
+}

@@ -1,0 +1,25 @@
+// objects #classes: an object passed to a function that keeps it is cleaned up by what holds it then
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+class Shelf {
+  held: Temp? = null;
+}
+
+function keep(shelf: Shelf, temp: Temp): void {
+  shelf.held = temp;
+}
+
+function main() {
+  const temp = new Temp("kept");
+  const shelf = new Shelf();
+  keep(shelf, temp);
+  // prints: on the shelf
+  console.log("on the shelf");
+  // prints: removed kept
+}

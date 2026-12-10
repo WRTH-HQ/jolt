@@ -1,0 +1,20 @@
+// objects #classes: an object given to a constructor parameter that is a field is cleaned up with the new object
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+class Holder {
+  constructor(public temp: Temp) {}
+}
+
+function main() {
+  const temp = new Temp("held");
+  const holder = new Holder(temp);
+  // prints: held
+  console.log(holder.temp.path);
+  // prints: removed held
+}

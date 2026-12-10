@@ -1,0 +1,18 @@
+// objects #classes: an object that moves to another variable is cleaned up once, by that variable
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+
+function main() {
+  let first = new Temp("one");
+  let second = first;
+  first = new Temp("two");
+  // prints: one two
+  console.log(second.path, first.path);
+  // prints: removed one
+  // prints: removed two
+}
