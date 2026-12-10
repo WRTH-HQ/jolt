@@ -1,13 +1,10 @@
-// projects #the-program-entry: `process.argv` starts with `jolt` and the program, and the arguments follow
+// projects #the-program-entry: `args()` gives the arguments of a program alone, and `program()` its path
+import { args, program } from "std/os";
+
 function main() {
-  const given = process.argv.slice(2);
-  // prints: 2 jolt [] true
-  console.log(
-    process.argv.length,
-    process.argv[0],
-    given,
-    process.argv[1].includes("arguments-of-program"),
-  );
-  // prints: none
-  console.log(process.argv.at(2) ?? "none");
+  const given = args();
+  // prints: 0 [] none
+  console.log(given.length, given, given.at(0) ?? "none");
+  // prints: true
+  console.log(program().includes("arguments-of-program"));
 }

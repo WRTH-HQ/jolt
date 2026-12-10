@@ -1,5 +1,6 @@
 // projects #the-standard-library: an error from `readFile` is passed up with `try`
 import { readFile, IoError } from "std/fs";
+import { program } from "std/os";
 
 function size(path: string): Result<number, IoError> {
   const text = try readFile(path);
@@ -7,7 +8,7 @@ function size(path: string): Result<number, IoError> {
 }
 
 function main() {
-  const sized = size(process.argv[1] + ".missing");
+  const sized = size(program() + ".missing");
   // prints: false
   console.log(sized.ok);
 }

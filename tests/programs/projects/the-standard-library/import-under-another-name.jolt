@@ -1,5 +1,6 @@
 // projects #the-standard-library: a function of the library is imported under another name
 import { exists as isThere } from "std/fs";
+import { program } from "std/os";
 
 function exists(): string {
   return "my own";
@@ -7,5 +8,5 @@ function exists(): string {
 
 function main() {
   // prints: my own true
-  console.log(exists(), isThere(process.argv[1]));
+  console.log(exists(), isThere(program()));
 }

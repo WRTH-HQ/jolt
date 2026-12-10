@@ -6224,3 +6224,25 @@ error[type-mismatch]: expected a `string`, found a `number`
 ";
     assert_eq!(found, expected);
 }
+
+// projects #the-program-entry
+#[test]
+fn the_arguments_of_a_program_are_not_in_process() {
+    let found = messages(
+        "\
+function main() {
+  console.log(process.argv.length);
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: `process` has no `argv`
+ --> main.jolt:2:23
+  |
+2 |   console.log(process.argv.length);
+  |                       ^^^^ the arguments of a program come from `std/os`
+  |
+help: `args()` gives the arguments alone, after `import { args } from \"std/os\"`: the first argument is `args()[0]`, and `program()` gives the path of the program
+";
+    assert_eq!(found, expected);
+}

@@ -138,3 +138,23 @@ fn the_example_programs_are_accepted() {
     }
     assert!(checked > 0, "no example was found");
 }
+
+// projects #the-program-entry
+#[test]
+fn a_program_is_given_its_arguments_alone() {
+    let folder = project(
+        "testing-arguments",
+        &[(
+            "show.jolt",
+            "import { args } from \"std/os\";\n\nfunction main() {\n  const given = args();\n  \
+             console.log(given.length, given[0], given[1]);\n}\n",
+        )],
+    );
+    let ran = Command::new(env!("CARGO_BIN_EXE_jolt"))
+        .args(["run", "show.jolt", "first", "second one"])
+        .current_dir(&folder)
+        .output()
+        .expect("`jolt` can be run");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "2 first second one\n");
+    assert_eq!(ran.status.code(), Some(0));
+}
