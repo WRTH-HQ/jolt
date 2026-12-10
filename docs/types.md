@@ -131,15 +131,33 @@ const back = (exact * 3) as f32;  // a number to an f32: written
 console.log(gain);                // 0.1
 ```
 
-- **A number comes from text as in JavaScript.** `Number(text)` reads a
-  string that is one number and nothing else, with spaces around it or
-  not: `Number("12.5")` is `12.5`, `Number("")` is `0` and `Number("12px")`
-  is `NaN`. `parseFloat(text)` and `parseInt(text)` read the number a
-  string starts with, and `parseInt(text, 16)` reads it in that base. Each
-  gives a `number`, and `NaN` when there is no number to read:
-  `Number.isNaN(n)` asks for that, and `Number.isFinite(n)` and
-  `Number.isInteger(n)` ask what their names say. `NaN` and `Infinity` are
-  written as in JavaScript.
+- **A number comes from text with `parse`, and the text may not be one.**
+  `number.parse(text)` gives a `number?`: the number, or `null` where the
+  text is not a number. Each sized type has the same: `i32.parse(text)`
+  gives an `i32?`, `u8.parse(text)` a `u8?`, `f32.parse(text)` an `f32?`.
+  A program cannot use what it gets before it has checked it, or given a
+  value to use in its place with `??`.
+- **The whole string must be the number.** For `number` and `f32` that is
+  an optional `+` or `-`, digits, then optionally a point with digits
+  after it, then optionally `e` or `E` and an exponent, which is digits
+  with a sign of their own or none: `"12"`, `"-0.5"`, `"1e3"`, `"2.5E-1"`.
+  A point has digits on both sides of it, so `".5"` and `"5."` are no
+  numbers. For a whole-number type it is the sign and digits alone, in
+  base 10, or in the base given as a second argument, from 2 to 36:
+  `u8.parse("ff", 16)` is `255`. Anything else gives `null`: spaces
+  around the number, text after it, an empty string, `"Infinity"`, a
+  number too large for a `number`, and a whole number that does not fit
+  its type. `text.trim()` takes spaces off first where they are allowed.
+  A base that is no whole number from 2 to 36 is the bug `invalid-base`.
+- **`Number(text)`, `parseInt` and `parseFloat` are compile errors**:
+  `not-a-function` for a call of `Number`, and `unknown-name` for the
+  other two, each with the `parse` to write in its place. In JavaScript the first gives
+  `0` for an empty string and `NaN` for text that is no number, and the
+  other two read `"42px"` as `42`: a failure there is a value that looks
+  like a number.
+- `Number.isNaN(n)`, `Number.isFinite(n)` and `Number.isInteger(n)` ask
+  about a number what their names say. `NaN` and `Infinity` are written
+  as in JavaScript.
 - **A value becomes text with `String(value)`, `value.toString()` or a
   template string**, for a number, a `boolean` and a string.
   `n.toFixed(2)` writes a number with two digits after the point, rounded
@@ -156,13 +174,16 @@ console.log(gain);                // 0.1
   `MAX_SAFE_INTEGER`, `EPSILON` and its other numbers.
 
 ```ts
-const price = Number("19.9");
-if (Number.isNaN(price)) {
+const price = number.parse("19.9");
+if (price === null) {
   console.log("not a price");
+} else {
+  console.log(price.toFixed(2));        // 19.90
+  console.log(Math.round(price), Math.max(1, price, 7));    // 20 19.9
 }
-console.log(price.toFixed(2));          // 19.90
-console.log(parseInt("42px") + 1);      // 43
-console.log(Math.round(price), Math.max(1, price, 7));    // 20 19.9
+const port = u16.parse("8080") ?? 80;   // 8080
+const junk = i32.parse("42px");         // null
+console.log(Number("19.9"));            // error: `number.parse` reads a number from text
 ```
 
 - **Searches return `null`, not `-1`.** `items.indexOf(x)` is an `isize?`.

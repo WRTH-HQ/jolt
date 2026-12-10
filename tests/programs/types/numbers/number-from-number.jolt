@@ -1,5 +1,0 @@
-// types #numbers: `Number` is passed a number
-function main() {
-  // error: type-mismatch
-  console.log(Number(5));
-}
