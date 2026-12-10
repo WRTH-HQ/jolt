@@ -1,0 +1,13 @@
+// types #numbers: `String` and `toString` give the text of a value
+function main() {
+  const count: i32 = 7;
+  // prints: 12.5 true s 7
+  console.log(String(12.5), String(true), String("s"), String(count));
+  // prints: 0.30000000000000004 255 false 7
+  console.log(
+    (0.1 + 0.2).toString(),
+    255.toString(),
+    false.toString(),
+    count.toString(),
+  );
+}

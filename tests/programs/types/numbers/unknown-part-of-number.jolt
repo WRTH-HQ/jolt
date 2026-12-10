@@ -1,0 +1,5 @@
+// types #numbers: `Number` is asked for what it does not have
+function main() {
+  // error: unknown-member
+  console.log(Number.isOdd(3));
+}

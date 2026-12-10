@@ -1,0 +1,6 @@
+// types #numbers: `String` is passed an object
+function main() {
+  const point = { x: 1 };
+  // error: invalid-operand
+  console.log(String(point));
+}

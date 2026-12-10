@@ -5670,3 +5670,86 @@ help: `slice` gives a part of a string, between two positions in it
 ";
     assert_eq!(found, expected);
 }
+
+// types #numbers
+#[test]
+fn number_takes_a_string() {
+    let found = messages(
+        "\
+function main() {
+  console.log(Number(5));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `string`, found a `number`
+ --> main.jolt:2:22
+  |
+2 |   console.log(Number(5));
+  |               ------ `Number` takes a `string` here
+  |                      ^ this is a `number`
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn string_takes_a_value_with_a_text() {
+    let found = messages(
+        "\
+function main() {
+  const point = { x: 1 };
+  console.log(String(point));
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `String` takes a string, a number or a `boolean`, and this is an object `{ x: number }`
+ --> main.jolt:3:22
+  |
+3 |   console.log(String(point));
+  |                      ^^^^^ this is an object `{ x: number }`
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn a_boolean_has_no_to_fixed() {
+    let found = messages(
+        "\
+function main() {
+  const done = true;
+  console.log(done.toFixed(2));
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a `boolean` has no method `toFixed`
+ --> main.jolt:3:20
+  |
+3 |   console.log(done.toFixed(2));
+  |                    ^^^^^^^ not a method of a `boolean`
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn number_has_no_such_part() {
+    let found = messages(
+        "\
+function main() {
+  console.log(Number.isOdd(3));
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: `Number` has no `isOdd`
+ --> main.jolt:2:22
+  |
+2 |   console.log(Number.isOdd(3));
+  |                      ^^^^^ not a part of `Number`
+";
+    assert_eq!(found, expected);
+}

@@ -1,0 +1,6 @@
+// types #numbers: `toFixed` is called on a `boolean`
+function main() {
+  const done = true;
+  // error: unknown-member
+  console.log(done.toFixed(2));
+}

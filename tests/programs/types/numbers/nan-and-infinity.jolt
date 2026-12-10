@@ -1,0 +1,9 @@
+// types #numbers: `NaN` and `Infinity` are numbers
+const LIMIT = Infinity;
+
+function main() {
+  // prints: NaN Infinity -Infinity
+  console.log(NaN, LIMIT, -Infinity);
+  // prints: false true true
+  console.log(NaN === NaN, LIMIT > 1e308, 1 / 0 === Infinity);
+}

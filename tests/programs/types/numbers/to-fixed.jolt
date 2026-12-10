@@ -1,0 +1,16 @@
+// types #numbers: `toFixed` writes a number with a count of digits after the point
+function main() {
+  const n = 1234.5678;
+  // prints: 1234.57 1235 1234.56780
+  console.log(n.toFixed(2), n.toFixed(0), n.toFixed(5));
+  // prints: 3 -2 1.00 -0.00
+  console.log(
+    2.5.toFixed(0),
+    (-1.5).toFixed(0),
+    1.005.toFixed(2),
+    (-0.001).toFixed(2),
+  );
+  const whole: i32 = 7;
+  // prints: 7.0 1e+21 NaN
+  console.log(whole.toFixed(1), 1e21.toFixed(2), NaN.toFixed(1));
+}

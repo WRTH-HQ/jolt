@@ -1,0 +1,9 @@
+// types #numbers: `toFixed` is given more than 100 digits
+function main() {
+  let digits = 100;
+  // prints: 4
+  console.log(0.5.toFixed(digits).byteLength - 98);
+  digits += 1;
+  // stops: invalid-count
+  console.log(0.5.toFixed(digits));
+}
