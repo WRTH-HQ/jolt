@@ -1,0 +1,14 @@
+// concurrency #A: an `async` closure that uses an object starts a second task with no `await` before the call
+type User = { name: string; age: number };
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const grow = async () => {
+    user.age += 1;
+  };
+  const first = grow();
+  // error: used-after-move
+  const second = grow();
+  await first;
+  await second;
+}

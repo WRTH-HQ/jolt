@@ -1,0 +1,13 @@
+// concurrency #A: a number that an `async` closure changes is its task's own after a call with no `await`
+async function main() {
+  let done = 0;
+  const count = async () => {
+    done += 1;
+  };
+  await count();
+  console.log(done);
+  const counting = count();
+  // error: used-after-move
+  console.log(done);
+  await counting;
+}

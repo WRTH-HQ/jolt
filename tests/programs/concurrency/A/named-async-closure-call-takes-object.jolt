@@ -1,0 +1,13 @@
+// concurrency #A: a call of an `async` closure that is given a name owns the object the closure uses
+type User = { name: string; age: number };
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const grow = async () => {
+    user.age += 1;
+  };
+  const growing = grow();
+  // error: used-after-move
+  console.log(user.age);
+  await growing;
+}

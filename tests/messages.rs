@@ -3186,3 +3186,71 @@ help: call it in a function that takes nothing, as in `spawn(() => resize(...))`
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #A
+#[test]
+fn a_named_call_of_an_async_closure_takes_its_variables() {
+    let found = messages(
+        "\
+async function main() {
+  let done = 0;
+  const count = async () => {
+    done += 1;
+  };
+  await count();
+  console.log(done);
+  const counting = count();
+  console.log(done);
+  await counting;
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `done` is used after it moved into the task that `count` starts
+ --> main.jolt:9:15
+  |
+8 |   const counting = count();
+  |                    ----- no `await` stands before this call, so `done` moves into its task
+9 |   console.log(done);
+  |               ^^^^ used after the move
+  |
+help: the task has its own `done` from here: have it return the value, or keep a copy in a `const` before the task starts
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #A
+#[test]
+fn a_named_call_of_an_async_closure_cannot_take_a_borrow() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function older(a: User, b: User): User {
+  return a.age > b.age ? a : b;
+}
+
+async function main() {
+  const ann: User = { name: \"Ann\", age: 3 };
+  const bea: User = { name: \"Bea\", age: 4 };
+  const oldest = older(ann, bea);
+  const show = async () => {
+    console.log(oldest.name);
+  };
+  const showing = show();
+  await showing;
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `oldest` is borrowed from `ann` and `bea`, and a borrowed object cannot be kept
+  --> main.jolt:14:19
+   |
+10 |   const oldest = older(ann, bea);
+   |                  --------------- `oldest` borrows from `ann` and `bea` here
+  ...
+14 |   const showing = show();
+   |                   ^^^^ this would move it into the task that `show` starts, which no `await` waits for here
+";
+    assert_eq!(found, expected);
+}

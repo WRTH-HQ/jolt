@@ -1,0 +1,11 @@
+// concurrency #starting-tasks: an `async` closure passed to a function other than `spawn`
+function each(run: () => void): void {
+  run();
+}
+
+function main() {
+  // error: not-built-yet
+  each(async () => {
+    console.log("ran");
+  });
+}
