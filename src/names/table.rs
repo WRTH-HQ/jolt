@@ -67,7 +67,6 @@ const GLOBALS: &[(&str, Global)] = &[
     ("Symbol", Global::Library),
     ("TaskGroup", Global::Library),
     ("isolate", Global::Library),
-    ("process", Global::Library),
     ("spawn", Global::Library),
 ];
 
@@ -79,6 +78,12 @@ pub(super) fn written_in_place_of(name: &str) -> Option<&'static str> {
         "parseInt" => Some(
             "`i32.parse(text)` gives an `i32?`, which is `null` where the text is not a whole \
              number: check it, or give a value to use in its place with `??`",
+        ),
+        // projects #the-program-entry
+        "process" => Some(
+            "what the system gives a program comes from `std/os`: `import { args, env, exit } \
+             from \"std/os\"`, then `args()` for the arguments, `env(name)` for a variable \
+             of the environment and `exit(code)` to end the program",
         ),
         "parseFloat" => Some(
             "`number.parse(text)` gives a `number?`, which is `null` where the text is not a \
@@ -220,6 +225,9 @@ pub struct Names {
     /// The modules of the library that the file imports from.
     // projects #the-standard-library
     imported: HashSet<&'static str>,
+    /// The function `exit` of `std/os`, which ends the program.
+    // projects #the-program-entry
+    exit: Option<FunctionId>,
     /// The variable that the `(e)` of each `catch` declares, by the
     /// expression the `catch` is the end of.
     // errors #catch-deal-with-it-here
@@ -553,17 +561,20 @@ impl Names {
     }
 
     /// Whether `id` is a call that ends the program, so that nothing
-    /// written after it runs: `panic` or `process.exit`.
+    /// written after it runs: `panic`, or `exit` from `std/os`.
     // projects #the-program-entry
     pub fn stops_program(&self, tree: &Tree, id: ExprId) -> bool {
         let Expr::Call { callee, .. } = tree.expr(id) else {
             return false;
         };
-        let exits = match self.library_member(tree, *callee) {
-            Some(("process", name)) => tree.text(name.symbol) == "exit",
-            _ => false,
-        };
-        exits || self.is_panic(tree, id)
+        self.exits_program(*callee) || self.is_panic(tree, id)
+    }
+
+    /// Whether a call that names `callee` is a call of `exit` from
+    /// `std/os`, under whatever name the file imports it.
+    // projects #the-program-entry
+    pub fn exits_program(&self, callee: ExprId) -> bool {
+        self.exit.is_some() && self.function_called(callee) == self.exit
     }
 
     /// Whether `id` is a call of `panic`, which stops the program.
@@ -683,6 +694,10 @@ impl Names {
 
     pub(super) fn export(&mut self, library: &'static str, name: Symbol, exported: Exported) {
         self.exports.insert((library, name), exported);
+    }
+
+    pub(super) fn end_program_with(&mut self, exit: FunctionId) {
+        self.exit = Some(exit);
     }
 
     pub(super) fn exported(&self, library: &'static str, name: Symbol) -> Option<Exported> {

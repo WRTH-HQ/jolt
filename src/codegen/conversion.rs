@@ -225,24 +225,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
-    /// Writes `process.exit(args)`: the program ends with the code it is
-    /// passed, or with 0.
-    // projects #the-program-entry
-    pub(super) fn process_exit(&mut self, args: &[Argument]) -> Built<()> {
-        let code = match args.first() {
-            Some(code) => self.value(code.value)?,
-            None => self.context.f64_type().const_zero().into(),
-        };
-        let exit = self.runtime.process_exit;
-        self.builder.build_call(exit, &[code.into()], "")?;
-        self.builder.build_unreachable()?;
-        // What is written after this never runs, and still needs a block
-        // to be written in.
-        let never = self.context.append_basic_block(self.function(), "never");
-        self.builder.position_at_end(never);
-        Ok(())
-    }
-
     /// Writes the call of `Number.name(args)`: a question about a number.
     pub(super) fn number_asked(
         &mut self,

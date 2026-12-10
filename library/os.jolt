@@ -1,6 +1,8 @@
 // `std/os`: what the system gave the program when it started it.
 
 declare function jolt_os_argument(index: number): string?;
+declare function jolt_os_variable(name: string): string?;
+declare function jolt_os_exit(code: number): void;
 
 // What was written after the program's name when it was started, in order.
 // The array is made by each call.
@@ -21,4 +23,15 @@ export function args(): string[] {
 // The path the program was started by.
 export function program(): string {
   return jolt_os_argument(0) ?? "";
+}
+
+// The value of the variable of the environment called `name`.
+export function env(name: string): string? {
+  return jolt_os_variable(name);
+}
+
+// Ends the program at once with `code` as its exit code. The compiler
+// knows that nothing runs after a call of it.
+export function exit(code: number): void {
+  jolt_os_exit(code);
 }

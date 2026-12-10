@@ -88,6 +88,10 @@ impl Resolver<'_> {
                 let Some(name) = self.tree.function(*function).name else {
                     return;
                 };
+                // projects #the-program-entry
+                if library == "std/os" && self.tree.text(name.symbol) == "exit" {
+                    self.names.end_program_with(*function);
+                }
                 (name, Some(Definition::Function(*function)), None)
             }
             ItemKind::Class(Class { name, .. }) | ItemKind::Enum { name, .. } => {

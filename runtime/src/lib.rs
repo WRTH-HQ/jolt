@@ -50,7 +50,7 @@ pub use number_text::{
     jolt_f32_parse, jolt_integer_parse, jolt_number_fixed, jolt_number_is_integer,
     jolt_number_parse,
 };
-pub use process::{jolt_os_argument, jolt_process_exit};
+pub use process::{jolt_os_argument, jolt_os_exit, jolt_os_variable};
 pub use show::{
     Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_hidden,
     jolt_shown_add_integer, jolt_shown_add_null, jolt_shown_add_number, jolt_shown_add_string,

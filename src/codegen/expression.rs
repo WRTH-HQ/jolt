@@ -710,16 +710,23 @@ impl<'ctx> Generator<'ctx, '_> {
         match self.names.library_member(self.tree, callee) {
             Some(("Number", name)) => return Ok(Some(self.number_asked(name, args)?)),
             Some(("Math", name)) => return Ok(Some(self.math_called(name, args)?)),
-            // projects #the-program-entry
-            Some(("process", _)) => {
-                self.process_exit(args)?;
-                return Ok(None);
-            }
             // A number type has `parse` and nothing else.
             Some((library, _)) if types::number_type_named(library).is_some() => {
                 return Ok(Some(self.parse_called(id, args)?));
             }
             _ => {}
+        }
+        // projects #the-program-entry
+        // Nothing runs after `exit`, and what is written after it still
+        // needs a block to be written in.
+        if self.names.exits_program(callee) {
+            let exit = self.names.function_called(callee);
+            let exit = exit.expect("`exit` is a function of the library");
+            self.value_called(id, exit, args, None)?;
+            self.builder.build_unreachable()?;
+            let never = self.context.append_basic_block(self.function(), "never");
+            self.builder.position_at_end(never);
+            return Ok(None);
         }
         match self.tree.expr(callee) {
             // ownership #6

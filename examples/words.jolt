@@ -3,7 +3,7 @@
 //   jolt run examples/words.jolt README.md 5
 
 import { readFile, IoError } from "std/fs";
-import { args } from "std/os";
+import { args, exit } from "std/os";
 
 type Count = { word: string; times: number };
 
@@ -44,7 +44,7 @@ function counted(words: string[]): Count[] {
 
 function usage(): number {
   console.error("usage: words <file> [how many]");
-  process.exit(2);
+  exit(2);
 }
 
 function main(): Result<void, IoError> {
