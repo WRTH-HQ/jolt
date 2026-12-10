@@ -10,6 +10,7 @@ mod class;
 mod cleanup;
 mod closure;
 mod constant;
+mod conversion;
 mod enums;
 mod expression;
 mod failure;

@@ -360,7 +360,16 @@ impl Checker<'_> {
             Some(Definition::Global(Global::Console)) => {
                 self.unbuilt(span, "`console` used as a value")
             }
-            Some(Definition::Global(Global::Library)) => self.unbuilt(span, "the standard library"),
+            Some(Definition::Global(Global::Library)) => {
+                let Expr::Name(name) = self.tree.expr(id) else {
+                    unreachable!("a name is checked as one");
+                };
+                // types #numbers
+                match Self::library_value(self.tree.text(*name)) {
+                    Some(ty) => ty,
+                    None => self.unbuilt(span, "the standard library"),
+                }
+            }
             Some(Definition::Item(_)) if self.is_enum(id) => {
                 self.unbuilt(span, "an `enum` used as a value")
             }
@@ -1153,7 +1162,15 @@ impl Checker<'_> {
                         self.panic_called(body, id, args)
                     }
                     Some(Definition::Global(Global::Library)) => {
-                        self.unbuilt(callee_span, "the standard library")
+                        let name = Name {
+                            symbol: *symbol,
+                            span: callee_span,
+                        };
+                        // types #numbers
+                        match self.conversion_called(body, id, name, args) {
+                            Some(ty) => ty,
+                            None => self.unbuilt(callee_span, "the standard library"),
+                        }
                     }
                     Some(Definition::Item(_)) | None => Type::Error,
                 }
@@ -1177,6 +1194,18 @@ impl Checker<'_> {
                         Type::Error
                     }
                 }
+            }
+            // types #numbers
+            Expr::Member {
+                name,
+                optional: false,
+                ..
+            } if matches!(
+                self.names.library_member(self.tree, callee),
+                Some(("Number", _))
+            ) =>
+            {
+                self.number_asked(body, id, *name, args)
             }
             Expr::Member {
                 object,
@@ -1203,7 +1232,11 @@ impl Checker<'_> {
                     // types #strings
                     None => match self.string_method_call(body, id, (*object, *name), args) {
                         Some(ty) => ty,
-                        None => self.unbuilt(name.span, "fields and methods"),
+                        // types #numbers
+                        None => match self.text_method_call(body, id, (*object, *name), args) {
+                            Some(ty) => ty,
+                            None => self.unbuilt(name.span, "fields and methods"),
+                        },
                     },
                 },
             },
@@ -1437,10 +1470,23 @@ impl Checker<'_> {
                 }
             }
         }
-        let taken = params.len() - optional..=params.len();
+        self.library_argument_count(id, name, params.len() - optional..=params.len(), args);
+    }
+
+    /// Reports the call `id` of `name`, a method or a function the
+    /// language has of its own, when it does not pass as many arguments
+    /// as `taken` says.
+    pub(super) fn library_argument_count(
+        &mut self,
+        id: ExprId,
+        name: Name,
+        taken: RangeInclusive<usize>,
+        args: &[Argument],
+    ) {
         if !taken.contains(&args.len()) {
+            let called = format!("`{}`", self.tree.text(name.symbol));
             let span = self.tree.expr_span(id);
-            self.wrong_argument_count(span, (&method, None), args, taken);
+            self.wrong_argument_count(span, (&called, None), args, taken);
         }
     }
 

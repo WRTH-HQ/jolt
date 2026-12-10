@@ -8,6 +8,7 @@ use std::alloc::{self, Layout};
 use std::mem;
 use std::ptr;
 use std::slice;
+use std::str;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::memory;
@@ -158,6 +159,24 @@ pub(crate) unsafe fn bytes<'a>(start: *const u8, length: usize) -> &'a [u8] {
     }
     // SAFETY: the caller promises the string has `length` bytes.
     unsafe { slice::from_raw_parts(start, length) }
+}
+
+/// The text of a string.
+///
+/// # Safety
+///
+/// `start` must be a live string of `length` bytes.
+pub(crate) unsafe fn text<'a>(start: *const u8, length: usize) -> &'a str {
+    // SAFETY: the caller promises a live string of that length. Every
+    // string is UTF-8: the compiler checks the ones a program is written
+    // with, and the functions that make others keep characters whole.
+    unsafe { str::from_utf8_unchecked(bytes(start, length)) }
+}
+
+/// Whether JavaScript counts the character as a space at the end of a
+/// string or around a number.
+pub(crate) fn is_space(character: char) -> bool {
+    character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
 /// Records one more place that holds the string.

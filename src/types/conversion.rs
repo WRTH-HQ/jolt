@@ -1,0 +1,128 @@
+//! Text from a value and a number from text: `Number`, `parseFloat`,
+//! `parseInt`, `String`, `toString` and `toFixed`, with `NaN`, `Infinity`
+//! and what `Number` tells about a number.
+// types #numbers
+
+use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::syntax::{Argument, ExprId, Name};
+
+use super::checker::{Body, Checker};
+use super::ty::Type;
+
+impl Checker<'_> {
+    /// The type of the value the library has under the name `text`:
+    /// `NaN` and `Infinity` are numbers. `None` for any other name.
+    pub(super) fn library_value(text: &str) -> Option<Type> {
+        matches!(text, "NaN" | "Infinity").then_some(Type::Number)
+    }
+
+    /// The type of the call `id` of `name(args)`, where `name` is a
+    /// function of the library that gives a number from text or text from
+    /// a value. `None` for any other function.
+    pub(super) fn conversion_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        name: Name,
+        args: &[Argument],
+    ) -> Option<Type> {
+        let (string, number) = (Type::String, Type::Number);
+        match self.tree.text(name.symbol) {
+            "Number" | "parseFloat" => self.library_arguments(body, id, name, &[string], 0, args),
+            "parseInt" => self.library_arguments(body, id, name, &[string, number], 1, args),
+            "String" => {
+                let mut sides = Vec::new();
+                for argument in args {
+                    sides.push((argument.value, self.value(body, argument.value)));
+                }
+                self.library_argument_count(id, name, 1..=1, args);
+                self.joined("`String`", &sides);
+                return Some(string);
+            }
+            _ => return None,
+        }
+        Some(number)
+    }
+
+    /// The type of the call `id` of `Number.name(args)`: a question about
+    /// a number.
+    pub(super) fn number_asked(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        name: Name,
+        args: &[Argument],
+    ) -> Type {
+        let text = self.tree.text(name.symbol);
+        if let "isNaN" | "isFinite" | "isInteger" = text {
+            self.library_arguments(body, id, name, &[Type::Number], 0, args);
+            return Type::Boolean;
+        }
+        for argument in args {
+            self.value(body, argument.value);
+        }
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::UnknownMember,
+            format!("`Number` has no `{text}`"),
+            name.span,
+            "not a part of `Number`".to_owned(),
+        ));
+        Type::Error
+    }
+
+    /// The type of the call `id` of `object.name(args)` where `object` is
+    /// a number or a `boolean`: `toString` gives its text, and `toFixed`
+    /// the text of a number with so many digits after the point. `None`
+    /// when `object` is neither, with it checked.
+    pub(super) fn text_method_call(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        (object, name): (ExprId, Name),
+        args: &[Argument],
+    ) -> Option<Type> {
+        let found = self.exprs.get(&object).copied()?;
+        let receiver = self.resolve(found);
+        let is_number = matches!(
+            receiver,
+            Type::Number | Type::F32 | Type::Integer(_) | Type::Undecided(_)
+        );
+        if !is_number && receiver != Type::Boolean {
+            return None;
+        }
+        let text = self.tree.text(name.symbol);
+        match text {
+            "toString" if !args.is_empty() => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                let span = self.tree.expr_span(args[0].value);
+                return Some(self.unbuilt(span, "`toString` with the base to write a number in"));
+            }
+            "toString" => {
+                // A whole number that nothing has decided is a `number`.
+                if let Type::Undecided(_) = receiver {
+                    self.fit(object, found, Type::Number);
+                }
+            }
+            "toFixed" if is_number => {
+                self.fit(object, found, Type::Number);
+                self.library_arguments(body, id, name, &[Type::Number], 0, args);
+            }
+            _ => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                let described = self.described(found);
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::UnknownMember,
+                    format!("{described} has no method `{text}`"),
+                    name.span,
+                    format!("not a method of {described}"),
+                ));
+                return Some(Type::Error);
+            }
+        }
+        Some(Type::String)
+    }
+}

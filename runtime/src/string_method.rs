@@ -3,21 +3,7 @@
 //! string it is called on as it was.
 // types #strings
 
-use std::str;
-
-use crate::string::{self, JoltString};
-
-/// The text of a string.
-///
-/// # Safety
-///
-/// `start` must be a live string of `length` bytes.
-unsafe fn text<'a>(start: *const u8, length: usize) -> &'a str {
-    // SAFETY: the caller promises a live string of that length. Every
-    // string is UTF-8: the compiler checks the ones a program is written
-    // with, and the functions that make others keep characters whole.
-    unsafe { str::from_utf8_unchecked(string::bytes(start, length)) }
-}
+use crate::string::{self, JoltString, is_space, text};
 
 /// `part`, a part of the string that starts at `start`, as a string of
 /// its own. The string itself is shared when the part is all of it.
@@ -31,11 +17,6 @@ unsafe fn part_of(start: *const u8, length: usize, part: &str) -> JoltString {
         return unsafe { string::shared(start, length) };
     }
     string::new(part.as_bytes())
-}
-
-/// What JavaScript trims from the ends of a string.
-fn is_space(character: char) -> bool {
-    character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
 /// A count a program gives as a number: no part after the point, and

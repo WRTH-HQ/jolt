@@ -61,6 +61,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = self.value(constant)?;
                 self.narrowed(value, self.types.used_as(constant), ty)?
             }
+            // types #numbers
+            Expr::Name(name)
+                if self.names.definition(id) == Some(Definition::Global(Global::Library)) =>
+            {
+                self.library_value(self.tree.text(*name))
+            }
             Expr::Name(_) | Expr::This => match self.constant_value(id) {
                 // projects #modules
                 Some(constant) => {
@@ -689,7 +695,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.panic_called(id, args)?;
                 return Ok(None);
             }
-            _ => {}
+            // types #numbers
+            Some(name) => return Ok(Some(self.conversion_called(name, args)?)),
+            None => {}
+        }
+        if let Some(("Number", name)) = self.names.library_member(self.tree, callee) {
+            return Ok(Some(self.number_asked(name, args)?));
         }
         match self.tree.expr(callee) {
             // ownership #6
@@ -722,6 +733,16 @@ impl<'ctx> Generator<'ctx, '_> {
                     && self.tree.text(name.symbol) != "clone" =>
             {
                 Ok(Some(self.string_method(id, *object, *name, args)?))
+            }
+            // types #numbers
+            Expr::Member { object, name, .. }
+                if matches!(self.tree.text(name.symbol), "toString" | "toFixed")
+                    && matches!(
+                        self.types.used_as(*object),
+                        Type::Number | Type::F32 | Type::Integer(_) | Type::Boolean
+                    ) =>
+            {
+                Ok(Some(self.text_method(id, *object, *name, args)?))
             }
             Expr::Member { object, .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];

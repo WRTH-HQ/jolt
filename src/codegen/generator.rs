@@ -101,6 +101,11 @@ pub(super) struct Runtime<'ctx> {
     pub shown_add_null: FunctionValue<'ctx>,
     pub shown_add_hidden: FunctionValue<'ctx>,
     pub number_power: FunctionValue<'ctx>,
+    pub number_from_text: FunctionValue<'ctx>,
+    pub number_parse_float: FunctionValue<'ctx>,
+    pub number_parse_int: FunctionValue<'ctx>,
+    pub number_fixed: FunctionValue<'ctx>,
+    pub number_is_integer: FunctionValue<'ctx>,
     pub integer_power: FunctionValue<'ctx>,
     pub string_equal: FunctionValue<'ctx>,
     pub string_compare: FunctionValue<'ctx>,
@@ -368,6 +373,26 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             number_power: declare(
                 "jolt_number_power",
                 number.fn_type(&[number.into(), number.into()], false),
+            ),
+            number_from_text: declare(
+                "jolt_number_from_text",
+                number.fn_type(&string_params, false),
+            ),
+            number_parse_float: declare(
+                "jolt_number_parse_float",
+                number.fn_type(&string_params, false),
+            ),
+            number_parse_int: declare(
+                "jolt_number_parse_int",
+                number.fn_type(&[pointer.into(), size_type.into(), number.into()], false),
+            ),
+            number_fixed: declare(
+                "jolt_number_fixed",
+                nothing.fn_type(&[number.into(), number.into(), pointer.into()], false),
+            ),
+            number_is_integer: declare(
+                "jolt_number_is_integer",
+                byte.fn_type(&[number.into()], false),
             ),
             integer_power: declare("jolt_integer_power", byte.fn_type(&power_params, false)),
             string_equal: declare("jolt_string_equal", byte.fn_type(&two_strings, false)),

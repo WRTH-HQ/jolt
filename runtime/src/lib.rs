@@ -11,6 +11,7 @@ mod console;
 mod integer;
 mod memory;
 mod number;
+mod number_text;
 mod show;
 mod string;
 mod string_method;
@@ -35,6 +36,10 @@ pub use number::jolt_number_power;
 pub fn number_text(value: f64) -> String {
     number::text(value)
 }
+pub use number_text::{
+    jolt_number_fixed, jolt_number_from_text, jolt_number_is_integer, jolt_number_parse_float,
+    jolt_number_parse_int,
+};
 pub use show::{
     Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_hidden,
     jolt_shown_add_integer, jolt_shown_add_null, jolt_shown_add_number, jolt_shown_add_string,

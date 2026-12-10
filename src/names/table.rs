@@ -48,17 +48,23 @@ const GLOBALS: &[(&str, Global)] = &[
     ("Box", Global::Library),
     ("Channel", Global::Library),
     ("Err", Global::Library),
+    ("Infinity", Global::Library),
     ("Map", Global::Library),
     ("Math", Global::Library),
+    ("NaN", Global::Library),
+    ("Number", Global::Library),
     ("Ok", Global::Library),
     ("panic", Global::Library),
     ("Pool", Global::Library),
     ("Promise", Global::Library),
     ("Set", Global::Library),
     ("Shared", Global::Library),
+    ("String", Global::Library),
     ("Symbol", Global::Library),
     ("TaskGroup", Global::Library),
     ("isolate", Global::Library),
+    ("parseFloat", Global::Library),
+    ("parseInt", Global::Library),
     ("process", Global::Library),
     ("spawn", Global::Library),
 ];
@@ -485,6 +491,19 @@ impl Names {
         let is_library = self.definition(callee) == Some(Definition::Global(Global::Library));
         match tree.expr(callee) {
             Expr::Name(name) if is_library => Some(tree.text(*name)),
+            _ => None,
+        }
+    }
+
+    /// The name of the library's `object` and the member `name` of it,
+    /// where `id` is written `object.name`, as in `Number.isNaN`.
+    pub fn library_member<'a>(&self, tree: &'a Tree, id: ExprId) -> Option<(&'a str, Name)> {
+        let Expr::Member { object, name, .. } = tree.expr(id) else {
+            return None;
+        };
+        let is_library = self.definition(*object) == Some(Definition::Global(Global::Library));
+        match tree.expr(*object) {
+            Expr::Name(object) if is_library => Some((tree.text(*object), *name)),
             _ => None,
         }
     }

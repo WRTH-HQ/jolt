@@ -6,6 +6,7 @@
 mod array;
 mod bug;
 mod callback;
+mod conversion;
 mod count;
 mod expression;
 mod failure;
