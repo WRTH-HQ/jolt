@@ -207,8 +207,8 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 ## Where the work stands
 
 Step 0, syntax, step 1, core, and step 2, ownership, are built. Step 3,
-abstraction, is next. What step 2 leaves for later steps is listed under
-[what step 2 leaves](#what-step-2-leaves).
+abstraction, is under way. What step 2 leaves for later steps is listed
+under [what step 2 leaves](#what-step-2-leaves).
 
 | Part | State |
 | ---- | ----- |
@@ -233,8 +233,17 @@ literals, `throw`, class expressions, arrow functions with their own type
 parameters, and `&` between types. Each is reported as an unexpected token.
 
 What the type checker does not handle yet is valid Jolt, and it says so
-with a `not-built-yet` error at the exact place: arrays, classes,
-`for...of`, imports, rest parameters.
+with a `not-built-yet` error at the exact place: arrays, `for...of`,
+imports, rest parameters.
+
+Of the classes, fields, the constructor, `new`, methods, `this`, `private`
+and `readonly` are built: a class is its own type, a constructor gives
+every field a value before it uses `this`, and a method is checked against
+the ownership rules with the object it is called on as one more thing it
+is passed. Not built are a constructor parameter that is a field as well,
+getters and setters, `static`, `implements`, cleanup with
+`[Symbol.dispose]`, a class with type parameters and printing an object of
+a class.
 
 An object can be made, read, changed, compared, copied with `clone`, given
 a second name with `const`, moved into a field, a new object or a function
