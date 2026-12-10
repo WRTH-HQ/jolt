@@ -218,8 +218,17 @@ properties, methods, getters and setters, `static`, `private`, `readonly`,
   constructor is made by `new Name()`, and every field of it has a value
   that way. A `readonly` field is given its value by the constructor or
   where it is declared, and nowhere else.
+- **A constructor parameter written with `public`, `private` or `readonly`
+  is a field.** The argument is in the field before the first line of the
+  constructor, so the constructor reads it as `this.name`, and the bare
+  name there is an error. These fields come before the ones the class body
+  lists.
 - **`private` is checked.** A private field or method is used by the
   methods of its class, and by the functions written inside them.
+- **A getter runs where its name is read, and a setter where the name is
+  given a value.** `counter.value = 3` is a call of the setter and gives no
+  value itself. A name with a getter and no setter cannot be given a
+  value.
 - **A method is called on an object, and `this` is that object.** Whether
   the method reads it, changes it or keeps a part of it is worked out as
   for a parameter ([ownership](ownership.md), rule 2).
