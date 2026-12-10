@@ -795,7 +795,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Void => self.context.void_type().fn_type(&params, false),
             // ownership #3
             // A borrowed result is where the object is kept.
-            _ if self.types.returns_borrow(id) => {
+            _ if self.types.returns_place(id) => {
                 let pointer = self.context.ptr_type(AddressSpace::default());
                 pointer.fn_type(&params, false)
             }
@@ -834,8 +834,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.made.clear();
         self.armed.clear();
         self.returning = self.types.result(id);
-        let returns_borrow = self.types.returns_borrow(id);
-        self.borrowed_result = returns_borrow.then(|| self.types.result(id));
+        let returns_place = self.types.returns_place(id);
+        self.borrowed_result = returns_place.then(|| self.types.result(id));
         self.enter();
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
             let value = function.get_nth_param(index as u32);

@@ -539,16 +539,16 @@ impl Checker<'_> {
     }
 
     /// Whether the method `name` can be called on `receiver` where that is
-    /// a `Map`: `get` and `values` give copies of the values the map
-    /// holds, which is right for numbers and strings. For objects they
-    /// are reported as not built.
+    /// a `Map`: `get` gives a copy of the value the map holds, which is
+    /// right for numbers and strings. For objects it is reported as not
+    /// built.
     pub(super) fn collection_gives_copies(&mut self, receiver: Type, name: Name) -> bool {
         let Some(("Map", types)) = self.collection_of(receiver) else {
             return true;
         };
         let text = self.tree.text(name.symbol);
         let holds_objects = types.get(1).is_some_and(|&value| self.holds_object(value));
-        if !matches!(text, "get" | "values") || !holds_objects {
+        if text != "get" || !holds_objects {
             return true;
         }
         self.unbuilt(

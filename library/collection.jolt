@@ -1,7 +1,8 @@
 // `Map` and `Set`, which every program has under those names. Each keeps
 // what it is given in the order it came, and compares keys by what they
-// hold, as `===` does. A method that gives back a value the collection
-// holds gives a copy of it.
+// hold, as `===` does. A method that gives back one value the collection
+// holds gives a copy of it, and `keys` and `values` give views of them
+// where they are kept.
 
 export class Map<K, V> {
   private held: K[] = [];
@@ -79,12 +80,12 @@ export class Map<K, V> {
     }
   }
 
-  keys(): K[] {
-    return this.held.clone();
+  keys(): View<K> {
+    return this.held.slice(0);
   }
 
-  values(): V[] {
-    return this.kept.clone();
+  values(): View<V> {
+    return this.kept.slice(0);
   }
 }
 
@@ -144,7 +145,7 @@ export class Set<T> {
     }
   }
 
-  values(): T[] {
-    return this.held.clone();
+  values(): View<T> {
+    return this.held.slice(0);
   }
 }

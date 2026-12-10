@@ -1033,6 +1033,12 @@ impl Checker<'_> {
             if !ty.is_some_and(|ty| self.holds_object(ty)) {
                 continue;
             }
+            // types #a-part-of-an-array-is-a-view
+            // A view is in use until the call, and the ownership rules
+            // keep its array as it is until then.
+            if let Some(Type::View(..)) = ty.map(|ty| self.resolve(ty)) {
+                continue;
+            }
             let later = || args[index + 1..].iter().map(|later| later.value);
             // A borrowed result is read right then, as an assigned object
             // is.

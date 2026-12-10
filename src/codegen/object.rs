@@ -259,7 +259,7 @@ impl<'ctx> Generator<'ctx, '_> {
         // objects #interfaces-with-methods
         let found = self.types.methods_called().get(&callee).copied();
         let function = found.or_else(|| self.names.function_called(callee))?;
-        self.types.returns_borrow(function).then_some(function)
+        self.types.returns_place(function).then_some(function)
     }
 
     /// Where the object that `id` gives is kept, for a function to return

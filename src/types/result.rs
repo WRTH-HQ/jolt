@@ -3,6 +3,7 @@
 // ownership #3
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::flow::Effect;
 use crate::path::Path;
 use crate::source::Span;
 use crate::syntax::{Argument, Expr, ExprId, FunctionId, PostfixOp};
@@ -43,6 +44,11 @@ impl Checker<'_> {
         if matches!(found, Type::Null | Type::Error) {
             return;
         }
+        // types #a-part-of-an-array-is-a-view
+        if let (Type::View(..), Type::View(..)) = (found, self.resolve(result)) {
+            self.note_view(body, value);
+            return;
+        }
         // A name that can stand for an object the function owns is not
         // the caller's to keep using.
         let function = body.function;
@@ -66,6 +72,27 @@ impl Checker<'_> {
             body.returns.borrowed.push((value, with_null));
         } else if is_local || self.is_new_object(value) {
             body.returns.owned.push(value);
+        }
+    }
+
+    /// Notes `value`, a view that the function of `body` returns: it
+    /// borrows from what the function was passed, or it is a view of an
+    /// array that is gone when the function returns.
+    // types #a-part-of-an-array-is-a-view
+    fn note_view(&mut self, body: &mut Body, value: ExprId) {
+        let function = body.function;
+        let lent = |root| {
+            let parameter = function.and_then(|of| self.flows.lent_parameter_in(of, root));
+            parameter.is_some()
+        };
+        let passed = self.read_path(value).is_some_and(|path| {
+            let mut places = self.first_names(&path).into_iter();
+            lent(path.root) || places.all(|place| lent(place.path.root))
+        });
+        if passed {
+            body.returns.borrowed.push((value, false));
+        } else {
+            self.view_outlives(value);
         }
     }
 
@@ -248,6 +275,17 @@ impl Checker<'_> {
         if let Some(name) = self.names.result(id) {
             self.variables.insert(name, result);
         }
+        // types #a-part-of-an-array-is-a-view
+        if let (Type::View(..), Expr::Call { callee, .. }) =
+            (self.resolve(result), self.tree.expr(id))
+        {
+            let effect = Effect {
+                changes: false,
+                keeps: false,
+                views: true,
+            };
+            self.effects.insert(*callee, effect);
+        }
         let from = self.flows.result_from(function);
         if from.is_empty() || !self.holds_object(result) {
             return result;
@@ -279,6 +317,12 @@ impl Checker<'_> {
                 continue;
             }
             let span = self.tree.expr_span(argument.value);
+            // types #a-part-of-an-array-is-a-view
+            // An array given as a view of all of it stays where it is.
+            let lent_as = self.conversions.get(&argument.value).copied();
+            if let Some(Type::View(..)) = lent_as.map(|lent_as| self.resolve(lent_as)) {
+                continue;
+            }
             if self.conversions.contains_key(&argument.value) {
                 self.unbuilt(span, "borrowing from an object lent as a wider type");
             } else if !self.is_lent_in_place(argument.value) {

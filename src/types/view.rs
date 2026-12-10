@@ -6,7 +6,7 @@
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::flow::Effect;
 use crate::source::Span;
-use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, Name, TypeId};
+use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, Name, TypeId, UnaryOp};
 
 use super::checker::{Body, Checker};
 use super::expression::Call;
@@ -313,20 +313,36 @@ impl Checker<'_> {
         );
     }
 
-    /// The array a view is a view of: `numbers` in
-    /// `numbers.slice(1).slice(0, 2)`. `None` where `id` is no call of
-    /// `slice`.
-    fn viewed_by(&self, id: ExprId) -> Option<ExprId> {
-        let Expr::Call { callee, .. } = self.tree.expr(id) else {
-            return None;
-        };
-        let Expr::Member { object, name, .. } = self.tree.expr(*callee) else {
-            return None;
-        };
-        if self.tree.text(name.symbol) != "slice" {
-            return None;
+    /// An array with no name that the view `id` is a view of, when it
+    /// is one of such an array: `load()` in `load().slice(1).slice(0, 2)`
+    /// and in `tail(load())`, where `tail` gives back a view of what it
+    /// is passed.
+    fn unnamed_viewed_by(&self, id: ExprId) -> Option<ExprId> {
+        let found = self.exprs.get(&id).map(|&found| self.resolve(found));
+        let is_view = matches!(found, Some(Type::View(..)));
+        match self.tree.expr(id) {
+            Expr::Unary {
+                op: UnaryOp::Mut,
+                operand,
+            } => self.unnamed_viewed_by(*operand),
+            Expr::Call { callee, args, .. } if is_view => {
+                let receiver = match self.tree.expr(*callee) {
+                    Expr::Member { object, .. } => Some(*object),
+                    _ => None,
+                };
+                let passed = args.iter().map(|argument| argument.value);
+                let mut from = receiver.into_iter().chain(passed).filter(|&from| {
+                    let from = self.exprs.get(&from).map(|&from| self.resolve(from));
+                    matches!(
+                        from,
+                        Some(Type::Array(_) | Type::View(..) | Type::Object(_))
+                    )
+                });
+                from.find_map(|from| self.unnamed_viewed_by(from))
+            }
+            _ if self.is_place(id) || is_view => None,
+            _ => Some(id),
         }
-        Some(self.viewed_by(*object).unwrap_or(*object))
     }
 
     /// Checks `id` where `taker` takes it as a `ty`, when it is a view
@@ -344,33 +360,61 @@ impl Checker<'_> {
             Taker::Declaration | Taker::Default | Taker::Place => {
                 self.view_kept(span, "stored");
             }
-            Taker::Return => self.view_kept(span, "returned"),
+            // What a returned view borrows from is checked with the
+            // other results of the function.
+            Taker::Return => {}
         }
         true
+    }
+
+    /// Reports `value`, a view that a function returns of an array that
+    /// is the function's own.
+    pub(super) fn view_outlives(&mut self, value: ExprId) {
+        let span = self.tree.expr_span(value);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::ViewOutlivesArray,
+                "this view is of an array that is gone when the function returns".to_owned(),
+                span,
+                "the function was not passed the array this is a view of".to_owned(),
+            )
+            .with_help(
+                "return the array itself, or a copy of the part with `.clone()`, and write \
+                 the result type as an array"
+                    .to_owned(),
+            ),
+        );
     }
 
     /// Checks `const name = id`, where `id` is a view: the array it is
     /// a view of has to outlast the statement.
     fn view_named(&mut self, id: ExprId, span: Span) {
-        let Some(array) = self.viewed_by(id) else {
+        let Some(array) = self.unnamed_viewed_by(id) else {
             return;
         };
-        if self.is_place(array) {
-            return;
-        }
         let copy = Edit {
             span: Span::new(span.end, span.end),
             replacement: ".clone()".to_owned(),
         };
         let help = "give the array a name of its own first, with a `const` on the line above, \
                     or keep a copy of the part with `.clone()`";
+        let found = self.exprs.get(&array).map(|&found| self.resolve(found));
+        let (what, help) = match found {
+            Some(Type::Array(_)) => ("array", help),
+            _ => (
+                "value",
+                "give the value a name of its own first, with a `const` on the line above, \
+                 or keep a copy of what the view shows with `.clone()`",
+            ),
+        };
         self.diagnostics.push(
             Diagnostic::new(
                 ErrorName::ViewOfUnnamedArray,
-                "the array this is a view of has no name, and is gone when the statement ends"
-                    .to_owned(),
+                format!(
+                    "the {what} this is a view of has no name, and is gone when the statement ends"
+                ),
                 self.tree.expr_span(array),
-                "nothing holds this array after the statement".to_owned(),
+                format!("nothing holds this {what} after the statement"),
             )
             .with_fix(help.to_owned(), vec![copy]),
         );

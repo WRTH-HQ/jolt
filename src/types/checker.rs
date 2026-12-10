@@ -407,6 +407,14 @@ impl Types {
         self.borrowed_results.contains(&function)
     }
 
+    /// Whether `function` gives its caller the place its result is kept
+    /// in: it returns a borrow of an object. A view it returns is a value
+    /// of its own, which holds the borrow.
+    // types #a-part-of-an-array-is-a-view
+    pub fn returns_place(&self, function: FunctionId) -> bool {
+        self.returns_borrow(function) && !matches!(self.result(function), Type::View(..))
+    }
+
     /// Whether `value`, a named object that a `const` is declared with,
     /// is taken there as a wider type than its own. It moves: the place
     /// it would stay in has no room for the type.
@@ -1058,7 +1066,14 @@ impl Checker<'_> {
             Some(result) if function.is_async => {
                 ResultState::Known(self.async_result(id, result.ty))
             }
-            Some(result) => ResultState::Known(self.place_type(result.ty)),
+            Some(result) => {
+                // types #a-part-of-an-array-is-a-view
+                let is_name = matches!(self.tree.ty(result.ty), syntax::Type::Name { .. });
+                self.view_allowed = is_name;
+                let found = self.place_type(result.ty);
+                self.view_allowed = false;
+                ResultState::Known(found)
+            }
             None => ResultState::Unknown,
         };
         Signature {

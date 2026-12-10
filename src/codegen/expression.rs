@@ -836,7 +836,7 @@ impl<'ctx> Generator<'ctx, '_> {
         // ownership #3
         // The value of a borrowed result is a copy that holds its own
         // strings, as the value of any place is.
-        if self.types.returns_borrow(function) {
+        if self.types.returns_place(function) {
             let place = result.expect("a borrowed result is a place");
             let ty = self.types.of(id);
             let held =

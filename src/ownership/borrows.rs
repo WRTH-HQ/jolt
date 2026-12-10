@@ -309,6 +309,19 @@ impl Checker<'_> {
                 };
                 inside_element || replaces
             }
+            // What takes the array as a view cannot change how many
+            // elements it has.
+            Access::PassedToChange(To::Parameter(function, param), _) => {
+                let types = self.modes.types;
+                let taken = match types.params(*function).get(*param) {
+                    Some(&taken) => taken,
+                    None => {
+                        let this = self.names.receiver(*function);
+                        this.map_or(Type::Error, |this| types.variable(this))
+                    }
+                };
+                matches!(taken, Type::View(..))
+            }
             Access::GivenNew | Access::Move | Access::PassedToChange(..) => false,
         }
     }

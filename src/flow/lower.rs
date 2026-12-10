@@ -140,7 +140,16 @@ impl Lowering<'_> {
         let Expr::Member { object, .. } = self.tree.expr(callee) else {
             return None;
         };
-        effect.views.then(|| self.path(*object))?
+        // A function of the file that gives a view gives a borrowed
+        // result, which says what it borrows from itself.
+        let made_here = effect.views && self.called(callee).is_none();
+        made_here.then(|| self.path(*object))?
+    }
+
+    /// Whether the call that names `callee` gives a view.
+    // types #a-part-of-an-array-is-a-view
+    fn gives_view(&self, callee: ExprId) -> bool {
+        self.effects.get(&callee).is_some_and(|effect| effect.views)
     }
 
     /// The steps that end the use of the views with no name made so far:
@@ -779,6 +788,9 @@ impl Lowering<'_> {
                         self.views.push((name, id));
                     } else if let Some(call) = call {
                         self.step(Step::NamedResult { name, call, at: id });
+                        if self.gives_view(*callee) {
+                            self.views.push((name, id));
+                        }
                     }
                     self.declared(name);
                 }
@@ -880,9 +892,9 @@ impl Lowering<'_> {
         // types #arrays-map-and-set
         // A method of the library changes its object or keeps what it
         // is passed, as the type checker has found.
-        if let (Some(&effect), Expr::Member { object, .. }) =
-            (self.effects.get(&callee), self.tree.expr(callee))
-        {
+        let effect = self.effects.get(&callee).copied();
+        let effect = effect.filter(|_| self.called(callee).is_none());
+        if let (Some(effect), Expr::Member { object, .. }) = (effect, self.tree.expr(callee)) {
             let elements = self.path(*object).map(|mut path| {
                 path.fields.push(self.tree.element());
                 path
