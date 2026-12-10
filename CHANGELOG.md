@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.23
+
+The function of a task that is started with `spawn` and not awaited there
+can now return an object it took from the code around it. The object moves
+out with the result, so `const back = await worker` gives it back.
+
+feat:
+- let a named task return an object it took (a65092b)
+
+test:
+- a named task returns what it took (bd0a73a)
+
+docs:
+- a named task returns what it took (e1842de)
+- a task returns what it took (c2d6810)
+
 ## v0.2.22
 
 A `Promise<T>?` that a function owns must now be awaited or handed on like
