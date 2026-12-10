@@ -330,7 +330,13 @@ a === b;                   // true: same contents
 ```
 
 - **Objects** are equal when every field is equal. **Arrays** are equal when
-  they have the same length and equal elements.
+  they have the same length and equal elements, at any depth: an array of
+  arrays and an object that holds an array are compared the same way. A
+  [view](types.md#a-part-of-an-array-is-a-view) is compared with a view
+  as the elements it has.
+- **An array written after `===` or `!==` is an array of the type of the
+  value before it**, so `names === []` asks whether `names` has no
+  elements, whatever it holds.
 - **An object written after `===` or `!==` that has the fields of the value
   before it is checked against that value's type**, as one written where a
   type is asked for is. So `p === { x: 1, y: 2 }` compares two `Point`
