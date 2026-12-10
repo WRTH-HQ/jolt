@@ -36,6 +36,8 @@ impl Checker<'_> {
                         Some(integer) => Type::Integer(integer),
                         None => Type::F32,
                     },
+                    // errors #returning-a-result
+                    GlobalType::Library if text == "Result" => return self.result_type(id),
                     GlobalType::Never | GlobalType::Library => {
                         return self.unbuilt(span, &format!("`{text}`"));
                     }

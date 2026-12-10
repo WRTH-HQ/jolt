@@ -50,7 +50,8 @@ impl Checker<'_> {
             Stmt::Error | Stmt::Empty => true,
             Stmt::Expr(expr) => {
                 self.unused(body, *expr);
-                true
+                // errors #errors-and-bugs-are-different-things
+                !self.is_panic(*expr)
             }
             Stmt::Block(stmts) => {
                 let mut reaches_end = true;

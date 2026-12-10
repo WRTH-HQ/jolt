@@ -169,6 +169,12 @@ impl Tree {
         self.symbol_ids["this"]
     }
 
+    /// The symbol of a field of a `Result`: `ok`, `value` or `error`.
+    // errors #keeping-a-result-for-later
+    pub fn result_field(&self, name: &str) -> Symbol {
+        self.symbol_ids[name]
+    }
+
     /// The statements at the top of the file, in order.
     pub fn root(&self) -> &[StmtId] {
         &self.root
@@ -211,7 +217,9 @@ impl Tree {
     }
 
     pub(crate) fn set_root(&mut self, root: Vec<StmtId>, comments: Vec<Span>) {
-        self.intern("this");
+        for word in ["this", "ok", "value", "error"] {
+            self.intern(word);
+        }
         self.root = root;
         self.comments = comments;
     }

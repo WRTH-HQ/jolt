@@ -126,6 +126,12 @@ impl Objects {
         object
     }
 
+    /// The type with these `fields`, as a type written at `at` in the
+    /// file lists them.
+    pub(super) fn listed(&mut self, fields: Vec<Field>, at: u32) -> Object {
+        self.intern(fields, Listed::Type(at))
+    }
+
     /// A type of its own with these `fields`, which a class named `name`
     /// declares: no other type is the same, whatever fields it lists.
     // objects #classes
@@ -1128,10 +1134,11 @@ impl Checker<'_> {
         match self.tree.expr(id) {
             // ownership #3
             Expr::Call { .. } => !self.borrowed_calls.contains(&id),
-            Expr::Object(_) | Expr::Null | Expr::New { .. } => true,
-            // concurrency #starting-tasks
+            Expr::Object(_) | Expr::Null | Expr::New { .. } | Expr::Catch { .. } => true,
+            // concurrency #starting-tasks, errors #try-pass-the-error-up
             Expr::Unary {
-                op: UnaryOp::Await, ..
+                op: UnaryOp::Await | UnaryOp::Try,
+                ..
             } => true,
             Expr::Conditional {
                 then: first,

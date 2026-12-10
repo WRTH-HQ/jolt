@@ -27,7 +27,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// The number that says the union type `union` holds its type
     /// `member`.
-    fn tag(&self, union: Type, member: Type) -> IntValue<'ctx> {
+    pub(super) fn tag(&self, union: Type, member: Type) -> IntValue<'ctx> {
         let Type::Union(union) = union else {
             unreachable!("the checker accepts only a union here");
         };
@@ -104,7 +104,7 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok((field.as_basic_value().into_pointer_value(), field_ty))
     }
 
-    fn held_tag(&self, value: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
+    pub(super) fn held_tag(&self, value: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
         let tag = self
             .builder
             .build_extract_value(value.into_struct_value(), 0, "tag")?;

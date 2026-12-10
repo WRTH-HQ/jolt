@@ -51,6 +51,7 @@ const GLOBALS: &[(&str, Global)] = &[
     ("Map", Global::Library),
     ("Math", Global::Library),
     ("Ok", Global::Library),
+    ("panic", Global::Library),
     ("Pool", Global::Library),
     ("Promise", Global::Library),
     ("Set", Global::Library),
@@ -171,6 +172,10 @@ pub struct Names {
     methods: Vec<(FunctionId, StmtId, Option<Symbol>)>,
     /// The variable that stands for `this` in each of them.
     receivers: HashMap<FunctionId, VariableId>,
+    /// The variable that the `(e)` of each `catch` declares, by the
+    /// expression the `catch` is the end of.
+    // errors #catch-deal-with-it-here
+    caught: HashMap<ExprId, VariableId>,
     /// The class each function is written in: a method of the class, or
     /// a function inside one.
     inside_class: HashMap<FunctionId, StmtId>,
@@ -410,6 +415,23 @@ impl Names {
         }
     }
 
+    /// The variable that the `(e)` of the `catch` that ends the
+    /// expression `catch` declares, when it declares one.
+    // errors #catch-deal-with-it-here
+    pub fn caught(&self, catch: ExprId) -> Option<VariableId> {
+        self.caught.get(&catch).copied()
+    }
+
+    /// The name of the library function that `callee`, which a call
+    /// names, is: `Ok`, `Err`, `panic` and the like.
+    pub fn library_called<'a>(&self, tree: &'a Tree, callee: ExprId) -> Option<&'a str> {
+        let is_library = self.definition(callee) == Some(Definition::Global(Global::Library));
+        match tree.expr(callee) {
+            Expr::Name(name) if is_library => Some(tree.text(*name)),
+            _ => None,
+        }
+    }
+
     /// Whether `callee`, which a call names, is `spawn`, which starts a
     /// task with the function it is passed.
     // concurrency #starting-tasks
@@ -493,6 +515,10 @@ impl Names {
 
     pub(super) fn add_method(&mut self, method: FunctionId, class: StmtId, called: Option<Symbol>) {
         self.methods.push((method, class, called));
+    }
+
+    pub(super) fn catch_as(&mut self, catch: ExprId, error: VariableId) {
+        self.caught.insert(catch, error);
     }
 
     pub(super) fn write_in_class(&mut self, function: FunctionId, class: StmtId) {

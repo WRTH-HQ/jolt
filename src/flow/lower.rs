@@ -3,8 +3,8 @@
 use crate::names::{Definition, Names, VariableId};
 use crate::path::Path;
 use crate::syntax::{
-    Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, ItemKind, Pattern,
-    PostfixOp, Property, Stmt, StmtId, Tree, Type, UnaryOp, VariableKind,
+    Argument, AssignOp, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind,
+    Pattern, PostfixOp, Property, Stmt, StmtId, Tree, Type, UnaryOp, VariableKind,
 };
 
 use std::collections::HashSet;
@@ -468,6 +468,22 @@ impl Lowering<'_> {
                 }
                 _ => self.taken(*operand, Taker::Await),
             },
+            // errors #try-pass-the-error-up
+            // Where the call failed, the function returns from here.
+            Expr::Unary {
+                op: UnaryOp::Try,
+                operand,
+            } => {
+                self.value(*operand);
+                let returns = self.block();
+                self.goes_to(returns);
+                self.next_block();
+            }
+            // errors #catch-deal-with-it-here
+            Expr::Catch { call, handler } => {
+                self.value(*call);
+                self.handled(id, handler, None);
+            }
             Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => self.value(*operand),
             Expr::Binary {
                 op: BinaryOp::And | BinaryOp::Or | BinaryOp::NullishOr,
@@ -517,8 +533,28 @@ impl Lowering<'_> {
             | Expr::Bool(_)
             | Expr::Number(_)
             | Expr::String(_)
-            | Expr::Function(_)
-            | Expr::Catch { .. } => {}
+            | Expr::Function(_) => {}
+        }
+    }
+
+    /// The steps of the handler of the `catch` that ends the expression
+    /// `catch`, which run only where the call failed. A value to fall
+    /// back to goes into `into` when the value of the whole expression
+    /// does.
+    // errors #catch-deal-with-it-here
+    fn handled(&mut self, catch: ExprId, handler: &CatchHandler, into: Option<Taker>) {
+        match handler {
+            CatchHandler::Fallback(value) => self.maybe(|lowering| match into {
+                Some(into) => lowering.taken(*value, into),
+                None => lowering.value(*value),
+            }),
+            CatchHandler::Block { body, .. } => self.maybe(|lowering| {
+                if let Some(error) = lowering.names.caught(catch) {
+                    lowering.declared(error);
+                }
+                lowering.stmt(*body);
+            }),
+            CatchHandler::Arrow(_) => {}
         }
     }
 
@@ -565,6 +601,11 @@ impl Lowering<'_> {
                     |lowering| lowering.step(Step::Take { path, at, into }),
                     |lowering| lowering.taken(*right, other),
                 );
+            }
+            // errors #catch-deal-with-it-here
+            Expr::Catch { call, handler } => {
+                self.value(*call);
+                self.handled(id, handler, Some(into));
             }
             _ => self.value(id),
         }
@@ -662,6 +703,24 @@ impl Lowering<'_> {
                 self.step(Step::Take { path, at, into });
             }
             self.flow.started.push((at, function));
+            return None;
+        }
+        // errors #returning-a-result
+        // A result keeps what it is made with.
+        let library = self.names.library_called(self.tree, callee);
+        if let Some("Ok" | "Err") = library {
+            for argument in args {
+                self.taken(argument.value, Taker::Object);
+            }
+            return None;
+        }
+        // errors #errors-and-bugs-are-different-things
+        // Nothing runs after the program has stopped.
+        if library == Some("panic") {
+            for argument in args {
+                self.value(argument.value);
+            }
+            self.current = self.block();
             return None;
         }
         // The task keeps a function that a variable holds.

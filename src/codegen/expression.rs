@@ -100,7 +100,9 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.builder.build_not(operand, "flipped")?.into()
                 }
                 UnaryOp::Typeof => self.type_of(*operand)?,
-                UnaryOp::Await | UnaryOp::Try | UnaryOp::Unsafe => {
+                // errors #try-pass-the-error-up
+                UnaryOp::Try => return self.tried(id, *operand),
+                UnaryOp::Await | UnaryOp::Unsafe => {
                     unreachable!("the checker reports this operator")
                 }
             },
@@ -181,11 +183,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = self.value(*value)?;
                 self.convert(value, from, ty, span)?
             }
-            Expr::Error
-            | Expr::Array(_)
-            | Expr::Function(_)
-            | Expr::Catch { .. }
-            | Expr::Index { .. } => unreachable!("the checker reports this expression"),
+            // errors #catch-deal-with-it-here
+            Expr::Catch { call, handler } => return self.caught(id, *call, handler),
+            Expr::Error | Expr::Array(_) | Expr::Function(_) | Expr::Index { .. } => {
+                unreachable!("the checker reports this expression")
+            }
         };
         Ok(Some(value))
     }
@@ -589,6 +591,16 @@ impl<'ctx> Generator<'ctx, '_> {
         args: &[Argument],
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
         let console = Some(Definition::Global(Global::Console));
+        // errors
+        match self.names.library_called(self.tree, callee) {
+            Some("Ok") => return Ok(Some(self.outcome_made(id, true, args)?)),
+            Some("Err") => return Ok(Some(self.outcome_made(id, false, args)?)),
+            Some("panic") => {
+                self.panic_called(id, args)?;
+                return Ok(None);
+            }
+            _ => {}
+        }
         match self.tree.expr(callee) {
             // ownership #6
             Expr::Call { .. } => self.call_returned(callee, args),
@@ -841,7 +853,12 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Prints one argument of `console.log` to `stream`. What a union
     /// holds is printed as a value of that type on its own is.
-    fn log(&mut self, stream: IntValue<'ctx>, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+    pub(super) fn log(
+        &mut self,
+        stream: IntValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<()> {
         match ty {
             Type::Object(_) => self.log_object(stream, value, ty),
             Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {

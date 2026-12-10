@@ -16,6 +16,7 @@ use super::bits::BitOperand;
 use super::callback::{Callables, FunctionType};
 use super::class::{Classes, Start};
 use super::enums::{EnumValue, Enums};
+use super::failure::{Outcome, Outcomes};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
 use super::optional::{self, Optionals};
@@ -46,6 +47,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         passed_for_result: Vec::new(),
         objects: Objects::default(),
         classes: Classes::default(),
+        outcomes: Outcomes::default(),
+        tried: HashMap::new(),
         methods_called: Methods::new(),
         set_through: None,
         property_parameters: HashSet::new(),
@@ -125,6 +128,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         constants: checker.constants,
         widened: checker.widened,
         classes: checker.classes,
+        outcomes: checker.outcomes,
+        tried: checker.tried,
         methods_called: checker.methods_called,
         static_values: checker.static_values,
         covered: checker.covered,
@@ -156,6 +161,8 @@ pub struct Types {
     borrowed_results: HashSet<FunctionId>,
     widened: HashSet<ExprId>,
     classes: Classes,
+    outcomes: Outcomes,
+    tried: HashMap<ExprId, (Type, Type)>,
     methods_called: Methods,
     static_values: HashMap<ExprId, ExprId>,
     covered: HashSet<ExprId>,
@@ -303,6 +310,19 @@ impl Types {
         &self.methods_called
     }
 
+    /// What the `Result` type `ty` is made of, when it is one.
+    // errors #keeping-a-result-for-later
+    pub fn outcome(&self, ty: Type) -> Option<Outcome> {
+        self.outcomes.of(ty)
+    }
+
+    /// For the `try` that `expr` is, the type of the error it passes on
+    /// and the type the function returns it as.
+    // errors #try-pass-the-error-up
+    pub fn tried(&self, expr: ExprId) -> Option<(Type, Type)> {
+        self.tried.get(&expr).copied()
+    }
+
     /// The value that `expr` stands for, when it names a `static` field
     /// of a class. A constant has no place of its own.
     // objects #classes
@@ -405,6 +425,11 @@ pub(super) struct Checker<'t> {
     /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,
     pub classes: Classes,
+    pub outcomes: Outcomes,
+    /// For each `try`, the type of the error it passes on and the type
+    /// the function returns it as.
+    // errors #try-pass-the-error-up
+    pub tried: HashMap<ExprId, (Type, Type)>,
     /// The method that each call of one runs, by what the call names.
     // objects #classes
     pub methods_called: Methods,
@@ -931,7 +956,11 @@ impl Checker<'_> {
                 .with_help("the words of the command line are in `process.argv`".to_owned()),
             );
         }
-        if !matches!(result, Type::Void | Type::Error) {
+        // errors #main
+        let fails = self
+            .outcome(result)
+            .is_some_and(|outcome| outcome.value == Type::Void);
+        if !matches!(result, Type::Void | Type::Error) && !fails {
             let span = match &function.result {
                 Some(written) => self.tree.type_span(written.ty),
                 None => self.function_span(id),
@@ -940,7 +969,7 @@ impl Checker<'_> {
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::InvalidMain,
                 format!(
-                    "`main` returns nothing or a `Result`, and this one returns {}",
+                    "`main` returns nothing or a `Result<void, E>`, and this one returns {}",
                     self.described(given)
                 ),
                 span,

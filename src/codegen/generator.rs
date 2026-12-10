@@ -112,6 +112,8 @@ pub(super) struct Runtime<'ctx> {
     pub text_add: Writers<'ctx>,
     pub text_finish: FunctionValue<'ctx>,
     pub bug: FunctionValue<'ctx>,
+    pub panic: FunctionValue<'ctx>,
+    pub failed: FunctionValue<'ctx>,
     pub end: FunctionValue<'ctx>,
 }
 
@@ -183,6 +185,8 @@ pub(super) struct Generator<'ctx, 'p> {
     /// has made one there, the place of the flag that says it has.
     // ownership #3
     pub made: HashMap<PointerValue<'ctx>, PointerValue<'ctx>>,
+    /// What the function being written returns.
+    pub returning: Type,
     /// In a constructor, the place and the type of the object it makes.
     // objects #classes
     pub making: Option<(PointerValue<'ctx>, Type)>,
@@ -284,6 +288,19 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 nothing.fn_type(&[pointer.into(), pointer.into()], false),
             ),
             bug: declare("jolt_bug", nothing.fn_type(&string_params, false)),
+            panic: declare(
+                "jolt_panic",
+                nothing.fn_type(
+                    &[
+                        pointer.into(),
+                        size_type.into(),
+                        pointer.into(),
+                        size_type.into(),
+                    ],
+                    false,
+                ),
+            ),
+            failed: declare("jolt_failed", nothing.fn_type(&[], false)),
             end: declare("jolt_end", nothing.fn_type(&[], false)),
         };
         Self {
@@ -308,6 +325,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             breakables: Vec::new(),
             scopes: Vec::new(),
             made: HashMap::new(),
+            returning: Type::Void,
             making: None,
             module,
         }
@@ -470,6 +488,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.variables.clear();
         self.scopes.clear();
         self.made.clear();
+        self.returning = self.types.result(id);
         let returns_borrow = self.types.returns_borrow(id);
         self.borrowed_result = returns_borrow.then(|| self.types.result(id));
         self.enter();
@@ -601,8 +620,13 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             .add_function("main", int.fn_type(&[], false), None);
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
-        self.builder
+        let returned = self
+            .builder
             .build_call(self.functions[&self.main], &[], "")?;
+        // errors #main
+        if let Some(result) = returned.try_as_basic_value().basic() {
+            self.main_returned(result, self.types.result(self.main))?;
+        }
         self.builder.build_call(self.runtime.end, &[], "")?;
         self.builder.build_return(Some(&int.const_zero()))?;
         Ok(())

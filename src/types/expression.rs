@@ -168,9 +168,13 @@ impl Checker<'_> {
     pub(super) fn unused(&mut self, body: &mut Body, id: ExprId) {
         match self.tree.expr(id) {
             Expr::Call { .. } => {
-                let ty = self.call(body, id, false);
+                let ty = match self.outcome_made(body, id, None) {
+                    Some(made) => made,
+                    None => self.call(body, id, false),
+                };
                 self.exprs.insert(id, ty);
                 self.unused_promise(body.function, id, ty);
+                self.unused_result(id, ty);
             }
             // A promise that is assigned is kept by what it is assigned
             // to.
@@ -180,6 +184,7 @@ impl Checker<'_> {
             _ => {
                 let ty = self.expr(body, id);
                 self.unused_promise(body.function, id, ty);
+                self.unused_result(id, ty);
             }
         }
     }
@@ -192,7 +197,11 @@ impl Checker<'_> {
 
     fn expr_for(&mut self, body: &mut Body, id: ExprId, expected: Option<Type>) -> Type {
         let ty = match self.tree.expr(id) {
-            Expr::Call { .. } => self.call(body, id, true),
+            // errors #returning-a-result
+            Expr::Call { .. } => match self.outcome_made(body, id, expected) {
+                Some(made) => made,
+                None => self.call(body, id, true),
+            },
             Expr::Object(properties) => {
                 let expected = match expected.map(|expected| self.without_null(expected)) {
                     // objects #classes
@@ -244,7 +253,8 @@ impl Checker<'_> {
             Expr::Array(_) => self.unbuilt(span, "arrays"),
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
             Expr::As { value, ty } => self.conversion(body, *value, *ty),
-            Expr::Catch { .. } => self.unbuilt(span, "`catch`"),
+            // errors #catch-deal-with-it-here
+            Expr::Catch { call, handler } => self.caught(body, id, *call, handler),
             // types #enums
             Expr::Member { object, name, .. } if self.is_enum(*object) => {
                 self.enum_member(id, *object, *name)
@@ -369,7 +379,8 @@ impl Checker<'_> {
             UnaryOp::Decrement => self.step(body, operand, "--"),
             UnaryOp::Typeof => self.type_of(body, operand),
             UnaryOp::Await => self.awaited(body, id, operand),
-            UnaryOp::Try => self.unbuilt(span, "`try`"),
+            // errors #try-pass-the-error-up
+            UnaryOp::Try => self.tried(body, id, operand),
             UnaryOp::Unsafe => self.unbuilt(span, "`unsafe`"),
         }
     }
@@ -1060,6 +1071,10 @@ impl Checker<'_> {
                         if self.names.is_spawn(self.tree, callee) =>
                     {
                         self.spawned(body, id, args)
+                    }
+                    // errors #errors-and-bugs-are-different-things
+                    Some(Definition::Global(Global::Library)) if self.is_panic(id) => {
+                        self.panic_called(body, id, args)
                     }
                     Some(Definition::Global(Global::Library)) => {
                         self.unbuilt(callee_span, "the standard library")

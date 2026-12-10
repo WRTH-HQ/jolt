@@ -875,7 +875,7 @@ impl Resolver<'_> {
             }
             Expr::Catch { call, handler } => {
                 self.expr(*call);
-                self.catch_handler(handler);
+                self.catch_handler(id, handler);
             }
             Expr::Member { object, name, .. } => {
                 self.expr(*object);
@@ -954,13 +954,19 @@ impl Resolver<'_> {
         }
     }
 
-    fn catch_handler(&mut self, handler: &CatchHandler) {
+    fn catch_handler(&mut self, catch: ExprId, handler: &CatchHandler) {
         match handler {
             CatchHandler::Fallback(value) => self.expr(*value),
             CatchHandler::Block { binding, body } => {
                 self.scopes.push();
                 if let Some(binding) = binding {
-                    self.declare_variable(*binding, false, true);
+                    let error = self.names.add_variable(Variable {
+                        name: *binding,
+                        is_const: true,
+                        is_result: false,
+                    });
+                    self.names.catch_as(catch, error);
+                    self.declare(*binding, Definition::Variable(error), true);
                 }
                 self.open_block(*body);
                 self.scopes.pop();
