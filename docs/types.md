@@ -941,9 +941,10 @@ total(numbers);                              // 15: an array is given as a view 
   all of the expression is worked out.
 - **A view does not write.** `part[0] = 99` is the compile error
   `not-assignable`, whose help gives the two ways on: `.clone()` for an
-  array of its own, or a `mut` view, which writes to the array. A field
-  of an object reached through a view is changed as through any second
-  name: `for (const u of users.slice(0, 3)) u.seen = true`.
+  array of its own, or a [`mut` view](#a-mut-view-writes-to-the-array),
+  which writes to the array. A field of an object reached through a view
+  is changed as through any second name:
+  `for (const u of users.slice(0, 3)) u.seen = true`.
 - **A view is held by a `const` or a parameter, or used where it is
   made.** It cannot be stored: giving one to a `let`, a field or an
   element, or returning one, is the compile error `moved-out-of-borrow`,
@@ -958,6 +959,46 @@ total(numbers);                              // 15: an array is given as a view 
 - **Where a `View<T>` is asked for, a `T[]` is given as it is**: a view
   of all of it.
 - **A view is printed as an array of its elements.**
+
+#### A `mut` view writes to the array
+
+A view that gives elements of the array new values is a `mut` view. It is
+made with `mut` in front of the expression that makes the view, and its
+type is written `mut View<T>` in a message:
+
+```ts
+const numbers = [1, 2, 3, 4, 5];
+const middle = mut numbers.slice(1, 4);    // mut View<number>
+middle[0] = 20;                            // writes `numbers[1]`
+middle.reverse();                          // 4, 3, 20, where they are in `numbers`
+middle.sort((a, b) => a - b);              // 3, 4, 20
+console.log(numbers);                      // [1, 3, 4, 20, 5]
+
+function clear(mut part: View<number>) {
+  for (let i = 0; i < part.length; i += 1) part[i] = 0;
+}
+clear(mut numbers.slice(0, 2));            // [0, 0, 4, 20, 5]
+clear(mut numbers);                        // all of it
+```
+
+- **`mut` goes in front of what makes the view**: a call of `slice`, or
+  an array, which gives a `mut` view of all of it. A view that was made
+  without `mut` stays a view: `mut` in front of one is a compile error.
+- **A `mut` view has what a view has, and `[i] = value`, `reverse` and
+  `sort`.** They change the elements of the array where they are. It has
+  no method that changes how many elements there are.
+- **A `mut` view is exclusive.** While it is in use, the array is neither
+  read nor written through another name: `used-while-borrowed` for a
+  read, and `borrowed-while-changed` for a change. A view only stops the
+  array changing in length, so any number of views of one array are in
+  use together, and one `mut` view is in use alone.
+- **A parameter that writes through a view is written `mut`**, as in
+  `mut part: View<number>`. It is given a `mut` view, and a view made
+  without `mut` is the compile error `type-mismatch`, whose help is to
+  put `mut` where the view is made.
+- **A `mut` view is given where a view is asked for**, and reads as one
+  there. `slice` on a `mut` view gives a view, and `mut part.slice(1)`
+  gives a smaller `mut` view.
 
 `filter` and `find` are older than this rule and still follow the one
 before it, until they are rebuilt on views:

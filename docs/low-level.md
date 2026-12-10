@@ -32,35 +32,32 @@ row, `grid[1][2]` is one number.
 
 `Bytes` is an alias for `u8[]`.
 
-For bytes, as for every array of numbers, `slice` gives a new, separate
-array, as in TypeScript. Changing the result never changes the original.
-When the result is only read and the original is not changed while the
-result is in use, the compiler skips the copy. That is an optimisation only:
-the program behaves exactly as if the copy was made.
+For bytes, as for every array, `slice` gives a view of a part of the
+array where it is, and copies nothing. `clone()` makes a separate array
+of it. See [a part of an array is a view](types.md#a-part-of-an-array-is-a-view).
 
 ```ts
-const sum = checksum(packet.slice(4, 20));    // no copy: only read
+const sum = checksum(packet.slice(4, 20));    // no copy: a view of sixteen bytes
 ```
 
-`view` gives a window onto the original that can change it. Its type is
-`View<T>`:
+`view` gives a window by positions as they are, and is the same kind of
+value: a `View<T>`. With `mut` in front it can change the original:
 
 ```ts
-const header = buffer.view(0, 4);             // View<u8>
+const header = mut buffer.view(0, 4);         // mut View<u8>
 header[0] = 0x7f;                             // writes into `buffer`
 ```
 
 - A view has a length, indexing, `for...of` and `view` (a smaller window). It
   has no `push`, `pop` or any other method that changes the length, because
   it does not own the memory.
-- A view is a borrow, so it follows the borrow rules: `buffer` cannot be
-  resized, moved or read through another name while `header` is in use.
-- Like every value that holds a borrow, a view can be a local, an argument
-  or a result, and it can be optional (`View<u8>?`). It cannot be kept: not
-  in a field, and not inside a collection or any other type that stores it
-  (`View<u8>[]`, `Stack<View<u8>>`).
-- `filter` and `slice` on an array of objects give views too. See
-  [types](types.md).
+- A view is a borrow, so it follows the borrow rules. While a view is in
+  use, `buffer` cannot be resized, replaced or moved. A `mut` view is
+  exclusive: while it is in use, `buffer` cannot be read or written
+  through another name either.
+- Like every value that holds a borrow, a view can be a local or an
+  argument. It cannot be kept: not in a field, and not inside a collection
+  or any other type that stores it (`View<u8>[]`, `Stack<View<u8>>`).
 
 ## Integer arithmetic
 
