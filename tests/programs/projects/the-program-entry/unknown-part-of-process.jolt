@@ -1,5 +1,0 @@
-// projects #the-program-entry: `process` is asked for what it does not have
-function main() {
-  // error: unknown-member
-  console.log(process.arguments);
-}

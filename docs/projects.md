@@ -213,19 +213,25 @@ error output, where `console.log` writes it to its output. `console.info`
 and `console.debug` write it where `console.log` does. All four take what
 `console.log` takes, under the same rules.
 
-`console`, `process.env` and `process.exit` are available in the
-application's own code without an import. A dependency needs a permission
-to use them. See
+`console` is available in the application's own code without an import. A
+dependency needs a permission to use it. See
 [what a dependency is allowed to do](#what-a-dependency-is-allowed-to-do).
 
-The arguments of a program come from `std/os`:
+What the system gives a program, and the way out of it, come from
+`std/os`. A program has no `process`: nothing it did not import reaches
+the system for it.
 
 ```ts
-import { args, program } from "std/os";
+import { args, program, env, exit } from "std/os";
 
 function main() {
   const given = args();           // what was written after the program's name
   console.log(given.length, given.at(0) ?? "no argument", program());
+  const home = env("HOME") ?? "/";
+  if (given.length === 0) {
+    exit(2);
+  }
+  console.log(home);
 }
 ```
 
@@ -234,13 +240,15 @@ function main() {
   `args()[0]`. Each call makes the array, so a program calls it once and
   keeps what it gives.
 - `program()` gives the path the program was started by.
-- There is no `process.argv`. It is the compile error `unknown-member`,
-  whose help names `args()`.
-
-`process.exit(code)` ends the program at once with that exit code, or
-with 0 when it is given none, as in Node, and runs no cleanup. Nothing
-written after it runs, so a function that ends with it needs no `return`.
-Returning from `main` cleans up everything, so prefer that.
+- `env(name)` gives the value of a variable of the environment, a
+  `string?`: `null` where no variable has that name.
+- `exit(code)` ends the program at once with the number `code` as its
+  exit code, and runs no cleanup. Nothing written after it runs, so a function that ends with it
+  needs no `return`. Returning from `main` cleans up everything, so prefer
+  that.
+- `process` is no name: `process.argv`, `process.env`, `process.exit` and
+  any other use of it are the compile error `unknown-name`, whose help
+  names `std/os`.
 
 ## Tests
 
@@ -297,11 +305,11 @@ FAIL rejects text
 
 | Module         | Contains                                                   |
 | -------------- | ---------------------------------------------------------- |
-| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `process`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `Pool`, `Handle`, `isolate`, `StringPos`, `View` |
+| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `Pool`, `Handle`, `isolate`, `StringPos`, `View` |
 | `std/fs`       | Files and directories                                      |
 | `std/net`      | TCP and UDP sockets                                        |
 | `std/time`     | Clocks, durations, `sleep`, `timeout`                      |
-| `std/os`       | Arguments, environment, signals, child processes           |
+| `std/os`       | Arguments, environment, exit, signals, child processes     |
 | `std/json`     | Parse into and print from typed values                     |
 | `std/test`     | `test`, `expect`                                           |
 | `std/mem`      | `Ptr`, allocators (`unsafe` packages only)                 |
@@ -365,7 +373,7 @@ more:
 | ---------- | --------------------------------------------------------- |
 | `fs`       | `std/fs`                                                  |
 | `net`      | `std/net`                                                 |
-| `os`       | `std/os`, `process.env`, `process.exit`                   |
+| `os`       | `std/os`                                                  |
 | `io`       | `console`, and reading standard input                     |
 | `unsafe`   | `unsafe` code and `std/mem`                               |
 
@@ -398,8 +406,7 @@ error: package `yaml` 0.5.0 imports `std/net`, which it is not allowed to use
 
 This works because a package has no other way to reach the outside world:
 nothing runs on import, module-level values are read-only so there is no
-shared state to reach through, `console` and `process` are gated like any
-other import, and without the `unsafe` permission it cannot call C.
+shared state to reach through, `console` is gated like any import, and without the `unsafe` permission it cannot call C.
 
 The application's own code may use everything except `unsafe`, which it
 turns on for itself with `"unsafe": true` in `jolt.json`. A program with no

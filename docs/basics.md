@@ -56,7 +56,7 @@ function add(a: number, b: number): number {
 }
 ```
 
-`console`, `process` and the rest of what is
+`console`, `Math` and the rest of what is
 [available without an import](projects.md#the-program-entry) can be used
 anywhere, and a declaration with the same name takes their place.
 

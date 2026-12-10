@@ -305,7 +305,7 @@ Where a cleanup runs:
   path only, it is cleaned up once on either.
 - **An object in a field is cleaned up with the object that holds it**,
   after that object's own cleanup, in the order the fields are declared.
-- **Not when the program stops.** `panic`, a bug and `process.exit` end the
+- **Not when the program stops.** `panic`, a bug and `exit` end the
   program without running cleanups.
 
 Three rules make cleanup run exactly once:
