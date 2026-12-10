@@ -166,8 +166,12 @@ console.log(gain);                // 0.1
   ask about a number what their names say.
 - **A value becomes text with `String(value)`, `value.toString()` or a
   template string**, for a number, a `boolean` and a string.
-  `n.toFixed(2)` writes a number with two digits after the point, rounded
-  as in JavaScript. It writes every digit however large the number is, and
+  `n.toFixed(2)` writes a number with two digits after the point. The
+  digit it stops at is rounded by the digits the number holds after it,
+  and a number exactly halfway goes away from zero: `2.5.toFixed(0)` is
+  `3`, `(-2.5).toFixed(0)` is `-3`, and `1.005.toFixed(2)` is `1.00`,
+  because the `number` nearest to 1.005 is a little below it. It writes
+  every digit however large the number is, and
   never an exponent: `1e21.toFixed(2)` is `1000000000000000000000.00`. The
   digits are those of the number that is held, which for a number too
   large or too fine for a `number` is the nearest one it can hold. A
@@ -182,9 +186,14 @@ console.log(gain);                // 0.1
   `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`,
   `atan`, `atan2`, `hypot`, `min` and `max`, with `PI`, `E` and
   the other numbers `Math` holds. Each takes numbers and gives a `number`.
-  `Math.round` gives the whole number above for a number halfway between
-  two, and `min` and `max` take one number or more. `Number` holds
+  `min` and `max` take one number or more. `Number` holds
   `MAX_SAFE_INTEGER`, `EPSILON` and its other numbers.
+- **`Math.round` gives the nearest whole number, and the one above for a
+  number halfway between two.** That is so below zero as well:
+  `Math.round(2.5)` is `3` and `Math.round(-2.5)` is `-2`. A number
+  between `-0.5` and `0` gives `-0`. It is Jolt's rule for `round`, and
+  the one rounding `Math` has: `floor`, `ceil` and `trunc` go one way
+  whatever the number.
 - **A random number comes from `std/random`, and `Math` has no `random`.**
   Every function of `Math` gives the same number for the same arguments.
   A random number is a different one at each call, so the file that asks
