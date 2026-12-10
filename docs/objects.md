@@ -404,6 +404,24 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
 
 ### Built-in interfaces
 
+A type parameter that extends one of these promises what its type can do,
+and the function or the class is used only with types that can. Without
+the promise, `a === b`, `a < b` and `a.clone()` on values of a type
+parameter are compile errors in the code itself, with the interface to
+write as the help. A `Comparable` or a `Hashable` type is compared with
+`===` as well. A type parameter extends one interface. `Copy` is not
+built yet: a value of a type parameter is moved or borrowed.
+
+```ts
+function largest<T extends Comparable>(first: T, second: T): boolean {
+  return first > second;
+}
+
+largest(3, 7);              // fine: numbers are put in order
+largest(ann, ben);          // error: a `User` is no number and no string
+new Map<() => void, number>();   // error: the key of a `Map` extends `Hashable`
+```
+
 | Interface     | Gives                         | Who has it                               |
 | ------------- | ----------------------------- | ---------------------------------------- |
 | `Copy`        | Copied on assignment          | Numbers, `boolean`, `string`, `null`, and the handle types `Shared<T>`, `Weak<T>`, `Channel<T>`, `Handle<T>`, `StringPos`, `Ptr<T>` |
