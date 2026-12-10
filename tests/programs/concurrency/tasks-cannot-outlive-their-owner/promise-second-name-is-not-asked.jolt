@@ -1,0 +1,11 @@
+// concurrency #tasks-cannot-outlive-their-owner: a second name that borrows a promise need not await it
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const waiting = double(2);
+  const same = waiting;
+  console.log("started");
+  console.log(await waiting);
+}

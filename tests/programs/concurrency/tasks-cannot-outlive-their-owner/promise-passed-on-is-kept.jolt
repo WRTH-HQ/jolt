@@ -1,0 +1,13 @@
+// concurrency #tasks-cannot-outlive-their-owner: a promise passed to a function that takes it over is kept by it
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function plusOne(waiting: Promise<number>): Promise<number> {
+  return await waiting + 1;
+}
+
+async function main() {
+  const waiting = double(2);
+  console.log(await plusOne(waiting));
+}

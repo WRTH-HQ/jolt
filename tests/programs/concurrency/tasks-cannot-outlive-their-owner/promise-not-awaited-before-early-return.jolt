@@ -1,0 +1,15 @@
+// concurrency #tasks-cannot-outlive-their-owner: a `return` that leaves before a promise is awaited
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  // error: unused-promise
+  const waiting = double(2);
+  let total = 0;
+  if (total === 0) {
+    return;
+  }
+  total += await waiting;
+  console.log(total);
+}

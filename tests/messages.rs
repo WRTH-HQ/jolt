@@ -2920,3 +2920,94 @@ help: `jolt check` checks a file with tasks, and nothing runs them yet
 ";
     assert_eq!(found.join("\n"), expected);
 }
+
+// concurrency #tasks-cannot-outlive-their-owner
+#[test]
+fn a_promise_that_is_never_awaited_shows_where_it_is_named() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const waiting = double(2);
+  console.log(\"done\");
+}
+",
+    );
+    let expected = "\
+error[unused-promise]: `waiting` is never awaited or kept, so its task would be cancelled
+ --> main.jolt:6:9
+  |
+6 |   const waiting = double(2);
+  |         ^^^^^^^ `waiting` holds a promise from here
+  |
+help: `await` it, return it or store it, on every way through the code
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #tasks-cannot-outlive-their-owner
+#[test]
+fn a_promise_awaited_on_one_path_shows_that_await() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const waiting = double(2);
+  let total = 0;
+  if (total === 0) {
+    total += await waiting;
+  }
+  console.log(total);
+}
+",
+    );
+    let expected = "\
+error[unused-promise]: `waiting` is not awaited or kept on every way through `main`, so its task could be cancelled
+ --> main.jolt:6:9
+  |
+6 |   const waiting = double(2);
+  |         ^^^^^^^ `waiting` holds a promise from here
+ ...
+9 |     total += await waiting;
+  |                    ------- `waiting` is awaited here, on some ways only
+  |
+help: `await` it, return it or store it, on every way through the code
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #tasks-cannot-outlive-their-owner
+#[test]
+fn a_promise_that_is_only_lent_is_not_used() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+function announce(waiting: Promise<number>, what: string) {
+  console.log(`waiting for ${what}`);
+}
+
+async function main() {
+  announce(double(2), \"four\");
+}
+",
+    );
+    let expected = "\
+error[unused-promise]: this promise is only lent, so its task would be cancelled once the code moves on
+  --> main.jolt:10:12
+   |
+10 |   announce(double(2), \"four\");
+   |            ^^^^^^^^^ nothing waits for this task or keeps it
+   |
+help: `await` it, or give it a name and `await` that
+";
+    assert_eq!(found, expected);
+}

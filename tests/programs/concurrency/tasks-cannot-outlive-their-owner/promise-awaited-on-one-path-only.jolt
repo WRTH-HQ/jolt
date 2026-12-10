@@ -1,0 +1,14 @@
+// concurrency #tasks-cannot-outlive-their-owner: a promise that is awaited on one path and not on the other
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  // error: unused-promise
+  const waiting = double(2);
+  let total = 0;
+  if (total === 0) {
+    total += await waiting;
+  }
+  console.log(total);
+}
