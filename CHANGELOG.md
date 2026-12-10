@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.22
+
+A `Promise<T>?` that a function owns must now be awaited or handed on like
+any other promise, on every way through the code where it can hold one. It
+holds nothing where it was given `null` or where an `if` compared it with
+`null` and found it so.
+
+feat:
+- report a Promise<T>? not awaited on every path (27552d8)
+
+test:
+- promises that may be null (239d865)
+
+docs:
+- say when a Promise<T>? must be awaited (1eab14a)
+- optional promises are checked (c0630c2)
+
 ## v0.2.21
 
 `spawn` now takes a function that a variable holds, as well as one written
