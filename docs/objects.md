@@ -213,7 +213,9 @@ for (const s of shapes) console.log(s.area());
   interface asks for, none of them private, with the same types. A method
   declared in an interface with no result type returns nothing.
 
-Interfaces may extend other interfaces.
+Interfaces may extend other interfaces: `interface Solid extends Shape` has
+the fields and methods of `Shape` and then its own. A class that has all of
+them fits `Solid`, and fits `Shape` as well.
 
 ## Classes
 
