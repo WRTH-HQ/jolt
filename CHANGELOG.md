@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.2
+
+A string has positions: `indexOf` and `lastIndexOf` give a `StringPos`, or
+`null` when nothing is found, and `slice`, `charAt`, `next` and `prev`
+take one, with `start` and `end` for the two ends. A position is never a
+number, and one that does not fit the string it is used on stops the
+program. A program can now find text in a string, cut around it and walk a
+string character by character in either direction.
+
+feat:
+- add StringPos with indexOf, slice, charAt and steps (72156d7)
+
+test:
+- cover positions in a string (80ab9a5)
+
+docs:
+- say how positions in a string are found and used (f212a28)
+- mark string positions built (e848708)
+
 ## v0.4.1
 
 Strings have their methods: `includes`, `startsWith`, `endsWith`, `trim`,
