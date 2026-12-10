@@ -1,6 +1,8 @@
 //! Which objects have moved away at each step of a function, the uses
 //! that come after a move, and the moves of objects that are only borrowed.
 
+mod promises;
+
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
@@ -158,6 +160,7 @@ pub(super) fn wrong_moves(
     diagnostics.append(&mut tracker.run_again);
     diagnostics.extend(tracker.moved_out_of_borrow(modes, flow));
     diagnostics.extend(tracker.used_after_move(modes, flow));
+    diagnostics.extend(tracker.promises_not_used(modes, (function, flow)));
     diagnostics
 }
 
