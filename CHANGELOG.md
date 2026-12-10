@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.20
+
+`std/fs` now has names of its own: `readText(path)` and `writeText(path,
+text)`, which wait and deal in text, beside `exists`. An `IoError` has a
+`kind`, one of `"not-found"`, `"denied"`, `"not-text"` and `"other"`, so a
+program can decide what to do without reading the message. Importing
+`readFile` or `writeFile` is a compile error whose help names the function
+to import.
+
+feat:
+- rename to readText and writeText, add IoError.kind (c9f5b15)
+
+test:
+- read and write with readText and writeText (a175a9c)
+
+docs:
+- name readText and writeText, give IoError a kind (06c4d78)
+- mark the std/fs names built (fe531fd)
+
 ## v0.4.19
 
 A random number now comes from a module: `import { random } from
