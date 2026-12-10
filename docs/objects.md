@@ -299,6 +299,12 @@ Where a cleanup runs:
   the new one is made. That goes for `null` given to a `T?` as well.
 - **An object that is returned is not cleaned up.** `return tmp` and
   `return Ok(tmp)` hand it to the caller, whose variable cleans it up.
+- **An object that moves is cleaned up by its new owner.** Stored in a
+  field, given to another variable or passed to a function that keeps it,
+  it is no longer the first variable's to clean up. Where it moves on one
+  path only, it is cleaned up once on either.
+- **An object in a field is cleaned up with the object that holds it**,
+  after that object's own cleanup, in the order the fields are declared.
 - **Not when the program stops.** `panic`, a bug and `process.exit` end the
   program without running cleanups.
 
