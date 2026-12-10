@@ -206,16 +206,17 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 
 ## Where the work stands
 
-Step 0, syntax, step 1, core, step 2, ownership, and step 3, abstraction,
-are built. Of step 4, the library, every part its row names is built, and
-`examples/words.jolt` is the command-line tool that row asks for: it
-reads a file named on the command line, counts its words in a `Map`,
-sorts them and prints the most frequent. What the parts still lack is
-listed after each.
+Step 0, syntax, step 1, core, step 2, ownership, step 3, abstraction, and
+step 4, the library, are built. `examples/words.jolt` is the command-line
+tool the row of step 4 asks for: it reads a file named on the command
+line, counts its words in a `Map`, sorts them and prints the most
+frequent. What each part still lacks is said where the part is described,
+and where it goes is listed under
+[what step 4 leaves](#what-step-4-leaves). The next release starts step 5.
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
-applied one row at a time. Built so far: program arguments, text to
+applied, every row of it: program arguments, text to
 number, no `process`, `console` with its levels and Jolt's own format
 for values, `NaN` and `Infinity` under `Number` alone, `random` from
 `std/random`, `std/fs` with names of its own and a `kind` in its
@@ -280,14 +281,12 @@ and a key that is changed where its collection keeps it is the compile
 error `key-changed`.
 
 Of what [step 2](#what-step-2-leaves) and [step 3](#what-step-3-leaves)
-left for step 4, none is built yet: the borrow of a wider type, which
-`find`, `at`, `filter`, `slice` and `Map.get` on objects wait for; an
-interface with methods as the type of a variable, a field or a result,
-with `Box`; the interfaces the language has of its own; type parameters
-on methods; constants that hold objects; and functions in fields. What steps 2 and 3 leave
-for later steps is listed under
-[what step 2 leaves](#what-step-2-leaves) and
-[what step 3 leaves](#what-step-3-leaves).
+left for step 4, two parts are built: the borrow that may be `null`,
+which `find`, `at` and `Map.get` on objects waited for, and the
+interfaces the language has of its own, `Equatable`, `Comparable`,
+`Clone` and `Hashable`, on the type parameter of a function and of a
+class. The rest moves on, with what step 4 itself leaves, and is listed
+under [what step 4 leaves](#what-step-4-leaves).
 
 | Part | State |
 | ---- | ----- |
@@ -313,8 +312,7 @@ literals, `throw`, class expressions, arrow functions with their own type
 parameters, and `&` between types. Each is reported as an unexpected token.
 
 What the type checker does not handle yet is valid Jolt, and it says so
-with a `not-built-yet` error at the exact place: imports from another file
-of the program and rest parameters.
+with a `not-built-yet` error at the exact place: rest parameters.
 
 Of the classes, fields, the constructor and its parameters that are
 fields, `new`, methods, getters and setters, `static`, `this`, `private`
@@ -407,12 +405,12 @@ place, and nothing that breaks one of them is accepted.
   listed [there](#what-step-3-leaves): functions and promises in fields,
   `mut` and `own` on a function type, the kinds of kept closure, an
   `async` function used as a value, and an object outside every function.
-- **Step 4, with arrays.** A borrow of a wider type than the object has
-  where it is kept. `find` on an array is the case that needs it: a `User`
-  in the array, returned as a `User?`. An object picked with `?.` that
-  moves or is passed is the same borrow. `Promise.all`, `Promise.race`
-  and rule B of [concurrency](concurrency.md) wait for arrays too, since
-  they take an array of promises.
+- **Step 4, with arrays**, took the borrow that may be `null`: a `User`
+  in an array, returned by `find` as a `User?`. A borrow lent as any
+  other wider type, an object picked with `?.` that moves or is passed,
+  and `Promise.all`, `Promise.race` and rule B of
+  [concurrency](concurrency.md), which take an array of promises, move
+  on with [what step 4 leaves](#what-step-4-leaves).
 - **The generated code.** Four cases are checked and not yet written out
   as code: a function that changes its argument is passed a choice between
   a new object and a named one, or between two types; an object lent as a
@@ -467,24 +465,16 @@ dealt with, and what is opened is closed on every path. What is listed as
 not built in the paragraphs above goes to the step that builds what it
 needs. Until then each is reported as `not-built-yet` at the exact place.
 
-- **Step 4, with arrays and the library.** An interface with methods as
-  the type of a variable, a field or a result: a mix of classes behind one
-  interface lives in a `Box`, which the library brings, and `Shape[]` is
-  the case that asks for it. The interfaces the language has of its own,
-  `Equatable`, `Comparable`, `Copy` and `Clone`, with `extends` on the type
-  parameter of a class, so that `Stack<T>` and `contains<T extends
-  Equatable>` can be written. Type parameters on a method and on a
-  closure, an interface with methods and type parameters, and a default
-  for a type parameter, which the collections use. A constant that holds
-  an object or an array, and objects, `switch` and integer division in the
-  code that works a constant out: a lookup table is the case that needs
-  them.
-- **Step 4 as well, with function types in every place.** A function or a
-  promise in a field, a function type inside another type, `mut` and `own`
-  on a function type and the two kinds of kept closure they name, and a
-  callback that is kept as a value or used by a closure inside the
-  function. A kept function is tied to the variable that holds it today,
-  and a field needs it tied to a place of any kind.
+- **Step 4, with arrays and the library**, took the interfaces the
+  language has of its own, `Equatable`, `Comparable`, `Clone` and
+  `Hashable`, with `extends` on the type parameter of a class. What else
+  was left for it moves on with
+  [what step 4 leaves](#what-step-4-leaves): an interface with methods
+  as the type of a value, in a `Box`; `Copy`; type parameters on a
+  method and on a closure, an interface with methods and type
+  parameters, and a default for a type parameter; a constant that holds
+  an object or an array; and a function or a promise in a field, with
+  the modes on a function type.
 - **Step 5, with the task runtime.** An `async` function used as a value,
   an object with a cleanup that a task or a kept function takes, a cleanup
   that has to wait, and `isolate`.
@@ -501,6 +491,52 @@ strings is rejected, where its type could be the strings of both. A
 function that calls itself without end is stopped by the system, with no
 `bug[...]` line of Jolt's own. Code nested tens of thousands of levels
 deep is reported as `nested-too-deep` only after some seconds.
+
+### What step 4 leaves
+
+Arrays, views, `Map`, `Set`, strings, `std/fs`, `std/os`, `std/random`,
+`std/test` and `jolt test` are built, the library is Jolt's own and no
+longer a copy of another, and a program is made of files that import from
+each other. What is listed as not built goes to the step that builds what
+it needs. Until then each is reported as `not-built-yet` at the exact
+place, or is a compile error that says what to write.
+
+- **Step 5, with the task runtime.** `Promise.all`, `Promise.race` and
+  rule B of [concurrency](concurrency.md): they take an array of
+  promises, and nothing runs a promise yet. A function or a promise in a
+  field, a function type inside another type, `mut` and `own` on a
+  function type and the two kinds of kept closure they name, and a
+  callback that is kept as a value: a function kept past the call it was
+  passed to is what a task and a handler are, and the runtime keeps them
+  the same way. With them go a lazy view that is passed to a function or
+  gone through in a closure, which has to carry its function. `std/time`
+  and `std/net` wait for tasks too.
+- **Step 6, with the heap types written in Jolt.** `Box<T>`, which
+  [low-level programming](low-level.md#boxt) describes: a type that
+  holds itself, as in `next: Box<Node>?` and, through an array, in
+  `kids: Tree[]`, and an interface with methods as the type of a
+  variable, a field, a result or an element, as in `Box<Shape>[]`.
+  `Copy` on a type parameter, type parameters on a method and on a
+  closure, an interface with methods and type parameters, and a default
+  for a type parameter, which the collections use once they are written
+  with `Ptr`. A constant that holds an object or an array, with objects,
+  `switch` and integer division in the code that works it out: its
+  value is laid out in the program's data, as a fixed-size array is.
+  Fixed-size arrays `T[N]`, arrays of objects with a cleanup, and a
+  borrow lent as a wider type other than `T?`.
+- **No step of the table.** `jolt.json`, a dependency under a bare name,
+  `jolt new` and `jolt add`, `import * as`, an export list, and an
+  embedded file. A program names the file it starts in until then.
+- **Smaller things, known and not done.** A `mut` view as a result.
+  `join` and the methods that search on a lazy view. An element of a view
+  that has no name, changed where it is: `counts.values()[0].times += 1`
+  is refused, and a `const` for the view makes it work. A borrowed `T?`
+  that is passed, before it is checked for `null`, to a function that
+  changes it. A loop that keeps the elements of the array it goes
+  through. Comparing with `<` an object of a class that says how. An
+  error the checker finds inside the library's own code is shown at the
+  end of the file, where it should be shown at the call; the built-in
+  interfaces now stop the known cases before they get there.
 
 ## Versions
 

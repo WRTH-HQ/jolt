@@ -1,9 +1,9 @@
 # Jolt
 
-Status: early. Programs with objects, classes, generics, `Result`, arrays,
-strings, `Map`, `Set`, files and tests are checked for types and
-ownership, compiled to native code and run. The library is being
-[corrected](docs/decisions.md#the-library-corrected) to be Jolt's own, and
+Status: early. Programs of one file or several, with objects, classes,
+generics, `Result`, arrays, strings, `Map`, `Set`, files and tests, are
+checked for types and ownership, compiled to native code and run. The
+library is [Jolt's own](docs/decisions.md#the-library-corrected), and
 concurrency is still to come.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
