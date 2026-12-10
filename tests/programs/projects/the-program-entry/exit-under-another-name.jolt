@@ -1,0 +1,9 @@
+// projects #the-program-entry: `exit` imported under another name still ends the program
+import { exit as quit } from "std/os";
+
+function main() {
+  // prints: before
+  console.log("before");
+  quit(0);
+  console.log("after");
+}

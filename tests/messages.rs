@@ -6055,47 +6055,6 @@ error[wrong-argument-count]: `forEach` takes 1 argument, and 0 are given
     assert_eq!(found, expected);
 }
 
-// projects #the-program-entry
-#[test]
-fn process_exit_takes_a_number() {
-    let found = messages(
-        "\
-function main() {
-  process.exit(\"done\");
-}
-",
-    );
-    let expected = "\
-error[type-mismatch]: expected a `number`, found a `string`
- --> main.jolt:2:16
-  |
-2 |   process.exit(\"done\");
-  |           ---- `exit` takes a `number` here
-  |                ^^^^^^ this is a `string`
-";
-    assert_eq!(found, expected);
-}
-
-// projects #the-program-entry
-#[test]
-fn process_has_no_such_part() {
-    let found = messages(
-        "\
-function main() {
-  console.log(process.arguments);
-}
-",
-    );
-    let expected = "\
-error[unknown-member]: `process` has no `arguments`
- --> main.jolt:2:23
-  |
-2 |   console.log(process.arguments);
-  |                       ^^^^^^^^^ not a part of `process`
-";
-    assert_eq!(found, expected);
-}
-
 // projects #the-standard-library
 #[test]
 fn a_name_the_library_does_not_export() {
@@ -6200,28 +6159,6 @@ error[type-mismatch]: expected a `string`, found a `number`
   |
 3 |   names.add(1);
   |             ^ this is a `number`
-";
-    assert_eq!(found, expected);
-}
-
-// projects #the-program-entry
-#[test]
-fn the_arguments_of_a_program_are_not_in_process() {
-    let found = messages(
-        "\
-function main() {
-  console.log(process.argv.length);
-}
-",
-    );
-    let expected = "\
-error[unknown-member]: `process` has no `argv`
- --> main.jolt:2:23
-  |
-2 |   console.log(process.argv.length);
-  |                       ^^^^ the arguments of a program come from `std/os`
-  |
-help: `args()` gives the arguments alone, after `import { args } from \"std/os\"`: the first argument is `args()[0]`, and `program()` gives the path of the program
 ";
     assert_eq!(found, expected);
 }
@@ -6334,6 +6271,50 @@ error[invalid-operand]: `i32` is a type, and a value is needed here
   |               ^^^ this is not a value
   |
 help: `i32.parse(text)` is a call that gives a value: the number a string writes, or `null`
+";
+    assert_eq!(found, expected);
+}
+
+// projects #the-program-entry
+#[test]
+fn process_is_no_name() {
+    let found = messages(
+        "\
+function main() {
+  console.log(process.argv.length);
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `process` is not declared
+ --> main.jolt:2:15
+  |
+2 |   console.log(process.argv.length);
+  |               ^^^^^^^ no variable, function or import has this name here
+  |
+help: what the system gives a program comes from `std/os`: `import { args, env, exit } from \"std/os\"`, then `args()` for the arguments, `env(name)` for a variable of the environment and `exit(code)` to end the program
+";
+    assert_eq!(found, expected);
+}
+
+// projects #the-program-entry
+#[test]
+fn exit_takes_a_number() {
+    let found = messages(
+        "\
+import { exit } from \"std/os\";
+
+function main() {
+  exit(\"done\");
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `string`
+ --> main.jolt:4:8
+  |
+4 |   exit(\"done\");
+  |        ^^^^^^ this is a `string`
 ";
     assert_eq!(found, expected);
 }

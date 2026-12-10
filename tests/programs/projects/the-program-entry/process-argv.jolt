@@ -1,5 +1,5 @@
 // projects #the-program-entry: the arguments of a program are read from `process.argv`
 function main() {
-  // error: unknown-member
+  // error: unknown-name
   console.log(process.argv.length);
 }

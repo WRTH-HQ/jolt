@@ -158,3 +158,24 @@ fn a_program_is_given_its_arguments_alone() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "2 first second one\n");
     assert_eq!(ran.status.code(), Some(0));
 }
+
+// projects #the-program-entry
+#[test]
+fn exit_ends_a_program_with_its_code() {
+    let folder = project(
+        "testing-exit",
+        &[(
+            "leave.jolt",
+            "import { env, exit } from \"std/os\";\n\nfunction main() {\n  \
+             console.log(env(\"JOLT_TESTING_EXIT\") ?? \"unset\");\n  exit(3);\n}\n",
+        )],
+    );
+    let ran = Command::new(env!("CARGO_BIN_EXE_jolt"))
+        .args(["run", "leave.jolt"])
+        .env("JOLT_TESTING_EXIT", "set here")
+        .current_dir(&folder)
+        .output()
+        .expect("`jolt` can be run");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "set here\n");
+    assert_eq!(ran.status.code(), Some(3));
+}

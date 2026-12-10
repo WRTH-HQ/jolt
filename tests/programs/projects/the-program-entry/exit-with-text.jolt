@@ -1,5 +1,7 @@
-// projects #the-program-entry: `process.exit` is passed a string
+// projects #the-program-entry: `exit` is passed a string
+import { exit } from "std/os";
+
 function main() {
   // error: type-mismatch
-  process.exit("done");
+  exit("done");
 }

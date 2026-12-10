@@ -1,0 +1,5 @@
+// projects #the-program-entry: the program is ended with `process.exit`
+function main() {
+  // error: unknown-name
+  process.exit(1);
+}

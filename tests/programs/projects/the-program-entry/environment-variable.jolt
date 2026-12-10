@@ -1,0 +1,7 @@
+// projects #the-program-entry: `env` gives a variable of the environment, or `null`
+import { env } from "std/os";
+
+function main() {
+  // prints: 1 null
+  console.log(env("JOLT_CHECK_MEMORY"), env("JOLT_NO_SUCH_VARIABLE"));
+}

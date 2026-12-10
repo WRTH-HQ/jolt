@@ -1,0 +1,5 @@
+// projects #the-program-entry: `exit` is called with no import of it
+function main() {
+  // error: unknown-name
+  exit(1);
+}
