@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.41
+
+A move no longer costs a hidden copy. A variable whose array or object had
+moved on, into a field, a new object or a function that keeps it, went on
+counting it until its scope ended, and the first `push` after the move
+then copied the whole array because two places seemed to hold it. The
+variable now holds nothing from the move on, so `const user = { name, tags
+}; user.tags.push("new")` grows the array where it is. Programs print what
+they printed before.
+
+perf:
+- empty a variable where its object moves on (4a52bbb)
+
+docs:
+- empty a variable where its object moves on (a4056fd)
+- say what a move leaves in its variable (1ae7df7)
+
 ## v0.4.40
 
 A type parameter can now extend one of the interfaces the language has of
