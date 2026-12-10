@@ -258,11 +258,13 @@ Cleanup with `[Symbol.dispose]` is built for an object that a variable
 holds, on its own, in a `T?`, in a union or in a `Result`: the cleanup runs
 on every way out of the block, for an object with no name once its statement
 has used it, and for the old object of a variable that is given a new one.
-Such an object is lent to functions and methods, and returned with
-`return name` or `return Ok(name)`. Not built: moving one out of a variable
-in any other way, keeping one in a field, a parameter written `own` or with
-a default, a variable declared with no value, and a `clone` that the class
-writes itself.
+Such an object is lent to functions and methods, returned, moved to
+another variable, passed to a function that keeps it, and kept in a field,
+where it is cleaned up with the object that holds it. Not built: moving
+one out of a field or out of an object with no name, one that a kept
+function or a task takes, a field that gets its first value after other
+code of the constructor, a parameter with a default, a variable declared
+with no value, and a `clone` that the class writes itself.
 
 An object can be made, read, changed, compared, copied with `clone`, given
 a second name with `const`, moved into a field, a new object or a function
