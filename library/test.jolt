@@ -33,10 +33,11 @@ export class Expectation<T> {
   }
 }
 
-// What a test goes on to check `value` with. The value is copied, so the
-// test still has it.
+// What a test goes on to check `value` with. The value is lent: an
+// `Expectation` has it as its one field, so the two are laid out alike,
+// and the result is the value where it is kept. Nothing is copied.
 export function expect<T>(value: T): Expectation<T> {
-  return new Expectation(value.clone());
+  return value;
 }
 
 // Runs `body` as the test called `name`, and says whether it passed.

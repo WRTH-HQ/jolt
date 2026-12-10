@@ -225,7 +225,13 @@ impl Checker<'_> {
             _ => None,
         };
         let is_inner = found.is_some() && found == inner;
-        if found != Some(result) && self.kept_as(value) != Some(result) && !is_inner {
+        // projects #tests
+        let is_held = self
+            .conversions
+            .get(&value)
+            .map(|&as_holder| self.resolve(as_holder));
+        let is_held = is_held == Some(result);
+        if found != Some(result) && self.kept_as(value) != Some(result) && !is_inner && !is_held {
             self.unbuilt(
                 span,
                 "returning a parameter or a part of one as a wider type",
@@ -243,6 +249,25 @@ impl Checker<'_> {
         if has_default {
             self.unbuilt(span, "returning a parameter that has a default");
         }
+    }
+
+    /// Whether `function`, of the library, returns `value`, a variable,
+    /// as an `expected`: an object whose one field has the type of the
+    /// variable. The two are laid out alike, so the object is the value
+    /// where it is kept, and nothing is made.
+    // projects #tests
+    pub(super) fn is_held_by(&self, function: FunctionId, value: ExprId, expected: Type) -> bool {
+        if !self.tree.is_library(function) {
+            return false;
+        }
+        let Type::Object(holder) = self.resolve(expected) else {
+            return false;
+        };
+        let [field] = self.objects.fields(holder) else {
+            return false;
+        };
+        let held = self.resolve(field.ty);
+        matches!(self.tree.expr(value), Expr::Name(_)) && self.kept_as(value) == Some(held)
     }
 
     /// The type of the place `id` names, as it is declared: a variable's

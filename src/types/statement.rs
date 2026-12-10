@@ -697,6 +697,13 @@ impl Checker<'_> {
                 }
                 self.diagnostics.push(diagnostic);
             }
+            // projects #tests
+            (Some(expected), Some(value)) if self.is_held_by(function, value, expected) => {
+                let found = self.expr(body, value);
+                self.conversions.insert(value, expected);
+                self.takes(value, found, Taker::Return);
+                self.note_returned(body, value, expected);
+            }
             (Some(expected), Some(value)) => {
                 let because = |described: &str| {
                     source.unwrap_or((span, format!("{name} returns {described}")))

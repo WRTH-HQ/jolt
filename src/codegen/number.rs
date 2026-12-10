@@ -97,6 +97,15 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = self.widen(value, from, self.types.inner(optional))?;
                 self.some(value, to)
             }
+            // projects #tests
+            // A value with no object in it, as the object that has it as
+            // its one field.
+            (_, Type::Object(holder)) if matches!(self.types.fields(holder), [held] if held.ty == from) =>
+            {
+                let made = self.object_type(holder).get_undef();
+                let made = self.builder.build_insert_value(made, value, 0, "held")?;
+                Ok(made.into_struct_value().into())
+            }
             _ => {
                 unreachable!(
                     "the checker widens only numbers, sets of strings and into unions and optionals"

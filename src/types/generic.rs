@@ -250,6 +250,14 @@ impl Checker<'_> {
                 let element = self.with_bound(self.arrays.element(array), bound)?;
                 Some(self.array_of(element))
             }
+            // types #a-part-of-an-array-is-a-view
+            Type::View(array, kind) => {
+                let element = self.with_bound(self.arrays.element(array), bound)?;
+                let Type::Array(array) = self.array_of(element) else {
+                    unreachable!("an array type is one");
+                };
+                Some(Type::View(array, kind))
+            }
             Type::Function(callable) => {
                 let function = self.callables.get(callable).clone();
                 let mut params = Vec::new();
@@ -395,7 +403,10 @@ impl Checker<'_> {
             };
             // types #arrays-map-and-set
             // An array says what the type parameter its elements have is.
-            if let Type::Array(array) = asked {
+            // types #a-part-of-an-array-is-a-view
+            // So does a view, where a view is asked for.
+            if let Type::Array(array) | Type::View(array, _) = asked {
+                let takes_view = matches!(asked, Type::View(..));
                 let Type::Object(wanted) = self.resolve(self.arrays.element(array)) else {
                     continue;
                 };
@@ -406,7 +417,11 @@ impl Checker<'_> {
                 let reported = self.diagnostics.len();
                 let found = self.value(body, argument.value);
                 self.diagnostics.truncate(reported);
-                if let Some(element) = self.element_of(found) {
+                let element = match self.resolve(found) {
+                    Type::View(given, _) if takes_view => Some(self.arrays.element(given)),
+                    found => self.element_of(found),
+                };
+                if let Some(element) = element {
                     bound.push((wanted, element));
                 }
                 continue;
@@ -560,6 +575,33 @@ impl Checker<'_> {
             (of, found.map_or(Type::Error, |&(_, to)| to))
         });
         let bound: Vec<(Object, Type)> = in_order.collect();
+        // types #a-part-of-an-array-is-a-view
+        // What a type parameter stands for can be kept, and a view cannot.
+        let view = bound
+            .iter()
+            .position(|&(_, to)| matches!(self.resolve(to), Type::View(..)));
+        if let Some(view) = view {
+            let written = self.type_params_of(of)[view].name;
+            let text = self.tree.text(written.symbol);
+            let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = self.tree.expr(id) else {
+                unreachable!("a type parameter is given its type by a call");
+            };
+            let found = self.described(bound[view].1);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::TypeArguments,
+                    format!("`{text}` cannot stand for a view, and this call gives it {found}"),
+                    self.tree.expr_span(*callee),
+                    format!("`{text}` would be {found} here"),
+                )
+                .with_help(
+                    "a view borrows its array, and a value of the type `T` can be kept: \
+                     `.clone()` gives an array of the same elements to pass"
+                        .replace("`T`", &format!("`{text}`")),
+                ),
+            );
+            return None;
+        }
         self.extended_types_fit(id, of, &bound).then_some(bound)
     }
 
