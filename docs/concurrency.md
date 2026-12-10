@@ -206,7 +206,8 @@ everywhere, an object moves and a number, a string or a boolean is copied.
 A function that starts such a task with one of its parameters keeps that
 parameter, so its own caller gives the object up.
 
-A task started with `spawn` and no `await` keeps its function, and a kept
+A task started with `spawn` and no `await` keeps its function. A function
+that a variable holds moves into the task as an object does, and a kept
 function takes its variables with it ([ownership](ownership.md), rule 6).
 An object moves into the task. A number or a string that neither side ever
 gives a new value is the same in both, so it is copied. One that either
