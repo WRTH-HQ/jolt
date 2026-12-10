@@ -76,6 +76,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         first_task: None,
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
+        wanted_by: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
     };
@@ -490,6 +491,9 @@ pub(super) struct Checker<'t> {
     /// call takes one: its parameters may leave their types out.
     // ownership #6
     pub contextual: HashMap<FunctionId, Vec<Type>>,
+    /// The code that wants the result of each function whose result type
+    /// is not written and comes from there.
+    pub wanted_by: HashMap<FunctionId, Span>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -856,7 +860,9 @@ impl Checker<'_> {
         let mut body = Body {
             function: Some(id),
             result: written.map(|written| self.returned_in(id, written)),
-            result_source: result_type.map(|ty| self.tree.type_span(ty)),
+            result_source: result_type
+                .map(|ty| self.tree.type_span(ty))
+                .or_else(|| self.wanted_by.get(&id).copied()),
             breakables: Vec::new(),
             known,
             returns: Returns::default(),
@@ -873,6 +879,13 @@ impl Checker<'_> {
                         checker.constructor_ends(&body, end);
                     }
                     reaches_end
+                }
+                // errors #errors-and-bugs-are-different-things
+                // A function that only stops the program returns nothing,
+                // whatever its result type is.
+                FunctionBody::Expr(value) if checker.is_panic(*value) => {
+                    checker.expr(&mut body, *value);
+                    false
                 }
                 // ownership #6
                 FunctionBody::Expr(value) => {
@@ -907,6 +920,17 @@ impl Checker<'_> {
         self.check_negations(first_negation);
         self.check_bit_operands(first_bit_operand);
         checked
+    }
+
+    /// Gives `id`, a function whose result type is not written and whose
+    /// body is still to be checked, the type that the code at `by` wants
+    /// of it: its body is checked as if that type were written.
+    pub(super) fn result_wanted(&mut self, id: FunctionId, wanted: Type, by: Span) {
+        self.signature(id);
+        if self.tree.function(id).result.is_none() {
+            self.set_result(id, ResultState::Known(wanted));
+            self.wanted_by.insert(id, by);
+        }
     }
 
     fn set_result(&mut self, id: FunctionId, result: ResultState) {
@@ -945,6 +969,9 @@ impl Checker<'_> {
         let result = self.described(given);
         if self.tree.function(function).result.is_some() {
             format!("{name} is declared to return {result}")
+        // errors #catch-deal-with-it-here
+        } else if self.names.is_handler(function) {
+            format!("this call gives {result} when it works")
         } else {
             format!("this `return` makes the result of {name} {result}")
         }

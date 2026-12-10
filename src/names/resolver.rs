@@ -971,7 +971,13 @@ impl Resolver<'_> {
                 self.open_block(*body);
                 self.scopes.pop();
             }
-            CatchHandler::Arrow(function) => self.function(*function),
+            CatchHandler::Arrow(function) => {
+                if !self.functions.is_empty() {
+                    self.names.write_local(*function);
+                }
+                self.names.handle_with(*function);
+                self.function(*function);
+            }
         }
     }
 }

@@ -1212,7 +1212,15 @@ impl Checker<'_> {
             Type::Void => "void".to_owned(),
             Type::Null => "null".to_owned(),
             Type::StringSet(set) => self.string_set_text(set),
-            Type::Union(union) => self.union_text(union),
+            // errors #returning-a-result
+            ty @ Type::Union(union) => match self.outcomes.of(ty) {
+                Some(outcome) => format!(
+                    "Result<{}, {}>",
+                    self.type_text(outcome.value),
+                    self.type_text(outcome.error)
+                ),
+                None => self.union_text(union),
+            },
             Type::Enum(of) => self.tree.text(self.enums.name(of)).to_owned(),
             Type::Function(callable) => self.callable_text(callable),
             Type::Promise(promise) => {
@@ -1222,6 +1230,7 @@ impl Checker<'_> {
                 )
             }
             Type::Optional(optional) => match self.optionals.inner(optional) {
+                inner if self.outcomes.of(inner).is_some() => format!("{}?", self.type_text(inner)),
                 Type::Union(union) => self.union_or_null_text(union),
                 Type::StringSet(set) => self.string_set_or_null_text(set),
                 inner => format!("{}?", self.type_text(inner)),

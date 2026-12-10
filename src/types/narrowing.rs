@@ -595,6 +595,22 @@ impl Checker<'_> {
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
+    /// Records that `function`, the closure written after the `catch`
+    /// that ends `catch`, may have run: what it gives a new value or
+    /// changes is no longer what the checks showed.
+    // errors #catch-deal-with-it-here
+    pub(super) fn handler_ran(&self, body: &mut Body, catch: ExprId, function: FunctionId) {
+        let mut changes = Changes::default();
+        let (given, changed) = self.changed_by_closure(catch, function);
+        for path in given {
+            self.assigned(&mut changes, &path);
+        }
+        for path in changed {
+            self.lent_out(&mut changes, &path);
+        }
+        body.known.retain(|fact| !self.ends(&changes, fact));
+    }
+
     /// Records what a call of `function` with `args` can change, where
     /// `callee` is what the call names.
     fn changes_in_call(

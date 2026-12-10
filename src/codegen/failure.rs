@@ -3,9 +3,9 @@
 // errors
 
 use inkwell::IntPredicate;
-use inkwell::values::{BasicValueEnum, IntValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, IntValue};
 
-use crate::syntax::{Argument, CatchHandler, ExprId, Symbol};
+use crate::syntax::{Argument, CatchHandler, ExprId, FunctionId, Symbol};
 use crate::types::{Outcome, Type};
 
 use super::generator::{Built, Generator};
@@ -193,7 +193,17 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.stmt(*body)?;
                 self.leave()?;
             }
-            CatchHandler::Arrow(_) => unreachable!("the checker reports this handler"),
+            CatchHandler::Arrow(function) => {
+                let fallen = self.handler_called(*function, error, outcome.error)?;
+                match (gives_value, fallen) {
+                    (true, Some(fallen)) => {
+                        let end = self.builder.get_insert_block().expect("inside a function");
+                        values.push((fallen, end));
+                    }
+                    (false, Some(unused)) => self.release(unused, self.types.result(*function))?,
+                    (_, None) => {}
+                }
+            }
         }
         if !self.ended() {
             self.builder.build_unconditional_branch(after)?;
@@ -210,6 +220,45 @@ impl<'ctx> Generator<'ctx, '_> {
             value.add_incoming(&[(given, *end)]);
         }
         Ok(Some(value.as_basic_value()))
+    }
+
+    /// Writes the call of `function`, the handler of a `catch`, with
+    /// `error`, the `ty` its call failed with. Gives what it returns.
+    // errors #catch-deal-with-it-here
+    fn handler_called(
+        &mut self,
+        function: FunctionId,
+        error: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let mut values: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+        let takes_error = !self.tree.function(function).params.is_empty();
+        // An object is lent from a place of its own, and any other value
+        // is the handler's to free.
+        let mut lent = None;
+        match (takes_error, self.is_lent(ty)) {
+            (true, true) => {
+                let place = self.room(ty)?;
+                self.builder.build_store(place, error)?;
+                values.push(place.into());
+                lent = Some(place);
+            }
+            (true, false) => values.push(error.into()),
+            (false, _) => self.release(error, ty)?,
+        }
+        for &variable in self.names.captures(function) {
+            values.push(self.variables[&variable].into());
+        }
+        let call = self
+            .builder
+            .build_call(self.functions[&function], &values, "")?;
+        if let Some(place) = lent {
+            let held = self
+                .builder
+                .build_load(self.llvm_type(ty), place, "error")?;
+            self.release(held, ty)?;
+        }
+        Ok(call.try_as_basic_value().basic())
     }
 
     /// Writes `panic(args)`, the call `id`: the program stops with the

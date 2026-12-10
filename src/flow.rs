@@ -203,6 +203,12 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods) -> Flows {
                 let kept = (Mode::Own, tree.pattern_span(param.pattern));
                 flows.modes.insert((function, index), kept);
             }
+            // errors #catch-deal-with-it-here
+            // The error is the handler's own: nothing else holds it.
+            if let (true, Some(param)) = (names.is_handler(function), written) {
+                let own = (Mode::Own, tree.pattern_span(param.pattern));
+                flows.modes.insert((function, index), own);
+            }
         }
         for (param, variable) in names.captured_parameters(tree, function) {
             flows.captured.insert((function, variable), param);
@@ -210,7 +216,10 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods) -> Flows {
         let flow = lower::flow_of(tree, names, methods, function);
         for call in &flow.calls {
             for (_, at, _) in &call.passed {
-                if let Some(closure) = names.function_passed(tree, *at) {
+                // errors #catch-deal-with-it-here
+                // A `catch` calls the handler written after it.
+                let handler = call.function.filter(|&called| names.is_handler(called));
+                if let Some(closure) = names.function_passed(tree, *at).or(handler) {
                     let mut passed = call.functions.iter();
                     let taker = passed.find(|(argument, _, _)| argument == at);
                     let taker = taker.zip(call.function);

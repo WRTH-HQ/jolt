@@ -554,7 +554,23 @@ impl Lowering<'_> {
                 }
                 lowering.stmt(*body);
             }),
-            CatchHandler::Arrow(_) => {}
+            CatchHandler::Arrow(function) => self.maybe(|lowering| {
+                // The handler is passed the variables it uses from
+                // around it, as a closure that is called is.
+                let mut call = Call {
+                    callee: catch,
+                    function: Some(*function),
+                    passed: Vec::new(),
+                    functions: Vec::new(),
+                    passes_on: false,
+                    passes_held: false,
+                };
+                lowering.uses(*function, catch, &mut call.passed);
+                for (path, at, to) in call.passed.clone() {
+                    lowering.step(Step::Called { path, at, to });
+                }
+                lowering.flow.calls.push(call);
+            }),
         }
     }
 

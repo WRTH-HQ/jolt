@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::source::Span;
-use crate::syntax::{self, Argument, CatchHandler, Expr, ExprId, TypeId};
+use crate::syntax::{self, Argument, CatchHandler, Expr, ExprId, FunctionId, TypeId};
 
 use super::checker::{Body, Checker};
 use super::object::{Always, Field, Taker};
@@ -221,7 +221,9 @@ impl Checker<'_> {
         let found = self.expr(body, operand);
         let operand_span = self.tree.expr_span(operand);
         let Some(outcome) = self.outcome(found) else {
-            if self.resolve(found) != Type::Error {
+            if self.is_promised_result(found) {
+                self.result_not_awaited("try", "passes on", operand, found);
+            } else if self.resolve(found) != Type::Error {
                 let described = self.described(found);
                 let edit = Edit {
                     span: Span::new(start, operand_span.start),
@@ -246,6 +248,14 @@ impl Checker<'_> {
         let returned = body.result.and_then(|result| self.outcome(result));
         let Some(returned) = returned else {
             let failing = self.type_text(outcome.error);
+            let is_async = body
+                .function
+                .is_some_and(|function| self.tree.function(function).is_async);
+            let written = if is_async {
+                format!("Promise<Result<..., {failing}>>")
+            } else {
+                format!("Result<..., {failing}>")
+            };
             self.diagnostics.push(
                 Diagnostic::new(
                     ErrorName::TryOutsideResult,
@@ -254,8 +264,8 @@ impl Checker<'_> {
                     "the error has nowhere to go from here".to_owned(),
                 )
                 .with_help(format!(
-                    "write `Result<..., {failing}>` as the result type of {name}, or deal with \
-                     the error here with `catch`"
+                    "write `{written}` as the result type of {name}, or deal with the error here \
+                     with `catch`"
                 )),
             );
             return outcome.value;
@@ -285,6 +295,35 @@ impl Checker<'_> {
         }
         self.tried.insert(id, (outcome.error, returned.error));
         outcome.value
+    }
+
+    /// Whether a `found` is a promise of a `Result`.
+    fn is_promised_result(&self, found: Type) -> bool {
+        match self.resolve(found) {
+            Type::Promise(promise) => self.outcome(self.promises.awaited(promise)).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Reports `operand`, a promise of a `Result` that `word` is written
+    /// with: the task has to be waited for before its result is there.
+    // errors #try-pass-the-error-up
+    fn result_not_awaited(&mut self, word: &str, does: &str, operand: ExprId, found: Type) {
+        let described = self.described(found);
+        let span = self.tree.expr_span(operand);
+        let edit = Edit {
+            span: Span::new(span.start, span.start),
+            replacement: "await ".to_owned(),
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!("`{word}` {does} the error of a `Result`, and this is {described}"),
+                span,
+                "the `Result` is there once this is awaited".to_owned(),
+            )
+            .with_fix("wait for it first".to_owned(), vec![edit]),
+        );
     }
 
     /// Whether an error of type `found` can be returned as one of type
@@ -318,7 +357,9 @@ impl Checker<'_> {
         let found = self.expr(body, call);
         let call_span = self.tree.expr_span(call);
         let outcome = self.outcome(found);
-        if outcome.is_none() && self.resolve(found) != Type::Error {
+        if self.is_promised_result(found) {
+            self.result_not_awaited("catch", "deals with", call, found);
+        } else if outcome.is_none() && self.resolve(found) != Type::Error {
             let described = self.described(found);
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::InvalidOperand,
@@ -389,8 +430,9 @@ impl Checker<'_> {
                 }
             }
             CatchHandler::Arrow(function) => {
-                let span = self.function_span(*function);
-                self.unbuilt(span, "`catch` with an arrow function");
+                if let Some(outcome) = outcome {
+                    self.handler_called(body, id, *function, outcome);
+                }
             }
         }
         // What the handler showed holds only where the call failed.
@@ -405,12 +447,33 @@ impl Checker<'_> {
         outcome.map_or(Type::Error, |outcome| outcome.value)
     }
 
+    /// Checks `function`, the arrow written after the `catch` that ends
+    /// `id`: it is called with the error, and what it returns is what the
+    /// `catch` falls back to. Its one parameter is a name with no type,
+    /// and its result is not written.
+    // errors #catch-deal-with-it-here
+    fn handler_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        function: FunctionId,
+        outcome: Outcome,
+    ) {
+        self.contextual.insert(function, vec![outcome.error]);
+        if outcome.value != Type::Void {
+            let Expr::Catch { call, .. } = self.tree.expr(id) else {
+                unreachable!("a handler is written after a `catch`");
+            };
+            let by = self.tree.expr_span(*call);
+            self.result_wanted(function, outcome.value, by);
+        }
+        self.closure_checked(body, function);
+        self.handler_ran(body, id, function);
+    }
+
     /// Whether `id` is a call of `panic`, which stops the program.
     pub(super) fn is_panic(&self, id: ExprId) -> bool {
-        let Expr::Call { callee, .. } = self.tree.expr(id) else {
-            return false;
-        };
-        self.names.library_called(self.tree, *callee) == Some("panic")
+        self.names.is_panic(self.tree, id)
     }
 
     /// Checks `panic(args)`, the call `id`: it takes the message to stop

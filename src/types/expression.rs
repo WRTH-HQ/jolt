@@ -658,7 +658,6 @@ impl Checker<'_> {
         value: ExprId,
     ) -> Type {
         let (declared, variable) = self.assign_target(body, target);
-        self.given_inside_closure(body, target, declared);
         // objects #classes
         // Giving a member with a setter a value is a call of the setter,
         // and gives no value itself.

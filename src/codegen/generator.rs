@@ -528,6 +528,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         }
         match body {
             FunctionBody::Block(body) => self.stmt(*body)?,
+            // errors #errors-and-bugs-are-different-things
+            FunctionBody::Expr(value) if self.names.is_panic(self.tree, *value) => {
+                self.expr(*value)?;
+            }
             FunctionBody::Expr(value) => self.returned(Some(*value))?,
             FunctionBody::None => unreachable!("the checker accepts only functions with a body"),
         }

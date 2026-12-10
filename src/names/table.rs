@@ -1,6 +1,6 @@
 //! What name resolution found.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::diagnostic::Diagnostic;
 use crate::source::Span;
@@ -176,6 +176,10 @@ pub struct Names {
     /// expression the `catch` is the end of.
     // errors #catch-deal-with-it-here
     caught: HashMap<ExprId, VariableId>,
+    /// The functions written after a `catch` to work out what it falls
+    /// back to.
+    // errors #catch-deal-with-it-here
+    handlers: HashSet<FunctionId>,
     /// The class each function is written in: a method of the class, or
     /// a function inside one.
     inside_class: HashMap<FunctionId, StmtId>,
@@ -246,6 +250,10 @@ impl Names {
         // objects #classes
         if let Some(name) = self.method_name(tree, function) {
             return name;
+        }
+        // errors #catch-deal-with-it-here
+        if self.is_handler(function) {
+            return "the handler of the `catch`".to_owned();
         }
         // ownership #6
         let taker = self.passed_to.get(&function);
@@ -422,6 +430,13 @@ impl Names {
         self.caught.get(&catch).copied()
     }
 
+    /// Whether `function` is written after a `catch`, which calls it with
+    /// the error to get the value it falls back to.
+    // errors #catch-deal-with-it-here
+    pub fn is_handler(&self, function: FunctionId) -> bool {
+        self.handlers.contains(&function)
+    }
+
     /// The name of the library function that `callee`, which a call
     /// names, is: `Ok`, `Err`, `panic` and the like.
     pub fn library_called<'a>(&self, tree: &'a Tree, callee: ExprId) -> Option<&'a str> {
@@ -430,6 +445,15 @@ impl Names {
             Expr::Name(name) if is_library => Some(tree.text(*name)),
             _ => None,
         }
+    }
+
+    /// Whether `id` is a call of `panic`, which stops the program.
+    // errors #errors-and-bugs-are-different-things
+    pub fn is_panic(&self, tree: &Tree, id: ExprId) -> bool {
+        let Expr::Call { callee, .. } = tree.expr(id) else {
+            return false;
+        };
+        self.library_called(tree, *callee) == Some("panic")
     }
 
     /// Whether `callee`, which a call names, is `spawn`, which starts a
@@ -519,6 +543,10 @@ impl Names {
 
     pub(super) fn catch_as(&mut self, catch: ExprId, error: VariableId) {
         self.caught.insert(catch, error);
+    }
+
+    pub(super) fn handle_with(&mut self, function: FunctionId) {
+        self.handlers.insert(function);
     }
 
     pub(super) fn write_in_class(&mut self, function: FunctionId, class: StmtId) {

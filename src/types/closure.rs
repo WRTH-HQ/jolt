@@ -58,16 +58,6 @@ impl Checker<'_> {
         Some(self.unbuilt(span, "keeping a function that was passed as an argument"))
     }
 
-    /// Reports `target = ...` in a closure, for a variable declared
-    /// outside it that holds an object.
-    pub(super) fn given_inside_closure(&mut self, body: &Body, target: ExprId, ty: Type) {
-        let (Some(function), Some(path)) = (body.function, self.path(target)) else {
-            return;
-        };
-        let captured = self.names.captures(function).contains(&path.root);
-        if captured && path.fields.is_empty() && self.holds_object(ty) && false {}
-    }
-
     /// The variables declared outside `function`, a closure, that the
     /// call that names `callee` gives a new value by running it, and those
     /// whose objects the call changes.

@@ -89,6 +89,19 @@ impl Checker<'_> {
             self.borrowed_results.insert(function, None);
             return;
         }
+        // errors #catch-deal-with-it-here
+        // What a `catch` falls back to is kept where the value of the
+        // call would have been.
+        if self.names.is_handler(function) {
+            for &(value, _) in &returns.borrowed {
+                match self.borrowed_call_in(value) {
+                    Some(call) => self.moved_out_of_borrow(value, call),
+                    None => self.borrow_given_by_handler(value),
+                }
+            }
+            self.borrowed_results.insert(function, None);
+            return;
+        }
         self.borrowed_results.insert(function, first);
         if let (None, Some(&call)) = (first, self.taken_as_borrowed.get(&function)) {
             let span = self.tree.expr_span(call);
@@ -359,6 +372,31 @@ impl Checker<'_> {
             }
         };
         self.unbuilt(span, what);
+    }
+
+    /// Reports `value`, an object from around the handler of a `catch`
+    /// that the handler returns: the handler only borrows it.
+    // errors #catch-deal-with-it-here
+    fn borrow_given_by_handler(&mut self, value: ExprId) {
+        let span = self.tree.expr_span(value);
+        let name = self.path_text(value).unwrap_or_else(|| "value".to_owned());
+        let mut diagnostic = Diagnostic::new(
+            ErrorName::MovedOutOfBorrow,
+            format!(
+                "the handler of a `catch` borrows `{name}`, and a borrowed object cannot be kept"
+            ),
+            span,
+            "this would move it into what the `catch` gives".to_owned(),
+        );
+        // A value that may be `null` has no `clone` to call.
+        if !matches!(self.exprs.get(&value), Some(Type::Optional(_))) {
+            let edit = Edit {
+                span: Span::new(span.end, span.end),
+                replacement: ".clone()".to_owned(),
+            };
+            diagnostic = diagnostic.with_fix("give a copy of it".to_owned(), vec![edit]);
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     fn moved_out_of_borrow(&mut self, id: ExprId, call: ExprId) {
