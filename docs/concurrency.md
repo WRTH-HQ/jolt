@@ -1,6 +1,8 @@
 # Concurrency in Jolt
 
-Status: design sketch. Nothing here is implemented yet.
+Status: design sketch. The compiler checks `async` functions, `Promise<T>`
+and `await` against the rules below, and nothing runs a task yet: see
+[where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
 
@@ -38,6 +40,27 @@ async function quote(client: HttpClient, a: string, b: string): Promise<Price> {
   return Ok(x + y);
 }
 ```
+
+The result type of an `async` function is written `Promise<T>`, where `T` is
+what the task gives: the type of the values its `return`s give. Left out,
+it is read from the body. A `return` gives a value and never a promise, so
+a task that hands on what another task gives waits for it first. `await`
+stands inside an `async` function, before a promise and before nothing
+else.
+
+```ts
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function quadruple(n: number): Promise<number> {
+  return await double(await double(n));     // `return double(...)` is an error
+}
+```
+
+A `Promise<T>`, or a `Promise<T>?`, is the type of a parameter, a result or a
+variable. A promise has no text and nothing to compare, so printing one,
+joining it into a string and `===` are compile errors.
 
 `spawn` starts a task from any function or block of code, async or not. It is
 Jolt's version of Go's `go` statement, and it returns a `Promise`.
@@ -166,7 +189,10 @@ A closure written inside the `await` expression borrows too, like any
 closure passed as an argument.
 
 A promise that is given a name, stored, returned or passed anywhere else
-must own what its task uses, so those values are moved into it.
+must own what its task uses, so those values are moved into it. As
+everywhere, an object moves and a number, a string or a boolean is copied.
+A function that starts such a task with one of its parameters keeps that
+parameter, so its own caller gives the object up.
 
 ```ts
 const price = await fetchPrice(client, "bolt");            // borrows `client`
@@ -197,7 +223,9 @@ write the same memory, or read it while another writes.
 
 ## Tasks cannot outlive their owner
 
-A `Promise` owns its task. This is what keeps resources from leaking.
+A `Promise` owns its task. This is what keeps resources from leaking. A
+promise has one owner, as an object has: `const b = a` is a second name for
+it, and a function that awaits a promise it is passed takes it over.
 
 - **Dropping a promise cancels its task.** Everything the task owned is
   freed and disposed: sockets closed, files closed, memory returned.
@@ -352,6 +380,12 @@ Neither of these is a memory bug, and Go and Rust do not prevent them either.
   cancelled. In TypeScript they keep running.
 - A cancelled task is waited for before the caller continues.
 - A promise can be awaited once.
+- `await` takes a promise only: `await 5` is a compile error.
+- An `async` function does not unwrap a promise that it returns:
+  `return load()` is a compile error, and `return await load()` is how it
+  is written.
+- `await` stands inside an `async` function only, not at the top of a module.
+- A promise cannot be printed or compared.
 - There are no `.then()` chains. Use `await`.
 - Tasks running at the same time cannot change the same captured variable.
   Use `Shared`.
