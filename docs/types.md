@@ -131,6 +131,30 @@ const back = (exact * 3) as f32;  // a number to an f32: written
 console.log(gain);                // 0.1
 ```
 
+- **A number comes from text as in JavaScript.** `Number(text)` reads a
+  string that is one number and nothing else, with spaces around it or
+  not: `Number("12.5")` is `12.5`, `Number("")` is `0` and `Number("12px")`
+  is `NaN`. `parseFloat(text)` and `parseInt(text)` read the number a
+  string starts with, and `parseInt(text, 16)` reads it in that base. Each
+  gives a `number`, and `NaN` when there is no number to read:
+  `Number.isNaN(n)` asks for that, and `Number.isFinite(n)` and
+  `Number.isInteger(n)` ask what their names say. `NaN` and `Infinity` are
+  written as in JavaScript.
+- **A value becomes text with `String(value)`, `value.toString()` or a
+  template string**, for a number, a `boolean` and a string.
+  `n.toFixed(2)` writes a number with two digits after the point, rounded
+  as in JavaScript. A count of digits below 0 or above 100 is a bug that
+  stops the program.
+
+```ts
+const price = Number("19.9");
+if (Number.isNaN(price)) {
+  console.log("not a price");
+}
+console.log(price.toFixed(2));          // 19.90
+console.log(parseInt("42px") + 1);      // 43
+```
+
 - **Searches return `null`, not `-1`.** `items.indexOf(x)` is an `isize?`.
   Comparing it with `-1` is a compile error that suggests `=== null`.
 - **Negative positions count from the end** in `at(-1)` and `slice(-2)`, as
