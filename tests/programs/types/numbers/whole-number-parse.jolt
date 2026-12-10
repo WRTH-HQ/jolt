@@ -1,0 +1,24 @@
+// types #numbers: `parse` on a whole-number type gives a number of that type, or `null` where it does not fit
+function main() {
+  // prints: 42 -42 255 5
+  console.log(
+    i32.parse("42"),
+    i32.parse("-42"),
+    u8.parse("255"),
+    isize.parse("+5"),
+  );
+  // prints: null null null null
+  console.log(
+    u8.parse("256"),
+    u8.parse("-1"),
+    i32.parse("2147483648"),
+    i8.parse("-129"),
+  );
+  // prints: null null null
+  console.log(i32.parse("42px"), i32.parse("4.0"), i32.parse("1e2"));
+  // prints: 18446744073709551615 null
+  console.log(
+    u64.parse("18446744073709551615"),
+    u64.parse("18446744073709551616"),
+  );
+}

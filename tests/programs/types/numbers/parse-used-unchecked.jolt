@@ -1,0 +1,6 @@
+// types #numbers: what `parse` gives is used as a number before it is checked
+function main() {
+  // error: type-mismatch
+  const count: number = number.parse("5");
+  console.log(count);
+}

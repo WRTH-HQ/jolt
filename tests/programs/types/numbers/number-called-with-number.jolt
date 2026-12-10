@@ -1,0 +1,5 @@
+// types #numbers: `Number` is called with a number
+function main() {
+  // error: not-a-function
+  console.log(Number(5));
+}

@@ -5673,27 +5673,6 @@ help: `slice` gives a part of a string, between two positions in it
 
 // types #numbers
 #[test]
-fn number_takes_a_string() {
-    let found = messages(
-        "\
-function main() {
-  console.log(Number(5));
-}
-",
-    );
-    let expected = "\
-error[type-mismatch]: expected a `string`, found a `number`
- --> main.jolt:2:22
-  |
-2 |   console.log(Number(5));
-  |               ------ `Number` takes a `string` here
-  |                      ^ this is a `number`
-";
-    assert_eq!(found, expected);
-}
-
-// types #numbers
-#[test]
 fn string_takes_a_value_with_a_text() {
     let found = messages(
         "\
@@ -6243,6 +6222,118 @@ error[unknown-member]: `process` has no `argv`
   |                       ^^^^ the arguments of a program come from `std/os`
   |
 help: `args()` gives the arguments alone, after `import { args } from \"std/os\"`: the first argument is `args()[0]`, and `program()` gives the path of the program
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn number_is_not_called_to_read_text() {
+    let found = messages(
+        "\
+function main() {
+  console.log(Number(\"12.5\"));
+}
+",
+    );
+    let expected = "\
+error[not-a-function]: `Number` does not make a number from a value
+ --> main.jolt:2:15
+  |
+2 |   console.log(Number(\"12.5\"));
+  |               ^^^^^^ called here
+  |
+help: `number.parse(text)` gives a `number?`, which is `null` where the text is not a number: check it, or give a value to use in its place with `??`
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn parse_int_is_no_name() {
+    let found = messages(
+        "\
+function main() {
+  console.log(parseInt(\"42\"));
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `parseInt` is not declared
+ --> main.jolt:2:15
+  |
+2 |   console.log(parseInt(\"42\"));
+  |               ^^^^^^^^ no variable, function or import has this name here
+  |
+help: `i32.parse(text)` gives an `i32?`, which is `null` where the text is not a whole number: check it, or give a value to use in its place with `??`
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn parse_float_is_no_name() {
+    let found = messages(
+        "\
+function main() {
+  console.log(parseFloat(\"4.2\"));
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `parseFloat` is not declared
+ --> main.jolt:2:15
+  |
+2 |   console.log(parseFloat(\"4.2\"));
+  |               ^^^^^^^^^^ no variable, function or import has this name here
+  |
+help: `number.parse(text)` gives a `number?`, which is `null` where the text is not a number: check it, or give a value to use in its place with `??`
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn what_parse_gives_is_checked_first() {
+    let found = messages(
+        "\
+function main() {
+  const count: number = number.parse(\"5\");
+  console.log(count);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `number?`
+ --> main.jolt:2:25
+  |
+2 |   const count: number = number.parse(\"5\");
+  |                ------ `count` is declared as a `number`
+  |                         ^^^^^^^^^^^^^^^^^ this is a `number?`
+  |
+help: check it against `null` first, or give a value to use in its place with `??`
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn a_number_type_is_no_value() {
+    let found = messages(
+        "\
+function main() {
+  console.log(i32);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `i32` is a type, and a value is needed here
+ --> main.jolt:2:15
+  |
+2 |   console.log(i32);
+  |               ^^^ this is not a value
+  |
+help: `i32.parse(text)` is a call that gives a value: the number a string writes, or `null`
 ";
     assert_eq!(found, expected);
 }

@@ -1,0 +1,9 @@
+// types #numbers: `parse` is given a base that is no whole number from 2 to 36
+function main() {
+  let base = 16;
+  // prints: 127
+  console.log(i32.parse("7f", base));
+  base += 21;
+  // stops: invalid-base
+  console.log(i32.parse("7f", base));
+}

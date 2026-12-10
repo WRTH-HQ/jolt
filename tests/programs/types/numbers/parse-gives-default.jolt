@@ -1,0 +1,9 @@
+// types #numbers: what `parse` gives is used with `??` and as an `f32`
+function port(text: string): u16 {
+  return u16.parse(text) ?? 80;
+}
+
+function main() {
+  // prints: 8080 80 0.1
+  console.log(port("8080"), port("http"), f32.parse("0.1"));
+}

@@ -1,0 +1,5 @@
+// types #numbers: the name of a number type is used as a value
+function main() {
+  // error: invalid-operand
+  console.log(i32);
+}

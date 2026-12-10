@@ -1,7 +1,7 @@
 // types #numbers: `Number.isNaN`, `Number.isFinite` and `Number.isInteger` ask about a number
 function main() {
   // prints: true false
-  console.log(Number.isNaN(Number("x")), Number.isNaN(1));
+  console.log(Number.isNaN(0 / 0), Number.isNaN(1));
   // prints: false false true
   console.log(Number.isFinite(1 / 0), Number.isFinite(NaN), Number.isFinite(5));
   // prints: true false false

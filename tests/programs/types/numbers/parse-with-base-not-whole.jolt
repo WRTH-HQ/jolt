@@ -1,0 +1,9 @@
+// types #numbers: `parse` is given a base that is not a whole number
+function main() {
+  let base = 2;
+  // prints: 5
+  console.log(u8.parse("101", base));
+  base += 0.5;
+  // stops: invalid-base
+  console.log(u8.parse("101", base));
+}

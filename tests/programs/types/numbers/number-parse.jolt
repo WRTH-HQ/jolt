@@ -1,0 +1,16 @@
+// types #numbers: `number.parse` gives the number that all of a string writes
+function main() {
+  // prints: 12.5 -5 1000 7 0.25
+  console.log(
+    number.parse("12.5"),
+    number.parse("-0.5e1"),
+    number.parse("1e3"),
+    number.parse("+7"),
+    f64.parse("2.5E-1"),
+  );
+  const price = number.parse("19.9");
+  if (price !== null) {
+    // prints: 20.9
+    console.log(price + 1);
+  }
+}

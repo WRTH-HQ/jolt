@@ -1,0 +1,5 @@
+// types #numbers: `parseInt` is called
+function main() {
+  // error: unknown-name
+  console.log(parseInt("42"));
+}
