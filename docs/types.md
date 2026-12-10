@@ -179,10 +179,22 @@ s.last(2);                        // "lo": the last two
 ```
 
 - `s.start` and `s.end` are the two ends. `s.next(pos)` and `s.prev(pos)`
-  step by one character. Positions compare with `<` and `===`.
+  step by one character. Positions compare with `<` and `===`. `next` at
+  the end of the string gives the end, and `prev` at the start gives the
+  start, so a loop that walks a string stops by comparing with an end.
+- `indexOf(text)` and `lastIndexOf(text)` give the position of the first
+  and of the last `text` in the string, or `null` when it has none, where
+  JavaScript gives `-1`. `indexOf(text, from)` looks from `from` on.
+- `slice(from, to)` gives the characters from `from` up to `to`, and
+  `slice(from)` the ones up to the end. `charAt(pos)` gives the character
+  at `pos`. Each gives `""` where there is nothing: for a `to` that is not
+  after `from`, and for the end of the string.
 - A position belongs to the string it came from. Using it on a different
   string where it does not land on a character is a bug and stops the
   program, like an index out of range.
+- A position is not a number and has no text. Arithmetic on one, printing
+  one and joining one to a string are compile errors. In a printed object
+  a position shows as the number of bytes in front of it.
 
 A string literal is written between `"` or `'`, with the escapes of
 JavaScript: `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, two hex digits after
