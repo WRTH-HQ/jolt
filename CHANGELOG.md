@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.13
+
+An object with a cleanup can now move and be kept: given to another
+variable, passed to a function that keeps it, or held in a field of
+another object, it is cleaned up exactly once, by whoever owns it last. A
+class can so hold the resources it works with, and they are closed with
+it, after its own cleanup.
+
+feat:
+- move and keep objects with a cleanup (8cd8557)
+
+test:
+- cover moved and field-held cleanup objects (e686b43)
+
+docs:
+- who cleans up an object that moves (2ba0a71)
+- mark cleanup moves and fields built (e16fb50)
+
 ## v0.3.12
 
 An interface can now extend others and has their fields and methods with
