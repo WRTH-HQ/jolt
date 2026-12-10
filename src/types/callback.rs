@@ -349,7 +349,7 @@ impl Checker<'_> {
     /// still to be decided becomes what is `wanted` where that is a number
     /// type, and is left open where nothing is wanted of the result.
     // types #numbers
-    fn decided_result(&mut self, result: Type, wanted: Option<Type>) -> Type {
+    pub(super) fn decided_result(&mut self, result: Type, wanted: Option<Type>) -> Type {
         let Type::Undecided(open) = self.resolve(result) else {
             return self.resolve(result);
         };

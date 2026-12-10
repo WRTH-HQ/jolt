@@ -10,15 +10,18 @@ use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::names::{Names, VariableId};
 use crate::path::Path;
 use crate::source::Span;
-use crate::syntax::{ExprId, FunctionId, Tree};
+use crate::syntax::{Expr, ExprId, FunctionId, Tree};
 
 use super::bits::Bits;
 use super::modes::{Modes, SecondName};
 use crate::flow::{By, ClosureUse, Done, Flow, Step, Taker, To};
 
-/// What to say at a call that starts a task which keeps what it is passed.
+/// What to say at a call that starts a task which keeps what it is
+/// passed, or what the function it is passed uses.
 // concurrency #A
 const NOT_AWAITED: &str = "no `await` stands before this call, so its task keeps what it is passed";
+const NOT_AWAITED_SPAWN: &str =
+    "no `await` stands before this call, so its task keeps what the function uses";
 
 /// A use of an object that can have moved.
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +36,10 @@ struct Use {
     /// it is one: the closure uses the object itself.
     // ownership #6
     by: Option<(FunctionId, ClosureUse)>,
+    /// Whether the use gives the variable a new value, which only a
+    /// variable that a task took with its function cannot be given.
+    // concurrency #A
+    given: bool,
 }
 
 /// A step that moves what a variable holds.
@@ -57,10 +64,10 @@ enum Into {
     /// A closure that is kept, and takes each variable it uses.
     // ownership #6
     Closure(FunctionId),
-    /// A task that a call of this function starts with no `await` before
-    /// it, and what the call names.
+    /// A task that a call starts with no `await` before it. The call
+    /// names this.
     // concurrency #A
-    Task(FunctionId, ExprId),
+    Task(ExprId),
     /// An `await`, which uses up its promise.
     Await,
 }
@@ -226,7 +233,12 @@ impl<'a> Tracker<'a> {
                     | Step::NamedResult { .. }
                     | Step::Called { .. }
                     | Step::Runs { .. } => continue,
-                    Step::Take { path, at, .. } if !modes.passes_object(path, *at) => continue,
+                    Step::Take { path, at, into }
+                        if !modes.passes_object(path, *at)
+                            && !modes.taken_by_task(path.root, *at, into) =>
+                    {
+                        continue;
+                    }
                     Step::Pass { path, at, .. } if !modes.passes_object(path, *at) => continue,
                     // ownership #3
                     Step::Take {
@@ -255,7 +267,7 @@ impl<'a> Tracker<'a> {
                             Taker::Object => Into::Object,
                             Taker::Return => Into::Caller,
                             Taker::Closure(closure) => Into::Closure(*closure),
-                            Taker::Task { function, started } => Into::Task(*function, *started),
+                            Taker::Task { started } => Into::Task(*started),
                             Taker::Await => Into::Await,
                         };
                         (path, *at, into)
@@ -381,11 +393,21 @@ impl<'a> Tracker<'a> {
                         let moved = self.moved_outside_call(&state, path.root, *at);
                         moved.zip(Some(*at))
                     }
+                    // concurrency #A
+                    Step::Set {
+                        variable,
+                        at: Some(at),
+                    } if !flow.next_round.contains(at) => {
+                        let moved = self.moved(&state, *variable);
+                        let taken = moved.filter(|&(site, _)| self.is_taken_by_task(modes, site));
+                        taken.zip(Some(*at))
+                    }
                     Step::Set { .. }
                     | Step::NamedResult { .. }
                     | Step::Called { .. }
                     | Step::Runs { .. } => None,
                 };
+                let given = matches!(step, Step::Set { .. });
                 if let Some(((site, surely), at)) = moved {
                     let (moved_in, moved_at) = self.sites[site].step;
                     let comes_round =
@@ -397,6 +419,7 @@ impl<'a> Tracker<'a> {
                         surely,
                         comes_round,
                         by,
+                        given,
                     };
                     let first = first_uses.entry(site).or_insert(found);
                     if at.start < first.at.start {
@@ -471,9 +494,8 @@ impl<'a> Tracker<'a> {
                     let owns = format!("`{to}` moves here, so it owns the object");
                     diagnostic = diagnostic.with_secondary(*moved_on, owns);
                 }
-                Into::Task(_, started) => {
-                    let started = self.tree.expr_span(*started);
-                    diagnostic = diagnostic.with_secondary(started, NOT_AWAITED.to_owned());
+                Into::Task(started) => {
+                    diagnostic = self.with_task_start(modes, diagnostic, moved.at, *started);
                 }
                 Into::Place(_) | Into::Object | Into::Caller | Into::Closure(_) | Into::Await => {}
             }
@@ -498,6 +520,9 @@ impl<'a> Tracker<'a> {
         let (closure, value) = match (modes.flows.closure_used(moved.at), &moved.into) {
             (None, _) => (None, moved.at),
             (Some(closure), Into::Function(_, kept)) => match kept.by {
+                // A function that keeps the variable in turn has no
+                // place to write a copy at.
+                By::Code(value) if modes.flows.closure_used(value).is_some() => return None,
                 By::Code(value) => (Some(self.function_name(closure)), value),
                 By::PassingOn | By::Mode | By::Callback => return None,
             },
@@ -517,14 +542,40 @@ impl<'a> Tracker<'a> {
             Into::Function(function, _) | Into::Closure(function) => {
                 format!("into {}", self.function_name(*function))
             }
-            Into::Task(function, _) => {
-                format!(
-                    "into the task that {} starts",
-                    self.function_name(*function)
-                )
-            }
+            Into::Task(started) => match self.tree.expr(*started) {
+                Expr::Name(starter) => {
+                    format!("into the task that `{}` starts", self.tree.text(*starter))
+                }
+                _ => "into the task that starts here".to_owned(),
+            },
             Into::Await => "into an `await`".to_owned(),
         }
+    }
+
+    /// `diagnostic` with the call that starts a task, which names
+    /// `started`, shown as what makes `moved` a move.
+    // concurrency #A
+    fn with_task_start(
+        &self,
+        modes: &Modes,
+        diagnostic: Diagnostic,
+        moved: ExprId,
+        started: ExprId,
+    ) -> Diagnostic {
+        let label = match modes.flows.closure_used(moved) {
+            Some(_) => NOT_AWAITED_SPAWN,
+            None => NOT_AWAITED,
+        };
+        diagnostic.with_secondary(self.tree.expr_span(started), label.to_owned())
+    }
+
+    /// Whether the move number `site` is a variable going into a task
+    /// with the function that uses it: the variable is the task's from
+    /// there, where an object that is passed leaves its variable free.
+    // concurrency #A
+    fn is_taken_by_task(&self, modes: &Modes, site: usize) -> bool {
+        let moved = &self.sites[site];
+        matches!(moved.into, Into::Task(_)) && modes.flows.closure_used(moved.at).is_some()
     }
 
     /// The first move in the file that can have taken what `variable`
@@ -586,6 +637,7 @@ impl<'a> Tracker<'a> {
             surely,
             comes_round,
             by,
+            given,
         } = used;
         let moved = &self.sites[site];
         let moved_at = self.tree.expr_span(moved.at);
@@ -598,6 +650,10 @@ impl<'a> Tracker<'a> {
             // concurrency #tasks-cannot-outlive-their-owner
             (_, true) if awaited => format!("`{name}` is used after it was awaited"),
             (_, false) if awaited => format!("`{name}` is used where it may have been awaited"),
+            (_, true) if given => format!("`{name}` is given a new value after it moved {into}"),
+            (_, false) if given => {
+                format!("`{name}` is given a new value where it may have moved {into}")
+            }
             (true, true) => format!("`{name}` is used after it moved {into}"),
             (true, false) => format!("`{name}` is used where it may have moved {into}"),
             (false, true) => format!("`{name}` is used after `{gone}` moved {into}"),
@@ -620,6 +676,8 @@ impl<'a> Tracker<'a> {
             format!("this uses up `{name}`{when}")
         };
         let label = match (by.map(|(_, used)| used), surely) {
+            (None, true) if given => "given a new value after the move",
+            (None, false) if given => "given a new value here",
             (None, true) if awaited => "used after the `await`",
             (None, true) => "used after the move",
             (None, false) => "used here",
@@ -662,9 +720,25 @@ impl<'a> Tracker<'a> {
                 let owns = format!("`{to}` moves here, so it owns the object");
                 return diagnostic.with_secondary(*moved_on, owns);
             }
-            Into::Task(_, started) => {
-                let started = self.tree.expr_span(*started);
-                return diagnostic.with_secondary(started, NOT_AWAITED.to_owned());
+            Into::Task(started) => {
+                let diagnostic = self.with_task_start(modes, diagnostic, moved.at, *started);
+                if given {
+                    let help = format!(
+                        "the task's function uses the variable `{name}`, so the variable is the \
+                         task's from here: give the new value to another variable"
+                    );
+                    return diagnostic.with_help(help);
+                }
+                // A number or a string is the task's own once the task
+                // or the code after it can give it a new value.
+                if modes.passes_object(&moved.path, moved.at) {
+                    return diagnostic;
+                }
+                let help = format!(
+                    "the task has its own `{name}` from here: have it return the value, or keep a \
+                     copy in a `const` before the task starts"
+                );
+                return diagnostic.with_help(help);
             }
             Into::Await => {
                 let help = "an `await` gives what the task gives once; keep that in a variable";

@@ -1,5 +1,5 @@
-//! Promises: `Promise<T>`, the `async` functions whose calls give one, and
-//! `await`, which waits for one.
+//! Promises: `Promise<T>`, the `async` functions and the `spawn` whose
+//! calls give one, and `await`, which waits for one.
 // concurrency #starting-tasks
 
 use std::collections::HashMap;
@@ -321,12 +321,165 @@ impl Checker<'_> {
         }
     }
 
+    /// The type of `spawn(args)`, the call `id`: a promise of what the
+    /// function it is passed gives. The function takes nothing, and what
+    /// it uses of the code around it is what the task works with.
+    pub(super) fn spawned(&mut self, body: &mut Body, id: ExprId, args: &[Argument]) -> Type {
+        let span = self.tree.expr_span(id);
+        let Expr::Call { callee, .. } = self.tree.expr(id) else {
+            unreachable!("`spawn` is checked where it is called");
+        };
+        self.has_task(self.tree.expr_span(*callee));
+        let [argument] = args else {
+            self.spawn_takes_one(span, args);
+            return Type::Error;
+        };
+        let value = argument.value;
+        if argument.spread {
+            return self.unbuilt(self.tree.expr_span(value), "arguments spread from an array");
+        }
+        let Some(function) = self.names.function_passed(self.tree, value) else {
+            self.not_a_task(body, value);
+            return Type::Error;
+        };
+        if !self.tree.function(function).params.is_empty() {
+            self.task_takes_nothing(value, function);
+            return Type::Error;
+        }
+        if let Expr::Function(_) = self.tree.expr(value) {
+            self.closure_checked(body, function);
+        }
+        if self.signature(function).params.is_none() {
+            return Type::Error;
+        }
+        let Some(result) = self.result(function) else {
+            return self.result_type_needed(span, function);
+        };
+        // ownership #5
+        self.lent(body, value, function, &[]);
+        // ownership #3
+        self.passed_for_result.push((value, function));
+        let result = self.decided_result(result, None);
+        let promise = match result {
+            Type::Promise(_) => result,
+            given => self.promise(given),
+        };
+        if let Some(name) = self.names.result(id) {
+            self.variables.insert(name, promise);
+        }
+        promise
+    }
+
+    fn spawn_takes_one(&mut self, span: Span, args: &[Argument]) {
+        let (at, label) = match args {
+            [_, extra, ..] => {
+                let last = args.last().unwrap_or(extra);
+                let extras = self.tree.expr_span(extra.value);
+                let extras = extras.to(self.tree.expr_span(last.value));
+                (extras, "`spawn` does not take more")
+            }
+            _ => (
+                Span::new(span.end.saturating_sub(1), span.end),
+                "the function to run is missing",
+            ),
+        };
+        let given = match args.len() {
+            0 => "none is given".to_owned(),
+            given => format!("{given} are given"),
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!("`spawn` takes 1 argument, and {given}"),
+                at,
+                label.to_owned(),
+            )
+            .with_help(
+                "pass the code of the task as one function, as in `spawn(() => work())`".to_owned(),
+            ),
+        );
+    }
+
+    /// Reports `value`, which `spawn` is passed and which names no
+    /// function of the file.
+    fn not_a_task(&mut self, body: &mut Body, value: ExprId) {
+        let found = self.value(body, value);
+        let span = self.tree.expr_span(value);
+        match self.resolve(found) {
+            Type::Error => {}
+            Type::Function(_) => {
+                self.unbuilt(
+                    span,
+                    "starting a task with a function that a variable holds",
+                );
+            }
+            found => {
+                let described = self.described(found);
+                let diagnostic = Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!("`spawn` starts a task with a function, and this is {described}"),
+                    span,
+                    format!("this is {described}"),
+                );
+                let diagnostic = if let Expr::Call { .. } = self.tree.expr(value) {
+                    let edit = Edit {
+                        span: Span::new(span.start, span.start),
+                        replacement: "() => ".to_owned(),
+                    };
+                    let fix = "to run this call in the task, write it as a function";
+                    diagnostic.with_fix(fix.to_owned(), vec![edit])
+                } else {
+                    let help = "write the code of the task as a function: `spawn(() => ...)`";
+                    diagnostic.with_help(help.to_owned())
+                };
+                self.diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    /// Reports `function`, which `value` passes to `spawn` and which
+    /// takes parameters: nothing is passed to the function of a task.
+    fn task_takes_nothing(&mut self, value: ExprId, function: FunctionId) {
+        let params = &self.tree.function(function).params;
+        let count = match params.len() {
+            1 => "1 parameter".to_owned(),
+            count => format!("{count} parameters"),
+        };
+        let message = format!(
+            "`spawn` passes nothing to the function it runs, and this function takes {count}"
+        );
+        let label = "this takes a value that the task has no way to get".to_owned();
+        let span = self.tree.expr_span(value);
+        let diagnostic = Diagnostic::new(ErrorName::TypeMismatch, message, span, label);
+        let diagnostic = match self.tree.expr(value) {
+            Expr::Name(name) => {
+                let name = self.tree.text(*name);
+                let declared = format!("`{name}` is declared with {count}");
+                diagnostic
+                    .with_secondary(self.function_span(function), declared)
+                    .with_help(format!(
+                        "call it in a function that takes nothing, as in `spawn(() => {name}(...))`"
+                    ))
+            }
+            _ => diagnostic.with_help(
+                "a function written here uses the variables around it, so it needs no parameter"
+                    .to_owned(),
+            ),
+        };
+        self.diagnostics.push(diagnostic);
+    }
+
     /// Reports `function` where it is `async` and is written with
     /// something that tasks are not checked with yet. Returns whether it
     /// is.
     pub(super) fn task_not_built(&mut self, function: FunctionId) -> bool {
         let written = self.tree.function(function);
         if !written.is_async {
+            return false;
+        }
+        // The task that `spawn` starts runs the function once, with what
+        // the function uses.
+        if self.names.is_written_for_spawn(self.tree, function) {
             return false;
         }
         let Some(name) = written.name else {

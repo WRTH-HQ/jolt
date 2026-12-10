@@ -976,6 +976,11 @@ impl Checker<'_> {
                         );
                         Type::Error
                     }
+                    Some(Definition::Global(Global::Library))
+                        if self.names.is_spawn(self.tree, callee) =>
+                    {
+                        self.spawned(body, id, args)
+                    }
                     Some(Definition::Global(Global::Library)) => {
                         self.unbuilt(callee_span, "the standard library")
                     }
@@ -1101,26 +1106,31 @@ impl Checker<'_> {
                 self.calls_before_result.push((id, function));
                 Type::Error
             }
-            None => {
-                self.diagnostics.push(
-                    Diagnostic::new(
-                        ErrorName::ResultTypeNeeded,
-                        format!("the result type of {name} is not known yet"),
-                        callee_span,
-                        "this call is part of the code that decides it".to_owned(),
-                    )
-                    .with_secondary(
-                        self.function_span(function),
-                        "no result type is written here".to_owned(),
-                    )
-                    .with_help(format!(
-                        "write the result type of {name}, as in `function {}(...): number`",
-                        name.trim_matches('`')
-                    )),
-                );
-                Type::Error
-            }
+            None => self.result_type_needed(callee_span, function),
         }
+    }
+
+    /// Reports a call, shown by `at`, that needs the result type of
+    /// `function` while the body that decides it is still being checked.
+    pub(super) fn result_type_needed(&mut self, at: Span, function: FunctionId) -> Type {
+        let name = self.function_name(function);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::ResultTypeNeeded,
+                format!("the result type of {name} is not known yet"),
+                at,
+                "this call is part of the code that decides it".to_owned(),
+            )
+            .with_secondary(
+                self.function_span(function),
+                "no result type is written here".to_owned(),
+            )
+            .with_help(format!(
+                "write the result type of {name}, as in `function {}(...): number`",
+                name.trim_matches('`')
+            )),
+        );
+        Type::Error
     }
 
     /// Reports a call that passes `args` to something declared at

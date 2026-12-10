@@ -803,11 +803,13 @@ impl Resolver<'_> {
             } => {
                 self.expr(*callee);
                 // ownership #3
-                if let (Expr::Call { .. }, Expr::Name(symbol), Some(Definition::Function(_))) = (
-                    self.tree.expr(id),
-                    self.tree.expr(*callee),
+                let gives_result = matches!(
                     self.names.definition(*callee),
-                ) {
+                    Some(Definition::Function(_))
+                ) || self.names.is_spawn(self.tree, *callee);
+                if let (Expr::Call { .. }, Expr::Name(symbol), true) =
+                    (self.tree.expr(id), self.tree.expr(*callee), gives_result)
+                {
                     let span = self.tree.expr_span(*callee);
                     let symbol = *symbol;
                     self.names.name_result(id, Name { symbol, span });

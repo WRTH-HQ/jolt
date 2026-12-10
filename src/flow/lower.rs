@@ -26,6 +26,10 @@ struct Lowering<'a> {
     /// The parameters that are functions.
     // ownership #6
     callbacks: HashSet<VariableId>,
+    /// The variables that the `for` loop declares whose head is being
+    /// read past the second `;`.
+    // ownership #6
+    round: Vec<VariableId>,
 }
 
 /// The flow of `function`, which has a body.
@@ -43,6 +47,7 @@ pub(super) fn flow_of(tree: &Tree, names: &Names, function: FunctionId) -> Flow 
         current: 0,
         breakables: Vec::new(),
         callbacks: callbacks.collect(),
+        round: Vec::new(),
     };
     lowering.block();
     let function = tree.function(function);
@@ -221,7 +226,10 @@ impl Lowering<'_> {
                 self.goes_to(turn_end);
                 self.current = turn_end;
                 if let Some(step) = step {
+                    let declared = init.map_or(Vec::new(), |init| self.declared_by(init));
+                    let around = std::mem::replace(&mut self.round, declared);
                     self.value(*step);
+                    self.round = around;
                 }
                 self.goes_to(head);
                 self.current = after;
@@ -294,6 +302,20 @@ impl Lowering<'_> {
             | Stmt::Import(_)
             | Stmt::ExportList { .. } => {}
         }
+    }
+
+    /// The variables that the statement `stmt` declares.
+    fn declared_by(&self, stmt: StmtId) -> Vec<VariableId> {
+        let Stmt::Item(item) = self.tree.stmt(stmt) else {
+            return Vec::new();
+        };
+        let ItemKind::Variable { declarators, .. } = &item.kind else {
+            return Vec::new();
+        };
+        let bindings = declarators.iter();
+        bindings
+            .filter_map(|declarator| self.names.binding(declarator.pattern))
+            .collect()
     }
 
     fn breakable(
@@ -378,7 +400,11 @@ impl Lowering<'_> {
                 operand,
             } => match self.tree.expr(*operand) {
                 Expr::Call { callee, args, .. } => {
-                    self.lending_call(*callee, args);
+                    match self.names.spawned(self.tree, *callee, args) {
+                        // The function runs once, as if it were called here.
+                        Some(function) => self.call_of(args[0].value, Some(function), &[]),
+                        None => self.lending_call(*callee, args),
+                    };
                 }
                 _ => self.taken(*operand, Taker::Await),
             },
@@ -523,10 +549,15 @@ impl Lowering<'_> {
             self.taken(value, path.clone().map_or(Taker::Object, Taker::Place));
         }
         match path {
-            Some(path) if path.fields.is_empty() => self.step(Step::Set {
-                variable: path.root,
-                at: Some(target),
-            }),
+            Some(path) if path.fields.is_empty() => {
+                if self.round.contains(&path.root) {
+                    self.flow.next_round.push(target);
+                }
+                self.step(Step::Set {
+                    variable: path.root,
+                    at: Some(target),
+                });
+            }
             Some(path) => self.step(Step::Change { path, at: target }),
             None if found => {}
             None => {
@@ -541,14 +572,23 @@ impl Lowering<'_> {
     /// call's number in the flow's calls when it is a call of a function
     /// of the file that lends what it is passed.
     fn call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
-        let called = self.names.function_called(callee);
-        let Some(function) = called.filter(|&called| self.tree.function(called).is_async) else {
-            return self.lending_call(callee, args);
-        };
+        let started = callee;
         // concurrency #A
+        if let Some(function) = self.names.spawned(self.tree, callee, args) {
+            let at = args[0].value;
+            for &variable in self.names.captures(function) {
+                let (path, into) = (Path::variable(variable), Taker::Task { started });
+                self.step(Step::Take { path, at, into });
+            }
+            self.flow.started.push((at, function));
+            return None;
+        }
+        let called = self.names.function_called(callee);
+        if called.is_none_or(|called| !self.tree.function(called).is_async) {
+            return self.lending_call(callee, args);
+        }
         for argument in args {
-            let started = callee;
-            self.taken(argument.value, Taker::Task { function, started });
+            self.taken(argument.value, Taker::Task { started });
         }
         None
     }
@@ -557,7 +597,17 @@ impl Lowering<'_> {
     /// on. Gives the call's number in the flow's calls when it is a call
     /// of a function of the file.
     fn lending_call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
-        let function = self.names.function_called(callee);
+        self.call_of(callee, self.names.function_called(callee), args)
+    }
+
+    /// As `lending_call`, where `function` is the function of the file
+    /// that the call runs, when it runs one.
+    fn call_of(
+        &mut self,
+        callee: ExprId,
+        function: Option<FunctionId>,
+        args: &[Argument],
+    ) -> Option<usize> {
         if let Expr::Member { object, .. } = self.tree.expr(callee) {
             self.value(*object);
         }

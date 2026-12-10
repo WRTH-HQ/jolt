@@ -13,6 +13,16 @@ pub(crate) struct Flow {
     /// keep, each with the expression that gives it.
     // ownership #6
     pub kept: Vec<(ExprId, FunctionId)>,
+    /// The functions of the file that the function starts a task with
+    /// that no `await` waits for there, each with the expression that
+    /// passes it to `spawn`: the task keeps the function.
+    // concurrency #A
+    pub started: Vec<(ExprId, FunctionId)>,
+    /// The targets of the assignments, in the last part of the head of a
+    /// `for`, to a variable the loop declares: the variable is a new one
+    /// each time round, and the assignment gives the next one its value.
+    // ownership #6
+    pub next_round: Vec<ExprId>,
 }
 
 /// A call, with the arguments that name a place: the path of each, the
@@ -117,14 +127,11 @@ pub(crate) enum Taker {
     /// A closure that the caller of the function is given to keep.
     // ownership #6
     Closure(FunctionId),
-    /// The task that a call of this `async` function starts, where no
-    /// `await` stands before the call: the task can outlast the code that
-    /// starts it. `started` is what the call names.
+    /// The task that a call starts, where no `await` stands before the
+    /// call: the task can outlast the code that starts it. `started` is
+    /// what the call names, an `async` function or `spawn`.
     // concurrency #A
-    Task {
-        function: FunctionId,
-        started: ExprId,
-    },
+    Task { started: ExprId },
     /// An `await`, which uses up the promise it waits for.
     // concurrency #tasks-cannot-outlive-their-owner
     Await,

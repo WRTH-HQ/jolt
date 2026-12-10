@@ -23,6 +23,9 @@ pub(super) struct Modes<'a> {
     /// The constants declared with a path that the code changes the
     /// object through.
     changing: HashSet<VariableId>,
+    /// The variables that are given a new value after they are declared,
+    /// by more than a `for` loop that starts its next round.
+    given_again: HashSet<VariableId>,
 }
 
 /// What a `const` declared with a path or with the result of a call is.
@@ -50,7 +53,12 @@ impl<'a> Modes<'a> {
             kept: flows.marked(Mode::Own),
             owners: HashMap::new(),
             changing: HashSet::new(),
+            given_again: HashSet::new(),
         };
+        let flows_of = flows.functions.iter();
+        let next_round: HashSet<ExprId> = flows_of
+            .flat_map(|(_, flow)| flow.next_round.iter().copied())
+            .collect();
         for (inside, step) in flows.steps_by_function() {
             match step {
                 // ownership #3
@@ -70,6 +78,13 @@ impl<'a> Modes<'a> {
                 Step::Change { path, .. } => {
                     let names = modes.names_before(path.root);
                     modes.changing.extend(names);
+                }
+                // ownership #6
+                Step::Set {
+                    variable,
+                    at: Some(at),
+                } if !next_round.contains(at) => {
+                    modes.given_again.insert(*variable);
                 }
                 _ => {}
             }
@@ -112,6 +127,19 @@ impl<'a> Modes<'a> {
         } else {
             self.types.can_be_object(self.types.of(at))
         }
+    }
+
+    /// Whether a task that takes `variable`, which holds no object, has
+    /// it to itself from there: `into` is a task that keeps the function
+    /// `at`, which uses the variable, and the variable is given a new
+    /// value somewhere, by the function or by the code around it. One
+    /// that is never given a new value is the same in both, so it is
+    /// copied, as a value that a call passes is.
+    // concurrency #A
+    pub(super) fn taken_by_task(&self, variable: VariableId, at: ExprId, into: &Taker) -> bool {
+        let with_function = self.flows.closure_used(at).is_some();
+        let is_task = matches!(into, Taker::Task { .. });
+        is_task && with_function && self.given_again.contains(&variable)
     }
 
     /// Whether `path` names a variable that holds a function. A call of
@@ -262,13 +290,15 @@ impl<'a> Modes<'a> {
         kept.collect()
     }
 
-    /// Every closure given to a caller that the compiler cannot keep yet.
+    /// Every closure given to a caller, or to a task that no `await`
+    /// waits for, that the compiler cannot keep yet.
     ///
-    /// One gives away a variable it uses: it can run once, and what holds
-    /// it would have to say so. Another uses a number or a string of a
-    /// function around the one that gives it: the closure takes the
-    /// variable with it, and the code that still runs there would have
-    /// to stop using it.
+    /// One given to a caller gives away a variable it uses: it can run
+    /// once, and what holds it would have to say so. A task runs its
+    /// function once. Another uses a number or a string of a function
+    /// around the one that gives it: the closure takes the variable with
+    /// it, and the code that still runs there would have to stop using
+    /// it.
     // ownership #6
     pub(super) fn kept_closures_not_built(&self, names: &Names) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
@@ -279,6 +309,8 @@ impl<'a> Modes<'a> {
                     let what = "keeping a function that gives away a variable it uses";
                     diagnostics.push(Diagnostic::not_built(done.at, what));
                 }
+            }
+            for &(_, closure) in flow.kept.iter().chain(&flow.started) {
                 let from_around = names.captures(*function);
                 let used = names.captures(closure).iter();
                 let taken = used.filter(|&variable| {

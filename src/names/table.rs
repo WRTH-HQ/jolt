@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::Diagnostic;
-use crate::syntax::{Expr, ExprId, FunctionId, Name, PatternId, StmtId, Tree, TypeId};
+use crate::syntax::{Argument, Expr, ExprId, FunctionId, Name, PatternId, StmtId, Tree, TypeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VariableId(u32);
@@ -258,6 +258,33 @@ impl Names {
             Expr::Function(function) => Some(*function),
             _ => self.function_called(expr),
         }
+    }
+
+    /// Whether `callee`, which a call names, is `spawn`, which starts a
+    /// task with the function it is passed.
+    // concurrency #starting-tasks
+    pub fn is_spawn(&self, tree: &Tree, callee: ExprId) -> bool {
+        let is_library = self.definition(callee) == Some(Definition::Global(Global::Library));
+        is_library && matches!(tree.expr(callee), Expr::Name(name) if tree.text(*name) == "spawn")
+    }
+
+    /// The function of the file that a call of `callee` with `args`
+    /// starts as a task of its own: the call names `spawn`, and is passed
+    /// that function.
+    // concurrency #starting-tasks
+    pub fn spawned(&self, tree: &Tree, callee: ExprId, args: &[Argument]) -> Option<FunctionId> {
+        let [argument] = args else {
+            return None;
+        };
+        let function = self.function_passed(tree, argument.value)?;
+        self.is_spawn(tree, callee).then_some(function)
+    }
+
+    /// Whether `function` is written where a call of `spawn` takes it.
+    // concurrency #starting-tasks
+    pub fn is_written_for_spawn(&self, tree: &Tree, function: FunctionId) -> bool {
+        let taker = self.passed_to.get(&function);
+        taker.is_some_and(|&taker| self.is_spawn(tree, taker))
     }
 
     /// Every function written inside a function that is called by a name,

@@ -149,7 +149,8 @@ pub(crate) enum ClosureUse {
     Called,
     /// A call is passed it, for this parameter.
     Passed(Parameter),
-    /// A `return` gives it to the caller to keep.
+    /// A `return` gives it to the caller to keep, or a task that no
+    /// `await` waits for is started with it and keeps it.
     Kept,
 }
 
@@ -197,7 +198,7 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
                 }
             }
         }
-        for &(at, closure) in &flow.kept {
+        for &(at, closure) in flow.kept.iter().chain(&flow.started) {
             flows.closures_used.insert(at, (closure, ClosureUse::Kept));
         }
         flows.functions.push((function, flow));
