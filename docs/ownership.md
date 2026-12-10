@@ -339,6 +339,12 @@ function older(a: User, b: User): User {
 - **Only an object is borrowed.** A string or a number read out of a
   parameter, as in `return user.name`, is a copy. `null` is no object, so a
   function can return `null` on one path and a borrow on another.
+- **A borrow can stand where the result may be `null`.** A function
+  whose result is a `T?` returns `null` on one path and a borrow of an
+  object on another, as `get` above does, and the object is not copied
+  into the result. `find`, `at` and `Map.get` are such functions. Its
+  result is checked for `null` like any `T?`, and after the check it is
+  the object where it is kept.
 - **A borrowed result cannot be kept.** Storing it in a field, putting it
   in a new object, returning it from a function that owns its source or
   passing it to a function that keeps it would move an object that is

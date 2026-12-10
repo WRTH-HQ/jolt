@@ -461,6 +461,10 @@ user!.name;                       // checked at run time; stops if null
   after the `?.` reads on only where there was a `user`, and the whole
   chain is `null` where there was none. A field that may itself be `null`
   takes its own `?.`: `user?.work?.city`.
+- **`value?.clone()` copies what is there.** It gives a copy of the
+  object, or `null` where there is none, so its type is the `T?` of the
+  value. Plain `.clone()` on a value that may be `null` is the compile
+  error `may-be-null`.
 - **Giving a value when there is none.** `x ??= value` gives `x` the value
   only when `x` is `null`, and works the value out only then. After it `x`
   is narrowed, unless the value itself may be `null`.
@@ -841,6 +845,24 @@ interface Reading {
 - **`at(i)` gives the element with that number, or `null`** where the
   array has none. A number below zero counts back from the end, so
   `a.at(-1)` is the last element.
+- **`at`, `find` and `Map.get` give the element where it is.** What they
+  give is a `T?`. A number or a string in it is a value, as anywhere. An
+  object in it is not copied: it is borrowed from the array or the `Map`,
+  by [the rule for a function that returns a
+  borrow](ownership.md#rule-3-functions-can-return-a-borrow).
+
+  ```ts
+  const ada = users.find((u) => u.name === "ada");   // User?: borrows `users`
+  if (ada !== null) ada.age += 1;                    // changes the user in `users`
+  users.at(-1)!.seen = true;                         // the last user, where it is
+  const kept = users.find((u) => u.age > 40)?.clone();   // User?: an object of its own
+  ```
+
+  While a name for such an element is in use, the array or the `Map`
+  cannot change: `push`, `set` and the like are the compile error
+  `borrowed-while-changed`. The element cannot be kept: storing it or
+  returning it from a function that owns the array is
+  `moved-out-of-borrow`, and `clone()` gives an object to keep.
 - **`includes`, `indexOf` and `lastIndexOf` compare by contents**, as
   `===` does, so an object equal to the one looked for is found.
   `includes` finds a `NaN` as well, as in JavaScript.
@@ -852,9 +874,9 @@ interface Reading {
   error. The array cannot change in length while a method goes through
   it. `findIndex` gives a number that may be `null`, as `indexOf` does,
   and `reduce` takes the value to start from after the function.
-- **`filter` and `find` give the elements a function picks.** For an array
-  of numbers or strings `filter` gives a new array and `find` gives the
-  element or `null`. See [a part of an array is a
+- **`filter` and `find` give the elements a function picks.** `find`
+  gives the first one, or `null`. For an array of numbers or strings
+  `filter` gives a new array. See [a part of an array is a
   view](#a-part-of-an-array-is-a-view).
 - **`join(between)` gives the elements as one string**, with `between`
   or a comma between them. The elements are strings, numbers or
@@ -947,6 +969,14 @@ total(numbers);                              // 15: an array is given as a view 
   view, which cannot change how many elements there are. A view made and
   used in one expression is in use until all of the expression is worked
   out.
+- **What a view protects is the array it is of.** With a view of `grid`
+  in use, an array that is an element of it can grow, as in
+  `grid[1].push(4)`, and be replaced, as in `grid[1] = []`: the view
+  shows the element as it is now. A view of the element itself, as in
+  `grid[1].slice(0)`, is a view of that array, so `grid[1].push(4)` and
+  `grid[1] = []` are both `borrowed-while-changed` while it is in use,
+  and so is any other change that would let go of the array, such as
+  `user.tags = []` with a view of `user.tags` in use.
 - **A view does not write.** `part[0] = 99` is the compile error
   `not-assignable`, whose help gives the two ways on: `.clone()` for an
   array of its own, or a [`mut` view](#a-mut-view-writes-to-the-array),
@@ -1030,8 +1060,8 @@ clear(mut numbers);                        // all of it
   there. `slice` on a `mut` view gives a view, and `mut part.slice(1)`
   gives a smaller `mut` view.
 
-`filter` and `find` are older than this rule and still follow the one
-before it, until they are rebuilt on views:
+`filter` is older than this rule and still follows the one before it,
+until it is rebuilt on views:
 
 | Called on | Elements | Result of `filter` |
 | --------- | -------- | ------------------ |
