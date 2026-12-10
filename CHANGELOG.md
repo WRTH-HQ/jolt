@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.5
+
+Arrays have more of their methods: `at`, `includes`, `indexOf`,
+`lastIndexOf`, `shift`, `unshift`, `reverse`, `sort` for strings, and
+`slice` and `concat` for arrays of numbers and strings. A search gives
+`null` when it finds nothing, and comparing one with `-1` is a compile
+error with the fix. A program can now search an array, take from both of
+its ends and cut a part out of it.
+
+feat:
+- add at, includes, indexOf, shift, reverse, slice, concat (3491c73)
+
+test:
+- cover the array methods that take no function (378b059)
+
+docs:
+- say what the array methods without a function do (d374b70)
+- list the array methods built (78bfd89)
+
 ## v0.4.4
 
 `Math` is here with the functions and numbers it has in JavaScript:
