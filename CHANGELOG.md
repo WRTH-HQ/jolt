@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.25
+
+A part of a string now shares the bytes of the string it is cut from.
+`slice`, `trim`, `first`, `last`, `charAt`, the pieces `split` gives and
+the characters of `for...of` copy nothing and allocate nothing, so cutting
+a text into lines and fields costs no memory beyond the text. A part keeps
+its whole text alive; `part.clone()` gives it bytes of its own so the text
+can go.
+
+perf:
+- share the bytes of a string with its parts (772da4d)
+
+test:
+- cover parts and characters that outlive their string (c8795e0)
+
+docs:
+- say a part of a string shares its bytes (bfdf430)
+- mark shared parts of strings built (fada41d)
+
 ## v0.4.24
 
 `sort` with a function now works in one buffer, which the runtime makes
