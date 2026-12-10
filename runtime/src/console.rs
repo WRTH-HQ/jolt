@@ -84,12 +84,12 @@ fn write(stream: u32, bytes: &[u8]) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_console_log_number(stream: u32, value: f64) {
-    write(stream, number::printed(value).as_bytes());
+    write(stream, number::text(value).as_bytes());
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_console_log_f32(stream: u32, value: f32) {
-    write(stream, number::f32_printed(value).as_bytes());
+    write(stream, number::f32_text(value).as_bytes());
 }
 
 /// Writes a signed integer of any size.

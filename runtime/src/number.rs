@@ -1,8 +1,8 @@
 //! What `number` does that the processor does not do in one instruction.
 
-/// A number as text, by the rules of JavaScript's `Number.prototype.toString`:
-/// the fewest digits that read back as the same number, and an exponent only
-/// for very large and very small values.
+/// A number as text, wherever one is written: the fewest digits that read
+/// back as the same number, an exponent only for very large and very
+/// small values, and the sign of a zero that has one.
 pub(crate) fn text(value: f64) -> String {
     written(value, format!("{:e}", value.abs()))
 }
@@ -13,34 +13,15 @@ pub(crate) fn f32_text(value: f32) -> String {
     written(value.into(), format!("{:e}", value.abs()))
 }
 
-/// A number as `console.log` writes it, which is the one place that shows
-/// the sign of a zero.
-pub(crate) fn printed(value: f64) -> String {
-    if value == 0.0 && value.is_sign_negative() {
-        "-0".to_owned()
-    } else {
-        text(value)
-    }
-}
-
-/// An `f32` as `console.log` writes it.
-pub(crate) fn f32_printed(value: f32) -> String {
-    if value == 0.0 && value.is_sign_negative() {
-        "-0".to_owned()
-    } else {
-        f32_text(value)
-    }
-}
-
 /// The text of `value`. `scientific` is its size written by `{:e}`.
 fn written(value: f64, scientific: String) -> String {
     if value.is_nan() {
         return "NaN".to_owned();
     }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
     if value == 0.0 {
-        return "0".to_owned();
+        return format!("{sign}0");
     }
-    let sign = if value < 0.0 { "-" } else { "" };
     if value.is_infinite() {
         return format!("{sign}Infinity");
     }
@@ -92,10 +73,10 @@ mod tests {
 
     // types #numbers
     #[test]
-    fn text_follows_javascript() {
+    fn a_number_has_one_text() {
         let cases = [
             (0.0, "0"),
-            (-0.0, "0"),
+            (-0.0, "-0"),
             (1.0, "1"),
             (-1.5, "-1.5"),
             (123.456, "123.456"),
@@ -131,7 +112,7 @@ mod tests {
             (9.007_199e15, "9007199000000000"),
             (1e21, "1e+21"),
             (1e-7, "1e-7"),
-            (-0.0, "0"),
+            (-0.0, "-0"),
             (f32::MAX, "3.4028235e+38"),
             (f32::NAN, "NaN"),
             (f32::NEG_INFINITY, "-Infinity"),

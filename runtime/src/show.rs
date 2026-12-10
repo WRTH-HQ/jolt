@@ -251,7 +251,7 @@ pub unsafe extern "C" fn jolt_shown_close(shown: *mut Shown) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shown_add_number(shown: *mut Shown, value: f64) {
     // SAFETY: the caller promises `shown` is live.
-    unsafe { (*shown).add(&number::printed(value)) };
+    unsafe { (*shown).add(&number::text(value)) };
 }
 
 /// # Safety
@@ -260,7 +260,7 @@ pub unsafe extern "C" fn jolt_shown_add_number(shown: *mut Shown, value: f64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shown_add_f32(shown: *mut Shown, value: f32) {
     // SAFETY: the caller promises `shown` is live.
-    unsafe { (*shown).add(&number::f32_printed(value)) };
+    unsafe { (*shown).add(&number::f32_text(value)) };
 }
 
 /// Adds a signed integer of any size.

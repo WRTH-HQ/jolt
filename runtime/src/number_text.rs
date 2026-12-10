@@ -70,7 +70,7 @@ fn digits_after_point(value: f64) -> usize {
 
 /// What `value.toFixed(digits)` gives, for `digits` from 0 to 100.
 fn fixed(value: f64, digits: usize) -> String {
-    if !value.is_finite() || value.abs() >= 1e21 {
+    if !value.is_finite() {
         return number::text(value);
     }
     let exact = digits_after_point(value).max(digits + 1);
@@ -97,7 +97,7 @@ fn fixed(value: f64, digits: usize) -> String {
     }
     let point = kept.len() - digits;
     let mut text = String::new();
-    if value < 0.0 {
+    if value.is_sign_negative() {
         text.push('-');
     }
     text.extend(kept[..point].iter().map(|&digit| char::from(digit)));
@@ -264,10 +264,13 @@ mod tests {
         assert_eq!(fixed(9.995, 2), "9.99");
         assert_eq!(fixed(99.999, 2), "100.00");
         assert_eq!(fixed(0.0, 2), "0.00");
-        assert_eq!(fixed(-0.0, 2), "0.00");
+        assert_eq!(fixed(-0.0, 2), "-0.00");
         assert_eq!(fixed(-0.001, 2), "-0.00");
         assert_eq!(fixed(1234.5678, 1), "1234.6");
-        assert_eq!(fixed(1e21, 2), "1e+21");
+        assert_eq!(fixed(1e21, 2), "1000000000000000000000.00");
+        assert_eq!(fixed(-1.5e22, 0), "-15000000000000000000000");
+        assert_eq!(fixed(f64::MAX, 1).len(), 311);
+        assert_eq!(fixed(f64::NEG_INFINITY, 2), "-Infinity");
         assert_eq!(fixed(f64::NAN, 2), "NaN");
         assert_eq!(fixed(5e-324, 3), "0.000");
         assert_eq!(fixed(0.1, 20), "0.10000000000000000555");
