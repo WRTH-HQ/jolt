@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::flow::Effect;
 use crate::names::Definition;
+use crate::source::Span;
 use crate::syntax::{
     Argument, Expr, ExprId, ItemKind, Name, Pattern, PatternId, Stmt, StmtId, TypeId, UnaryOp,
 };
@@ -120,13 +121,6 @@ impl Checker<'_> {
         expected: Option<Type>,
     ) -> Type {
         let span = self.tree.expr_span(id);
-        if let Some(spread) = elements.iter().find(|element| element.spread) {
-            for element in elements {
-                self.value(body, element.value);
-            }
-            let span = self.tree.expr_span(spread.value);
-            return self.unbuilt(span, "an array spread into an array");
-        }
         let expected = expected.map(|expected| self.without_null(expected));
         let mut holds = expected.and_then(|expected| self.element_of(expected));
         let Some(first) = elements.first() else {
@@ -151,6 +145,10 @@ impl Checker<'_> {
         };
         let first_span = self.tree.expr_span(first.value);
         for element in elements {
+            if element.spread {
+                holds = self.spread_into_array(body, element.value, holds, first_span);
+                continue;
+            }
             match holds {
                 Some(element_type) => {
                     let fits = self.expect(body, element.value, element_type, |described| {
@@ -174,6 +172,75 @@ impl Checker<'_> {
             Some(element) => self.array_of(element),
             None => Type::Error,
         }
+    }
+
+    /// Checks `value`, written after `...` in an array that holds
+    /// `holds`, where that is known yet: an array or a view whose
+    /// elements go into the new array. Numbers and strings are copied.
+    /// Objects move, which uses up the array they come from. Gives what
+    /// the new array holds.
+    // types #arrays-map-and-set
+    fn spread_into_array(
+        &mut self,
+        body: &mut Body,
+        value: ExprId,
+        holds: Option<Type>,
+        first_span: Span,
+    ) -> Option<Type> {
+        let span = self.tree.expr_span(value);
+        let wanted = holds.map(|element| self.array_of(element));
+        let found = self.value_for(body, value, wanted);
+        let found = self.resolve(found);
+        let element = match found {
+            Type::Error => return holds,
+            Type::Array(array) | Type::View(array, ViewKind::Reads | ViewKind::Writes) => {
+                self.arrays.element(array)
+            }
+            // types #strings
+            Type::String => Type::String,
+            _ => {
+                let described = self.described(found);
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        format!(
+                            "`...` in an array takes the elements of an array or the \
+                             characters of a string, and this is {described}"
+                        ),
+                        span,
+                        format!("this is {described}"),
+                    )
+                    .with_help("write the value without `...` to make it one element".to_owned()),
+                );
+                return holds;
+            }
+        };
+        if let Some(wanted) = holds
+            && self.resolve(wanted) != self.resolve(element)
+        {
+            let (wanted, found) = (self.described(wanted), self.described(element));
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!(
+                        "the array holds {wanted}, and `...` puts in elements that are each {found}"
+                    ),
+                    span,
+                    format!("its elements are each {found}"),
+                )
+                .with_secondary(first_span, format!("the array holds {wanted}")),
+            );
+            return holds;
+        }
+        if self.holds_object(element) {
+            self.takes(value, found, Taker::Place);
+            let effect = Effect {
+                takes: true,
+                ..Effect::default()
+            };
+            self.effects.insert(value, effect);
+        }
+        Some(element)
     }
 
     /// The type of `object[index]`: the element of an array with that
@@ -312,10 +379,9 @@ impl Checker<'_> {
         let method = self.names.array_method(name.symbol);
         let method = method.filter(|_| !text.ends_with("Picked"));
         if let (Some(function), false) = (method, is_plain_sort) {
-            // In JavaScript the result is the array itself, under a
-            // second name.
-            if text == "sort" && used {
-                return Some(self.unbuilt(span, "the array that `sort` gives back"));
+            let gives_on = text == "sort" && used;
+            if gives_on && self.path(object).is_some() {
+                return Some(self.nothing_given_back(object, name));
             }
             if let ("reduce", [_]) = (text, args) {
                 return Some(self.unbuilt(span, "`reduce` with no value to start from"));
@@ -334,7 +400,8 @@ impl Checker<'_> {
                 id,
                 used,
             };
-            return Some(self.call_function(body, call, args));
+            let result = self.call_function(body, call, args);
+            return Some(if gives_on { found } else { result });
         }
         // Whether the array keeps what the method is passed, and what
         // the method gives.
@@ -380,13 +447,10 @@ impl Checker<'_> {
                 if !self.sorts_as_written(body, id, (found, name), args) {
                     return Some(Type::Error);
                 }
-                // In JavaScript the result is the array itself, under a
-                // second name.
-                if used {
-                    let what = format!("the array that `{text}` gives back");
-                    return Some(self.unbuilt(span, &what));
+                if used && self.path(object).is_some() {
+                    return Some(self.nothing_given_back(object, name));
                 }
-                (false, Type::Void)
+                (false, if used { found } else { Type::Void })
             }
             _ => {
                 for argument in args {
@@ -440,6 +504,32 @@ impl Checker<'_> {
             );
         }
         self.diagnostics.len() == before
+    }
+
+    /// Reports a call of `sort` or `reverse` on `object`, an array with
+    /// a name, whose value is used: the method changes that array and
+    /// makes no other, so what it gave would be a second name for it.
+    /// Called on an array with no name, it gives that array on.
+    // types #arrays-map-and-set
+    fn nothing_given_back(&mut self, object: ExprId, name: Name) -> Type {
+        let text = self.tree.text(name.symbol);
+        let array = self.path_text(object);
+        let array = array.unwrap_or_else(|| "the array".to_owned());
+        let span = self.tree.expr_span(object).to(name.span);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::NoValue,
+                format!("`{text}` changes `{array}` itself and gives nothing back"),
+                span,
+                "no new array is made here".to_owned(),
+            )
+            .with_help(format!(
+                "call `{array}.{text}({given})` in a statement of its own and use `{array}` \
+                 after it, or change a copy: `{array}.clone().{text}({given})` gives the copy on",
+                given = if text == "sort" { "..." } else { "" }
+            )),
+        );
+        Type::Error
     }
 
     /// The type of the call `id` of `name(args)` on an array of the type
@@ -509,25 +599,28 @@ impl Checker<'_> {
             }
             "concat" => {
                 self.library_arguments(body, id, name, &[array].repeat(args.len()), 0, args);
-                if !self.gives_copies(name, element, "`concat` on arrays of objects") {
-                    return Some(Type::Error);
+                // The elements move into the array that is made, which
+                // uses up the arrays they come from.
+                if let (true, Expr::Call { callee, .. }) =
+                    (self.holds_object(element), self.tree.expr(id))
+                    && let Expr::Member { object, .. } = self.tree.expr(*callee)
+                {
+                    let found = self.exprs.get(object).copied().unwrap_or(array);
+                    self.takes(*object, found, Taker::Place);
+                    for argument in args {
+                        self.takes(argument.value, array, Taker::Place);
+                    }
+                    let effect = Effect {
+                        takes: true,
+                        ..Effect::default()
+                    };
+                    self.effects.insert(*callee, effect);
                 }
                 array
             }
             _ => return None,
         };
         Some(result)
-    }
-
-    /// Whether the method `name` can give copies of elements of the type
-    /// `element`, which it does for numbers and strings. For objects it
-    /// is reported as not built: `what` names what it would have to give.
-    fn gives_copies(&mut self, name: Name, element: Type, what: &str) -> bool {
-        if self.holds_object(element) {
-            self.unbuilt(name.span, what);
-            return false;
-        }
-        true
     }
 
     /// The class of the library that an object of the type `ty` is made

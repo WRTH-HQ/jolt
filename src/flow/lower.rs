@@ -567,7 +567,10 @@ impl Lowering<'_> {
             // An array owns its elements, as an object owns its fields.
             Expr::Array(elements) => {
                 for element in elements {
-                    if element.spread {
+                    let effect = self.effects.get(&element.value);
+                    if effect.is_some_and(|effect| effect.takes) {
+                        self.taken(element.value, Taker::Array);
+                    } else if element.spread {
                         self.value(element.value);
                     } else {
                         self.taken(element.value, Taker::Array);
@@ -910,6 +913,13 @@ impl Lowering<'_> {
         let effect = self.effects.get(&callee).copied();
         let effect = effect.filter(|_| self.called(callee).is_none());
         if let (Some(effect), Expr::Member { object, .. }) = (effect, self.tree.expr(callee)) {
+            if effect.takes {
+                self.taken(*object, Taker::Array);
+                for argument in args {
+                    self.taken(argument.value, Taker::Array);
+                }
+                return None;
+            }
             let elements = self.path(*object).map(|mut path| {
                 path.fields.push(self.tree.element());
                 path

@@ -263,6 +263,10 @@ pub(super) struct Generator<'ctx, 'p> {
     /// type: to hold each once more, and to let go of each.
     // types #arrays-map-and-set
     pub element_code: HashMap<(Array, bool), FunctionValue<'ctx>>,
+    /// Where each array with no name is held that a view was made of
+    /// for a call: `sort` gives such an array on after it has run.
+    // types #arrays-map-and-set
+    pub held_arrays: HashMap<ExprId, PointerValue<'ctx>>,
     /// The code that compares two runs of elements of each array type.
     // objects #equality
     pub equal_code: HashMap<Array, FunctionValue<'ctx>>,
@@ -621,6 +625,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             made: HashMap::new(),
             armed: HashMap::new(),
             element_code: HashMap::new(),
+            held_arrays: HashMap::new(),
             equal_code: HashMap::new(),
             hash_code: HashMap::new(),
             returning: Type::Void,

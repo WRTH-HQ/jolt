@@ -821,7 +821,19 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Member { .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];
                 let (receiver, args) = self.called_with(callee, args);
-                self.value_called(id, method, &args, receiver)
+                let given = self.value_called(id, method, &args, receiver)?;
+                // types #arrays-map-and-set
+                // `sort` gives an array with no name on, in order.
+                let sorted = receiver.and_then(|receiver| self.held_arrays.get(&receiver));
+                match (given, sorted, self.types.of(id)) {
+                    (None, Some(&place), ty @ Type::Array(_)) => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let block = self.builder.build_load(pointer, place, "sorted")?;
+                        self.retain(block, ty)?;
+                        Ok(Some(block))
+                    }
+                    _ => Ok(given),
+                }
             }
             Expr::Member { object, name, .. } if self.names.definition(*object) == console => {
                 self.console_log(self.tree.text(name.symbol), args)?;

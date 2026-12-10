@@ -64,6 +64,7 @@ impl<'ctx> Generator<'ctx, '_> {
             let place = self.room(ty)?;
             self.builder.build_store(place, array)?;
             self.own(place, ty);
+            self.held_arrays.insert(id, place);
             place
         };
         let block = self.builder.build_load(pointer, place, "array")?;

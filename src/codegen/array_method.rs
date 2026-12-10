@@ -40,7 +40,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 let first = self.array_call(self.runtime.array_elements, &[block])?;
                 let elements = (first.into_pointer_value(), count);
                 self.elements_moved(elements, ty, text, args)?;
-                None
+                // An array with no name is given on, changed.
+                match self.types.of(id) {
+                    Type::Array(_) => {
+                        self.retain(block, ty)?;
+                        Some(block)
+                    }
+                    _ => None,
+                }
             }
             "clone" => {
                 let held = self.builder.build_load(pointer, place, "array")?;

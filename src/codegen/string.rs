@@ -361,22 +361,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 let pointer = self.context.ptr_type(AddressSpace::default());
                 let made = self.room_of(pointer)?;
                 self.builder.build_store(made, pointer.const_null())?;
-                let pieces = self.pieces(string, separator)?;
-                let function = self.function();
-                let test = self.context.append_basic_block(function, "test");
-                let piece = self.context.append_basic_block(function, "piece");
-                let end = self.context.append_basic_block(function, "end");
-                self.builder.build_unconditional_branch(test)?;
-                self.builder.position_at_end(test);
-                let next = self.next_piece(&pieces)?;
-                self.builder.build_conditional_branch(next, piece, end)?;
-                self.builder.position_at_end(piece);
-                let found = self
-                    .builder
-                    .build_load(self.string_type, pieces.piece, "piece")?;
-                self.push(made, ty, found)?;
-                self.builder.build_unconditional_branch(test)?;
-                self.builder.position_at_end(end);
+                self.pieces_into(made, ty, string, separator)?;
                 self.builder.build_load(pointer, made, "pieces")?
             }
             ("indexOf" | "lastIndexOf", &[searched, ..]) => {
@@ -528,6 +513,35 @@ impl<'ctx> Generator<'ctx, '_> {
         let zero = self.context.i8_type().const_zero();
         self.builder
             .build_int_compare(IntPredicate::NE, more.into_int_value(), zero, "more")
+    }
+
+    /// Adds the pieces of `string` between each `separator` to the array
+    /// of the type `ty` that `made` holds. With no text to separate by,
+    /// the pieces are the characters.
+    pub(super) fn pieces_into(
+        &mut self,
+        made: PointerValue<'ctx>,
+        ty: Type,
+        string: BasicValueEnum<'ctx>,
+        separator: BasicValueEnum<'ctx>,
+    ) -> Built<()> {
+        let pieces = self.pieces(string, separator)?;
+        let function = self.function();
+        let test = self.context.append_basic_block(function, "test");
+        let piece = self.context.append_basic_block(function, "piece");
+        let end = self.context.append_basic_block(function, "end");
+        self.builder.build_unconditional_branch(test)?;
+        self.builder.position_at_end(test);
+        let next = self.next_piece(&pieces)?;
+        self.builder.build_conditional_branch(next, piece, end)?;
+        self.builder.position_at_end(piece);
+        let found = self
+            .builder
+            .build_load(self.string_type, pieces.piece, "piece")?;
+        self.push(made, ty, found)?;
+        self.builder.build_unconditional_branch(test)?;
+        self.builder.position_at_end(end);
+        Ok(())
     }
 
     /// Writes `for (const name of iterable) body` where `iterable` is a

@@ -283,9 +283,28 @@ impl<'ctx> Generator<'ctx, '_> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let place = self.room_of(pointer)?;
         self.builder.build_store(place, pointer.const_null())?;
+        let (_, holds) = self.element(ty);
+        let llvm = self.llvm_type(holds);
         for element in elements {
-            let value = self.value(element.value)?;
-            self.push(place, ty, value)?;
+            if !element.spread {
+                let value = self.value(element.value)?;
+                self.push(place, ty, value)?;
+                continue;
+            }
+            // types #strings
+            if self.types.of(element.value) == Type::String {
+                let string = self.value(element.value)?;
+                let every_character = self.string_constant("")?;
+                self.pieces_into(place, ty, string, every_character)?;
+                self.release(string, Type::String)?;
+                continue;
+            }
+            let (first, count) = self.elements_of(element.value)?;
+            self.over_elements(first, count, holds, |generator, kept| {
+                let held = generator.builder.build_load(llvm, kept, "held")?;
+                generator.retain(held, holds)?;
+                generator.push(place, ty, held)
+            })?;
         }
         self.builder.build_load(pointer, place, "array")
     }

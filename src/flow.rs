@@ -171,6 +171,12 @@ pub struct Effect {
     pub changes: bool,
     /// The object keeps what the method is passed.
     pub keeps: bool,
+    /// The elements of the array it is made on, and of each array it is
+    /// passed, move into the array it gives, as with `concat` on arrays
+    /// of objects. For an array spread into a new one, the effect is
+    /// kept under the array that is spread.
+    // types #arrays-map-and-set
+    pub takes: bool,
     /// It gives a view of the object, which borrows it, as `slice` does.
     // types #a-part-of-an-array-is-a-view
     pub views: bool,
