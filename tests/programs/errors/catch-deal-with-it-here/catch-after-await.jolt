@@ -1,0 +1,12 @@
+// errors #catch-deal-with-it-here: `catch` handles the result that `await` gives
+async function fetch(text: string): Promise<Result<number, string>> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(1);
+}
+
+async function main() {
+  const n: number = await fetch("") catch 0;
+  console.log(n);
+}

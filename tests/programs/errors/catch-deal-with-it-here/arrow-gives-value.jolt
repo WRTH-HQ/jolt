@@ -1,0 +1,20 @@
+// errors #catch-deal-with-it-here: an arrow after `catch` works out the value to fall back to
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function main() {
+  const port = parse("") catch (e) => {
+    // prints: bad port: empty
+    console.log("bad port:", e);
+    return 8080;
+  };
+  // prints: 8080
+  console.log(port);
+  const two = parse("two") catch (e) => 0;
+  // prints: 2
+  console.log(two);
+}

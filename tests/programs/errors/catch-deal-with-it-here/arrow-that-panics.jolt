@@ -1,0 +1,16 @@
+// errors #catch-deal-with-it-here: an arrow after `catch` that only stops the program gives no value
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function main() {
+  const one = parse("one") catch (e) => panic("cannot parse: " + e);
+  // prints: 1
+  console.log(one);
+  // stops: panic
+  const none = parse("") catch (e) => panic("cannot parse: " + e);
+  console.log(none);
+}

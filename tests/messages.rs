@@ -4219,3 +4219,188 @@ help: show that `reply` is no `Failure` first, as in `if (!(reply instanceof Fai
 ";
     assert_eq!(found, expected);
 }
+
+// errors #catch-deal-with-it-here
+#[test]
+fn an_object_from_around_that_a_catch_arrow_returns_needs_a_copy() {
+    let found = messages(
+        "\
+type User = { name: string };
+
+class Problem {
+  constructor(public message: string) {}
+}
+
+function find(name: string): Result<User, Problem> {
+  if (name === \"\") {
+    return Err(new Problem(\"no name\"));
+  }
+  return Ok({ name: name });
+}
+
+function main() {
+  const guest: User = { name: \"guest\" };
+  const user = find(\"\") catch (e) => guest;
+  console.log(user, guest);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: the handler of a `catch` borrows `guest`, and a borrowed object cannot be kept
+  --> main.jolt:16:38
+   |
+16 |   const user = find(\"\") catch (e) => guest;
+   |                                      ^^^^^ this would move it into what the `catch` gives
+   |
+help: give a copy of it
+   |
+16 |   const user = find(\"\") catch (e) => guest.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// errors #catch-deal-with-it-here
+#[test]
+fn a_catch_arrow_of_the_wrong_type_names_what_the_call_gives() {
+    let found = messages(
+        "\
+function parse(text: string): Result<number, string> {
+  if (text === \"\") {
+    return Err(\"empty\");
+  }
+  return Ok(text === \"one\" ? 1 : 2);
+}
+
+function main() {
+  const n = parse(\"\") catch (e) => \"none\";
+  console.log(n);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `string`
+ --> main.jolt:9:36
+  |
+9 |   const n = parse(\"\") catch (e) => \"none\";
+  |             --------- this call gives a `number` when it works
+  |                                    ^^^^^^ this is a `string`
+";
+    assert_eq!(found, expected);
+}
+
+// errors #catch-deal-with-it-here
+#[test]
+fn catch_after_a_promise_says_to_await_first() {
+    let found = messages(
+        "\
+async function fetch(text: string): Promise<Result<number, string>> {
+  if (text === \"\") {
+    return Err(\"empty\");
+  }
+  return Ok(1);
+}
+
+async function main() {
+  const n = fetch(\"\") catch 0;
+  console.log(n);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `catch` deals with the error of a `Result`, and this is a `Promise<Result<number, string>>`
+ --> main.jolt:9:13
+  |
+9 |   const n = fetch(\"\") catch 0;
+  |             ^^^^^^^^^ the `Result` is there once this is awaited
+  |
+help: wait for it first
+  |
+9 |   const n = await fetch(\"\") catch 0;
+";
+    assert_eq!(found, expected);
+}
+
+// errors #catch-deal-with-it-here
+#[test]
+fn an_object_that_a_catch_arrow_keeps_is_moved_by_the_catch() {
+    let found = messages(
+        "\
+type User = { name: string };
+
+class Problem {
+  constructor(public message: string) {}
+}
+
+function find(name: string): Result<User, Problem> {
+  if (name === \"\") {
+    return Err(new Problem(\"no name\"));
+  }
+  return Ok({ name: name });
+}
+
+function main() {
+  let latest: User = { name: \"nobody\" };
+  const guest: User = { name: \"guest\" };
+  const user = find(\"\") catch (e) => {
+    latest = guest;
+    return { name: e.message };
+  };
+  console.log(user, latest, guest);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `guest` is used where it may have moved into the handler of the `catch`
+  --> main.jolt:21:29
+   |
+17 |   const user = find(\"\") catch (e) => {
+   |                ----------------------- `guest` moves here, on one way to the use
+18 |     latest = guest;
+   |              ----- the handler of the `catch` keeps it here
+  ...
+21 |   console.log(user, latest, guest);
+   |                             ^^^^^ used here
+   |
+help: to keep `guest`, have the handler of the `catch` keep a copy of it
+   |
+18 |     latest = guest.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// errors #try-pass-the-error-up
+#[test]
+fn try_before_a_promise_says_to_await_first() {
+    let found = messages(
+        "\
+async function fetch(text: string): Promise<Result<number, string>> {
+  if (text === \"\") {
+    return Err(\"empty\");
+  }
+  return Ok(1);
+}
+
+async function twice(text: string): Promise<Result<number, string>> {
+  const n = try fetch(text);
+  return Ok(n * 2);
+}
+
+async function main() {
+  const n = await twice(\"x\") catch 0;
+  console.log(n);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `try` passes on the error of a `Result`, and this is a `Promise<Result<number, string>>`
+ --> main.jolt:9:17
+  |
+9 |   const n = try fetch(text);
+  |                 ^^^^^^^^^^^ the `Result` is there once this is awaited
+  |
+help: wait for it first
+  |
+9 |   const n = try await fetch(text);
+";
+    assert_eq!(found, expected);
+}

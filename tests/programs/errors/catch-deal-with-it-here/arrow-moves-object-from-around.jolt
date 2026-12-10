@@ -1,0 +1,24 @@
+// errors #catch-deal-with-it-here: an object that an arrow after `catch` keeps is used after the `catch`
+type User = { name: string };
+
+class Problem {
+  constructor(public message: string) {}
+}
+
+function find(name: string): Result<User, Problem> {
+  if (name === "") {
+    return Err(new Problem("no name"));
+  }
+  return Ok({ name: name });
+}
+
+function main() {
+  let latest: User = { name: "nobody" };
+  const guest: User = { name: "guest" };
+  const user = find("") catch (e) => {
+    latest = guest;
+    return { name: e.message };
+  };
+  // error: used-after-move
+  console.log(user, latest, guest);
+}

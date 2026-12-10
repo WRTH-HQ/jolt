@@ -1,0 +1,18 @@
+// errors #try-pass-the-error-up: `try` is written before a call that gives a promise of a result
+async function fetch(text: string): Promise<Result<number, string>> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(1);
+}
+
+async function twice(text: string): Promise<Result<number, string>> {
+  // error: invalid-operand
+  const n = try fetch(text);
+  return Ok(n * 2);
+}
+
+async function main() {
+  const n = await twice("x") catch 0;
+  console.log(n);
+}

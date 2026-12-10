@@ -1,0 +1,17 @@
+// errors #try-pass-the-error-up: `try await` passes on the error of the result that the task gives
+async function fetch(text: string): Promise<Result<number, string>> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(1);
+}
+
+async function twice(text: string): Promise<Result<number, string>> {
+  const n: number = try await fetch(text);
+  return Ok(n * 2);
+}
+
+async function main() {
+  const n = await twice("x") catch 0;
+  console.log(n);
+}
