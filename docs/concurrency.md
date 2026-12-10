@@ -265,7 +265,9 @@ it, and a function that awaits a promise it is passed takes it over.
   holds for a promise that a function takes over as a parameter, and for
   one that is only lent to a call and has no name: `log(audit(req.id))`
   lets go of the promise as soon as `log` is done. Giving a variable a new
-  promise lets go of the one it held, which cancels that task.
+  promise lets go of the one it held, which cancels that task. A
+  `Promise<T>?` is asked the same, except where it holds `null`: where it
+  was given `null`, or an `if` compared it with `null` and found it so.
 
 ```ts
 sendMetrics();                    // error: this promise is not used
