@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.40
+
+A type parameter can now extend one of the interfaces the language has of
+its own. `T extends Comparable` lets a function or a class use `<` and `>`
+on its values, `Equatable` lets it use `===`, `Clone` lets it call
+`clone()`, and `Hashable` lets it use them as keys. Without the promise
+those are errors in the generic code itself, and a call or a `new` that
+gives the parameter a type without it is reported where it is written:
+`new Map<() => void, number>()` is refused at that line, where it used to
+fail inside the library.
+
+feat:
+- check type parameters against the built-in interfaces (1d4cb3e)
+
+test:
+- cover the built-in interfaces (5b755e9)
+
+docs:
+- say what a type parameter that extends a built-in interface may do (6c5d7d8)
+
 ## v0.4.39
 
 A program can now be more than one file. `import { parsePort, Config }
