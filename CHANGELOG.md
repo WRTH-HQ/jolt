@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.8
+
+A program reads and writes files: `import { readFile, writeFile, exists,
+IoError } from "std/fs"` brings in the first module of the standard
+library, with a `Result` for everything that can go wrong. The module is
+written in Jolt and is only part of a program that imports it. With
+arguments, files, strings and arrays in place, a useful command-line tool
+can now be written from start to end.
+
+feat:
+- add std/fs and imports from library modules (60a12bc)
+
+test:
+- cover std/fs and imports from the library (7355387)
+
+docs:
+- describe std/fs and where the library is written (3ec0166)
+- mark std/fs built (406d1e5)
+
 ## v0.4.7
 
 A program reads what it was started with in `process.argv`, which is laid
