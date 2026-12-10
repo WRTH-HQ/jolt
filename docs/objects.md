@@ -198,6 +198,16 @@ for (const s of shapes) console.log(s.area());
 - **For a fixed set of cases**, a union (`Circle | Square`) is cheaper and
   lets `switch` check that every case is handled.
 
+- **`this` is written first among the parameters of a method to say what
+  the method does to its object**: `scale(mut this, by: number)` changes
+  it, and `close(own this)` takes it over. With neither, an interface
+  method only reads its object. A class method may write the same, as a
+  promise its body is checked against; without it, what the method does is
+  worked out from its body.
+- **`implements` is checked.** The class has every field and method the
+  interface asks for, none of them private, with the same types. A method
+  declared in an interface with no result type returns nothing.
+
 Interfaces may extend other interfaces.
 
 ## Classes
