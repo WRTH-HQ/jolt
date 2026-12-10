@@ -1,0 +1,14 @@
+// projects #the-standard-library: `writeFile` makes a file hold a text, and `readFile` gives it back
+import { readFile, writeFile, IoError } from "std/fs";
+
+function main(): Result<void, IoError> {
+  const path = process.argv[1] + ".txt";
+  try writeFile(path, "first\nsécond\n");
+  const text = try readFile(path);
+  // prints: 14 [ 'first', 'sécond', '' ]
+  console.log(text.byteLength, text.split("\n"));
+  try writeFile(path, "short");
+  // prints: short
+  console.log(try readFile(path));
+  return Ok();
+}

@@ -6116,3 +6116,46 @@ error[unknown-member]: `process` has no `arguments`
 ";
     assert_eq!(found, expected);
 }
+
+// projects #the-standard-library
+#[test]
+fn a_name_the_library_does_not_export() {
+    let found = messages(
+        "\
+import { readFolder } from \"std/fs\";
+
+function main() {
+  console.log(1);
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `std/fs` has no `readFolder`
+ --> main.jolt:1:10
+  |
+1 | import { readFolder } from \"std/fs\";
+  |          ^^^^^^^^^^ not exported by `std/fs`
+";
+    assert_eq!(found, expected);
+}
+
+// projects #the-standard-library
+#[test]
+fn a_library_function_that_is_not_imported() {
+    let found = messages(
+        "\
+function main() {
+  const read = readFile(\"notes.txt\");
+  console.log(read.ok);
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `readFile` is not declared
+ --> main.jolt:2:16
+  |
+2 |   const read = readFile(\"notes.txt\");
+  |                ^^^^^^^^ no variable, function or import has this name here
+";
+    assert_eq!(found, expected);
+}

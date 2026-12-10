@@ -1,0 +1,7 @@
+// projects #the-standard-library: what `writeFile` gives is left unused
+import { writeFile } from "std/fs";
+
+function main() {
+  // error: unused-result
+  writeFile(process.argv[1] + ".txt", "text");
+}

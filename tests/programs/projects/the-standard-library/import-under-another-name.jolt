@@ -1,0 +1,11 @@
+// projects #the-standard-library: a function of the library is imported under another name
+import { exists as isThere } from "std/fs";
+
+function exists(): string {
+  return "my own";
+}
+
+function main() {
+  // prints: my own true
+  console.log(exists(), isThere(process.argv[1]));
+}

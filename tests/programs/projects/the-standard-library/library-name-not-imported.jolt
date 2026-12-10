@@ -1,0 +1,6 @@
+// projects #the-standard-library: a function of the library is called with no import of it
+function main() {
+  // error: unknown-name
+  const read = readFile("notes.txt");
+  console.log(read.ok);
+}

@@ -1,0 +1,7 @@
+// projects #the-standard-library: a name is imported that the module does not export
+// error: unknown-name
+import { readFolder } from "std/fs";
+
+function main() {
+  console.log(1);
+}
