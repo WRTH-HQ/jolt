@@ -350,6 +350,15 @@ returns a `Result` are built, and so is `instanceof`, which tells the
 classes of an error apart. `try` and `catch` are checked together with
 `await`, as tasks are: nothing runs them yet. Not built is `isolate`.
 
+Of the generics, a function declared in the module can have type
+parameters: it is checked as it is written, with a type parameter as a type
+nothing is known of, and compiled once for each set of types it is called
+with. A type parameter is used as the type of a parameter or of the result,
+on its own, as `T?`, in a function type and in a `Result`. Not built: a
+class, an interface or a type with type parameters, type parameters on a
+method or a closure, `extends` and a default on a type parameter, and a
+type parameter inside any other type.
+
 A module-level `const` is built from literals, operators and the constants
 above it. One made by a call, one that holds an object and one that joins
 strings are not built: they wait for the compiler to
