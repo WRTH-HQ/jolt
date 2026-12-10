@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.7
+
+A function can now take an interface as the type of a parameter and be
+called with an object of any class that has what the interface asks for.
+The function is compiled once for each class it is called with, so a call
+through an interface costs what a direct call costs, and the ownership
+rules see what each class really does. A program can so be written against
+what a value can do and not against one class.
+
+feat:
+- take any fitting class as a parameter (16c6a30)
+
+test:
+- cover parameters of an interface type (389ec2b)
+
+docs:
+- a class is passed where an interface is asked for (de8a3cd)
+- mark interface parameters built (92cf753)
+
 ## v0.3.6
 
 An interface can now declare methods, and a class written `implements` is
