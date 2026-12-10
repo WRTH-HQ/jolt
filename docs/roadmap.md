@@ -217,7 +217,8 @@ The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
 applied one row at a time. Built so far: program arguments, text to
 number, no `process`, `console` with its levels and Jolt's own format
-for values, and `NaN` and `Infinity` under `Number` alone. What follows
+for values, `NaN` and `Infinity` under `Number` alone, and `random` from
+`std/random`. What follows
 describes the library as it is built now.
 
 Arrays are built with
