@@ -6,9 +6,9 @@
 use std::collections::HashSet;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
-use crate::flow::{Flow, Step, Taker};
-use crate::names::{Names, VariableId};
-use crate::syntax::{FunctionId, Tree};
+use crate::flow::{Flow, Step, Taker, To};
+use crate::names::{Definition, Names, VariableId};
+use crate::syntax::{ExprId, FunctionId, Tree};
 
 use super::modes::Modes;
 
@@ -36,6 +36,16 @@ pub(super) fn given_away_by_cleanup(tree: &Tree, names: &Names, modes: &Modes) -
     given.collect()
 }
 
+/// What one function does with the objects with a cleanup that it holds.
+#[derive(Default)]
+pub(super) struct Moved {
+    /// The moves that the generated code cannot make yet.
+    pub diagnostics: Vec<Diagnostic>,
+    /// Each expression that names a variable of the function and hands
+    /// its object on for good: the variable does not clean it up.
+    pub handed_on: Vec<ExprId>,
+}
+
 /// Every move, in one function, of an object with a cleanup out of the
 /// place that holds it. `borrowing` is the names that only borrow their
 /// object.
@@ -45,14 +55,34 @@ pub(super) fn moved_with_cleanup(
     modes: &Modes,
     borrowing: &HashSet<VariableId>,
     (function, flow): (FunctionId, &Flow),
-) -> Vec<Diagnostic> {
+) -> Moved {
     let (types, flows) = (modes.types, modes.flows);
-    let mut diagnostics = Vec::new();
-    let moved = "moving an object with a cleanup out of a variable or a field";
+    let mut moved = Moved::default();
+    let out_of_field = "moving an object with a cleanup out of a field";
+    let into_closure = "an object with a cleanup that a kept function or a task takes";
+    // Where the object is, for the code that moves it: a variable the
+    // function declares, one of its parameters, or anything else.
+    enum Held {
+        Variable,
+        Parameter,
+        Other,
+    }
+    let held = |path: &crate::path::Path| {
+        if !path.fields.is_empty() || borrowing.contains(&path.root) {
+            return Held::Other;
+        }
+        let written = flows.written_parameter(path.root);
+        match flows.parameter_in(function, path.root) {
+            None => Held::Variable,
+            Some(_) if written.is_some_and(|(of, _)| of == function) => Held::Parameter,
+            Some(_) => Held::Other,
+        }
+    };
     for step in flow.blocks.iter().flat_map(|block| &block.steps) {
         match step {
             // What a call gives has no place of its own to move out of.
-            Step::Take { path, .. } if names.variable(path.root).is_result => {}
+            Step::Take { path, .. } | Step::Pass { path, .. }
+                if names.variable(path.root).is_result => {}
             // A parameter that is returned stays where the caller keeps
             // it.
             Step::Take {
@@ -60,22 +90,62 @@ pub(super) fn moved_with_cleanup(
                 ..
             } if types.returns_borrow(function) => {}
             Step::Take { path, at, into } if types.has_cleanup(types.of(*at)) => {
-                // A variable of the function itself moves to the caller
-                // as it is, and nothing is left behind to clean up.
-                let own = path.fields.is_empty()
-                    && flows.parameter_in(function, path.root).is_none()
-                    && !borrowing.contains(&path.root);
-                if !(own && matches!(into, Taker::Return | Taker::Result)) {
-                    diagnostics.push(Diagnostic::not_built(tree.expr_span(*at), moved));
+                let span = tree.expr_span(*at);
+                match (held(path), into) {
+                    (_, Taker::Closure(_) | Taker::Task { .. } | Taker::Await) => {
+                        moved
+                            .diagnostics
+                            .push(Diagnostic::not_built(span, into_closure));
+                    }
+                    // A variable of the function itself moves to the
+                    // caller as it is.
+                    (Held::Variable, Taker::Return | Taker::Result) => {}
+                    (Held::Variable, _) => moved.handed_on.push(*at),
+                    // The caller is told that the function keeps it.
+                    (Held::Parameter, _) => {}
+                    (Held::Other, _) => {
+                        moved
+                            .diagnostics
+                            .push(Diagnostic::not_built(span, out_of_field));
+                    }
                 }
             }
-            Step::Named { name, at, .. }
+            Step::Named { name, path, at }
                 if types.has_cleanup(types.variable(*name)) && !borrowing.contains(name) =>
             {
-                diagnostics.push(Diagnostic::not_built(tree.expr_span(*at), moved));
+                match held(path) {
+                    Held::Variable => moved.handed_on.push(*at),
+                    Held::Parameter => {}
+                    Held::Other => {
+                        let span = tree.expr_span(*at);
+                        moved
+                            .diagnostics
+                            .push(Diagnostic::not_built(span, out_of_field));
+                    }
+                }
+            }
+            Step::Pass {
+                path,
+                at,
+                to: To::Parameter(taker, param),
+            } if types.has_cleanup(types.of(*at)) => {
+                if modes.kept(*taker, *param).is_none() {
+                    continue;
+                }
+                let names_it = names.definition(*at) == Some(Definition::Variable(path.root));
+                match held(path) {
+                    Held::Variable if names_it => moved.handed_on.push(*at),
+                    Held::Parameter => {}
+                    _ => {
+                        let span = tree.expr_span(*at);
+                        moved
+                            .diagnostics
+                            .push(Diagnostic::not_built(span, out_of_field));
+                    }
+                }
             }
             _ => {}
         }
     }
-    diagnostics
+    moved
 }

@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use crate::diagnostic::Diagnostic;
 use crate::flow::Flows;
 use crate::names::{Names, VariableId};
-use crate::syntax::Tree;
+use crate::syntax::{ExprId, FunctionId, Tree};
 use crate::types::Types;
 
 use modes::Modes;
@@ -25,6 +25,12 @@ pub struct Ownership {
     /// Every use of an object that the rules forbid.
     pub diagnostics: Vec<Diagnostic>,
     borrowing: HashSet<VariableId>,
+    /// The expressions that name a variable and hand its object with a
+    /// cleanup on for good.
+    // objects #classes
+    handed_on: HashSet<ExprId>,
+    /// The parameters that their functions keep.
+    kept: HashSet<(FunctionId, usize)>,
 }
 
 impl Ownership {
@@ -33,6 +39,20 @@ impl Ownership {
     // ownership #1
     pub fn borrows(&self, name: VariableId) -> bool {
         self.borrowing.contains(&name)
+    }
+
+    /// Whether `expr` names a variable whose object, which has a
+    /// cleanup, moves on for good there: the variable is done with it and
+    /// does not clean it up.
+    // objects #classes
+    pub fn hands_on(&self, expr: ExprId) -> bool {
+        self.handed_on.contains(&expr)
+    }
+
+    /// Whether `function` keeps what it is passed for its parameter
+    /// number `param`.
+    pub fn keeps(&self, function: FunctionId, param: usize) -> bool {
+        self.kept.contains(&(function, param))
     }
 }
 
@@ -49,6 +69,17 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     diagnostics.extend(interfaces::does_more_than_asked(tree, names, &modes));
     let borrowing = modes.borrowing();
     let mut in_copies = Vec::new();
+    let mut handed_on = HashSet::new();
+    let mut kept = HashSet::new();
+    for (function, _) in &flows.functions {
+        let params = tree.function(*function).params.len() + 1;
+        let params = params + names.captures(*function).len();
+        kept.extend(
+            (0..params)
+                .filter(|&param| modes.kept(*function, param).is_some())
+                .map(|param| (*function, param)),
+        );
+    }
     for (function, flow) in &flows.functions {
         let of = (*function, flow);
         let found = if tree.is_copy(*function) {
@@ -58,7 +89,8 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         };
         // objects #classes
         let moved = cleanup::moved_with_cleanup(tree, names, &modes, &borrowing, of);
-        found.extend(moved);
+        found.extend(moved.diagnostics);
+        handed_on.extend(moved.handed_on);
         found.extend(moves::wrong_moves(tree, names, &modes, (*function, flow)));
         found.extend(calls::passed_twice(tree, names, &modes, flow));
         found.extend(borrows::protected(tree, names, &modes, flow));
@@ -78,5 +110,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     Ownership {
         diagnostics,
         borrowing,
+        handed_on,
+        kept,
     }
 }

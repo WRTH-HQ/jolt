@@ -188,6 +188,10 @@ pub(super) struct Generator<'ctx, 'p> {
     /// has made one there, the place of the flag that says it has.
     // ownership #3
     pub made: HashMap<PointerValue<'ctx>, PointerValue<'ctx>>,
+    /// For each variable that holds an object with a cleanup, where it is
+    /// noted whether the object is still the variable's to clean up.
+    // objects #classes
+    pub armed: HashMap<PointerValue<'ctx>, PointerValue<'ctx>>,
     /// What the function being written returns.
     pub returning: Type,
     /// In a constructor, the place and the type of the object it makes.
@@ -329,6 +333,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             breakables: Vec::new(),
             scopes: Vec::new(),
             made: HashMap::new(),
+            armed: HashMap::new(),
             returning: Type::Void,
             making: None,
             module,
@@ -526,6 +531,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.variables.clear();
         self.scopes.clear();
         self.made.clear();
+        self.armed.clear();
         self.returning = self.types.result(id);
         let returns_borrow = self.types.returns_borrow(id);
         self.borrowed_result = returns_borrow.then(|| self.types.result(id));

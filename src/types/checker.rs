@@ -62,6 +62,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         string_sets: StringSets::default(),
         unions: Unions::default(),
         constants: HashMap::new(),
+        first_given: HashSet::new(),
         works_out: false,
         worked_out: HashSet::new(),
         shown_by_sides: HashMap::new(),
@@ -193,6 +194,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         first_task: checker.first_task,
         constants: checker.constants,
         worked_out: checker.worked_out,
+        first_given: checker.first_given,
         widened: checker.widened,
         classes: checker.classes,
         outcomes: checker.outcomes,
@@ -232,6 +234,7 @@ pub struct Types {
     first_task: Option<Span>,
     constants: HashMap<VariableId, Option<ExprId>>,
     worked_out: HashSet<VariableId>,
+    first_given: HashSet<ExprId>,
     borrowed_results: HashSet<FunctionId>,
     widened: HashSet<ExprId>,
     classes: Classes,
@@ -475,6 +478,14 @@ impl Types {
         &self.implemented
     }
 
+    /// Whether `assignment`, in a constructor, gives a field that holds
+    /// an object with a cleanup its first value: the field holds nothing
+    /// to clean up before it.
+    // objects #classes
+    pub fn is_first_given(&self, assignment: ExprId) -> bool {
+        self.first_given.contains(&assignment)
+    }
+
     /// The cleanup of the class whose type is `object`, when it is a
     /// class and has one: the method written `[Symbol.dispose]`.
     // objects #classes
@@ -570,6 +581,10 @@ pub(super) struct Checker<'t> {
     /// The value of each module-level constant, when it has one with no
     /// error.
     pub constants: HashMap<VariableId, Option<ExprId>>,
+    /// The assignments in constructors that give a field which holds an
+    /// object with a cleanup its first value.
+    // objects #classes
+    pub first_given: HashSet<ExprId>,
     /// Whether the constant being checked calls a function or joins
     /// strings, and the constants that do: each has to be worked out
     /// while compiling.

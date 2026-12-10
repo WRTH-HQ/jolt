@@ -223,7 +223,8 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_store(place, value)?;
         self.variables.insert(variable, place);
         self.own(place, ty);
-        Ok(())
+        // objects #classes
+        self.arm(place, ty)
     }
 
     /// A value of the type that holds nothing to free, for a variable

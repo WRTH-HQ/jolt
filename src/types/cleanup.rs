@@ -4,7 +4,9 @@
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::source::Span;
-use crate::syntax::{BinaryOp, Expr, ExprId, FunctionId, FunctionKind, Mode, Modifiers};
+use std::collections::HashSet;
+
+use crate::syntax::{BinaryOp, Expr, ExprId, FunctionId, FunctionKind, Modifiers, PostfixOp};
 
 use super::checker::Checker;
 use super::class::Classes;
@@ -163,10 +165,34 @@ impl Checker<'_> {
         })
     }
 
+    /// The expression that `id` reads its object from, through each `.`
+    /// and `!` it is written with.
+    fn root_of(&self, id: ExprId) -> ExprId {
+        match self.tree.expr(id) {
+            Expr::Member { object, .. } => self.root_of(*object),
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } => self.root_of(*operand),
+            _ => id,
+        }
+    }
+
     /// Reports each use of an object with a cleanup that the generated
     /// code cannot run its cleanup exactly once for. Runs once every
     /// expression has its type.
     pub(super) fn cleanup_limits(&mut self) {
+        // An object with a cleanup that is a part of an object with no
+        // name is read where it is, as the object of a `.`: taken out, it
+        // would be cleaned up with the object it came from as well.
+        let read_in_place: HashSet<ExprId> = self
+            .exprs
+            .keys()
+            .filter_map(|&id| match self.tree.expr(id) {
+                Expr::Member { object, .. } => Some(*object),
+                _ => None,
+            })
+            .collect();
         let mut exprs: Vec<ExprId> = self.exprs.keys().copied().collect();
         exprs.sort_by_key(|&id| {
             let span = self.tree.expr_span(id);
@@ -185,6 +211,15 @@ impl Checker<'_> {
                 {
                     let what = "a choice between an object with a cleanup that has a name and \
                                 another value";
+                    self.unbuilt(span, what);
+                }
+                Expr::Member { object, .. }
+                    if self.has_cleanup(self.exprs[&id])
+                        && !read_in_place.contains(&id)
+                        && self.lent_path(id).is_none()
+                        && self.is_new_object(self.root_of(*object)) =>
+                {
+                    let what = "taking an object with a cleanup out of an object that has no name";
                     self.unbuilt(span, what);
                 }
                 Expr::Binary {
@@ -210,14 +245,10 @@ impl Checker<'_> {
         }
         for (function, params) in self.parameter_types() {
             let written = &self.tree.function(function).params;
-            for (index, (param, &ty)) in written.iter().zip(&params).enumerate() {
+            for (param, &ty) in written.iter().zip(&params) {
                 let span = self.tree.pattern_span(param.pattern);
                 if param.default.is_some() {
                     self.cleanup_not_kept_in(span, ty, "a default for an object with a cleanup");
-                }
-                if self.flows.mode((function, index)) == Some(Mode::Own) {
-                    let what = "a parameter that takes over an object with a cleanup";
-                    self.cleanup_not_kept_in(span, ty, what);
                 }
             }
         }

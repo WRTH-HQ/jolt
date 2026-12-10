@@ -13,6 +13,10 @@ use crate::types::{EnumValue, Start, Type};
 use super::generator::{Built, Generator};
 use super::object::Lent;
 
+/// What a call gives a function, and the loans to end once the call is
+/// over, each with the number of the parameter it is passed for.
+pub(super) type Passed<'ctx> = (Vec<BasicMetadataValueEnum<'ctx>>, Vec<(usize, Lent<'ctx>)>);
+
 impl<'ctx> Generator<'ctx, '_> {
     /// Writes the code of an expression. `None` is the value of a call to
     /// a function that returns nothing.
@@ -73,6 +77,8 @@ impl<'ctx> Generator<'ctx, '_> {
                         .build_load(self.llvm_type(declared), place, "value")?;
                     let value = self.narrowed(held, declared, ty)?;
                     self.retain(value, ty)?;
+                    // objects #classes
+                    self.handed_on(id)?;
                     value
                 }
             },
@@ -587,7 +593,14 @@ impl<'ctx> Generator<'ctx, '_> {
             }
         };
         let stored = self.widen(new, ty, declared)?;
-        self.replace(place, stored, declared)?;
+        // objects #classes
+        // A field has nothing to let go of where its constructor gives it
+        // its first value.
+        if self.types.is_first_given(id) {
+            self.builder.build_store(place, stored)?;
+        } else {
+            self.replace(place, stored, declared)?;
+        }
         Ok(new)
     }
 
@@ -741,7 +754,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let (mut values, mut lent) = self.arguments(&params, args)?;
         if let Some((place, receiver)) = receiver {
             values.push(place.into());
-            lent.push(receiver);
+            lent.push((params.len(), receiver));
         }
         // ownership #6
         for &variable in self.names.captures(function) {
@@ -752,8 +765,12 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_call(self.functions[&function], &values, "")?;
         // ownership #3
         let borrows = self.types.returns_borrow(function);
-        for argument in lent {
-            if borrows {
+        for (param, argument) in lent {
+            // objects #classes
+            // What the function keeps is its to clean up from here on.
+            if self.ownership.keeps(function, param) {
+                self.hand_over(argument)?;
+            } else if borrows {
                 self.take_back_later(argument)?;
             } else {
                 self.take_back(argument)?;
@@ -818,11 +835,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// What a call gives a function that takes `params` for `args`, and
     /// the loans to end once the call is over.
-    pub(super) fn arguments(
-        &mut self,
-        params: &[Type],
-        args: &[Argument],
-    ) -> Built<(Vec<BasicMetadataValueEnum<'ctx>>, Vec<Lent<'ctx>>)> {
+    pub(super) fn arguments(&mut self, params: &[Type], args: &[Argument]) -> Built<Passed<'ctx>> {
         let mut values = Vec::new();
         let mut lent = Vec::new();
         for (index, &ty) in params.iter().enumerate() {
@@ -845,7 +858,7 @@ impl<'ctx> Generator<'ctx, '_> {
             } else if self.is_lent(ty) {
                 let (place, argument) = self.lend(argument.value)?;
                 values.push(place.into());
-                lent.push(argument);
+                lent.push((index, argument));
             } else {
                 values.push(self.value(argument.value)?.into());
             }

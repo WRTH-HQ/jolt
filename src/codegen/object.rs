@@ -400,6 +400,8 @@ impl<'ctx> Generator<'ctx, '_> {
     /// it in between.
     // ownership #2
     pub(super) fn lend(&mut self, id: ExprId) -> Built<(PointerValue<'ctx>, Lent<'ctx>)> {
+        // objects #classes
+        self.handed_on(id)?;
         let (ty, wider) = (self.types.of(id), self.types.used_as(id));
         let moved = None;
         // ownership #3
@@ -455,6 +457,24 @@ impl<'ctx> Generator<'ctx, '_> {
             self.builder.build_store(moved.kept, object)?;
         }
         self.release_temporary(lent.temporary)
+    }
+
+    /// Ends the loan of an argument that the function keeps: an object
+    /// made for the call is the function's to clean up, and the caller
+    /// only stops holding it.
+    // objects #classes
+    pub(super) fn hand_over(&mut self, lent: Lent<'ctx>) -> Built<()> {
+        if let Some(moved) = lent.moved {
+            let wider = self.llvm_type(moved.wider);
+            let object = self.builder.build_load(wider, moved.place, "back")?;
+            let object = self.narrowed(object, moved.wider, moved.ty)?;
+            self.builder.build_store(moved.kept, object)?;
+        }
+        let Some((place, ty)) = lent.temporary else {
+            return Ok(());
+        };
+        let held = self.builder.build_load(self.llvm_type(ty), place, "held")?;
+        self.release(held, ty)
     }
 
     /// Where the variable named by `id` is kept, and its type.

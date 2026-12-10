@@ -340,7 +340,7 @@ impl<'ctx> Generator<'ctx, '_> {
             &values,
             "",
         )?;
-        for argument in lent {
+        for (_, argument) in lent {
             self.take_back(argument)?;
         }
         Ok(call.try_as_basic_value().basic())

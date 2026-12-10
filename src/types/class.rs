@@ -9,8 +9,8 @@ use crate::names::{Definition, VariableId};
 use crate::path::Path;
 use crate::source::Span;
 use crate::syntax::{
-    self, Argument, ClassMember, Expr, ExprId, FunctionId, FunctionKind, ItemKind, Name, Pattern,
-    PropertyName, Stmt, StmtId, Symbol, TypeId, Visibility,
+    self, Argument, AssignOp, ClassMember, Expr, ExprId, FunctionBody, FunctionId, FunctionKind,
+    ItemKind, Name, Pattern, PropertyName, Stmt, StmtId, Symbol, TypeId, Visibility,
 };
 
 use super::checker::{Body, Checker};
@@ -113,6 +113,76 @@ impl Classes {
 }
 
 impl Checker<'_> {
+    /// Notes where the constructor of the class that `stmt` declares
+    /// gives a field that holds an object with a cleanup its first
+    /// value: the assignments to fields of `this` that it starts with.
+    /// The field holds nothing before, so there is nothing to clean up
+    /// there. A field that gets its first value anywhere else is reported.
+    // objects #classes
+    fn first_values(&mut self, stmt: StmtId, class: &syntax::Class, object: Object) {
+        let given: Vec<Symbol> = self.classes.by_statement[&stmt]
+            .given
+            .iter()
+            .map(|&(name, _)| name)
+            .collect();
+        let mut first: Vec<Symbol> = Vec::new();
+        let body = self
+            .classes
+            .constructor(object)
+            .map(|constructor| &self.tree.function(constructor).body);
+        if let Some(FunctionBody::Block(body)) = body
+            && let Stmt::Block(statements) = self.tree.stmt(*body)
+        {
+            for &statement in statements {
+                let Stmt::Expr(assignment) = self.tree.stmt(statement) else {
+                    break;
+                };
+                let Expr::Assign {
+                    op: AssignOp::Assign,
+                    target,
+                    ..
+                } = self.tree.expr(*assignment)
+                else {
+                    break;
+                };
+                let Expr::Member {
+                    object: on, name, ..
+                } = self.tree.expr(*target)
+                else {
+                    break;
+                };
+                if !matches!(self.tree.expr(*on), Expr::This) {
+                    break;
+                }
+                let field = self.objects.field(object, name.symbol);
+                let cleans = field.is_some_and(|field| self.has_cleanup(field.ty));
+                let is_first = !given.contains(&name.symbol) && !first.contains(&name.symbol);
+                if cleans && is_first {
+                    first.push(name.symbol);
+                    self.first_given.insert(*assignment);
+                }
+            }
+        }
+        for member in &class.members {
+            let ClassMember::Field {
+                name: PropertyName::Name(name),
+                modifiers,
+                ..
+            } = &member.node
+            else {
+                continue;
+            };
+            let field = self.objects.field(object, name.symbol);
+            let cleans = field.is_some_and(|field| self.has_cleanup(field.ty));
+            let has_start = given.contains(&name.symbol) || first.contains(&name.symbol);
+            if cleans && !has_start && !modifiers.is_static {
+                let what = "a field that holds an object with a cleanup and is not given its \
+                            value where it is declared or by the first lines of the constructor";
+                self.unbuilt(name.span, what);
+            }
+        }
+    }
+
     /// Gives `this` its type, `ty`, in each method of the class that
     /// `stmt` declares.
     pub(super) fn receivers_of(&mut self, stmt: StmtId, ty: Type) {
@@ -245,10 +315,6 @@ impl Checker<'_> {
                         (None, Some(init)) => self.type_of_field_value(*name, *init),
                         (None, None) => self.field_needs_type(*name),
                     };
-                    let what = "a field that holds an object with a cleanup";
-                    if self.cleanup_not_kept_in(name.span, ty, what) {
-                        is_whole = false;
-                    }
                     let is_optional = matches!(self.resolve(ty), Type::Optional(_));
                     match init {
                         Some(init) => known.given.push((name.symbol, Start::Value(*init))),
@@ -310,9 +376,6 @@ impl Checker<'_> {
                 return None;
             };
             let ty = self.written_type(ty);
-            if self.cleanup_not_kept_in(span, ty, "a field that holds an object with a cleanup") {
-                return None;
-            }
             if param.modifiers.visibility == Some(Visibility::Private) {
                 known.private.insert(name.symbol);
             }
@@ -423,6 +486,8 @@ impl Checker<'_> {
                 })
             });
         }
+        // objects #classes
+        self.first_values(stmt, class, object);
         if self.classes.constructor(object).is_none() {
             let mut body = Body::of_module();
             self.settled(|checker| checker.field_values(&mut body, object));

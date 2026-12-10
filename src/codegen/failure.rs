@@ -187,6 +187,7 @@ impl<'ctx> Generator<'ctx, '_> {
                         self.builder.build_store(place, error)?;
                         self.variables.insert(variable, place);
                         self.own(place, outcome.error);
+                        self.arm(place, outcome.error)?;
                     }
                     None => self.end(error, outcome.error)?,
                 }
@@ -256,7 +257,13 @@ impl<'ctx> Generator<'ctx, '_> {
             let held = self
                 .builder
                 .build_load(self.llvm_type(ty), place, "error")?;
-            self.end(held, ty)?;
+            // The handler may have kept the error, which is then its
+            // new owner's to clean up.
+            if self.ownership.keeps(function, 0) {
+                self.release(held, ty)?;
+            } else {
+                self.end(held, ty)?;
+            }
         }
         Ok(call.try_as_basic_value().basic())
     }
