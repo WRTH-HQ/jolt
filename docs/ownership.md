@@ -141,6 +141,11 @@ queue.waiting = next;
 console.log(job.id);              // error: `job` moved into `next`
 ```
 
+A name declared with `let` can be given another object later, so it owns
+the object it is declared with. `let current = job` moves the object into
+`current`, as `current = job` does on a later line, and `job` is used up
+from there.
+
 **Moving out of what you own.** One principle covers every way of taking a
 value out of another: you may move out of what you own, and that uses it up.
 
