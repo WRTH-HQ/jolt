@@ -212,9 +212,11 @@ are built. Step 4, the library, is under way: arrays are built with
 `clone`, `for...of` and printing, and strings with their methods,
 `byteLength`, `for...of` through their characters, and positions:
 `StringPos`, `indexOf`, `lastIndexOf`, `slice`, `charAt`, `start`, `end`,
-`next` and `prev`. The other methods of arrays, arrays of objects with a
-cleanup, comparing arrays, `Map`, `Set`, a number from text and text from
-a number, imports and the library modules are not built. What steps 2 and 3 leave
+`next` and `prev`. A number comes from text with `Number`, `parseFloat`
+and `parseInt`, and text from a value with `String`, `toString` and
+`toFixed`. The other methods of arrays, arrays of objects with a cleanup,
+comparing arrays, `Map`, `Set`, `Math`, imports and the library modules
+are not built. What steps 2 and 3 leave
 for later steps is listed under
 [what step 2 leaves](#what-step-2-leaves) and
 [what step 3 leaves](#what-step-3-leaves).
