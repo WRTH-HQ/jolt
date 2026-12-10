@@ -1,7 +1,8 @@
 # Concurrency in Jolt
 
-Status: design sketch. The compiler checks `async` functions, `Promise<T>`
-and `await` against the rules below, and nothing runs a task yet: see
+Status: design sketch. The compiler checks `async` functions, `spawn`,
+`Promise<T>` and `await` against the rules below, and nothing runs a task
+yet: see
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -72,6 +73,12 @@ const worker = spawn(async () => {                        // a block of code as 
   for await (const job of jobs) await run(job);
 });
 ```
+
+`spawn` takes one function, and that function takes nothing: the task works
+with what the function uses of the code around it. The result is a
+`Promise<T>`, where `T` is what the function returns. A function that gives
+a promise itself, an `async` one included, has that promise's `T`: there is
+no promise of a promise.
 
 Waiting for several tasks uses the two names TypeScript already has, with
 the meanings they already have:
@@ -186,13 +193,24 @@ expression the promise may be:
   element.
 
 A closure written inside the `await` expression borrows too, like any
-closure passed as an argument.
+closure passed as an argument. So `await spawn(() => ...)` runs its function
+with the variables around it where they are, and the function may change
+them.
 
 A promise that is given a name, stored, returned or passed anywhere else
 must own what its task uses, so those values are moved into it. As
 everywhere, an object moves and a number, a string or a boolean is copied.
 A function that starts such a task with one of its parameters keeps that
 parameter, so its own caller gives the object up.
+
+A task started with `spawn` and no `await` keeps its function, and a kept
+function takes its variables with it ([ownership](ownership.md), rule 6).
+An object moves into the task. A number or a string that neither side ever
+gives a new value is the same in both, so it is copied. One that either
+side gives a new value is the task's own from there: reading it afterwards
+is an error, and so is giving it a new value, which in TypeScript the task
+would see. The variable of a `for` loop is a new one each time round, so a
+task started in the loop has that round's value.
 
 ```ts
 const price = await fetchPrice(client, "bolt");            // borrows `client`
@@ -202,6 +220,12 @@ const [a, b] = await Promise.all([                         // both borrow `clien
 
 const pending = fetchPrice(client, "bolt");       // named: `client` moves into the task
 const other = await fetchPrice(client, "nut");    // error: `client` was moved into `pending`
+
+let done = 0;
+await spawn(() => { done += 1; });                // awaited here: `done` is changed in place
+const counting = spawn(() => { done += 1; });     // named: `done` is the task's own from here
+console.log(done);                                // error: `done` moved into the task
+                                                  // help: have the task return the value
 ```
 
 **Rule B: tasks running at the same time may read the same value, but not
@@ -391,6 +415,10 @@ Neither of these is a memory bug, and Go and Rust do not prevent them either.
 - `await` stands inside an `async` function only, not at the top of a module.
 - A promise cannot be printed or compared.
 - There are no `.then()` chains. Use `await`.
+- A task that is not awaited where it starts takes the variables its
+  function uses. In TypeScript the task and the code around it share them;
+  in Jolt the code around it cannot read them or give them a new value
+  afterwards, unless neither side ever changes them.
 - Tasks running at the same time cannot change the same captured variable.
   Use `Shared`.
 
