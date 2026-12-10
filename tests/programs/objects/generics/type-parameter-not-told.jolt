@@ -1,0 +1,9 @@
+// objects #generics: no argument of a call says what a type parameter is
+function none<T>(): T? {
+  return null;
+}
+
+function main() {
+  // error: type-arguments
+  console.log(none());
+}

@@ -1,0 +1,9 @@
+// objects #generics: a generic function reads a field of a value of its type parameter
+function name<T>(value: T): string {
+  // error: unknown-member
+  return value.name;
+}
+
+function main() {
+  console.log(name({ name: "ann" }));
+}

@@ -1,0 +1,13 @@
+// objects #generics: a generic function calls another with a value of its own type parameter
+function identity<T>(value: T): T {
+  return value;
+}
+
+function twice<T>(value: T): T {
+  return identity(identity(value));
+}
+
+function main() {
+  // prints: 21 deep
+  console.log(twice(21), twice("deep"));
+}

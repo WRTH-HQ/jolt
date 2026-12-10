@@ -1,0 +1,11 @@
+// objects #generics: a value of a type parameter is used after it moved, whatever the function is called with
+function keep<T>(value: T): T {
+  let held = value;
+  // error: used-after-move
+  console.log(value);
+  return held;
+}
+
+function main() {
+  console.log(keep(1));
+}

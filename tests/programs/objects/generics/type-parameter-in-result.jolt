@@ -1,0 +1,12 @@
+// objects #generics: a generic function returns a `Result` of its type parameter
+function checked<T>(value: T, ok: boolean): Result<T, string> {
+  if (ok) {
+    return Ok(value);
+  }
+  return Err("not ok");
+}
+
+function main() {
+  // prints: 7 caught
+  console.log(checked(7, true) catch 0, checked("s", false) catch "caught");
+}

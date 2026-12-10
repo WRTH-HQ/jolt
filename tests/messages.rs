@@ -4875,3 +4875,107 @@ help: to keep `tagged`, move a copy of `tagged.tag`
 ";
     assert_eq!(found, expected);
 }
+
+// objects #generics
+#[test]
+fn a_type_parameter_no_argument_tells_says_to_write_it() {
+    let found = messages(
+        "\
+function none<T>(): T? {
+  return null;
+}
+
+function main() {
+  console.log(none());
+}
+",
+    );
+    let expected = "\
+error[type-arguments]: this call does not say what `T` is
+ --> main.jolt:6:15
+  |
+1 | function none<T>(): T? {
+  |               - `T` is declared here
+ ...
+6 |   console.log(none());
+  |               ^^^^ no argument of the call has the type `T`
+  |
+help: write the type after the name, as in `none<number>(...)`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #generics
+#[test]
+fn arguments_of_two_types_for_one_type_parameter_name_the_first() {
+    let found = messages(
+        "\
+function first<T>(a: T, b: T): T {
+  return a;
+}
+
+function main() {
+  console.log(first(1, \"two\"));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `string`
+ --> main.jolt:6:24
+  |
+1 | function first<T>(a: T, b: T): T {
+  |                            - `first` takes a `number` here
+ ...
+6 |   console.log(first(1, \"two\"));
+  |                        ^^^^^ this is a `string`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #generics
+#[test]
+fn a_field_of_a_type_parameter_is_reported_in_the_function() {
+    let found = messages(
+        "\
+function name<T>(value: T): string {
+  return value.name;
+}
+
+function main() {
+  console.log(name({ name: \"ann\" }));
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a `T` has no field `name`
+ --> main.jolt:2:16
+  |
+2 |   return value.name;
+  |                ^^^^ not a field of a `T`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #generics
+#[test]
+fn a_wrong_count_of_type_arguments_says_how_many() {
+    let found = messages(
+        "\
+function identity<T>(value: T): T {
+  return value;
+}
+
+function main() {
+  console.log(identity<number, string>(1));
+}
+",
+    );
+    let expected = "\
+error[type-arguments]: `identity` takes 1 type argument, and 2 are given
+ --> main.jolt:6:24
+  |
+6 |   console.log(identity<number, string>(1));
+  |                        ^^^^^^^^^^^^^^ one for each type parameter
+";
+    assert_eq!(found, expected);
+}

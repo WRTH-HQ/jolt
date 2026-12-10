@@ -1,0 +1,12 @@
+// objects #generics: a function with a type parameter is called with values of several types
+type User = { name: string };
+
+function identity<T>(value: T): T {
+  return value;
+}
+
+function main() {
+  const user: User = { name: "ann" };
+  // prints: 5 text true { name: 'ann' }
+  console.log(identity(5), identity("text"), identity(true), identity(user));
+}
