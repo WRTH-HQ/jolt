@@ -15,6 +15,7 @@ use crate::syntax::{
 use super::bits::BitOperand;
 use super::callback::{Callables, FunctionType};
 use super::class::{Classes, Start};
+use super::cleanup;
 use super::enums::{EnumValue, Enums};
 use super::failure::{Outcome, Outcomes};
 use super::narrowing::{Known, Shown};
@@ -82,6 +83,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
     };
     checker.module();
     checker.borrows_passed_for_result();
+    checker.cleanup_limits();
     for (call, function) in mem::take(&mut checker.calls_before_result) {
         let Expr::Call { args, .. } = tree.expr(call) else {
             unreachable!("only a call waits for a result type");
@@ -345,6 +347,26 @@ impl Types {
     // objects #classes
     pub fn class_name(&self, object: Object) -> Option<Symbol> {
         self.classes.name(object)
+    }
+
+    /// The cleanup of the class whose type is `object`, when it is a
+    /// class and has one: the method written `[Symbol.dispose]`.
+    // objects #classes
+    pub fn cleanup(&self, object: Object) -> Option<FunctionId> {
+        self.classes.cleanup(object)
+    }
+
+    /// Whether a value of the type is, or holds, an object of a class
+    /// with a cleanup.
+    // objects #classes
+    pub fn has_cleanup(&self, ty: Type) -> bool {
+        cleanup::has_cleanup(
+            &self.classes,
+            &self.objects,
+            &self.optionals,
+            &self.unions,
+            ty,
+        )
     }
 
     /// The constructor of the class whose type is `object`, when it is a
@@ -628,6 +650,18 @@ impl Checker<'_> {
     pub(super) fn unbuilt(&mut self, span: Span, what: &str) -> Type {
         self.diagnostics.push(Diagnostic::not_built(span, what));
         Type::Error
+    }
+
+    /// Every function whose parameters have their types, with those
+    /// types, in the order the functions are written.
+    pub(super) fn parameter_types(&self) -> Vec<(FunctionId, Vec<Type>)> {
+        let typed = self.signatures.iter().filter_map(|(&id, signature)| {
+            let params = signature.params.clone()?;
+            Some((id, params))
+        });
+        let mut typed: Vec<(FunctionId, Vec<Type>)> = typed.collect();
+        typed.sort_by_key(|&(id, _)| id);
+        typed
     }
 
     pub(super) fn signature(&mut self, id: FunctionId) -> &Signature {

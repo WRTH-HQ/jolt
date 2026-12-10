@@ -116,6 +116,21 @@ impl<'ctx> Generator<'ctx, '_> {
                 let own = self.narrowed(held, declared, ty)?;
                 Some(self.widen(own, ty, self.types.used_as(value))?)
             }
+            // errors #returning-a-result
+            // The variable moves into the result that goes to the caller.
+            (Some(value), None) if self.returned_in_result(value).is_some() => {
+                let (holds_value, held) =
+                    self.returned_in_result(value).expect("the arm is for one");
+                let (place, declared) = self.variable_place(held);
+                moved = Some(place);
+                let llvm = self.llvm_type(declared);
+                let own = self.builder.build_load(llvm, place, "returned")?;
+                let ty = self.types.of(held);
+                let own = self.narrowed(own, declared, ty)?;
+                let own = self.widen(own, ty, self.types.used_as(held))?;
+                let made = self.outcome_object(self.types.of(value), holds_value, Some(own))?;
+                Some(self.widen(made, self.types.of(value), self.types.used_as(value))?)
+            }
             (Some(value), None) => self.expr(value)?,
             (None, _) => None,
         };
@@ -148,6 +163,26 @@ impl<'ctx> Generator<'ctx, '_> {
         let (place, _) = self.variable_place(value);
         let mut held = self.scopes.iter().flatten();
         held.any(|&(kept, _)| kept == place)
+    }
+
+    /// The variable that `value` gives the caller inside a result, when
+    /// it is `Ok(name)` or `Err(name)` with a variable the function
+    /// holds, and whether it is `Ok`.
+    // errors #returning-a-result
+    fn returned_in_result(&self, value: ExprId) -> Option<(bool, ExprId)> {
+        let Expr::Call { callee, args, .. } = self.tree.expr(value) else {
+            return None;
+        };
+        let holds_value = match self.names.library_called(self.tree, *callee)? {
+            "Ok" => true,
+            "Err" => false,
+            _ => return None,
+        };
+        let [held] = &args[..] else {
+            return None;
+        };
+        self.returns_a_variable(held.value)
+            .then_some((holds_value, held.value))
     }
 
     /// Writes a statement that is the whole of a branch or of a loop's

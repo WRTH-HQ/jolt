@@ -4,15 +4,20 @@
 
 use inkwell::values::BasicValueEnum;
 
+use crate::syntax::ExprId;
 use crate::types::Type;
 
 use super::generator::{Built, Generator};
 
 /// Which way a count goes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Count {
     OneMore,
     OneFewer,
+    /// The place that owned the value is done with: the cleanups of the
+    /// objects in it run, and then it is one place fewer.
+    // objects #classes
+    Ended,
 }
 
 impl<'ctx> Generator<'ctx, '_> {
@@ -35,6 +40,37 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
+    /// Whether a place that holds a value of the type has something to
+    /// do when it is done with it: a count to lower or a cleanup to run.
+    pub(super) fn is_held(&self, ty: Type) -> bool {
+        self.holds_counted(ty) || self.types.has_cleanup(ty)
+    }
+
+    /// Lets go of `value`, which the place that owned it is done with:
+    /// the cleanup of each object in it runs, and what it holds is freed
+    /// when no other place holds it.
+    // objects #classes
+    pub(super) fn end(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+        self.count(Count::Ended, value, ty)
+    }
+
+    /// Lets go of `value`, the value of the expression `id` that nothing
+    /// uses any more. An object that was made there has no other owner,
+    /// and one that has a name was only read.
+    // objects #classes
+    pub(super) fn let_go(
+        &mut self,
+        id: ExprId,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<()> {
+        if self.types.has_cleanup(ty) && !self.has_place(id) {
+            self.end(value, ty)
+        } else {
+            self.release(value, ty)
+        }
+    }
+
     /// Records one more place that holds `value`.
     pub(super) fn retain(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(Count::OneMore, value, ty)
@@ -46,12 +82,31 @@ impl<'ctx> Generator<'ctx, '_> {
         self.count(Count::OneFewer, value, ty)
     }
 
+    /// Whether `count` has something to do for a value of the type.
+    fn counts(&self, count: Count, ty: Type) -> bool {
+        self.holds_counted(ty) || (count == Count::Ended && self.types.has_cleanup(ty))
+    }
+
     fn count(&mut self, count: Count, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         match ty {
             Type::Object(object) => {
+                // objects #classes
+                // The cleanup is lent the object, and may change it. Its
+                // fields are let go of as it leaves them.
+                let value = match self.types.cleanup(object).filter(|_| count == Count::Ended) {
+                    Some(cleanup) => {
+                        let place = self.room(ty)?;
+                        self.builder.build_store(place, value)?;
+                        self.builder
+                            .build_call(self.functions[&cleanup], &[place.into()], "")?;
+                        self.builder
+                            .build_load(self.llvm_type(ty), place, "cleaned")?
+                    }
+                    None => value,
+                };
                 let fields = self.types.fields(object).to_vec();
                 for (index, field) in fields.into_iter().enumerate() {
-                    if !self.holds_counted(field.ty) {
+                    if !self.counts(count, field.ty) {
                         continue;
                     }
                     let object = value.into_struct_value();
@@ -63,7 +118,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 Ok(())
             }
             Type::Optional(_) => {
-                if !self.holds_counted(ty) || value.into_struct_value().is_const() {
+                if !self.counts(count, ty) || value.into_struct_value().is_const() {
                     return Ok(());
                 }
                 self.when_present(value, ty, |generator, inside, inner| {
@@ -71,10 +126,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 })
             }
             Type::Union(_) => {
-                if !self.holds_counted(ty) {
+                if !self.counts(count, ty) {
                     return Ok(());
                 }
-                self.count_in_union(value, ty, |generator, inside, member| {
+                let ended = count == Count::Ended;
+                self.count_in_union(value, ty, ended, |generator, inside, member| {
                     generator.count(count, inside, member)
                 })
             }
@@ -88,7 +144,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 let start = self.builder.build_extract_value(string, 0, "start")?;
                 let change = match count {
                     Count::OneMore => self.runtime.string_retain,
-                    Count::OneFewer => self.runtime.string_release,
+                    Count::OneFewer | Count::Ended => self.runtime.string_release,
                 };
                 self.builder.build_call(change, &[start.into()], "")?;
                 Ok(())
@@ -99,7 +155,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 let kept = self.builder.build_extract_value(function, 1, "kept")?;
                 let change = match count {
                     Count::OneMore => self.runtime.closure_retain,
-                    Count::OneFewer => self.runtime.closure_release,
+                    Count::OneFewer | Count::Ended => self.runtime.closure_release,
                 };
                 self.builder.build_call(change, &[kept.into()], "")?;
                 Ok(())

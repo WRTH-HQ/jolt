@@ -4,6 +4,7 @@
 mod bits;
 mod borrows;
 mod calls;
+mod cleanup;
 mod modes;
 mod moves;
 
@@ -41,7 +42,14 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     let mut diagnostics = modes.kept_though_lent(tree, names);
     diagnostics.extend(modes.kept_by_passed(names));
     diagnostics.extend(modes.kept_closures_not_built(names));
+    // objects #classes
+    diagnostics.extend(cleanup::given_away_by_cleanup(tree, names, &modes));
+    let borrowing = modes.borrowing();
     for (function, flow) in &flows.functions {
+        let of = (*function, flow);
+        // objects #classes
+        let moved = cleanup::moved_with_cleanup(tree, names, &modes, &borrowing, of);
+        diagnostics.extend(moved);
         diagnostics.extend(moves::wrong_moves(tree, names, &modes, (*function, flow)));
         diagnostics.extend(calls::passed_twice(tree, names, &modes, flow));
         diagnostics.extend(borrows::protected(tree, names, &modes, flow));
@@ -49,6 +57,6 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
     Ownership {
         diagnostics,
-        borrowing: modes.borrowing(),
+        borrowing,
     }
 }

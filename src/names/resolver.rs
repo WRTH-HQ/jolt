@@ -549,6 +549,11 @@ impl Resolver<'_> {
                     if !modifiers.is_static {
                         self.names.add_method(*function, stmt, None);
                     }
+                    if let PropertyName::Computed(name) = name
+                        && self.names.names_cleanup(self.tree, *name)
+                    {
+                        self.names.clean_up_with(*function);
+                    }
                     self.function(*function);
                 }
             }

@@ -37,6 +37,8 @@ pub(super) struct Class {
     /// The fields that have a value before the first line of the
     /// constructor runs, each with where the value comes from.
     given: Vec<(Symbol, Start)>,
+    /// The method written `[Symbol.dispose]`.
+    cleanup: Option<FunctionId>,
 }
 
 /// Where a field gets the value it has before the first line of the
@@ -70,6 +72,12 @@ impl Classes {
     /// of a class.
     pub(super) fn name(&self, object: Object) -> Option<Symbol> {
         Some(self.by_statement[self.by_object.get(&object)?].name)
+    }
+
+    /// The cleanup of the class whose type is `object`, when it is a
+    /// class and has one.
+    pub(super) fn cleanup(&self, object: Object) -> Option<FunctionId> {
+        self.by_statement[self.by_object.get(&object)?].cleanup
     }
 
     /// The constructor of the class whose type is `object`, when it is a
@@ -109,6 +117,7 @@ impl Checker<'_> {
             private: HashSet::new(),
             constants: HashMap::new(),
             given: Vec::new(),
+            cleanup: None,
         };
         let mut is_whole = true;
         let mut from_parameters: Vec<Field> = Vec::new();
@@ -125,6 +134,19 @@ impl Checker<'_> {
                 ClassMember::Method { function, .. } => Some(self.tree.function(*function).kind),
                 ClassMember::Field { .. } => None,
             };
+            let cleanup = match &member.node {
+                ClassMember::Method { function, .. } if self.names.is_cleanup(*function) => {
+                    Some(*function)
+                }
+                _ => None,
+            };
+            if let (Some(cleanup), PropertyName::Computed(written)) = (cleanup, name) {
+                let written = self.tree.expr_span(*written);
+                let place = Span::new(written.start.saturating_sub(1), written.end + 1);
+                self.cleanup_written(cleanup, modifiers, place);
+                known.cleanup = Some(cleanup);
+                continue;
+            }
             let unbuilt = match (name, kind) {
                 (_, Some(FunctionKind::Getter | FunctionKind::Setter)) if modifiers.is_static => {
                     Some("`static` getters and setters")
@@ -180,6 +202,10 @@ impl Checker<'_> {
                         (None, Some(init)) => self.type_of_field_value(*name, *init),
                         (None, None) => self.field_needs_type(*name),
                     };
+                    let what = "a field that holds an object with a cleanup";
+                    if self.cleanup_not_kept_in(name.span, ty, what) {
+                        is_whole = false;
+                    }
                     let is_optional = matches!(self.resolve(ty), Type::Optional(_));
                     match init {
                         Some(init) => known.given.push((name.symbol, Start::Value(*init))),
@@ -241,6 +267,9 @@ impl Checker<'_> {
                 return None;
             };
             let ty = self.written_type(ty);
+            if self.cleanup_not_kept_in(span, ty, "a field that holds an object with a cleanup") {
+                return None;
+            }
             if param.modifiers.visibility == Some(Visibility::Private) {
                 known.private.insert(name.symbol);
             }

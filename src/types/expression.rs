@@ -1005,6 +1005,9 @@ impl Checker<'_> {
         let callee = *callee;
         let callee_span = self.tree.expr_span(callee);
         // objects #classes
+        if self.cleanup_called(callee) {
+            return Type::Error;
+        }
         // A `static` method is called by its name on its class.
         if let (Expr::Member { object, name, .. }, Some(function)) =
             (self.tree.expr(callee), self.names.function_called(callee))

@@ -595,6 +595,9 @@ impl Checker<'_> {
             }
             // basics #variables
             (Some((written, _)), None) => {
+                // objects #classes
+                let what = "a variable for an object with a cleanup that is declared with no value";
+                self.cleanup_not_kept_in(span, written, what);
                 self.unset.extend(self.names.binding(declarator.pattern));
                 written
             }

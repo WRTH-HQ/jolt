@@ -176,6 +176,9 @@ pub struct Names {
     /// expression the `catch` is the end of.
     // errors #catch-deal-with-it-here
     caught: HashMap<ExprId, VariableId>,
+    /// The methods written `[Symbol.dispose]`, which clean an object up.
+    // objects #classes
+    cleanups: HashSet<FunctionId>,
     /// The functions written after a `catch` to work out what it falls
     /// back to.
     // errors #catch-deal-with-it-here
@@ -289,6 +292,9 @@ impl Names {
                 ..
             } if *method == function => Some(match name {
                 PropertyName::Name(name) => name.span,
+                PropertyName::Computed(name) if self.is_cleanup(function) => {
+                    Span::new(member.place.0.start, tree.expr_span(*name).end + 1)
+                }
                 _ => {
                     let start = member.place.0.start;
                     Span::new(start, start + "constructor".len() as u32)
@@ -311,6 +317,10 @@ impl Names {
         if tree.function(function).kind == FunctionKind::Constructor {
             let class = tree.text(class.name.symbol);
             return Some(format!("the constructor of `{class}`"));
+        }
+        if self.is_cleanup(function) {
+            let class = tree.text(class.name.symbol);
+            return Some(format!("the cleanup of `{class}`"));
         }
         let mut members = class.members.iter();
         let name = members.find_map(|member| match &member.node {
@@ -430,6 +440,26 @@ impl Names {
         self.caught.get(&catch).copied()
     }
 
+    /// Whether `function` is a method written `[Symbol.dispose]`: the
+    /// cleanup of its class, which runs when an object of it is done with.
+    // objects #classes
+    pub fn is_cleanup(&self, function: FunctionId) -> bool {
+        self.cleanups.contains(&function)
+    }
+
+    /// Whether `id` is `Symbol.dispose`, the name a cleanup is written
+    /// with.
+    // objects #classes
+    pub fn names_cleanup(&self, tree: &Tree, id: ExprId) -> bool {
+        let Expr::Member { object, name, .. } = tree.expr(id) else {
+            return false;
+        };
+        let is_library = self.definition(*object) == Some(Definition::Global(Global::Library));
+        let is_symbol =
+            matches!(tree.expr(*object), Expr::Name(name) if tree.text(*name) == "Symbol");
+        is_library && is_symbol && tree.text(name.symbol) == "dispose"
+    }
+
     /// Whether `function` is written after a `catch`, which calls it with
     /// the error to get the value it falls back to.
     // errors #catch-deal-with-it-here
@@ -543,6 +573,10 @@ impl Names {
 
     pub(super) fn catch_as(&mut self, catch: ExprId, error: VariableId) {
         self.caught.insert(catch, error);
+    }
+
+    pub(super) fn clean_up_with(&mut self, function: FunctionId) {
+        self.cleanups.insert(function);
     }
 
     pub(super) fn handle_with(&mut self, function: FunctionId) {

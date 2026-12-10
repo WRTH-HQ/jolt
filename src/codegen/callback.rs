@@ -267,7 +267,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 // ownership #3
                 // A borrowed result stays where it is kept.
                 if !self.types.returns_borrow(function) {
-                    self.release(given, self.types.result(function))?;
+                    self.end(given, self.types.result(function))?;
                 }
                 self.builder.build_return(None)?;
             }

@@ -26,7 +26,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Records that the innermost scope has a new variable, kept at
     /// `place`, which holds the value it was given.
     pub(super) fn own(&mut self, place: PointerValue<'ctx>, ty: Type) {
-        if self.holds_counted(ty) {
+        if self.is_held(ty) {
             let scope = self.scopes.last_mut();
             scope.expect("inside a function").push((place, ty));
         }
@@ -58,7 +58,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 continue;
             }
             let value = self.builder.build_load(self.llvm_type(ty), place, "held")?;
-            self.release(value, ty)?;
+            self.end(value, ty)?;
         }
         Ok(())
     }
@@ -68,7 +68,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// The code may get to the end of the scope without having made it.
     // ownership #3
     pub(super) fn own_once_made(&mut self, place: PointerValue<'ctx>, ty: Type) -> Built<()> {
-        if !self.holds_counted(ty) {
+        if !self.is_held(ty) {
             return Ok(());
         }
         let flag_type = self.context.bool_type();
@@ -106,7 +106,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_conditional_branch(is_made.into_int_value(), held, after)?;
         self.builder.position_at_end(held);
         let value = self.builder.build_load(self.llvm_type(ty), place, "held")?;
-        self.release(value, ty)?;
+        self.end(value, ty)?;
         self.builder.build_store(flag, flag_type.const_zero())?;
         self.builder.build_unconditional_branch(after)?;
         self.builder.position_at_end(after);
@@ -121,12 +121,12 @@ impl<'ctx> Generator<'ctx, '_> {
         new: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<()> {
-        if !self.holds_counted(ty) {
+        if !self.is_held(ty) {
             self.builder.build_store(place, new)?;
             return Ok(());
         }
         let old = self.builder.build_load(self.llvm_type(ty), place, "old")?;
         self.builder.build_store(place, new)?;
-        self.release(old, ty)
+        self.end(old, ty)
     }
 }

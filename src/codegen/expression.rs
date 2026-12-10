@@ -199,7 +199,7 @@ impl<'ctx> Generator<'ctx, '_> {
         if let Expr::Assign { op, target, value } = self.tree.expr(id) {
             self.assign(id, *op, *target, *value)?;
         } else if let Some(value) = self.expr(id)? {
-            self.release(value, self.types.used_as(id))?;
+            self.let_go(id, value, self.types.used_as(id))?;
         }
         Ok(())
     }
@@ -836,6 +836,9 @@ impl<'ctx> Generator<'ctx, '_> {
             };
             values.push((argument.value, value, ty));
         }
+        // The line is whole before anything it printed is let go of: a
+        // cleanup can print a line of its own.
+        let mut printed = Vec::new();
         for (index, (id, value, ty)) in values.into_iter().enumerate() {
             if index > 0 {
                 self.builder
@@ -846,10 +849,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 None => self.value(id)?,
             };
             self.log(stream, value, ty)?;
-            self.release(value, ty)?;
+            printed.push((id, value, ty));
         }
         self.builder
             .build_call(self.runtime.console_log_end, &[stream.into()], "")?;
+        for (id, value, ty) in printed {
+            self.let_go(id, value, ty)?;
+        }
         Ok(())
     }
 

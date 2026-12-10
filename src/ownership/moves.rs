@@ -301,7 +301,7 @@ impl<'a> Tracker<'a> {
                     Step::Take { path, at, into } => {
                         let into = match into {
                             Taker::Place(place) => Into::Place(place.clone()),
-                            Taker::Object => Into::Object,
+                            Taker::Object | Taker::Result => Into::Object,
                             Taker::Return => Into::Caller,
                             Taker::Closure(closure) => Into::Closure(*closure),
                             Taker::Task { started } => Into::Task(*started),

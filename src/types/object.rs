@@ -312,6 +312,15 @@ impl Checker<'_> {
                 self.duplicate_field(name, written[first]);
                 continue;
             }
+            // objects #classes
+            if self.cleanup_not_kept_in(
+                name.span,
+                ty,
+                "a field that holds an object with a cleanup",
+            ) {
+                known = false;
+                continue;
+            }
             fields.push(Field {
                 name: name.symbol,
                 ty,
@@ -380,6 +389,15 @@ impl Checker<'_> {
                 }
             };
             let ty = self.field_value(body, name, value, expected);
+            // objects #classes
+            if self.cleanup_not_kept_in(
+                name.span,
+                ty,
+                "a field that holds an object with a cleanup",
+            ) {
+                known = false;
+                continue;
+            }
             self.takes(value, ty, Taker::Place);
             let first = given.iter().find(|(first, _)| first.symbol == name.symbol);
             if let Some(&(first, _)) = first {
@@ -1100,6 +1118,10 @@ impl Checker<'_> {
                 )
                 .with_help(help),
             );
+            return Type::Error;
+        }
+        // objects #classes
+        if self.clone_with_cleanup(name.span, ty) {
             return Type::Error;
         }
         if !args.is_empty() {

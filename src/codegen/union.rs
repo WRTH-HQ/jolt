@@ -135,7 +135,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 .bool_type()
                 .const_int(u64::from(ty == asked), false),
         };
-        self.release(held, ty)?;
+        self.let_go(value, held, ty)?;
         Ok(answer)
     }
 
@@ -314,14 +314,20 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(phi.as_basic_value()))
     }
 
-    /// Changes the count of the string a union holds, when it holds one.
+    /// Runs `count` on what a union holds, when that is counted. With
+    /// `ended`, the place that owned the union is done with it, and
+    /// `count` runs for an object with a cleanup as well.
     pub(super) fn count_in_union(
         &mut self,
         value: BasicValueEnum<'ctx>,
         ty: Type,
+        ended: bool,
         mut count: impl FnMut(&mut Self, BasicValueEnum<'ctx>, Type) -> Built<()>,
     ) -> Built<()> {
-        let skip = |generator: &Self, member| !generator.holds_counted(member);
+        let skip = |generator: &Self, member| {
+            let cleans = ended && generator.types.has_cleanup(member);
+            !generator.holds_counted(member) && !cleans
+        };
         self.by_member(value, ty, None, skip, |generator, inside, member| {
             count(generator, inside, member)?;
             Ok(None)
@@ -400,7 +406,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let ty = self.types.used_as(operand);
         let value = self.value(operand)?;
         let result = self.name_of_type(value, ty)?;
-        self.release(value, ty)?;
+        self.let_go(operand, value, ty)?;
         Ok(result.into())
     }
 

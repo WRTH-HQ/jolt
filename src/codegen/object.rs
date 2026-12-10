@@ -108,7 +108,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Whether the object an expression gives is kept somewhere already.
-    fn has_place(&self, id: ExprId) -> bool {
+    pub(super) fn has_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => self.constant_value(id).is_none(),
             Expr::Member {
@@ -387,7 +387,7 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok(());
         };
         let held = self.builder.build_load(self.llvm_type(ty), place, "held")?;
-        self.release(held, ty)
+        self.end(held, ty)
     }
 
     /// Lends a function the object of the argument `id`: gives the place

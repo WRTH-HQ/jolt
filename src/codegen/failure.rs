@@ -30,7 +30,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// An object of the type `ty`, one of the two a `Result` is made of:
     /// its field `ok` says whether it `holds_value`, and `held` is the
     /// value or the error.
-    fn outcome_object(
+    pub(super) fn outcome_object(
         &mut self,
         ty: Type,
         holds_value: bool,
@@ -166,7 +166,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let error = self.held_in(result, ty, outcome.err, field)?;
         match handler {
             CatchHandler::Fallback(fallback) => {
-                self.release(error, outcome.error)?;
+                self.end(error, outcome.error)?;
                 match (gives_value, self.expr(*fallback)?) {
                     (true, Some(fallen)) => {
                         let end = self.builder.get_insert_block().expect("inside a function");
@@ -188,7 +188,7 @@ impl<'ctx> Generator<'ctx, '_> {
                         self.variables.insert(variable, place);
                         self.own(place, outcome.error);
                     }
-                    None => self.release(error, outcome.error)?,
+                    None => self.end(error, outcome.error)?,
                 }
                 self.stmt(*body)?;
                 self.leave()?;
@@ -200,7 +200,7 @@ impl<'ctx> Generator<'ctx, '_> {
                         let end = self.builder.get_insert_block().expect("inside a function");
                         values.push((fallen, end));
                     }
-                    (false, Some(unused)) => self.release(unused, self.types.result(*function))?,
+                    (false, Some(unused)) => self.end(unused, self.types.result(*function))?,
                     (_, None) => {}
                 }
             }
@@ -244,7 +244,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 lent = Some(place);
             }
             (true, false) => values.push(error.into()),
-            (false, _) => self.release(error, ty)?,
+            (false, _) => self.end(error, ty)?,
         }
         for &variable in self.names.captures(function) {
             values.push(self.variables[&variable].into());
@@ -256,7 +256,7 @@ impl<'ctx> Generator<'ctx, '_> {
             let held = self
                 .builder
                 .build_load(self.llvm_type(ty), place, "error")?;
-            self.release(held, ty)?;
+            self.end(held, ty)?;
         }
         Ok(call.try_as_basic_value().basic())
     }

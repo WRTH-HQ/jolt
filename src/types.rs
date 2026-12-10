@@ -6,6 +6,7 @@ mod bits;
 mod callback;
 mod checker;
 mod class;
+mod cleanup;
 mod closure;
 mod constant;
 mod enums;

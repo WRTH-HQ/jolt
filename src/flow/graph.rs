@@ -136,6 +136,10 @@ pub(crate) enum Taker {
     Object,
     /// The caller of the function.
     Return,
+    /// The `Result` that a `return` makes with `Ok` or `Err` and gives
+    /// the caller.
+    // errors #returning-a-result
+    Result,
     /// A closure that the caller of the function is given to keep.
     // ownership #6
     Closure(FunctionId),

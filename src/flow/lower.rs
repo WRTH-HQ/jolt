@@ -61,7 +61,7 @@ pub(super) fn flow_of(tree: &Tree, names: &Names, methods: &Methods, function: F
     }
     match function.body {
         FunctionBody::Block(body) => lowering.stmt(body),
-        FunctionBody::Expr(body) => lowering.taken(body, Taker::Return),
+        FunctionBody::Expr(body) => lowering.returned(body),
         FunctionBody::None => {}
     }
     let mut flow = lowering.flow;
@@ -300,7 +300,7 @@ impl Lowering<'_> {
                     // ownership #6
                     match self.names.function_passed(self.tree, *value) {
                         Some(function) => self.kept(function, *value),
-                        None => self.taken(*value, Taker::Return),
+                        None => self.returned(*value),
                     }
                 }
                 self.current = self.block();
@@ -572,6 +572,21 @@ impl Lowering<'_> {
                 lowering.flow.calls.push(call);
             }),
         }
+    }
+
+    /// The steps of giving the value of `value` to the caller of the
+    /// function.
+    fn returned(&mut self, value: ExprId) {
+        // errors #returning-a-result
+        if let Expr::Call { callee, args, .. } = self.tree.expr(value)
+            && let Some("Ok" | "Err") = self.names.library_called(self.tree, *callee)
+        {
+            for argument in args {
+                self.taken(argument.value, Taker::Result);
+            }
+            return;
+        }
+        self.taken(value, Taker::Return);
     }
 
     /// The steps that working out an expression takes, where its value
