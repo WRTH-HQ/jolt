@@ -3,6 +3,17 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.14
+
+Milestone 3, abstraction, is closed. A program can now be structured with
+classes that hold one another, functions written against an interface or a
+type parameter, errors that are passed up or dealt with, cleanup on every
+path, and constants worked out while compiling. The roadmap lists what the
+step leaves and which later step builds each part.
+
+docs:
+- close step 3, list what it leaves (dfd214f)
+
 ## v0.3.13
 
 An object with a cleanup can now move and be kept: given to another
