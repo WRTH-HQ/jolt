@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.21
+
+`spawn` now takes a function that a variable holds, as well as one written
+in place. `await spawn(next)` calls the function and leaves it with its
+owner; any other `spawn(next)` moves it into the task, so a later call of
+`next` is `used-after-move`.
+
+feat:
+- pass spawn a function a variable holds (9a15402)
+
+test:
+- spawn with a held function (f08dbf5)
+
+docs:
+- say how spawn takes a held function (3b8308e)
+- spawn takes a held function (469c31b)
+
 ## v0.2.20
 
 A closure can now be `async`: `const job = async () => { ... }` is called
