@@ -919,6 +919,27 @@ interface Reading {
   `clear` on it are the compile error `borrowed-while-changed`.
   `map.keys().clone()` gives an array to keep.
 - `Map` and `Set` keep insertion order, as in JavaScript.
+- **`for...of` goes through a `Set` with one name and through a `Map`
+  with two**, in the order the entries were added:
+
+  ```ts
+  for (const word of seen) console.log(word);
+  for (const [word, count] of counts) console.log(word, count);
+  ```
+
+  No pair is made for an entry of a `Map`: the two names stand for the
+  key and the value where the `Map` keeps them, so `count.times += 1`
+  changes the value in the `Map`. The loop borrows the collection,
+  whatever it holds: `set`, `add`, `delete` and `clear` on it inside the
+  loop are `borrowed-while-changed`. A `Map` has no `entries()`: a pair
+  would be a value to build for each entry.
+- **A key is not changed while its `Map` or `Set` holds it.** A
+  collection finds a key by what it holds, so a key that changed where
+  it is kept would be lost in it. Changing a key of a `Map` or a value
+  of a `Set` through `keys()`, `values()` of a `Set`, a loop or the
+  function passed to `forEach` is the compile error `key-changed`. The
+  values of a `Map` are changed freely. To change a key, take it out
+  with `delete` and put the changed one in.
 - **A key is found through a hash table.** `has`, `get`, `set` and `add`
   look at a few entries, however many the collection holds. The entries
   stay in the order they were added, in arrays of their own, which
@@ -931,8 +952,8 @@ interface Reading {
   collection slow, and never wrong.
 - Keys are compared by contents, like `===`. Two objects with the same
   fields are the same key, where JavaScript would treat them as two. `NaN`
-  as a key matches itself, as in JavaScript. A key cannot be changed while
-  it is in a `Map` or `Set`.
+  as a key matches itself, as in JavaScript, though `===` says it equals
+  nothing.
 - `sort()` needs a comparator unless the elements are strings. JavaScript
   sorts numbers as text by default (`[10, 9, 1].sort()` gives `[1, 10, 9]`),
   so Jolt asks for `sort((a, b) => a - b)`. For unsigned integers write
@@ -948,6 +969,7 @@ interface Reading {
 - `map.getOrInsert(key, value)` gives the entry for `key`, adding `value`
   first if there is none. It is the JavaScript method of the same name, and
   it is how grouping is written: `groups.getOrInsert(k, []).push(x)`.
+  What it gives is the value where the `Map` keeps it, as `get` does.
 
 ### A part of an array is a view
 
