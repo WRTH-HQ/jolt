@@ -146,6 +146,12 @@ the object it is declared with. `let current = job` moves the object into
 `current`, as `current = job` does on a later line, and `job` is used up
 from there.
 
+Two kinds of `const` own their object for the same reason: there is no one
+place for the name to borrow. One has a wider type than the object, as in
+`const maybe: User? = user`, where the place `user` is kept in has no room
+for `null`. The other is declared with a choice between objects, as in
+`const chosen = first ? a : b`. The object moves to the name in both.
+
 **Moving out of what you own.** One principle covers every way of taking a
 value out of another: you may move out of what you own, and that uses it up.
 
@@ -258,7 +264,9 @@ A written mode is a promise to the caller, and it holds whatever the body
 does today:
 
 - **`own` always takes the argument.** The caller's name is used up by the
-  call, also where the body only reads the parameter.
+  call, also where the body only reads the parameter. The function owns
+  the object, so it may give the parameter a new one; a parameter that is
+  not written `own` cannot be given a new object.
 - **`mut` always counts as a change.** [Rule 5](#rule-5-while-a-borrow-is-in-use-its-source-is-protected)
   treats the call as one that changes the argument, also where the body
   only reads it.
@@ -345,6 +353,8 @@ cache.latest = older(x, y).clone();   // ok: a copy
   `u.age += 1` is allowed because `registry` may be changed here.
 - **To hand over ownership instead**, mark the parameter `own`, or return a
   new object.
+- **A function that calls itself follows the same rule.** What the call of
+  itself returns is a part of what that call was passed.
 - **What a closure returns borrows from the closure**, and so from
   everything the closure captured. With `const first = () => users[0]`, the
   result of `first()` keeps `users` protected for as long as it is in use.
@@ -489,6 +499,17 @@ before it passes:
 show(user, { lead: user });           // error: `user` has moved into the new
                                       //        object when `show` starts
 show(user, { lead: user.clone() });   // ok
+```
+
+Nor can an argument give an object that an argument before it passes a
+new value, and the value assigned to a field cannot replace the object the
+field is in. Both are `borrowed-while-changed`:
+
+```ts
+show(team.lead, swapLead(team));      // error: `swapLead` can replace `team.lead`
+                                      //        before `show` starts
+team.lead.age = swapLead(team);       // error: `team.lead` can be replaced while
+                                      //        the value for its field is worked out
 ```
 
 For the last case the standard library provides `accts.swap(i, j)` and
