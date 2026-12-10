@@ -207,7 +207,12 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 ## Where the work stands
 
 Step 0, syntax, step 1, core, step 2, ownership, and step 3, abstraction,
-are built. What steps 2 and 3 leave for later steps is listed under
+are built. Step 4, the library, is under way: arrays are built with
+`[...]`, `length`, an element by its number, `push`, `pop`, `clone`,
+`for...of` and printing. The other methods of arrays, arrays of objects
+with a cleanup, comparing arrays, `Map`, `Set`, the methods of strings,
+imports and the library modules are not built. What steps 2 and 3 leave
+for later steps is listed under
 [what step 2 leaves](#what-step-2-leaves) and
 [what step 3 leaves](#what-step-3-leaves).
 
@@ -234,8 +239,8 @@ literals, `throw`, class expressions, arrow functions with their own type
 parameters, and `&` between types. Each is reported as an unexpected token.
 
 What the type checker does not handle yet is valid Jolt, and it says so
-with a `not-built-yet` error at the exact place: arrays, `for...of`,
-imports, rest parameters.
+with a `not-built-yet` error at the exact place: imports and rest
+parameters.
 
 Of the classes, fields, the constructor and its parameters that are
 fields, `new`, methods, getters and setters, `static`, `this`, `private`
