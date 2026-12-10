@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: an object that `at` gives is put in another array
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const kept: User[] = [];
+  // error: moved-out-of-borrow
+  kept.push(users.at(0)!);
+  console.log(kept);
+}

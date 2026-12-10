@@ -1,0 +1,19 @@
+// types #arrays-map-and-set: `find` gives the object where it is in the array
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 17 }];
+  const ben = users.find((user) => user.name === "ben");
+  // prints: { name: "ben", age: 17 } false
+  console.log(ben, ben === null);
+  if (ben !== null) {
+    ben.age += 1;
+  }
+  // prints: [30, 18]
+  console.log(users.map((user) => user.age));
+  // prints: null null
+  console.log(
+    users.find((user) => user.age > 90),
+    users.find((user) => user.age > 90)?.name,
+  );
+}

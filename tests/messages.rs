@@ -6890,3 +6890,123 @@ help: give the value a name of its own first, with a `const` on the line above, 
 ";
     assert_eq!(found, expected);
 }
+
+// types #arrays-map-and-set
+#[test]
+fn an_array_does_not_grow_while_a_found_object_is_named() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: \"ann\", age: 30 }];
+  const ann = users.find((user) => user.name === \"ann\");
+  users.push({ name: \"ben\", age: 17 });
+  console.log(ann);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `users[…]` is changed while `ann` borrows from `users`
+ --> main.jolt:6:3
+  |
+5 |   const ann = users.find((user) => user.name === \"ann\");
+  |               ----------------------------------------- `ann` borrows from `users` here
+6 |   users.push({ name: \"ben\", age: 17 });
+  |   ^^^^^^^^^^ changed here
+7 |   console.log(ann);
+  |               --- `ann` is used here
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_found_object_is_not_stored() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+type Team = { lead: User? };
+
+function main() {
+  const users: User[] = [{ name: \"ann\", age: 30 }];
+  const team: Team = { lead: null };
+  team.lead = users.find((user) => user.age > 0);
+  console.log(team);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: what `find` returns is borrowed, and a borrowed object cannot be kept
+ --> main.jolt:8:15
+  |
+8 |   team.lead = users.find((user) => user.age > 0);
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this would move it here
+  |
+help: keep a copy of it, where there is one
+  |
+8 |   team.lead = users.find((user) => user.age > 0)?.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn an_object_at_a_number_is_not_put_in_another_array() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: \"ann\", age: 30 }];
+  const kept: User[] = [];
+  kept.push(users.at(0)!);
+  console.log(kept);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: what `at` returns is borrowed, and a borrowed object cannot be kept
+ --> main.jolt:6:13
+  |
+6 |   kept.push(users.at(0)!);
+  |             ^^^^^^^^^^^^ this would move it here
+  |
+help: keep a copy of it
+  |
+6 |   kept.push(users.at(0)!.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn an_array_a_view_is_of_is_not_replaced() {
+    let found = messages(
+        "\
+function main() {
+  const grid = [[1, 2], [3]];
+  const row = grid[0].slice(1);
+  grid[0] = [9];
+  console.log(row);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `grid[…]` is changed while `row` borrows it
+ --> main.jolt:4:3
+  |
+3 |   const row = grid[0].slice(1);
+  |               ---------------- `row` borrows `grid[…]` here
+4 |   grid[0] = [9];
+  |   ^^^^^^^ changed here
+5 |   console.log(row);
+  |               --- `row` is used here
+  |
+help: to keep `row` apart from `grid[…]`, declare it with a copy
+  |
+3 |   const row = grid[0].slice(1).clone();
+";
+    assert_eq!(found, expected);
+}

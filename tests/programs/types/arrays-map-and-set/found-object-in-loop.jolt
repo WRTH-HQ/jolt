@@ -1,0 +1,16 @@
+// types #arrays-map-and-set: an object that `at` gives is named again each time round a loop
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 17 }];
+  let total = 0;
+  for (let i = 0; i < 3; i += 1) {
+    const user = users.at(i);
+    if (user !== null) {
+      total += user.age;
+      user.age += 1;
+    }
+  }
+  // prints: 47 [31, 18]
+  console.log(total, users.map((user) => user.age));
+}

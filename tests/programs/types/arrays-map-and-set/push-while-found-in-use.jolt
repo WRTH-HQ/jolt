@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: an array grows while a name for an object `find` gave is in use
+type User = { name: string; age: number };
+
+function main() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const ann = users.find((user) => user.name === "ann");
+  // error: borrowed-while-changed
+  users.push({ name: "ben", age: 17 });
+  console.log(ann);
+}

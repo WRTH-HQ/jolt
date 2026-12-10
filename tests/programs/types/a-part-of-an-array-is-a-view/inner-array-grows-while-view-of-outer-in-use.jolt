@@ -1,0 +1,9 @@
+// types #a-part-of-an-array-is-a-view: an array that is an element grows while a view of the array that holds it is in use
+function main() {
+  const grid = [[1, 2], [3]];
+  const rows = grid.slice(0);
+  grid[1].push(4);
+  grid[0] = [9];
+  // prints: [[9], [3, 4]]
+  console.log(rows);
+}

@@ -1,0 +1,10 @@
+// types #a-part-of-an-array-is-a-view: a field is given a new array while a view of the array it held is in use
+type Page = { rows: number[] };
+
+function main() {
+  const page: Page = { rows: [1, 2, 3] };
+  const tail = page.rows.slice(1);
+  // error: borrowed-while-changed
+  page.rows = [];
+  console.log(tail);
+}

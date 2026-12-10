@@ -1,0 +1,11 @@
+// types #arrays-map-and-set: a `Map` is given an entry while a name for an object `get` gave is in use
+type User = { name: string; age: number };
+
+function main() {
+  const users = new Map<string, User>();
+  users.set("ann", { name: "ann", age: 30 });
+  const ann = users.get("ann");
+  // error: borrowed-while-changed
+  users.set("ben", { name: "ben", age: 17 });
+  console.log(ann);
+}
