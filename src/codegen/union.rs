@@ -111,6 +111,34 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(tag.into_int_value())
     }
 
+    /// Writes `value instanceof Class`, the expression `id`: whether the
+    /// value, which is `value`, holds an object of the class.
+    // objects #classes
+    pub(super) fn instance_of(&mut self, id: ExprId, value: ExprId) -> Built<IntValue<'ctx>> {
+        let asked = self.types.instance_check(id);
+        let asked = asked.expect("the checker notes each `instanceof`");
+        let ty = self.types.of(value);
+        let held = self.value(value)?;
+        let answer = match ty {
+            Type::Union(_) => {
+                let tag = self.held_tag(held)?;
+                self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.tag(ty, asked),
+                    "is_instance",
+                )?
+            }
+            // The checker has shown which class the object is of.
+            _ => self
+                .context
+                .bool_type()
+                .const_int(u64::from(ty == asked), false),
+        };
+        self.release(held, ty)?;
+        Ok(answer)
+    }
+
     /// The types of the union type `ty`.
     fn members(&self, ty: Type) -> Vec<Type> {
         let Type::Union(union) = ty else {

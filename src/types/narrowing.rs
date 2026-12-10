@@ -819,6 +819,29 @@ impl Checker<'_> {
                 let (left, right_shown) = (self.shown_by(*left), self.shown_by(*right));
                 self.shown_by_sides(*op, left, *right, right_shown)
             }
+            // objects #classes
+            Expr::Binary {
+                op: BinaryOp::Instanceof,
+                left,
+                ..
+            } => {
+                let asked = self.instance_checks.get(&id).copied();
+                match (self.checked_path(*left), asked) {
+                    (Some(path), Some(asked)) => {
+                        let is = Fact {
+                            path: path.clone(),
+                            shows: Shows::Is(asked),
+                        };
+                        let shows = Shows::IsNot(asked);
+                        Shown {
+                            when_true: vec![is],
+                            when_false: vec![Fact { path, shows }],
+                            checked: Vec::new(),
+                        }
+                    }
+                    _ => Shown::default(),
+                }
+            }
             Expr::Unary {
                 op: UnaryOp::Not,
                 operand,

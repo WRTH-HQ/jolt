@@ -213,7 +213,11 @@ impl Checker<'_> {
             return only;
         }
         let written: Vec<Type> = held.iter().map(|&(_, member)| member).collect();
-        match self.told_apart_by(span, &objects_among(&written)) {
+        // objects #classes
+        // The objects of classes are told apart by `instanceof`.
+        let mut plain = objects_among(&written);
+        plain.retain(|&object| self.classes.of(object).is_none());
+        match self.told_apart_by(span, &plain) {
             Ok(told_by) => Type::Union(self.unions.intern(written, told_by)),
             Err(error) => error,
         }
@@ -356,6 +360,15 @@ impl Checker<'_> {
         }
     }
 
+    /// The objects of no class that a value of the type can be, when the
+    /// type is a union: the ones an object literal can make.
+    // objects #classes
+    fn plain_objects_of(&self, ty: Type) -> Vec<Object> {
+        let mut objects = self.objects_of(ty);
+        objects.retain(|&object| self.classes.of(object).is_none());
+        objects
+    }
+
     /// The first field that tells apart the objects a value of the type
     /// can be, when the type is a union that holds more than one.
     pub(super) fn told_by(&self, ty: Type) -> Option<Symbol> {
@@ -452,7 +465,7 @@ impl Checker<'_> {
         expected: Type,
         properties: &[Placed<Property>],
     ) -> Option<Object> {
-        let objects = self.objects_of(expected);
+        let objects = self.plain_objects_of(expected);
         if let &[only] = &objects[..] {
             return Some(only);
         }
@@ -579,7 +592,7 @@ impl Checker<'_> {
             return diagnostic;
         };
         let field = self.tree.text(told_by);
-        let objects = self.objects_of(expected);
+        let objects = self.plain_objects_of(expected);
         let members = self.told_among(&objects, told_by).unwrap_or_default();
         let values = members.iter().map(|&(_, told)| match told {
             Told::String(string) => quoted(&self.string_sets.texts()[string as usize]),
@@ -638,10 +651,36 @@ impl Checker<'_> {
             }
             return Some(shared);
         }
-        let told_by = self.told_by(union)?;
         let text = self.tree.text(name.symbol);
         let described = self.described(union);
         let value = self.path_text(object).unwrap_or_else(|| "value".to_owned());
+        let help = match self.told_by(union) {
+            Some(field) if !self.holds_class(union) => {
+                let field = self.tree.text(field);
+                Some(format!(
+                    "check `{value}.{field}` first, with `switch ({value}.{field})` or `if \
+                     ({value}.{field} === ...)`"
+                ))
+            }
+            None if !self.holds_class(union) => return None,
+            // objects #classes
+            _ => match self.class_with_field(union, &held) {
+                Some(class) => Some(format!(
+                    "check `{value} instanceof {class}` first, as in `if ({value} instanceof \
+                     {class})`"
+                )),
+                None if held.iter().any(Option::is_some) => {
+                    let class = self.first_class(union);
+                    class.map(|class| {
+                        format!(
+                            "show that `{value}` is no `{class}` first, as in `if (!({value} \
+                             instanceof {class}))`"
+                        )
+                    })
+                }
+                None => None,
+            },
+        };
         let types: Vec<Type> = held.iter().flatten().map(|field| field.ty).collect();
         let other = types.iter().find(|&&ty| ty != types[0]);
         let label = match other {
@@ -656,11 +695,10 @@ impl Checker<'_> {
                     "the fields of every one of them are {} and {last}",
                     first.join(", ")
                 ),
-                [] => unreachable!("the field that tells them apart is one"),
+                [] => "no field is a field of every one of them".to_owned(),
             },
         };
-        let field = self.tree.text(told_by);
-        let diagnostic = Diagnostic::new(
+        let mut diagnostic = Diagnostic::new(
             ErrorName::UnknownMember,
             format!(
                 "`{text}` is {} {described} before a check shows which object it is",
@@ -669,13 +707,45 @@ impl Checker<'_> {
             name.span,
             label,
         )
-        .with_secondary(self.tree.expr_span(object), format!("this is {described}"))
-        .with_help(format!(
-            "check `{value}.{field}` first, with `switch ({value}.{field})` or `if \
-             ({value}.{field} === ...)`"
-        ));
+        .with_secondary(self.tree.expr_span(object), format!("this is {described}"));
+        if let Some(help) = help {
+            diagnostic = diagnostic.with_help(help);
+        }
         self.diagnostics.push(diagnostic);
         None
+    }
+
+    /// Whether one of the objects of `union` is the object of a class.
+    fn holds_class(&self, union: Type) -> bool {
+        let objects = self.objects_of(union);
+        objects
+            .iter()
+            .any(|&object| self.classes.of(object).is_some())
+    }
+
+    /// The name of the first class that `union` holds an object of.
+    fn first_class(&self, union: Type) -> Option<&str> {
+        let objects = self.objects_of(union);
+        let mut names = objects
+            .iter()
+            .filter_map(|&object| self.classes.name(object));
+        names.next().map(|name| self.tree.text(name))
+    }
+
+    /// The name of the first class of `union` that has the field `held`
+    /// lists for each of its types.
+    fn class_with_field(&self, union: Type, held: &[Option<Field>]) -> Option<&str> {
+        let Type::Union(union) = self.resolve(union) else {
+            return None;
+        };
+        let members = self.unions.members(union).iter().zip(held);
+        members
+            .filter(|(_, field)| field.is_some())
+            .find_map(|(&member, _)| match member {
+                Type::Object(object) => self.classes.name(object),
+                _ => None,
+            })
+            .map(|name| self.tree.text(name))
     }
 
     /// Reports `object.name` where `object` is a union that holds other

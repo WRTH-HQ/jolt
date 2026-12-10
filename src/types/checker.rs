@@ -52,6 +52,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         methods_called: Methods::new(),
         set_through: None,
         property_parameters: HashSet::new(),
+        instance_checks: HashMap::new(),
         static_values: HashMap::new(),
         enums: Enums::default(),
         enum_members: HashMap::new(),
@@ -132,6 +133,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         tried: checker.tried,
         methods_called: checker.methods_called,
         static_values: checker.static_values,
+        instance_checks: checker.instance_checks,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
         main: checker.main,
@@ -165,6 +167,7 @@ pub struct Types {
     tried: HashMap<ExprId, (Type, Type)>,
     methods_called: Methods,
     static_values: HashMap<ExprId, ExprId>,
+    instance_checks: HashMap<ExprId, Type>,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
     main: Option<FunctionId>,
@@ -323,6 +326,12 @@ impl Types {
         self.tried.get(&expr).copied()
     }
 
+    /// The class type that the `instanceof` which `expr` is asks about.
+    // objects #classes
+    pub fn instance_check(&self, expr: ExprId) -> Option<Type> {
+        self.instance_checks.get(&expr).copied()
+    }
+
     /// The value that `expr` stands for, when it names a `static` field
     /// of a class. A constant has no place of its own.
     // objects #classes
@@ -441,6 +450,9 @@ pub(super) struct Checker<'t> {
     /// stands for.
     // objects #classes
     pub static_values: HashMap<ExprId, ExprId>,
+    /// The class type that each `instanceof` asks about.
+    // objects #classes
+    pub instance_checks: HashMap<ExprId, Type>,
     /// The parameters of constructors that are written as fields.
     // objects #classes
     pub property_parameters: HashSet<VariableId>,

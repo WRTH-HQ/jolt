@@ -393,7 +393,6 @@ impl Checker<'_> {
         left: ExprId,
         right: ExprId,
     ) -> Type {
-        let span = self.tree.expr_span(id);
         match op {
             BinaryOp::And | BinaryOp::Or => {
                 self.condition(body, left, Asked::Logical(op));
@@ -412,7 +411,8 @@ impl Checker<'_> {
                 return Type::Boolean;
             }
             BinaryOp::NullishOr => return self.nullish_or(body, left, right),
-            BinaryOp::Instanceof => return self.unbuilt(span, "`instanceof`"),
+            // objects #classes
+            BinaryOp::Instanceof => return self.instance_of(body, id, left, right),
             _ => {}
         }
         // types #optional

@@ -112,6 +112,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 PostfixOp::NonNull => self.non_null(id, *operand)?,
             },
             Expr::Binary { op, left, right } => match op {
+                // objects #classes
+                BinaryOp::Instanceof => self.instance_of(id, *left)?.into(),
                 BinaryOp::And | BinaryOp::Or => {
                     let left = self.boolean(*left)?;
                     self.logical(*op, left, *right)?.into()

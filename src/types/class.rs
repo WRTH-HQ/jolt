@@ -815,6 +815,60 @@ impl Checker<'_> {
         Some(ty)
     }
 
+    /// The type of `value instanceof class`, the expression `id`: whether
+    /// the value is an object of the class that `class` names.
+    pub(super) fn instance_of(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        value: ExprId,
+        class: ExprId,
+    ) -> Type {
+        let found = self.value(body, value);
+        let class_span = self.tree.expr_span(class);
+        let asked = match self.names.definition(class) {
+            Some(Definition::Item(stmt)) if self.is_class(class) => {
+                self.declared_type(stmt, class_span)
+            }
+            Some(_) => {
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    "`instanceof` asks whether a value is an object of a class, and this is no \
+                     class"
+                        .to_owned(),
+                    class_span,
+                    "not the name of a class".to_owned(),
+                ));
+                Type::Error
+            }
+            None => Type::Error,
+        };
+        let found = self.resolve(found);
+        let holds = match found {
+            Type::Union(union) => self.unions.members(union).contains(&asked),
+            _ => found == asked,
+        };
+        if asked == Type::Error || found == Type::Error {
+            return Type::Boolean;
+        }
+        if let Type::Optional(_) = found {
+            let span = self.tree.expr_span(value);
+            return self.unbuilt(span, "`instanceof` on a value that may be `null`");
+        }
+        if !holds {
+            let (found, asked) = (self.described(found), self.described(asked));
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!("{found} is never {asked}"),
+                self.tree.expr_span(value),
+                format!("this is {found}"),
+            ));
+            return Type::Boolean;
+        }
+        self.instance_checks.insert(id, asked);
+        Type::Boolean
+    }
+
     /// Whether `id` is the name of a class.
     pub(super) fn is_class(&self, id: ExprId) -> bool {
         let Some(Definition::Item(stmt)) = self.names.definition(id) else {
