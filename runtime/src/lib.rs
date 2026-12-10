@@ -13,6 +13,7 @@ mod math;
 mod memory;
 mod number;
 mod number_text;
+mod process;
 mod show;
 mod string;
 mod string_method;
@@ -46,6 +47,7 @@ pub use number_text::{
     jolt_number_fixed, jolt_number_from_text, jolt_number_is_integer, jolt_number_parse_float,
     jolt_number_parse_int,
 };
+pub use process::{jolt_process_argument, jolt_process_exit};
 pub use show::{
     Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_hidden,
     jolt_shown_add_integer, jolt_shown_add_null, jolt_shown_add_number, jolt_shown_add_string,

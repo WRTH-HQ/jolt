@@ -601,6 +601,10 @@ impl Checker<'_> {
         {
             return self.library_number(library, name);
         }
+        // projects #the-program-entry
+        if let Some(("process", name)) = self.names.library_member(self.tree, id) {
+            return self.process_member(name);
+        }
         let ty = self.object_of_field(body, object, name);
         // types #arrays-map-and-set
         if self.element_of(ty).is_some() {

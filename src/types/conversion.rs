@@ -64,6 +64,47 @@ impl Checker<'_> {
         Type::Error
     }
 
+    /// The type of `process.name`: `argv` is what the program was started
+    /// with, as an array of strings.
+    // projects #the-program-entry
+    pub(super) fn process_member(&mut self, name: Name) -> Type {
+        let text = self.tree.text(name.symbol);
+        match text {
+            "argv" => self.array_of(Type::String),
+            "env" => self.unbuilt(name.span, "`process.env`"),
+            _ => {
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::UnknownMember,
+                    format!("`process` has no `{text}`"),
+                    name.span,
+                    "not a part of `process`".to_owned(),
+                ));
+                Type::Error
+            }
+        }
+    }
+
+    /// The type of the call `id` of `process.name(args)`: `exit` ends the
+    /// program with the code it is passed, or with 0.
+    // projects #the-program-entry
+    pub(super) fn process_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        name: Name,
+        args: &[Argument],
+    ) -> Type {
+        if self.tree.text(name.symbol) == "exit" {
+            self.library_arguments(body, id, name, &[Type::Number], 1, args);
+            return Type::Void;
+        }
+        for argument in args {
+            self.value(body, argument.value);
+        }
+        self.process_member(name);
+        Type::Error
+    }
+
     /// The type of the call `id` of `object.name(args)` where `object` is
     /// a number or a `boolean`: `toString` gives its text, and `toFixed`
     /// the text of a number with so many digits after the point. `None`

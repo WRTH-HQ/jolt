@@ -798,7 +798,12 @@ impl Lowering<'_> {
         }
         // errors #errors-and-bugs-are-different-things
         // Nothing runs after the program has stopped.
-        if library == Some("panic") {
+        // projects #the-program-entry
+        let exits = match self.names.library_member(self.tree, callee) {
+            Some(("process", name)) => self.tree.text(name.symbol) == "exit",
+            _ => false,
+        };
+        if library == Some("panic") || exits {
             for argument in args {
                 self.value(argument.value);
             }

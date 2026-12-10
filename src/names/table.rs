@@ -519,6 +519,20 @@ impl Names {
         }
     }
 
+    /// Whether `id` is a call that ends the program, so that nothing
+    /// written after it runs: `panic` or `process.exit`.
+    // projects #the-program-entry
+    pub fn stops_program(&self, tree: &Tree, id: ExprId) -> bool {
+        let Expr::Call { callee, .. } = tree.expr(id) else {
+            return false;
+        };
+        let exits = match self.library_member(tree, *callee) {
+            Some(("process", name)) => tree.text(name.symbol) == "exit",
+            _ => false,
+        };
+        exits || self.is_panic(tree, id)
+    }
+
     /// Whether `id` is a call of `panic`, which stops the program.
     // errors #errors-and-bugs-are-different-things
     pub fn is_panic(&self, tree: &Tree, id: ExprId) -> bool {

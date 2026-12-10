@@ -111,6 +111,7 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn has_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => self.constant_value(id).is_none(),
+            Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => false,
             Expr::Member {
                 object, optional, ..
             } => !optional && !self.stops_at_null(*object),
@@ -294,6 +295,7 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn is_kept(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => self.constant_value(id).is_none(),
+            Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => false,
             Expr::Member {
                 object, optional, ..
             } => !optional && !self.stops_at_null(*object) && self.is_kept(*object),
@@ -310,6 +312,9 @@ impl<'ctx> Generator<'ctx, '_> {
     /// it comes what the caller lets go of when it is done.
     pub(super) fn declared_place(&mut self, id: ExprId) -> Built<Option<Kept<'ctx>>> {
         match self.tree.expr(id) {
+            // A part of the library, such as `process.argv`, is a value
+            // that is made where it is read.
+            Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => Ok(None),
             // objects #classes
             Expr::Name(_) | Expr::This if self.constant_value(id).is_none() => {
                 let (place, declared) = self.variable_place(id);

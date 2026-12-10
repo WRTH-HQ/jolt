@@ -51,7 +51,7 @@ impl Checker<'_> {
             Stmt::Expr(expr) => {
                 self.unused(body, *expr);
                 // errors #errors-and-bugs-are-different-things
-                !self.is_panic(*expr)
+                !self.names.stops_program(self.tree, *expr)
             }
             Stmt::Block(stmts) => {
                 let mut reaches_end = true;

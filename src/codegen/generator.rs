@@ -106,6 +106,8 @@ pub(super) struct Runtime<'ctx> {
     pub number_parse_int: FunctionValue<'ctx>,
     pub number_fixed: FunctionValue<'ctx>,
     pub number_is_integer: FunctionValue<'ctx>,
+    pub process_argument: FunctionValue<'ctx>,
+    pub process_exit: FunctionValue<'ctx>,
     pub math: MathFunctions<'ctx>,
     pub integer_power: FunctionValue<'ctx>,
     pub string_equal: FunctionValue<'ctx>,
@@ -433,6 +435,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             number_is_integer: declare(
                 "jolt_number_is_integer",
                 byte.fn_type(&[number.into()], false),
+            ),
+            process_argument: declare(
+                "jolt_process_argument",
+                byte.fn_type(&[size_type.into(), pointer.into()], false),
+            ),
+            process_exit: declare(
+                "jolt_process_exit",
+                nothing.fn_type(&[number.into()], false),
             ),
             math,
             integer_power: declare("jolt_integer_power", byte.fn_type(&power_params, false)),

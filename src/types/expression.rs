@@ -1221,6 +1221,18 @@ impl Checker<'_> {
             {
                 self.math_called(body, id, *name, args)
             }
+            // projects #the-program-entry
+            Expr::Member {
+                name,
+                optional: false,
+                ..
+            } if matches!(
+                self.names.library_member(self.tree, callee),
+                Some(("process", _))
+            ) =>
+            {
+                self.process_called(body, id, *name, args)
+            }
             Expr::Member {
                 object,
                 name,
