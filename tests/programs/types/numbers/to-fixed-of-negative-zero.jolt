@@ -1,0 +1,5 @@
+// types #numbers: `toFixed` keeps the `-` of `-0`
+function main() {
+  // prints: -0.00 -0 0.0
+  console.log((-0).toFixed(2), (-0).toFixed(0), 0.toFixed(1));
+}

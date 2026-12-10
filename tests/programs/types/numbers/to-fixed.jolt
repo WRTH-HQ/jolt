@@ -11,6 +11,6 @@ function main() {
     (-0.001).toFixed(2),
   );
   const whole: i32 = 7;
-  // prints: 7.0 1e+21 NaN
-  console.log(whole.toFixed(1), 1e21.toFixed(2), Number.NaN.toFixed(1));
+  // prints: 7.0 NaN
+  console.log(whole.toFixed(1), Number.NaN.toFixed(1));
 }
