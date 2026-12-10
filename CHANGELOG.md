@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.18
+
+`NaN` and `Infinity` are no longer names on their own. The same numbers
+are `Number.NaN`, `Number.POSITIVE_INFINITY` and
+`Number.NEGATIVE_INFINITY`, and a bare `NaN` or `Infinity` is a compile
+error whose help gives the name to write.
+
+feat:
+- drop bare NaN and Infinity (23849f8)
+
+test:
+- write NaN and Infinity as parts of Number (51a2308)
+
+docs:
+- keep NaN and Infinity under Number alone (98b91f7)
+- mark bare NaN and Infinity gone (1c5d7b4)
+
 ## v0.4.17
 
 `console.log` now writes a value in Jolt's own format: on one line, as it
