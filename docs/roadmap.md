@@ -232,8 +232,8 @@ describes the library as it is built now.
 Arrays are built with
 `[...]`, `length`, an element by its number, `push`, `pop`, `shift`,
 `unshift`, `reverse`, `sort`, `at`, `includes`, `indexOf`,
-`lastIndexOf`, `join`, `clone`, `for...of` and printing, with `concat`
-for arrays of numbers and strings. `slice` gives a `View<T>` of any
+`lastIndexOf`, `join`, `clone`, `for...of`, printing, `concat` and
+`...` in an array. `slice` gives a `View<T>` of any
 array, with `length`, `[i]`, `for...of`, `slice`, `clone` and the
 methods of an array that only read, and a view is taken by a parameter
 and held by a `const`. A `mut` view, made with `mut` in front of what
@@ -259,8 +259,8 @@ reads the environment and `exit` ends the program. The modules
 of the library are written in Jolt, in `library/`, and `std/fs` is the
 first: `readText`, `writeText`, `exists` and `IoError`, reached with
 `import`. Arrays are compared with `===`, element by element at any
-depth. What `reverse` and
-`sort` give back, arrays of objects with a cleanup and
+depth. `sort` and `reverse` give an array with no name on. Arrays of
+objects with a cleanup and
 imports between the files of a program are not built. `std/test` has
 `test` and `expect` with `toBe` and `toEqual`, and `jolt test` runs the
 `*.test.jolt` files it finds: a test that is `async` waits for tasks.
