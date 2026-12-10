@@ -87,6 +87,121 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code.as_global_value().as_pointer_value())
     }
 
+    /// Where the first element of `value` is and how many it has, for an
+    /// array or a view of the type `ty`.
+    pub(super) fn run_of(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<(PointerValue<'ctx>, IntValue<'ctx>)> {
+        if let Type::View(..) = ty {
+            return self.view_parts(value);
+        }
+        let length = self.length(value)?;
+        let first = self.array_call(self.runtime.array_elements, &[value])?;
+        Ok((first.into_pointer_value(), length))
+    }
+
+    /// Writes whether `left` and `right`, two arrays or views of the
+    /// type `ty`, are equal: they have the same number of elements, and
+    /// each element equals the one in the same place.
+    // objects #equality
+    pub(super) fn arrays_equal(
+        &mut self,
+        ty: Type,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+    ) -> Built<IntValue<'ctx>> {
+        let (array, _) = self.element(ty);
+        let (left, left_length) = self.run_of(left, ty)?;
+        let (right, right_length) = self.run_of(right, ty)?;
+        let code = self.equal_code_of(array)?;
+        let args = [
+            left.into(),
+            left_length.into(),
+            right.into(),
+            right_length.into(),
+        ];
+        let same = self.builder.build_call(code, &args, "same")?;
+        let same = same
+            .try_as_basic_value()
+            .expect_basic("the code that compares elements says whether they are equal");
+        Ok(same.into_int_value())
+    }
+
+    /// The code that compares two runs of elements of the type `array`.
+    /// It is made once for a type, and before its body is written, so
+    /// that a type whose elements hold arrays of the same type is
+    /// compared by a call of it.
+    fn equal_code_of(&mut self, array: Array) -> Built<FunctionValue<'ctx>> {
+        if let Some(&code) = self.equal_code.get(&array) {
+            return Ok(code);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let size = self.size_type;
+        let answer = self.context.bool_type();
+        let params = [pointer.into(), size.into(), pointer.into(), size.into()];
+        let ty = answer.fn_type(&params, false);
+        let code = self
+            .module
+            .add_function("jolt.elements.equal", ty, Some(Linkage::Internal));
+        self.equal_code.insert(array, code);
+        let outside = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(code, "entry");
+        let compare = self.context.append_basic_block(code, "compare");
+        let differ = self.context.append_basic_block(code, "differ");
+        self.builder.position_at_end(entry);
+        let param = |index| {
+            code.get_nth_param(index)
+                .expect("declared with this parameter")
+        };
+        let (left, right) = (param(0).into_pointer_value(), param(2).into_pointer_value());
+        let (length, other) = (param(1).into_int_value(), param(3).into_int_value());
+        let as_many = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, length, other, "as_many")?;
+        self.builder
+            .build_conditional_branch(as_many, compare, differ)?;
+
+        self.builder.position_at_end(differ);
+        self.builder.build_return(Some(&answer.const_zero()))?;
+
+        self.builder.position_at_end(compare);
+        let element = self.types.element(array);
+        let llvm = self.llvm_type(element);
+        let at = self.room_of(size)?;
+        self.builder.build_store(at, size.const_zero())?;
+        self.over_elements(left, length, element, |generator, place| {
+            let index = generator.builder.build_load(size, at, "index")?;
+            let index = index.into_int_value();
+            // SAFETY: both runs have `length` elements, and the index is
+            // below it.
+            let beside = unsafe {
+                generator
+                    .builder
+                    .build_gep(llvm, right, &[index], "beside")?
+            };
+            let next = generator
+                .builder
+                .build_int_add(index, size.const_int(1, false), "next")?;
+            generator.builder.build_store(at, next)?;
+            let held = generator.builder.build_load(llvm, place, "held")?;
+            let other = generator.builder.build_load(llvm, beside, "other")?;
+            let same = generator.equal(element, held, other, true)?;
+            let on = generator.context.append_basic_block(code, "on");
+            generator
+                .builder
+                .build_conditional_branch(same, on, differ)?;
+            generator.builder.position_at_end(on);
+            Ok(())
+        })?;
+        self.builder.build_return(Some(&answer.const_all_ones()))?;
+        if let Some(outside) = outside {
+            self.builder.position_at_end(outside);
+        }
+        Ok(code)
+    }
+
     /// Runs `each` on the place of each of the `length` elements of the
     /// type `element` that start at `elements`.
     pub(super) fn over_elements(

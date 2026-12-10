@@ -263,6 +263,13 @@ pub(super) struct Generator<'ctx, 'p> {
     /// type: to hold each once more, and to let go of each.
     // types #arrays-map-and-set
     pub element_code: HashMap<(Array, bool), FunctionValue<'ctx>>,
+    /// The code that compares two runs of elements of each array type.
+    // objects #equality
+    pub equal_code: HashMap<Array, FunctionValue<'ctx>>,
+    /// The code that gives the hash of a run of elements of each array
+    /// type.
+    // types #arrays-map-and-set
+    pub hash_code: HashMap<Array, FunctionValue<'ctx>>,
     /// What the function being written returns.
     pub returning: Type,
     /// In a constructor, the place and the type of the object it makes.
@@ -614,6 +621,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             made: HashMap::new(),
             armed: HashMap::new(),
             element_code: HashMap::new(),
+            equal_code: HashMap::new(),
+            hash_code: HashMap::new(),
             returning: Type::Void,
             making: None,
             module,

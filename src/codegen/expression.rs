@@ -590,9 +590,15 @@ impl<'ctx> Generator<'ctx, '_> {
                 let same = self.context.bool_type().const_int(u64::from(equal), false);
                 Ok(same)
             }
+            Type::Array(_) | Type::View(..) => {
+                let same = self.arrays_equal(ty, left, right)?;
+                if equal {
+                    Ok(same)
+                } else {
+                    self.builder.build_not(same, "differ")
+                }
+            }
             Type::Function(_)
-            | Type::Array(_)
-            | Type::View(..)
             | Type::Promise(_)
             | Type::Void
             | Type::Error
@@ -768,6 +774,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 };
                 self.value_called(id, function, args, None)
             }
+            // types #arrays-map-and-set
+            Expr::Member { object, .. } if self.types.is_hash(id) => {
+                Ok(Some(self.hash_called(*object)?))
+            }
             // objects #classes
             // types #arrays-map-and-set
             Expr::Member { object, name, .. }
@@ -775,10 +785,6 @@ impl<'ctx> Generator<'ctx, '_> {
                     && !self.types.methods_called().contains_key(&callee) =>
             {
                 self.array_method(id, *object, *name, args)
-            }
-            // types #arrays-map-and-set
-            Expr::Member { object, .. } if self.types.is_hash(id) => {
-                Ok(Some(self.hash_called(*object)?))
             }
             // types #a-part-of-an-array-is-a-view
             Expr::Member { object, name, .. }

@@ -387,6 +387,46 @@ impl Checker<'_> {
         true
     }
 
+    /// Reports `value` where a part of it, at any depth, is a function
+    /// or a promise, and it is compared: `===` compares what values
+    /// hold, and neither holds anything to compare. Returns whether it
+    /// has one.
+    // objects #equality
+    pub(super) fn not_with_function_in(&mut self, (id, ty): Side) -> bool {
+        if !self.function_in(ty) {
+            return false;
+        }
+        let described = self.described(ty);
+        self.diagnostics.push(Diagnostic::new(
+            ErrorName::InvalidOperand,
+            format!("a value that holds a function cannot be compared, and this is {described}"),
+            self.tree.expr_span(id),
+            format!("this is {described}"),
+        ));
+        true
+    }
+
+    /// Whether a value of the type `ty` is a function or a promise, or
+    /// holds one at any depth.
+    pub(super) fn function_in(&self, ty: Type) -> bool {
+        match self.resolve(ty) {
+            Type::Function(_) | Type::Promise(_) => true,
+            Type::Array(array) | Type::View(array, _) => {
+                self.function_in(self.arrays.element(array))
+            }
+            Type::Object(object) => {
+                let mut fields = self.objects.fields(object).iter();
+                fields.any(|field| self.function_in(field.ty))
+            }
+            Type::Optional(optional) => self.function_in(self.optionals.inner(optional)),
+            Type::Union(union) => {
+                let mut members = self.unions.members(union).iter();
+                members.any(|&member| self.function_in(member))
+            }
+            _ => false,
+        }
+    }
+
     /// Whether `variable` holds a function.
     pub(super) fn is_callback(&self, variable: VariableId) -> bool {
         matches!(self.variables.get(&variable), Some(Type::Function(_)))

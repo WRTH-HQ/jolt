@@ -84,21 +84,16 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the type is an array or has one in it.
-    pub(super) fn array_in(&self, ty: Type) -> bool {
-        match self.resolve(ty) {
-            Type::Array(_) | Type::View(..) => true,
-            Type::Object(object) => {
-                let mut fields = self.objects.fields(object).iter();
-                fields.any(|field| self.array_in(field.ty))
-            }
-            Type::Optional(optional) => self.array_in(self.optionals.inner(optional)),
-            Type::Union(union) => {
-                let mut members = self.unions.members(union).iter();
-                members.any(|&member| self.array_in(member))
-            }
-            _ => false,
+    /// The type that an array written at `id` is checked against where
+    /// it is compared with a value of the type `compared`: that type,
+    /// when it is an array, so that `[]` has elements of its type.
+    // objects #equality
+    pub(super) fn array_compared_with(&self, compared: Type, id: ExprId) -> Option<Type> {
+        if !matches!(self.tree.expr(id), Expr::Array(_)) {
+            return None;
         }
+        let compared = self.without_null(compared);
+        matches!(self.resolve(compared), Type::Array(_)).then_some(compared)
     }
 
     /// The type written as `T[]`, where `element` is the `T`.
@@ -486,10 +481,19 @@ impl Checker<'_> {
             }
             "includes" | "indexOf" | "lastIndexOf" => {
                 self.library_arguments(body, id, name, &[element], 0, args);
-                // types #arrays-map-and-set
-                if self.array_in(element) {
-                    let what = "comparing arrays, or values that hold one";
-                    return Some(self.unbuilt(name.span, what));
+                // objects #equality
+                if self.function_in(element) {
+                    let described = self.described(element);
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        format!(
+                            "`{text}` compares the elements, and a value that holds a function \
+                             cannot be compared: the elements are each {described}"
+                        ),
+                        name.span,
+                        "nothing to compare the elements by".to_owned(),
+                    ));
+                    return Some(Type::Error);
                 }
                 if text == "includes" {
                     Type::Boolean

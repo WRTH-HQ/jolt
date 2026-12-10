@@ -497,7 +497,10 @@ impl Checker<'_> {
             let left_ty = self.value(body, left);
             let compares = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual);
             let asked_for = compares
-                .then(|| self.object_compared_with(left_ty, right))
+                .then(|| {
+                    let as_object = self.object_compared_with(left_ty, right);
+                    as_object.or_else(|| self.array_compared_with(left_ty, right))
+                })
                 .flatten();
             (left_ty, self.value_for(body, right, asked_for))
         };
@@ -570,13 +573,9 @@ impl Checker<'_> {
                 // ownership #6
                 if self.not_for_function("compared", left)
                     || self.not_for_function("compared", right)
+                    || (!matches!(both, (Type::Null, _) | (_, Type::Null))
+                        && (self.not_with_function_in(left) || self.not_with_function_in(right)))
                 {
-                    // types #arrays-map-and-set
-                } else if !matches!(both, (Type::Null, _) | (_, Type::Null))
-                    && (self.array_in(both.0) || self.array_in(both.1))
-                {
-                    let span = self.tree.expr_span(left.0).to(self.tree.expr_span(right.0));
-                    self.unbuilt(span, "comparing arrays, or values that hold one");
                     // types #numbers
                 } else if self.search_compared_with_minus_one(left, right) {
                 } else if both.0.is_number() && both.1.is_number() {

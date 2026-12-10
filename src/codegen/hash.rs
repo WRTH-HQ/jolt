@@ -5,8 +5,10 @@
 
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue};
 
+use inkwell::module::Linkage;
+
 use crate::syntax::ExprId;
-use crate::types::Type;
+use crate::types::{Array, Type};
 
 use super::generator::{Built, Generator};
 
@@ -61,8 +63,12 @@ impl<'ctx> Generator<'ctx, '_> {
             Type::Optional(_) => self.optional_hash(ty, value),
             Type::Union(_) => self.union_hash(ty, value),
             Type::Null => Ok(word.const_zero()),
+            Type::Array(array) => {
+                let (first, length) = self.run_of(value, ty)?;
+                let code = self.hash_code_of(array)?;
+                self.hashed(code, &[first.into(), length.into()])
+            }
             Type::Function(_)
-            | Type::Array(_)
             | Type::View(..)
             | Type::Promise(_)
             | Type::Void
@@ -71,6 +77,53 @@ impl<'ctx> Generator<'ctx, '_> {
                 unreachable!("the checker gives a key a type that is compared")
             }
         }
+    }
+
+    /// The code that gives the hash of a run of elements of the type
+    /// `array`: made from how many there are and the hash of each in
+    /// order. It is made once for a type, before its body is written,
+    /// as the code that compares two runs is.
+    fn hash_code_of(&mut self, array: Array) -> Built<FunctionValue<'ctx>> {
+        if let Some(&code) = self.hash_code.get(&array) {
+            return Ok(code);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let word = self.context.i64_type();
+        let ty = word.fn_type(&[pointer.into(), self.size_type.into()], false);
+        let code = self
+            .module
+            .add_function("jolt.elements.hash", ty, Some(Linkage::Internal));
+        self.hash_code.insert(array, code);
+        let outside = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(code, "entry");
+        self.builder.position_at_end(entry);
+        let param = |index| {
+            code.get_nth_param(index)
+                .expect("declared with this parameter")
+        };
+        let (first, length) = (param(0).into_pointer_value(), param(1).into_int_value());
+        let hash = self.room_of(word)?;
+        let count = self
+            .builder
+            .build_int_z_extend_or_bit_cast(length, word, "count")?;
+        self.builder.build_store(hash, count)?;
+        let element = self.types.element(array);
+        let llvm = self.llvm_type(element);
+        self.over_elements(first, length, element, |generator, place| {
+            let held = generator.builder.build_load(llvm, place, "held")?;
+            let part = generator.hash_of(element, held)?;
+            let so_far = generator.builder.build_load(word, hash, "so_far")?;
+            let both = [so_far.into(), part.into()];
+            let both = generator.hashed(generator.runtime.hash_both, &both)?;
+            generator.builder.build_store(hash, both)?;
+            Ok(())
+        })?;
+        let hash = self.builder.build_load(word, hash, "hash")?;
+        self.builder.build_return(Some(&hash))?;
+        if let Some(outside) = outside {
+            self.builder.position_at_end(outside);
+        }
+        Ok(code)
     }
 
     /// Calls `function` of the runtime, which gives a hash.
