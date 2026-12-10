@@ -791,6 +791,13 @@ interface Reading {
   ones its body adds.
 - `T[N]` is a fixed-size array stored inline with no heap allocation, for
   buffers and low-level work. See [low-level programming](low-level.md).
+- **`Map<K, V>` and `Set<T>` are there without an import**, made with
+  `new Map<string, number>()`, or with `new Map()` where the place the
+  map goes to says its types, as in `const seen: Set<string> = new Set()`.
+  A `Map` has `size`, `has`, `get`, `set`, `delete`, `clear`, `forEach`,
+  `keys` and `values`, and a `Set` has `size`, `has`, `add`, `delete`,
+  `clear`, `forEach` and `values`. `get` gives the value or `null`, and
+  `keys` and `values` give a new array.
 - `Map` and `Set` keep insertion order, as in JavaScript.
 - Keys are compared by contents, like `===`. Two objects with the same
   fields are the same key, where JavaScript would treat them as two. `NaN`
