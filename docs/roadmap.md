@@ -279,13 +279,14 @@ by a closure inside that function and not as a value to keep.
 Of the tasks, the checker reads `async` functions declared at the top of a
 file, `async` closures called by their name, `Promise<T>` and
 `Promise<T>?` on a parameter, a result or a variable, `await`, and `spawn`
-with a function written in place, a closure or a declared function. Not
+with a function written in place, a closure, a declared function or a
+function that a variable holds. Not
 built are `Promise.all` and the other ways to wait for several tasks, and
 with them rule B, which is about tasks that run at the same time: both
 wait for arrays. Not built either are an `async` function or closure used
 as a value or one that returns a borrow, a promise in a field, a function
 passed to a task that no `await` waits for, `spawn` with a function that a
-variable holds, a task whose function returns an object it uses from the
+call returns, a task whose function returns an object it uses from the
 code around it, and the error for a `Promise<T>?` that is not awaited on
 every path. Nothing runs a task: `jolt build` and `jolt run` say so for a
 file that has one.
