@@ -1,0 +1,11 @@
+// concurrency #A: two named tasks whose functions use one object
+type User = { name: string; age: number };
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const first = spawn(() => user.age);
+  // error: used-after-move
+  const second = spawn(() => user.age);
+  console.log(await first);
+  console.log(await second);
+}

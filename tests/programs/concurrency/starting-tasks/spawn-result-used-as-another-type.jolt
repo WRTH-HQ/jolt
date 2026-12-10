@@ -1,0 +1,6 @@
+// concurrency #starting-tasks: what an awaited `spawn` gives has the type its function returns
+async function main() {
+  // error: type-mismatch
+  const said: string = await spawn(() => 1);
+  console.log(said);
+}

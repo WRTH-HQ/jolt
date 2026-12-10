@@ -1,0 +1,10 @@
+// concurrency #starting-tasks: `spawn` with a function that takes a value
+function double(n: number): number {
+  return n * 2;
+}
+
+async function main() {
+  // error: type-mismatch
+  const worker = spawn(double);
+  await worker;
+}

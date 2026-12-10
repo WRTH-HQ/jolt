@@ -1,0 +1,14 @@
+// concurrency #A: a variable whose object was passed to a named task is free for a new object
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+async function main() {
+  let user: User = { name: "Ann", age: 3 };
+  const saving = save(user);
+  user = { name: "Bea", age: 4 };
+  await saving;
+  console.log(user.name);
+}

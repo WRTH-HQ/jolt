@@ -3011,3 +3011,178 @@ help: `await` it, or give it a name and `await` that
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #A
+#[test]
+fn a_named_task_takes_the_object_its_function_uses() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+async function main() {
+  const user: User = { name: \"Ann\", age: 3 };
+  const worker = spawn(() => {
+    user.age += 1;
+  });
+  console.log(user.age);
+  await worker;
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `user` is used after it moved into the task that `spawn` starts
+ --> main.jolt:8:15
+  |
+5 |   const worker = spawn(() => {
+  |                  ----- no `await` stands before this call, so its task keeps what the function uses
+  |                        ------- `user` moves here
+ ...
+8 |   console.log(user.age);
+  |               ^^^^^^^^ used after the move
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #A
+#[test]
+fn a_named_task_has_its_own_number_once_it_changes() {
+    let found = messages(
+        "\
+async function main() {
+  let done = 0;
+  const worker = spawn(() => {
+    done += 1;
+  });
+  console.log(done);
+  await worker;
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `done` is used after it moved into the task that `spawn` starts
+ --> main.jolt:6:15
+  |
+3 |   const worker = spawn(() => {
+  |                  ----- no `await` stands before this call, so its task keeps what the function uses
+  |                        ------- `done` moves here
+ ...
+6 |   console.log(done);
+  |               ^^^^ used after the move
+  |
+help: the task has its own `done` from here: have it return the value, or keep a copy in a `const` before the task starts
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #A
+#[test]
+fn a_variable_a_task_took_is_not_given_a_new_value() {
+    let found = messages(
+        "\
+async function main() {
+  let label = \"first\";
+  const worker = spawn(() => {
+    console.log(label);
+  });
+  label = \"second\";
+  await worker;
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `label` is given a new value after it moved into the task that `spawn` starts
+ --> main.jolt:6:3
+  |
+3 |   const worker = spawn(() => {
+  |                  ----- no `await` stands before this call, so its task keeps what the function uses
+  |                        ------- `label` moves here
+ ...
+6 |   label = \"second\";
+  |   ^^^^^ given a new value after the move
+  |
+help: the task's function uses the variable `label`, so the variable is the task's from here: give the new value to another variable
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn spawn_is_passed_one_function() {
+    let found = messages(
+        "\
+async function main() {
+  const worker = spawn();
+  await worker;
+}
+",
+    );
+    let expected = "\
+error[wrong-argument-count]: `spawn` takes 1 argument, and none is given
+ --> main.jolt:2:24
+  |
+2 |   const worker = spawn();
+  |                        ^ the function to run is missing
+  |
+help: pass the code of the task as one function, as in `spawn(() => work())`
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn spawn_is_passed_a_function_and_not_a_call() {
+    let found = messages(
+        "\
+function resize(width: number): number {
+  return width / 2;
+}
+
+async function main() {
+  const small = spawn(resize(640));
+  console.log(await small);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `spawn` starts a task with a function, and this is a `number`
+ --> main.jolt:6:23
+  |
+6 |   const small = spawn(resize(640));
+  |                       ^^^^^^^^^^^ this is a `number`
+  |
+help: to run this call in the task, write it as a function
+  |
+6 |   const small = spawn(() => resize(640));
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn spawn_passes_nothing_to_its_function() {
+    let found = messages(
+        "\
+function resize(width: number): number {
+  return width / 2;
+}
+
+async function main() {
+  const small = spawn(resize);
+  console.log(await small);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `spawn` passes nothing to the function it runs, and this function takes 1 parameter
+ --> main.jolt:6:23
+  |
+1 | function resize(width: number): number {
+  |          ------ `resize` is declared with 1 parameter
+ ...
+6 |   const small = spawn(resize);
+  |                       ^^^^^^ this takes a value that the task has no way to get
+  |
+help: call it in a function that takes nothing, as in `spawn(() => resize(...))`
+";
+    assert_eq!(found, expected);
+}

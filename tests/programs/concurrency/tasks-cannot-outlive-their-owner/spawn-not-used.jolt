@@ -1,0 +1,9 @@
+// concurrency #tasks-cannot-outlive-their-owner: `spawn` as a statement of its own
+function work(): void {
+  console.log("working");
+}
+
+async function main() {
+  // error: unused-promise
+  spawn(work);
+}

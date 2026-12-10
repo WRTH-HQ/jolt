@@ -1,0 +1,10 @@
+// concurrency #A: a number that a named task changes is the task's own
+async function main() {
+  let done = 0;
+  const worker = spawn(() => {
+    done += 1;
+  });
+  // error: used-after-move
+  console.log(done);
+  await worker;
+}

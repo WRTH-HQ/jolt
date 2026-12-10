@@ -1,0 +1,13 @@
+// concurrency #A: a closure is called after a named task took what it uses
+type User = { name: string; age: number };
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const grow = () => {
+    user.age += 1;
+  };
+  const worker = spawn(grow);
+  // error: used-after-move
+  grow();
+  await worker;
+}

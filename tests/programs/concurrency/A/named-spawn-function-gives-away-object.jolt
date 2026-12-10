@@ -1,0 +1,13 @@
+// concurrency #A: the function of a named task gives away an object it uses, since a task runs it once
+type User = { name: string; age: number };
+type Store = { latest: User };
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const store: Store = { latest: { name: "Bea", age: 4 } };
+  const worker = spawn(() => {
+    store.latest = user;
+    console.log(store.latest.name);
+  });
+  await worker;
+}

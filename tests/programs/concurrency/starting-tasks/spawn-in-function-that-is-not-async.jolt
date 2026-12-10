@@ -1,0 +1,8 @@
+// concurrency #starting-tasks: `spawn` starts a task from a function that is not `async`
+function start(): Promise<number> {
+  return spawn(() => 1);
+}
+
+async function main() {
+  console.log(await start());
+}

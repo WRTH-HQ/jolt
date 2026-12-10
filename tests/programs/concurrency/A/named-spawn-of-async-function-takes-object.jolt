@@ -1,0 +1,16 @@
+// concurrency #A: a named task started with an `async` function owns the object the function uses
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const worker = spawn(async () => {
+    await save(user);
+  });
+  // error: used-after-move
+  console.log(user.name);
+  await worker;
+}

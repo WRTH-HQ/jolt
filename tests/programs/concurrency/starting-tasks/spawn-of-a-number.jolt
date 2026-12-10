@@ -1,0 +1,6 @@
+// concurrency #starting-tasks: `spawn` with a value that is no function
+async function main() {
+  // error: type-mismatch
+  const worker = spawn(3);
+  await worker;
+}

@@ -1,0 +1,10 @@
+// concurrency #starting-tasks: `spawn` with two functions
+function work(): number {
+  return 1;
+}
+
+async function main() {
+  // error: wrong-argument-count
+  const worker = spawn(work, work);
+  await worker;
+}
