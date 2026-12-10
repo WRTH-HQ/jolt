@@ -400,10 +400,12 @@ impl Lowering<'_> {
                 operand,
             } => match self.tree.expr(*operand) {
                 Expr::Call { callee, args, .. } => {
-                    match self.names.spawned(self.tree, *callee, args) {
+                    let is_spawn = self.names.is_spawn(self.tree, *callee);
+                    match (self.names.spawned(self.tree, *callee, args), &args[..]) {
                         // The function runs once, as if it were called here.
-                        Some(function) => self.call_of(args[0].value, Some(function), &[]),
-                        None => self.lending_call(*callee, args),
+                        (Some(function), _) => self.call_of(args[0].value, Some(function), &[]),
+                        (None, [held]) if is_spawn => self.lending_call(held.value, &[]),
+                        (None, _) => self.lending_call(*callee, args),
                     };
                 }
                 _ => self.taken(*operand, Taker::Await),
@@ -581,6 +583,11 @@ impl Lowering<'_> {
                 self.step(Step::Take { path, at, into });
             }
             self.flow.started.push((at, function));
+            return None;
+        }
+        // The task keeps a function that a variable holds.
+        if let ([held], true) = (args, self.names.is_spawn(self.tree, callee)) {
+            self.taken(held.value, Taker::Task { started });
             return None;
         }
         let called = self.names.function_called(callee);

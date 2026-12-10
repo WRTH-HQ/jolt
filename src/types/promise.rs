@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::names::{GlobalType, TypeDefinition};
+use crate::names::{Definition, GlobalType, TypeDefinition};
 use crate::source::Span;
 use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, TypeId};
 
@@ -339,11 +339,14 @@ impl Checker<'_> {
             return self.unbuilt(self.tree.expr_span(value), "arguments spread from an array");
         }
         let Some(function) = self.names.function_passed(self.tree, value) else {
-            self.not_a_task(body, value);
-            return Type::Error;
+            let promise = self.spawned_with_held(body, id, value);
+            if let Some(name) = self.names.result(id) {
+                self.variables.insert(name, promise);
+            }
+            return promise;
         };
         if !self.tree.function(function).params.is_empty() {
-            self.task_takes_nothing(value, function);
+            self.task_takes_nothing(value, Some(function));
             return Type::Error;
         }
         if let Expr::Function(_) = self.tree.expr(value) {
@@ -368,6 +371,38 @@ impl Checker<'_> {
             self.variables.insert(name, promise);
         }
         promise
+    }
+
+    /// The type of the call `id`, which passes `spawn` the `value`, where
+    /// that is no function of the file: a promise of what the function
+    /// gives that a variable holds. Awaited there, the function is
+    /// called; anywhere else the task keeps it, and a function that was
+    /// only lent cannot be kept.
+    // concurrency #A
+    fn spawned_with_held(&mut self, body: &mut Body, id: ExprId, value: ExprId) -> Type {
+        let held = match self.names.definition(value) {
+            Some(Definition::Variable(variable)) if self.is_callback(variable) => variable,
+            _ => {
+                self.not_a_task(body, value);
+                return Type::Error;
+            }
+        };
+        let Type::Function(callable) = self.variables[&held] else {
+            unreachable!("a variable that holds a function has a function type");
+        };
+        if !self.callables.get(callable).params.is_empty() {
+            self.task_takes_nothing(value, None);
+            return Type::Error;
+        }
+        let result = if self.awaited_calls.contains(&id) {
+            self.exprs.insert(value, Type::Function(callable));
+            self.call_callback(body, self.tree.expr_span(value), held, callable, &[])
+        } else if self.value(body, value) == Type::Error {
+            Type::Error
+        } else {
+            self.callables.get(callable).result
+        };
+        self.promise(result)
     }
 
     fn spawn_takes_one(&mut self, span: Span, args: &[Argument]) {
@@ -408,10 +443,7 @@ impl Checker<'_> {
         match self.resolve(found) {
             Type::Error => {}
             Type::Function(_) => {
-                self.unbuilt(
-                    span,
-                    "starting a task with a function that a variable holds",
-                );
+                self.unbuilt(span, "starting a task with a function that a call returns");
             }
             found => {
                 let described = self.described(found);
@@ -437,11 +469,20 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports `function`, which `value` passes to `spawn` and which
-    /// takes parameters: nothing is passed to the function of a task.
-    fn task_takes_nothing(&mut self, value: ExprId, function: FunctionId) {
-        let params = &self.tree.function(function).params;
-        let count = match params.len() {
+    /// Reports the function that `value` passes to `spawn`, which takes
+    /// parameters: nothing is passed to the function of a task. It is
+    /// `function` when it is one of the file, and one that a variable
+    /// holds when not.
+    fn task_takes_nothing(&mut self, value: ExprId, function: Option<FunctionId>) {
+        let params = match (function, self.names.definition(value)) {
+            (Some(function), _) => self.tree.function(function).params.len(),
+            (None, Some(Definition::Variable(held))) => match self.variables[&held] {
+                Type::Function(callable) => self.callables.get(callable).params.len(),
+                _ => unreachable!("the variable holds a function"),
+            },
+            (None, _) => unreachable!("a function that is held has a name"),
+        };
+        let count = match params {
             1 => "1 parameter".to_owned(),
             count => format!("{count} parameters"),
         };
@@ -454,12 +495,16 @@ impl Checker<'_> {
         let diagnostic = match self.tree.expr(value) {
             Expr::Name(name) => {
                 let name = self.tree.text(*name);
-                let declared = format!("`{name}` is declared with {count}");
-                diagnostic
-                    .with_secondary(self.function_span(function), declared)
-                    .with_help(format!(
-                        "call it in a function that takes nothing, as in `spawn(() => {name}(...))`"
-                    ))
+                let diagnostic = match function {
+                    Some(function) => {
+                        let declared = format!("`{name}` is declared with {count}");
+                        diagnostic.with_secondary(self.function_span(function), declared)
+                    }
+                    None => diagnostic,
+                };
+                diagnostic.with_help(format!(
+                    "call it in a function that takes nothing, as in `spawn(() => {name}(...))`"
+                ))
             }
             _ => diagnostic.with_help(
                 "a function written here uses the variables around it, so it needs no parameter"
