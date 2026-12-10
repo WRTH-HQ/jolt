@@ -872,8 +872,13 @@ interface Reading {
   map goes to says its types, as in `const seen: Set<string> = new Set()`.
   A `Map` has `size`, `has`, `get`, `set`, `delete`, `clear`, `forEach`,
   `keys` and `values`, and a `Set` has `size`, `has`, `add`, `delete`,
-  `clear`, `forEach` and `values`. `get` gives the value or `null`, and
-  `keys` and `values` give a new array.
+  `clear`, `forEach` and `values`. `get` gives the value or `null`.
+- **`keys()` and `values()` give [views](#a-part-of-an-array-is-a-view)**
+  of the keys and the values where the `Map` or the `Set` keeps them, in
+  the order they were added. Nothing is copied. While such a view is in
+  use, the collection cannot be changed: `set`, `add`, `delete` and
+  `clear` on it are the compile error `borrowed-while-changed`.
+  `map.keys().clone()` gives an array to keep.
 - `Map` and `Set` keep insertion order, as in JavaScript.
 - Keys are compared by contents, like `===`. Two objects with the same
   fields are the same key, where JavaScript would treat them as two. `NaN`
@@ -936,9 +941,12 @@ total(numbers);                              // 15: an array is given as a view 
   cannot change in length, be given a new value or be moved: `push`,
   `pop`, `shift` and `unshift` on it are the compile error
   `borrowed-while-changed`, and so is passing it to a function that
-  changes it. An element of the array can be given a new value, and the
-  view shows it. A view made and used in one expression is in use until
-  all of the expression is worked out.
+  can change its length. An element of the array can be given a new
+  value, and the view shows it: `numbers[0] = 9`, `numbers.reverse()`,
+  `numbers.sort(compare)`, and a call that takes the array as a `mut`
+  view, which cannot change how many elements there are. A view made and
+  used in one expression is in use until all of the expression is worked
+  out.
 - **A view does not write.** `part[0] = 99` is the compile error
   `not-assignable`, whose help gives the two ways on: `.clone()` for an
   array of its own, or a [`mut` view](#a-mut-view-writes-to-the-array),
@@ -947,15 +955,37 @@ total(numbers);                              // 15: an array is given as a view 
   `for (const u of users.slice(0, 3)) u.seen = true`.
 - **A view is held by a `const` or a parameter, or used where it is
   made.** It cannot be stored: giving one to a `let`, a field or an
-  element, or returning one, is the compile error `moved-out-of-borrow`,
-  whose help offers `.clone()`. `View<T>` is written as the type of a
-  parameter or of a `const`, and anywhere else is the same error.
+  element is the compile error `moved-out-of-borrow`, whose help offers
+  `.clone()`. So is a view given where a `T[]` is asked for: returned
+  from a function whose result is a `T[]`, or passed to a parameter that
+  is one. `View<T>` is written as the type of a parameter, of a `const`
+  or of a result, and anywhere else is the same error.
+- **A function gives back a view of what it was passed.** Its result
+  type is written `View<T>`, and each `return` gives a view of a
+  parameter or of a part of one:
+
+  ```ts
+  function tail(numbers: number[]): View<number> {
+    return numbers.slice(1);
+  }
+  const rest = tail(numbers);     // borrows `numbers`, as `numbers.slice(1)` does
+  ```
+
+  The result borrows from the arguments it can be a view of, by [the
+  rule for a function that returns a borrow](ownership.md#rule-3-functions-can-return-a-borrow),
+  so `numbers` cannot change in length while `rest` is in use. A view of
+  an array the function made itself is the compile error
+  `view-outlives-array`: the array is freed when the function returns.
+  Its help is to return the array, or a copy of the part with
+  `.clone()`, as a `T[]`. A result is a view that does not write.
 - **A view of an array with no name cannot be kept past its statement.**
   In `const top = load().slice(0, 3)` the array that `load()` gives is
   freed when the statement ends, so nothing would be left to view: the
   compile error `view-of-unnamed-array`, with the two fixes, to name the
   array first or to add `.clone()`. Used in the statement that makes it, as in
-  `total(load().slice(0, 3))`, such a view is fine.
+  `total(load().slice(0, 3))`, such a view is fine. The same holds for
+  a view that a function gives back of an array with no name, as in
+  `const rest = tail(load())`.
 - **Where a `View<T>` is asked for, a `T[]` is given as it is**: a view
   of all of it.
 - **A view is printed as an array of its elements.**
