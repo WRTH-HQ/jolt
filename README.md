@@ -19,6 +19,7 @@ databases, drivers, runtimes.
 
 ```ts
 import { readFile, IoError } from "std/fs";
+import { args } from "std/os";
 
 type Entry = { word: string; count: number };
 
@@ -34,7 +35,7 @@ function countWords(text: string): Map<string, number> {
 }
 
 function main(): Result<void, IoError> {
-  const path = process.argv.at(2) ?? "README.md";
+  const path = args().at(0) ?? "README.md";
   const text = try readFile(path);
 
   const entries: Entry[] = [];
@@ -91,7 +92,7 @@ larger: no garbage collector runs, the file's memory is released the moment
 - `?.`, `??`, `!`, template literals, destructuring, spread
 - `import` / `export`, `for...of`, `if`, `switch`, `while`
 - `async` / `await`, `Promise.all`, `Promise.race`
-- `console.log`, `process.argv`, `test(...)` and `expect(...)`
+- `console.log`, `test(...)` and `expect(...)`
 
 ## What is different
 

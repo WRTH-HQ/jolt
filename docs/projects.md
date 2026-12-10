@@ -173,9 +173,10 @@ needs it, or wrapped in a `Shared<T>` and handed out.
 
 ```ts
 import { readFile, IoError } from "std/fs";
+import { args } from "std/os";
 
 function main(): Result<void, IoError> {
-  const path = process.argv.at(2) ?? "README.md";
+  const path = args().at(0) ?? "README.md";
   const text = try readFile(path);
   console.log(`${text.byteLength} bytes`);
   return Ok();
@@ -212,16 +213,29 @@ error output, where `console.log` writes it to its output. `console.info`
 and `console.debug` write it where `console.log` does. All four take what
 `console.log` takes, under the same rules.
 
-`console`, `process.argv`, `process.env` and `process.exit` are available
-in the application's own code without an import, as in Node. A dependency
-needs a permission to use them. See
+`console`, `process.env` and `process.exit` are available in the
+application's own code without an import. A dependency needs a permission
+to use them. See
 [what a dependency is allowed to do](#what-a-dependency-is-allowed-to-do).
 
-`process.argv` is an array of strings with what the program was started
-with. As in Node, the first two are not arguments: `process.argv[0]` is
-`jolt` and `process.argv[1]` is the program, so what was written after the
-program's name starts at `process.argv[2]`, and `process.argv.slice(2)`
-is the arguments alone.
+The arguments of a program come from `std/os`:
+
+```ts
+import { args, program } from "std/os";
+
+function main() {
+  const given = args();           // what was written after the program's name
+  console.log(given.length, given.at(0) ?? "no argument", program());
+}
+```
+
+- `args()` gives what was written after the program's name when it was
+  started, as an array of strings, and nothing else: the first argument is
+  `args()[0]`. Each call makes the array, so a program calls it once and
+  keeps what it gives.
+- `program()` gives the path the program was started by.
+- There is no `process.argv`. It is the compile error `unknown-member`,
+  whose help names `args()`.
 
 `process.exit(code)` ends the program at once with that exit code, or
 with 0 when it is given none, as in Node, and runs no cleanup. Nothing
@@ -287,7 +301,7 @@ FAIL rejects text
 | `std/fs`       | Files and directories                                      |
 | `std/net`      | TCP and UDP sockets                                        |
 | `std/time`     | Clocks, durations, `sleep`, `timeout`                      |
-| `std/os`       | Environment, signals, child processes                      |
+| `std/os`       | Arguments, environment, signals, child processes           |
 | `std/json`     | Parse into and print from typed values                     |
 | `std/test`     | `test`, `expect`                                           |
 | `std/mem`      | `Ptr`, allocators (`unsafe` packages only)                 |
@@ -351,7 +365,7 @@ more:
 | ---------- | --------------------------------------------------------- |
 | `fs`       | `std/fs`                                                  |
 | `net`      | `std/net`                                                 |
-| `os`       | `std/os`, `process.argv`, `process.env`, `process.exit`   |
+| `os`       | `std/os`, `process.env`, `process.exit`                   |
 | `io`       | `console`, and reading standard input                     |
 | `unsafe`   | `unsafe` code and `std/mem`                               |
 
