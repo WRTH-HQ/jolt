@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.11
+
+`sort` takes a function that compares two elements, as in
+`numbers.sort((a, b) => a - b)`, for arrays of anything. Elements the
+function calls equal keep their order, as in JavaScript. A program can now
+put its results in the order it wants before it prints them.
+
+feat:
+- add sort with a function that compares (c88d997)
+
+test:
+- cover sort with a function that compares (4eb6d50)
+
+docs:
+- say how sort takes a function that compares (9420407)
+- mark sort with a comparator built (43c3c60)
+
 ## v0.4.10
 
 Tests are here: a `*.test.jolt` file calls `test(name, () => { ... })` at
