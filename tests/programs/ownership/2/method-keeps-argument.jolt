@@ -1,0 +1,31 @@
+// ownership #2: a method that stores its argument keeps it
+type User = { name: string; age: number };
+
+class Team {
+  lead: User;
+  size = 1;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  count(): number {
+    return this.size;
+  }
+
+  leader(): User {
+    return this.lead;
+  }
+
+  replace(lead: User): void {
+    this.lead = lead;
+  }
+}
+
+function main() {
+  const team = new Team({ name: "Ann", age: 3 });
+  const bea: User = { name: "Bea", age: 4 };
+  team.replace(bea);
+  // error: used-after-move
+  console.log(bea.name);
+}

@@ -1,0 +1,23 @@
+// objects #classes: a field is called as if it were a method
+class Counter {
+  private count = 0;
+  readonly label: string;
+
+  constructor(label: string) {
+    this.label = label + "!";
+  }
+
+  value(): number {
+    return this.count;
+  }
+
+  bump(by: number): void {
+    this.count += by;
+  }
+}
+
+function main() {
+  const clicks = new Counter("clicks");
+  // error: not-a-function
+  clicks.label();
+}

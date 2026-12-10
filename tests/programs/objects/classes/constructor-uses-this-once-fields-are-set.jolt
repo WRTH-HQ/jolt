@@ -1,0 +1,22 @@
+// objects #classes: a constructor uses `this` once every field has a value
+class Pair {
+  first: number;
+  second: number;
+  sum = 0;
+
+  constructor(first: number, second: number) {
+    this.first = first;
+    this.second = second;
+    this.sum = this.total();
+  }
+
+  total(): number {
+    return this.first + this.second;
+  }
+}
+
+function main() {
+  const pair = new Pair(1, 2);
+  // prints: 3
+  console.log(pair.sum);
+}

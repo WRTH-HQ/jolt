@@ -1,0 +1,15 @@
+// objects #classes: a closure written in a method uses the object the method was called on
+class Greeter {
+  greeting = "hello";
+
+  greet(name: string): string {
+    const said = () => this.greeting + " " + name;
+    return said();
+  }
+}
+
+function main() {
+  const greeter = new Greeter();
+  // prints: hello ada
+  console.log(greeter.greet("ada"));
+}

@@ -1,0 +1,31 @@
+// ownership #3: a method that returns a field of `this` returns a borrow of the object it was called on
+type User = { name: string; age: number };
+
+class Team {
+  lead: User;
+  size = 1;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  count(): number {
+    return this.size;
+  }
+
+  leader(): User {
+    return this.lead;
+  }
+
+  replace(lead: User): void {
+    this.lead = lead;
+  }
+}
+
+function main() {
+  const team = new Team({ name: "Ann", age: 3 });
+  const lead = team.leader();
+  lead.age += 1;
+  // prints: 4
+  console.log(team.lead.age);
+}

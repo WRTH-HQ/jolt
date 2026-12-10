@@ -1,0 +1,31 @@
+// ownership #5: a method that only reads its object is called while a name borrows a part of it
+type User = { name: string; age: number };
+
+class Team {
+  lead: User;
+  size = 1;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  count(): number {
+    return this.size;
+  }
+
+  leader(): User {
+    return this.lead;
+  }
+
+  replace(lead: User): void {
+    this.lead = lead;
+  }
+}
+
+function main() {
+  const team = new Team({ name: "Ann", age: 3 });
+  const lead = team.leader();
+  const size = team.count();
+  // prints: Ann 1
+  console.log(lead.name, size);
+}

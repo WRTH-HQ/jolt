@@ -3528,3 +3528,350 @@ error[type-mismatch]: expected a `(number) => string`, found a `(number) => numb
 ";
     assert_eq!(found, expected);
 }
+
+// objects #classes
+#[test]
+fn a_class_is_its_own_type() {
+    let found = messages(
+        "\
+class Meters {
+  value = 0;
+}
+
+class Feet {
+  value = 0;
+}
+
+function show(length: Meters): void {
+  console.log(length.value);
+}
+
+function main() {
+  const feet = new Feet();
+  show(feet);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `Meters`, found a `Feet`
+  --> main.jolt:15:8
+   |
+ 9 | function show(length: Meters): void {
+   |                       ------ `show` takes a `Meters` here
+  ...
+15 |   show(feet);
+   |        ^^^^ this is a `Feet`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_plain_object_is_no_object_of_a_class() {
+    let found = messages(
+        "\
+class Meters {
+  value = 0;
+}
+
+function show(length: Meters): void {
+  console.log(length.value);
+}
+
+function main() {
+  show({ value: 3 });
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `Meters`, found an object `{ value: number }`
+  --> main.jolt:10:8
+   |
+ 5 | function show(length: Meters): void {
+   |                       ------ `show` takes a `Meters` here
+  ...
+10 |   show({ value: 3 });
+   |        ^^^^^^^^^^^^ this is an object `{ value: number }`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_private_field_is_used_by_its_class_only() {
+    let found = messages(
+        "\
+class Counter {
+  private count = 0;
+  readonly label: string;
+
+  constructor(label: string) {
+    this.label = label + \"!\";
+  }
+
+  value(): number {
+    return this.count;
+  }
+
+  bump(by: number): void {
+    this.count += by;
+  }
+}
+
+function main() {
+  const clicks = new Counter(\"clicks\");
+  console.log(clicks.count);
+}
+",
+    );
+    let expected = "\
+error[private-member]: `count` is a private field of `Counter`
+  --> main.jolt:20:22
+   |
+20 |   console.log(clicks.count);
+   |                      ^^^^^ only the methods of `Counter` can use it
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_constructor_gives_every_field_a_value_first() {
+    let found = messages(
+        "\
+class Pair {
+  first: number;
+  second: number;
+
+  constructor(first: number) {
+    this.first = first;
+    this.second = this.first + 1;
+  }
+}
+
+function main() {
+  const pair = new Pair(1);
+  console.log(pair.second);
+}
+",
+    );
+    let expected = "\
+error[used-before-assigned]: `this` is used before its field `second` has a value
+ --> main.jolt:7:19
+  |
+7 |     this.second = this.first + 1;
+  |                   ^^^^ used here
+  |
+help: give `this.second` a value on every way to this line: until every field has one, a constructor only gives fields their values
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_constructor_ends_with_every_field_set() {
+    let found = messages(
+        "\
+class Pair {
+  first: number;
+  second: number;
+
+  constructor(first: number) {
+    this.first = first;
+    if (first > 0) {
+      this.second = first;
+    }
+  }
+}
+
+function main() {
+  const pair = new Pair(1);
+  console.log(pair.first);
+}
+",
+    );
+    let expected = "\
+error[missing-field]: the constructor can end without giving `second` a value
+  --> main.jolt:10:3
+   |
+10 |   }
+   |   ^ `this.second` may have no value here
+   |
+help: give `this.second` a value on every way through the constructor, or write one where the field is declared
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_class_with_no_constructor_writes_each_value() {
+    let found = messages(
+        "\
+class Point {
+  x = 0;
+  y: number;
+}
+
+function main() {
+  const point = new Point();
+  console.log(point.x);
+}
+",
+    );
+    let expected = "\
+error[missing-field]: nothing gives the field `y` of `Point` a value
+ --> main.jolt:3:3
+  |
+3 |   y: number;
+  |   ^^^^^^^^^^ this field has no value, and the class has no constructor
+  |
+help: write a value for it, as in `y = ...`, or give `Point` a constructor that sets it
+";
+    assert_eq!(found, expected);
+}
+
+// objects #classes
+#[test]
+fn a_method_is_one_the_class_has() {
+    let found = messages(
+        "\
+class Counter {
+  private count = 0;
+  readonly label: string;
+
+  constructor(label: string) {
+    this.label = label + \"!\";
+  }
+
+  value(): number {
+    return this.count;
+  }
+
+  bump(by: number): void {
+    this.count += by;
+  }
+}
+
+function main() {
+  const clicks = new Counter(\"clicks\");
+  clicks.reset();
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a `Counter` has no method `reset`
+  --> main.jolt:20:10
+   |
+20 |   clicks.reset();
+   |          ^^^^^ not a method of a `Counter`
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #5
+#[test]
+fn a_method_changes_its_object_while_it_is_borrowed() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+class Team {
+  lead: User;
+  size = 1;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  count(): number {
+    return this.size;
+  }
+
+  leader(): User {
+    return this.lead;
+  }
+
+  replace(lead: User): void {
+    this.lead = lead;
+  }
+}
+
+function main() {
+  const team = new Team({ name: \"Ann\", age: 3 });
+  const lead = team.leader();
+  team.replace({ name: \"Bea\", age: 4 });
+  console.log(lead.name);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `replace` changes `team`, while `lead` borrows from `team`
+  --> main.jolt:27:3
+   |
+26 |   const lead = team.leader();
+   |                ------------- `lead` borrows from `team` here
+27 |   team.replace({ name: \"Bea\", age: 4 });
+   |   ^^^^ the method is called on it here
+28 |   console.log(lead.name);
+   |               --------- `lead` is used here
+   |
+help: to keep `lead` apart from `team`, declare it with a copy
+   |
+26 |   const lead = team.leader().clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #2
+#[test]
+fn a_constructor_keeps_what_it_stores() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+class Team {
+  lead: User;
+  size = 1;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  count(): number {
+    return this.size;
+  }
+
+  leader(): User {
+    return this.lead;
+  }
+
+  replace(lead: User): void {
+    this.lead = lead;
+  }
+}
+
+function main() {
+  const ann: User = { name: \"Ann\", age: 3 };
+  const team = new Team(ann);
+  console.log(ann.name, team.count());
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `ann` is used after it moved into the constructor of `Team`
+  --> main.jolt:27:15
+   |
+ 8 |     this.lead = lead;
+   |                 ---- the constructor of `Team` keeps it here
+  ...
+26 |   const team = new Team(ann);
+   |                         --- `ann` moves here
+27 |   console.log(ann.name, team.count());
+   |               ^^^^^^^^ used after the move
+   |
+help: to keep `ann`, move a copy of it
+   |
+26 |   const team = new Team(ann.clone());
+";
+    assert_eq!(found, expected);
+}

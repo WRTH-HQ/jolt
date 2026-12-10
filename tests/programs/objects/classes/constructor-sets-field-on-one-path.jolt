@@ -1,0 +1,18 @@
+// objects #classes: a constructor gives a field a value on one path of two
+class Pair {
+  first: number;
+  second: number;
+
+  constructor(first: number) {
+    this.first = first;
+    if (first > 0) {
+      this.second = first;
+    }
+    // error: missing-field
+  }
+}
+
+function main() {
+  const pair = new Pair(1);
+  console.log(pair.first);
+}
