@@ -8,6 +8,7 @@ use inkwell::values::{
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 use crate::literal;
+use crate::source::Span;
 use crate::syntax::{Argument, BinaryOp, Expr, ExprId, Name, PatternId, StmtId};
 use crate::types::Type;
 
@@ -162,17 +163,71 @@ impl<'ctx> Generator<'ctx, '_> {
         self.finish(text)
     }
 
-    /// Writes `object.byteLength` for a string.
+    /// Writes `object.name` for a string: its size in bytes, or one of
+    /// its two ends as a position.
     // types #strings
-    pub(super) fn byte_length(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
+    pub(super) fn string_member(
+        &mut self,
+        object: ExprId,
+        name: Name,
+    ) -> Built<BasicValueEnum<'ctx>> {
         let string = self.value(object)?;
         let [_, length] = self.string_parts(string)?;
-        let number = self.context.f64_type();
-        let length =
-            self.builder
-                .build_unsigned_int_to_float(length.into_int_value(), number, "length")?;
+        let length = length.into_int_value();
         self.release(string, Type::String)?;
-        Ok(length.into())
+        match self.tree.text(name.symbol) {
+            "start" => Ok(self.size_type.const_zero().into()),
+            "end" => Ok(length.into()),
+            _ => {
+                let number = self.context.f64_type();
+                let length = self
+                    .builder
+                    .build_unsigned_int_to_float(length, number, "length")?;
+                Ok(length.into())
+            }
+        }
+    }
+
+    /// Stops the program when `at` is no position in the string with
+    /// these `parts`. `method` is the method that takes it, in the call
+    /// at `span`.
+    // types #strings
+    fn checked_position(
+        &mut self,
+        parts: [BasicMetadataValueEnum<'ctx>; 2],
+        at: BasicValueEnum<'ctx>,
+        method: &str,
+        span: Span,
+    ) -> Built<()> {
+        let is_position = self.runtime.string_methods.is_position;
+        let args = [parts[0], parts[1], at.into()];
+        let call = self.builder.build_call(is_position, &args, "is_position")?;
+        let answer = call
+            .try_as_basic_value()
+            .expect_basic("`jolt_string_is_position` returns a byte");
+        let zero = self.context.i8_type().const_zero();
+        let fine = self.builder.build_int_compare(
+            IntPredicate::NE,
+            answer.into_int_value(),
+            zero,
+            "fine",
+        )?;
+        let what = format!("`{method}` was given a position that is not one of this string");
+        self.guard(fine, Bug::InvalidPosition, span, &what)
+    }
+
+    /// Calls a function of the runtime that gives a position, or the
+    /// highest number there is for none.
+    fn position_given(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[BasicMetadataValueEnum<'ctx>],
+    ) -> Built<IntValue<'ctx>> {
+        let call = self.builder.build_call(function, args, "position")?;
+        let position = call
+            .try_as_basic_value()
+            .expect_basic("the runtime gives a position");
+        Ok(position.into_int_value())
     }
 
     /// Writes the call `id` of `object.name(args)`, a method of a string.
@@ -203,6 +258,11 @@ impl<'ctx> Generator<'ctx, '_> {
             first,
             pad,
             replace,
+            index_of,
+            last_index_of,
+            slice,
+            char_at,
+            step,
             ..
         } = self.runtime.string_methods;
         let method = self.tree.text(name.symbol);
@@ -295,6 +355,57 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder.build_unconditional_branch(test)?;
                 self.builder.position_at_end(end);
                 self.builder.build_load(pointer, made, "pieces")?
+            }
+            ("indexOf" | "lastIndexOf", &[searched, ..]) => {
+                let [searched, searched_length] = self.string_parts(searched)?;
+                let found = match (method, given.get(1)) {
+                    ("lastIndexOf", _) => {
+                        let args = [start, length, searched, searched_length];
+                        self.position_given(last_index_of, &args)?
+                    }
+                    (_, from) => {
+                        let from = match from {
+                            Some(&from) => {
+                                self.checked_position([start, length], from, method, span)?;
+                                from
+                            }
+                            None => self.size_type.const_zero().into(),
+                        };
+                        let args = [start, length, searched, searched_length, from.into()];
+                        self.position_given(index_of, &args)?
+                    }
+                };
+                // The runtime gives the highest number there is when it
+                // finds nothing.
+                let optional = self.types.of(id);
+                let none = self.size_type.const_all_ones();
+                let is_found =
+                    self.builder
+                        .build_int_compare(IntPredicate::NE, found, none, "is_found")?;
+                let some = self.some(found.into(), optional)?;
+                self.builder
+                    .build_select(is_found, some, self.null(optional), "found")?
+            }
+            ("slice", &[from, ..]) => {
+                self.checked_position([start, length], from, method, span)?;
+                let to = match given.get(1) {
+                    Some(&to) => {
+                        self.checked_position([start, length], to, method, span)?;
+                        to.into()
+                    }
+                    None => length,
+                };
+                self.string_given(slice, &[start, length, from.into(), to])?
+            }
+            ("charAt", &[at]) => {
+                self.checked_position([start, length], at, method, span)?;
+                self.string_given(char_at, &[start, length, at.into()])?
+            }
+            ("next" | "prev", &[at]) => {
+                self.checked_position([start, length], at, method, span)?;
+                let back = flag(u64::from(method == "prev"));
+                let args = [start, length, at.into(), back];
+                self.position_given(step, &args)?.into()
             }
             _ => unreachable!("the checker accepts only the methods that are built"),
         };
@@ -518,6 +629,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 (writers.boolean, vec![value.into()])
             }
             Type::String => (writers.string, self.string_parts(value)?.to_vec()),
+            // A position inside a printed object is the number of bytes
+            // in front of it.
+            Type::StringPos => {
+                let widest = self.context.i64_type();
+                let value = value.into_int_value();
+                let value = self.builder.build_int_z_extend(value, widest, "wide")?;
+                (writers.unsigned, vec![value.into()])
+            }
             Type::StringSet(_) => {
                 let text = self.string_of_set(value)?;
                 return self.write(writers, before, text, Type::String);

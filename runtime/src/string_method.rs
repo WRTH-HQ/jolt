@@ -274,6 +274,133 @@ pub unsafe extern "C" fn jolt_string_replace(
     unsafe { result.write(string::new(replaced.as_bytes())) };
 }
 
+/// What a search gives in place of a position when it finds nothing.
+const NOT_FOUND: usize = usize::MAX;
+
+/// Whether `at` is a position in the string: the start of one of its
+/// characters, or its end.
+///
+/// # Safety
+///
+/// `start` must be a live string of `length` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_is_position(start: *const u8, length: usize, at: usize) -> u8 {
+    // SAFETY: the caller promises a live string of that length.
+    let text = unsafe { text(start, length) };
+    u8::from(text.is_char_boundary(at))
+}
+
+/// The position of the first `searched` in the string that starts at
+/// `from` or after it, or the highest number there is when there is none.
+///
+/// # Safety
+///
+/// `start` must be a live string of `length` bytes and `searched` one of
+/// `searched_length` bytes, and `from` a position in the first.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_index_of(
+    start: *const u8,
+    length: usize,
+    searched: *const u8,
+    searched_length: usize,
+    from: usize,
+) -> usize {
+    // SAFETY: the caller promises both are live strings of those lengths.
+    let (text, searched) = unsafe { (text(start, length), text(searched, searched_length)) };
+    let found = text[from..].find(searched);
+    found.map_or(NOT_FOUND, |found| from + found)
+}
+
+/// The position of the last `searched` in the string, or the highest
+/// number there is when there is none.
+///
+/// # Safety
+///
+/// `start` must be a live string of `length` bytes and `searched` one of
+/// `searched_length` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_last_index_of(
+    start: *const u8,
+    length: usize,
+    searched: *const u8,
+    searched_length: usize,
+) -> usize {
+    // SAFETY: the caller promises both are live strings of those lengths.
+    let (text, searched) = unsafe { (text(start, length), text(searched, searched_length)) };
+    text.rfind(searched).unwrap_or(NOT_FOUND)
+}
+
+/// Writes the part of the string from `from` up to `to` to `result`: no
+/// characters when `to` is not after `from`.
+///
+/// # Safety
+///
+/// `start` must be a live string of `length` bytes, `from` and `to`
+/// positions in it, and `result` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_slice(
+    start: *const u8,
+    length: usize,
+    from: usize,
+    to: usize,
+    result: *mut JoltString,
+) {
+    // SAFETY: the caller promises a live string of that length.
+    let text = unsafe { text(start, length) };
+    let part = text.get(from..to).unwrap_or("");
+    // SAFETY: the caller promises a live string and a writable `result`.
+    unsafe { result.write(part_of(start, length, part)) };
+}
+
+/// Writes the character at `at` to `result`, or a string of no characters
+/// when `at` is the end of the string.
+///
+/// # Safety
+///
+/// `start` must be a live string of `length` bytes, `at` a position in
+/// it, and `result` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_char_at(
+    start: *const u8,
+    length: usize,
+    at: usize,
+    result: *mut JoltString,
+) {
+    // SAFETY: the caller promises a live string of that length.
+    let text = unsafe { text(start, length) };
+    let found = match text[at..].chars().next() {
+        Some(character) => string::character(character),
+        None => string::new(&[]),
+    };
+    // SAFETY: the caller promises `result` is writable.
+    unsafe { result.write(found) };
+}
+
+/// The position one character after `at`, or one before it when `back` is
+/// not 0. The ends of the string stay where they are.
+///
+/// # Safety
+///
+/// `start` must be a live string of `length` bytes and `at` a position
+/// in it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_string_step(
+    start: *const u8,
+    length: usize,
+    at: usize,
+    back: u8,
+) -> usize {
+    // SAFETY: the caller promises a live string of that length.
+    let text = unsafe { text(start, length) };
+    if back == 0 {
+        let after = text[at..].chars().next();
+        after.map_or(at, |character| at + character.len_utf8())
+    } else {
+        let before = text[..at].chars().next_back();
+        before.map_or(at, |character| at - character.len_utf8())
+    }
+}
+
 /// Where [`jolt_string_split_next`] has no piece left to give.
 const DONE: usize = usize::MAX;
 

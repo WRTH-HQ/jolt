@@ -48,7 +48,8 @@ pub use string::{
     jolt_text_new,
 };
 pub use string_method::{
-    jolt_string_cased, jolt_string_ends_with, jolt_string_first, jolt_string_includes,
-    jolt_string_pad, jolt_string_repeat, jolt_string_replace, jolt_string_split_next,
-    jolt_string_starts_with, jolt_string_trim,
+    jolt_string_cased, jolt_string_char_at, jolt_string_ends_with, jolt_string_first,
+    jolt_string_includes, jolt_string_index_of, jolt_string_is_position, jolt_string_last_index_of,
+    jolt_string_pad, jolt_string_repeat, jolt_string_replace, jolt_string_slice,
+    jolt_string_split_next, jolt_string_starts_with, jolt_string_step, jolt_string_trim,
 };

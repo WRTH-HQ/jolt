@@ -135,6 +135,12 @@ impl Checker<'_> {
             let help = "`as f32` converts it to the nearest `f32`";
             diagnostic = diagnostic.with_help(help.to_owned());
         }
+        // types #strings
+        if expected == Type::StringPos && found.is_number() && found != Type::Error {
+            let help = "a position in a string is not a number: `indexOf` gives one, and so \
+                        do `start`, `end`, `next` and `prev`";
+            diagnostic = diagnostic.with_help(help.to_owned());
+        }
         // types #optional
         let takes_null = matches!(expected, Type::Optional(_) | Type::Null);
         match found {
@@ -501,7 +507,13 @@ impl Checker<'_> {
                 // types #union-types
                 let both = (self.as_string(left), self.as_string(right));
                 // types #strings
-                if matches!(both, (Type::String, _) | (_, Type::String)) {
+                if matches!(both, (Type::StringPos, _) | (_, Type::StringPos)) {
+                    let known = both.0 != Type::Error && both.1 != Type::Error;
+                    if both.0 != both.1 && known {
+                        let rule = format!("`{}` compares two positions in a string", op.text());
+                        self.two_types(&rule, left, right);
+                    }
+                } else if matches!(both, (Type::String, _) | (_, Type::String)) {
                     let known = both.0 != Type::Error && both.1 != Type::Error;
                     if both.0 != both.1 && known {
                         let rule = format!("`{}` compares two numbers or two strings", op.text());
@@ -578,7 +590,13 @@ impl Checker<'_> {
             self.tree.expr_span(id),
             format!("this is {}", self.described(ty)),
         );
-        let diagnostic = self.with_typeof_help(diagnostic, id, ty, Type::Number);
+        let mut diagnostic = self.with_typeof_help(diagnostic, id, ty, Type::Number);
+        // types #strings
+        if ty == Type::StringPos {
+            let help = "`next` and `prev` move a position by one character, as in \
+                        `text.next(at)`";
+            diagnostic = diagnostic.with_help(help.to_owned());
+        }
         self.diagnostics.push(diagnostic);
         false
     }
@@ -635,6 +653,7 @@ impl Checker<'_> {
             Type::String => "\"\"",
             Type::Optional(_) => "null",
             Type::Boolean
+            | Type::StringPos
             | Type::Object(_)
             | Type::Array(_)
             | Type::StringSet(_)
@@ -1506,6 +1525,23 @@ impl Checker<'_> {
             let ty = self.value(body, argument.value);
             // ownership #6
             self.not_for_function("printed", (argument.value, ty));
+            // types #strings
+            let printed = self.without_null(ty);
+            if self.resolve(printed) == Type::StringPos {
+                let described = self.described(ty);
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        format!("a position in a string has no text, and this is {described}"),
+                        span,
+                        format!("this is {described}"),
+                    )
+                    .with_help(
+                        "`slice` gives the text from a position on, as in `text.slice(at)`"
+                            .to_owned(),
+                    ),
+                );
+            }
         }
         if let [first, _, ..] = args {
             self.no_format_in_log(method, first.value);

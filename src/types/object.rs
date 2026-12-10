@@ -1265,6 +1265,7 @@ impl Checker<'_> {
             Type::Integer(integer) => integer.name().to_owned(),
             Type::Boolean => "boolean".to_owned(),
             Type::String => "string".to_owned(),
+            Type::StringPos => "StringPos".to_owned(),
             Type::Void => "void".to_owned(),
             Type::Null => "null".to_owned(),
             Type::StringSet(set) => self.string_set_text(set),

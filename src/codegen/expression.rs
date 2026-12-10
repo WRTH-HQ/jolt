@@ -188,8 +188,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.array_length(*object)?
             }
             // types #strings
-            Expr::Member { object, .. } if self.types.used_as(*object) == Type::String => {
-                self.byte_length(*object)?
+            Expr::Member { object, name, .. } if self.types.used_as(*object) == Type::String => {
+                self.string_member(*object, *name)?
             }
             Expr::Array(elements) => self.array_written(id, elements)?,
             Expr::Index { .. } => {
@@ -396,6 +396,21 @@ impl<'ctx> Generator<'ctx, '_> {
             let (left, right) = (left.into_int_value(), right.into_int_value());
             return self.integer_operator(op, written, integer, left, right, span);
         }
+        // types #strings
+        if ty == Type::StringPos {
+            let predicate = match op {
+                BinaryOp::Less => IntPredicate::ULT,
+                BinaryOp::Greater => IntPredicate::UGT,
+                BinaryOp::LessEqual => IntPredicate::ULE,
+                BinaryOp::GreaterEqual => IntPredicate::UGE,
+                _ => unreachable!("the checker reports this operator on positions"),
+            };
+            let (left, right) = (left.into_int_value(), right.into_int_value());
+            let compared = self
+                .builder
+                .build_int_compare(predicate, left, right, "compared")?;
+            return Ok(compared.into());
+        }
         if ty == Type::String {
             return Ok(self.ordered(op, left, right)?.into());
         }
@@ -494,7 +509,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_float_compare(predicate, left, right, "equal")
             }
-            Type::Boolean | Type::Integer(_) | Type::StringSet(_) => {
+            Type::Boolean | Type::Integer(_) | Type::StringSet(_) | Type::StringPos => {
                 let predicate = if equal {
                     IntPredicate::EQ
                 } else {

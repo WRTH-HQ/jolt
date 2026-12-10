@@ -140,6 +140,12 @@ pub(super) struct StringMethods<'ctx> {
     pub pad: FunctionValue<'ctx>,
     pub replace: FunctionValue<'ctx>,
     pub split_next: FunctionValue<'ctx>,
+    pub is_position: FunctionValue<'ctx>,
+    pub index_of: FunctionValue<'ctx>,
+    pub last_index_of: FunctionValue<'ctx>,
+    pub slice: FunctionValue<'ctx>,
+    pub char_at: FunctionValue<'ctx>,
+    pub step: FunctionValue<'ctx>,
 }
 
 /// A group of the runtime's functions that do one thing with the text of a
@@ -276,6 +282,11 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 declare(name, nothing.fn_type(&params, false))
             };
             let asking = |name: &str| declare(name, byte.fn_type(&two_strings, false));
+            let at = BasicMetadataTypeEnum::from(size_type);
+            let searching = |name: &str, after: &[BasicMetadataTypeEnum<'ctx>]| {
+                let params = [&two_strings[..], after].concat();
+                declare(name, size_type.fn_type(&params, false))
+            };
             StringMethods {
                 includes: asking("jolt_string_includes"),
                 starts_with: asking("jolt_string_starts_with"),
@@ -297,6 +308,18 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                         size_type.into(),
                         byte.into(),
                     ],
+                ),
+                is_position: declare(
+                    "jolt_string_is_position",
+                    byte.fn_type(&[pointer.into(), size_type.into(), at], false),
+                ),
+                index_of: searching("jolt_string_index_of", &[at]),
+                last_index_of: searching("jolt_string_last_index_of", &[]),
+                slice: giving("jolt_string_slice", &[at, at]),
+                char_at: giving("jolt_string_char_at", &[at]),
+                step: declare(
+                    "jolt_string_step",
+                    size_type.fn_type(&[pointer.into(), size_type.into(), at, byte.into()], false),
                 ),
                 split_next: declare(
                     "jolt_string_split_next",
@@ -512,6 +535,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Integer(integer) => self.integer_type(integer).into(),
             Type::Boolean => self.context.bool_type().into(),
             Type::String => self.string_type.into(),
+            // types #strings
+            Type::StringPos => self.size_type.into(),
             Type::Object(object) => self.object_type(object).into(),
             // types #arrays-map-and-set
             Type::Array(_) => self.context.ptr_type(AddressSpace::default()).into(),

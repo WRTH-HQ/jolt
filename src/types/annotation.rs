@@ -61,6 +61,8 @@ impl Checker<'_> {
                         Some(integer) => Type::Integer(integer),
                         None => Type::F32,
                     },
+                    // types #strings
+                    GlobalType::Library if text == "StringPos" => Type::StringPos,
                     // errors #returning-a-result
                     GlobalType::Library if text == "Result" => return self.result_type(id),
                     GlobalType::Never | GlobalType::Library => {

@@ -139,7 +139,7 @@ impl Checker<'_> {
                 );
                 Type::Error
             }
-            "start" | "end" => self.unbuilt(name.span, "positions in a string"),
+            "start" | "end" => Type::StringPos,
             _ => {
                 self.diagnostics.push(Diagnostic::new(
                     ErrorName::UnknownMember,
@@ -167,7 +167,7 @@ impl Checker<'_> {
             return None;
         }
         let text = self.tree.text(name.symbol);
-        let (string, number) = (Type::String, Type::Number);
+        let (string, number, position) = (Type::String, Type::Number, Type::StringPos);
         // What the method takes, how many of the last of those may be
         // left out, and what it gives.
         let (params, optional, result): (&[Type], usize, Type) = match text {
@@ -177,6 +177,11 @@ impl Checker<'_> {
             "padStart" | "padEnd" => (&[number, string], 1, string),
             "replace" | "replaceAll" => (&[string, string], 0, string),
             "split" => (&[string], 0, self.array_of(string)),
+            "indexOf" => (&[string, position], 1, self.optional(position)),
+            "lastIndexOf" => (&[string], 0, self.optional(position)),
+            "slice" => (&[position, position], 1, string),
+            "charAt" => (&[position], 0, string),
+            "next" | "prev" => (&[position], 0, position),
             _ => {
                 for argument in args {
                     self.value(body, argument.value);
@@ -195,15 +200,17 @@ impl Checker<'_> {
     /// yet or at all.
     fn no_string_method(&mut self, name: Name) -> Type {
         let text = self.tree.text(name.symbol);
-        if let "indexOf" | "lastIndexOf" | "slice" | "charAt" | "next" | "prev" = text {
-            return self.unbuilt(name.span, "positions in a string");
-        }
-        self.diagnostics.push(Diagnostic::new(
+        let mut diagnostic = Diagnostic::new(
             ErrorName::UnknownMember,
             format!("a string has no method `{text}`"),
             name.span,
             "not a method of a string".to_owned(),
-        ));
+        );
+        if let "substring" | "substr" = text {
+            let help = "`slice` gives a part of a string, between two positions in it";
+            diagnostic = diagnostic.with_help(help.to_owned());
+        }
+        self.diagnostics.push(diagnostic);
         Type::Error
     }
 
@@ -297,7 +304,10 @@ impl Checker<'_> {
         let mut ty = Type::String;
         for &(id, part) in parts {
             let part = self.resolve(part);
-            let has_text = !matches!(part, Type::Object(_) | Type::Optional(_) | Type::Null);
+            let has_text = !matches!(
+                part,
+                Type::Object(_) | Type::Optional(_) | Type::Null | Type::StringPos
+            );
             if has_text && !self.holds_object(part) {
                 continue;
             }

@@ -10,6 +10,10 @@ pub enum Type {
     Integer(Integer),
     Boolean,
     String,
+    /// A position in a string: the start of one of its characters, or
+    /// its end.
+    // types #strings
+    StringPos,
     /// An object with fixed fields. [`Types::fields`](super::Types::fields)
     /// lists them.
     Object(Object),
@@ -64,6 +68,7 @@ impl Type {
             Self::Integer(integer) => integer.described(),
             Self::Boolean => "a `boolean`",
             Self::String => "a `string`",
+            Self::StringPos => "a `StringPos`",
             Self::Object(_) => "an object",
             Self::Optional(_) => "a value that may be `null`",
             Self::Array(_) => "an array",
