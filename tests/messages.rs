@@ -589,31 +589,6 @@ help: to keep `ada`, move a copy of it
     assert_eq!(found, expected);
 }
 
-// roadmap #where-the-work-stands
-#[test]
-fn a_second_name_for_a_choice_between_two_named_objects_is_reported_once() {
-    let found = messages(
-        "\
-type Point = { x: number };
-
-function main() {
-  const a: Point = { x: 1 };
-  const b: Point = { x: 2 };
-  const chosen = a.x > 0 ? a : b;
-  console.log(chosen);
-}
-",
-    );
-    let expected = "\
-error[not-built-yet]: the compiler does not handle a second name for an object picked with `? :` or `??` yet
- --> main.jolt:6:18
-  |
-6 |   const chosen = a.x > 0 ? a : b;
-  |                  ^^^^^^^^^^^^^^^ not compiled by this version of `jolt`
-";
-    assert_eq!(found, expected);
-}
-
 // types #enums
 #[test]
 fn a_member_counted_past_the_largest_of_its_type_says_what_it_is() {
@@ -3286,6 +3261,177 @@ error[unused-promise]: `waiting` is not awaited or kept on every way through `ma
    |                         ------- `waiting` is awaited here, on some ways only
    |
 help: `await` it, return it or store it, on every way through the code
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #1
+#[test]
+fn a_const_of_a_wider_type_owns_its_object() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function main() {
+  const ann: User = { name: \"Ann\", age: 3 };
+  const maybe: User? = ann;
+  console.log(ann.name);
+  console.log(maybe === null);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `ann` is used after it moved into `maybe`
+ --> main.jolt:6:15
+  |
+5 |   const maybe: User? = ann;
+  |                        --- `ann` moves here: `maybe` has a wider type, so it owns the object
+6 |   console.log(ann.name);
+  |               ^^^^^^^^ used after the move
+  |
+help: to keep `ann`, move a copy of it
+  |
+5 |   const maybe: User? = ann.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #1
+#[test]
+fn a_const_of_a_picked_object_owns_it() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+function main() {
+  const ann: User = { name: \"Ann\", age: 3 };
+  const bea: User = { name: \"Bea\", age: 4 };
+  const chosen = ann.age > 3 ? ann : bea;
+  console.log(chosen.name);
+  console.log(bea.name);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `bea` is used where it may have moved into `chosen`
+ --> main.jolt:8:15
+  |
+6 |   const chosen = ann.age > 3 ? ann : bea;
+  |                                      --- `bea` moves here, on one way to the use
+ ...
+8 |   console.log(bea.name);
+  |               ^^^^^^^^ used here
+  |
+help: to keep `bea`, move a copy of it
+  |
+6 |   const chosen = ann.age > 3 ? ann : bea.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #3
+#[test]
+fn a_parameter_is_kept_and_returned() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Store = { latest: User };
+
+function keepOrGive(user: User, store: Store, keep: boolean): User {
+  if (keep) {
+    store.latest = user;
+    return store.latest;
+  }
+  return user;
+}
+
+function main() {
+  const store: Store = { latest: { name: \"Old\", age: 0 } };
+  const ann: User = { name: \"Ann\", age: 3 };
+  console.log(keepOrGive(ann, store, false).name);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `keepOrGive` returns a part of what it is passed, and keeps that object as well
+ --> main.jolt:6:20
+  |
+6 |     store.latest = user;
+  |                    ^^^^ `keepOrGive` keeps it here
+ ...
+9 |   return user;
+  |          ---- returned here as a borrow: the caller still owns it
+  |
+help: keep a copy with `clone`, or write `own` before the parameter and return an object the caller is to own
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #5
+#[test]
+fn a_later_argument_replaces_a_passed_object() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User; size: number };
+
+function show(user: User, size: number): void {
+  console.log(user.name, size);
+}
+
+function swapLead(team: Team): number {
+  team.lead = { name: \"New\", age: 1 };
+  return team.size;
+}
+
+function main() {
+  const team: Team = { lead: { name: \"Lea\", age: 9 }, size: 2 };
+  show(team.lead, swapLead(team));
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `team.lead` is passed to this call, and a later argument can replace it before the call starts
+  --> main.jolt:15:19
+   |
+15 |   show(team.lead, swapLead(team));
+   |        --------- `team.lead` is passed here
+   |                   ^^^^^^^^^^^^^^ this can give `team.lead` another object
+   |
+help: work this value out in a `const` on the line before
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #5
+#[test]
+fn a_value_replaces_the_object_of_its_field() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+type Team = { lead: User; size: number };
+
+function swapLead(team: Team): number {
+  team.lead = { name: \"New\", age: 1 };
+  return team.size;
+}
+
+function main() {
+  const team: Team = { lead: { name: \"Lea\", age: 9 }, size: 2 };
+  team.lead.age = swapLead(team);
+  console.log(team.lead.age);
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `team.lead` can be replaced while the value for its field is worked out
+  --> main.jolt:11:19
+   |
+11 |   team.lead.age = swapLead(team);
+   |   --------- a field of `team.lead` is given this value
+   |                   ^^^^^^^^^^^^^^ this can give `team.lead` another object
+   |
+help: work this value out in a `const` on the line before
 ";
     assert_eq!(found, expected);
 }
