@@ -294,29 +294,16 @@ impl<'ctx> Generator<'ctx, '_> {
             ("toLowerCase", []) => self.string_given(cased, &[start, length, flag(0)])?,
             ("toUpperCase", []) => self.string_given(cased, &[start, length, flag(1)])?,
             ("repeat", &[count]) => {
-                let number = self.context.f64_type();
-                let count = count.into_float_value();
-                let not_below = self.builder.build_float_compare(
-                    FloatPredicate::UGE,
-                    count,
-                    number.const_zero(),
-                    "not_below",
-                )?;
-                let ends = self.ends(count)?;
-                let fine = self.builder.build_and(not_below, ends, "fine")?;
-                let what = "`repeat` was given a count below zero or `Infinity`";
-                self.guard(fine, Bug::InvalidCount, span, what)?;
+                self.count_given(count.into_float_value(), method, "count", span)?;
                 self.string_given(repeat, &[start, length, count.into()])?
             }
             ("first" | "last", &[count]) => {
+                self.count_given(count.into_float_value(), method, "count", span)?;
                 let from_end = flag(u64::from(method == "last"));
                 self.string_given(first, &[start, length, count.into(), from_end])?
             }
             ("padStart" | "padEnd", &[target, ..]) => {
-                let target = target.into_float_value();
-                let ends = self.ends(target)?;
-                let what = format!("`{method}` was given `Infinity` as the length");
-                self.guard(ends, Bug::InvalidCount, span, &what)?;
+                self.count_given(target.into_float_value(), method, "length", span)?;
                 let fill = match given.get(1) {
                     Some(&fill) => fill,
                     None => self.string_constant(" ")?,
@@ -416,11 +403,41 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result)
     }
 
-    /// Whether `number` is not `Infinity`.
-    fn ends(&mut self, number: FloatValue<'ctx>) -> Built<IntValue<'ctx>> {
+    /// Whether `number` is a count: a whole number from zero up.
+    pub(super) fn is_count(&mut self, number: FloatValue<'ctx>) -> Built<IntValue<'ctx>> {
+        let zero = self.context.f64_type().const_zero();
         let infinity = self.context.f64_type().const_float(f64::INFINITY);
-        self.builder
-            .build_float_compare(FloatPredicate::UNE, number, infinity, "ends")
+        let whole = self.math_instruction("llvm.trunc", &[number])?;
+        // A `NaN` fails each of the three.
+        let checks = [
+            (FloatPredicate::OGE, zero, "not_below"),
+            (FloatPredicate::OLT, infinity, "ends"),
+            (FloatPredicate::OEQ, whole, "is_whole"),
+        ];
+        let mut fine = self.context.bool_type().const_all_ones();
+        for (predicate, with, name) in checks {
+            let holds = self
+                .builder
+                .build_float_compare(predicate, number, with, name)?;
+            fine = self.builder.build_and(fine, holds, "is_count")?;
+        }
+        Ok(fine)
+    }
+
+    /// Stops the program with `invalid-count` where `number`, which the
+    /// call at `span` gives the method `method` as its `named`, is no
+    /// count.
+    fn count_given(
+        &mut self,
+        number: FloatValue<'ctx>,
+        method: &str,
+        named: &str,
+        span: Span,
+    ) -> Built<()> {
+        let fine = self.is_count(number)?;
+        let what =
+            format!("`{method}` was given a {named} that is not a whole number from zero up");
+        self.guard(fine, Bug::InvalidCount, span, &what)
     }
 
     /// Calls a function of the runtime that writes a string to the place

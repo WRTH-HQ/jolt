@@ -283,22 +283,18 @@ impl<'ctx> Generator<'ctx, '_> {
         let number = self.context.f64_type();
         let value = self.value(object)?;
         let digits = self.value(digits.value)?.into_float_value();
-        // A count that is no number is zero, as in JavaScript.
-        let not_below = self.builder.build_float_compare(
-            FloatPredicate::UGT,
-            digits,
-            number.const_float(-1.0),
-            "not_below",
-        )?;
+        let is_count = self.is_count(digits)?;
         let not_above = self.builder.build_float_compare(
-            FloatPredicate::ULT,
+            FloatPredicate::OLE,
             digits,
-            number.const_float(101.0),
+            number.const_float(100.0),
             "not_above",
         )?;
-        let fine = self.builder.build_and(not_below, not_above, "fine")?;
+        let fine = self.builder.build_and(is_count, not_above, "fine")?;
         let method = self.tree.text(name.symbol);
-        let what = format!("`{method}` was given a count of digits below 0 or above 100");
+        let what = format!(
+            "`{method}` was given a count of digits that is not a whole number from 0 to 100"
+        );
         self.guard(fine, Bug::InvalidCount, span, &what)?;
         let result = self.room(Type::String)?;
         let fixed = self.runtime.number_fixed;

@@ -100,7 +100,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Calls the instruction of LLVM named `name` on numbers.
-    fn math_instruction(
+    pub(super) fn math_instruction(
         &mut self,
         name: &str,
         args: &[FloatValue<'ctx>],
