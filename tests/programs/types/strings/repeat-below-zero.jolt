@@ -1,0 +1,9 @@
+// types #strings: `repeat` is given a count below zero
+function main() {
+  let count = 1;
+  // prints: ab
+  console.log("ab".repeat(count));
+  count -= 2;
+  // stops: invalid-count
+  console.log("ab".repeat(count));
+}

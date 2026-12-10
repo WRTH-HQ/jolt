@@ -1,0 +1,6 @@
+// types #strings: a character is read by its number
+function main() {
+  const text = "héllo";
+  // error: invalid-operand
+  console.log(text[1]);
+}

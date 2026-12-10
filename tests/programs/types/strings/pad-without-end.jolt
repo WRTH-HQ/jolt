@@ -1,0 +1,9 @@
+// types #strings: `padEnd` is given a length of `Infinity`
+function main() {
+  let length = 3;
+  // prints: ab.
+  console.log("ab".padEnd(length, "."));
+  length /= 0;
+  // stops: invalid-count
+  console.log("ab".padEnd(length, "."));
+}

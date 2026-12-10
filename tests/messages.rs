@@ -5287,3 +5287,224 @@ error[type-mismatch]: expected a `number`, found a `string`
 ";
     assert_eq!(found, expected);
 }
+
+// types #strings
+#[test]
+fn the_length_of_a_string_is_no_field() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"héllo\";
+  console.log(text.length);
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a string has no `length`
+ --> main.jolt:3:20
+  |
+3 |   console.log(text.length);
+  |                    ^^^^^^ not a field of a string
+  |
+help: `byteLength` is the number of bytes; to count the characters, go through them with `for...of`
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_string_is_not_indexed() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"héllo\";
+  console.log(text[1]);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a character of a string is not read by its number
+ --> main.jolt:3:15
+  |
+3 |   console.log(text[1]);
+  |               ^^^^^^^ a string is not indexed
+  |
+help: `for...of` goes through the characters, and `first(n)` gives the first `n` of them
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_pattern_in_the_text_replace_puts_in() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"a-b\";
+  console.log(text.replace(\"-\", \"[$&]\"));
+}
+",
+    );
+    let expected = "\
+error[pattern-in-replacement]: `replace` puts in `$&` as it is, and no text takes its place
+ --> main.jolt:3:35
+  |
+3 |   console.log(text.replace(\"-\", \"[$&]\"));
+  |                                   ^^ written as it is
+  |
+help: join the text you mean into the replacement with `${}`, between backticks
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn two_dollars_in_the_text_replace_all_puts_in() {
+    let found = messages(
+        "\
+function main() {
+  const price = \"5 EUR\";
+  console.log(price.replaceAll(\"EUR\", \"$$\"));
+}
+",
+    );
+    let expected = "\
+error[pattern-in-replacement]: `replaceAll` puts in `$$` as it is, and no text takes its place
+ --> main.jolt:3:40
+  |
+3 |   console.log(price.replaceAll(\"EUR\", \"$$\"));
+  |                                        ^^ written as it is
+  |
+help: write one `$`: `replaceAll` puts in each `$` of the text
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_pattern_joined_into_the_text_replace_puts_in() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"a-b\";
+  console.log(text.replace(\"-\", \"$\" + \"'\"));
+}
+",
+    );
+    let expected = "\
+error[pattern-in-replacement]: `replace` puts in `$'` as it is, and no text takes its place
+ --> main.jolt:3:33
+  |
+3 |   console.log(text.replace(\"-\", \"$\" + \"'\"));
+  |                                 ^^^^^^^^^ joined, this text holds it
+  |
+help: join the text you mean into the replacement with `${}`, between backticks
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_method_of_a_string_takes_a_string() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"route 66\";
+  console.log(text.includes(66));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `string`, found a `number`
+ --> main.jolt:3:29
+  |
+3 |   console.log(text.includes(66));
+  |                    -------- `includes` takes a `string` here
+  |                             ^^ this is a `number`
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_method_of_a_string_is_passed_too_much() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"--a--\";
+  console.log(text.trim(\"-\"));
+}
+",
+    );
+    let expected = "\
+error[wrong-argument-count]: `trim` takes 0 arguments, and 1 is given
+ --> main.jolt:3:25
+  |
+3 |   console.log(text.trim(\"-\"));
+  |                         ^^^ `trim` does not take this
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_method_of_a_string_is_passed_too_little() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"7\";
+  console.log(text.padStart());
+}
+",
+    );
+    let expected = "\
+error[wrong-argument-count]: `padStart` takes 1 or 2 arguments, and 0 are given
+ --> main.jolt:3:29
+  |
+3 |   console.log(text.padStart());
+  |                             ^ 1 argument is missing
+";
+    assert_eq!(found, expected);
+}
+
+// types #strings
+#[test]
+fn a_string_has_no_such_method() {
+    let found = messages(
+        "\
+function main() {
+  const text = \"abc\";
+  console.log(text.reversed());
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a string has no method `reversed`
+ --> main.jolt:3:20
+  |
+3 |   console.log(text.reversed());
+  |                    ^^^^^^^^ not a method of a string
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn join_of_an_array_of_objects() {
+    let found = messages(
+        "\
+function main() {
+  const points = [{ x: 1 }, { x: 2 }];
+  console.log(points.join(\", \"));
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `join` takes an array of strings, numbers or `boolean`s, and this is a `{ x: number }[]`
+ --> main.jolt:3:22
+  |
+3 |   console.log(points.join(\", \"));
+  |                      ^^^^ the elements have no text
+";
+    assert_eq!(found, expected);
+}

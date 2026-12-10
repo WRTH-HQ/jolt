@@ -1,0 +1,6 @@
+// types #strings: the text `replace` puts in is written with a `$&`
+function main() {
+  const text = "a-b";
+  // error: pattern-in-replacement
+  console.log(text.replace("-", "[$&]"));
+}

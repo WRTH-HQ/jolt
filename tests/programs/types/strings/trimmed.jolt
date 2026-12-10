@@ -1,0 +1,12 @@
+// types #strings: `trim`, `trimStart` and `trimEnd` take the spaces off the ends
+function main() {
+  const text = "\t two words \n";
+  // prints: [two words]
+  console.log("[" + text.trim() + "]");
+  // prints: [two words ]
+  console.log("[" + text.trimStart().replace("\n", "") + "]");
+  // prints: [ two words]
+  console.log("[" + text.trimEnd().replace("\t", "") + "]");
+  // prints: [x]
+  console.log("[" + " ﻿ x　".trim() + "]");
+}

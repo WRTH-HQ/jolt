@@ -1,0 +1,9 @@
+// types #strings: `replace` puts text in place of the first match, and `replaceAll` of every one
+function main() {
+  // prints: a+b-c a+b+c
+  console.log("a-b-c".replace("-", "+"), "a-b-c".replaceAll("-", "+"));
+  // prints: abc abc
+  console.log("abc".replace("x", "y"), "abc".replaceAll("x", "y"));
+  // prints: .héy .h.é.y
+  console.log("héy".replace("", "."), "héy".replaceAll("", ".").first(6));
+}

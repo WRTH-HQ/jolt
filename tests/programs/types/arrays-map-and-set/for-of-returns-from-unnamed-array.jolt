@@ -1,0 +1,12 @@
+// types #arrays-map-and-set: a loop through an array with no name is left with `return`
+function firstWord(text: string): string {
+  for (const word of text.split(" ")) {
+    return word;
+  }
+  return "";
+}
+
+function main() {
+  // prints: hello
+  console.log(firstWord("hello big world"));
+}

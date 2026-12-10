@@ -1,0 +1,10 @@
+// types #strings: `includes`, `startsWith` and `endsWith` look for one string in another
+function main() {
+  const text = "héllo wörld";
+  // prints: true false true
+  console.log(text.includes("lo w"), text.includes("low"), text.includes(""));
+  // prints: true false
+  console.log(text.startsWith("hé"), text.startsWith("éllo"));
+  // prints: true false
+  console.log(text.endsWith("örld"), text.endsWith("wör"));
+}

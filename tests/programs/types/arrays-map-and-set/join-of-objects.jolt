@@ -1,0 +1,6 @@
+// types #arrays-map-and-set: `join` is called on an array of objects
+function main() {
+  const points = [{ x: 1 }, { x: 2 }];
+  // error: invalid-operand
+  console.log(points.join(", "));
+}

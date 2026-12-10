@@ -1,0 +1,9 @@
+// types #strings: a loop goes through the string its variable held when it started
+function main() {
+  let text = "abc";
+  for (const ch of text) {
+    text += ch.toUpperCase();
+  }
+  // prints: abcABC
+  console.log(text);
+}

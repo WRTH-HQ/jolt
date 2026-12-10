@@ -1,0 +1,6 @@
+// types #strings: `trim` is passed an argument
+function main() {
+  const text = "--a--";
+  // error: wrong-argument-count
+  console.log(text.trim("-"));
+}

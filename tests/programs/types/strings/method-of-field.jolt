@@ -1,0 +1,13 @@
+// types #strings: a method is called on a string in a field and on what another method gives
+type User = { name: string };
+
+function main() {
+  const user: User = { name: "  ada lovelace " };
+  // prints: ADA 15
+  console.log(
+    user.name.trim().split(" ")[0].toUpperCase(),
+    user.name.byteLength,
+  );
+  // prints: [  ada lovelace ]
+  console.log("[" + user.name + "]");
+}
