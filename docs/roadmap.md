@@ -286,10 +286,9 @@ with them rule B, which is about tasks that run at the same time: both
 wait for arrays. Not built either are an `async` function or closure used
 as a value or one that returns a borrow, a promise in a field, a function
 passed to a task that no `await` waits for, `spawn` with a function that a
-call returns, a task whose function returns an object it uses from the
-code around it, and the error for a `Promise<T>?` that is not awaited on
-every path. Nothing runs a task: `jolt build` and `jolt run` say so for a
-file that has one.
+call returns, and a task whose function returns an object it uses from
+the code around it. Nothing runs a task: `jolt build` and `jolt run` say
+so for a file that has one.
 
 A module-level `const` is built from literals, operators and the constants
 above it. One made by a call, one that holds an object and one that joins
