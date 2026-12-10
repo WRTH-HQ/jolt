@@ -70,6 +70,7 @@ pub struct Ownership {
     /// cleanup on for good.
     // objects #classes
     handed_on: HashSet<ExprId>,
+    emptied: HashSet<ExprId>,
     /// The parameters that their functions keep.
     kept: HashSet<(FunctionId, usize)>,
     /// The second names declared with what a call lends where that may
@@ -102,6 +103,14 @@ impl Ownership {
         self.handed_on.contains(&expr)
     }
 
+    /// Whether `expr` names a variable whose object or array moves on
+    /// for good there: the variable holds nothing afterwards, so the
+    /// object has one holder all along and nothing is counted twice.
+    // ownership #1
+    pub fn empties(&self, expr: ExprId) -> bool {
+        self.emptied.contains(&expr)
+    }
+
     /// Whether `function` keeps what it is passed for its parameter
     /// number `param`.
     pub fn keeps(&self, function: FunctionId, param: usize) -> bool {
@@ -125,6 +134,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     let borrowing = modes.borrowing();
     let mut in_copies = Vec::new();
     let mut handed_on = HashSet::new();
+    let mut emptied = HashSet::new();
     let mut kept = HashSet::new();
     for (function, _) in &flows.functions {
         let params = tree.function(*function).params.len() + 1;
@@ -146,6 +156,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         let moved = cleanup::moved_with_cleanup(tree, names, &modes, &borrowing, of);
         found.extend(moved.diagnostics);
         handed_on.extend(moved.handed_on);
+        emptied.extend(moved.emptied);
         found.extend(moves::wrong_moves(tree, names, &modes, (*function, flow)));
         found.extend(calls::passed_twice(tree, names, &modes, (*function, flow)));
         found.extend(borrows::protected(tree, names, &modes, flow));
@@ -167,6 +178,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         diagnostics,
         borrowing,
         handed_on,
+        emptied,
         kept,
         lent_or_null,
     }

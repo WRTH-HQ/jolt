@@ -96,7 +96,19 @@ impl<'ctx> Generator<'ctx, '_> {
                         .builder
                         .build_load(self.llvm_type(declared), place, "value")?;
                     let value = self.narrowed(held, declared, ty)?;
-                    self.retain(value, ty)?;
+                    // ownership #1
+                    // A variable whose object moves on holds nothing
+                    // from here, so the object is never held twice.
+                    let nothing = match self.ownership.empties(id) {
+                        true => self.nothing_held(declared)?,
+                        false => None,
+                    };
+                    match nothing {
+                        Some(nothing) => {
+                            self.builder.build_store(place, nothing)?;
+                        }
+                        None => self.retain(value, ty)?,
+                    }
                     // objects #classes
                     self.handed_on(id)?;
                     value
@@ -974,6 +986,10 @@ impl<'ctx> Generator<'ctx, '_> {
             // What the function keeps is its to clean up from here on.
             if self.ownership.keeps(function, param) {
                 self.hand_over(argument)?;
+                // ownership #1
+                if let Some(passed) = args.get(param) {
+                    self.emptied_after(passed.value)?;
+                }
             } else if borrows {
                 self.take_back_later(argument)?;
             } else {
@@ -981,6 +997,26 @@ impl<'ctx> Generator<'ctx, '_> {
             }
         }
         Ok(call.try_as_basic_value().basic())
+    }
+
+    /// Lets go of the object of the variable that `id` names, where it
+    /// was passed to a function that keeps it: the function holds it
+    /// now, and the variable holds nothing from here.
+    // ownership #1
+    fn emptied_after(&mut self, id: ExprId) -> Built<()> {
+        if !self.ownership.empties(id) {
+            return Ok(());
+        }
+        let (place, declared) = self.variable_place(id);
+        let Some(nothing) = self.nothing_held(declared)? else {
+            return Ok(());
+        };
+        let held = self
+            .builder
+            .build_load(self.llvm_type(declared), place, "held")?;
+        self.release(held, declared)?;
+        self.builder.build_store(place, nothing)?;
+        Ok(())
     }
 
     /// Writes `new callee(args)`, the expression `id`: a call of the

@@ -71,6 +71,40 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
+    /// A value of the type `ty` that holds nothing to let go of: what a
+    /// variable holds once its object has moved on, so that the end of
+    /// its scope finds nothing there. `None` for a type with a part
+    /// this is not written for, whose variable goes on counting.
+    // ownership #1
+    pub(super) fn nothing_held(&mut self, ty: Type) -> Built<Option<BasicValueEnum<'ctx>>> {
+        Ok(match ty {
+            Type::Number
+            | Type::F32
+            | Type::Integer(_)
+            | Type::Boolean
+            | Type::StringSet(_)
+            | Type::StringPos
+            | Type::Array(_) => Some(self.llvm_type(ty).const_zero()),
+            Type::String => Some(self.string_constant("")?),
+            Type::Optional(_) => Some(self.null(ty)),
+            Type::Object(object) => {
+                let mut nothing = self.object_type(object).get_undef();
+                let fields = self.types.fields(object).to_vec();
+                for (index, field) in fields.into_iter().enumerate() {
+                    let Some(part) = self.nothing_held(field.ty)? else {
+                        return Ok(None);
+                    };
+                    let with_part =
+                        self.builder
+                            .build_insert_value(nothing, part, index as u32, "nothing")?;
+                    nothing = with_part.into_struct_value();
+                }
+                Some(nothing.into())
+            }
+            _ => None,
+        })
+    }
+
     /// Records one more place that holds `value`.
     pub(super) fn retain(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(Count::OneMore, value, ty)

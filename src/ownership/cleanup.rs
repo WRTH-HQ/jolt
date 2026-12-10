@@ -44,6 +44,11 @@ pub(super) struct Moved {
     /// Each expression that names a variable of the function and hands
     /// its object on for good: the variable does not clean it up.
     pub handed_on: Vec<ExprId>,
+    /// Each expression that names a variable of the function whose
+    /// object or array, one with no cleanup, moves on for good: the
+    /// variable holds nothing from there.
+    // ownership #1
+    pub emptied: Vec<ExprId>,
 }
 
 /// Every move, in one function, of an object with a cleanup out of the
@@ -89,6 +94,20 @@ pub(super) fn moved_with_cleanup(
                 into: Taker::Return,
                 ..
             } if types.returns_borrow(function) => {}
+            // ownership #1
+            // A variable whose object moves into a place, a new object
+            // or a new array is done with it there. What goes to the
+            // caller is handed over where the function returns.
+            Step::Take { path, at, into }
+                if !types.has_cleanup(types.of(*at))
+                    && types.can_be_object(types.of(*at))
+                    && matches!(into, Taker::Place(_) | Taker::Object | Taker::Array)
+                    && names.definition(*at) == Some(Definition::Variable(path.root)) =>
+            {
+                if let Held::Variable = held(path) {
+                    moved.emptied.push(*at);
+                }
+            }
             Step::Take { path, at, into } if types.has_cleanup(types.of(*at)) => {
                 let span = tree.expr_span(*at);
                 match (held(path), into) {
@@ -122,6 +141,22 @@ pub(super) fn moved_with_cleanup(
                             .diagnostics
                             .push(Diagnostic::not_built(span, out_of_field));
                     }
+                }
+            }
+            // ownership #1
+            // So is a variable whose object is passed to a function
+            // that keeps it.
+            Step::Pass {
+                path,
+                at,
+                to: To::Parameter(taker, param),
+            } if !types.has_cleanup(types.of(*at))
+                && types.can_be_object(types.of(*at))
+                && modes.kept(*taker, *param).is_some()
+                && names.definition(*at) == Some(Definition::Variable(path.root)) =>
+            {
+                if let Held::Variable = held(path) {
+                    moved.emptied.push(*at);
                 }
             }
             Step::Pass {
