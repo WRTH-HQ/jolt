@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.19
+
+`spawn` is now checked: it takes one function that takes nothing and gives
+a `Promise` of what the function returns. With `await` right before it the
+function runs as a call and may change the variables around it; anywhere
+else the task takes those variables, and reading one or giving it a new
+value afterwards is `used-after-move`. A task started in a `for` loop
+keeps that round's value of the loop's variable.
+
+feat:
+- check spawn (3b5bef2)
+
+test:
+- tasks started with spawn (6976710)
+
+docs:
+- say how spawn is checked (b2117dd)
+- spawn is checked (9bb4726)
+
 ## v0.2.18
 
 A promise that a function owns must now be awaited, returned, stored or
