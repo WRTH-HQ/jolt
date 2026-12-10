@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.24
+
+`let b = a` is now accepted for an object inside a function: the object
+moves into `b`, as it does with `b = a`, and `b` can be given another
+object later. A use of `a` after that line is `used-after-move`.
+
+feat:
+- move a named object into a let (274ab83)
+
+test:
+- names declared with let (b281b96)
+
+docs:
+- a let name owns its object (0f01257)
+- a let name owns its object (6f76973)
+
 ## v0.2.23
 
 The function of a task that is started with `spawn` and not awaited there
