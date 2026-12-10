@@ -270,6 +270,21 @@ function work(): void {
 }                          // tmp disposed here, on every exit path
 ```
 
+Where a cleanup runs:
+
+- **At the end of the block that declares the variable**, and on every other
+  way out of it: `return`, `break`, `continue`, and the early return that
+  `try` makes. Variables are cleaned up last declared first.
+- **An object with no name is cleaned up once the statement that made it has
+  used it.** `send(new TempFile(path))` cleans up after `send` returns, and
+  `console.log` cleans up after the line is printed.
+- **A variable that is given a new object has its old one cleaned up**, once
+  the new one is made. That goes for `null` given to a `T?` as well.
+- **An object that is returned is not cleaned up.** `return tmp` and
+  `return Ok(tmp)` hand it to the caller, whose variable cleans it up.
+- **Not when the program stops.** `panic`, a bug and `process.exit` end the
+  program without running cleanups.
+
 Three rules make cleanup run exactly once:
 
 - **Only the compiler calls it.** `tmp[Symbol.dispose]()` in your own code is
@@ -278,8 +293,8 @@ Three rules make cleanup run exactly once:
 - **It may change `this` but not give it away.** Moving `this`, or a field
   out of `this`, inside the method is a compile error. After the method
   returns, the fields are cleaned up in turn.
-- **It cannot fail.** It returns `void`, so a `Result` inside it has to be
-  handled there, as `catch {}` does above.
+- **It cannot fail.** It takes nothing and returns `void`, so a `Result`
+  inside it has to be handled there, as `catch {}` does above.
 
 A class with cleanup stands for one real thing, such as one open file, so
 it cannot be duplicated or taken apart:
