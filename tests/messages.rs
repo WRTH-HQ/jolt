@@ -3961,3 +3961,157 @@ error[readonly-field]: `value` has a getter and no setter, and cannot be given a
 ";
     assert_eq!(found, expected);
 }
+
+// errors #try-pass-the-error-up
+#[test]
+fn try_is_used_where_a_result_is_returned() {
+    let found = messages(
+        "\
+function parse(text: string): Result<number, string> {
+  if (text === \"\") {
+    return Err(\"empty\");
+  }
+  return Ok(text === \"one\" ? 1 : 2);
+}
+
+function twice(text: string): number {
+  const n = try parse(text);
+  return n * 2;
+}
+
+function main() {
+  console.log(twice(\"one\"));
+}
+",
+    );
+    let expected = "\
+error[try-outside-result]: `try` is used in `twice`, which does not return a `Result`
+ --> main.jolt:9:13
+  |
+9 |   const n = try parse(text);
+  |             ^^^ the error has nowhere to go from here
+  |
+help: write `Result<..., string>` as the result type of `twice`, or deal with the error here with `catch`
+";
+    assert_eq!(found, expected);
+}
+
+// errors #try-pass-the-error-up
+#[test]
+fn try_passes_up_an_error_that_fits() {
+    let found = messages(
+        "\
+function parse(text: string): Result<number, string> {
+  if (text === \"\") {
+    return Err(\"empty\");
+  }
+  return Ok(text === \"one\" ? 1 : 2);
+}
+
+function twice(text: string): Result<number, number> {
+  const n = try parse(text);
+  return Ok(n * 2);
+}
+
+function main() {
+  console.log(twice(\"one\") catch 0);
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: this call fails with a `string`, and `twice` returns an error that is a `number`
+ --> main.jolt:9:17
+  |
+8 | function twice(text: string): Result<number, number> {
+  |                               ---------------------- the error of `twice` is a `number`
+9 |   const n = try parse(text);
+  |                 ^^^^^^^^^^^ `try` would return a `string` from `twice`
+  |
+help: add `string` to the error type of `twice`, or deal with the error here with `catch`
+";
+    assert_eq!(found, expected);
+}
+
+// errors #catch-deal-with-it-here
+#[test]
+fn a_catch_block_leaves() {
+    let found = messages(
+        "\
+function parse(text: string): Result<number, string> {
+  if (text === \"\") {
+    return Err(\"empty\");
+  }
+  return Ok(text === \"one\" ? 1 : 2);
+}
+
+function main() {
+  const n = parse(\"\") catch (e) {
+    console.log(e);
+  };
+  console.log(n);
+}
+",
+    );
+    let expected = "\
+error[missing-return]: this `catch` block can end without leaving, and the call has no value then
+  --> main.jolt:11:3
+   |
+11 |   };
+   |   ^ the code after the `catch` would run with no value
+   |
+help: end the block with `return`, `break`, `continue` or `panic(...)`, or give a value to fall back to, as in `catch 0`
+";
+    assert_eq!(found, expected);
+}
+
+// errors #a-result-cannot-be-ignored
+#[test]
+fn a_result_is_not_dropped() {
+    let found = messages(
+        "\
+function parse(text: string): Result<number, string> {
+  if (text === \"\") {
+    return Err(\"empty\");
+  }
+  return Ok(text === \"one\" ? 1 : 2);
+}
+
+function main() {
+  parse(\"one\");
+}
+",
+    );
+    let expected = "\
+error[unused-result]: this can fail, and nothing looks at whether it did
+ --> main.jolt:9:3
+  |
+9 |   parse(\"one\");
+  |   ^^^^^^^^^^^^ the `Result` is dropped here
+  |
+help: pass the error on with `try` in front, or deal with it with `catch` after, as in `catch {}`
+";
+    assert_eq!(found, expected);
+}
+
+// errors #returning-a-result
+#[test]
+fn ok_takes_its_type_from_where_it_goes() {
+    let found = messages(
+        "\
+function main() {
+  const made = Ok(1);
+  console.log(made.ok);
+}
+",
+    );
+    let expected = "\
+error[result-type-needed]: the type of this `Result` is not known: `Ok` says nothing of its error
+ --> main.jolt:2:16
+  |
+2 |   const made = Ok(1);
+  |                ^^^^^ nothing here says which `Result` this is
+  |
+help: write the type where the result goes: the result type of the function, or the type of the variable, as in `const r: Result<number, string> = ...`
+";
+    assert_eq!(found, expected);
+}

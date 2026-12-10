@@ -1,0 +1,10 @@
+// errors #try-pass-the-error-up: `try` before a value that is no `Result`
+function twice(n: number): Result<number, string> {
+  // error: invalid-operand
+  const m = try n;
+  return Ok(m * 2);
+}
+
+function main() {
+  console.log(twice(1) catch 0);
+}

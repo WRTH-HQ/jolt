@@ -1,0 +1,15 @@
+// errors #catch-deal-with-it-here: a `catch` block ends without leaving
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function main() {
+  const n = parse("") catch (e) {
+    console.log(e);
+    // error: missing-return
+  };
+  console.log(n);
+}

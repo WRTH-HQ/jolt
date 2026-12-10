@@ -1,0 +1,7 @@
+// errors #errors-and-bugs-are-different-things: `panic` stops the program with its message
+function main() {
+  // prints: before
+  console.log("before");
+  // stops: panic
+  panic("gave up");
+}

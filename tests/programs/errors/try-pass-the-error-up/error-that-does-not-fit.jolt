@@ -1,0 +1,17 @@
+// errors #try-pass-the-error-up: the error that `try` would pass up is not one the function returns
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function twice(text: string): Result<number, number> {
+  // error: type-mismatch
+  const n = try parse(text);
+  return Ok(n * 2);
+}
+
+function main() {
+  console.log(twice("one") catch 0);
+}

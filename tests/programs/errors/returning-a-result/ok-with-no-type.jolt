@@ -1,0 +1,6 @@
+// errors #returning-a-result: `Ok` is written where nothing says which `Result` it is
+function main() {
+  // error: result-type-needed
+  const made = Ok(1);
+  console.log(made.ok);
+}

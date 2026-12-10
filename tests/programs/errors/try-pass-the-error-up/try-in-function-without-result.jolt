@@ -1,0 +1,17 @@
+// errors #try-pass-the-error-up: `try` in a function that does not return a `Result`
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function twice(text: string): number {
+  // error: try-outside-result
+  const n = try parse(text);
+  return n * 2;
+}
+
+function main() {
+  console.log(twice("one"));
+}

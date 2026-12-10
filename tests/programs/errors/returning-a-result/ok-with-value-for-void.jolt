@@ -1,0 +1,9 @@
+// errors #returning-a-result: `Ok` is passed a value where the result holds none
+function check(): Result<void, string> {
+  // error: wrong-argument-count
+  return Ok(1);
+}
+
+function main() {
+  check() catch {};
+}

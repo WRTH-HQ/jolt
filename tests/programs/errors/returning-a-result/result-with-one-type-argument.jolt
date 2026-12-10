@@ -1,0 +1,9 @@
+// errors #returning-a-result: `Result` is written with one type argument
+// error: type-arguments
+function parse(text: string): Result<number> {
+  return Ok(1);
+}
+
+function main() {
+  console.log(1);
+}

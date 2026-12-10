@@ -1,0 +1,14 @@
+// errors #main: `main` returns a `Result` and uses `try`
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function main(): Result<void, string> {
+  const n = try parse("one");
+  // prints: 1
+  console.log(n);
+  return Ok();
+}

@@ -1,0 +1,27 @@
+// errors #try-pass-the-error-up: an error fits a union that holds its type
+type Small = "low" | "high";
+type Any = "low" | "high" | "odd";
+
+function range(n: number): Result<number, Small> {
+  if (n < 0) {
+    return Err("low");
+  }
+  return Ok(n);
+}
+
+function even(n: number): Result<number, Any | number> {
+  const m = try range(n);
+  if (m % 2 === 1) {
+    return Err(m);
+  }
+  return Ok(m);
+}
+
+function main() {
+  const low = even(-1);
+  const odd = even(3);
+  if (!low.ok && !odd.ok) {
+    // prints: low 3
+    console.log(low.error, odd.error);
+  }
+}

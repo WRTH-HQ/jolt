@@ -1,0 +1,13 @@
+// errors #returning-a-result: a result that holds no value is made with `Ok()`
+function check(n: number): Result<void, string> {
+  if (n < 0) {
+    return Err("negative");
+  }
+  return Ok();
+}
+
+function main() {
+  check(1) catch {};
+  // prints: checked
+  console.log("checked");
+}

@@ -1,0 +1,21 @@
+// errors #try-pass-the-error-up: `try` returns the error from the function where the call failed
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function twice(text: string): Result<number, string> {
+  const n = try parse(text);
+  console.log("parsed");
+  return Ok(n * 2);
+}
+
+function main() {
+  const r = twice("");
+  if (!r.ok) {
+    // prints: empty
+    console.log(r.error);
+  }
+}

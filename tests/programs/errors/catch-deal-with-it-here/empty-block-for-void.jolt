@@ -1,0 +1,10 @@
+// errors #catch-deal-with-it-here: `catch {}` after a call that gives nothing
+function remove(path: string): Result<void, string> {
+  return Err("no file " + path);
+}
+
+function main() {
+  remove("a") catch {};
+  // prints: carried on
+  console.log("carried on");
+}

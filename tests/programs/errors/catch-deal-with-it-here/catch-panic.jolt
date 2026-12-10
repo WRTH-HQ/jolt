@@ -1,0 +1,14 @@
+// errors #catch-deal-with-it-here: `catch panic(...)` stops the program where the call failed
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function main() {
+  // prints: 1
+  console.log(parse("one") catch panic("cannot fail here"));
+  // stops: panic
+  console.log(parse("") catch panic("cannot fail here"));
+}

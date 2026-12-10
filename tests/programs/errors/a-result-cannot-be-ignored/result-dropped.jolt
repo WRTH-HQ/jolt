@@ -1,0 +1,12 @@
+// errors #a-result-cannot-be-ignored: a call that returns a `Result` is a statement of its own
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function main() {
+  // error: unused-result
+  parse("one");
+}

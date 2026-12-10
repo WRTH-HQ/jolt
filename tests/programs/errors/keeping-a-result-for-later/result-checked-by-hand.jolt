@@ -1,0 +1,16 @@
+// errors #keeping-a-result-for-later: a result is kept and its `ok` field is checked by hand
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function main() {
+  const kept = parse("two");
+  const failed = parse("");
+  if (kept.ok && !failed.ok) {
+    // prints: 2 empty
+    console.log(kept.value, failed.error);
+  }
+}

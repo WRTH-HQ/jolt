@@ -1,0 +1,13 @@
+// errors #catch-deal-with-it-here: `catch` with a value gives it where the call failed
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+
+function main() {
+  const port = parse("") catch 8080;
+  // prints: 8080
+  console.log(port);
+}
