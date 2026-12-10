@@ -239,10 +239,10 @@ An object can be made, read, changed, compared, copied with `clone`, given
 a second name with `const`, moved into a field, a new object or a function
 that keeps it, lent to a function, returned from the function that owns
 it and returned as a borrow from a function it was passed to. What is not
-built of the ownership rules: a second name declared with `let` or with a
-wider type than its object (`const b: User? = a`), a second name for an
-object picked with `? :` or `??`, and an object picked with `?.` that
-moves or is passed. A function that changes what it is passed is not
+built of the ownership rules: a second name with a wider type than its
+object (`const b: User? = a`), a `let` that names an object outside every
+function, a second name for an object picked with `? :` or `??`, and an
+object picked with `?.` that moves or is passed. A function that changes what it is passed is not
 passed an object picked between a new one and a named one, or between two
 types. The same goes for a call or an assignment that uses an object and
 changes it in one step. Not built either are a parameter returned as a wider
