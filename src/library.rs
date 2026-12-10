@@ -1,17 +1,8 @@
-//! The numbers the language has under names of its own: `NaN`,
-//! `Infinity`, and the ones `Math` and `Number` hold.
+//! The numbers the language has under names of its own: the ones `Math`
+//! and `Number` hold.
 // types #numbers
 
 use std::f64::consts;
-
-/// The number that the name `name` stands for on its own.
-pub fn value(name: &str) -> Option<f64> {
-    match name {
-        "NaN" => Some(f64::NAN),
-        "Infinity" => Some(f64::INFINITY),
-        _ => None,
-    }
-}
 
 /// The number that `object.member` stands for, where `object` is `Math`
 /// or `Number`.

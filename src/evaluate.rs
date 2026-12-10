@@ -210,11 +210,6 @@ impl Evaluator<'_> {
                     text.expect("the checker reports a wrong escape"),
                 ))
             }
-            // types #numbers
-            Expr::Name(name) if library::value(self.tree.text(*name)).is_some() => {
-                let number = library::value(self.tree.text(*name));
-                Ok(Value::Number(number.expect("the arm is for a number")))
-            }
             Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => {
                 let member = self.names.library_member(self.tree, id);
                 let (object, name) = member.expect("the arm is for a part of the library");

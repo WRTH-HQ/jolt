@@ -4,7 +4,6 @@ use std::mem;
 use std::ops::RangeInclusive;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::library;
 use crate::names::{Definition, Generic, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{
@@ -379,12 +378,10 @@ impl Checker<'_> {
                 };
                 // types #numbers
                 let text = self.tree.text(*name);
-                match library::value(text) {
-                    Some(_) => Type::Number,
-                    None if conversion::number_type_named(text).is_some() => {
-                        self.type_as_value(span, text)
-                    }
-                    None => self.unbuilt(span, "the standard library"),
+                if conversion::number_type_named(text).is_some() {
+                    self.type_as_value(span, text)
+                } else {
+                    self.unbuilt(span, "the standard library")
                 }
             }
             Some(Definition::Item(_)) if self.is_enum(id) => {

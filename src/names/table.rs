@@ -52,10 +52,8 @@ const GLOBALS: &[(&str, Global)] = &[
     ("Box", Global::Library),
     ("Channel", Global::Library),
     ("Err", Global::Library),
-    ("Infinity", Global::Library),
     ("Map", Global::Library),
     ("Math", Global::Library),
-    ("NaN", Global::Library),
     ("Number", Global::Library),
     ("Ok", Global::Library),
     ("panic", Global::Library),
@@ -84,6 +82,14 @@ pub(super) fn written_in_place_of(name: &str) -> Option<&'static str> {
             "what the system gives a program comes from `std/os`: `import { args, env, exit } \
              from \"std/os\"`, then `args()` for the arguments, `env(name)` for a variable \
              of the environment and `exit(code)` to end the program",
+        ),
+        "NaN" => Some(
+            "the value that is no number is `Number.NaN`, and `Number.isNaN(n)` says whether \
+             `n` is it",
+        ),
+        "Infinity" => Some(
+            "the number above every other is `Number.POSITIVE_INFINITY`, and the one below \
+             every other is `Number.NEGATIVE_INFINITY`",
         ),
         "parseFloat" => Some(
             "`number.parse(text)` gives a `number?`, which is `null` where the text is not a \

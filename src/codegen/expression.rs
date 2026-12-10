@@ -63,12 +63,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = self.value(constant)?;
                 self.narrowed(value, self.types.used_as(constant), ty)?
             }
-            // types #numbers
-            Expr::Name(name)
-                if self.names.definition(id) == Some(Definition::Global(Global::Library)) =>
-            {
-                self.library_value(self.tree.text(*name))
-            }
             Expr::Name(_) | Expr::This => match self.constant_value(id) {
                 // projects #modules
                 Some(constant) => {
