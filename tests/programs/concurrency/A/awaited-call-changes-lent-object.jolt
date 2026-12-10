@@ -1,0 +1,12 @@
+// concurrency #A: a task that is awaited where it starts changes the object it is lent
+type User = { name: string; age: number };
+
+async function rename(user: User, name: string): Promise<void> {
+  user.name = name;
+}
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  await rename(user, "Bea");
+  console.log(user.name);
+}

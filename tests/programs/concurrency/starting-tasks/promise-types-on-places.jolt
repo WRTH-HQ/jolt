@@ -1,0 +1,19 @@
+// concurrency #starting-tasks: a `Promise<T>` is the type of a parameter, a result and a variable
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+function started(n: number): Promise<number> {
+  return double(n);
+}
+
+async function finished(waiting: Promise<number>): Promise<number> {
+  return await waiting;
+}
+
+async function main() {
+  let waiting: Promise<number> = started(2);
+  console.log(await finished(waiting));
+  waiting = started(3);
+  console.log(await waiting);
+}

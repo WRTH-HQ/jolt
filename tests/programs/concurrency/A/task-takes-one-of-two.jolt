@@ -1,0 +1,15 @@
+// concurrency #A: either object that a task may have taken counts as moved
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+async function main() {
+  const ann: User = { name: "Ann", age: 3 };
+  const bob: User = { name: "Bob", age: 5 };
+  const saving = save(ann.age > bob.age ? ann : bob);
+  // error: used-after-move
+  console.log(ann.name);
+  await saving;
+}

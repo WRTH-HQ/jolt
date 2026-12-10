@@ -1,0 +1,16 @@
+// concurrency #A: a task that is awaited where it starts borrows on every turn of a loop
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  let turn = 0;
+  while (turn < 2) {
+    await save(user);
+    turn += 1;
+  }
+  console.log(user.name);
+}

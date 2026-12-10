@@ -1,0 +1,9 @@
+// concurrency #tasks-cannot-outlive-their-owner: a promise that is not used in a function that is not `async`
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+function main() {
+  // error: unused-promise
+  double(2);
+}

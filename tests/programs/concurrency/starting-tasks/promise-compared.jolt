@@ -1,0 +1,15 @@
+// concurrency #starting-tasks: a promise has nothing to compare
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const first = double(2);
+  const second = double(2);
+  // error: invalid-operand
+  if (first === second) {
+    console.log("same");
+  }
+  await first;
+  await second;
+}

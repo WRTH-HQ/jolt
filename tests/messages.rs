@@ -2549,3 +2549,374 @@ help: `next()` calls it, for what it returns
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #A
+#[test]
+fn an_object_moved_into_a_task_shows_the_call_with_no_await() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+async function main() {
+  const user: User = { name: \"Ann\", age: 3 };
+  const saving = save(user);
+  console.log(user.name);
+  await saving;
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `user` is used after it moved into the task that `save` starts
+  --> main.jolt:10:15
+   |
+ 9 |   const saving = save(user);
+   |                  ---- no `await` stands before this call, so its task keeps what it is passed
+   |                       ---- `user` moves here
+10 |   console.log(user.name);
+   |               ^^^^^^^^^ used after the move
+   |
+help: to keep `user`, move a copy of it
+   |
+ 9 |   const saving = save(user.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #A
+#[test]
+fn a_borrowed_object_does_not_move_into_a_task() {
+    let found = messages(
+        "\
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+type Team = { lead: User };
+
+function leadOf(team: Team): User {
+  return team.lead;
+}
+
+async function main() {
+  const team: Team = { lead: { name: \"Ann\", age: 3 } };
+  const lead = leadOf(team);
+  const saving = save(lead);
+  await saving;
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: `lead` is borrowed from `team`, and a borrowed object cannot be kept
+  --> main.jolt:16:23
+   |
+15 |   const lead = leadOf(team);
+   |                ------------ `lead` borrows from `team` here
+16 |   const saving = save(lead);
+   |                  ---- no `await` stands before this call, so its task keeps what it is passed
+   |                       ^^^^ this would move it into the task that `save` starts
+   |
+help: keep a copy of it
+   |
+16 |   const saving = save(lead.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #tasks-cannot-outlive-their-owner
+#[test]
+fn a_second_await_shows_the_first() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const waiting = double(2);
+  const first = await waiting;
+  const second = await waiting;
+  console.log(first + second);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `waiting` is used after it was awaited
+ --> main.jolt:8:24
+  |
+7 |   const first = await waiting;
+  |                       ------- `waiting` is awaited here
+8 |   const second = await waiting;
+  |                        ^^^^^^^ used after the `await`
+  |
+help: an `await` gives what the task gives once; keep that in a variable
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #tasks-cannot-outlive-their-owner
+#[test]
+fn a_promise_that_is_not_used_shows_the_await_to_write() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  double(2);
+}
+",
+    );
+    let expected = "\
+error[unused-promise]: this promise is not used, so its task would be cancelled where it starts
+ --> main.jolt:6:3
+  |
+6 |   double(2);
+  |   ^^^^^^^^^ nothing waits for this task or keeps it
+  |
+help: to wait for the task, write `await`
+  |
+6 |   await double(2);
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn await_outside_async_names_the_function() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+function main() {
+  const four = await double(2);
+  console.log(four);
+}
+",
+    );
+    let expected = "\
+error[await-outside-async]: `await` is used in `main`, which is not `async`
+ --> main.jolt:6:16
+  |
+5 | function main() {
+  |          ---- `main` is declared with no `async`
+6 |   const four = await double(2);
+  |                ^^^^^ only an `async` function can wait for a task
+  |
+help: write `async function main`
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn await_of_a_number_shows_the_line_without_it() {
+    let found = messages(
+        "\
+async function main() {
+  const five = await 5;
+  console.log(five);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: `await` waits for a `Promise`, and this is a `number`
+ --> main.jolt:2:22
+  |
+2 |   const five = await 5;
+  |                      ^ this is a `number`
+  |
+help: remove the `await`
+  |
+2 |   const five = 5;
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn an_async_result_shows_the_promise_to_write() {
+    let found = messages(
+        "\
+async function double(n: number): number {
+  return n * 2;
+}
+
+async function main() {
+  console.log(await double(2));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `double` is `async`, so a call of it gives a `Promise`, and its result is written as a `number`
+ --> main.jolt:1:35
+  |
+1 | async function double(n: number): number {
+  |                                   ^^^^^^ this is what the task gives, not what the call gives
+  |
+help: write `Promise<number>`
+  |
+1 | async function double(n: number): Promise<number> {
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn a_returned_promise_shows_the_await_to_write() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function quadruple(n: number) {
+  return double(n * 2);
+}
+
+async function main() {
+  console.log(await quadruple(1));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `quadruple` is `async`, so it returns what its task gives, and this is a `Promise<number>`
+ --> main.jolt:6:10
+  |
+6 |   return double(n * 2);
+  |          ^^^^^^^^^^^^^ a promise is still to be waited for
+  |
+help: to return what that task gives, write `await`
+  |
+6 |   return await double(n * 2);
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn a_promise_where_its_value_is_needed_names_await() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function quadruple(n: number): Promise<number> {
+  return double(n * 2);
+}
+
+async function main() {
+  console.log(await quadruple(1));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `number`, found a `Promise<number>`
+ --> main.jolt:6:10
+  |
+5 | async function quadruple(n: number): Promise<number> {
+  |                                      --------------- `quadruple` is declared to return a `Promise<number>`
+6 |   return double(n * 2);
+  |          ^^^^^^^^^^^^^ this is a `Promise<number>`
+  |
+help: `await` before it waits for the task and gives what the task gives
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn a_promise_has_no_text() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const waiting = double(2);
+  console.log(waiting);
+  await waiting;
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a promise cannot be printed, and this is a `Promise<number>`
+ --> main.jolt:7:15
+  |
+7 |   console.log(waiting);
+  |               ^^^^^^^ this is a `Promise<number>`
+  |
+help: `await` gives what its task gives
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn promise_takes_one_type_argument() {
+    let found = messages(
+        "\
+async function double(n: number): Promise {
+  return n * 2;
+}
+
+async function main() {
+  console.log(await double(2));
+}
+",
+    );
+    let expected = "\
+error[type-arguments]: `Promise` takes one type argument
+ --> main.jolt:1:35
+  |
+1 | async function double(n: number): Promise {
+  |                                   ^^^^^^^ the type that the task gives is missing
+  |
+help: write what the task gives, as in `Promise<number>` or `Promise<void>`
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn a_file_with_a_task_is_checked_and_not_built() {
+    let text = "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  console.log(await double(2));
+}
+";
+    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
+    assert!(compile::check(&source).is_empty());
+    let output = Path::new(env!("CARGO_TARGET_TMPDIR")).join("task");
+    let Err(BuildError::Rejected(diagnostics)) = compile::build(&source, &output, false) else {
+        panic!("a file with a task was built");
+    };
+    let found: Vec<String> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.render(&source))
+        .collect();
+    let expected = "\
+error[not-built-yet]: the compiler does not handle running a task yet
+ --> main.jolt:1:16
+  |
+1 | async function double(n: number): Promise<number> {
+  |                ^^^^^^ not compiled by this version of `jolt`
+  |
+help: `jolt check` checks a file with tasks, and nothing runs them yet
+";
+    assert_eq!(found.join("\n"), expected);
+}

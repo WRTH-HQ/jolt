@@ -1,0 +1,15 @@
+// concurrency #tasks-cannot-outlive-their-owner: a promise that may have been awaited is not awaited again
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const waiting = double(2);
+  let total = 0;
+  if (total === 0) {
+    total += await waiting;
+  }
+  // error: used-after-move
+  total += await waiting;
+  console.log(total);
+}

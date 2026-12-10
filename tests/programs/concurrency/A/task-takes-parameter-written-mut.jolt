@@ -1,0 +1,17 @@
+// concurrency #A: a parameter written `mut` is borrowed, and a task that is not awaited cannot keep it
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+function started(mut user: User): Promise<void> {
+  user.age += 1;
+  // error: moved-out-of-borrow
+  return save(user);
+}
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  await started(user);
+}

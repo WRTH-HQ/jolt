@@ -1,0 +1,9 @@
+// concurrency #starting-tasks: the result type of an `async` function is written `Promise<T>`
+// error: type-mismatch
+async function double(n: number): number {
+  return n * 2;
+}
+
+async function main() {
+  console.log(await double(2));
+}

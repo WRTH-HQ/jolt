@@ -1,0 +1,12 @@
+// concurrency #starting-tasks: a task hands on what another task gives by waiting for it
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function quadruple(n: number): Promise<number> {
+  return await double(await double(n));
+}
+
+async function main() {
+  console.log(await quadruple(1));
+}

@@ -1,0 +1,16 @@
+// concurrency #starting-tasks: `await` stands in a condition, in a loop and inside a call
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  let total = 0;
+  let i = 0;
+  while (i < 3) {
+    total += await double(i);
+    i += 1;
+  }
+  if (await double(total) > 10) {
+    console.log(await double(await double(1)));
+  }
+}

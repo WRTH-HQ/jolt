@@ -1,0 +1,15 @@
+// concurrency #tasks-cannot-outlive-their-owner: a variable that is given a new promise is awaited again
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  let waiting = double(2);
+  let total = 0;
+  while (total < 10) {
+    total += await waiting;
+    waiting = double(total);
+  }
+  await waiting;
+  console.log(total);
+}

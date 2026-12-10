@@ -1,0 +1,14 @@
+// concurrency #tasks-cannot-outlive-their-owner: a promise is not awaited again when a loop comes round
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const waiting = double(2);
+  let total = 0;
+  while (total < 10) {
+    // error: used-after-move
+    total += await waiting;
+  }
+  console.log(total);
+}

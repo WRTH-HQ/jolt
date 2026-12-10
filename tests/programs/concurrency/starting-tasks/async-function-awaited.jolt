@@ -1,0 +1,9 @@
+// concurrency #starting-tasks: `await` gives what the task of an `async` function returns
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const four: number = await double(2);
+  console.log(four + 1);
+}

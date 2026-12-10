@@ -1,0 +1,14 @@
+// concurrency #A: a promise that is given a name owns what its task uses
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+async function main() {
+  const user: User = { name: "Ann", age: 3 };
+  const saving = save(user);
+  // error: used-after-move
+  console.log(user.name);
+  await saving;
+}

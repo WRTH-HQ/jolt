@@ -1,0 +1,16 @@
+// concurrency #A: a field that moves into a task uses up its object
+type User = { name: string; age: number };
+
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+
+type Team = { lead: User };
+
+async function main() {
+  const team: Team = { lead: { name: "Ann", age: 3 } };
+  const saving = save(team.lead);
+  // error: used-after-move
+  console.log(team.lead.name);
+  await saving;
+}

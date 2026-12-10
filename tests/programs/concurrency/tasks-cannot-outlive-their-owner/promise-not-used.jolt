@@ -1,0 +1,9 @@
+// concurrency #tasks-cannot-outlive-their-owner: a call that gives a promise and does nothing with it
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  // error: unused-promise
+  double(2);
+}

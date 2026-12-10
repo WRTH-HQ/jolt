@@ -1,0 +1,9 @@
+// concurrency #starting-tasks: `Promise` is written with the type its task gives
+// error: type-arguments
+async function double(n: number): Promise {
+  return n * 2;
+}
+
+async function main() {
+  console.log(await double(2));
+}

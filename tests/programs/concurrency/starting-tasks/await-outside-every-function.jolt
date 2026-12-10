@@ -1,0 +1,11 @@
+// concurrency #starting-tasks: `await` at the top of a module
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+// error: await-outside-async
+const FOUR = await double(2);
+
+function main() {
+  console.log(FOUR);
+}
