@@ -255,20 +255,20 @@ Spreading an object, passing one with extra fields and interfaces with
 methods are not built either.
 
 A closure is built as a `const` declared with a function inside a function,
-as a function written where a call takes one, or as a function that a
-`return` gives. It is called by its name, passed to a function whose
-parameter has a function type, or kept by the caller it is returned to. A
-function type is written on a parameter, a result or a local variable.
+with or without a type, as a function declared inside a function, as a
+function written where a call takes one, or as a function that a `return`,
+a `let` or an assignment keeps. It is called by its name, passed to a
+function whose parameter has a function type, or held by a variable. A
+function type is written on a parameter, a result or a local variable, and
+the function that a call returns can be called where it stands.
 Not built are a function stored in a field, a function type inside another
 type, `mut` and `own` on a function type, a function type that takes or
-returns a function, a closure declared with `let`, with a written type or
-outside every function, a call of what another call returns (`make()()`),
-a closure that returns a borrow, and a closure that gives a new object to
-a variable declared outside it. A kept closure cannot yet give away a
-variable it uses, or share a number or a string with code around it that
-still runs. Every call of a function that a variable holds counts as a
-change to it: a closure that only reads is not yet told apart, so it is
-not yet shared the way a string is.
+returns a function, and a closure outside every function. A kept closure
+cannot yet give away a variable it uses, or share a number or a string
+that is given new values with a closure around it. Every call of a
+function that a variable holds counts as a change to it: a closure that
+only reads is not yet told apart, so it is not yet shared the way a string
+is.
 A function that returns a borrow is passed only where its result is not
 used, and a callback is used only by the function that was passed it, not
 by a closure inside that function and not as a value to keep.
