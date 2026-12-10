@@ -1,0 +1,26 @@
+// objects #interfaces-with-methods: a function that takes an interface calls itself
+interface Counter {
+  next(mut this): number;
+}
+
+class Up {
+  count = 0;
+
+  next(): number {
+    this.count += 1;
+    return this.count;
+  }
+}
+
+function reach(counter: Counter, goal: number): number {
+  if (counter.next() >= goal) {
+    return goal;
+  }
+  return reach(counter, goal);
+}
+
+function main() {
+  const up = new Up();
+  // prints: 3 3
+  console.log(reach(up, 3), up.count);
+}

@@ -1,0 +1,27 @@
+// objects #interfaces-with-methods: an object with a cleanup is passed for an interface and cleaned up once, by its owner
+interface Named {
+  name(): string;
+}
+
+class Temp {
+  name(): string {
+    return "temp";
+  }
+
+  [Symbol.dispose](): void {
+    console.log("removed");
+  }
+}
+
+function show(named: Named): void {
+  console.log("shown", named.name());
+}
+
+function main() {
+  const temp = new Temp();
+  // prints: shown temp
+  show(temp);
+  // prints: end
+  console.log("end");
+  // prints: removed
+}

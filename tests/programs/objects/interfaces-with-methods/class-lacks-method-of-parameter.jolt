@@ -1,0 +1,38 @@
+// objects #interfaces-with-methods: an object is passed where an interface is asked for, and its class lacks a method
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+class Square {
+  name = "square";
+
+  constructor(public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+class Dot {
+  name = "dot";
+}
+
+function describe(shape: Shape): string {
+  return shape.name + " of area " + shape.area();
+}
+
+function main() {
+  // error: type-mismatch
+  console.log(describe(new Dot()));
+}

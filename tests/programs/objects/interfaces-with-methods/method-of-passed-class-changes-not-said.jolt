@@ -1,0 +1,22 @@
+// objects #interfaces-with-methods: a class is passed for an interface, and its method changes the object where the interface says it only reads
+interface Counter {
+  peek(): number;
+}
+
+class Up {
+  count = 0;
+
+  peek(): number {
+    // error: not-implemented
+    this.count += 1;
+    return this.count;
+  }
+}
+
+function show(counter: Counter): number {
+  return counter.peek();
+}
+
+function main() {
+  console.log(show(new Up()));
+}

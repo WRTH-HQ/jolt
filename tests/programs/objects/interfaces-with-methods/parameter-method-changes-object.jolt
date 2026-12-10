@@ -1,0 +1,26 @@
+// objects #interfaces-with-methods: a method called through an interface changes the object that was passed
+interface Counter {
+  next(mut this): number;
+}
+
+class Up {
+  count = 0;
+
+  next(): number {
+    this.count += 1;
+    return this.count;
+  }
+}
+
+function twice(counter: Counter): number {
+  counter.next();
+  return counter.next();
+}
+
+function main() {
+  const up = new Up();
+  // prints: 2
+  console.log(twice(up));
+  // prints: 2
+  console.log(up.count);
+}

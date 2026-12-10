@@ -1,0 +1,40 @@
+// objects #interfaces-with-methods: a function takes two values of an interface, each of its own class
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+class Square {
+  name = "square";
+
+  constructor(public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+function larger(first: Shape, second: Shape): string {
+  return first.area() > second.area() ? first.name : second.name;
+}
+
+function main() {
+  const circle = new Circle(2);
+  const square = new Square(3);
+  // prints: circle circle square
+  console.log(
+    larger(circle, square),
+    larger(square, circle),
+    larger(square, square),
+  );
+}

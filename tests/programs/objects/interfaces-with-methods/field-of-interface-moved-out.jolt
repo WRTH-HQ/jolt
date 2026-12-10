@@ -1,0 +1,29 @@
+// objects #interfaces-with-methods: a function moves a field out of an interface value and uses the value after
+type Tag = { text: string };
+
+interface Tagged {
+  tag: Tag;
+  size(): number;
+}
+
+class Box {
+  tag: Tag = { text: "box" };
+
+  size(): number {
+    return 1;
+  }
+}
+
+class Shelf {
+  tag: Tag = { text: "" };
+}
+
+function strip(tagged: Tagged, shelf: Shelf): void {
+  shelf.tag = tagged.tag;
+  // error: used-after-move
+  console.log(tagged.tag);
+}
+
+function main() {
+  strip(new Box(), new Shelf());
+}

@@ -4718,3 +4718,160 @@ help: to take the object over, write `own`
 ";
     assert_eq!(found, expected);
 }
+
+// objects #interfaces-with-methods
+#[test]
+fn a_class_passed_for_an_interface_says_what_it_lacks() {
+    let found = messages(
+        "\
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = \"circle\";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+class Square {
+  name = \"square\";
+
+  constructor(public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+class Dot {
+  name = \"dot\";
+}
+
+function describe(shape: Shape): string {
+  return shape.name + \" of area \" + shape.area();
+}
+
+function main() {
+  console.log(describe(new Dot()));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: expected a `Shape`, found a `Dot`
+  --> main.jolt:35:24
+   |
+30 | function describe(shape: Shape): string {
+   |                          ----- `describe` takes a `Shape` here
+  ...
+35 |   console.log(describe(new Dot()));
+   |                        ^^^^^^^^^ this is a `Dot`
+   |
+help: `Dot` has no method `area`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #interfaces-with-methods
+#[test]
+fn a_method_the_interface_does_not_name_is_reported_once() {
+    let found = messages(
+        "\
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = \"circle\";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+class Square {
+  name = \"square\";
+
+  constructor(public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+function describe(shape: Shape): number {
+  return shape.perimeter();
+}
+
+function main() {
+  console.log(describe(new Circle(2)));
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a `Shape` has no method `perimeter`
+  --> main.jolt:27:16
+   |
+27 |   return shape.perimeter();
+   |                ^^^^^^^^^ not a method of a `Shape`
+";
+    assert_eq!(found, expected);
+}
+
+// objects #interfaces-with-methods
+#[test]
+fn a_field_moved_out_of_an_interface_value_is_reported_once() {
+    let found = messages(
+        "\
+type Tag = { text: string };
+
+interface Tagged {
+  tag: Tag;
+  size(): number;
+}
+
+class Box {
+  tag: Tag = { text: \"box\" };
+
+  size(): number {
+    return 1;
+  }
+}
+
+class Shelf {
+  tag: Tag = { text: \"\" };
+}
+
+function strip(tagged: Tagged, shelf: Shelf): void {
+  shelf.tag = tagged.tag;
+  console.log(tagged.tag);
+}
+
+function main() {
+  strip(new Box(), new Shelf());
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `tagged` is used after `tagged.tag` moved into `shelf.tag`
+  --> main.jolt:22:15
+   |
+21 |   shelf.tag = tagged.tag;
+   |               ---------- this uses up `tagged`
+22 |   console.log(tagged.tag);
+   |               ^^^^^^^^^^ used after the move
+   |
+help: to keep `tagged`, move a copy of `tagged.tag`
+   |
+21 |   shelf.tag = tagged.tag.clone();
+";
+    assert_eq!(found, expected);
+}

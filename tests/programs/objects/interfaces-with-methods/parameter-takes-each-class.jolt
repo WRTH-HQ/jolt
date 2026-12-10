@@ -1,0 +1,36 @@
+// objects #interfaces-with-methods: a function that takes an interface is called with objects of two classes that have what it asks for
+interface Shape {
+  name: string;
+  area(): number;
+}
+
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+
+class Square {
+  name = "square";
+
+  constructor(public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+function describe(shape: Shape): string {
+  return shape.name + " of area " + shape.area();
+}
+
+function main() {
+  // prints: circle of area 12
+  console.log(describe(new Circle(2)));
+  // prints: square of area 9
+  console.log(describe(new Square(3)));
+}
