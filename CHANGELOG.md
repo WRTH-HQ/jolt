@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.33
+
+`expect(value)` in `std/test` now borrows the value and copies nothing:
+the `Expectation<T>` it gives is the value where it is kept. A test can
+check a large object without a clone, hold the `Expectation` in a `const`
+for several checks, or pass it to a function, and the borrow checker
+reports a value that is changed or moved while its `Expectation` is in
+use. A function with type parameters can now take a `View<T>`, and a view
+given where a type parameter stands alone is reported at the call.
+
+feat:
+- borrow the value in expect (1152831)
+
+test:
+- cover expect borrowing its value (07453f3)
+
+docs:
+- make expect borrow its value (fcaaad2)
+- mark expect borrowing built (8769fc5)
+
 ## v0.4.32
 
 `filter` now gives a lazy view and allocates nothing. The function runs on
