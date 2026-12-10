@@ -209,6 +209,8 @@ parameter, so its own caller gives the object up.
 A task started with `spawn` and no `await` keeps its function. A function
 that a variable holds moves into the task as an object does, and a kept
 function takes its variables with it ([ownership](ownership.md), rule 6).
+What the function returns of them moves out with the result, so the
+`await` gives it back.
 An object moves into the task. A number or a string that neither side ever
 gives a new value is the same in both, so it is copied. One that either
 side gives a new value is the task's own from there: reading it afterwards
