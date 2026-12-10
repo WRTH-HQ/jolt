@@ -6086,16 +6086,16 @@ fn a_library_function_that_is_not_imported() {
     let found = messages(
         "\
 function main() {
-  const read = readFile(\"notes.txt\");
+  const read = readText(\"notes.txt\");
   console.log(read.ok);
 }
 ",
     );
     let expected = "\
-error[unknown-name]: `readFile` is not declared
+error[unknown-name]: `readText` is not declared
  --> main.jolt:2:16
   |
-2 |   const read = readFile(\"notes.txt\");
+2 |   const read = readText(\"notes.txt\");
   |                ^^^^^^^^ no variable, function or import has this name here
 ";
     assert_eq!(found, expected);
@@ -6388,6 +6388,56 @@ error[unknown-member]: `Math` has no `random`
   |                       ^^^^^^ not a part of `Math`
   |
 help: a random number comes from `std/random`: `import { random } from \"std/random\"`, then `random()` gives a `number` from 0 up to 1
+";
+    assert_eq!(found, expected);
+}
+
+// projects #the-standard-library
+#[test]
+fn read_file_is_not_in_the_file_module() {
+    let found = messages(
+        "\
+import { readFile } from \"std/fs\";
+
+function main() {
+  const read = readFile(\"notes.txt\");
+  console.log(read.ok);
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `std/fs` has no `readFile`
+ --> main.jolt:1:10
+  |
+1 | import { readFile } from \"std/fs\";
+  |          ^^^^^^^^ not exported by `std/fs`
+  |
+help: `readText(path)` gives the whole of a file as text, a `Result<string, IoError>`, and waits for it: import `readText`
+";
+    assert_eq!(found, expected);
+}
+
+// projects #the-standard-library
+#[test]
+fn write_file_is_not_in_the_file_module() {
+    let found = messages(
+        "\
+import { writeFile } from \"std/fs\";
+
+function main() {
+  const written = writeFile(\"notes.txt\", \"text\");
+  console.log(written.ok);
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `std/fs` has no `writeFile`
+ --> main.jolt:1:10
+  |
+1 | import { writeFile } from \"std/fs\";
+  |          ^^^^^^^^^ not exported by `std/fs`
+  |
+help: `writeText(path, text)` makes a file hold a text, gives a `Result<void, IoError>`, and waits for it: import `writeText`
 ";
     assert_eq!(found, expected);
 }

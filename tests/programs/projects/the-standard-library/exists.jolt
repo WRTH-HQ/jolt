@@ -1,10 +1,10 @@
 // projects #the-standard-library: `exists` says whether there is a file at a path
-import { exists, writeFile } from "std/fs";
+import { exists, writeText } from "std/fs";
 import { program } from "std/os";
 
 function main() {
   const path = program() + ".there";
-  const written = writeFile(path, "");
+  const written = writeText(path, "");
   // prints: true true false
   console.log(written.ok, exists(path), exists(path + ".not"));
 }

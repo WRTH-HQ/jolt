@@ -1,0 +1,8 @@
+// projects #the-standard-library: `writeFile` is imported from `std/fs`
+// error: unknown-name
+import { writeFile } from "std/fs";
+
+function main() {
+  const written = writeFile("notes.txt", "text");
+  console.log(written.ok);
+}

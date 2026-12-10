@@ -1,0 +1,8 @@
+// projects #the-standard-library: `readFile` is imported from `std/fs`
+// error: unknown-name
+import { readFile } from "std/fs";
+
+function main() {
+  const read = readFile("notes.txt");
+  console.log(read.ok);
+}

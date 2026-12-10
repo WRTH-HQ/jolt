@@ -1,14 +1,14 @@
-// projects #the-standard-library: `readFile` gives an error for a file that is not there
-import { readFile } from "std/fs";
+// projects #the-standard-library: `readText` gives an error for a file that is not there
+import { readText } from "std/fs";
 import { program } from "std/os";
 
 function main() {
   const path = program() + ".missing";
-  const read = readFile(path);
+  const read = readText(path);
   if (!read.ok) {
     // prints: true true
     console.log(read.error.path === path, read.error.message.byteLength > 0);
   }
   // prints: nothing
-  console.log(readFile(path) catch "nothing");
+  console.log(readText(path) catch "nothing");
 }

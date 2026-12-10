@@ -1,4 +1,4 @@
 // projects #modules: imports from the package, the standard library and a dependency
 import { Config, parsePort } from "./config";
-import { readFile, IoError } from "std/fs";
+import { readText, IoError } from "std/fs";
 import { Server } from "http";

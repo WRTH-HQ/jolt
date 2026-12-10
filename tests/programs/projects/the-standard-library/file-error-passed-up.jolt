@@ -1,9 +1,9 @@
-// projects #the-standard-library: an error from `readFile` is passed up with `try`
-import { readFile, IoError } from "std/fs";
+// projects #the-standard-library: an error from `readText` is passed up with `try`
+import { readText, IoError } from "std/fs";
 import { program } from "std/os";
 
 function size(path: string): Result<number, IoError> {
-  const text = try readFile(path);
+  const text = try readText(path);
   return Ok(text.byteLength);
 }
 
