@@ -19,8 +19,8 @@ use crate::path::Path;
 /// One thing the code has shown about what a path holds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Fact {
-    path: Path,
-    shows: Shows,
+    pub path: Path,
+    pub shows: Shows,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -518,7 +518,10 @@ impl Checker<'_> {
         };
         self.forget_within(body, &path);
         // basics #variables
-        if path.fields.is_empty() && self.unset.contains(&path.root) {
+        // objects #classes
+        // A constructor gives the fields of `this` their values one by
+        // one.
+        if path.fields.len() <= 1 && self.unset.contains(&path.root) {
             let shows = Shows::Given;
             let path = path.clone();
             body.known.insert(Fact { path, shows });
@@ -568,6 +571,19 @@ impl Checker<'_> {
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
+    /// The function of the file that a call of `callee` runs: one it
+    /// names, the constructor of the class it names, or the method that
+    /// an earlier reading of the file found for it.
+    // objects #classes
+    fn called(&self, callee: ExprId) -> Option<FunctionId> {
+        let named = self.names.function_called(callee);
+        let made = match self.names.definition(callee) {
+            Some(Definition::Item(class)) => self.names.constructor(self.tree, class),
+            _ => None,
+        };
+        named.or(made).or_else(|| self.flows.method(callee))
+    }
+
     /// Records that a function a parameter holds was called with `args`.
     /// It can change the fields of each object it is lent.
     // ownership #6
@@ -589,6 +605,15 @@ impl Checker<'_> {
         changes: &mut Changes,
     ) {
         for path in self.changed_by(callee, function, args) {
+            self.lent_out(changes, &path);
+        }
+        // objects #classes
+        // A method is passed the object it is called on.
+        if let Expr::Member { object, .. } = self.tree.expr(callee)
+            && let Some((this, _)) = self.names.receiver_parameter(self.tree, function)
+            && self.flows.changes_in(callee, function, this)
+            && let Some(path) = self.lent_path(*object)
+        {
             self.lent_out(changes, &path);
         }
         // ownership #6
@@ -1130,15 +1155,18 @@ impl Checker<'_> {
             }
             Expr::Call { callee, args, .. } | Expr::New { callee, args, .. } => {
                 let only_reads = self.only_reads(*callee);
-                // A method can change the object it is called on.
+                let called = self.called(*callee);
+                // A method that is not known yet can change the object
+                // it is called on.
                 if let Expr::Member { object, .. } = self.tree.expr(*callee)
                     && !only_reads
+                    && called.is_none()
                     && let Some(path) = self.lent_path(*object)
                 {
                     self.lent_out(changes, &path);
                 }
                 self.changes_in_expr(*callee, changes);
-                match self.names.function_called(*callee) {
+                match called {
                     Some(function) => self.changes_in_call(*callee, function, args, changes),
                     _ if only_reads => {}
                     _ => {

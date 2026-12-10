@@ -627,6 +627,8 @@ impl Checker<'_> {
 
     // basics #functions
     fn returned(&mut self, body: &mut Body, span: Span, value: Option<ExprId>) {
+        // objects #classes
+        self.constructor_ends(body, span);
         let tree = self.tree;
         let function = body.function.expect("a `return` stands in a function");
         let name = self.function_name(function).to_owned();

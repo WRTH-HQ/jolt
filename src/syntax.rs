@@ -163,6 +163,12 @@ impl Tree {
         &self.symbols[symbol.0 as usize]
     }
 
+    /// The symbol of the word `this`, which a method's receiver is named
+    /// by.
+    pub fn this(&self) -> Symbol {
+        self.symbol_ids["this"]
+    }
+
     /// The statements at the top of the file, in order.
     pub fn root(&self) -> &[StmtId] {
         &self.root
@@ -205,6 +211,7 @@ impl Tree {
     }
 
     pub(crate) fn set_root(&mut self, root: Vec<StmtId>, comments: Vec<Span>) {
+        self.intern("this");
         self.root = root;
         self.comments = comments;
     }

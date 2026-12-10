@@ -77,8 +77,19 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<D
         return Err(parsed.diagnostics);
     }
     let mut names = names::resolve(&parsed.tree);
-    let mut flows = flow::read(&parsed.tree, &names);
-    let mut types = types::check(&parsed.tree, &names, &flows);
+    // objects #classes
+    // Which method a call runs is known from the type of its object, and
+    // what a function does to its arguments is known from the methods it
+    // calls. The file is read until the two agree.
+    let mut methods = flow::Methods::new();
+    let (mut flows, mut types) = loop {
+        let flows = flow::read(&parsed.tree, &names, &methods);
+        let types = types::check(&parsed.tree, &names, &flows);
+        if *types.methods_called() == methods {
+            break (flows, types);
+        }
+        methods.clone_from(types.methods_called());
+    };
     let mut diagnostics = std::mem::take(&mut types.diagnostics);
     diagnostics.append(&mut names.diagnostics);
     if !diagnostics.is_empty() {

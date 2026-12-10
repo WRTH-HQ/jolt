@@ -254,7 +254,9 @@ impl<'ctx> Generator<'ctx, '_> {
     // ownership #3
     pub(super) fn lender(&self, callee: ExprId) -> Option<FunctionId> {
         // ownership #6
-        let function = self.names.function_called(callee)?;
+        // objects #classes
+        let method = self.types.methods_called().get(&callee).copied();
+        let function = self.names.function_called(callee).or(method)?;
         self.types.returns_borrow(function).then_some(function)
     }
 
@@ -307,7 +309,8 @@ impl<'ctx> Generator<'ctx, '_> {
     /// it comes what the caller lets go of when it is done.
     pub(super) fn declared_place(&mut self, id: ExprId) -> Built<Option<Kept<'ctx>>> {
         match self.tree.expr(id) {
-            Expr::Name(_) if self.constant_value(id).is_none() => {
+            // objects #classes
+            Expr::Name(_) | Expr::This if self.constant_value(id).is_none() => {
                 let (place, declared) = self.variable_place(id);
                 Ok(Some((place, declared, None)))
             }
@@ -325,7 +328,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 let Some(function) = self.lender(*callee) else {
                     return Ok(None);
                 };
-                let place = self.called(function, args)?;
+                // objects #classes
+                let receiver = match self.tree.expr(*callee) {
+                    Expr::Member { object, .. } => Some(*object),
+                    _ => None,
+                };
+                let place = self.called_on(function, args, receiver)?;
                 let place = place.expect("a borrowed result is a place");
                 Ok(Some((place.into_pointer_value(), self.types.of(id), None)))
             }

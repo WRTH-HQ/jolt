@@ -120,6 +120,15 @@ impl<'ctx> Generator<'ctx, '_> {
             (None, _) => None,
         };
         self.release_scopes(0, moved)?;
+        // objects #classes
+        let value = match self.making {
+            Some((place, object)) => Some(self.builder.build_load(
+                self.llvm_type(object),
+                place,
+                "made",
+            )?),
+            None => value,
+        };
         match value {
             Some(value) => self.builder.build_return(Some(&value))?,
             None => self.builder.build_return(None)?,
@@ -186,7 +195,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// declared without a value to hold until it is given one. The
     /// checker has shown that nothing reads it.
     // basics #variables
-    fn blank(&mut self, ty: Type) -> Built<BasicValueEnum<'ctx>> {
+    pub(super) fn blank(&mut self, ty: Type) -> Built<BasicValueEnum<'ctx>> {
         match ty {
             Type::String => self.string_constant(""),
             Type::Object(object) => {

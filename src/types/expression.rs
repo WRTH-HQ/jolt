@@ -30,13 +30,13 @@ pub(super) enum Asked {
 pub(super) type Side = (ExprId, Type);
 
 /// A call of a declared function.
-struct Call {
-    span: Span,
-    callee_span: Span,
-    function: FunctionId,
-    id: ExprId,
+pub(super) struct Call {
+    pub span: Span,
+    pub callee_span: Span,
+    pub function: FunctionId,
+    pub id: ExprId,
     /// Whether anything uses the value the call gives.
-    used: bool,
+    pub used: bool,
 }
 
 impl Checker<'_> {
@@ -195,6 +195,9 @@ impl Checker<'_> {
             Expr::Call { .. } => self.call(body, id, true),
             Expr::Object(properties) => {
                 let expected = match expected.map(|expected| self.without_null(expected)) {
+                    // objects #classes
+                    // An object of a class is made by `new`.
+                    Some(Type::Object(object)) if self.classes.of(object).is_some() => None,
                     Some(Type::Object(object)) => Some(object),
                     Some(expected) => self.object_made_for(body, expected, properties),
                     None => None,
@@ -235,7 +238,8 @@ impl Checker<'_> {
             Expr::Assign { op, target, value } => self.assign(body, span, *op, *target, *value),
             Expr::Call { .. } | Expr::Object(_) | Expr::Conditional { .. } => Type::Error,
             Expr::Null => Type::Null,
-            Expr::This => self.unbuilt(span, "`this`"),
+            // objects #classes
+            Expr::This => self.this(body, id),
             Expr::Template { strings, values } => self.template(body, strings, values),
             Expr::Array(_) => self.unbuilt(span, "arrays"),
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
@@ -252,7 +256,15 @@ impl Checker<'_> {
             } => self.optional_member(body, id, *object, *name),
             Expr::Member { object, name, .. } => self.member(body, id, *object, *name),
             Expr::Index { .. } => self.unbuilt(span, "indexing"),
-            Expr::New { .. } => self.unbuilt(span, "`new`"),
+            // objects #classes
+            Expr::New {
+                callee,
+                type_args,
+                args,
+            } => match type_args.first() {
+                Some(&first) => self.unbuilt(self.tree.type_span(first), "type arguments"),
+                None => self.new_object(body, id, *callee, args),
+            },
         }
     }
 
@@ -315,7 +327,7 @@ impl Checker<'_> {
 
     /// The type of a variable. A variable whose declaration was not checked
     /// already has an error.
-    fn variable_type(&self, variable: VariableId) -> Type {
+    pub(super) fn variable_type(&self, variable: VariableId) -> Type {
         self.variables
             .get(&variable)
             .copied()
@@ -837,13 +849,23 @@ impl Checker<'_> {
     /// The type of the field `object.name` as the target of an assignment.
     // objects #objects
     fn field_target(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
+        // objects #classes
+        self.field_about_to_be_set(object);
         let ty = self.object_of_field(body, object, name);
+        if let Type::Object(of) = self.resolve(ty) {
+            self.private_field_used(body, of, name);
+        }
+        let used = if self.is_being_made(body, object) {
+            Used::Made
+        } else {
+            Used::Assigned
+        };
         // types #union-types
         if self.is_told_by(ty, name.symbol) {
             self.telling_field_assigned(object, ty, name);
             return Type::Error;
         }
-        let Some(field) = self.field_used(object, ty, name, Used::Assigned) else {
+        let Some(field) = self.field_used(object, ty, name, used) else {
             return Type::Error;
         };
         if !self.is_place(object) && self.borrowed_call_in(object).is_none() {
@@ -861,7 +883,7 @@ impl Checker<'_> {
     /// with or without a `!` on the way.
     fn is_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
-            Expr::Name(_) => true,
+            Expr::Name(_) | Expr::This => true,
             Expr::Member { object, .. } => self.is_place(*object),
             Expr::Postfix {
                 op: PostfixOp::NonNull,
@@ -1022,6 +1044,15 @@ impl Checker<'_> {
                 name,
                 optional: false,
             } if self.tree.text(name.symbol) == "div" => self.div(body, span, *object, *name, args),
+            // objects #classes
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } => match self.method_call(body, id, (*object, *name), args, used) {
+                Some(ty) => ty,
+                None => self.unbuilt(name.span, "fields and methods"),
+            },
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
             // ownership #6
             // A call of the function that another call returns.
@@ -1062,7 +1093,7 @@ impl Checker<'_> {
     }
 
     // basics #functions
-    fn call_function(&mut self, body: &mut Body, call: Call, args: &[Argument]) -> Type {
+    pub(super) fn call_function(&mut self, body: &mut Body, call: Call, args: &[Argument]) -> Type {
         let Call {
             span,
             callee_span,
@@ -1118,7 +1149,7 @@ impl Checker<'_> {
                 }
             }
         }
-        let Expr::Call { callee, .. } = tree.expr(id) else {
+        let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = tree.expr(id) else {
             unreachable!("a call is checked as one");
         };
         self.lent_once(*callee, function, args, &params);
@@ -1261,6 +1292,10 @@ impl Checker<'_> {
             let ty = self.value(body, argument.value);
             // ownership #6
             self.not_for_function("printed", (argument.value, ty));
+            // objects #printing
+            if self.holds_class(ty) {
+                self.unbuilt(span, "printing an object of a class");
+            }
         }
         if let [first, _, ..] = args {
             self.no_format_in_log(method, first.value);

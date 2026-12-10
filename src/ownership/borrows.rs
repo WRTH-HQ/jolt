@@ -348,13 +348,29 @@ impl Checker<'_> {
                 } else {
                     ""
                 };
-                (
-                    ErrorName::BorrowedWhileChanged,
-                    format!(
-                        "`{what}` is passed to {function}{comma} {changes}, while `{name}` borrows {borrowed}"
-                    ),
-                    "passed here",
-                )
+                // objects #classes
+                let is_receiver = match *to {
+                    To::Parameter(method, param) => {
+                        let this = self.names.receiver_parameter(self.tree, method);
+                        this.is_some_and(|(index, _)| index == param)
+                    }
+                    To::Callback(..) => false,
+                };
+                if is_receiver {
+                    (
+                        ErrorName::BorrowedWhileChanged,
+                        format!("{function} changes `{what}`, while `{name}` borrows {borrowed}"),
+                        "the method is called on it here",
+                    )
+                } else {
+                    (
+                        ErrorName::BorrowedWhileChanged,
+                        format!(
+                            "`{what}` is passed to {function}{comma} {changes}, while `{name}` borrows {borrowed}"
+                        ),
+                        "passed here",
+                    )
+                }
             }
         };
         let span = self.tree.expr_span(at);

@@ -102,6 +102,9 @@ pub(crate) struct Source {
 #[derive(Debug, Default)]
 pub struct Flows {
     pub(crate) functions: Vec<(FunctionId, Flow)>,
+    /// The calls of methods the flows were read with.
+    // objects #classes
+    methods: Methods,
     parameter_of: HashMap<VariableId, Parameter>,
     /// The mode each parameter is written with, when it is written with
     /// one, and where.
@@ -154,8 +157,15 @@ pub(crate) enum ClosureUse {
     Kept,
 }
 
-/// Reads the flow of every function in `tree`.
-pub fn read(tree: &Tree, names: &Names) -> Flows {
+/// The method that each call of one runs, by what the call names: the
+/// type of the object says which, so the type checker finds them.
+// objects #classes
+pub type Methods = HashMap<ExprId, FunctionId>;
+
+/// Reads the flow of every function in `tree`. `methods` are the calls
+/// of methods that are known so far; a call of a method that is not
+/// among them counts as one that can change what it is passed.
+pub fn read(tree: &Tree, names: &Names, methods: &Methods) -> Flows {
     let functions = tree.root().iter().filter_map(|&stmt| {
         let Stmt::Item(item) = tree.stmt(stmt) else {
             return None;
@@ -170,14 +180,18 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
     });
     // ownership #6
     let closures = names.local_functions();
-    let mut flows = Flows::default();
-    for function in functions.chain(closures) {
+    let mut flows = Flows {
+        methods: methods.clone(),
+        ..Flows::default()
+    };
+    for function in functions.chain(names.methods()).chain(closures) {
         let variables = lower::parameters(tree, names, function);
         for (index, variable) in variables.into_iter().enumerate() {
             if let Some(variable) = variable {
                 flows.parameter_of.insert(variable, (function, index));
             }
-            if let Some(mode) = &tree.function(function).params[index].mode {
+            let written = tree.function(function).params.get(index);
+            if let Some(mode) = written.and_then(|param| param.mode.as_ref()) {
                 let written = (mode.node, mode.place.0);
                 flows.modes.insert((function, index), written);
             }
@@ -185,7 +199,7 @@ pub fn read(tree: &Tree, names: &Names) -> Flows {
         for (param, variable) in names.captured_parameters(tree, function) {
             flows.captured.insert((function, variable), param);
         }
-        let flow = lower::flow_of(tree, names, function);
+        let flow = lower::flow_of(tree, names, methods, function);
         for call in &flow.calls {
             for (_, at, _) in &call.passed {
                 if let Some(closure) = names.function_passed(tree, *at) {
@@ -406,6 +420,13 @@ pub(crate) fn first_done(
 
 impl Flows {
     /// Every step of every function that the code can get to.
+    /// The method that the call which names `callee` runs, as far as the
+    /// flows were read with it.
+    // objects #classes
+    pub(crate) fn method(&self, callee: ExprId) -> Option<FunctionId> {
+        self.methods.get(&callee).copied()
+    }
+
     /// Takes out the way past every case of each `switch` with no
     /// `default` whose cases hold every value its subject can have, as
     /// `covers` says of the subject: the code cannot go that way.

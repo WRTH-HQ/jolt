@@ -4,15 +4,17 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
-use crate::flow::Flows;
+use crate::flow::{Flows, Methods};
 use crate::names::{Names, VariableId};
 use crate::source::Span;
 use crate::syntax::{
-    Expr, ExprId, FunctionBody, FunctionId, Item, ItemKind, Pattern, Stmt, StmtId, Tree,
+    Expr, ExprId, FunctionBody, FunctionId, FunctionKind, Item, ItemKind, Pattern, Stmt, StmtId,
+    Symbol, Tree,
 };
 
 use super::bits::BitOperand;
 use super::callback::{Callables, FunctionType};
+use super::class::Classes;
 use super::enums::{EnumValue, Enums};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Objects, Taker};
@@ -43,6 +45,9 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         calls_before_result: Vec::new(),
         passed_for_result: Vec::new(),
         objects: Objects::default(),
+        classes: Classes::default(),
+        methods_called: Methods::new(),
+        set_through: None,
         enums: Enums::default(),
         enum_members: HashMap::new(),
         optionals: Optionals::default(),
@@ -117,6 +122,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         first_task: checker.first_task,
         constants: checker.constants,
         widened: checker.widened,
+        classes: checker.classes,
+        methods_called: checker.methods_called,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
         main: checker.main,
@@ -145,6 +152,8 @@ pub struct Types {
     constants: HashMap<VariableId, Option<ExprId>>,
     borrowed_results: HashSet<FunctionId>,
     widened: HashSet<ExprId>,
+    classes: Classes,
+    methods_called: Methods,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
     main: Option<FunctionId>,
@@ -284,6 +293,27 @@ impl Types {
         self.widened.contains(&value)
     }
 
+    /// The method that each call of one runs, by what the call names.
+    // objects #classes
+    pub fn methods_called(&self) -> &Methods {
+        &self.methods_called
+    }
+
+    /// The constructor of the class whose type is `object`, when it is a
+    /// class and has one.
+    // objects #classes
+    pub fn constructor(&self, object: Object) -> Option<FunctionId> {
+        self.classes.constructor(object)
+    }
+
+    /// The fields of the class whose type is `object` that have a value
+    /// before its constructor runs, each with the value it is written
+    /// with: `None` for a field that starts as `null`.
+    // objects #classes
+    pub fn fields_given(&self, object: Object) -> &[(Symbol, Option<ExprId>)] {
+        self.classes.given(object)
+    }
+
     /// Whether the result of `call` is a borrow that can be a part of an
     /// object made for the call, which lives until the block the call
     /// stands in ends.
@@ -356,6 +386,14 @@ pub(super) struct Checker<'t> {
     /// The type each `type`, `interface` and `enum` declaration stands for. `None`
     /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,
+    pub classes: Classes,
+    /// The method that each call of one runs, by what the call names.
+    // objects #classes
+    pub methods_called: Methods,
+    /// `this` where it is the object of the field that an assignment is
+    /// about to set.
+    // objects #classes
+    pub set_through: Option<ExprId>,
     /// The variables that are parameters.
     pub parameters: HashSet<VariableId>,
     /// For each function whose body has been checked, the first `return`
@@ -489,6 +527,8 @@ impl Checker<'_> {
             | ItemKind::Enum { name, .. } => {
                 self.declared_type(stmt, name.span);
             }
+            // objects #classes
+            ItemKind::Class(class) => self.class(stmt, class),
             // A `const` is checked with the constants, and a `let` is
             // reported with the names.
             ItemKind::Variable { .. } => {}
@@ -509,8 +549,10 @@ impl Checker<'_> {
                 };
                 (name.span, "functions declared outside Jolt")
             }
-            ItemKind::Class(class) => (class.name.span, "classes"),
-            ItemKind::Interface { .. } | ItemKind::TypeAlias { .. } | ItemKind::Enum { .. } => {
+            ItemKind::Class(_)
+            | ItemKind::Interface { .. }
+            | ItemKind::TypeAlias { .. }
+            | ItemKind::Enum { .. } => {
                 return;
             }
         };
@@ -591,6 +633,8 @@ impl Checker<'_> {
         }
 
         let result = match &function.result {
+            // objects #classes
+            None if function.kind == FunctionKind::Constructor => ResultState::Known(Type::Void),
             Some(result) if function.is_async => {
                 ResultState::Known(self.async_result(id, result.ty))
             }
@@ -690,6 +734,10 @@ impl Checker<'_> {
         if let Some(name) = function.name {
             return name.span;
         }
+        // objects #classes
+        if let Some(named) = self.names.method_span(self.tree, id) {
+            return named;
+        }
         match function.body {
             FunctionBody::Block(body) => self.tree.stmt_span(body),
             FunctionBody::Expr(body) => self.tree.expr_span(body),
@@ -753,8 +801,17 @@ impl Checker<'_> {
         };
         let reaches_end = self.settled(|checker| {
             checker.defaults(&mut body, id);
+            checker.constructor_starts(&mut body, id);
             match &function.body {
-                FunctionBody::Block(block) => checker.stmt(&mut body, *block),
+                FunctionBody::Block(block) => {
+                    let reaches_end = checker.stmt(&mut body, *block);
+                    if reaches_end {
+                        let end = checker.tree.stmt_span(*block).end;
+                        let end = Span::new(end.saturating_sub(1), end);
+                        checker.constructor_ends(&body, end);
+                    }
+                    reaches_end
+                }
                 // ownership #6
                 FunctionBody::Expr(value) => {
                     checker.returned_value(&mut body, *value);

@@ -1,6 +1,6 @@
 //! Reads a function's body into its flow.
 
-use crate::names::{Names, VariableId};
+use crate::names::{Definition, Names, VariableId};
 use crate::path::Path;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, ItemKind, Pattern,
@@ -9,6 +9,7 @@ use crate::syntax::{
 
 use std::collections::HashSet;
 
+use super::Methods;
 use super::graph::{Block, Call, Flow, Step, Taker, To};
 
 /// A loop or a `switch`: the blocks a `continue` and a `break` go to.
@@ -20,6 +21,7 @@ struct Breakable {
 struct Lowering<'a> {
     tree: &'a Tree,
     names: &'a Names,
+    methods: &'a Methods,
     flow: Flow,
     current: usize,
     breakables: Vec<Breakable>,
@@ -33,7 +35,7 @@ struct Lowering<'a> {
 }
 
 /// The flow of `function`, which has a body.
-pub(super) fn flow_of(tree: &Tree, names: &Names, function: FunctionId) -> Flow {
+pub(super) fn flow_of(tree: &Tree, names: &Names, methods: &Methods, function: FunctionId) -> Flow {
     let params = tree.function(function).params.iter();
     let callbacks = params.filter(|param| {
         let ty = param.ty.map(|ty| tree.ty(ty));
@@ -43,6 +45,7 @@ pub(super) fn flow_of(tree: &Tree, names: &Names, function: FunctionId) -> Flow 
     let mut lowering = Lowering {
         tree,
         names,
+        methods,
         flow: Flow::default(),
         current: 0,
         breakables: Vec::new(),
@@ -493,10 +496,13 @@ impl Lowering<'_> {
             Expr::Call { callee, args, .. } => {
                 self.call(*callee, args);
             }
-            Expr::New { args, .. } => {
-                for argument in args {
-                    self.value(argument.value);
-                }
+            // objects #classes
+            Expr::New { callee, args, .. } => {
+                let constructor = match self.names.definition(*callee) {
+                    Some(Definition::Item(class)) => self.names.constructor(self.tree, class),
+                    _ => None,
+                };
+                self.call_of(*callee, constructor, args);
             }
             Expr::Error
             | Expr::Name(_)
@@ -647,7 +653,7 @@ impl Lowering<'_> {
             self.taken(held.value, Taker::Task { started });
             return None;
         }
-        let called = self.names.function_called(callee);
+        let called = self.called(callee);
         if called.is_none_or(|called| !self.tree.function(called).is_async) {
             return self.lending_call(callee, args);
         }
@@ -674,7 +680,15 @@ impl Lowering<'_> {
     /// on. Gives the call's number in the flow's calls when it is a call
     /// of a function of the file.
     fn lending_call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
-        self.call_of(callee, self.names.function_called(callee), args)
+        self.call_of(callee, self.called(callee), args)
+    }
+
+    /// The function of the file that a call of `callee` runs: one it
+    /// names, or the method that the type checker found for it.
+    // objects #classes
+    fn called(&self, callee: ExprId) -> Option<FunctionId> {
+        let named = self.names.function_called(callee);
+        named.or_else(|| self.methods.get(&callee).copied())
     }
 
     /// As `lending_call`, where `function` is the function of the file
@@ -685,8 +699,18 @@ impl Lowering<'_> {
         function: Option<FunctionId>,
         args: &[Argument],
     ) -> Option<usize> {
+        // objects #classes
+        // A method is passed the object it is called on, after what is
+        // written between the brackets.
+        let receiver = match (self.tree.expr(callee), function) {
+            (Expr::Member { object, .. }, Some(method)) => {
+                let this = self.names.receiver_parameter(self.tree, method);
+                this.map(|(param, _)| (*object, To::Parameter(method, param)))
+            }
+            _ => None,
+        };
         match self.tree.expr(callee) {
-            Expr::Member { object, .. } => self.value(*object),
+            Expr::Member { object, .. } if receiver.is_none() => self.value(*object),
             // ownership #6
             // The call that gives the function runs first, and its result
             // holds the function.
@@ -713,6 +737,9 @@ impl Lowering<'_> {
             passes_on: false,
             passes_held: false,
         };
+        if let Some((object, to)) = receiver {
+            self.pass(object, to, &mut call.passed);
+        }
         for (param, argument) in args.iter().enumerate() {
             // ownership #6
             // A function that is passed can be called, so the call is
@@ -869,10 +896,13 @@ pub(super) fn parameters(
     function: FunctionId,
 ) -> Vec<Option<VariableId>> {
     let params = tree.function(function).params.iter();
-    params
-        .map(|param| match tree.pattern(param.pattern) {
-            Pattern::Name(_) => names.binding(param.pattern),
-            _ => None,
-        })
+    let written = params.map(|param| match tree.pattern(param.pattern) {
+        Pattern::Name(_) => names.binding(param.pattern),
+        _ => None,
+    });
+    // objects #classes
+    let receiver = names.receiver_parameter(tree, function);
+    written
+        .chain(receiver.map(|(_, this)| Some(this)))
         .collect()
 }

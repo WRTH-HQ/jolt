@@ -1,6 +1,6 @@
 //! LLVM code for expressions.
 
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, IntValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, IntValue, PointerValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::literal;
@@ -48,7 +48,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 _ => self.string_literal(self.tree.text(*symbol))?,
             },
             Expr::Null => self.null(Type::Null),
-            Expr::Name(_) => match self.constant_value(id) {
+            // objects #classes
+            Expr::New { args, .. } => self.new_object(id, args)?,
+            Expr::Name(_) | Expr::This => match self.constant_value(id) {
                 // projects #modules
                 Some(constant) => {
                     let value = self.value(constant)?;
@@ -169,12 +171,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.convert(value, from, ty, span)?
             }
             Expr::Error
-            | Expr::This
             | Expr::Array(_)
             | Expr::Function(_)
             | Expr::Catch { .. }
-            | Expr::Index { .. }
-            | Expr::New { .. } => unreachable!("the checker reports this expression"),
+            | Expr::Index { .. } => unreachable!("the checker reports this expression"),
         };
         Ok(Some(value))
     }
@@ -573,22 +573,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 let Some(function) = self.names.function_called(callee) else {
                     return self.call_passed(callee, args);
                 };
-                let result = self.called(function, args)?;
-                // ownership #3
-                // The value of a borrowed result is a copy that holds its
-                // own strings, as the value of any place is.
-                if self.types.returns_borrow(function) {
-                    let place = result.expect("a borrowed result is a place");
-                    let ty = self.types.of(id);
-                    let held = self.builder.build_load(
-                        self.llvm_type(ty),
-                        place.into_pointer_value(),
-                        "value",
-                    )?;
-                    self.retain(held, ty)?;
-                    return Ok(Some(held));
-                }
-                Ok(result)
+                self.value_called(id, function, args, None)
+            }
+            // objects #classes
+            Expr::Member { object, .. } if self.types.methods_called().contains_key(&callee) => {
+                let method = self.types.methods_called()[&callee];
+                self.value_called(id, method, args, Some(*object))
             }
             Expr::Member { object, name, .. } if self.names.definition(*object) == console => {
                 self.console_log(self.tree.text(name.symbol), args)?;
@@ -611,6 +601,31 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
+    /// Writes the call `id` of `function`, a method of `receiver` when
+    /// that is given, and gives its value.
+    fn value_called(
+        &mut self,
+        id: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+        receiver: Option<ExprId>,
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let result = self.called_on(function, args, receiver)?;
+        // ownership #3
+        // The value of a borrowed result is a copy that holds its own
+        // strings, as the value of any place is.
+        if self.types.returns_borrow(function) {
+            let place = result.expect("a borrowed result is a place");
+            let ty = self.types.of(id);
+            let held =
+                self.builder
+                    .build_load(self.llvm_type(ty), place.into_pointer_value(), "value")?;
+            self.retain(held, ty)?;
+            return Ok(Some(held));
+        }
+        Ok(result)
+    }
+
     /// Writes a call of `function`. Gives what the function returns: its
     /// value, or the place of a borrowed result.
     pub(super) fn called(
@@ -618,9 +633,31 @@ impl<'ctx> Generator<'ctx, '_> {
         function: FunctionId,
         args: &[Argument],
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        self.called_on(function, args, None)
+    }
+
+    /// As `called`, where `function` is a method called on `receiver`
+    /// when that is given.
+    // objects #classes
+    pub(super) fn called_on(
+        &mut self,
+        function: FunctionId,
+        args: &[Argument],
+        receiver: Option<ExprId>,
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        // The object a method is called on is found first, and passed
+        // after what is written between the brackets.
+        let receiver = match receiver {
+            Some(receiver) => Some(self.lend(receiver)?),
+            None => None,
+        };
         let params = self.param_types(function);
         let params: Vec<Type> = params.into_iter().map(|(_, ty)| ty).collect();
-        let (mut values, lent) = self.arguments(&params, args)?;
+        let (mut values, mut lent) = self.arguments(&params, args)?;
+        if let Some((place, receiver)) = receiver {
+            values.push(place.into());
+            lent.push(receiver);
+        }
         // ownership #6
         for &variable in self.names.captures(function) {
             values.push(self.variables[&variable].into());
@@ -638,6 +675,49 @@ impl<'ctx> Generator<'ctx, '_> {
             }
         }
         Ok(call.try_as_basic_value().basic())
+    }
+
+    /// Writes `new callee(args)`, the expression `id`: a call of the
+    /// constructor, or the values the fields are written with when the
+    /// class has none.
+    // objects #classes
+    fn new_object(&mut self, id: ExprId, args: &[Argument]) -> Built<BasicValueEnum<'ctx>> {
+        let ty = self.types.of(id);
+        let Type::Object(object) = ty else {
+            unreachable!("the checker accepts only `new` of a class");
+        };
+        if let Some(constructor) = self.types.constructor(object) {
+            let made = self.called(constructor, args)?;
+            return Ok(made.expect("a constructor returns its object"));
+        }
+        let place = self.made(ty)?;
+        self.builder.build_load(self.llvm_type(ty), place, "made")
+    }
+
+    /// Makes room for an object of the class type `ty` and gives each
+    /// field the value it is written with. Returns the place.
+    // objects #classes
+    pub(super) fn made(&mut self, ty: Type) -> Built<PointerValue<'ctx>> {
+        let Type::Object(object) = ty else {
+            unreachable!("a class declares an object type");
+        };
+        let place = self.room(ty)?;
+        let blank = self.blank(ty)?;
+        self.builder.build_store(place, blank)?;
+        for (name, value) in self.types.fields_given(object).to_vec() {
+            let Some(value) = value else {
+                continue;
+            };
+            let fields = self.types.fields(object);
+            let index = fields.iter().position(|field| field.name == name);
+            let index = index.expect("the class has the field");
+            let value = self.value(value)?;
+            let field =
+                self.builder
+                    .build_struct_gep(self.llvm_type(ty), place, index as u32, "field")?;
+            self.builder.build_store(field, value)?;
+        }
+        Ok(place)
     }
 
     /// What a call gives a function that takes `params` for `args`, and

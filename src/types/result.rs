@@ -189,7 +189,8 @@ impl Checker<'_> {
         let has_default = self.first_names(&path).into_iter().any(|place| {
             let parameter = self.flows.written_parameter(place.path.root);
             parameter.is_some_and(|(function, index)| {
-                self.tree.function(function).params[index].default.is_some()
+                let written = self.tree.function(function).params.get(index);
+                written.is_some_and(|param| param.default.is_some())
             })
         });
         if has_default {

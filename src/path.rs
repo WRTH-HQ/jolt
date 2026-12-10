@@ -39,7 +39,8 @@ impl Path {
     /// The path an expression names, when it names one.
     pub(crate) fn named_by(tree: &Tree, names: &Names, id: ExprId) -> Option<Self> {
         match tree.expr(id) {
-            Expr::Name(_) => match names.definition(id) {
+            // objects #classes
+            Expr::Name(_) | Expr::This => match names.definition(id) {
                 Some(Definition::Variable(variable)) => Some(Self::variable(variable)),
                 _ => None,
             },

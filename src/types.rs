@@ -5,6 +5,7 @@ mod annotation;
 mod bits;
 mod callback;
 mod checker;
+mod class;
 mod closure;
 mod constant;
 mod enums;

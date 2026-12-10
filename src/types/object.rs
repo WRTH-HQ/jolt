@@ -33,6 +33,9 @@ pub struct Field {
 pub(super) enum Used {
     Read,
     Assigned,
+    /// Given its first value, by the constructor of its class.
+    // objects #classes
+    Made,
 }
 
 impl Used {
@@ -41,7 +44,7 @@ impl Used {
     pub(super) fn of(self) -> &'static str {
         match self {
             Self::Read => "read from",
-            Self::Assigned => "assigned in",
+            Self::Assigned | Self::Made => "assigned in",
         }
     }
 }
@@ -123,6 +126,19 @@ impl Objects {
         object
     }
 
+    /// A type of its own with these `fields`, which a class named `name`
+    /// declares: no other type is the same, whatever fields it lists.
+    // objects #classes
+    pub(super) fn declare(&mut self, fields: Vec<Field>, name: Symbol) -> Object {
+        let object = Object::new(self.shapes.len());
+        self.shapes.push(Shape {
+            fields,
+            listed: Listed::Type(0),
+            name: Some(name),
+        });
+        object
+    }
+
     pub(super) fn fields(&self, object: Object) -> &[Field] {
         &self.shapes[object.index()].fields
     }
@@ -176,6 +192,10 @@ impl Checker<'_> {
         {
             return self.enum_type(*name, *stored_as, members);
         }
+        // objects #classes
+        if let ItemKind::Class(class) = &item.kind {
+            return self.class_type(stmt, class);
+        }
         let (name, type_params) = match &item.kind {
             ItemKind::TypeAlias {
                 name, type_params, ..
@@ -218,6 +238,7 @@ impl Checker<'_> {
         let name = match self.tree.stmt(stmt) {
             Stmt::Item(item) => match &item.kind {
                 ItemKind::TypeAlias { name, .. } | ItemKind::Interface { name, .. } => Some(*name),
+                ItemKind::Class(class) => Some(class.name),
                 ItemKind::Enum { .. } => return self.enum_stored_as_itself(used),
                 _ => None,
             },
@@ -551,6 +572,10 @@ impl Checker<'_> {
                 return told;
             }
         }
+        // objects #classes
+        if let Type::Object(of) = self.resolve(ty) {
+            self.private_field_used(body, of, name);
+        }
         match self.field(object, ty, name) {
             Some(field) => self.narrowed(body, id, field.ty),
             None => Type::Error,
@@ -609,8 +634,8 @@ impl Checker<'_> {
         let field = self.objects.field(object, name.symbol);
         match field {
             None => self.no_such_field(object, name),
-            Some(field) if used == Used::Assigned => {
-                if field.readonly {
+            Some(field) if used != Used::Read => {
+                if field.readonly && used == Used::Assigned {
                     self.readonly_field(name);
                 }
                 if let Some(always) = field.always {
@@ -662,6 +687,11 @@ impl Checker<'_> {
         let (Type::Object(found), Type::Object(expected)) = both else {
             return false;
         };
+        // objects #classes
+        // Nothing but an object of a class is one, whatever fields it has.
+        if self.classes.of(expected).is_some() {
+            return false;
+        }
         // A field that always holds one value can be read as any value of
         // its type and never written as one.
         let has = |field: &Field| {
@@ -1091,7 +1121,7 @@ impl Checker<'_> {
         match self.tree.expr(id) {
             // ownership #3
             Expr::Call { .. } => !self.borrowed_calls.contains(&id),
-            Expr::Object(_) | Expr::Null => true,
+            Expr::Object(_) | Expr::Null | Expr::New { .. } => true,
             // concurrency #starting-tasks
             Expr::Unary {
                 op: UnaryOp::Await, ..

@@ -19,7 +19,7 @@ use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
 use crate::names::{Names, VariableId};
 use crate::ownership::Ownership;
 use crate::source::SourceFile;
-use crate::syntax::{ExprId, FunctionBody, FunctionId, ItemKind, Stmt, Tree};
+use crate::syntax::{ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, Stmt, Tree};
 use crate::types::{Callable, Type, Types};
 
 use super::callback::Holds;
@@ -181,6 +181,9 @@ pub(super) struct Generator<'ctx, 'p> {
     /// has made one there, the place of the flag that says it has.
     // ownership #3
     pub made: HashMap<PointerValue<'ctx>, PointerValue<'ctx>>,
+    /// In a constructor, the place and the type of the object it makes.
+    // objects #classes
+    pub making: Option<(PointerValue<'ctx>, Type)>,
 }
 
 impl<'ctx, 'p> Generator<'ctx, 'p> {
@@ -295,6 +298,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             breakables: Vec::new(),
             scopes: Vec::new(),
             made: HashMap::new(),
+            making: None,
             module,
         }
     }
@@ -314,7 +318,9 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             .collect();
         // ownership #6
         let closures = self.names.local_functions();
-        let functions: Vec<FunctionId> = functions.into_iter().chain(closures).collect();
+        let methods = self.names.methods();
+        let functions = functions.into_iter().chain(methods).chain(closures);
+        let functions: Vec<FunctionId> = functions.collect();
         // Every function is declared before any body is written, so a call
         // can name a function that comes later in the file.
         for &function in &functions {
@@ -402,8 +408,18 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         // around it.
         let pointer = self.context.ptr_type(AddressSpace::default());
         let used = self.names.captures(id).iter().map(|_| pointer.into());
-        let params: Vec<BasicMetadataTypeEnum> = written.chain(used).collect();
+        // objects #classes
+        // A method is passed the place of the object it is called on.
+        let receiver = self.names.receiver_parameter(self.tree, id);
+        let receiver = receiver.map(|_| pointer.into());
+        let params: Vec<BasicMetadataTypeEnum> = written.chain(receiver).chain(used).collect();
+        let made = self.made_by(id);
         let ty = match self.types.result(id) {
+            // A constructor returns the object it makes.
+            _ if made.is_some() => {
+                let (_, object) = made.expect("checked by the guard");
+                self.llvm_type(object).fn_type(&params, false)
+            }
             Type::Void => self.context.void_type().fn_type(&params, false),
             // ownership #3
             // A borrowed result is where the object is kept.
@@ -422,6 +438,17 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         };
         let value = self.module.add_function(&name, ty, Some(Linkage::Internal));
         self.functions.insert(id, value);
+    }
+
+    /// The variable that stands for `this` in `function` and the type of
+    /// the object it makes, where `function` is a constructor.
+    // objects #classes
+    fn made_by(&self, function: FunctionId) -> Option<(VariableId, Type)> {
+        if self.tree.function(function).kind != FunctionKind::Constructor {
+            return None;
+        }
+        let this = self.names.receiver(function)?;
+        Some((this, self.types.variable(this)))
     }
 
     fn define(&mut self, id: FunctionId) -> Built<()> {
@@ -452,6 +479,18 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             self.variables.insert(variable, place);
             self.own(place, ty);
         }
+        // objects #classes
+        if let Some((param, this)) = self.names.receiver_parameter(self.tree, id) {
+            let place = function.get_nth_param(param as u32);
+            let place = place.expect("declared with this parameter");
+            self.variables.insert(this, place.into_pointer_value());
+        }
+        self.making = None;
+        if let Some((this, object)) = self.made_by(id) {
+            let place = self.made(object)?;
+            self.variables.insert(this, place);
+            self.making = Some((place, object));
+        }
         // ownership #6
         for (param, variable) in self.names.captured_parameters(self.tree, id) {
             let place = function.get_nth_param(param as u32);
@@ -467,8 +506,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         if !self.ended() {
             // The checker has shown that a function with a result never
             // gets here.
-            match self.types.result(id) {
-                Type::Void => self.builder.build_return(None)?,
+            match (self.types.result(id), self.making) {
+                (_, Some((place, object))) => {
+                    let made = self
+                        .builder
+                        .build_load(self.llvm_type(object), place, "made")?;
+                    self.builder.build_return(Some(&made))?
+                }
+                (Type::Void, None) => self.builder.build_return(None)?,
                 _ => self.builder.build_unreachable()?,
             };
         }

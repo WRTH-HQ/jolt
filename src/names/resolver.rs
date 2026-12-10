@@ -336,7 +336,7 @@ impl Resolver<'_> {
                 if item.exported && !at_top_level {
                     self.export_inside_block(id);
                 }
-                self.item(item);
+                self.item(id, item);
             }
             Stmt::If {
                 condition,
@@ -422,7 +422,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn item(&mut self, item: &Item) {
+    fn item(&mut self, stmt: StmtId, item: &Item) {
         for attribute in &item.attributes {
             for argument in &attribute.args {
                 self.expr(argument.value);
@@ -466,7 +466,7 @@ impl Resolver<'_> {
                 }
                 self.function(*function);
             }
-            ItemKind::Class(class) => self.class(class),
+            ItemKind::Class(class) => self.class(stmt, class),
             ItemKind::Interface {
                 type_params,
                 extends,
@@ -507,7 +507,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn class(&mut self, class: &Class) {
+    fn class(&mut self, stmt: StmtId, class: &Class) {
         self.scopes.push();
         self.type_params(&class.type_params);
         for &ty in &class.implements {
@@ -524,8 +524,15 @@ impl Resolver<'_> {
                         self.expr(*init);
                     }
                 }
-                ClassMember::Method { name, function, .. } => {
+                ClassMember::Method {
+                    modifiers,
+                    name,
+                    function,
+                } => {
                     self.property_name(name);
+                    if !modifiers.is_static {
+                        self.names.add_method(*function, stmt);
+                    }
                     self.function(*function);
                 }
             }
@@ -606,6 +613,24 @@ impl Resolver<'_> {
         {
             self.declare(name, Definition::Function(id), true);
             self.scopes.push();
+        }
+        // objects #classes
+        let around = self.functions.iter().rev().skip(1);
+        let class = self.names.class_of(id);
+        let class = class.or_else(|| around.clone().find_map(|&f| self.names.class_around(f)));
+        if let Some(class) = class {
+            self.names.write_in_class(id, class);
+        }
+        if self.names.class_of(id).is_some() {
+            let span = function.name.map_or(Span::new(0, 0), |name| name.span);
+            let symbol = self.tree.this();
+            let this = self.names.add_variable(Variable {
+                name: Name { symbol, span },
+                is_const: true,
+                is_result: false,
+            });
+            self.names.receive(id, this);
+            self.declare(Name { symbol, span }, Definition::Variable(this), true);
         }
         self.type_params(&function.type_params);
         for param in &function.params {
@@ -769,12 +794,15 @@ impl Resolver<'_> {
 
     fn expr(&mut self, id: ExprId) {
         match self.tree.expr(id) {
-            Expr::Error
-            | Expr::This
-            | Expr::Null
-            | Expr::Bool(_)
-            | Expr::Number(_)
-            | Expr::String(_) => {}
+            Expr::Error | Expr::Null | Expr::Bool(_) | Expr::Number(_) | Expr::String(_) => {}
+            // objects #classes
+            Expr::This => {
+                let symbol = self.tree.this();
+                if let Found::Value(definition) = self.scopes.value(symbol) {
+                    self.names.record(id, definition);
+                    self.captured(symbol, definition, id);
+                }
+            }
             Expr::Name(symbol) => {
                 let name = Name {
                     symbol: *symbol,

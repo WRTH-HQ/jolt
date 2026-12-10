@@ -3,7 +3,11 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::Diagnostic;
-use crate::syntax::{Argument, Expr, ExprId, FunctionId, Name, PatternId, StmtId, Tree, TypeId};
+use crate::source::Span;
+use crate::syntax::{
+    Argument, ClassMember, Expr, ExprId, FunctionId, FunctionKind, ItemKind, Name, PatternId,
+    PropertyName, Stmt, StmtId, Tree, TypeId,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VariableId(u32);
@@ -160,6 +164,15 @@ pub struct Names {
     returned_by: HashMap<FunctionId, FunctionId>,
     /// The `const` each closure is declared with.
     closure_names: HashMap<FunctionId, VariableId>,
+    /// The methods and constructors of the classes, in the order they
+    /// are written, each with the statement that declares its class.
+    // objects #classes
+    methods: Vec<(FunctionId, StmtId)>,
+    /// The variable that stands for `this` in each of them.
+    receivers: HashMap<FunctionId, VariableId>,
+    /// The class each function is written in: a method of the class, or
+    /// a function inside one.
+    inside_class: HashMap<FunctionId, StmtId>,
     /// The variable each function is kept in where it is written: one
     /// declared with `let`.
     held_in: HashMap<FunctionId, VariableId>,
@@ -224,6 +237,10 @@ impl Names {
         if let Some(name) = tree.function(function).name.or(closure) {
             return format!("`{}`", tree.text(name.symbol));
         }
+        // objects #classes
+        if let Some(name) = self.method_name(tree, function) {
+            return name;
+        }
         // ownership #6
         let taker = self.passed_to.get(&function);
         if let Some(Expr::Name(taker)) = taker.map(|&taker| tree.expr(taker)) {
@@ -240,10 +257,117 @@ impl Names {
         }
     }
 
+    /// Where `function` is named, when it is a method or the constructor
+    /// of a class: the name of the method, or the word `constructor`.
+    // objects #classes
+    pub fn method_span(&self, tree: &Tree, function: FunctionId) -> Option<Span> {
+        let Stmt::Item(item) = tree.stmt(self.class_of(function)?) else {
+            return None;
+        };
+        let ItemKind::Class(class) = &item.kind else {
+            return None;
+        };
+        let mut members = class.members.iter();
+        members.find_map(|member| match &member.node {
+            ClassMember::Method {
+                name,
+                function: method,
+                ..
+            } if *method == function => Some(match name {
+                PropertyName::Name(name) => name.span,
+                _ => {
+                    let start = member.place.0.start;
+                    Span::new(start, start + "constructor".len() as u32)
+                }
+            }),
+            _ => None,
+        })
+    }
+
+    /// What a message calls `function` where it is a method or the
+    /// constructor of a class.
+    // objects #classes
+    fn method_name(&self, tree: &Tree, function: FunctionId) -> Option<String> {
+        let Stmt::Item(item) = tree.stmt(self.class_of(function)?) else {
+            return None;
+        };
+        let ItemKind::Class(class) = &item.kind else {
+            return None;
+        };
+        if tree.function(function).kind == FunctionKind::Constructor {
+            let class = tree.text(class.name.symbol);
+            return Some(format!("the constructor of `{class}`"));
+        }
+        let mut members = class.members.iter();
+        let name = members.find_map(|member| match &member.node {
+            ClassMember::Method {
+                name: PropertyName::Name(name),
+                function: method,
+                ..
+            } if *method == function => Some(name),
+            _ => None,
+        })?;
+        Some(format!("`{}`", tree.text(name.symbol)))
+    }
+
     /// Whether `function` has a name: the one it is declared with, or
     /// that of the `const` it is a closure of.
     pub fn has_name(&self, tree: &Tree, function: FunctionId) -> bool {
         tree.function(function).name.is_some() || self.closure_names.contains_key(&function)
+    }
+
+    /// The methods and constructors of the classes of the file, in the
+    /// order they are written.
+    // objects #classes
+    pub fn methods(&self) -> impl Iterator<Item = FunctionId> + '_ {
+        self.methods.iter().map(|&(method, _)| method)
+    }
+
+    /// The statement that declares the class `function` is a method or
+    /// the constructor of.
+    // objects #classes
+    pub fn class_of(&self, function: FunctionId) -> Option<StmtId> {
+        let mut methods = self.methods.iter();
+        methods.find_map(|&(method, class)| (method == function).then_some(class))
+    }
+
+    /// The statement that declares the class `function` is written in,
+    /// as a method of it or inside one.
+    // objects #classes
+    pub fn class_around(&self, function: FunctionId) -> Option<StmtId> {
+        self.inside_class.get(&function).copied()
+    }
+
+    /// The variable that stands for `this` in `function`, when it is a
+    /// method or a constructor.
+    // objects #classes
+    pub fn receiver(&self, function: FunctionId) -> Option<VariableId> {
+        self.receivers.get(&function).copied()
+    }
+
+    /// The variable that stands for `this` in `function`, a method, with
+    /// the number it has as a parameter: it comes after the written
+    /// ones. A constructor makes its object and is passed none.
+    // objects #classes
+    pub fn receiver_parameter(
+        &self,
+        tree: &Tree,
+        function: FunctionId,
+    ) -> Option<(usize, VariableId)> {
+        let written = tree.function(function);
+        let this = self.receiver(function)?;
+        (written.kind != FunctionKind::Constructor).then_some((written.params.len(), this))
+    }
+
+    /// The constructor of the class that `class` declares, when it has
+    /// one.
+    // objects #classes
+    pub fn constructor(&self, tree: &Tree, class: StmtId) -> Option<FunctionId> {
+        let mut methods = self.methods.iter();
+        methods.find_map(|&(method, of)| {
+            let is_constructor = tree.function(method).kind == FunctionKind::Constructor;
+            (of == class && is_constructor).then_some(method)
+        })
     }
 
     /// The function of the file that a call of `expr` runs: one declared
@@ -313,7 +437,8 @@ impl Names {
         tree: &Tree,
         function: FunctionId,
     ) -> impl Iterator<Item = (usize, VariableId)> + 'a {
-        let written = tree.function(function).params.len();
+        let receiver = self.receiver_parameter(tree, function);
+        let written = tree.function(function).params.len() + usize::from(receiver.is_some());
         let captures = self.captures(function).iter().enumerate();
         captures.map(move |(index, &variable)| (written + index, variable))
     }
@@ -345,6 +470,18 @@ impl Names {
 
     pub(super) fn pass_function(&mut self, function: FunctionId, to: ExprId) {
         self.passed_to.insert(function, to);
+    }
+
+    pub(super) fn add_method(&mut self, method: FunctionId, class: StmtId) {
+        self.methods.push((method, class));
+    }
+
+    pub(super) fn write_in_class(&mut self, function: FunctionId, class: StmtId) {
+        self.inside_class.insert(function, class);
+    }
+
+    pub(super) fn receive(&mut self, method: FunctionId, this: VariableId) {
+        self.receivers.insert(method, this);
     }
 
     pub(super) fn hold_function(&mut self, variable: VariableId, function: FunctionId) {
