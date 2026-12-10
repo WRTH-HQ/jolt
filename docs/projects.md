@@ -147,6 +147,10 @@ import { Server } from "http";
 - **Constants can be computed.** A module-level `const` may call functions,
   as long as they do no input or output. The compiler runs them during the
   build and stores the result in the executable. This is taken from Zig.
+- **A constant that cannot be worked out is a compile error.** Where the
+  program would stop, as for a number that does not fit its type, the error
+  names the place it would stop at. Code that is still running after ten
+  million steps is taken not to end.
 
 ```ts
 function buildCrcTable(): u32[256] { ... }
