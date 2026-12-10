@@ -673,6 +673,24 @@ interface Reading {
 ## Arrays, `Map` and `Set`
 
 - `T[]` is the growable array from TypeScript, with the same method names.
+  `[1, 2, 3]` is an array of what its first element is, and every element
+  has that type. An array with no elements takes its type from where it
+  goes: `const names: string[] = []`.
+- **An element is read and given a value by its number**, `a[i]`. A number
+  the array has no element for is a bug that stops the program, for a read
+  and for a write: an array grows with `push`, never by writing past its
+  end. `pop()` gives the last element, or `null` for an array with none.
+- **An array is owned like an object.** It moves when it is stored or
+  given to a `let`, it is lent to a function that reads or changes it, and
+  `clone()` copies it with every array inside it. For the ownership rules
+  all the elements of an array are one place: taking one object out of an
+  array uses the array up, and a `const` declared with `a[i]` borrows from
+  the array, which cannot change while that name is in use.
+- **`for...of` goes through the elements in order.** The loop variable is
+  each element where it is, so `for (const u of users) u.age += 1` changes
+  the users in the array. An array of objects cannot change while a loop
+  goes through it. A loop through numbers or strings also goes through the
+  ones its body adds.
 - `T[N]` is a fixed-size array stored inline with no heap allocation, for
   buffers and low-level work. See [low-level programming](low-level.md).
 - `Map` and `Set` keep insertion order, as in JavaScript.
