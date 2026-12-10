@@ -222,8 +222,8 @@ for values, `NaN` and `Infinity` under `Number` alone, `random` from
 errors, one text for a number wherever it is written, counts that
 have to be whole numbers from zero up, the rule of `Math.round`
 written down as Jolt's own, `sort` working in one buffer, parts of a
-string that share its bytes, `slice` giving a view, and the reading
-methods of an array on a view. What follows
+string that share its bytes, `slice` giving a view, the reading
+methods of an array on a view, and `mut` views. What follows
 describes the library as it is built now.
 
 Arrays are built with
@@ -233,7 +233,9 @@ Arrays are built with
 for arrays of numbers and strings. `slice` gives a `View<T>` of any
 array, with `length`, `[i]`, `for...of`, `slice`, `clone` and the
 methods of an array that only read, and a view is taken by a parameter
-and held by a `const`. A view as a result and `mut` views are not built. The methods that take a
+and held by a `const`. A `mut` view, made with `mut` in front of what
+makes the view, writes to its array with `[i] = value`, `reverse` and
+`sort`, and is exclusive. A view as a result is not built. The methods that take a
 function are written in Jolt, in `library/array.jolt`: `forEach`, `map`,
 `some`, `every`, `findIndex` and `reduce`, with `filter` and `find` for
 arrays of numbers and strings. Strings are built with their methods,
