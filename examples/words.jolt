@@ -64,7 +64,10 @@ function main(): Result<void, IoError> {
   const text = try readText(path);
   const words = wordsOf(text);
   const counts = counted(words);
-  console.log(`${words.length} words, ${counts.length} different`);
+  const once = counts.filter((count) => count.times === 1);
+  console.log(
+    `${words.length} words, ${counts.length} different, ${once.count()} used once`,
+  );
   for (const count of counts.slice(0, Math.trunc(shown))) {
     console.log(count.times.toString().padStart(6), count.word);
   }
