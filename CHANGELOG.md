@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.29
+
+A `mut` view writes to its array. It is made with `mut` in front of what
+makes the view, as in `const part = mut numbers.slice(1, 3)`, and takes
+`part[i] = value`, `reverse` and `sort`, so a part of an array is sorted
+or filled in place with no copy. While a `mut` view is in use, nothing
+reads or writes the array through another name. A parameter written `mut
+part: View<T>` takes one.
+
+feat:
+- write to an array through a mut view (6c79135)
+
+test:
+- cover mut views and what they exclude (dfd8963)
+
+docs:
+- add mut views, bring low-level views in line (0cd84f4)
+- mark mut views built (8806f55)
+
 ## v0.4.28
 
 A view now has the methods of an array that only read: `at`, `includes`,
