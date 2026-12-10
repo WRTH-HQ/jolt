@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.10
+
+A class can now have type parameters, as in `class Box<T>`. `new Box(5)`
+makes a box of numbers and `new Box("five")` a box of strings, each with
+fields and methods of that type and nothing boxed, and the type is written
+`Box<number>`. Generic functions and generic classes work together: a
+function can return a `Box<T>`, and an argument that is a `Box<string>`
+says what `T` is.
+
+feat:
+- add classes with type parameters (ffe15ba)
+
+test:
+- cover classes with type parameters (52bc7e8)
+
+docs:
+- how new says the types of a generic class (6f080b1)
+- mark generic classes built (0f0ddeb)
+
 ## v0.3.9
 
 A type parameter can now extend an interface or an object type, as in
