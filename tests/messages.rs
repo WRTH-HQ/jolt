@@ -7224,3 +7224,33 @@ help: to keep `expect(…)` apart from `user`, use a copy of it
 ";
     assert_eq!(found, expected);
 }
+
+// types #arrays-map-and-set
+#[test]
+fn a_named_object_moves_into_the_array_it_is_written_in() {
+    let found = messages(
+        "\
+type User = { name: string };
+
+function main() {
+  const ann: User = { name: \"ann\" };
+  const users = [ann];
+  console.log(ann.name, users.length);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `ann` is used after it moved into a new array
+ --> main.jolt:6:15
+  |
+5 |   const users = [ann];
+  |                  --- `ann` moves here
+6 |   console.log(ann.name, users.length);
+  |               ^^^^^^^^ used after the move
+  |
+help: to keep `ann`, move a copy of it
+  |
+5 |   const users = [ann.clone()];
+";
+    assert_eq!(found, expected);
+}

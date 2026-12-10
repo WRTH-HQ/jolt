@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: an array with a name is used after it was written into a new array
+function main() {
+  const words = ["a", "b"];
+  const lists = [words, ["c"]];
+  // error: used-after-move
+  console.log(words.length, lists.length);
+}

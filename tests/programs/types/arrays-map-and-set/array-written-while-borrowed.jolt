@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: an object is written into a new array while a second name for it is in use
+type User = { name: string; home: { city: string } };
+
+function main() {
+  const ann: User = { name: "ann", home: { city: "oslo" } };
+  const home = ann.home;
+  // error: moved-while-borrowed
+  const users = [ann];
+  console.log(home.city, users.length);
+}

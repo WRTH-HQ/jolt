@@ -1,0 +1,9 @@
+// types #arrays-map-and-set: a number and a string with a name are used after they were written into a new array
+function main() {
+  const count = 3;
+  const word = "three";
+  const counts = [count, count + 1];
+  const words = [word];
+  // prints: 3 three [3, 4] ["three"]
+  console.log(count, word, counts, words);
+}
