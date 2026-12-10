@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.16
+
+A program has no `process`. What the system gives it and the way out of it
+are imported from `std/os`: `exit(code)` ends the program, and `env(name)`
+gives a variable of the environment as a `string?`, beside `args()` and
+`program()`. Any `process.x` is a compile error whose help names the
+import. Nothing a program did not import reaches the system for it.
+
+feat:
+- add exit and env in std/os, drop the process name (02a183c)
+
+test:
+- end programs with exit from std/os (a2c6635)
+
+docs:
+- take exit and env from std/os, drop process (99dffe3)
+- mark the process name gone (35e6981)
+
 ## v0.4.15
 
 A number is read from text with `parse` on its type: `number.parse(text)`
