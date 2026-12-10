@@ -1,6 +1,7 @@
 # Projects, modules and tools
 
-Status: design sketch. Nothing here is implemented yet.
+Status: partly built. [The roadmap](roadmap.md#where-the-work-stands) says
+which parts.
 
 One tool, `jolt`, builds, runs, tests and formats. There is no separate
 bundler, test runner, linter configuration or type-check step to set up.
@@ -134,11 +135,27 @@ import { Server } from "http";
 
 - **Relative paths** import from the same package, **`std/...`** from the
   standard library, and **a bare name** from a dependency.
+- **A relative path names a file beside the one the import is in.**
+  `"./config"` is `config.jolt` in the same folder, `"./lib/text"` is
+  `text.jolt` in the folder `lib`, and `"../config"` is one folder up.
+  `.jolt` may be written and need not be. A path to a file that is not
+  there is the compile error `unknown-module`.
+- **A name is imported only where its file exports it.** A declaration
+  without `export` belongs to its file alone, so two files can each
+  have a `helper` of their own. Importing one is `unknown-name`. A name
+  is imported under another with `as`: `import { parse as parsePort }`.
+- **A program is the file it is built from and the files that one
+  imports from**, each read once however many files import from it. It
+  starts in the `main` of the file it is built from; a `main` in another
+  file is a function like any other. What is wrong in a file is reported
+  in that file, with its own path and line.
 - **Named exports only.** There is no `export default`. The one default
   import is for an embedded file, described below. An `export` is written
   at the top of a module: on a declaration inside a function it is a
   compile error.
-- **No import cycles.** Two modules cannot import each other.
+- **No import cycles.** Two modules cannot import each other, whether
+  one names the other or a chain of files leads back: the compile error
+  `import-cycle`, at the import that closes the circle.
 - **Nothing runs on import.** A module's top level holds only declarations:
   `function`, `class`, `type`, `interface`, `enum`, and `const` with a value
   known at compile time. There is no module-level `let`. In a test file a
