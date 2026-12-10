@@ -1,0 +1,17 @@
+// types #union-types: a field that every class of a union has is read before any `instanceof`
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+
+function message(error: IoError | ParseError): string {
+  return error.message;
+}
+
+function main() {
+  // prints: gone
+  console.log(message(new IoError("gone", 2)));
+}

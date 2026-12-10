@@ -1,0 +1,27 @@
+// types #union-types: the field that tells plain objects apart is read once `instanceof` has shown the value is of no class
+class Failure {
+  code = 500;
+}
+
+type Reply = Failure | { kind: "text"; body: string } | { kind: "empty" };
+
+function describe(reply: Reply): string {
+  if (reply instanceof Failure) {
+    return "failed " + reply.code;
+  }
+  switch (reply.kind) {
+    case "text":
+      return reply.body;
+    case "empty":
+      return "nothing";
+  }
+}
+
+function main() {
+  // prints: failed 500
+  console.log(describe(new Failure()));
+  // prints: hello
+  console.log(describe({ kind: "text", body: "hello" }));
+  // prints: nothing
+  console.log(describe({ kind: "empty" }));
+}

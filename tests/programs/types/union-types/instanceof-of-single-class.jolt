@@ -1,0 +1,10 @@
+// types #union-types: `instanceof` asks about the one class a value has
+class Circle {
+  radius = 2;
+}
+
+function main() {
+  const circle = new Circle();
+  // prints: true
+  console.log(circle instanceof Circle);
+}

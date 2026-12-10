@@ -4115,3 +4115,107 @@ help: write the type where the result goes: the result type of the function, or 
 ";
     assert_eq!(found, expected);
 }
+
+// types #union-types
+#[test]
+fn a_field_of_one_class_of_a_union_names_the_instanceof_check() {
+    let found = messages(
+        "\
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+
+function line(error: IoError | ParseError): number {
+  return error.line;
+}
+
+function main() {
+  console.log(line(new ParseError(\"bad\", 7)));
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: `line` is read from an `IoError | ParseError` before a check shows which object it is
+  --> main.jolt:10:16
+   |
+10 |   return error.line;
+   |          ----- this is an `IoError | ParseError`
+   |                ^^^^ only `message` is a field of every one of them
+   |
+help: check `error instanceof ParseError` first, as in `if (error instanceof ParseError)`
+";
+    assert_eq!(found, expected);
+}
+
+// types #union-types
+#[test]
+fn instanceof_of_a_class_outside_the_union_says_it_is_never_one() {
+    let found = messages(
+        "\
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+
+class Other {
+  n = 0;
+}
+
+function check(error: IoError | ParseError): boolean {
+  return error instanceof Other;
+}
+
+function main() {
+  console.log(check(new IoError(\"gone\", 2)));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: an `IoError | ParseError` is never an `Other`
+  --> main.jolt:14:10
+   |
+14 |   return error instanceof Other;
+   |          ^^^^^ this is an `IoError | ParseError`
+";
+    assert_eq!(found, expected);
+}
+
+// types #union-types
+#[test]
+fn a_telling_field_read_before_a_class_is_ruled_out_names_the_check() {
+    let found = messages(
+        "\
+class Failure {
+  code = 500;
+}
+
+type Reply = Failure | { kind: \"text\"; body: string } | { kind: \"empty\" };
+
+function kind(reply: Reply): string {
+  return reply.kind;
+}
+
+function main() {
+  console.log(kind({ kind: \"empty\" }));
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: `kind` is read from a `Reply` before a check shows which object it is
+ --> main.jolt:8:16
+  |
+8 |   return reply.kind;
+  |          ----- this is a `Reply`
+  |                ^^^^ no field is a field of every one of them
+  |
+help: show that `reply` is no `Failure` first, as in `if (!(reply instanceof Failure))`
+";
+    assert_eq!(found, expected);
+}

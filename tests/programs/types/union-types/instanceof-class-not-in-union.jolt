@@ -1,0 +1,21 @@
+// types #union-types: `instanceof` asks about a class the value can never be
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+
+class Other {
+  n = 0;
+}
+
+function check(error: IoError | ParseError): boolean {
+  // error: type-mismatch
+  return error instanceof Other;
+}
+
+function main() {
+  console.log(check(new IoError("gone", 2)));
+}

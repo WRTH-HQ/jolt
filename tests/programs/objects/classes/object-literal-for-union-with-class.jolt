@@ -1,0 +1,10 @@
+// objects #classes: an object literal with the fields of a class is given where a union holds that class
+class Point {
+  x = 0;
+}
+
+function main() {
+  // error: type-mismatch
+  const point: Point | number = { x: 1 };
+  console.log(point);
+}

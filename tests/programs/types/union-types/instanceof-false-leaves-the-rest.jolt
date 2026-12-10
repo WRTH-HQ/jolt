@@ -1,0 +1,27 @@
+// types #union-types: where `instanceof` does not hold, the value is one of the other classes of the union
+class Circle {
+  radius = 2;
+}
+
+class Square {
+  side = 3;
+}
+
+class Dot {
+  at = 0;
+}
+
+function size(shape: Circle | Square | Dot): number {
+  if (shape instanceof Dot) {
+    return 0;
+  }
+  if (!(shape instanceof Circle)) {
+    return shape.side;
+  }
+  return shape.radius;
+}
+
+function main() {
+  // prints: 2 3 0
+  console.log(size(new Circle()), size(new Square()), size(new Dot()));
+}
