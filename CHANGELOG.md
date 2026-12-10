@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.2.26
+
+Closures can be written in more of the ways TypeScript has: a `const` with
+a function type, a function declared inside a function, `let f = () =>
+...` and `f = other`, `const g = f` as a second name, and `adder(2)(3)`. A
+closure can now give a variable around it a new object and return a borrow
+of what it uses. A function that a `let` keeps takes its variables, and a
+closure uses only what is declared above it.
+
+feat:
+- build closures in more forms (3f4f0df)
+
+test:
+- closures declared, kept and called in more forms (533d695)
+
+docs:
+- where a function is a closure and where it is kept (f3fd353)
+- more closure forms are built (1e254fb)
+
 ## v0.2.25
 
 Six corners of the ownership rules are closed. A `const` of a wider type
