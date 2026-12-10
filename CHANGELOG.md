@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.31
+
+`find`, `at` and `Map.get` now give the element where it is. For an array
+or a `Map` of objects the result is a `T?` that borrows the object, so
+`counts.get(word)!.times += 1` changes the entry in the `Map` and nothing
+is copied; numbers and strings are values as before. `value?.clone()`
+copies what is there when a copy is wanted. A function of a program's own
+can return such a borrow too, with `null` on another path.
+
+feat:
+- lend the element from find, at and Map.get (0e0aba8)
+
+test:
+- cover borrowed find, at and Map.get (1388705)
+
+docs:
+- give the element where it is from find, at and Map.get (e09f25d)
+- mark find, at and Map.get on objects built (9bc7b60)
+
 ## v0.4.30
 
 A function can now give back a view of what it was passed: its result type
