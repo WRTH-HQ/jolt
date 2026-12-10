@@ -206,9 +206,10 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 
 ## Where the work stands
 
-Step 0, syntax, step 1, core, and step 2, ownership, are built. Step 3,
-abstraction, is under way. What step 2 leaves for later steps is listed
-under [what step 2 leaves](#what-step-2-leaves).
+Step 0, syntax, step 1, core, step 2, ownership, and step 3, abstraction,
+are built. What steps 2 and 3 leave for later steps is listed under
+[what step 2 leaves](#what-step-2-leaves) and
+[what step 3 leaves](#what-step-3-leaves).
 
 | Part | State |
 | ---- | ----- |
@@ -322,17 +323,11 @@ functions and tasks is checked. The rules below need something a later
 step builds. Until then each is reported as `not-built-yet` at the exact
 place, and nothing that breaks one of them is accepted.
 
-- **Step 3, with classes and generics.** A function or a promise in a
-  field, and a function type inside another type: classes are where fields
-  hold them, and type arguments are where `Channel<own () => void>` is
-  written. With them come `mut` and `own` on a function type and the two
-  kinds of kept closure they name: one that gives a variable away and runs
-  once, and one that only reads and is shared like a string. Until then a
-  call of a kept function counts as a change to it, which refuses more
-  than it has to and accepts nothing wrong. The same step takes a callback
-  that a closure inside the function uses or that is kept as a value, an
-  `async` function used as a value, a mode on `this`, and a name for an
-  object outside every function, which waits for compile-time constants.
+- **Step 3, with classes and generics**, took the mode on `this`. The rest
+  of what was left for it moves on with what step 3 itself leaves, and is
+  listed [there](#what-step-3-leaves): functions and promises in fields,
+  `mut` and `own` on a function type, the kinds of kept closure, an
+  `async` function used as a value, and an object outside every function.
 - **Step 4, with arrays.** A borrow of a wider type than the object has
   where it is kept. `find` on an array is the case that needs it: a `User`
   in the array, returned as a `User?`. An object picked with `?.` that
@@ -382,6 +377,44 @@ Of the enums, a member whose value is worked out, as in `1 << 2`, an enum
 as one of the types of a union, and an enum used as a value, as in
 `Level[0]`, are not built. Nor is a checked way from a number to a value
 of an enum, which comes with the low-level work.
+
+### What step 3 leaves
+
+Classes, interfaces, generics, `Result` with `try` and `catch`, cleanup and
+constants worked out while compiling are each built far enough that a
+program is structured with them: one class holds another, a function is
+written against an interface or a type parameter, an error is passed up or
+dealt with, and what is opened is closed on every path. What is listed as
+not built in the paragraphs above goes to the step that builds what it
+needs. Until then each is reported as `not-built-yet` at the exact place.
+
+- **Step 4, with arrays and the library.** An interface with methods as
+  the type of a variable, a field or a result: a mix of classes behind one
+  interface lives in a `Box`, which the library brings, and `Shape[]` is
+  the case that asks for it. The interfaces the language has of its own,
+  `Equatable`, `Comparable`, `Copy` and `Clone`, with `extends` on the type
+  parameter of a class, so that `Stack<T>` and `contains<T extends
+  Equatable>` can be written. Type parameters on a method and on a
+  closure, an interface with methods and type parameters, and a default
+  for a type parameter, which the collections use. A constant that holds
+  an object or an array, and objects, `switch` and integer division in the
+  code that works a constant out: a lookup table is the case that needs
+  them.
+- **Step 4 as well, with function types in every place.** A function or a
+  promise in a field, a function type inside another type, `mut` and `own`
+  on a function type and the two kinds of kept closure they name, and a
+  callback that is kept as a value or used by a closure inside the
+  function. A kept function is tied to the variable that holds it today,
+  and a field needs it tied to a place of any kind.
+- **Step 5, with the task runtime.** An `async` function used as a value,
+  an object with a cleanup that a task or a kept function takes, a cleanup
+  that has to wait, and `isolate`.
+- **The generated code and smaller rules.** An object with a cleanup that
+  moves out of a field or out of an object with no name, a field that
+  holds one and gets its first value after other code of the constructor,
+  a `clone` that such a class writes itself, a `static` member of a generic
+  class, a getter that returns a borrow, and `+=` on a name with a getter
+  and a setter.
 
 Smaller things are known and not done. Two cases of a `switch` that hold
 the same object are not reported. `? :` between two different sets of
