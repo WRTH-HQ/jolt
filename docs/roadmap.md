@@ -209,11 +209,12 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 Step 0, syntax, step 1, core, step 2, ownership, and step 3, abstraction,
 are built. Step 4, the library, is under way: arrays are built with
 `[...]`, `length`, an element by its number, `push`, `pop`, `join`,
-`clone`, `for...of` and printing, and strings with the methods that take
-no position, `first`, `last`, `byteLength` and `for...of` through their
-characters. The other methods of arrays, arrays of objects with a
-cleanup, comparing arrays, `Map`, `Set`, positions in a string, imports
-and the library modules are not built. What steps 2 and 3 leave
+`clone`, `for...of` and printing, and strings with their methods,
+`byteLength`, `for...of` through their characters, and positions:
+`StringPos`, `indexOf`, `lastIndexOf`, `slice`, `charAt`, `start`, `end`,
+`next` and `prev`. The other methods of arrays, arrays of objects with a
+cleanup, comparing arrays, `Map`, `Set`, a number from text and text from
+a number, imports and the library modules are not built. What steps 2 and 3 leave
 for later steps is listed under
 [what step 2 leaves](#what-step-2-leaves) and
 [what step 3 leaves](#what-step-3-leaves).
