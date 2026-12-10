@@ -1,8 +1,7 @@
 // `Map` and `Set`, which every program has under those names. Each keeps
 // what it is given in the order it came, and compares keys by what they
-// hold, as `===` does. A method that gives back one value the collection
-// holds gives a copy of it, and `keys` and `values` give views of them
-// where they are kept.
+// hold, as `===` does. `get` gives a value where the `Map` keeps it, and
+// `keys` and `values` give views of them where they are kept.
 
 export class Map<K, V> {
   private held: K[] = [];
@@ -32,7 +31,7 @@ export class Map<K, V> {
     if (at === null) {
       return null;
     }
-    return this.kept[at].clone();
+    return this.kept[at];
   }
 
   set(key: K, value: V): void {

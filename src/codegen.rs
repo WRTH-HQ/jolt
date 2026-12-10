@@ -12,6 +12,7 @@ mod count;
 mod expression;
 mod failure;
 mod generator;
+mod lent;
 mod math;
 mod number;
 mod object;

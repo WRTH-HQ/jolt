@@ -415,6 +415,33 @@ impl Types {
         self.returns_borrow(function) && !matches!(self.result(function), Type::View(..))
     }
 
+    /// Whether a value of the type `ty` has an array in it, at any depth
+    /// that is kept with the value.
+    // types #a-part-of-an-array-is-a-view
+    pub fn holds_array(&self, ty: Type) -> bool {
+        match ty {
+            Type::Array(_) => true,
+            Type::Object(object) => {
+                let mut fields = self.fields(object).iter();
+                fields.any(|field| self.holds_array(field.ty))
+            }
+            Type::Optional(optional) => self.holds_array(self.inner(optional)),
+            Type::Union(union) => {
+                let mut members = self.members(union).iter();
+                members.any(|&member| self.holds_array(member))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `function` gives its caller a borrow that may be `null`:
+    /// the address of the object, or no address. Its result is a `T?`,
+    /// and the object is kept as a `T` or as a `T?`.
+    // ownership #3
+    pub fn lends_or_null(&self, function: FunctionId) -> bool {
+        self.returns_place(function) && matches!(self.result(function), Type::Optional(_))
+    }
+
     /// Whether `value`, a named object that a `const` is declared with,
     /// is taken there as a wider type than its own. It moves: the place
     /// it would stay in has no room for the type.

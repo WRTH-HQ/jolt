@@ -120,7 +120,6 @@ pub(super) struct Runtime<'ctx> {
     pub array_elements: FunctionValue<'ctx>,
     pub array_grow: FunctionValue<'ctx>,
     pub array_shrink: FunctionValue<'ctx>,
-    pub array_at: FunctionValue<'ctx>,
     pub array_range: FunctionValue<'ctx>,
     pub array_reverse: FunctionValue<'ctx>,
     pub array_shift: FunctionValue<'ctx>,
@@ -496,18 +495,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             array_shrink: declare(
                 "jolt_array_shrink",
                 pointer.fn_type(&[pointer.into()], false),
-            ),
-            array_at: declare(
-                "jolt_array_at",
-                pointer.fn_type(
-                    &[
-                        pointer.into(),
-                        size_type.into(),
-                        size_type.into(),
-                        number.into(),
-                    ],
-                    false,
-                ),
             ),
             array_range: declare(
                 "jolt_array_range",

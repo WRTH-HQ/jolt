@@ -76,6 +76,20 @@ impl<'ctx> Generator<'ctx, '_> {
                     };
                     self.narrowed(value, self.types.used_as(constant), ty)?
                 }
+                // ownership #3
+                None if self.is_lent_or_null(id) => {
+                    let address = self.lent_address(id)?;
+                    match ty {
+                        Type::Optional(_) => self.lent_value(address, ty)?,
+                        _ => {
+                            let held =
+                                self.builder
+                                    .build_load(self.llvm_type(ty), address, "value")?;
+                            self.retain(held, ty)?;
+                            held
+                        }
+                    }
+                }
                 None => {
                     let (place, declared) = self.variable_place(id);
                     let held = self
@@ -776,6 +790,14 @@ impl<'ctx> Generator<'ctx, '_> {
             {
                 Ok(Some(self.string_method(id, *object, *name, args)?))
             }
+            // types #optional
+            Expr::Member {
+                object,
+                name,
+                optional: true,
+            } if self.tree.text(name.symbol) == "clone" => {
+                Ok(Some(self.cloned_where_present(id, *object)?))
+            }
             // types #numbers
             Expr::Member { object, name, .. }
                 if matches!(self.tree.text(name.symbol), "toString" | "toFixed")
@@ -836,6 +858,12 @@ impl<'ctx> Generator<'ctx, '_> {
         // ownership #3
         // The value of a borrowed result is a copy that holds its own
         // strings, as the value of any place is.
+        // A borrow that may be `null` is an address, or none.
+        if self.types.lends_or_null(function) {
+            let address = result.expect("a borrowed result is an address");
+            let value = self.lent_value(address.into_pointer_value(), self.types.of(id))?;
+            return Ok(Some(value));
+        }
         if self.types.returns_place(function) {
             let place = result.expect("a borrowed result is a place");
             let ty = self.types.of(id);

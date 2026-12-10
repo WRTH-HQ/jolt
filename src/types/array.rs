@@ -304,7 +304,7 @@ impl Checker<'_> {
             if text == "sort" && used {
                 return Some(self.unbuilt(span, "the array that `sort` gives back"));
             }
-            if let "filter" | "find" = text
+            if text == "filter"
                 && !self.gives_copies(name, element, "a view of the elements a function picks")
             {
                 return Some(Type::Error);
@@ -485,13 +485,6 @@ impl Checker<'_> {
                     self.optional(Type::Integer(isize))
                 }
             }
-            "at" => {
-                self.library_arguments(body, id, name, &[number], 0, args);
-                if !self.gives_copies(name, element, "an element that may not be there") {
-                    return Some(Type::Error);
-                }
-                self.optional(element)
-            }
             // types #a-part-of-an-array-is-a-view
             "slice" => {
                 self.library_arguments(body, id, name, &[number, number], 2, args);
@@ -536,26 +529,6 @@ impl Checker<'_> {
         let at = self.tree.stmt_span(*class).start;
         let name = self.tree.text(written.name.symbol);
         (self.tree.library_at(at) == Some("")).then(|| (name, types.clone()))
-    }
-
-    /// Whether the method `name` can be called on `receiver` where that is
-    /// a `Map`: `get` gives a copy of the value the map holds, which is
-    /// right for numbers and strings. For objects it is reported as not
-    /// built.
-    pub(super) fn collection_gives_copies(&mut self, receiver: Type, name: Name) -> bool {
-        let Some(("Map", types)) = self.collection_of(receiver) else {
-            return true;
-        };
-        let text = self.tree.text(name.symbol);
-        let holds_objects = types.get(1).is_some_and(|&value| self.holds_object(value));
-        if text != "get" || !holds_objects {
-            return true;
-        }
-        self.unbuilt(
-            name.span,
-            &format!("`{text}` on a `Map` whose values are objects"),
-        );
-        false
     }
 
     /// Whether `id` is a call of a method that searches and gives where

@@ -285,34 +285,55 @@ impl Checker<'_> {
         Some(self.report(&written, at, &access, protected))
     }
 
-    /// Whether what the step at `at` does to `written` leaves the array
-    /// that the view `borrow` is a part of with the elements it has: a
-    /// read, a change inside one element, or an element given a new
-    /// value, which `reverse` and `sort` do as well.
+    /// Whether what the step at `at` does to `written` leaves every
+    /// array that the view `borrow` can be a part of where it is, with
+    /// the elements it has: a read, elements that change places, or a
+    /// new value for a place whose old value takes no such array with it.
     // types #a-part-of-an-array-is-a-view
     fn keeps_length(&self, written: &Path, at: ExprId, access: &Access, borrow: &Borrow) -> bool {
+        let types = self.modes.types;
+        // How far below a place the view is known to be of `written` is:
+        // 1 for its elements, more for what an element holds.
+        let below = |source: &Source| {
+            let known = source.exact && written.is_within(&source.path);
+            known.then(|| written.fields.len() - source.path.fields.len())
+        };
+        let touched = || {
+            borrow
+                .sources
+                .iter()
+                .filter(|source| written.is_within(&source.path) || source.path.is_within(written))
+        };
         match access {
             Access::Read => true,
+            // `reverse` and `sort` move elements and let go of none. The
+            // other methods that change an array change its length, which
+            // a view of an array that holds it as an element does not see.
+            Access::Change if types.effects().contains_key(&at) => match self.tree.expr(at) {
+                Expr::Member { name, .. }
+                    if matches!(self.tree.text(name.symbol), "reverse" | "sort") =>
+                {
+                    true
+                }
+                _ => touched().all(|source| below(source).is_some_and(|depth| depth > 1)),
+            },
             Access::Change => {
-                // The elements are one place inside the array, and what
-                // an element holds is a place inside that.
-                let inside_element = borrow.sources.iter().any(|source| {
-                    written.is_within(&source.path)
-                        && written.fields.len() > source.path.fields.len() + 1
-                });
-                let replaces = match self.tree.expr(at) {
-                    Expr::Index { .. } => true,
-                    Expr::Member { name, .. } => {
-                        matches!(self.tree.text(name.symbol), "reverse" | "sort")
-                    }
-                    _ => false,
+                // The value that was there is let go of, with every array
+                // in it. The elements of the array a view is of are not
+                // that array, and neither is what an element holds.
+                let is_element = matches!(self.tree.expr(at), Expr::Index { .. });
+                let spares = |source: &Source| match below(source) {
+                    Some(1) => is_element,
+                    Some(depth) => depth > 1,
+                    None => false,
                 };
-                inside_element || replaces
+                let replaced = self.replaced_by(at);
+                let frees_array = replaced == Type::Error || types.holds_array(replaced);
+                !frees_array || touched().all(spares)
             }
-            // What takes the array as a view cannot change how many
-            // elements it has.
+            // What takes an array as a view cannot change how many
+            // elements it has, and gives its elements new values.
             Access::PassedToChange(To::Parameter(function, param), _) => {
-                let types = self.modes.types;
                 let taken = match types.params(*function).get(*param) {
                     Some(&taken) => taken,
                     None => {
@@ -320,9 +341,35 @@ impl Checker<'_> {
                         this.map_or(Type::Error, |this| types.variable(this))
                     }
                 };
-                matches!(taken, Type::View(..))
+                let Type::View(array, _) = taken else {
+                    return false;
+                };
+                !types.holds_array(types.element(array))
+                    || touched().all(|source| below(source) == Some(0))
             }
             Access::GivenNew | Access::Move | Access::PassedToChange(..) => false,
+        }
+    }
+
+    /// The type of the value that an assignment to `target` replaces: of
+    /// the element or the field it names. [`Type::Error`] where that is
+    /// not known.
+    fn replaced_by(&self, target: ExprId) -> Type {
+        let types = self.modes.types;
+        match self.tree.expr(target) {
+            Expr::Index { object, .. } => match types.of(*object) {
+                Type::Array(array) | Type::View(array, _) => types.element(array),
+                _ => Type::Error,
+            },
+            Expr::Member { object, name, .. } => match types.of(*object) {
+                Type::Object(object) => {
+                    let mut fields = types.fields(object).iter();
+                    let field = fields.find(|field| field.name == name.symbol);
+                    field.map_or(Type::Error, |field| field.ty)
+                }
+                _ => Type::Error,
+            },
+            _ => Type::Error,
         }
     }
 

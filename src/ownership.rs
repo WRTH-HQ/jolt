@@ -12,12 +12,53 @@ mod moves;
 use std::collections::HashSet;
 
 use crate::diagnostic::Diagnostic;
-use crate::flow::Flows;
+use crate::flow::{Flows, Step};
 use crate::names::{Names, VariableId};
 use crate::syntax::{ExprId, FunctionId, Tree};
 use crate::types::Types;
 
 use modes::Modes;
+
+/// The second names, among `borrowing`, that are declared with what a
+/// call lends where that may be `null`, or with another such name.
+// ownership #3
+fn lent_or_null(
+    types: &Types,
+    flows: &Flows,
+    borrowing: &HashSet<VariableId>,
+) -> HashSet<VariableId> {
+    let may_be_null =
+        |name: &VariableId| matches!(types.variable(*name), crate::types::Type::Optional(_));
+    let mut found = HashSet::new();
+    for (_, flow) in &flows.functions {
+        for step in flow.blocks.iter().flat_map(|block| &block.steps) {
+            let Step::NamedResult { name, call, .. } = step else {
+                continue;
+            };
+            let lends = flow.calls[*call]
+                .function
+                .is_some_and(|function| types.lends_or_null(function));
+            if lends && borrowing.contains(name) && may_be_null(name) {
+                found.insert(*name);
+            }
+        }
+    }
+    loop {
+        let before = found.len();
+        for (_, step) in flows.steps_by_function() {
+            let Step::Named { name, path, .. } = step else {
+                continue;
+            };
+            let of_lent = path.fields.is_empty() && found.contains(&path.root);
+            if of_lent && borrowing.contains(name) && may_be_null(name) {
+                found.insert(*name);
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
 
 /// What the ownership rules say about one file.
 #[derive(Debug, Default)]
@@ -31,6 +72,10 @@ pub struct Ownership {
     handed_on: HashSet<ExprId>,
     /// The parameters that their functions keep.
     kept: HashSet<(FunctionId, usize)>,
+    /// The second names declared with what a call lends where that may
+    /// be `null`.
+    // ownership #3
+    lent_or_null: HashSet<VariableId>,
 }
 
 impl Ownership {
@@ -39,6 +84,14 @@ impl Ownership {
     // ownership #1
     pub fn borrows(&self, name: VariableId) -> bool {
         self.borrowing.contains(&name)
+    }
+
+    /// Whether `name` is a second name for what a call lends, where that
+    /// may be `null`: it holds the address of the object, or no address,
+    /// and not a place that an optional value is kept in.
+    // ownership #3
+    pub fn borrows_or_null(&self, name: VariableId) -> bool {
+        self.lent_or_null.contains(&name)
     }
 
     /// Whether `expr` names a variable whose object, which has a
@@ -107,10 +160,12 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         }
     }
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
+    let lent_or_null = lent_or_null(types, flows, &borrowing);
     Ownership {
         diagnostics,
         borrowing,
         handed_on,
         kept,
+        lent_or_null,
     }
 }

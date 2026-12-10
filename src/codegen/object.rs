@@ -175,7 +175,11 @@ impl<'ctx> Generator<'ctx, '_> {
     /// `result`, the place is one for a function to return as a borrow of
     /// that type.
     // ownership #2, ownership #3
-    fn picked_place(&mut self, id: ExprId, result: Option<Type>) -> Built<PointerValue<'ctx>> {
+    pub(super) fn picked_place(
+        &mut self,
+        id: ExprId,
+        result: Option<Type>,
+    ) -> Built<PointerValue<'ctx>> {
         let ty = result.unwrap_or_else(|| self.types.of(id));
         match self.tree.expr(id) {
             Expr::Conditional {
@@ -188,6 +192,19 @@ impl<'ctx> Generator<'ctx, '_> {
                     condition,
                     |generator| generator.side_place(*then, result.map(|_| ty)),
                     |generator| generator.side_place(*otherwise, result.map(|_| ty)),
+                )
+            }
+            // ownership #3
+            // A borrow that may be `null` is an address, or none.
+            Expr::Binary { left, right, .. }
+                if result.is_some() && matches!(self.types.of(*left), Type::Optional(_)) =>
+            {
+                let address = self.lent_or_null(*left, self.types.of(*left))?;
+                let present = self.has_object(address)?;
+                self.either_place(
+                    present,
+                    |_| Ok(address),
+                    |generator| generator.side_place(*right, result.map(|_| ty)),
                 )
             }
             Expr::Binary { left, right, .. } => {
@@ -266,6 +283,9 @@ impl<'ctx> Generator<'ctx, '_> {
     /// as a borrow of the type `result`.
     // ownership #3
     pub(super) fn borrowed_place(&mut self, id: ExprId, result: Type) -> Built<PointerValue<'ctx>> {
+        if let Type::Optional(_) = result {
+            return self.lent_or_null(id, result);
+        }
         let ty = self.types.of(id);
         if ty == Type::Null {
             self.value(id)?;
@@ -316,6 +336,23 @@ impl<'ctx> Generator<'ctx, '_> {
             // that is made where it is read.
             Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => Ok(None),
             // objects #classes
+            // ownership #3
+            _ if self.is_lent_or_null(id) => {
+                let declared = match self.tree.expr(id) {
+                    Expr::Name(_) => self.variable_place(id).1,
+                    _ => self.types.of(id),
+                };
+                let ty = self.types.of(id);
+                let address = self.lent_address(id)?;
+                // Shown to be an object, it is that object where it is.
+                if !matches!(ty, Type::Optional(_)) {
+                    return Ok(Some((address, ty, None)));
+                }
+                let value = self.lent_value(address, declared)?;
+                let place = self.room(declared)?;
+                self.builder.build_store(place, value)?;
+                Ok(Some((place, declared, Some((place, declared)))))
+            }
             Expr::Name(_) | Expr::This if self.constant_value(id).is_none() => {
                 let (place, declared) = self.variable_place(id);
                 Ok(Some((place, declared, None)))
@@ -371,6 +408,18 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok((self.narrowed_place(place, declared, ty)?, temporary));
         }
         match self.tree.expr(id) {
+            // ownership #3
+            Expr::Postfix {
+                op: PostfixOp::NonNull,
+                operand,
+            } if self.is_lent_or_null(*operand)
+                && matches!(self.types.of(*operand), Type::Optional(_)) =>
+            {
+                let address = self.lent_address(*operand)?;
+                let present = self.has_object(address)?;
+                self.guard_present(present, self.tree.expr_span(id))?;
+                Ok((address, None))
+            }
             Expr::Postfix {
                 op: PostfixOp::NonNull,
                 operand,

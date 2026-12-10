@@ -29,15 +29,17 @@ function wordsOf(text: string): string[] {
   return words;
 }
 
-function counted(words: string[]): Count[] {
-  const times = new Map<string, number>();
+function counted(words: View<string>): Count[] {
+  const byWord = new Map<string, Count>();
   for (const word of words) {
-    times.set(word, (times.get(word) ?? 0) + 1);
+    const known = byWord.get(word);
+    if (known === null) {
+      byWord.set(word, { word, times: 1 });
+    } else {
+      known.times += 1;
+    }
   }
-  const counts: Count[] = [];
-  times.forEach((count, word) => {
-    counts.push({ word: word, times: count });
-  });
+  const counts = byWord.values().clone();
   counts.sort((a, b) => b.times - a.times);
   return counts;
 }
@@ -63,13 +65,8 @@ function main(): Result<void, IoError> {
   const words = wordsOf(text);
   const counts = counted(words);
   console.log(`${words.length} words, ${counts.length} different`);
-  let line = 0;
-  for (const count of counts) {
-    if (line >= shown) {
-      break;
-    }
+  for (const count of counts.slice(0, Math.trunc(shown))) {
     console.log(count.times.toString().padStart(6), count.word);
-    line += 1;
   }
   return Ok();
 }

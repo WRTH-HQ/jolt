@@ -1276,6 +1276,14 @@ impl Checker<'_> {
             } if self.tree.text(name.symbol) == "clone" => {
                 self.clone_of(body, span, *object, *name, args)
             }
+            // types #optional
+            Expr::Member {
+                object,
+                name,
+                optional: true,
+            } if self.tree.text(name.symbol) == "clone" => {
+                self.clone_where_present(body, span, *object, *name, args)
+            }
             Expr::Member {
                 object,
                 name,

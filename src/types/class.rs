@@ -804,13 +804,6 @@ impl Checker<'_> {
             }
             _ => return None,
         };
-        // types #arrays-map-and-set
-        if !self.collection_gives_copies(receiver, name) {
-            for argument in args {
-                self.value(body, argument.value);
-            }
-            return Some(Type::Error);
-        }
         let known = &self.classes.by_statement[&class];
         let Some(&function) = known.methods.get(&name.symbol) else {
             let field = self.objects.field(known.object, name.symbol);

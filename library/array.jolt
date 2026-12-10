@@ -1,8 +1,8 @@
 // The methods of arrays that take a function. Each that only reads is
 // called on an array or on a view of one, which is the view `this` in it,
-// and is compiled for the types it is used with.
-// A method that gives elements of the array back gives copies of them,
-// and is used for arrays of numbers and strings alone.
+// and is compiled for the types it is used with. `find` and `at` give an
+// element where it is, which for an object is a borrow of it. `filter`
+// gives copies, and is used for arrays of numbers and strings alone.
 
 declare function jolt_array_order(length: number): number[];
 
@@ -40,11 +40,24 @@ function find<T>(this: View<T>, test: (item: T, index: number) => boolean): T? {
   let index = 0;
   for (const item of this) {
     if (test(item, index)) {
-      return item.clone();
+      return item;
     }
     index += 1;
   }
   return null;
+}
+
+// The element that `index` counts to, from the start, or back from the
+// end when it is below zero: `null` where there is none.
+function at<T>(this: View<T>, index: number): T? {
+  let from = Number.isNaN(index) ? 0 : Math.trunc(index);
+  if (from < 0) {
+    from += this.length;
+  }
+  if (from < 0 || from >= this.length) {
+    return null;
+  }
+  return this[from];
 }
 
 function findIndex<T>(

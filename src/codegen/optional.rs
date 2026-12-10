@@ -161,6 +161,11 @@ impl<'ctx> Generator<'ctx, '_> {
     /// that has a place is looked at where it is, and not held.
     // types #optional
     pub(super) fn present(&mut self, id: ExprId) -> Built<IntValue<'ctx>> {
+        // ownership #3
+        if self.is_lent_or_null(id) && matches!(self.types.of(id), Type::Optional(_)) {
+            let address = self.lent_address(id)?;
+            return self.has_object(address);
+        }
         // What the checks have left of a value is not kept as that type.
         let (place, ty, temporary) = match self.declared_place(id)? {
             Some(kept) => kept,
@@ -200,7 +205,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Stops the program unless `present`, at the `!` that ends `span`.
-    fn guard_present(&mut self, present: IntValue<'ctx>, span: Span) -> Built<()> {
+    pub(super) fn guard_present(&mut self, present: IntValue<'ctx>, span: Span) -> Built<()> {
         let mark = Span::new(span.end.saturating_sub(1), span.end);
         self.guard(present, Bug::NullValue, mark, "`!` was given `null`")
     }
@@ -306,6 +311,42 @@ impl<'ctx> Generator<'ctx, '_> {
         let result = self.builder.build_phi(self.llvm_type(ty), "result")?;
         result.add_incoming(&[(&kept, there), (&new, absent_end)]);
         Ok(result.as_basic_value())
+    }
+
+    /// Writes `object?.clone()`, the expression `id`: a copy of the
+    /// object, or `null` when there is no object.
+    // types #optional
+    pub(super) fn cloned_where_present(
+        &mut self,
+        id: ExprId,
+        object: ExprId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let (ty, object_ty) = (self.types.of(id), self.types.used_as(object));
+        let value = self.value(object)?;
+        let Type::Optional(_) = object_ty else {
+            let own = self.copied(value, object_ty)?;
+            return self.some(own, ty);
+        };
+        let inner = self.inner(object_ty);
+        let function = self.function();
+        let there = self.context.append_basic_block(function, "there");
+        let after = self.context.append_basic_block(function, "after");
+        let present = self.is_present(value, object_ty)?;
+        let start = self.builder.get_insert_block().expect("inside a function");
+        self.builder
+            .build_conditional_branch(present, there, after)?;
+
+        self.builder.position_at_end(there);
+        let held = self.unwrapped(value, object_ty)?;
+        let own = self.copied(held, inner)?;
+        let some = self.some(own, ty)?;
+        let there_end = self.builder.get_insert_block().expect("inside a function");
+        self.builder.build_unconditional_branch(after)?;
+
+        self.builder.position_at_end(after);
+        let copy = self.builder.build_phi(self.llvm_type(ty), "copy")?;
+        copy.add_incoming(&[(&some, there_end), (&self.null(ty), start)]);
+        Ok(copy.as_basic_value())
     }
 
     /// Writes `object?.name`: the field, or `null` when there is no

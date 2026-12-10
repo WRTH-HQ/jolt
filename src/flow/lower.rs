@@ -208,6 +208,9 @@ impl Lowering<'_> {
                     {
                         let call = self.call(*callee, args);
                         let at = init;
+                        // A view with no name that the call was made on
+                        // or passed is done with once the call is.
+                        self.views_used();
                         if let Some(path) = self.viewed(*callee) {
                             self.step(Step::Named { name, path, at });
                         } else if let Some(call) = call {

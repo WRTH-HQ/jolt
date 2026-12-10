@@ -919,6 +919,17 @@ impl Checker<'_> {
                 continue;
             }
             let span = self.tree.expr_span(argument.value);
+            // ownership #3
+            // A borrow that may be `null` is passed as a copy of what it
+            // stands for, which would take the changes in its place.
+            if self.flows.changes_in(callee, function, index)
+                && self.is_lent_or_null(argument.value)
+            {
+                let what = "changing an object through a borrow that may be `null`, where a \
+                            function is passed it before it is checked for `null`";
+                self.unbuilt(span, what);
+                continue;
+            }
             // A copy of the object would take the changes in its place.
             if self.flows.changes_in(callee, function, index)
                 && !self.is_lent_in_place(argument.value)
@@ -1202,6 +1213,46 @@ impl Checker<'_> {
             return Type::Error;
         }
         ty
+    }
+
+    /// The type of `object?.clone(args)`: a copy of the object where
+    /// there is one, and `null` where there is none.
+    // types #optional
+    pub(super) fn clone_where_present(
+        &mut self,
+        body: &mut Body,
+        span: Span,
+        object: ExprId,
+        name: Name,
+        args: &[Argument],
+    ) -> Type {
+        let ty = self.value(body, object);
+        for argument in args {
+            self.value(body, argument.value);
+        }
+        let inner = self.without_null(ty);
+        if self.resolve(ty) == Type::Error || self.clone_with_cleanup(name.span, inner) {
+            return Type::Error;
+        }
+        // types #arrays-map-and-set
+        if self.array_in_choice(inner, false) {
+            let what = "a copy of a value with an array in a part that may be `null` or of \
+                        several types";
+            return self.unbuilt(name.span, what);
+        }
+        if !args.is_empty() {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                "`clone` takes no argument".to_owned(),
+                Span::new(name.span.end, span.end),
+                "`clone` copies the object as it is".to_owned(),
+            ));
+            return Type::Error;
+        }
+        match self.resolve(ty) {
+            Type::Optional(_) => ty,
+            _ => self.optional(ty),
+        }
     }
 
     /// Whether nothing else holds the value of the expression: it makes

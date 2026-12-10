@@ -42,7 +42,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.retain(held, ty)?;
                 Some(self.copied(held, ty)?)
             }
-            "join" | "includes" | "indexOf" | "lastIndexOf" | "at" => {
+            "join" | "includes" | "indexOf" | "lastIndexOf" => {
                 let block = self.builder.build_load(pointer, place, "array")?;
                 let count = self.length(block)?;
                 let first = self.array_call(self.runtime.array_elements, &[block])?;
@@ -229,15 +229,6 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<BasicValueEnum<'ctx>> {
         match method {
             "join" => self.elements_joined(elements, ty, args),
-            "at" => {
-                let (_, element) = self.element(ty);
-                let (first, count) = elements;
-                let index = self.value(args[0].value)?;
-                let size = self.element_size(element);
-                let args = [first.into(), count.into(), size.into(), index];
-                let at = self.array_call(self.runtime.array_at, &args)?;
-                self.element_or_null(at.into_pointer_value(), self.types.of(id), true)
-            }
             _ => self.element_searched(id, elements, ty, method, args),
         }
     }

@@ -4,6 +4,7 @@
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::flow::Effect;
+use crate::names::Definition;
 use crate::path::Path;
 use crate::source::Span;
 use crate::syntax::{Argument, Expr, ExprId, FunctionId, PostfixOp};
@@ -218,7 +219,13 @@ impl Checker<'_> {
         let span = self.tree.expr_span(value);
         let result = self.resolve(result);
         let found = self.exprs.get(&value).map(|&found| self.resolve(found));
-        if found != Some(result) && self.kept_as(value) != Some(result) {
+        // A borrow of an object is given where the result may be `null`.
+        let inner = match result {
+            Type::Optional(optional) => Some(self.resolve(self.optionals.inner(optional))),
+            _ => None,
+        };
+        let is_inner = found.is_some() && found == inner;
+        if found != Some(result) && self.kept_as(value) != Some(result) && !is_inner {
             self.unbuilt(
                 span,
                 "returning a parameter or a part of one as a wider type",
@@ -351,6 +358,32 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether `id` gives a borrow that may be `null`, as a call does
+    /// that lends an object where its result is a `T?`, and as a `const`
+    /// declared with such a call does while nothing has shown it to be
+    /// an object.
+    pub(super) fn is_lent_or_null(&self, id: ExprId) -> bool {
+        let found = self.exprs.get(&id).map(|&found| self.resolve(found));
+        if !matches!(found, Some(Type::Optional(_))) {
+            return false;
+        }
+        match self.tree.expr(id) {
+            Expr::Call { .. } => self.borrowed_calls.contains(&id),
+            Expr::Name(_) => {
+                let named = self.names.definition(id);
+                let Some(Definition::Variable(variable)) = named else {
+                    return false;
+                };
+                self.flows
+                    .named_result_of(variable)
+                    .is_some_and(|function| {
+                        matches!(self.borrowed_results.get(&function), Some(Some(_)))
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// The places whose objects the value of `id` is read from: the one it
     /// names, or the arguments of a call it borrows its result from.
     pub(super) fn read_from(&self, id: ExprId) -> Vec<Path> {
@@ -447,8 +480,9 @@ impl Checker<'_> {
         let Expr::Call { callee, .. } = self.tree.expr(call) else {
             unreachable!("a borrowed result is the result of a call");
         };
-        let Some(function) = self.names.function_called(*callee) else {
-            unreachable!("a borrowed result comes from a function of the file");
+        let found = self.methods_called.get(callee).copied();
+        let Some(function) = found.or_else(|| self.names.function_called(*callee)) else {
+            unreachable!("a borrowed result comes from a function or a method");
         };
         let name = self.function_name(function).to_owned();
         let span = self.tree.expr_span(id);
@@ -464,14 +498,16 @@ impl Checker<'_> {
                 format!("{name} returns a part of what it is passed"),
             );
         }
-        // A value that may be `null` has no `clone` to call.
-        if !matches!(self.exprs.get(&id), Some(Type::Optional(_))) {
-            let edit = Edit {
-                span: Span::new(span.end, span.end),
-                replacement: ".clone()".to_owned(),
-            };
-            diagnostic = diagnostic.with_fix("keep a copy of it".to_owned(), vec![edit]);
-        }
+        // A value that may be `null` has a `clone` only where it is one.
+        let (copy, help) = match self.exprs.get(&id) {
+            Some(Type::Optional(_)) => ("?.clone()", "keep a copy of it, where there is one"),
+            _ => (".clone()", "keep a copy of it"),
+        };
+        let edit = Edit {
+            span: Span::new(span.end, span.end),
+            replacement: copy.to_owned(),
+        };
+        diagnostic = diagnostic.with_fix(help.to_owned(), vec![edit]);
         self.diagnostics.push(diagnostic);
     }
 }

@@ -107,7 +107,7 @@ impl Checker<'_> {
             self.view_given(id, callee, view);
             return view;
         }
-        if let "join" | "includes" | "indexOf" | "lastIndexOf" | "at" = text {
+        if let "join" | "includes" | "indexOf" | "lastIndexOf" = text {
             let Type::View(array, _) = self.resolve(view) else {
                 unreachable!("the method is called on a view");
             };
@@ -157,9 +157,7 @@ impl Checker<'_> {
             && (needs == Writes::No || writes == Writes::Yes)
         {
             let element = self.elements_of(view).unwrap_or(Type::Error);
-            if let "filter" | "find" = text
-                && self.holds_object(element)
-            {
+            if text == "filter" && self.holds_object(element) {
                 return self.unbuilt(name.span, "a view of the elements a function picks");
             }
             if let ("reduce", [_]) = (text, args) {
