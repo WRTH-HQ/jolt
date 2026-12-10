@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.17
+
+`console.log` now writes a value in Jolt's own format: on one line, as it
+is written in code, with strings in `"`, and never cut, wrapped or put in
+columns. A `Map`, a `Set` and a `Result` can be printed, as `Map { "a" =>
+1 }`, `Set { 1, 2 }` and `Ok(4)`. `console.warn`, `info`, `debug` and the
+new `trace` are log lines on the error output with their level in front,
+and `JOLT_LOG` says how much is logged; `debug` and `trace` are off unless
+it turns them on.
+
+feat:
+- write values in Jolt's format, add log levels (a1f8915)
+
+test:
+- expect Jolt's format for values and the log levels (4071c65)
+
+docs:
+- give console levels and Jolt's own format for values (6d2d0d7)
+- mark console levels and the value format built (6d29cb9)
+
 ## v0.4.16
 
 A program has no `process`. What the system gives it and the way out of it
