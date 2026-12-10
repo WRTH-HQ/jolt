@@ -311,6 +311,14 @@ impl Tree {
         self.symbol_ids["[…]"]
     }
 
+    /// The names that stand for the keys and for the values of a `Map`
+    /// in the place a loop through it names: the two are kept apart, so
+    /// a value is changed while the name of its key is in use.
+    // types #arrays-map-and-set
+    pub fn entry_parts(&self) -> [Symbol; 2] {
+        [self.symbol_ids["[key]"], self.symbol_ids["[value]"]]
+    }
+
     pub(crate) fn add_expr(&mut self, expr: Expr, span: Span) -> ExprId {
         ExprId(self.exprs.add(expr, span))
     }
@@ -448,7 +456,7 @@ impl Tree {
     }
 
     pub(crate) fn set_root(&mut self, root: Vec<StmtId>, comments: Vec<Span>) {
-        for word in ["this", "ok", "value", "error", "[…]"] {
+        for word in ["this", "ok", "value", "error", "[…]", "[key]", "[value]"] {
             self.intern(word);
         }
         self.root = root;

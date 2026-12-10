@@ -9,9 +9,10 @@ use inkwell::module::Linkage;
 use inkwell::types::BasicType;
 use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 
+use crate::names::VariableId;
 use crate::source::Span;
-use crate::syntax::{Argument, ExprId, PatternId, StmtId};
-use crate::types::{Array, Type};
+use crate::syntax::{Argument, ExprId, Pattern, PatternId, StmtId};
+use crate::types::{Array, Object, Type};
 
 use super::bug::Bug;
 use super::generator::{Breakable, Built, Generator};
@@ -503,6 +504,9 @@ impl<'ctx> Generator<'ctx, '_> {
         if let Type::View(..) = self.types.of(iterable) {
             return self.for_of_view(pattern, iterable, body);
         }
+        if let Type::Object(collection) = self.types.of(iterable) {
+            return self.for_of_collection(pattern, (iterable, collection), body);
+        }
         let (_, element) = self.element(self.types.of(iterable));
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let size = self.size_type;
@@ -549,15 +553,121 @@ impl<'ctx> Generator<'ctx, '_> {
             self.builder
                 .build_gep(llvm, elements.into_pointer_value(), &[index], "element")?
         };
+        self.element_named(variable, current, element)?;
+        self.stmt(body)?;
+        self.leave()?;
+        self.breakables.pop();
+        if !self.ended() {
+            self.builder.build_unconditional_branch(step)?;
+        }
+
+        self.builder.position_at_end(step);
+        let index = self.builder.build_load(size, at, "index")?.into_int_value();
+        let next = self
+            .builder
+            .build_int_add(index, size.const_int(1, false), "next")?;
+        self.builder.build_store(at, next)?;
+        self.builder.build_unconditional_branch(test)?;
+
+        self.builder.position_at_end(end);
+        self.leave()
+    }
+
+    /// Makes `variable`, the variable of a loop, stand for the element
+    /// of the type `element` kept at `current`: a second name for it
+    /// where the variable borrows, and a copy of its own where it does
+    /// not.
+    fn element_named(
+        &mut self,
+        variable: VariableId,
+        current: PointerValue<'ctx>,
+        element: Type,
+    ) -> Built<()> {
         if self.ownership.borrows(variable) {
             self.variables.insert(variable, current);
-        } else {
-            let value = self.builder.build_load(llvm, current, "value")?;
-            self.retain(value, element)?;
-            let own = self.room(element)?;
-            self.builder.build_store(own, value)?;
-            self.variables.insert(variable, own);
-            self.own(own, element);
+            return Ok(());
+        }
+        let llvm = self.llvm_type(element);
+        let value = self.builder.build_load(llvm, current, "value")?;
+        self.retain(value, element)?;
+        let own = self.room(element)?;
+        self.builder.build_store(own, value)?;
+        self.variables.insert(variable, own);
+        self.own(own, element);
+        Ok(())
+    }
+
+    /// Writes `for (pattern of iterable) body` where `iterable` is a
+    /// `Map` or a `Set`, the object type `collection`. Its entries are
+    /// kept in arrays, one for the keys of a `Map` and one for its
+    /// values, and the names of the pattern stand for the elements of
+    /// each in turn, in the order the arrays are kept in.
+    // types #arrays-map-and-set
+    fn for_of_collection(
+        &mut self,
+        pattern: PatternId,
+        (iterable, collection): (ExprId, Object),
+        body: StmtId,
+    ) -> Built<()> {
+        let names = match self.tree.pattern(pattern) {
+            Pattern::Array { elements, .. } => {
+                let named = elements.iter().flatten();
+                named.map(|element| element.pattern).collect()
+            }
+            _ => vec![pattern],
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let size = self.size_type;
+        let (place, temporary) = self.object_place(iterable)?;
+        self.enter();
+        if let Some((place, ty)) = temporary {
+            self.own(place, ty);
+        }
+        let layout = self.object_type(collection);
+        let fields = self.types.fields(collection).to_vec();
+        let at = self.room_of(size)?;
+        self.builder.build_store(at, size.const_zero())?;
+        let function = self.function();
+        let test = self.context.append_basic_block(function, "test");
+        let round = self.context.append_basic_block(function, "round");
+        let step = self.context.append_basic_block(function, "step");
+        let end = self.context.append_basic_block(function, "end");
+        self.builder.build_unconditional_branch(test)?;
+
+        self.builder.position_at_end(test);
+        let first = self.builder.build_struct_gep(layout, place, 0, "kept_in")?;
+        let block = self.builder.build_load(pointer, first, "array")?;
+        let length = self.length(block)?;
+        let index = self.builder.build_load(size, at, "index")?.into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, index, length, "more")?;
+        self.builder.build_conditional_branch(more, round, end)?;
+
+        self.builder.position_at_end(round);
+        self.breakables.push(Breakable {
+            next: Some(step),
+            end,
+            depth: self.scopes.len(),
+        });
+        self.enter();
+        for (number, name) in names.into_iter().enumerate() {
+            let variable = self.names.binding(name);
+            let variable = variable.expect("the checker accepts only named loop variables");
+            let (_, element) = self.element(fields[number].ty);
+            let kept_in = self
+                .builder
+                .build_struct_gep(layout, place, number as u32, "kept_in")?;
+            let block = self.builder.build_load(pointer, kept_in, "array")?;
+            let elements = self.array_call(self.runtime.array_elements, &[block])?;
+            let llvm = self.llvm_type(element);
+            // SAFETY: the arrays of a collection have one element for
+            // each entry, and the index is below the number of entries.
+            let current = unsafe {
+                self.builder
+                    .build_gep(llvm, elements.into_pointer_value(), &[index], "element")?
+            };
+            self.element_named(variable, current, element)?;
         }
         self.stmt(body)?;
         self.leave()?;

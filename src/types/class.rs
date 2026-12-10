@@ -823,6 +823,20 @@ impl Checker<'_> {
                     format!("not a method of {described}"),
                 ),
             };
+            // types #arrays-map-and-set
+            let diagnostic = match (self.collection_of(receiver), text) {
+                (Some(("Map", _)), "entries") => diagnostic.with_help(
+                    "a `Map` is gone through itself, with a name for the key and one for the \
+                     value: `for (const [key, value] of map)`"
+                        .to_owned(),
+                ),
+                (Some(("Set", _)), "entries" | "keys") => diagnostic.with_help(
+                    "a `Set` is gone through itself, as in `for (const value of set)`, and \
+                     `values()` gives a view of what it holds"
+                        .to_owned(),
+                ),
+                _ => diagnostic,
+            };
             self.diagnostics.push(diagnostic);
             for argument in args {
                 self.value(body, argument.value);
@@ -836,6 +850,29 @@ impl Checker<'_> {
             unreachable!("a method is called by a call");
         };
         self.methods_called.insert(*callee, function);
+        // types #arrays-map-and-set
+        let gives_keys = match self.collection_of(receiver) {
+            Some(("Map", _)) => self.tree.text(name.symbol) == "keys",
+            Some(("Set", _)) => self.tree.text(name.symbol) == "values",
+            _ => false,
+        };
+        if gives_keys {
+            self.key_views.insert(id);
+        }
+        // The function is handed each key where the collection keeps it.
+        let key_at = match self.collection_of(receiver) {
+            Some(("Map", _)) => 1,
+            _ => 0,
+        };
+        let passed = args.first().map(|argument| argument.value);
+        let taker = passed.and_then(|passed| self.names.function_passed(self.tree, passed));
+        if let (Some(passed), Some(taker), true) = (
+            passed,
+            taker,
+            self.collection_of(receiver).is_some() && self.tree.text(name.symbol) == "forEach",
+        ) {
+            self.key_takers.push((passed, taker, key_at));
+        }
         let call = Call {
             span: self.tree.expr_span(id),
             callee_span: name.span,

@@ -1312,6 +1312,23 @@ impl Checker<'_> {
                 self.hashes.insert(id);
                 Type::Integer(Integer::U64)
             }
+            // A key that is `NaN` is the key `NaN`, which `===` does not
+            // say.
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if self.tree.text(name.symbol) == "sameKey"
+                && args.len() == 1
+                && self.tree.library_at(name.span.start).is_some() =>
+            {
+                let key = self.value(body, *object);
+                self.expect(body, args[0].value, key, |described| {
+                    (name.span, format!("the key is {described}"))
+                });
+                self.same_keys.insert(id);
+                Type::Boolean
+            }
             // objects #classes
             Expr::Member {
                 object,

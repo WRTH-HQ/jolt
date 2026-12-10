@@ -90,6 +90,11 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         lazy_names: HashMap::new(),
         lazy_tests: HashMap::new(),
         hashes: HashSet::new(),
+        same_keys: HashSet::new(),
+        key_names: HashSet::new(),
+        key_views: HashSet::new(),
+        entry_names: HashSet::new(),
+        key_takers: Vec::new(),
         interfaces: Interfaces::default(),
         to_implement: Vec::new(),
         implemented: Vec::new(),
@@ -227,6 +232,11 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         effects: checker.effects,
         lazy_tests: checker.lazy_tests,
         hashes: checker.hashes,
+        same_keys: checker.same_keys,
+        key_names: checker.key_names,
+        key_views: checker.key_views,
+        entry_names: checker.entry_names,
+        key_takers: checker.key_takers,
         interfaces: checker.interfaces,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
@@ -280,6 +290,23 @@ pub struct Types {
     /// Each call that gives the hash of the value it is made on.
     // types #arrays-map-and-set
     hashes: HashSet<ExprId>,
+    /// Each call that says whether two keys are the same key.
+    // types #arrays-map-and-set
+    same_keys: HashSet<ExprId>,
+    /// The variables of loops that stand for a key of a `Map` or a value
+    /// of a `Set` where the collection keeps it, and the calls that give
+    /// a view of them.
+    // types #arrays-map-and-set
+    key_names: HashSet<VariableId>,
+    key_views: HashSet<ExprId>,
+    /// The variables of the loops that go through a `Map` or a `Set`.
+    // ownership #6
+    entry_names: HashSet<VariableId>,
+    /// Each function passed to `forEach` of a `Map` or a `Set`, with the
+    /// argument that passes it and the number of its parameter that is
+    /// handed a key.
+    // types #arrays-map-and-set
+    key_takers: Vec<(ExprId, FunctionId, usize)>,
     interfaces: Interfaces,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
@@ -439,6 +466,47 @@ impl Types {
     // types #arrays-map-and-set
     pub fn is_hash(&self, call: ExprId) -> bool {
         self.hashes.contains(&call)
+    }
+
+    /// Whether `variable` is the variable of a loop that stands for a
+    /// key of a `Map` or a value of a `Set`, where the collection keeps
+    /// it: a collection finds a key by what it holds, so the key is not
+    /// changed there.
+    // types #arrays-map-and-set
+    pub fn names_key(&self, variable: VariableId) -> bool {
+        self.key_names.contains(&variable)
+    }
+
+    /// Whether `variable` is the variable of a loop that goes through a
+    /// `Map` or a `Set`. It names what the collection keeps where it
+    /// keeps it, a number or a string as well, so the loop borrows the
+    /// collection whatever it holds.
+    // ownership #6
+    pub fn names_entry(&self, variable: VariableId) -> bool {
+        self.entry_names.contains(&variable)
+    }
+
+    /// Whether `call` gives a view of the keys of a `Map` or of the
+    /// values of a `Set`.
+    // types #arrays-map-and-set
+    pub fn gives_keys(&self, call: ExprId) -> bool {
+        self.key_views.contains(&call)
+    }
+
+    /// Each function passed to `forEach` of a `Map` or a `Set`: the
+    /// argument that passes it, the function, and the number of its
+    /// parameter that is handed a key where the collection keeps it.
+    // types #arrays-map-and-set
+    pub fn key_takers(&self) -> &[(ExprId, FunctionId, usize)] {
+        &self.key_takers
+    }
+
+    /// Whether `call` says whether the value it is made on and the one
+    /// it is passed are the same key of a `Map` or a `Set`: equal as
+    /// `===` says, or both `NaN`.
+    // types #arrays-map-and-set
+    pub fn is_same_key(&self, call: ExprId) -> bool {
+        self.same_keys.contains(&call)
     }
 
     /// Whether a value of the type `ty` has an array in it, at any depth
@@ -785,6 +853,23 @@ pub(super) struct Checker<'t> {
     /// Each call that gives the hash of the value it is made on.
     // types #arrays-map-and-set
     pub hashes: HashSet<ExprId>,
+    /// Each call that says whether two keys are the same key.
+    // types #arrays-map-and-set
+    pub same_keys: HashSet<ExprId>,
+    /// The variables of loops that stand for a key of a `Map` or a value
+    /// of a `Set` where the collection keeps it, and the calls that give
+    /// a view of them.
+    // types #arrays-map-and-set
+    pub key_names: HashSet<VariableId>,
+    pub key_views: HashSet<ExprId>,
+    /// The variables of the loops that go through a `Map` or a `Set`.
+    // ownership #6
+    pub entry_names: HashSet<VariableId>,
+    /// Each function passed to `forEach` of a `Map` or a `Set`, with the
+    /// argument that passes it and the number of its parameter that is
+    /// handed a key.
+    // types #arrays-map-and-set
+    pub key_takers: Vec<(ExprId, FunctionId, usize)>,
     // objects #interfaces-with-methods
     pub interfaces: Interfaces,
     /// Each class written to implement an interface, with the type of

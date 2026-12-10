@@ -5,6 +5,7 @@
 
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue};
 
+use inkwell::FloatPredicate;
 use inkwell::module::Linkage;
 
 use crate::syntax::ExprId;
@@ -20,6 +21,34 @@ impl<'ctx> Generator<'ctx, '_> {
         let hash = self.hash_of(ty, value)?;
         self.release(value, ty)?;
         Ok(hash.into())
+    }
+
+    /// Writes whether the values of `left` and `right` are the same key:
+    /// equal as `===` says, or both `NaN`, which equals nothing and is
+    /// one key all the same.
+    pub(super) fn same_key_called(
+        &mut self,
+        left: ExprId,
+        right: ExprId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let ty = self.types.used_as(left);
+        let (held, wanted) = (self.value(left)?, self.value(right)?);
+        let mut same = self.equal(ty, held, wanted, true)?;
+        if matches!(ty, Type::Number | Type::F32) {
+            let is_nan = |generator: &Self, value: BasicValueEnum<'ctx>| {
+                let value = value.into_float_value();
+                generator
+                    .builder
+                    .build_float_compare(FloatPredicate::UNO, value, value, "is_nan")
+            };
+            let both =
+                self.builder
+                    .build_and(is_nan(self, held)?, is_nan(self, wanted)?, "both")?;
+            same = self.builder.build_or(same, both, "same")?;
+        }
+        self.release(held, ty)?;
+        self.release(wanted, ty)?;
+        Ok(same.into())
     }
 
     /// Writes the hash of `value`, a `ty`.

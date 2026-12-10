@@ -16,10 +16,17 @@ pub extern "C" fn jolt_hash_integer(value: u64) -> u64 {
     mixed(value)
 }
 
-/// The hash of a `number`. `0` and `-0` are equal, so they have one.
+/// The hash of a `number`. `0` and `-0` are equal, so they have one,
+/// and every `NaN` is the one key `NaN`.
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_hash_number(value: f64) -> u64 {
-    let value = if value == 0.0 { 0.0 } else { value };
+    let value = if value == 0.0 {
+        0.0
+    } else if value.is_nan() {
+        f64::NAN
+    } else {
+        value
+    };
     mixed(value.to_bits())
 }
 
@@ -69,6 +76,13 @@ mod tests {
     fn zero_and_minus_zero_have_one_hash() {
         assert_eq!(jolt_hash_number(0.0), jolt_hash_number(-0.0));
         assert_ne!(jolt_hash_number(0.0), jolt_hash_number(1.0));
+    }
+
+    #[test]
+    fn every_nan_has_one_hash() {
+        let other = f64::from_bits(f64::NAN.to_bits() | 1);
+        assert!(other.is_nan());
+        assert_eq!(jolt_hash_number(f64::NAN), jolt_hash_number(other));
     }
 
     #[test]

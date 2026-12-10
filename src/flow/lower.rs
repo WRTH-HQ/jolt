@@ -390,7 +390,17 @@ impl Lowering<'_> {
                 body,
                 ..
             } => {
-                let variable = self.names.binding(*pattern);
+                // A `Map` is gone through with a name for the key and
+                // one for the value.
+                let variables: Vec<VariableId> = match self.tree.pattern(*pattern) {
+                    Pattern::Array { elements, .. } => {
+                        let named = elements.iter().flatten();
+                        named
+                            .filter_map(|element| self.names.binding(element.pattern))
+                            .collect()
+                    }
+                    _ => self.names.binding(*pattern).into_iter().collect(),
+                };
                 let borrowed = self.path(*iterable);
                 match borrowed {
                     Some(_) => self.place(*iterable),
@@ -406,7 +416,7 @@ impl Lowering<'_> {
                 self.next_block();
                 // The loop variable is a second name for the element of
                 // the round.
-                let element = borrowed.map(|mut path| {
+                let element = borrowed.clone().map(|mut path| {
                     path.fields.push(self.tree.element());
                     path
                 });
@@ -416,8 +426,19 @@ impl Lowering<'_> {
                 if let Some((_, test)) = picked {
                     self.picks(test, *iterable, element.clone());
                 }
-                if let Some(name) = variable {
-                    if let (VariableKind::Const, Some(path)) = (kind, element.clone()) {
+                let parts = self.tree.entry_parts();
+                for (number, &name) in variables.iter().enumerate() {
+                    // The key and the value of an entry of a `Map` are
+                    // kept apart.
+                    let named = match (&borrowed, variables.len()) {
+                        (Some(collection), 2) => {
+                            let mut path = collection.clone();
+                            path.fields.push(parts[number]);
+                            Some(path)
+                        }
+                        _ => element.clone(),
+                    };
+                    if let (VariableKind::Const, Some(path)) = (kind, named) {
                         let at = *iterable;
                         self.step(Step::Named { name, path, at });
                     }
@@ -428,9 +449,11 @@ impl Lowering<'_> {
                 self.current = turn_end;
                 // The loop borrows the array for as long as it runs: it
                 // reads the next element through the same borrow.
-                if let (Some(name), Some(_)) = (variable, element) {
-                    let (path, at) = (Path::variable(name), *iterable);
-                    self.step(Step::Read { path, at });
+                if element.is_some() {
+                    for &name in &variables {
+                        let (path, at) = (Path::variable(name), *iterable);
+                        self.step(Step::Read { path, at });
+                    }
                 }
                 self.goes_to(head);
                 self.current = after;

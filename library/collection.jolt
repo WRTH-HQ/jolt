@@ -111,7 +111,7 @@ export class Map<K, V> {
     let slot = this.slots.first(hash);
     let at = this.slots.entry(slot, hash);
     while (at !== -1) {
-      if (at >= 0 && this.held[at] === key) {
+      if (at >= 0 && this.held[at].sameKey(key)) {
         return at;
       }
       slot = this.slots.after(slot);
@@ -142,6 +142,20 @@ export class Map<K, V> {
     } else {
       this.kept[at] = value;
     }
+  }
+
+  // The value kept for `key`, where the `Map` keeps it. Where the key
+  // is new, `value` is kept for it first.
+  getOrInsert(key: K, value: V): V {
+    const hash = key.hash();
+    const known = this.find(key, hash);
+    if (known !== null) {
+      return this.kept[known];
+    }
+    this.held.push(key);
+    this.kept.push(value);
+    this.slots.add(hash);
+    return this.kept[this.kept.length - 1];
   }
 
   delete(key: K): boolean {
@@ -205,7 +219,7 @@ export class Set<T> {
     let slot = this.slots.first(hash);
     let at = this.slots.entry(slot, hash);
     while (at !== -1) {
-      if (at >= 0 && this.held[at] === value) {
+      if (at >= 0 && this.held[at].sameKey(value)) {
         return at;
       }
       slot = this.slots.after(slot);

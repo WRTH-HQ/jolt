@@ -32,12 +32,7 @@ function wordsOf(text: string): string[] {
 function counted(words: View<string>): Count[] {
   const byWord = new Map<string, Count>();
   for (const word of words) {
-    const known = byWord.get(word);
-    if (known === null) {
-      byWord.set(word, { word, times: 1 });
-    } else {
-      known.times += 1;
-    }
+    byWord.getOrInsert(word, { word, times: 0 }).times += 1;
   }
   const counts = byWord.values().clone();
   counts.sort((a, b) => b.times - a.times);

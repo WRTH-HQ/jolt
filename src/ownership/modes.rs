@@ -30,6 +30,10 @@ pub(super) struct Modes<'a> {
     /// The variables that are given a new value after they are declared,
     /// by more than a `for` loop that starts its next round.
     given_again: HashSet<VariableId>,
+    /// Where the code changes a key of a `Map` or a value of a `Set`
+    /// while the collection keeps it.
+    // types #arrays-map-and-set
+    key_changes: Vec<(Span, Option<Span>)>,
 }
 
 /// What a `const` declared with a path or with the result of a call is.
@@ -59,7 +63,23 @@ impl<'a> Modes<'a> {
             changing: HashSet::new(),
             given_again: HashSet::new(),
             of_made: HashSet::new(),
+            key_changes: Vec::new(),
         };
+        // types #arrays-map-and-set
+        let key_views: HashSet<VariableId> = flows
+            .steps()
+            .filter_map(|step| match step {
+                Step::NamedResult { name, at, .. } if types.gives_keys(*at) => Some(*name),
+                _ => None,
+            })
+            .collect();
+        let is_key = |name: &VariableId| types.names_key(*name) || key_views.contains(name);
+        let key_takers = types.key_takers().iter();
+        let changed_by_taker = key_takers.filter_map(|&(passed, taker, key)| {
+            let changed = flows.changes((taker, key))?;
+            Some((tree.expr_span(passed), Some(changed.at)))
+        });
+        modes.key_changes.extend(changed_by_taker);
         let flows_of = flows.functions.iter();
         let next_round: HashSet<ExprId> = flows_of
             .flat_map(|(_, flow)| flow.next_round.iter().copied())
@@ -88,8 +108,11 @@ impl<'a> Modes<'a> {
                         modes.owns(variable, tree.expr_span(*at));
                     }
                 }
-                Step::Change { path, .. } => {
+                Step::Change { path, at } => {
                     let names = modes.names_before(path.root);
+                    if names.iter().any(is_key) {
+                        modes.key_changes.push((tree.expr_span(*at), None));
+                    }
                     modes.changing.extend(names);
                 }
                 // ownership #6
@@ -124,10 +147,44 @@ impl<'a> Modes<'a> {
                     modes.owns(name, tree.expr_span(*at));
                 }
             } else if modes.changed_by(*at, *to).is_some() {
-                modes.changing.extend(modes.names_before(path.root));
+                let names = modes.names_before(path.root);
+                // What a function does with a key it is handed is found
+                // where the function is passed.
+                if matches!(to, To::Parameter(..)) && names.iter().any(is_key) {
+                    modes.key_changes.push((tree.expr_span(*at), None));
+                }
+                modes.changing.extend(names);
             }
         }
         modes
+    }
+
+    /// Reports each place that changes a key of a `Map` or a value of a
+    /// `Set` where the collection keeps it.
+    // types #arrays-map-and-set
+    pub(super) fn keys_changed(&self) -> Vec<Diagnostic> {
+        let report = |&(at, by): &(Span, Option<Span>)| {
+            let label = match by {
+                Some(_) => "this function is handed each key where the collection keeps it",
+                None => "this changes the key where the collection keeps it",
+            };
+            let diagnostic = Diagnostic::new(
+                ErrorName::KeyChanged,
+                "a key is changed while its `Map` or `Set` holds it".to_owned(),
+                at,
+                label.to_owned(),
+            )
+            .with_help(
+                "a collection finds a key by what it holds, so a key that changes is lost \
+                 in it: take the key out with `delete`, and put the changed one in"
+                    .to_owned(),
+            );
+            match by {
+                Some(by) => diagnostic.with_secondary(by, "the key is changed here".to_owned()),
+                None => diagnostic,
+            }
+        };
+        self.key_changes.iter().map(report).collect()
     }
 
     /// Whether what the expression `at` takes or passes from `path` is an
@@ -479,7 +536,8 @@ impl<'a> Modes<'a> {
     /// What `name`, a `const` declared with a path, is.
     // ownership #2
     pub(super) fn second_name(&self, name: VariableId) -> SecondName {
-        if !self.types.can_be_object(self.types.variable(name)) {
+        let holds_object = self.types.can_be_object(self.types.variable(name));
+        if !holds_object && !self.types.names_entry(name) {
             SecondName::Copy
         } else if self.named_from(name).is_empty() {
             SecondName::Apart

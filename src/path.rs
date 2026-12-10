@@ -33,7 +33,9 @@ impl Path {
         }
         for &field in &self.fields {
             // types #arrays-map-and-set
-            if field != tree.element() {
+            // What stands for the elements of a collection is written
+            // in brackets, with no dot before it.
+            if !tree.text(field).starts_with('[') {
                 text.push('.');
             }
             text.push_str(tree.text(field));

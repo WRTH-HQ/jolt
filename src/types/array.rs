@@ -9,7 +9,8 @@ use crate::flow::Effect;
 use crate::names::Definition;
 use crate::source::Span;
 use crate::syntax::{
-    Argument, Expr, ExprId, ItemKind, Name, Pattern, PatternId, Stmt, StmtId, TypeId, UnaryOp,
+    Argument, ArrayPatternElement, Expr, ExprId, ItemKind, Name, Pattern, PatternId, Stmt, StmtId,
+    TypeId, UnaryOp,
 };
 
 use super::checker::{Body, Checker};
@@ -712,6 +713,10 @@ impl Checker<'_> {
     pub(super) fn for_of_head(&mut self, body: &mut Body, pattern: PatternId, iterable: ExprId) {
         let found = self.expr(body, iterable);
         let span = self.tree.expr_span(iterable);
+        if let Some((_, types)) = self.collection_of(found) {
+            self.collection_gone_through(pattern, iterable, &types);
+            return;
+        }
         let element = match (self.elements_of(found), self.resolve(found)) {
             (Some(element), _) => element,
             (None, Type::Error) => Type::Error,
@@ -722,8 +727,8 @@ impl Checker<'_> {
                 self.diagnostics.push(Diagnostic::new(
                     ErrorName::InvalidOperand,
                     format!(
-                        "`for...of` goes through the elements of an array or the characters \
-                         of a string, and this is {described}"
+                        "`for...of` goes through the elements of an array, a `Map` or a \
+                         `Set`, or the characters of a string, and this is {described}"
                     ),
                     span,
                     format!("{described} has nothing to go through"),
@@ -738,12 +743,101 @@ impl Checker<'_> {
         match (self.tree.pattern(pattern), self.names.binding(pattern)) {
             (Pattern::Name(_), Some(variable)) => {
                 self.variables.insert(variable, element);
+                if self.is_keys_of_this(iterable) {
+                    self.key_names.insert(variable);
+                }
             }
             _ => {
                 let span = self.tree.pattern_span(pattern);
                 self.unbuilt(span, "a loop variable that takes an element apart");
             }
         }
+    }
+
+    /// Whether `id` is where a `Map` or a `Set` of the library keeps
+    /// its keys, read inside the class itself.
+    // types #arrays-map-and-set
+    fn is_keys_of_this(&self, id: ExprId) -> bool {
+        let Expr::Member { object, name, .. } = self.tree.expr(id) else {
+            return false;
+        };
+        matches!(self.tree.expr(*object), Expr::This)
+            && self.tree.text(name.symbol) == "held"
+            && self.tree.library_at(name.span.start) == Some("")
+    }
+
+    /// Checks the head of `for (pattern of iterable)` where `iterable`
+    /// is a `Map` or a `Set` of `types`. A `Set` is gone through with
+    /// one name, for each value. A `Map` is gone through with two, as
+    /// `[key, value]`: no pair is made, and each names what the `Map`
+    /// keeps, where it keeps it.
+    // types #arrays-map-and-set
+    fn collection_gone_through(&mut self, pattern: PatternId, iterable: ExprId, types: &[Type]) {
+        let names = match self.tree.pattern(pattern) {
+            Pattern::Name(_) => vec![pattern],
+            Pattern::Array {
+                elements,
+                rest: None,
+            } => {
+                let plain = |element: &Option<ArrayPatternElement>| match element {
+                    Some(ArrayPatternElement {
+                        pattern,
+                        default: None,
+                    }) if matches!(self.tree.pattern(*pattern), Pattern::Name(_)) => Some(*pattern),
+                    _ => None,
+                };
+                elements.iter().filter_map(plain).collect()
+            }
+            _ => Vec::new(),
+        };
+        let written = match self.tree.pattern(pattern) {
+            Pattern::Array { elements, .. } => elements.len(),
+            _ => 1,
+        };
+        if names.len() == types.len() && written == types.len() {
+            for (name, &ty) in names.iter().zip(types) {
+                if let Some(variable) = self.names.binding(*name) {
+                    self.variables.insert(variable, ty);
+                    self.entry_names.insert(variable);
+                }
+            }
+            // The first name is the key of a `Map` or the value of a
+            // `Set`, where the collection keeps it.
+            if let Some(key) = names.first().and_then(|&name| self.names.binding(name)) {
+                self.key_names.insert(key);
+            }
+            return;
+        }
+        // The names still stand for something in the body of the loop.
+        for name in names {
+            if let Some(variable) = self.names.binding(name) {
+                self.variables.insert(variable, Type::Error);
+            }
+        }
+        let collection = self.path_text(iterable);
+        let collection = collection.unwrap_or_else(|| "the collection".to_owned());
+        let (message, help) = if types.len() == 2 {
+            (
+                "a `Map` is gone through with a name for the key and one for the value",
+                format!(
+                    "write both names between `[` and `]`, as in `for (const [key, value] of {collection})`"
+                ),
+            )
+        } else {
+            (
+                "a `Set` is gone through with one name, for each value",
+                format!("write one name, as in `for (const value of {collection})`"),
+            )
+        };
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::InvalidOperand,
+                message.to_owned(),
+                self.tree.pattern_span(pattern),
+                "not what the loop gives each time round".to_owned(),
+            )
+            .with_help(help),
+        );
     }
 
     /// The statement `stmt` is `for (... of iterable) inner`: checks it,

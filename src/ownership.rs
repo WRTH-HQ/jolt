@@ -116,6 +116,8 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     let mut diagnostics = modes.kept_though_lent(tree, names);
     diagnostics.extend(modes.kept_by_passed(names));
     diagnostics.extend(modes.kept_closures_not_built(names));
+    // types #arrays-map-and-set
+    diagnostics.extend(modes.keys_changed());
     // objects #classes
     diagnostics.extend(cleanup::given_away_by_cleanup(tree, names, &modes));
     // objects #interfaces-with-methods
