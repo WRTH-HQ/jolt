@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.10
+
+Tests are here: a `*.test.jolt` file calls `test(name, () => { ... })` at
+its top, checks values with `expect(value).toBe(...)` and `toEqual(...)`
+from `std/test`, and `jolt test` runs every test file it finds. A failed
+check says what was expected and what was there, and the exit code says
+whether everything passed. A program's functions can now be tested the way
+a TypeScript project tests its own.
+
+feat:
+- add std/test and jolt test (1727582)
+
+test:
+- cover std/test and the jolt test command (f2bb35a)
+
+docs:
+- say how tests are written, run and reported (c65847c)
+- mark std/test and jolt test built (aae5253)
+
 ## v0.4.9
 
 `Map<K, V>` and `Set<T>` are here, with `size`, `has`, `get`, `set`,
