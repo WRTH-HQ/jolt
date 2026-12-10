@@ -220,8 +220,8 @@ number, no `process`, `console` with its levels and Jolt's own format
 for values, `NaN` and `Infinity` under `Number` alone, `random` from
 `std/random`, `std/fs` with names of its own and a `kind` in its
 errors, one text for a number wherever it is written, counts that
-have to be whole numbers from zero up, and the rule of `Math.round`
-written down as Jolt's own. What follows
+have to be whole numbers from zero up, the rule of `Math.round`
+written down as Jolt's own, and `sort` working in one buffer. What follows
 describes the library as it is built now.
 
 Arrays are built with
