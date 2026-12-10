@@ -1,6 +1,8 @@
 # Errors in Jolt
 
-Status: design sketch. Nothing here is implemented yet.
+Status: design sketch. The compiler builds `Result`, `Ok`, `Err`, `try`,
+`catch` with a value or a block, `panic` and a `main` that returns a
+`Result`: see [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt has no exceptions. A function that can fail says so in its return type
 with `Result<T, E>`, and the caller deals with it using one of two words:
@@ -24,7 +26,11 @@ function parseConfig(text: string): Result<Config, ParseError> {
 }
 ```
 
-`Ok(value)` is success and `Err(error)` is failure.
+`Ok(value)` is success and `Err(error)` is failure. Each takes its type from
+the place it goes to: the result type of the function, or the type a
+variable is written with. Where nothing says which `Result` it is, as in
+`const r = Ok(1)`, that is a compile error. A result that holds no value is
+a `Result<void, E>`, and is made with `Ok()`.
 
 ## `try`: pass the error up
 
@@ -40,7 +46,8 @@ function readConfig(path: string): Result<Config, IoError | ParseError> {
 ```
 
 - **Only in functions that return `Result`.** The error being passed up must
-  fit the function's error type.
+  fit the function's error type: it is that type, or one of the types of
+  that union. The result type of such a function is written out.
 - **`try` reads like `await`.** It covers the call to its right with
   everything chained onto it, and stops at the next operator:
   `try f().g()` checks the result of `g()`, and `try a() + b()` is
@@ -163,8 +170,9 @@ fs.remove(path) catch {};
 
 ## `main`
 
-`main` may return a `Result`. An `Err` from `main` prints the error and exits
-with a failure code:
+`main` may return a `Result<void, E>`. An `Err` from `main` prints `error:`
+and the error to the error output, as `console.error` writes it, and the
+program ends with exit code 1:
 
 ```ts
 function main(): Result<void, IoError | ParseError> {
