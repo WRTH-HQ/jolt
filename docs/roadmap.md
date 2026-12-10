@@ -247,9 +247,12 @@ returns a borrow, and `+=` on a name with a getter and a setter.
 
 An interface with methods can be declared, and `implements` is checked:
 the class has each field and method with the same types, and no method of
-it changes or keeps more than the interface says. Not built: a value whose
-type is an interface with methods, as a parameter or in a `Box`, and an
-interface that extends another.
+it changes or keeps more than the interface says. A function declared in
+the module takes an object of any class the interface fits as a parameter:
+it is compiled once for each class it is called with. Not built: an
+interface with methods as the type of anything else, such as a parameter
+of a method or of a closure, a variable, a field, a result or a `Box`, and
+an interface that extends another.
 
 Cleanup with `[Symbol.dispose]` is built for an object that a variable
 holds, on its own, in a `T?`, in a union or in a `Result`: the cleanup runs
