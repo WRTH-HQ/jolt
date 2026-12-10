@@ -362,12 +362,15 @@ on a type parameter of a class, a default on a type parameter, a `static`
 member of a generic class, the interfaces the language has of its own such
 as `Equatable` and `Copy`, and a type parameter inside any other type.
 
-A module-level `const` is built from literals, operators and the constants
-above it. One made by a call, one that holds an object and one that joins
-strings are not built: they wait for the compiler to
-[run Jolt code itself](#milestones). Until then the value is worked
-out where the constant is used, so `const BIG: u8 = 200 + 100` is not a
-compile error, and stops the program where `BIG` is read.
+A module-level `const` is worked out while compiling: the compiler runs
+the constant's own code and the functions of the file it calls, and writes
+the result into the program. That covers numbers, booleans and strings,
+with arithmetic, comparisons, joined strings, local variables, `if`, loops
+and calls. A value that cannot be worked out, as in
+`const BIG: u8 = 200 + 100`, is a compile error. Not built: a constant
+that holds an object, and code that uses objects, closures, `switch`,
+division and bit operations on integers, or conversions from a `number` to
+an integer while it is worked out.
 
 Of the unions, one that holds an object and may be `null` is narrowed by
 a check only where another check has ruled `null` out.
