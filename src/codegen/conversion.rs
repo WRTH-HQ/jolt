@@ -182,6 +182,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let signature = match result {
             Type::Number => self.context.f64_type().fn_type(&taken, false),
             Type::Boolean => byte.fn_type(&taken, false),
+            Type::Array(_) => pointer.fn_type(&taken, false),
             _ => self.context.void_type().fn_type(&taken, false),
         };
         let name = self.tree.function(function).name;

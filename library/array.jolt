@@ -3,6 +3,8 @@
 // A method that gives elements of the array back gives copies of them,
 // and is used for arrays of numbers and strings alone.
 
+declare function jolt_array_order(length: number): number[];
+
 function forEach<T>(this: T[], each: (item: T, index: number) => void): void {
   let index = 0;
   for (const item of this) {
@@ -103,43 +105,54 @@ function reduce<T, A>(
 // Puts the elements in the order `compare` asks for: it gives a number
 // below zero when its first element comes first, and above zero when its
 // second does. Elements it gives zero for keep the order they had. The
-// numbers of the elements are sorted by merging, and the elements are
+// numbers of the elements are sorted by merging, from one half of the one
+// buffer the sort works in to the other and back, and the elements are
 // moved once at the end.
 function sort<T>(this: T[], compare: (first: T, second: T) => number): void {
-  let order: number[] = [];
-  for (let index = 0; index < this.length; index += 1) {
-    order.push(index);
-  }
+  const count = this.length;
+  const work = jolt_array_order(count);
+  let from = 0;
+  let to = count;
   let width = 1;
-  while (width < order.length) {
-    const merged: number[] = [];
+  while (width < count) {
+    let next = to;
     let start = 0;
-    while (start < order.length) {
-      const middle = Math.min(start + width, order.length);
-      const end = Math.min(start + 2 * width, order.length);
-      let left = start;
+    while (start < count) {
+      const middle = from + Math.min(start + width, count);
+      const end = from + Math.min(start + 2 * width, count);
+      let left = from + start;
       let right = middle;
       while (left < middle && right < end) {
-        if (compare(this[order[left]], this[order[right]]) > 0) {
-          merged.push(order[right]);
+        if (compare(this[work[left]], this[work[right]]) > 0) {
+          work[next] = work[right];
           right += 1;
         } else {
-          merged.push(order[left]);
+          work[next] = work[left];
           left += 1;
         }
+        next += 1;
       }
       while (left < middle) {
-        merged.push(order[left]);
+        work[next] = work[left];
         left += 1;
+        next += 1;
       }
       while (right < end) {
-        merged.push(order[right]);
+        work[next] = work[right];
         right += 1;
+        next += 1;
       }
-      start = end;
+      start += 2 * width;
     }
-    order = merged;
+    const merged = to;
+    to = from;
+    from = merged;
     width *= 2;
   }
-  this.reorder(order);
+  if (from !== 0) {
+    for (let index = 0; index < count; index += 1) {
+      work[index] = work[count + index];
+    }
+  }
+  this.reorder(work);
 }

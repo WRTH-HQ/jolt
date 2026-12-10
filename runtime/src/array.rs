@@ -347,15 +347,40 @@ pub unsafe extern "C" fn jolt_array_grow_front(
     }
 }
 
+/// The buffer a sort of `length` elements works in: an array of twice
+/// as many numbers. The first half holds the numbers of the elements,
+/// from 0 up, and the second is room to merge them into.
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_array_order(length: f64) -> *mut u8 {
+    let length = length as usize;
+    if length == 0 {
+        return ptr::null_mut();
+    }
+    let block = allocate(size_of::<f64>(), 2 * length, None);
+    // SAFETY: the block was made with room for twice `length` numbers,
+    // and nothing else has its address yet.
+    unsafe {
+        (*block.cast::<Header>()).length = 2 * length;
+        let numbers = slice::from_raw_parts_mut(block.add(ELEMENTS).cast::<f64>(), 2 * length);
+        for (index, number) in numbers.iter_mut().enumerate() {
+            *number = if index < length { index as f64 } else { 0.0 };
+        }
+    }
+    block
+}
+
 /// Puts the elements of the array in a new order: element `i` becomes
 /// the one that had the number `order[i]`. `order` is an array of
-/// numbers that names each element of the array once.
+/// numbers whose first ones name each element of the array once. The
+/// elements change places inside the array, and those numbers are used
+/// up to keep track of which have.
 ///
 /// # Safety
 ///
 /// `block` and `order` must each be null or a block made here that has
-/// not been freed. The elements of `order` must be numbers, as many as
-/// `block` has elements, and each the number of an element of `block`.
+/// not been freed. The elements of `order` must be numbers, at least as
+/// many as `block` has elements, and each of those the number of an
+/// element of `block`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_array_reorder(block: *mut u8, order: *mut u8) {
     // SAFETY: the caller's promise is the one `header` asks for.
@@ -364,18 +389,28 @@ pub unsafe extern "C" fn jolt_array_reorder(block: *mut u8, order: *mut u8) {
     };
     let (length, element) = (header.length, header.element);
     // SAFETY: the caller promises `order` holds `length` numbers.
-    let order = unsafe { slice::from_raw_parts(order.add(ELEMENTS).cast::<f64>(), length) };
-    let mut moved = vec![0_u8; length * element];
-    // SAFETY: both ranges hold `length` whole elements, the caller
-    // promises each number names one of them, and `moved` is apart from
-    // the block.
-    unsafe {
-        let elements = block.add(ELEMENTS);
-        for (to, &from) in order.iter().enumerate() {
-            let from = elements.add(from as usize * element);
-            ptr::copy_nonoverlapping(from, moved.as_mut_ptr().add(to * element), element);
+    let order = unsafe { slice::from_raw_parts_mut(order.add(ELEMENTS).cast::<f64>(), length) };
+    // SAFETY: the block holds `length` whole elements.
+    let elements = unsafe { block.add(ELEMENTS) };
+    for first in 0..length {
+        // The elements whose places form one ring are passed around it.
+        // The element that started at `first` travels with the swaps and
+        // ends where the ring closes.
+        let mut to = first;
+        loop {
+            let from = order[to] as usize;
+            order[to] = to as f64;
+            if from == first {
+                break;
+            }
+            // SAFETY: the caller promises each number names an element,
+            // and `from` differs from `to` inside a ring.
+            unsafe {
+                let (to, from) = (elements.add(to * element), elements.add(from * element));
+                ptr::swap_nonoverlapping(to, from, element);
+            }
+            to = from;
         }
-        ptr::copy_nonoverlapping(moved.as_ptr(), elements, length * element);
     }
 }
 
@@ -459,11 +494,12 @@ unsafe fn free(block: *mut u8) {
 #[cfg(test)]
 mod tests {
     use std::ptr;
+    use std::slice;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        jolt_array_grow, jolt_array_length, jolt_array_release, jolt_array_retain,
-        jolt_array_shrink,
+        jolt_array_elements, jolt_array_grow, jolt_array_length, jolt_array_order,
+        jolt_array_release, jolt_array_reorder, jolt_array_retain, jolt_array_shrink,
     };
 
     static DROPPED: AtomicUsize = AtomicUsize::new(0);
@@ -511,5 +547,27 @@ mod tests {
             jolt_array_release(array);
         }
         assert_eq!(DROPPED.load(Ordering::Relaxed), 3);
+    }
+
+    // types #arrays-map-and-set
+    #[test]
+    fn elements_change_places_inside_the_array() {
+        // SAFETY: each block is made by `jolt_array_order` with six
+        // numbers, and the order names each of the six once.
+        unsafe {
+            let array = jolt_array_order(3.0);
+            let order = jolt_array_order(3.0);
+            assert_eq!(jolt_array_length(array), 6);
+            let elements = slice::from_raw_parts_mut(jolt_array_elements(array).cast::<f64>(), 6);
+            assert_eq!(elements, [0.0, 1.0, 2.0, 0.0, 0.0, 0.0]);
+            elements.copy_from_slice(&[10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
+            let numbers = slice::from_raw_parts_mut(jolt_array_elements(order).cast::<f64>(), 6);
+            numbers.copy_from_slice(&[2.0, 0.0, 1.0, 5.0, 4.0, 3.0]);
+            jolt_array_reorder(array, order);
+            assert_eq!(elements, [30.0, 10.0, 20.0, 60.0, 50.0, 40.0]);
+            jolt_array_release(array);
+            jolt_array_release(order);
+            assert!(jolt_array_order(0.0).is_null());
+        }
     }
 }

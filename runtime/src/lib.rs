@@ -23,7 +23,7 @@ mod test;
 
 pub use array::{
     jolt_array_at, jolt_array_elements, jolt_array_grow, jolt_array_grow_front, jolt_array_length,
-    jolt_array_range, jolt_array_release, jolt_array_reorder, jolt_array_retain,
+    jolt_array_order, jolt_array_range, jolt_array_release, jolt_array_reorder, jolt_array_retain,
     jolt_array_reverse, jolt_array_shift, jolt_array_shrink, jolt_array_sort_strings,
 };
 pub use bug::jolt_bug;
