@@ -1018,6 +1018,13 @@ total(numbers);                              // 15: an array is given as a view 
 - **Where a `View<T>` is asked for, a `T[]` is given as it is**: a view
   of all of it.
 - **A view is printed as an array of its elements.**
+- **A type parameter cannot stand for a view.** A value of the type `T`
+  can be kept, and a view cannot, so a call of a function with type
+  parameters that would make `T` a `View<number>`, as
+  `expect(numbers.slice(1))` would, is the compile error
+  `type-arguments`. Its help is `.clone()`, which gives an array to
+  pass. A parameter written `View<T>` takes a view as ever: there `T`
+  is the type of the elements.
 
 #### A `mut` view writes to the array
 

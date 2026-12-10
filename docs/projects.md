@@ -302,8 +302,22 @@ test("gives up after the time limit", async () => {
   compile error, like every statement at the top of a module.
 - **`expect(value)` holds a value against what it should be.**
   `toBe(expected)` and `toEqual(expected)` both pass when the two are
-  equal as `===` says, which compares what objects hold. `expect` copies
-  the value, so the test still has it.
+  equal as `===` says, which compares what objects hold.
+- **`expect(value)` borrows the value.** What it gives is an
+  `Expectation<T>`, and that is the value where it is kept: nothing is
+  copied, and the test still has the value afterwards. While the
+  `Expectation` is in use the value is borrowed, so changing or moving
+  it is `borrowed-while-changed` or `moved-while-borrowed`, also in the
+  argument of the check: `expect(user).toEqual(renamed(user))` is an
+  error where `renamed` changes `user`. An `Expectation` is used where
+  it is made, or under a `const`, or passed to a function. It cannot be
+  kept: storing it or returning it past the value is
+  `moved-out-of-borrow`. Where the value holds no object, as a number, a
+  string and a `boolean` do, it is copied for nothing and the
+  `Expectation` is a value of its own. A view is no value to pass:
+  [`expect(numbers.slice(1))` is a compile
+  error](types.md#a-part-of-an-array-is-a-view), and `.clone()` gives
+  the array to pass.
 - **A test fails when one of its checks does**, and goes on to its end.
   Each failed check writes what was expected and what was there.
 - **`jolt test` runs the test files it is given**, and the ones under a
