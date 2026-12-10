@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.4.28
+
+A view now has the methods of an array that only read: `at`, `includes`,
+`indexOf`, `lastIndexOf`, `join`, `forEach`, `map`, `some`, `every`,
+`findIndex` and `reduce`, with `filter` and `find` for numbers and
+strings. So `lines.slice(1).map(parse)` works on the part of an array
+without copying it first.
+
+feat:
+- call the reading methods of an array on a view (e92482c)
+
+test:
+- cover the reading methods on a view (06ba705)
+
+docs:
+- give a view the reading methods of an array (373386e)
+- mark the reading methods of a view built (c9d3645)
+
 ## v0.4.27
 
 `slice` now gives a view of an array in place of a copy, for every type of
