@@ -146,6 +146,15 @@ console.log(gain);                // 0.1
   as in JavaScript. A count of digits below 0 or above 100 is a bug that
   stops the program.
 
+- **`Math` has the functions and the numbers it has in JavaScript.**
+  `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`,
+  `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`,
+  `atan`, `atan2`, `hypot`, `min`, `max` and `random`, with `PI`, `E` and
+  the other numbers `Math` holds. Each takes numbers and gives a `number`.
+  `Math.round` gives the whole number above for a number halfway between
+  two, and `min` and `max` take one number or more. `Number` holds
+  `MAX_SAFE_INTEGER`, `EPSILON` and its other numbers.
+
 ```ts
 const price = Number("19.9");
 if (Number.isNaN(price)) {
@@ -153,6 +162,7 @@ if (Number.isNaN(price)) {
 }
 console.log(price.toFixed(2));          // 19.90
 console.log(parseInt("42px") + 1);      // 43
+console.log(Math.round(price), Math.max(1, price, 7));    // 20 19.9
 ```
 
 - **Searches return `null`, not `-1`.** `items.indexOf(x)` is an `isize?`.
