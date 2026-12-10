@@ -179,12 +179,7 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => {
                 let member = self.names.library_member(self.tree, id);
                 let (object, name) = member.expect("the arm is for a part of the library");
-                // projects #the-program-entry
-                if object == "process" {
-                    self.process_arguments(id)?
-                } else {
-                    self.library_number(object, name)
-                }
+                self.library_number(object, name)
             }
             Expr::Member {
                 object,

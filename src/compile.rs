@@ -44,6 +44,7 @@ const LIBRARY: &[(&str, &str)] = &[
         ),
     ),
     ("std/fs", include_str!("../library/fs.jolt")),
+    ("std/os", include_str!("../library/os.jolt")),
     ("std/test", include_str!("../library/test.jolt")),
 ];
 

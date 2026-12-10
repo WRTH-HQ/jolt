@@ -170,57 +170,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
-    /// Writes `process.argv`, the expression `id`: a new array with what
-    /// the program was started with.
-    // projects #the-program-entry
-    pub(super) fn process_arguments(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
-        let ty = self.types.of(id);
-        let pointer = self.context.ptr_type(AddressSpace::default());
-        let size = self.size_type;
-        let made = self.room_of(pointer)?;
-        self.builder.build_store(made, pointer.const_null())?;
-        let at = self.room_of(size)?;
-        self.builder.build_store(at, size.const_zero())?;
-        let argument = self.room(Type::String)?;
-        let function = self.function();
-        let test = self.context.append_basic_block(function, "test");
-        let add = self.context.append_basic_block(function, "add");
-        let end = self.context.append_basic_block(function, "end");
-        self.builder.build_unconditional_branch(test)?;
-
-        self.builder.position_at_end(test);
-        let index = self.builder.build_load(size, at, "index")?.into_int_value();
-        let given = self.runtime.process_argument;
-        let call = self
-            .builder
-            .build_call(given, &[index.into(), argument.into()], "given")?;
-        let is_given = call
-            .try_as_basic_value()
-            .expect_basic("`jolt_process_argument` returns a byte");
-        let zero = self.context.i8_type().const_zero();
-        let more = self.builder.build_int_compare(
-            IntPredicate::NE,
-            is_given.into_int_value(),
-            zero,
-            "more",
-        )?;
-        self.builder.build_conditional_branch(more, add, end)?;
-
-        self.builder.position_at_end(add);
-        let value = self
-            .builder
-            .build_load(self.string_type, argument, "argument")?;
-        self.push(made, ty, value)?;
-        let next = self
-            .builder
-            .build_int_add(index, size.const_int(1, false), "next")?;
-        self.builder.build_store(at, next)?;
-        self.builder.build_unconditional_branch(test)?;
-
-        self.builder.position_at_end(end);
-        self.builder.build_load(pointer, made, "arguments")
-    }
-
     /// Writes `process.exit(args)`: the program ends with the code it is
     /// passed, or with 0.
     // projects #the-program-entry

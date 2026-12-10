@@ -1,4 +1,4 @@
-//! The program as the system started it: the arguments it was given, and
+//! The program as the system started it: what it was started with, and
 //! the way out of it.
 // projects #the-program-entry
 
@@ -8,32 +8,19 @@ use std::process;
 
 use crate::string::{self, JoltString};
 
-/// What `process.argv` starts with, where Node has the path of `node`.
-const TOOL: &str = "jolt";
-
-/// Writes the argument with the number `index` to `result` and returns 1,
-/// or returns 0 when the program was given no such argument. The first
-/// is [`TOOL`] and the second the program as it was started, so that
-/// what follows the program's name starts at 2, as in Node.
+/// Writes what the program was started with under the number `index` to
+/// `result`: the path of the program for 0, and its arguments from 1 on.
+/// Writes `null` where there is none.
 ///
 /// # Safety
 ///
 /// `result` must be writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_process_argument(index: usize, result: *mut JoltString) -> u8 {
-    let argument = match index {
-        0 => Some(TOOL.to_owned()),
-        index => {
-            let given = env::args_os().nth(index - 1);
-            given.map(|given| given.to_string_lossy().into_owned())
-        }
-    };
-    let Some(argument) = argument else {
-        return 0;
-    };
+pub unsafe extern "C" fn jolt_os_argument(index: f64, result: *mut JoltString) {
+    let given = env::args_os().nth(index as usize);
+    let given = given.map(|given| string::new(given.to_string_lossy().as_bytes()));
     // SAFETY: the caller promises `result` is writable.
-    unsafe { result.write(string::new(argument.as_bytes())) };
-    1
+    unsafe { result.write(given.unwrap_or_else(JoltString::null)) };
 }
 
 /// Ends the program at once with `code` as its exit code.

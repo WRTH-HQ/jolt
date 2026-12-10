@@ -64,13 +64,29 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The type of `process.name`: `argv` is what the program was started
-    /// with, as an array of strings.
+    /// The type of `process.name`. The arguments of a program are not
+    /// there: `std/os` has them.
     // projects #the-program-entry
     pub(super) fn process_member(&mut self, name: Name) -> Type {
         let text = self.tree.text(name.symbol);
         match text {
-            "argv" => self.array_of(Type::String),
+            "argv" => {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::UnknownMember,
+                        "`process` has no `argv`".to_owned(),
+                        name.span,
+                        "the arguments of a program come from `std/os`".to_owned(),
+                    )
+                    .with_help(
+                        "`args()` gives the arguments alone, after `import { args } from \
+                         \"std/os\"`: the first argument is `args()[0]`, and `program()` \
+                         gives the path of the program"
+                            .to_owned(),
+                    ),
+                );
+                Type::Error
+            }
             "env" => self.unbuilt(name.span, "`process.env`"),
             _ => {
                 self.diagnostics.push(Diagnostic::new(

@@ -1,0 +1,24 @@
+// `std/os`: what the system gave the program when it started it.
+
+declare function jolt_os_argument(index: number): string?;
+
+// What was written after the program's name when it was started, in order.
+// The array is made by each call.
+export function args(): string[] {
+  const given: string[] = [];
+  let index = 1;
+  while (true) {
+    const next = jolt_os_argument(index);
+    if (next === null) {
+      break;
+    }
+    given.push(next);
+    index += 1;
+  }
+  return given;
+}
+
+// The path the program was started by.
+export function program(): string {
+  return jolt_os_argument(0) ?? "";
+}

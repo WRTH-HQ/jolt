@@ -3,6 +3,7 @@
 //   jolt run examples/words.jolt README.md 5
 
 import { readFile, IoError } from "std/fs";
+import { args } from "std/os";
 
 type Count = { word: string; times: number };
 
@@ -47,12 +48,13 @@ function usage(): number {
 }
 
 function main(): Result<void, IoError> {
-  const path = process.argv.at(2);
+  const given = args();
+  const path = given.at(0);
   if (path === null) {
     usage();
     return Ok();
   }
-  const shown = Number(process.argv.at(3) ?? "10");
+  const shown = Number(given.at(1) ?? "10");
   if (Number.isNaN(shown) || shown < 1) {
     usage();
   }
