@@ -268,11 +268,14 @@ imports between the files of a program are not built. `std/test` has
 value where it is kept. A function with type parameters takes a
 `View<T>`, and a type parameter cannot stand for a view.
 `Map` and `Set` are built as classes written in Jolt, with `size`,
-`has`, `get`, `set`, `add`, `delete`, `clear`, `forEach`, `keys` and
-`values`. They find a key through a hash table, which is written in
+`has`, `get`, `getOrInsert`, `set`, `add`, `delete`, `clear`, `forEach`,
+`keys` and `values`. They find a key through a hash table, which is written in
 Jolt with them: the hash of a key is made by the compiler from what
-`===` compares. Not built are `for...of` through one, `entries`,
-`getOrInsert` and `NaN` as a key.
+`===` compares. `for...of` goes through a `Set` with one name and
+through a `Map` with a name for the key and one for the value,
+`getOrInsert` gives a value where the `Map` keeps it, `NaN` is a key,
+and a key that is changed where its collection keeps it is the compile
+error `key-changed`.
 
 Of what [step 2](#what-step-2-leaves) and [step 3](#what-step-3-leaves)
 left for step 4, none is built yet: the borrow of a wider type, which
