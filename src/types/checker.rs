@@ -62,6 +62,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         string_sets: StringSets::default(),
         unions: Unions::default(),
         constants: HashMap::new(),
+        works_out: false,
+        worked_out: HashSet::new(),
         shown_by_sides: HashMap::new(),
         unset: HashSet::new(),
         chains: HashMap::new(),
@@ -188,6 +190,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         callables: checker.callables,
         first_task: checker.first_task,
         constants: checker.constants,
+        worked_out: checker.worked_out,
         widened: checker.widened,
         classes: checker.classes,
         outcomes: checker.outcomes,
@@ -226,6 +229,7 @@ pub struct Types {
     callables: Callables,
     first_task: Option<Span>,
     constants: HashMap<VariableId, Option<ExprId>>,
+    worked_out: HashSet<VariableId>,
     borrowed_results: HashSet<FunctionId>,
     widened: HashSet<ExprId>,
     classes: Classes,
@@ -342,6 +346,13 @@ impl Types {
     /// The type of a union that a value of type `found` is held as.
     pub fn member_for(&self, union: Union, found: Type) -> Option<Type> {
         self.unions.member_for(union, found)
+    }
+
+    /// Whether the module-level constant `variable` has to be worked out
+    /// while compiling: it calls a function or joins strings.
+    // projects #modules
+    pub fn is_worked_out(&self, variable: VariableId) -> bool {
+        self.worked_out.contains(&variable)
     }
 
     /// The value of a module-level constant. `None` for any other
@@ -557,6 +568,11 @@ pub(super) struct Checker<'t> {
     /// The value of each module-level constant, when it has one with no
     /// error.
     pub constants: HashMap<VariableId, Option<ExprId>>,
+    /// Whether the constant being checked calls a function or joins
+    /// strings, and the constants that do: each has to be worked out
+    /// while compiling.
+    pub works_out: bool,
+    pub worked_out: HashSet<VariableId>,
     /// What each `&&` and `||` shows, from when it was checked until the
     /// code around it asks.
     pub shown_by_sides: HashMap<ExprId, Shown>,

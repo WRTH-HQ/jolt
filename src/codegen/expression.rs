@@ -3,6 +3,7 @@
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, IntValue, PointerValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
+use crate::evaluate::Value;
 use crate::literal;
 use crate::names::{Definition, Global};
 use crate::source::Span;
@@ -59,7 +60,10 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Name(_) | Expr::This => match self.constant_value(id) {
                 // projects #modules
                 Some(constant) => {
-                    let value = self.value(constant)?;
+                    let value = match self.worked_out(id, constant)? {
+                        Some(value) => value,
+                        None => self.value(constant)?,
+                    };
                     self.narrowed(value, self.types.used_as(constant), ty)?
                 }
                 None => {
@@ -212,6 +216,41 @@ impl<'ctx> Generator<'ctx, '_> {
             Some(Definition::Variable(variable)) => self.types.constant(variable),
             _ => None,
         }
+    }
+
+    /// The value of the module-level constant that `name` names, which
+    /// is declared with `constant`, when it was worked out while
+    /// compiling and is a number, a boolean or a string: it is written
+    /// into the program as it is.
+    // projects #modules
+    fn worked_out(
+        &mut self,
+        name: ExprId,
+        constant: ExprId,
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let Some(Definition::Variable(variable)) = self.names.definition(name) else {
+            return Ok(None);
+        };
+        let Some(value) = self.constants.value(variable) else {
+            return Ok(None);
+        };
+        Ok(match (value, self.types.used_as(constant)) {
+            (Value::Number(value), Type::Number) => {
+                Some(self.context.f64_type().const_float(*value).into())
+            }
+            (Value::Integer(value), Type::Integer(integer)) => {
+                Some(self.integer_constant(integer, *value).into())
+            }
+            (Value::Boolean(value), Type::Boolean) => {
+                let value = u64::from(*value);
+                Some(self.context.bool_type().const_int(value, false).into())
+            }
+            (Value::String(text), Type::String) => {
+                let text = text.clone();
+                Some(self.string_constant(&text)?)
+            }
+            _ => None,
+        })
     }
 
     pub(super) fn value(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {

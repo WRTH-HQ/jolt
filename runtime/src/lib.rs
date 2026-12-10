@@ -23,6 +23,12 @@ pub use console::{
 pub use integer::jolt_integer_power;
 pub use memory::jolt_end;
 pub use number::jolt_number_power;
+
+/// A number as the text a program joins to a string. The compiler writes
+/// the same text where it works a value out itself.
+pub fn number_text(value: f64) -> String {
+    number::text(value)
+}
 pub use show::{
     Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_hidden,
     jolt_shown_add_integer, jolt_shown_add_null, jolt_shown_add_number, jolt_shown_add_string,

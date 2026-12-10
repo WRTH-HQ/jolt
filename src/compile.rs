@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::codegen::{self, Program};
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::evaluate::{self, Constants};
 use crate::flow;
 use crate::link;
 use crate::names::{self, Names};
@@ -43,7 +44,8 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
 }
 
 fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
-    let (tree, names, types, ownership) = checked(source).map_err(BuildError::Rejected)?;
+    let (tree, names, types, ownership, constants) =
+        checked(source).map_err(BuildError::Rejected)?;
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
@@ -60,6 +62,7 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
         names: &names,
         types: &types,
         ownership: &ownership,
+        constants: &constants,
         main,
     };
 
@@ -71,7 +74,9 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
     built.map_err(BuildError::Failed)
 }
 
-fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<Diagnostic>> {
+type Checked = (Tree, Names, Types, Ownership, Constants);
+
+fn checked(source: &SourceFile) -> Result<Checked, Vec<Diagnostic>> {
     let mut parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
@@ -119,11 +124,13 @@ fn checked(source: &SourceFile) -> Result<(Tree, Names, Types, Ownership), Vec<D
     flows.without_unmatched(|subject| types.covers_every_value(subject));
     // The ownership rules are checked against types that have no errors.
     let mut ownership = ownership::check(&parsed.tree, &names, &types, &flows);
-    if ownership.diagnostics.is_empty() {
-        Ok((parsed.tree, names, types, ownership))
-    } else {
-        Err(in_order(std::mem::take(&mut ownership.diagnostics)))
+    if !ownership.diagnostics.is_empty() {
+        return Err(in_order(std::mem::take(&mut ownership.diagnostics)));
     }
+    // projects #modules
+    // A constant is worked out by code that has passed every check.
+    let constants = evaluate::constants(&parsed.tree, &names, &types)?;
+    Ok((parsed.tree, names, types, ownership, constants))
 }
 
 /// `diagnostics` in the order of the places they report, each once: a
