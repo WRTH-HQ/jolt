@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.1
+
+Classes gain the rest of their everyday forms: constructor parameters that
+are fields (`constructor(public radius: number)`), `static` methods and
+constants, and getters and setters. An object of a class is now printed
+with its class name, as in `Point { x: 1, y: 2 }`, the way Node prints it.
+
+feat:
+- print an object of a class with its class name (ed0d4d2)
+- build parameter fields, static, getters and setters (3bdaeaf)
+
+test:
+- objects of a class (48c39bf)
+- parameter fields, static, getters and setters (9d81241)
+
+docs:
+- how an object of a class is printed (a0fc7bf)
+- objects of a class are printed (96bfcaf)
+- parameter fields, getters and setters (90d0688)
+- more of classes is built (8fd2304)
+
 ## v0.3.0
 
 Milestone 3 starts with classes. A class with fields, a constructor and
