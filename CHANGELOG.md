@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.3.11
+
+A module-level `const` is now worked out while compiling. It can join
+strings and call the functions of the file, which the compiler runs
+itself, loops and recursion included, and the result is written into the
+program. A value the program would stop on, such as a sum that does not
+fit its type, is a compile error that names the place it would stop at.
+
+feat:
+- work module constants out while compiling (31dfad0)
+
+test:
+- cover constants worked out while compiling (ed556b8)
+
+docs:
+- a constant that cannot be worked out (5340e25)
+- mark compile-time constants built (9e9e1bc)
+
 ## v0.3.10
 
 A class can now have type parameters, as in `class Box<T>`. `new Box(5)`
