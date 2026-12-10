@@ -7322,3 +7322,142 @@ error[type-mismatch]: the array holds a `number`, and `...` puts in elements tha
 ";
     assert_eq!(found, expected);
 }
+
+// types #arrays-map-and-set
+#[test]
+fn a_key_is_not_changed_through_the_name_a_loop_gives_it() {
+    let found = messages(
+        "\
+type Point = { x: number; y: number };
+
+function main() {
+  const names = new Map<Point, string>();
+  names.set({ x: 1, y: 2 }, \"home\");
+  for (const [point, name] of names) {
+    point.x = 9;
+    console.log(name);
+  }
+}
+",
+    );
+    let expected = "\
+error[key-changed]: a key is changed while its `Map` or `Set` holds it
+ --> main.jolt:7:5
+  |
+7 |     point.x = 9;
+  |     ^^^^^^^ this changes the key where the collection keeps it
+  |
+help: a collection finds a key by what it holds, so a key that changes is lost in it: take the key out with `delete`, and put the changed one in
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_key_is_not_changed_by_the_function_passed_to_for_each() {
+    let found = messages(
+        "\
+type Point = { x: number; y: number };
+
+function main() {
+  const names = new Map<Point, string>();
+  names.set({ x: 1, y: 2 }, \"home\");
+  names.forEach((name, point) => {
+    point.x = 9;
+    console.log(name);
+  });
+}
+",
+    );
+    let expected = "\
+error[key-changed]: a key is changed while its `Map` or `Set` holds it
+ --> main.jolt:6:17
+  |
+6 |   names.forEach((name, point) => {
+  |                 ^^^^^^^^^^^^^^^^^^ this function is handed each key where the collection keeps it
+7 |     point.x = 9;
+  |     ------- the key is changed here
+  |
+help: a collection finds a key by what it holds, so a key that changes is lost in it: take the key out with `delete`, and put the changed one in
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_map_is_not_changed_in_a_loop_through_it() {
+    let found = messages(
+        "\
+function main() {
+  const ages = new Map<string, number>();
+  ages.set(\"ann\", 30);
+  for (const [name, age] of ages) {
+    ages.set(name + \"!\", age);
+  }
+}
+",
+    );
+    let expected = "\
+error[borrowed-while-changed]: `set` changes `ages`, while `name` borrows `ages[key]`
+ --> main.jolt:5:5
+  |
+4 |   for (const [name, age] of ages) {
+  |                             ---- `name` borrows `ages[key]` here
+5 |     ages.set(name + \"!\", age);
+  |     ^^^^ the method is called on it here
+  |              ---- `name` is used here
+  |
+help: to keep `name` apart from `ages[key]`, declare it with a copy
+  |
+4 |   for (const [name, age] of ages.clone()) {
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_map_is_gone_through_with_two_names() {
+    let found = messages(
+        "\
+function main() {
+  const ages = new Map<string, number>();
+  for (const entry of ages) {
+    console.log(entry);
+  }
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a `Map` is gone through with a name for the key and one for the value
+ --> main.jolt:3:14
+  |
+3 |   for (const entry of ages) {
+  |              ^^^^^ not what the loop gives each time round
+  |
+help: write both names between `[` and `]`, as in `for (const [key, value] of ages)`
+";
+    assert_eq!(found, expected);
+}
+
+// types #arrays-map-and-set
+#[test]
+fn a_map_has_no_entries() {
+    let found = messages(
+        "\
+function main() {
+  const ages = new Map<string, number>();
+  console.log(ages.entries());
+}
+",
+    );
+    let expected = "\
+error[unknown-member]: a `Map<string, number>` has no method `entries`
+ --> main.jolt:3:20
+  |
+3 |   console.log(ages.entries());
+  |                    ^^^^^^^ not a method of a `Map<string, number>`
+  |
+help: a `Map` is gone through itself, with a name for the key and one for the value: `for (const [key, value] of map)`
+";
+    assert_eq!(found, expected);
+}

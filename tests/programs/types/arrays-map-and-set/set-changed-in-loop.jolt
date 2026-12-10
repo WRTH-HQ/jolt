@@ -1,0 +1,9 @@
+// types #arrays-map-and-set: a value is deleted from a `Set` of strings inside a loop that goes through it
+function main() {
+  const names = new Set<string>();
+  names.add("ann");
+  for (const name of names) {
+    // error: borrowed-while-changed
+    names.delete(name);
+  }
+}

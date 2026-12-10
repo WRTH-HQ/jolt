@@ -1,0 +1,12 @@
+// types #arrays-map-and-set: the name for the key in a loop through a `Map` is changed
+type Point = { x: number; y: number };
+
+function main() {
+  const names = new Map<Point, string>();
+  names.set({ x: 1, y: 2 }, "home");
+  for (const [point, name] of names) {
+    // error: key-changed
+    point.x = 9;
+    console.log(name);
+  }
+}

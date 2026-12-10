@@ -1,0 +1,10 @@
+// types #arrays-map-and-set: `getOrInsert` gives the value kept for a key, and keeps the one it is passed where the key is new
+function main() {
+  const ages = new Map<string, number>();
+  // prints: 30 30 1
+  console.log(
+    ages.getOrInsert("ann", 30),
+    ages.getOrInsert("ann", 99),
+    ages.size,
+  );
+}

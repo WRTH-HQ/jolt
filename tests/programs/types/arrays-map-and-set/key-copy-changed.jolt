@@ -1,0 +1,13 @@
+// types #arrays-map-and-set: a copy of a value of a `Set` is changed in a loop through the `Set`
+type Point = { x: number; y: number };
+
+function main() {
+  const seen = new Set<Point>();
+  seen.add({ x: 1, y: 2 });
+  for (const point of seen) {
+    const moved = point.clone();
+    moved.x = 9;
+    // prints: 1 9
+    console.log(point.x, moved.x);
+  }
+}

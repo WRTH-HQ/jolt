@@ -1,0 +1,15 @@
+// types #arrays-map-and-set: a value of a `Set` is passed to a function that changes it, in a loop through the `Set`
+type Point = { x: number; y: number };
+
+function shift(point: Point): void {
+  point.x += 1;
+}
+
+function main() {
+  const seen = new Set<Point>();
+  seen.add({ x: 1, y: 2 });
+  for (const point of seen) {
+    // error: key-changed
+    shift(point);
+  }
+}

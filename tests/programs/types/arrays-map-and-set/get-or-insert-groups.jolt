@@ -1,0 +1,9 @@
+// types #arrays-map-and-set: what `getOrInsert` gives is changed where the `Map` keeps it
+function main() {
+  const groups = new Map<string, number[]>();
+  for (const n of [1, 2, 3, 4]) {
+    groups.getOrInsert(n % 2 === 0 ? "even" : "odd", []).push(n);
+  }
+  // prints: [2, 4] [1, 3]
+  console.log(groups.get("even"), groups.get("odd"));
+}

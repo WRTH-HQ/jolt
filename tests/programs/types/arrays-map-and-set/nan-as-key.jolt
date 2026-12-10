@@ -1,0 +1,18 @@
+// types #arrays-map-and-set: `NaN` is one key of a `Map` and one value of a `Set`
+function main() {
+  const names = new Map<number, string>();
+  names.set(Number.NaN, "first");
+  names.set(Number.NaN, "second");
+  const seen = new Set<number>();
+  seen.add(Number.NaN);
+  seen.add(0 / 0);
+  // prints: 1 second 1 true
+  console.log(
+    names.size,
+    names.get(Number.NaN),
+    seen.size,
+    seen.has(Number.NaN),
+  );
+  // prints: true 0
+  console.log(seen.delete(Number.NaN), seen.size);
+}

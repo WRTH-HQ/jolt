@@ -1,0 +1,16 @@
+// types #arrays-map-and-set: the name for the value in a loop through a `Map` changes the value in the `Map`
+type Count = { times: number };
+
+function main() {
+  const counts = new Map<string, Count>();
+  counts.set("the", { times: 1 });
+  counts.set("cat", { times: 2 });
+  for (const [word, count] of counts) {
+    if (word === "skip") {
+      continue;
+    }
+    count.times *= 10;
+  }
+  // prints: 10 20
+  console.log(counts.get("the")?.times, counts.get("cat")?.times);
+}
