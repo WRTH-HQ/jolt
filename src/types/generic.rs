@@ -28,11 +28,89 @@ impl Checker<'_> {
             return known;
         }
         let written = &self.tree.function(function).type_params[index];
-        let object = self.objects.declare(Vec::new(), written.name.symbol);
+        // What `extends` names is what is known of the type: its fields
+        // and its methods.
+        let asked = written.constraint.and_then(|constraint| {
+            self.interface_allowed = true;
+            let asked = self.written_type(constraint);
+            self.interface_allowed = false;
+            match asked {
+                Type::Object(asked) if self.classes.of(asked).is_none() => Some(asked),
+                Type::Error => None,
+                _ => {
+                    let span = self.tree.type_span(constraint);
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::TypeMismatch,
+                        "a type parameter extends an interface or an object type, and this is \
+                         another type"
+                            .to_owned(),
+                        span,
+                        "not a type that says what a value has".to_owned(),
+                    ));
+                    None
+                }
+            }
+        });
+        let fields = asked.map_or(Vec::new(), |asked| self.objects.fields(asked).to_vec());
+        let object = self.objects.declare(fields, written.name.symbol);
+        self.parameter_types.insert(object);
+        if let Some(asked) = asked {
+            self.extended.insert(object, asked);
+            self.extends_interface(object, asked);
+        }
         self.type_parameters
             .insert((function, index), Type::Object(object));
-        self.parameter_types.insert(object);
         Type::Object(object)
+    }
+
+    /// Reports a type parameter of `function` that the call `id` uses
+    /// with a type that lacks what the parameter extends. `bound` is what
+    /// each stands for in the call. Returns whether every one fits.
+    fn extended_types_fit(
+        &mut self,
+        id: ExprId,
+        function: FunctionId,
+        bound: &[(Object, Type)],
+    ) -> bool {
+        let mut fits = true;
+        for &(parameter, to) in bound {
+            let Some(&asked) = self.extended.get(&parameter) else {
+                continue;
+            };
+            let to = self.resolve(to);
+            let lacks = match to {
+                Type::Object(found) => self.lacks(found, asked),
+                Type::Error => None,
+                _ => Some("is no object".to_owned()),
+            };
+            let Some(lacks) = lacks else {
+                continue;
+            };
+            fits = false;
+            let Expr::Call { callee, .. } = self.tree.expr(id) else {
+                unreachable!("a generic function is called by a call");
+            };
+            let name = self.function_name(function);
+            let (parameter, asked) = (
+                self.type_text(Type::Object(parameter)),
+                self.type_text(Type::Object(asked)),
+            );
+            let found = self.type_text(to);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!(
+                        "`{parameter}` of {name} extends `{asked}`, and this call uses it with \
+                         {}",
+                        self.described(to)
+                    ),
+                    self.tree.expr_span(*callee),
+                    format!("`{parameter}` is `{found}` in this call"),
+                )
+                .with_help(format!("`{found}` {lacks}")),
+            );
+        }
+        fits
     }
 
     /// Whether `object` is what a type parameter stands for in a function
@@ -56,14 +134,10 @@ impl Checker<'_> {
         }
         let mut built = true;
         for param in &written.type_params {
-            for (written, what) in [
-                (param.constraint, "a type parameter with `extends`"),
-                (param.default, "a type parameter with a default"),
-            ] {
-                if let Some(written) = written {
-                    self.unbuilt(self.tree.type_span(written), what);
-                    built = false;
-                }
+            if let Some(written) = param.default {
+                let span = self.tree.type_span(written);
+                self.unbuilt(span, "a type parameter with a default");
+                built = false;
             }
         }
         built
@@ -186,7 +260,9 @@ impl Checker<'_> {
             for (&parameter, &written) in parameters.iter().zip(&type_args) {
                 bound.push((object_of(parameter), self.written_type(written)));
             }
-            return Some(bound);
+            return self
+                .extended_types_fit(id, function, &bound)
+                .then_some(bound);
         }
         let mut bound: Vec<(Object, Type)> = Vec::new();
         for (&param, argument) in params.iter().zip(args) {
@@ -280,6 +356,8 @@ impl Checker<'_> {
             let found = bound.iter().find(|(known, _)| *known == of);
             (of, found.map_or(Type::Error, |&(_, to)| to))
         });
-        Some(in_order.collect())
+        let bound: Vec<(Object, Type)> = in_order.collect();
+        self.extended_types_fit(id, function, &bound)
+            .then_some(bound)
     }
 }

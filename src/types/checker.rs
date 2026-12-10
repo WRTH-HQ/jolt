@@ -86,6 +86,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         instances_wanted: Vec::new(),
         type_parameters: HashMap::new(),
         parameter_types: HashSet::new(),
+        extended: HashMap::new(),
         bound: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
@@ -602,6 +603,8 @@ pub(super) struct Checker<'t> {
     // objects #generics
     pub type_parameters: HashMap<(FunctionId, usize), Type>,
     pub parameter_types: HashSet<Object>,
+    /// For each such type, the type its type parameter extends.
+    pub extended: HashMap<Object, Object>,
     /// The types each copy of a function is made for, as the calls that
     /// run it have them: one for each type parameter, then one for each
     /// parameter whose type is an interface with methods.

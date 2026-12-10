@@ -52,6 +52,17 @@ impl Checker<'_> {
         Type::Object(object)
     }
 
+    /// Gives `parameter`, the type a type parameter stands for in a
+    /// function as it is written, the methods of `asked`, which it
+    /// extends.
+    // objects #generics
+    pub(super) fn extends_interface(&mut self, parameter: Object, asked: Object) {
+        if let Some(methods) = self.interfaces.methods(asked) {
+            let methods = methods.to_vec();
+            self.interfaces.by_object.insert(parameter, methods);
+        }
+    }
+
     /// Whether no object written as `{ ... }` is of the type `object`:
     /// it is the type of a class, or of an interface with methods.
     pub(super) fn is_made_by_class(&self, object: Object) -> bool {
@@ -62,7 +73,8 @@ impl Checker<'_> {
 
     /// Whether the type is that of an interface with methods.
     pub(super) fn is_interface(&self, ty: Type) -> bool {
-        matches!(ty, Type::Object(object) if self.interfaces.methods(object).is_some())
+        matches!(ty, Type::Object(object)
+            if self.interfaces.methods(object).is_some() && !self.is_type_parameter(object))
     }
 
     /// What the class type `class` lacks of what the interface type
@@ -95,7 +107,13 @@ impl Checker<'_> {
             .to_vec();
         for (name, asked) in methods {
             let text = self.tree.text(name.symbol);
-            let Some(by) = self.classes.method(class, name.symbol) else {
+            // A type parameter has the methods of what it extends.
+            let of_parameter = self.interfaces.methods(class).and_then(|methods| {
+                let mut methods = methods.iter();
+                let method = methods.find(|(known, _)| known.symbol == name.symbol);
+                method.map(|&(_, by)| by)
+            });
+            let Some(by) = self.classes.method(class, name.symbol).or(of_parameter) else {
                 return Some(if self.classes.is_private(class, name.symbol) {
                     format!("keeps its method `{text}` private")
                 } else {
