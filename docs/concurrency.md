@@ -59,6 +59,9 @@ async function quadruple(n: number): Promise<number> {
 }
 ```
 
+A closure can be `async` as well: `const job = async () => { ... }`. A call
+of it by its name starts a task as a call of an `async` function does.
+
 A `Promise<T>`, or a `Promise<T>?`, is the type of a parameter, a result or a
 variable. A promise has no text and nothing to compare, so printing one,
 joining it into a string and `===` are compile errors.
@@ -210,7 +213,9 @@ gives a new value is the same in both, so it is copied. One that either
 side gives a new value is the task's own from there: reading it afterwards
 is an error, and so is giving it a new value, which in TypeScript the task
 would see. The variable of a `for` loop is a new one each time round, so a
-task started in the loop has that round's value.
+task started in the loop has that round's value. A call of an `async`
+closure with no `await` before it is such a task too: it takes the
+closure's variables, so the closure starts one task that way and no more.
 
 ```ts
 const price = await fetchPrice(client, "bolt");            // borrows `client`
