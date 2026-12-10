@@ -1,9 +1,13 @@
-// types #numbers: `NaN` and `Infinity` are numbers
-const LIMIT = Infinity;
+// types #numbers: `Number.NaN` and the two infinities are numbers
+const LIMIT = Number.POSITIVE_INFINITY;
 
 function main() {
   // prints: NaN Infinity -Infinity
-  console.log(NaN, LIMIT, -Infinity);
+  console.log(Number.NaN, LIMIT, Number.NEGATIVE_INFINITY);
   // prints: false true true
-  console.log(NaN === NaN, LIMIT > 1e308, 1 / 0 === Infinity);
+  console.log(
+    Number.NaN === Number.NaN,
+    LIMIT > 1e308,
+    1 / 0 === Number.POSITIVE_INFINITY,
+  );
 }

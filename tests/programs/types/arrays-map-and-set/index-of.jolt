@@ -13,5 +13,5 @@ function main() {
     console.log(numbers[first], numbers.slice(first));
   }
   // prints: false
-  console.log(numbers.indexOf(NaN) !== null);
+  console.log(numbers.indexOf(Number.NaN) !== null);
 }

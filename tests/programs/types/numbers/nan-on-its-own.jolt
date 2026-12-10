@@ -1,0 +1,6 @@
+// types #numbers: `NaN` is written on its own
+function main() {
+  // error: unknown-name
+  const missing = NaN;
+  console.log(missing);
+}

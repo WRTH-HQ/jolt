@@ -1,0 +1,7 @@
+// types #numbers: `Infinity` is written on its own
+function main() {
+  let lowest = 0;
+  // error: unknown-name
+  lowest = -Infinity;
+  console.log(lowest);
+}

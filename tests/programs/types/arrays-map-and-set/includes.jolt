@@ -2,9 +2,9 @@
 type Point = { x: number; y: number };
 
 function main() {
-  const numbers = [5, 3, NaN];
+  const numbers = [5, 3, Number.NaN];
   // prints: true false true
-  console.log(numbers.includes(3), numbers.includes(4), numbers.includes(NaN));
+  console.log(numbers.includes(3), numbers.includes(4), numbers.includes(Number.NaN));
   const points: Point[] = [{ x: 1, y: 2 }];
   // prints: true false
   console.log(points.includes({ x: 1, y: 2 }), points.includes({ x: 2, y: 1 }));

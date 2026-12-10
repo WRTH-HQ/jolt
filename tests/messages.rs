@@ -6321,3 +6321,50 @@ error[type-mismatch]: expected a `number`, found a `string`
 ";
     assert_eq!(found, expected);
 }
+
+// types #numbers
+#[test]
+fn nan_is_no_name_on_its_own() {
+    let found = messages(
+        "\
+function main() {
+  const missing = NaN;
+  console.log(missing);
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `NaN` is not declared
+ --> main.jolt:2:19
+  |
+2 |   const missing = NaN;
+  |                   ^^^ no variable, function or import has this name here
+  |
+help: the value that is no number is `Number.NaN`, and `Number.isNaN(n)` says whether `n` is it
+";
+    assert_eq!(found, expected);
+}
+
+// types #numbers
+#[test]
+fn infinity_is_no_name_on_its_own() {
+    let found = messages(
+        "\
+function main() {
+  let lowest = 0;
+  lowest = -Infinity;
+  console.log(lowest);
+}
+",
+    );
+    let expected = "\
+error[unknown-name]: `Infinity` is not declared
+ --> main.jolt:3:13
+  |
+3 |   lowest = -Infinity;
+  |             ^^^^^^^^ no variable, function or import has this name here
+  |
+help: the number above every other is `Number.POSITIVE_INFINITY`, and the one below every other is `Number.NEGATIVE_INFINITY`
+";
+    assert_eq!(found, expected);
+}
