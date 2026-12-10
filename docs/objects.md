@@ -385,6 +385,10 @@ const s = new Stack<i32>();    // stores raw i32 values, no boxing
   a call uses `T` only with a type that has them all. A result of type `T`
   is of the type the call passed, so what `larger(a, b)` returns has every
   field of the class of `a`.
+- **`new` says what the type parameters of a class are** the way a call
+  does: with what the constructor is passed, as in `new Box(5)`, or with
+  types written after the name, as in `new Box<number>(5)`. Where a type
+  is written, the class is written with its types: `Box<number>`.
 - **A call says what each type parameter is.** It is the type of an
   argument passed where the parameter has that type, as in `identity(5)`,
   or what a function that is passed returns, as in
