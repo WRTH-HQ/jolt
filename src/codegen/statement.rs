@@ -129,10 +129,16 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Whether a `return` gives the object a variable of the function
     /// holds. The object then moves to the caller, and the variable does
-    /// not let go of it.
+    /// not let go of it. A parameter is kept by the caller, which lets go
+    /// of it there, so the caller is given a copy of that.
     // ownership #2
     fn returns_a_variable(&self, value: ExprId) -> bool {
-        self.is_lent(self.types.of(value)) && matches!(self.tree.expr(value), Expr::Name(_))
+        if !self.is_lent(self.types.of(value)) || !matches!(self.tree.expr(value), Expr::Name(_)) {
+            return false;
+        }
+        let (place, _) = self.variable_place(value);
+        let mut held = self.scopes.iter().flatten();
+        held.any(|&(kept, _)| kept == place)
     }
 
     /// Writes a statement that is the whole of a branch or of a loop's
