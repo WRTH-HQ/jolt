@@ -3,6 +3,26 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.8
+
+Tasks run on every core: the thread the program started on and one thread
+for each other core take tasks from one line, so tasks that do not wait
+for each other run at the same time. Letting go of a task that runs on
+another core waits until it stops, a `Shared` lock held by another task is
+waited for, and a `console` line is never mixed with another. Five tests
+that expected the order one thread gave are changed to check only what is
+still promised.
+
+feat:
+- run tasks on every core (1acd31a)
+
+test:
+- stop relying on one thread's order (94b2df6)
+
+docs:
+- tasks run on every core (ee9ce8b)
+- tasks run on every core (0282a5b)
+
 ## v0.5.7
 
 `Shared<T>` and `Weak<T>` are built: tasks that must see and change the
