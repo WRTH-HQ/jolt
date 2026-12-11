@@ -6,6 +6,11 @@ async function double(n: number): Promise<number> {
   return n * 2;
 }
 
+async function later(n: number): Promise<number> {
+  await sleep(1000);
+  return n * 2;
+}
+
 async function main() {
   const tasks = [1, 2, 3].map((n) => double(n));
   tasks.push(double(10));
@@ -20,7 +25,7 @@ async function main() {
     n += 1;
   }
   const kept = Promise.all(held);
-  const written = [double(7), double(8)];
-  // prints: [0, 2, 4, 6, 8] 14
+  const written = [later(7), double(8)];
+  // prints: [0, 2, 4, 6, 8] 16
   console.log(await kept, await Promise.race(written));
 }

@@ -3,8 +3,12 @@ import { sleep } from "std/time";
 
 type Stats = { uploaded: number; failed: number; names: string[] };
 
-async function upload(stats: Shared<Stats>, path: string): Promise<void> {
-  await sleep(1);
+async function upload(
+  stats: Shared<Stats>,
+  path: string,
+  wait: number,
+): Promise<void> {
+  await sleep(wait);
   stats.update((s) => {
     if (path.byteLength > 1) {
       s.uploaded += 1;
@@ -17,8 +21,10 @@ async function upload(stats: Shared<Stats>, path: string): Promise<void> {
 
 async function main() {
   const stats = new Shared({ uploaded: 0, failed: 0, names: ["start"] });
-  await Promise.all(["ab", "c", "de"].map((path) => upload(stats, path)));
-  await Promise.all([upload(stats, "xy"), upload(stats, "z")]);
+  await Promise.all(
+    ["ab", "c", "de"].map((path, index) => upload(stats, path, index * 50)),
+  );
+  await Promise.all([upload(stats, "xy", 1), upload(stats, "z", 1)]);
   const names = stats.read((s) => s.names.clone());
   // prints: 3 done, 2 failed ["start", "ab", "de", "xy"]
   console.log(

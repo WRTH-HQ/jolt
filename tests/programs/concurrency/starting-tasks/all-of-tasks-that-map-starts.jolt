@@ -6,6 +6,11 @@ async function double(n: number): Promise<number> {
   return n * 2;
 }
 
+async function after(wait: number): Promise<number> {
+  await sleep(wait);
+  return wait;
+}
+
 async function parsed(text: string): Promise<Result<number, string>> {
   await sleep(1);
   const n = number.parse(text);
@@ -16,10 +21,10 @@ async function parsed(text: string): Promise<Result<number, string>> {
 }
 
 async function main() {
-  // prints: [2, 4, 6] 10
+  // prints: [2, 4, 6] 1
   console.log(
     await Promise.all([1, 2, 3].map((n) => double(n))),
-    await Promise.race([5, 6].map((n) => double(n))),
+    await Promise.race([1000, 1].map((wait) => after(wait))),
   );
   // prints: Ok([1, 2]) Err("no number in x")
   console.log(
