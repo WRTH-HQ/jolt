@@ -259,6 +259,42 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
+    pub(super) fn spread_into(
+        &mut self,
+        place: PointerValue<'ctx>,
+        ty: Type,
+        spread: ExprId,
+    ) -> Built<()> {
+        let (_, dst_elem) = self.element(ty);
+        let src_ty = self.types.of(spread);
+        if let Type::Object(tuple) = src_ty {
+            let tuple_val = self.value(spread)?.into_struct_value();
+            let fields = self.types.fields(tuple).to_vec();
+            for (index, field) in fields.into_iter().enumerate() {
+                let extracted =
+                    self.builder
+                        .build_extract_value(tuple_val, index as u32, "spread")?;
+                let wide = self.widen(extracted, field.ty, dst_elem)?;
+                self.push(place, ty, wide)?;
+            }
+            return Ok(());
+        }
+        let (_, src_elem) = self.element(src_ty);
+        let src_llvm = self.llvm_type(src_elem);
+        let value = self.value(spread)?;
+        let (first, count) = self.run_of(value, src_ty)?;
+        self.over_elements(first, count, src_elem, |generator, kept| {
+            let held = generator.builder.build_load(src_llvm, kept, "held")?;
+            generator.retain(held, src_elem)?;
+            let wide = generator.widen(held, src_elem, dst_elem)?;
+            generator.push(place, ty, wide)
+        })?;
+        if matches!(src_ty, Type::Array(_)) {
+            self.release(value, src_ty)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn array_written(
         &mut self,
         id: ExprId,

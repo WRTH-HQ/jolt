@@ -1,0 +1,41 @@
+// basics #functions: ownership rules for rest parameters and spread arguments
+class User {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+function collect(...users: User[]): User[] {
+  return users;
+}
+
+function takePair(a: User, b: User): string {
+  return a.name + b.name;
+}
+
+function main() {
+  const u1 = new User("Ada");
+  const u2 = new User("Lin");
+  const kept = collect(u1, u2);
+  // error: used-after-move
+  console.log(u1.name);
+  console.log(kept.length);
+
+  const users = [new User("Max")];
+  const moved = collect(...users);
+  // error: used-after-move
+  console.log(users.length);
+  console.log(moved.length);
+
+  let target = [new User("One")];
+  const extra = [new User("Two")];
+  target.push(...extra);
+  // error: used-after-move
+  console.log(extra.length);
+
+  const pair: [User, User] = [new User("X"), new User("Y")];
+  console.log(takePair(...pair));
+  // error: used-after-move
+  console.log(pair[0].name);
+}

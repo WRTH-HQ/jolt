@@ -445,6 +445,55 @@ impl Checker<'_> {
         let (keeps, result) = match text {
             "push" | "unshift" => {
                 for argument in args {
+                    if argument.spread {
+                        let found = self.value(body, argument.value);
+                        let found = self.resolve(found);
+                        let spread_span = self.tree.expr_span(argument.value);
+                        if let Type::View(_, ViewKind::Picks) = found {
+                            self.not_of_lazy_view(spread_span, "elements to spread");
+                            continue;
+                        }
+                        match self.elements_of(found) {
+                            Some(spread_elem)
+                                if self.resolve(spread_elem) == self.resolve(element) =>
+                            {
+                                if self.holds_object(element) {
+                                    self.takes(argument.value, found, Taker::Place);
+                                    let effect = Effect {
+                                        takes: true,
+                                        ..Effect::default()
+                                    };
+                                    self.effects.insert(argument.value, effect);
+                                }
+                            }
+                            Some(spread_elem) => {
+                                let (want, got) =
+                                    (self.described(element), self.described(spread_elem));
+                                self.diagnostics.push(Diagnostic::new(
+                                    ErrorName::TypeMismatch,
+                                    format!(
+                                        "the array holds {want}, and `...` spreads elements that \
+                                         are each {got}"
+                                    ),
+                                    spread_span,
+                                    format!("its elements are each {got}"),
+                                ));
+                            }
+                            None if found == Type::Error => {}
+                            None => {
+                                let described = self.described(found);
+                                self.diagnostics.push(Diagnostic::new(
+                                    ErrorName::InvalidOperand,
+                                    format!(
+                                        "`...` takes an array or view, and this is {described}"
+                                    ),
+                                    spread_span,
+                                    format!("this is {described}"),
+                                ));
+                            }
+                        }
+                        continue;
+                    }
                     let fits = self.expect(body, argument.value, element, |described| {
                         (name.span, format!("the array holds {described}"))
                     });

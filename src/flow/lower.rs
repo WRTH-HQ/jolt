@@ -1110,6 +1110,18 @@ impl Lowering<'_> {
                 None => self.value(*object),
             }
             for argument in args {
+                if argument.spread {
+                    if self
+                        .effects
+                        .get(&argument.value)
+                        .is_some_and(|effect| effect.takes)
+                    {
+                        self.taken(argument.value, Taker::Array);
+                    } else {
+                        self.value(argument.value);
+                    }
+                    continue;
+                }
                 match (effect.keeps, &elements) {
                     (true, Some(path)) => self.taken(argument.value, Taker::Place(path.clone())),
                     (true, None) => self.taken(argument.value, Taker::Object),
@@ -1222,7 +1234,33 @@ impl Lowering<'_> {
         if let Some((object, to)) = receiver {
             self.pass(object, to, &mut call.passed);
         }
+        let fixed_count = function.map_or(args.len(), |function| {
+            let ps = &self.tree.function(function).params;
+            if ps.last().is_some_and(|param| param.rest) {
+                ps.len().saturating_sub(1)
+            } else {
+                ps.len()
+            }
+        });
+        let mut saw_spread = false;
         for (param, argument) in args.iter().enumerate() {
+            if argument.spread {
+                saw_spread = true;
+                if self
+                    .effects
+                    .get(&argument.value)
+                    .is_some_and(|effect| effect.takes)
+                {
+                    self.taken(argument.value, Taker::Array);
+                } else {
+                    self.value(argument.value);
+                }
+                continue;
+            }
+            if saw_spread || param >= fixed_count {
+                self.taken(argument.value, Taker::Array);
+                continue;
+            }
             // A function that is passed can be called, so the call is
             // passed the variables it uses as well.
             if let Some(passed) = self.names.function_passed(self.tree, argument.value) {

@@ -17,8 +17,11 @@ use super::object::Lent;
 use super::task::Held;
 
 /// What a call gives a function, and the loans to end once the call is
-/// over, each with the number of the parameter it is passed for.
-pub(super) type Passed<'ctx> = (Vec<BasicMetadataValueEnum<'ctx>>, Vec<(usize, Lent<'ctx>)>);
+/// over, each with the parameter index and source expression when direct.
+pub(super) type Passed<'ctx> = (
+    Vec<BasicMetadataValueEnum<'ctx>>,
+    Vec<(usize, Lent<'ctx>, Option<ExprId>)>,
+);
 
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn expr(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
@@ -1001,10 +1004,16 @@ impl<'ctx> Generator<'ctx, '_> {
         };
         let params = self.param_types(function);
         let params: Vec<Type> = params.into_iter().map(|(_, ty)| ty).collect();
-        let (mut values, mut lent) = self.arguments(&params, args)?;
+        let has_rest = self
+            .tree
+            .function(function)
+            .params
+            .last()
+            .is_some_and(|param| param.rest);
+        let (mut values, mut lent) = self.arguments_for(&params, args, has_rest)?;
         if let Some((place, receiver)) = receiver {
             values.push(place.into());
-            lent.push((params.len(), receiver));
+            lent.push((params.len(), receiver, on));
         }
         for &variable in self.names.captures(function) {
             values.push(self.variables[&variable].into());
@@ -1020,12 +1029,11 @@ impl<'ctx> Generator<'ctx, '_> {
             .builder
             .build_call(self.functions[&function], &values, "")?;
         let borrows = self.types.returns_borrow(function);
-        for (param, argument) in lent {
+        for (param, argument, passed) in lent {
             // What the function keeps is its to clean up from here on.
             if owns || self.ownership.keeps(function, param) {
                 self.hand_over(argument)?;
-                let passed = args.get(param).map(|passed| passed.value);
-                if let Some(passed) = passed.or(on.filter(|_| param == params.len())) {
+                if let Some(passed) = passed {
                     self.emptied_after(passed)?;
                 }
             } else if through_map {
@@ -1124,35 +1132,142 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     pub(super) fn arguments(&mut self, params: &[Type], args: &[Argument]) -> Built<Passed<'ctx>> {
+        self.arguments_for(params, args, false)
+    }
+
+    fn arguments_for(
+        &mut self,
+        params: &[Type],
+        args: &[Argument],
+        has_rest: bool,
+    ) -> Built<Passed<'ctx>> {
         let mut values = Vec::new();
         let mut lent = Vec::new();
-        for (index, &ty) in params.iter().enumerate() {
-            let Some(argument) = args.get(index) else {
-                if self.is_lent(ty) {
-                    values.push(self.null_place(ty).into());
-                } else {
-                    values.push(self.null(ty).into());
+        if !has_rest && !args.iter().any(|argument| argument.spread) {
+            for (index, &ty) in params.iter().enumerate() {
+                let Some(argument) = args.get(index) else {
+                    self.push_omitted_argument(&mut values, ty);
+                    continue;
+                };
+                self.push_direct_argument(&mut values, &mut lent, index, ty, argument.value)?;
+            }
+            return Ok((values, lent));
+        }
+        let fixed_count = if has_rest {
+            params.len().saturating_sub(1)
+        } else {
+            params.len()
+        };
+        let rest = if has_rest {
+            let rest_ty = *params
+                .last()
+                .expect("a function with a rest parameter has that parameter");
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let rest_place = self.room_of(pointer)?;
+            self.builder.build_store(rest_place, pointer.const_null())?;
+            self.hold_kept(rest_place, rest_ty);
+            Some((rest_place, rest_ty))
+        } else {
+            None
+        };
+        let mut slot = 0;
+        for argument in args {
+            if !argument.spread {
+                if slot < fixed_count {
+                    self.push_direct_argument(
+                        &mut values,
+                        &mut lent,
+                        slot,
+                        params[slot],
+                        argument.value,
+                    )?;
+                    slot += 1;
+                } else if let Some((rest_place, rest_ty)) = rest {
+                    let value = self.value(argument.value)?;
+                    self.push(rest_place, rest_ty, value)?;
                 }
                 continue;
-            };
-            let passed = self.names.function_passed(self.tree, argument.value);
-            if let (Type::Function(callable), Some(passed)) = (ty, passed) {
-                let function = self.lent_function(passed, callable)?;
-                let place = self.room(ty)?;
-                self.builder.build_store(place, function)?;
-                values.push(place.into());
-            } else if self.is_lent(ty) {
-                let (place, argument) = self.lend(argument.value)?;
-                self.hold_lent(&argument);
-                values.push(place.into());
-                lent.push((index, argument));
-            } else {
-                let value = self.value(argument.value)?;
-                self.hold(value, ty);
-                values.push(value.into());
+            }
+            if slot < fixed_count {
+                let src_ty = self.types.of(argument.value);
+                let Type::Object(tuple) = src_ty else {
+                    unreachable!("the checker accepts only a tuple spread into fixed parameters");
+                };
+                let tuple_val = self.value(argument.value)?.into_struct_value();
+                let fields = self.types.fields(tuple).to_vec();
+                for (index, field) in fields.into_iter().enumerate() {
+                    let extracted =
+                        self.builder
+                            .build_extract_value(tuple_val, index as u32, "spread")?;
+                    if slot < fixed_count {
+                        let param_ty = params[slot];
+                        let wide = self.widen(extracted, field.ty, param_ty)?;
+                        if self.is_lent(param_ty) {
+                            let place = self.room(param_ty)?;
+                            self.builder.build_store(place, wide)?;
+                            let argument = Lent::temporary(place, param_ty);
+                            self.hold_lent(&argument);
+                            values.push(place.into());
+                            lent.push((slot, argument, None));
+                        } else {
+                            self.hold(wide, param_ty);
+                            values.push(wide.into());
+                        }
+                        slot += 1;
+                    } else if let Some((rest_place, rest_ty)) = rest {
+                        let (_, rest_elem) = self.element(rest_ty);
+                        let wide = self.widen(extracted, field.ty, rest_elem)?;
+                        self.push(rest_place, rest_ty, wide)?;
+                    }
+                }
+            } else if let Some((rest_place, rest_ty)) = rest {
+                self.spread_into(rest_place, rest_ty, argument.value)?;
             }
         }
+        while slot < fixed_count {
+            self.push_omitted_argument(&mut values, params[slot]);
+            slot += 1;
+        }
+        if let Some((rest_place, rest_ty)) = rest {
+            values.push(rest_place.into());
+            lent.push((fixed_count, Lent::temporary(rest_place, rest_ty), None));
+        }
         Ok((values, lent))
+    }
+
+    fn push_omitted_argument(&self, values: &mut Vec<BasicMetadataValueEnum<'ctx>>, ty: Type) {
+        if self.is_lent(ty) {
+            values.push(self.null_place(ty).into());
+        } else {
+            values.push(self.null(ty).into());
+        }
+    }
+
+    fn push_direct_argument(
+        &mut self,
+        values: &mut Vec<BasicMetadataValueEnum<'ctx>>,
+        lent: &mut Vec<(usize, Lent<'ctx>, Option<ExprId>)>,
+        index: usize,
+        ty: Type,
+        value_id: ExprId,
+    ) -> Built<()> {
+        let passed = self.names.function_passed(self.tree, value_id);
+        if let (Type::Function(callable), Some(passed)) = (ty, passed) {
+            let function = self.lent_function(passed, callable)?;
+            let place = self.room(ty)?;
+            self.builder.build_store(place, function)?;
+            values.push(place.into());
+        } else if self.is_lent(ty) {
+            let (place, argument) = self.lend(value_id)?;
+            self.hold_lent(&argument);
+            values.push(place.into());
+            lent.push((index, argument, Some(value_id)));
+        } else {
+            let value = self.value(value_id)?;
+            self.hold(value, ty);
+            values.push(value.into());
+        }
+        Ok(())
     }
 
     fn console_log(&mut self, method: &str, args: &[Argument]) -> Built<()> {

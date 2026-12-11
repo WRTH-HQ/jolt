@@ -1,0 +1,143 @@
+// basics #functions: rest parameters and spread call arguments
+class User {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+class Bag {
+  items: string[];
+  constructor(...initial: string[]) {
+    this.items = initial;
+  }
+  add(...more: string[]): number {
+    return this.items.push(...more);
+  }
+}
+
+function sum(...nums: number[]): number {
+  let total = 0;
+  for (const n of nums) {
+    total += n;
+  }
+  return total;
+}
+
+function tag(prefix: string, ...parts: string[]): string {
+  return prefix + ":" + parts.join(",");
+}
+
+function label(prefix: string = "item", ...parts: string[]): string {
+  return prefix + "=" + parts.join("-");
+}
+
+function add(a: number, b: number, c: number): number {
+  return a + b + c;
+}
+
+function count<T>(...items: T[]): number {
+  return items.length;
+}
+
+function collect(...users: User[]): User[] {
+  return users;
+}
+
+function namesOf(a: User, b: User): string {
+  return a.name + "+" + b.name;
+}
+
+function main() {
+  // prints: 0
+  console.log(sum());
+  // prints: 7
+  console.log(sum(7));
+  // prints: 15
+  console.log(sum(1, 2, 3, 4, 5));
+
+  // prints: log:a,b,c
+  console.log(tag("log", "a", "b", "c"));
+  // prints: empty:
+  console.log(tag("empty"));
+
+  // prints: item=
+  console.log(label());
+  // prints: head=
+  console.log(label("head"));
+  // prints: head=x-y
+  console.log(label("head", "x", "y"));
+
+  const nums = [10, 20, 30];
+  const more = [40, 50];
+  // prints: 60
+  console.log(sum(...nums));
+  // prints: 156
+  console.log(sum(1, ...nums, 5, ...more));
+  // prints: 50
+  console.log(sum(...nums.slice(1, 3)));
+
+  const triple: [number, number, number] = [2, 3, 4];
+  // prints: 9
+  console.log(add(...triple));
+  const pair: [number, number] = [10, 20];
+  // prints: 35
+  console.log(add(...pair, 5));
+  const tagged: [string, string, string] = ["p", "q", "r"];
+  // prints: p:q,r
+  console.log(tag(...tagged));
+
+  const bag = new Bag("a", "b");
+  // prints: 4
+  console.log(bag.add("c", "d"));
+  // prints: a,b,c,d
+  console.log(bag.items.join(","));
+
+  const joiner = (...xs: string[]) => xs.join("/");
+  // prints: x/y/z
+  console.log(joiner("x", "y", "z"));
+
+  // prints: 3
+  console.log(count(1, 2, 3));
+  // prints: 2
+  console.log(count<string>("hi", "yo"));
+
+  let list = [1, 2];
+  list.push(...[3, 4]);
+  // prints: [1, 2, 3, 4]
+  console.log(list);
+  list.push(...list);
+  // prints: [1, 2, 3, 4, 1, 2, 3, 4]
+  console.log(list);
+
+  let front = [3, 4];
+  front.unshift(0, ...[1, 2]);
+  // prints: [0, 1, 2, 3, 4]
+  console.log(front);
+  front.unshift(...nums.slice(0, 2));
+  // prints: [10, 20, 0, 1, 2, 3, 4]
+  console.log(front);
+  let dup = [1, 2];
+  dup.unshift(...dup);
+  // prints: [1, 2, 1, 2]
+  console.log(dup);
+
+  const u1 = new User("Ada");
+  const u2 = new User("Lin");
+  let kept = collect(u1, u2);
+  // prints: 2
+  console.log(kept.length);
+  // prints: Ada
+  console.log(kept[0].name);
+  const moreUsers = [new User("Max")];
+  kept.push(...moreUsers);
+  // prints: 3
+  console.log(kept.length);
+  const again = collect(...kept);
+  // prints: Max
+  console.log(again[2].name);
+
+  const userPair: [User, User] = [new User("A"), new User("B")];
+  // prints: A+B
+  console.log(namesOf(...userPair));
+}

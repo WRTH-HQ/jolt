@@ -693,7 +693,7 @@ impl Checker<'_> {
         }
     }
 
-    fn type_fits(&self, found: Type, expected: Type) -> bool {
+    pub(super) fn type_fits(&self, found: Type, expected: Type) -> bool {
         let (found, expected) = (self.resolve(found), self.resolve(expected));
         if found == expected || found == Type::Error || expected == Type::Error {
             return true;
@@ -1195,7 +1195,16 @@ impl Checker<'_> {
         args: &[Argument],
         params: &[Type],
     ) {
+        let written = &self.tree.function(function).params;
+        let fixed_count = if written.last().is_some_and(|param| param.rest) {
+            params.len().saturating_sub(1)
+        } else {
+            params.len()
+        };
         for (index, argument) in args.iter().enumerate() {
+            if argument.spread || index >= fixed_count {
+                break;
+            }
             let Some(&found) = self.exprs.get(&argument.value) else {
                 continue;
             };

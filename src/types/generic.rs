@@ -567,7 +567,7 @@ impl Checker<'_> {
             let bound: Vec<(Object, Type)> = in_order.collect();
             return self.extended_types_fit(id, of, &bound).then_some(bound);
         }
-        for (&param, argument) in params.iter().zip(args) {
+        for (index, (&param, argument)) in params.iter().zip(args).enumerate() {
             let (asked, takes_null) = match self.resolve(param) {
                 Type::Optional(optional) => (self.optionals.inner(optional), true),
                 param => (param, false),
@@ -583,12 +583,25 @@ impl Checker<'_> {
                 if !self.is_type_parameter(wanted) || is_bound {
                     continue;
                 }
+                let is_rest = matches!(
+                    of,
+                    Generic::Function(f)
+                        if self.tree.function(f).params.get(index).is_some_and(|p| p.rest)
+                );
                 let reported = self.diagnostics.len();
                 let found = self.value(body, argument.value);
                 self.diagnostics.truncate(reported);
-                let element = match self.resolve(found) {
-                    Type::View(given, _) if takes_view => Some(self.arrays.element(given)),
-                    found => self.element_of(found),
+                let element = if is_rest && !argument.spread {
+                    match self.resolve(found) {
+                        Type::Undecided(_) => Some(Type::Number),
+                        Type::Error => None,
+                        found => Some(found),
+                    }
+                } else {
+                    match self.resolve(found) {
+                        Type::View(given, _) if takes_view => Some(self.arrays.element(given)),
+                        found => self.element_of(found),
+                    }
                 };
                 if let Some(element) = element {
                     bound.push((wanted, element));

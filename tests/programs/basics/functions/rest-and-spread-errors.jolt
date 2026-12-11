@@ -1,0 +1,46 @@
+// basics #functions: rest parameter and spread argument type errors
+// error: invalid-operand
+function badOrder(...xs: number[], tail: number): number {
+  return tail;
+}
+
+// error: invalid-operand
+function badDefault(...xs: number[] = []): number {
+  return xs.length;
+}
+
+// error: type-mismatch
+function badType(...xs: number): number {
+  return xs;
+}
+
+function sum(...nums: number[]): number {
+  return nums.length;
+}
+
+function tag(prefix: string, ...parts: string[]): string {
+  return prefix;
+}
+
+function add(a: number, b: number): number {
+  return a + b;
+}
+
+function main() {
+  const nums = [1, 2];
+  const words = ["a", "b"];
+  // error: invalid-operand
+  add(...nums);
+  // error: type-mismatch
+  sum(...words);
+  // error: type-mismatch
+  sum("bad");
+  // error: wrong-argument-count
+  tag();
+  // error: invalid-operand
+  sum(...42);
+
+  let arr = [1, 2];
+  // error: type-mismatch
+  arr.push(...words);
+}

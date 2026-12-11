@@ -193,6 +193,11 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods, effects: &Effects) ->
                 let kept = (Mode::Own, tree.pattern_span(param.pattern));
                 flows.modes.insert((function, index), kept);
             }
+            // A rest parameter receives a fresh array built for each call.
+            if let Some(param) = written.filter(|param| param.rest) {
+                let own = (Mode::Own, tree.pattern_span(param.pattern));
+                flows.modes.insert((function, index), own);
+            }
             // The mode of a method is written on `this`.
             let receiver = tree.function(function).receiver.as_ref();
             let on_this = receiver.and_then(|receiver| receiver.mode.as_ref());

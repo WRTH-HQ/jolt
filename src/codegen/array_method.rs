@@ -90,6 +90,40 @@ impl<'ctx> Generator<'ctx, '_> {
         at_end: bool,
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
+        if args.iter().any(|argument| argument.spread) {
+            let pointer = self.context.ptr_type(AddressSpace::default());
+            let staged = self.room_of(pointer)?;
+            self.builder.build_store(staged, pointer.const_null())?;
+            let so_far = self.held_so_far();
+            self.hold_kept(staged, ty);
+            for argument in args {
+                if argument.spread {
+                    self.spread_into(staged, ty, argument.value)?;
+                } else {
+                    let value = self.value(argument.value)?;
+                    self.push(staged, ty, value)?;
+                }
+            }
+            self.used(so_far);
+            if at_end {
+                let block = self.builder.build_load(pointer, staged, "staged")?;
+                self.elements_copied(place, block, ty)?;
+                self.release(block, ty)?;
+            } else {
+                let old = self.builder.build_load(pointer, place, "array")?;
+                self.elements_copied(staged, old, ty)?;
+                self.release(old, ty)?;
+                let joined = self.builder.build_load(pointer, staged, "joined")?;
+                self.builder.build_store(place, joined)?;
+            }
+            let block = self.builder.build_load(pointer, place, "array")?;
+            let length = self.length(block)?;
+            let number = self.context.f64_type();
+            let length = self
+                .builder
+                .build_unsigned_int_to_float(length, number, "length")?;
+            return Ok(length.into());
+        }
         let (array, element) = self.element(ty);
         let mut values = Vec::new();
         let so_far = self.held_so_far();

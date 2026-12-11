@@ -4,6 +4,7 @@ use std::mem;
 use std::ops::RangeInclusive;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
+use crate::flow::Effect;
 use crate::names::{Definition, Generic, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{
@@ -1437,17 +1438,21 @@ impl Checker<'_> {
         let Some(mut params) = self.signature(function).params.clone() else {
             return Type::Error;
         };
-        if let Some(spread) = args.iter().find(|argument| argument.spread) {
+        let written = &tree.function(function).params;
+        let has_rest = written.last().is_some_and(|param| param.rest);
+        let has_spread = args.iter().any(|argument| argument.spread);
+        let is_generic = !tree.function(function).type_params.is_empty() && !tree.is_copy(function);
+        if has_spread && is_generic {
+            let spread = args.iter().find(|argument| argument.spread).unwrap();
             return self.unbuilt(
                 tree.expr_span(spread.value),
-                "arguments spread from an array",
+                "spreading arguments into a generic function",
             );
         }
         // The call is checked against what the function takes once each
         // type parameter stands for the type the call uses it with.
         let mut bound = Vec::new();
         let mut result_as_written = None;
-        let is_generic = !tree.function(function).type_params.is_empty() && !tree.is_copy(function);
         if is_generic {
             let of = Generic::Function(function);
             let Some(found) = self.bound_by_call(body, id, of, args, &params) else {
@@ -1473,38 +1478,189 @@ impl Checker<'_> {
             result_as_written = Some(result);
         }
 
-        let written = &tree.function(function).params;
-        for (index, argument) in args.iter().enumerate() {
-            let (Some(&expected), Some(param)) = (params.get(index), written.get(index)) else {
-                self.value(body, argument.value);
-                continue;
-            };
-            let because = |described: &str| {
-                let span = param
-                    .ty
-                    .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
-                (span, format!("{name} takes {described} here"))
-            };
-            if let Type::Function(callable) = expected {
-                let at = param
-                    .ty
-                    .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
-                let taker = Passing { name: &name, at };
-                self.callback_argument(body, argument.value, callable, taker);
+        let fixed_count = if has_rest {
+            params.len().saturating_sub(1)
+        } else {
+            params.len()
+        };
+        let rest_element = if has_rest {
+            params
+                .last()
+                .and_then(|&rest_ty| self.element_of(rest_ty))
+                .unwrap_or(Type::Error)
+        } else {
+            Type::Error
+        };
+        let rest_span = if has_rest {
+            let param = written.last().expect("has_rest implies last param");
+            param
+                .ty
+                .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty))
+        } else {
+            callee_span
+        };
+
+        let mut passed_count: usize = 0;
+        let mut count_known = true;
+        for argument in args {
+            if argument.spread {
+                let spread_span = tree.expr_span(argument.value);
+                let found = self.value(body, argument.value);
+                let found = self.resolve(found);
+                if found == Type::Error {
+                    count_known = false;
+                    continue;
+                }
+                if let Type::Object(tuple) = found
+                    && self.objects.is_tuple(tuple)
+                {
+                    let fields = self.objects.fields(tuple).to_vec();
+                    let mut takes_obj = false;
+                    for field in &fields {
+                        if self.holds_object(field.ty) {
+                            takes_obj = true;
+                        }
+                        let (expected, expected_span) = if passed_count < fixed_count {
+                            let param = &written[passed_count];
+                            let pspan = param
+                                .ty
+                                .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
+                            (params[passed_count], pspan)
+                        } else if has_rest {
+                            (rest_element, rest_span)
+                        } else {
+                            passed_count += 1;
+                            continue;
+                        };
+                        if !self.type_fits(field.ty, expected) {
+                            let (want, got) = (self.described(expected), self.described(field.ty));
+                            self.diagnostics.push(
+                                Diagnostic::new(
+                                    ErrorName::TypeMismatch,
+                                    format!("expected {want}, found {got}"),
+                                    spread_span,
+                                    format!("element {passed_count} of this tuple is {got}"),
+                                )
+                                .with_secondary(expected_span, format!("{name} takes {want} here")),
+                            );
+                        }
+                        passed_count += 1;
+                    }
+                    if takes_obj {
+                        self.takes(argument.value, found, Taker::Place);
+                        let effect = Effect {
+                            takes: true,
+                            ..Effect::default()
+                        };
+                        self.effects.insert(argument.value, effect);
+                    }
+                    continue;
+                }
+                if passed_count < fixed_count || !has_rest {
+                    let described = self.described(found);
+                    self.diagnostics.push(
+                        Diagnostic::new(
+                            ErrorName::InvalidOperand,
+                            format!(
+                                "cannot spread {described} into fixed parameters because its \
+                                 length is not fixed"
+                            ),
+                            spread_span,
+                            "its length is only known at run time".to_owned(),
+                        )
+                        .with_help(
+                            "pass a tuple, or give the function a rest parameter `...args: T[]`"
+                                .to_owned(),
+                        ),
+                    );
+                    count_known = false;
+                    continue;
+                }
+                if let Type::View(_, ViewKind::Picks) = found {
+                    self.not_of_lazy_view(spread_span, "elements to spread");
+                    count_known = false;
+                    continue;
+                }
+                match self.elements_of(found) {
+                    Some(elem_ty) => {
+                        if !self.type_fits(elem_ty, rest_element) {
+                            let (want, got) =
+                                (self.described(rest_element), self.described(elem_ty));
+                            self.diagnostics.push(
+                                Diagnostic::new(
+                                    ErrorName::TypeMismatch,
+                                    format!(
+                                        "{name} takes {want} in its rest parameter, and `...` \
+                                         spreads {got}"
+                                    ),
+                                    spread_span,
+                                    format!("its elements are each {got}"),
+                                )
+                                .with_secondary(rest_span, format!("{name} takes {want} here")),
+                            );
+                        } else if self.holds_object(rest_element) {
+                            self.takes(argument.value, found, Taker::Place);
+                            let effect = Effect {
+                                takes: true,
+                                ..Effect::default()
+                            };
+                            self.effects.insert(argument.value, effect);
+                        }
+                    }
+                    None => {
+                        let described = self.described(found);
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::InvalidOperand,
+                            format!(
+                                "`...` in a call takes an array or tuple, and this is {described}"
+                            ),
+                            spread_span,
+                            format!("this is {described}"),
+                        ));
+                    }
+                }
                 continue;
             }
-            if self.holds_object(expected) && !matches!(expected, Type::Object(_)) {
-                let found = self.lent_value(body, argument.value, expected);
-                self.expect_found(argument.value, found, expected, because);
-            } else {
-                let found = self.value_for(body, argument.value, Some(expected));
-                // objects #passing-an-object-with-extra-fields
-                if self.has_extra_fields(found, expected) {
-                    let span = tree.expr_span(argument.value);
-                    self.unbuilt(span, "passing an object with extra fields");
-                } else {
+            if passed_count < fixed_count {
+                let expected = params[passed_count];
+                let param = &written[passed_count];
+                let because = |described: &str| {
+                    let span = param
+                        .ty
+                        .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
+                    (span, format!("{name} takes {described} here"))
+                };
+                if let Type::Function(callable) = expected {
+                    let at = param
+                        .ty
+                        .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
+                    let taker = Passing { name: &name, at };
+                    self.callback_argument(body, argument.value, callable, taker);
+                } else if self.holds_object(expected) && !matches!(expected, Type::Object(_)) {
+                    let found = self.lent_value(body, argument.value, expected);
                     self.expect_found(argument.value, found, expected, because);
+                } else {
+                    let found = self.value_for(body, argument.value, Some(expected));
+                    // objects #passing-an-object-with-extra-fields
+                    if self.has_extra_fields(found, expected) {
+                        let span = tree.expr_span(argument.value);
+                        self.unbuilt(span, "passing an object with extra fields");
+                    } else {
+                        self.expect_found(argument.value, found, expected, because);
+                    }
                 }
+                passed_count += 1;
+            } else if has_rest {
+                let fits = self.expect(body, argument.value, rest_element, |described| {
+                    (rest_span, format!("{name} takes {described} here"))
+                });
+                if fits {
+                    self.takes(argument.value, rest_element, Taker::Place);
+                }
+                passed_count += 1;
+            } else {
+                self.value(body, argument.value);
+                passed_count += 1;
             }
         }
         let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = tree.expr(id) else {
@@ -1521,7 +1677,66 @@ impl Checker<'_> {
         self.lent(body, *callee, function, args);
         self.borrows_kept_by_task(id, *callee, function, args, &params);
         let declared = self.function_span(function);
-        self.argument_count(span, (&name, declared), &params, args);
+        if count_known {
+            if has_rest {
+                let fixed_params = &params[..fixed_count];
+                let is_needed =
+                    |&param: &Type| !matches!(self.resolve(param), Type::Optional(_) | Type::Error);
+                let needed = fixed_params
+                    .iter()
+                    .rposition(is_needed)
+                    .map_or(0, |last| last + 1);
+                if passed_count < needed {
+                    let at_least = if needed == 1 {
+                        "at least 1 argument".to_owned()
+                    } else {
+                        format!("at least {needed} arguments")
+                    };
+                    let got = if passed_count == 1 {
+                        "1".to_owned()
+                    } else {
+                        passed_count.to_string()
+                    };
+                    self.diagnostics.push(
+                        Diagnostic::new(
+                            ErrorName::WrongArgumentCount,
+                            format!("{name} takes {at_least}, and this call passes {got}"),
+                            span,
+                            format!("expected {at_least}"),
+                        )
+                        .with_secondary(declared, format!("{name} is declared here")),
+                    );
+                }
+            } else if has_spread {
+                let is_needed =
+                    |&param: &Type| !matches!(self.resolve(param), Type::Optional(_) | Type::Error);
+                let needed = params
+                    .iter()
+                    .rposition(is_needed)
+                    .map_or(0, |last| last + 1);
+                if !(needed..=params.len()).contains(&passed_count) {
+                    let expected = if needed == params.len() {
+                        format!("{needed}")
+                    } else {
+                        format!("{needed} to {}", params.len())
+                    };
+                    self.diagnostics.push(
+                        Diagnostic::new(
+                            ErrorName::WrongArgumentCount,
+                            format!(
+                                "{name} takes {expected} arguments, and this call passes \
+                                 {passed_count}"
+                            ),
+                            span,
+                            format!("expected {expected} arguments"),
+                        )
+                        .with_secondary(declared, format!("{name} is declared here")),
+                    );
+                }
+            } else {
+                self.argument_count(span, (&name, declared), &params, args);
+            }
+        }
 
         match self.result(function) {
             Some(result) => self.call_result(id, function, args, result),

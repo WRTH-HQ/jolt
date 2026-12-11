@@ -28,6 +28,15 @@ pub(super) struct Lent<'ctx> {
     moved: Option<Moved<'ctx>>,
 }
 
+impl<'ctx> Lent<'ctx> {
+    pub(super) fn temporary(place: PointerValue<'ctx>, ty: Type) -> Self {
+        Self {
+            temporary: Some((place, ty)),
+            moved: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Moved<'ctx> {
     place: PointerValue<'ctx>,

@@ -1029,24 +1029,36 @@ impl Checker<'_> {
 
         let mut params = Vec::new();
         let mut taken_for = 0;
-        for param in &function.params {
+        let param_count = function.params.len();
+        for (index, param) in function.params.iter().enumerate() {
             let span = self.tree.pattern_span(param.pattern);
-            let unbuilt = if param.rest {
-                Some("rest parameters")
-            } else if !matches!(self.tree.pattern(param.pattern), Pattern::Name(_)) {
-                Some("parameters that take a value apart")
-            } else {
-                None
-            };
-            if let Some(what) = unbuilt {
-                self.unbuilt(span, what);
+            if !matches!(self.tree.pattern(param.pattern), Pattern::Name(_)) {
+                self.unbuilt(span, "parameters that take a value apart");
                 handled = false;
                 continue;
             }
+            if param.rest {
+                if index + 1 < param_count {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        "a rest parameter must be the last parameter".to_owned(),
+                        span,
+                        "written before another parameter".to_owned(),
+                    ));
+                }
+                if let Some(default) = param.default {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        "a rest parameter cannot have a default value".to_owned(),
+                        self.tree.expr_span(default),
+                        "a rest parameter is already empty when no arguments are given".to_owned(),
+                    ));
+                }
+            }
             let ty = match (param.ty, param.default) {
                 (Some(ty), _) => self.parameter_type(id, ty, &mut taken_for),
-                (None, Some(default)) => self.type_of_default(span, default),
-                (None, None) => {
+                (None, Some(default)) if !param.rest => self.type_of_default(span, default),
+                (None, _) => {
                     let contextual = self.contextual.get(&id);
                     let passed = contextual.and_then(|passed| passed.get(params.len()));
                     match passed.copied() {
@@ -1054,6 +1066,22 @@ impl Checker<'_> {
                         None => self.parameter_needs_type(span),
                     }
                 }
+            };
+            let ty = if param.rest && !matches!(self.resolve(ty), Type::Array(_) | Type::Error) {
+                let described = self.described(ty);
+                let ty_span = param.ty.map_or(span, |ty| self.tree.type_span(ty));
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::TypeMismatch,
+                        format!("a rest parameter must be an array, and this is {described}"),
+                        ty_span,
+                        format!("this is {described}"),
+                    )
+                    .with_help("write an array type, as in `...args: number[]`".to_owned()),
+                );
+                Type::Error
+            } else {
+                ty
             };
             let ty = match (ty, param.default) {
                 (Type::Function(_), Some(_)) => self.unbuilt(span, "a default for a function"),
@@ -1076,8 +1104,8 @@ impl Checker<'_> {
             // A call may leave the argument out or give `null`, and the
             // default takes its place.
             let taken = match param.default {
-                Some(_) => self.optional(ty),
-                None => ty,
+                Some(_) if !param.rest => self.optional(ty),
+                _ => ty,
             };
             params.push(taken);
         }
