@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.12
+
+The test suite is parallelized and debloated: `tests/conformance.rs` runs
+across CPU cores, `tests/messages.rs` is trimmed from 266 duplicate
+snapshots down to 39 core format and multi-span checks, and 1,300
+fragmented single-case programs under `tests/programs/` are consolidated
+into 178 topic files with every assertion preserved. LLVM native target
+initialization is guarded with `OnceLock` so parallel builds stay
+thread-safe.
+
+fix:
+- guard LLVM native target init with OnceLock (028bbf0)
+
+test:
+- parallelize conformance runner and debloat test suite (f018c8f)
+
 ## v0.5.11
 
 Declaring a variable from another whole variable (`const b = a` or
