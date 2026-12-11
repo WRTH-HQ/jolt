@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.18
+
+Rest parameters (`...nums: number[]`) and spread call arguments (`f(...arr)`,
+`f(...tuple)`, `arr.push(...other)`, `arr.unshift(...other)`) are now built.
+Functions, methods, constructors, closures, and generics can accept variable
+numbers of trailing arguments as an owned array, and callers can unpack tuples
+into fixed parameters or spread arrays, views, and tuples into rest parameters
+and `push`/`unshift` with full ownership tracking.
+
+feat:
+- add rest parameters and spread arguments (0a613fd)
+
 ## v0.5.17
 
 Tuple types (`[A, B]`) and mixed-type `Promise.all` are now built. Programs can
