@@ -1,16 +1,17 @@
-// ownership #5: narrowing ends at a call whose function changes the object through a second name
+// ownership #5: narrowing ends at a call whose function changes the object through a borrowed field
 type User = { name: string; nickname: string? };
+type Team = { lead: User };
 
-function rename(user: User): void {
-  const same = user;
+function rename(team: Team): void {
+  const same = team.lead;
   same.nickname = null;
 }
 
 function main() {
-  const user: User = { name: "ada", nickname: "countess" };
-  if (user.nickname !== null) {
-    rename(user);
+  const team: Team = { lead: { name: "ada", nickname: "countess" } };
+  if (team.lead.nickname !== null) {
+    rename(team);
     // error: invalid-operand
-    console.log(user.nickname + "!");
+    console.log(team.lead.nickname + "!");
   }
 }

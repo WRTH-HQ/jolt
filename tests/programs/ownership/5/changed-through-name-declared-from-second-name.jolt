@@ -1,11 +1,13 @@
-// ownership #5: a name declared from a second name changes the object with its leave
+// ownership #5: a name declared from a borrowed field changes the object with its leave
 type Point = { x: number; y: number };
+type Inner = { point: Point };
+type Outer = { inner: Inner };
 
 function main() {
-  const a: Point = { x: 1, y: 2 };
-  const b = a;
-  const c = b;
+  const outer: Outer = { inner: { point: { x: 1, y: 2 } } };
+  const b = outer.inner;
+  const c = b.point;
   c.x = 5;
   // prints: 5
-  console.log(b.x);
+  console.log(b.point.x);
 }

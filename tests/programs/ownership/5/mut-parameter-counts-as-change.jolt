@@ -1,14 +1,15 @@
 // ownership #5: a call for a `mut` parameter counts as a change, also where the body only reads
 type User = { name: string; age: number };
+type Team = { lead: User };
 
 function show(mut user: User): void {
   console.log(user.name);
 }
 
 function main() {
-  const ada: User = { name: "ada", age: 36 };
-  const second = ada;
+  const team: Team = { lead: { name: "ada", age: 36 } };
+  const second = team.lead;
   // error: borrowed-while-changed
-  show(ada);
+  show(team.lead);
   console.log(second.name);
 }

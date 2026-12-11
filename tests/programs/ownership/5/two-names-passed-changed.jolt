@@ -1,5 +1,6 @@
 // ownership #5: two names for one object are not passed to a function that changes both
 type Account = { balance: number };
+type Bank = { checking: Account };
 
 function transfer(from: Account, to: Account, amount: number): void {
   from.balance -= amount;
@@ -7,8 +8,8 @@ function transfer(from: Account, to: Account, amount: number): void {
 }
 
 function main() {
-  const a: Account = { balance: 10 };
-  const b = a;
+  const bank: Bank = { checking: { balance: 10 } };
+  const b = bank.checking;
   // error: passed-twice
-  transfer(a, b, 5);
+  transfer(bank.checking, b, 5);
 }

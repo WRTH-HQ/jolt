@@ -1,10 +1,11 @@
-// ownership #5: an object is not changed while a second name that reads it is in use
+// ownership #5: a field is not changed while a borrow that reads it is in use
 type Point = { x: number; y: number };
+type Box = { point: Point };
 
 function main() {
-  const a: Point = { x: 1, y: 2 };
-  const b = a;
+  const box: Box = { point: { x: 1, y: 2 } };
+  const b = box.point;
   // error: borrowed-while-changed
-  a.x = 5;
+  box.point.x = 5;
   console.log(b.x);
 }

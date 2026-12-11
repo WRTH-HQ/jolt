@@ -1,5 +1,6 @@
 // ownership #6: a function that a variable holds can change an object it is called with
 type User = { name: string; age: number };
+type Team = { lead: User };
 
 function birthday(): (user: User) => void {
   return (user) => {
@@ -13,9 +14,9 @@ function celebrate(user: User) {
 }
 
 function main() {
-  const ada: User = { name: "ada", age: 36 };
-  const same = ada;
+  const team: Team = { lead: { name: "ada", age: 36 } };
+  const same = team.lead;
   // error: borrowed-while-changed
-  celebrate(ada);
+  celebrate(team.lead);
   console.log(same.age);
 }

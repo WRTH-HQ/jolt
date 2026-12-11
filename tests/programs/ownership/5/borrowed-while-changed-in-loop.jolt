@@ -1,12 +1,13 @@
-// ownership #5: a change in a loop comes round to a second name used at the top of the loop
+// ownership #5: a change in a loop comes round to a borrow used at the top of the loop
 type Point = { x: number; y: number };
+type Box = { point: Point };
 
 function main() {
-  const a: Point = { x: 1, y: 2 };
-  const b = a;
+  const box: Box = { point: { x: 1, y: 2 } };
+  const b = box.point;
   for (let turn = 0; turn < 2; turn++) {
     console.log(b.x);
     // error: borrowed-while-changed
-    a.x += 1;
+    box.point.x += 1;
   }
 }

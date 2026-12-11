@@ -1,4 +1,4 @@
-// ownership #5: an object is not changed through a result with no name while a second name borrows it
+// ownership #5: an object is not changed through a result with no name while a borrow of its field is in use
 type Home = { city: string };
 type User = { name: string; home: Home };
 
@@ -8,8 +8,8 @@ function homeOf(user: User): Home {
 
 function main() {
   const user: User = { name: "ada", home: { city: "london" } };
-  const other = user;
+  const other = user.home;
   // error: borrowed-while-changed
   homeOf(user).city = "paris";
-  console.log(other.home.city);
+  console.log(other.city);
 }

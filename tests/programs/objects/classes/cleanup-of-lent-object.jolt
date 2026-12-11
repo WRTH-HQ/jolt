@@ -7,14 +7,16 @@ class Temp {
   }
 }
 
+type Holder = { temp: Temp };
+
 function read(temp: Temp): string {
   return temp.path;
 }
 
 function main() {
-  const temp = new Temp("lent");
-  const second = temp;
+  const holder: Holder = { temp: new Temp("lent") };
+  const second = holder.temp;
   // prints: lent lent
-  console.log(read(temp), read(second));
+  console.log(read(holder.temp), read(second));
   // prints: removed lent
 }

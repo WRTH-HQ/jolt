@@ -900,27 +900,27 @@ type Queue = { waiting: Job };
 
 function main() {
   const queue: Queue = { waiting: { id: 1, title: \"first\" } };
-  const job: Job = { id: 2, title: \"second\" };
-  const next = job;
+  const inbox: Queue = { waiting: { id: 2, title: \"second\" } };
+  const next = inbox.waiting;
   queue.waiting = next;
-  console.log(job.id);
+  console.log(inbox.waiting.id);
 }
 ",
     );
     let expected = "\
-error[used-after-move]: `job` is used after it moved into `next`
+error[used-after-move]: `inbox` is used after `inbox.waiting` moved into `next`
  --> main.jolt:9:15
   |
-7 |   const next = job;
-  |                --- `job` moves here
+7 |   const next = inbox.waiting;
+  |                ------------- this uses up `inbox`
 8 |   queue.waiting = next;
   |                   ---- `next` moves here, so it owns the object
-9 |   console.log(job.id);
-  |               ^^^^^^ used after the move
+9 |   console.log(inbox.waiting.id);
+  |               ^^^^^^^^^^^^^^^^ used after the move
   |
-help: to keep `job`, move a copy of it
+help: to keep `inbox`, move a copy of `inbox.waiting`
   |
-7 |   const next = job.clone();
+7 |   const next = inbox.waiting.clone();
 ";
     assert_eq!(found, expected);
 }
@@ -931,31 +931,32 @@ fn a_move_while_a_second_name_borrows_shows_the_borrow_and_its_use() {
     let found = messages(
         "\
 type Point = { x: number; y: number };
-type Box = { held: Point };
+type Pair = { first: Point };
+type Box = { held: Pair };
 
 function main() {
-  const box: Box = { held: { x: 0, y: 0 } };
-  const a: Point = { x: 1, y: 2 };
-  const b = a;
-  box.held = a;
+  const box: Box = { held: { first: { x: 0, y: 0 } } };
+  const pair: Pair = { first: { x: 1, y: 2 } };
+  const b = pair.first;
+  box.held = pair;
   console.log(b.x);
 }
 ",
     );
     let expected = "\
-error[moved-while-borrowed]: `a` is moved while `b` borrows it
- --> main.jolt:8:14
-  |
-7 |   const b = a;
-  |             - `b` borrows `a` here
-8 |   box.held = a;
-  |              ^ moved here
-9 |   console.log(b.x);
-  |               --- `b` is used here
-  |
-help: to keep `b` apart from `a`, declare it with a copy
-  |
-7 |   const b = a.clone();
+error[moved-while-borrowed]: `pair` is moved while `b` borrows `pair.first`
+  --> main.jolt:9:14
+   |
+ 8 |   const b = pair.first;
+   |             ---------- `b` borrows `pair.first` here
+ 9 |   box.held = pair;
+   |              ^^^^ moved here
+10 |   console.log(b.x);
+   |               --- `b` is used here
+   |
+help: to keep `b` apart from `pair.first`, declare it with a copy
+   |
+ 8 |   const b = pair.first.clone();
 ";
     assert_eq!(found, expected);
 }
@@ -966,6 +967,7 @@ fn two_names_for_one_object_in_a_call_are_named_as_one_object() {
     let found = messages(
         "\
 type Account = { balance: number };
+type Bank = { checking: Account };
 
 function transfer(from: Account, to: Account, amount: number): void {
   from.balance -= amount;
@@ -973,22 +975,22 @@ function transfer(from: Account, to: Account, amount: number): void {
 }
 
 function main() {
-  const a: Account = { balance: 10 };
-  const b = a;
-  transfer(a, b, 5);
+  const bank: Bank = { checking: { balance: 10 } };
+  const b = bank.checking;
+  transfer(bank.checking, b, 5);
 }
 ",
     );
     let expected = "\
-error[passed-twice]: `a` and `b` name one object, and `transfer` is passed both and changes both
-  --> main.jolt:11:15
+error[passed-twice]: `bank.checking` and `b` name one object, and `transfer` is passed both and changes both
+  --> main.jolt:12:27
    |
- 4 |   from.balance -= amount;
+ 5 |   from.balance -= amount;
    |   ------------ `transfer` changes it here
   ...
-11 |   transfer(a, b, 5);
-   |            - first passed here
-   |               ^ passed again here
+12 |   transfer(bank.checking, b, 5);
+   |            ------------- first passed here
+   |                           ^ passed again here
 ";
     assert_eq!(found, expected);
 }
@@ -1384,8 +1386,6 @@ error[moved-out-of-borrow]: `home` is borrowed from `user`, and a borrowed objec
    |                ------------ `home` borrows from `user` here
 13 |   const again = home;
    |                 ^^^^ this would move it into `again`
-14 |   sink.home = again;
-   |               ----- `again` moves here, so it owns the object
    |
 help: keep a copy of it
    |
@@ -1673,28 +1673,29 @@ fn a_closure_that_uses_two_names_shows_both_uses() {
     let found = messages(
         "\
 type User = { name: string; age: number };
+type Team = { lead: User };
 
 function main() {
-  const user: User = { name: \"ada\", age: 36 };
-  const same = user;
+  const team: Team = { lead: { name: \"ada\", age: 36 } };
+  const same = team.lead;
   const older = () => {
-    user.age = same.age + 1;
+    team.lead.age = same.age + 1;
   };
   older();
 }
 ",
     );
     let expected = "\
-error[passed-twice]: `user` and `same` name one object, and `older` uses both itself and changes one
- --> main.jolt:9:3
-  |
-7 |     user.age = same.age + 1;
-  |     ---- `older` uses `user` here
-  |     -------- `older` changes it here
-  |                ---- `older` uses `same` here
- ...
-9 |   older();
-  |   ^^^^^ called here
+error[passed-twice]: `same` is inside `team`, and `older` uses both itself and changes `team`
+  --> main.jolt:10:3
+   |
+ 8 |     team.lead.age = same.age + 1;
+   |     ---- `older` uses `team` here
+   |     ------------- `older` changes it here
+   |                     ---- `older` uses `same` here
+  ...
+10 |   older();
+   |   ^^^^^ called here
 ";
     assert_eq!(found, expected);
 }
@@ -1734,6 +1735,7 @@ fn a_callback_that_changes_a_borrowed_object_names_the_function() {
     let found = messages(
         "\
 type User = { name: string; age: number };
+type Team = { lead: User };
 
 function each(a: User, b: User, visit: (user: User) => void) {
   visit(a);
@@ -1741,10 +1743,10 @@ function each(a: User, b: User, visit: (user: User) => void) {
 }
 
 function main() {
-  const ada: User = { name: \"ada\", age: 36 };
+  const team: Team = { lead: { name: \"ada\", age: 36 } };
   const bob: User = { name: \"bob\", age: 41 };
-  const same = ada;
-  each(ada, bob, (user) => {
+  const same = team.lead;
+  each(team.lead, bob, (user) => {
     user.age += 1;
   });
   console.log(same.age);
@@ -1752,20 +1754,20 @@ function main() {
 ",
     );
     let expected = "\
-error[borrowed-while-changed]: `ada` is passed to `each` with a function that changes what it is passed, while `same` borrows it
-  --> main.jolt:12:8
+error[borrowed-while-changed]: `team.lead` is passed to `each` with a function that changes what it is passed, while `same` borrows it
+  --> main.jolt:13:8
    |
-11 |   const same = ada;
-   |                --- `same` borrows `ada` here
-12 |   each(ada, bob, (user) => {
-   |        ^^^ passed here
+12 |   const same = team.lead;
+   |                --------- `same` borrows `team.lead` here
+13 |   each(team.lead, bob, (user) => {
+   |        ^^^^^^^^^ passed here
   ...
-15 |   console.log(same.age);
+16 |   console.log(same.age);
    |               -------- `same` is used here
    |
-help: to keep `same` apart from `ada`, declare it with a copy
+help: to keep `same` apart from `team.lead`, declare it with a copy
    |
-11 |   const same = ada.clone();
+12 |   const same = team.lead.clone();
 ";
     assert_eq!(found, expected);
 }
@@ -2194,15 +2196,13 @@ function main() {
 ",
     );
     let expected = "\
-error[borrowed-while-changed]: `next` is called, which can change what it holds, while `same` borrows it
+error[used-after-move]: `next` is used after it moved into `same`
   --> main.jolt:12:3
    |
 11 |   const same = next;
-   |                ---- `same` borrows `next` here
+   |                ---- `next` moves here
 12 |   next();
-   |   ^^^^ called here
-13 |   console.log(same());
-   |               ---- `same` is used here
+   |   ^^^^ used after the move
 ";
     assert_eq!(found, expected);
 }
@@ -2233,15 +2233,13 @@ function main() {
 ",
     );
     let expected = "\
-error[borrowed-while-changed]: `next` is passed to `twice`, which can call it, while `same` borrows it
+error[used-after-move]: `next` is used after it moved into `same`
   --> main.jolt:16:21
    |
 15 |   const same = next;
-   |                ---- `same` borrows `next` here
+   |                ---- `next` moves here
 16 |   console.log(twice(next));
-   |                     ^^^^ passed here
-17 |   console.log(same());
-   |               ---- `same` is used here
+   |                     ^^^^ used after the move
 ";
     assert_eq!(found, expected);
 }
@@ -3240,27 +3238,58 @@ fn a_const_of_a_wider_type_owns_its_object() {
     let found = messages(
         "\
 type User = { name: string; age: number };
+type Order = { customer: User };
 
 function main() {
-  const ann: User = { name: \"Ann\", age: 3 };
-  const maybe: User? = ann;
-  console.log(ann.name);
+  const order: Order = { customer: { name: \"Ann\", age: 3 } };
+  const maybe: User? = order.customer;
+  console.log(order.customer.name);
   console.log(maybe === null);
 }
 ",
     );
     let expected = "\
-error[used-after-move]: `ann` is used after it moved into `maybe`
- --> main.jolt:6:15
+error[used-after-move]: `order` is used after `order.customer` moved into `maybe`
+ --> main.jolt:7:15
   |
-5 |   const maybe: User? = ann;
-  |                        --- `ann` moves here: `maybe` has a wider type, so it owns the object
-6 |   console.log(ann.name);
-  |               ^^^^^^^^ used after the move
+6 |   const maybe: User? = order.customer;
+  |                        -------------- `order` moves here: `maybe` has a wider type, so it owns the object
+7 |   console.log(order.customer.name);
+  |               ^^^^^^^^^^^^^^^^^^^ used after the move
   |
-help: to keep `ann`, move a copy of it
+help: to keep `order`, move a copy of `order.customer`
   |
-5 |   const maybe: User? = ann.clone();
+6 |   const maybe: User? = order.customer.clone();
+";
+    assert_eq!(found, expected);
+}
+
+// ownership #1
+#[test]
+fn a_const_from_a_whole_variable_moves_its_object() {
+    let found = messages(
+        "\
+function main() {
+  const a = [1, 2, 3];
+  const b = a;
+  console.log(b[0]);
+  console.log(a[0]);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `a` is used after it moved into `b`
+ --> main.jolt:5:15
+  |
+3 |   const b = a;
+  |             - `a` moves here
+ ...
+5 |   console.log(a[0]);
+  |               ^^^^ used after the move
+  |
+help: to keep `a`, move a copy of it
+  |
+3 |   const b = a.clone();
 ";
     assert_eq!(found, expected);
 }
@@ -3442,12 +3471,13 @@ fn a_closure_replaces_a_borrowed_variable() {
     let found = messages(
         "\
 type User = { name: string; age: number };
+type Team = { lead: User };
 
 function main() {
-  let user: User = { name: \"Ann\", age: 3 };
-  const first = user;
+  let team: Team = { lead: { name: \"Ann\", age: 3 } };
+  const first = team.lead;
   const reset = () => {
-    user = { name: \"Bea\", age: 4 };
+    team = { lead: { name: \"Bea\", age: 4 } };
   };
   reset();
   console.log(first.name);
@@ -3455,23 +3485,23 @@ function main() {
 ",
     );
     let expected = "\
-error[borrowed-while-changed]: `user` is given a new value by `reset` while `first` borrows it
-  --> main.jolt:9:3
+error[borrowed-while-changed]: `team` is given a new value by `reset` while `first` borrows `team.lead`
+  --> main.jolt:10:3
    |
- 5 |   const first = user;
-   |                 ---- `first` borrows `user` here
+ 6 |   const first = team.lead;
+   |                 --------- `first` borrows `team.lead` here
   ...
- 7 |     user = { name: \"Bea\", age: 4 };
+ 8 |     team = { lead: { name: \"Bea\", age: 4 } };
    |     ---- `reset` replaces it here
   ...
- 9 |   reset();
+10 |   reset();
    |   ^^^^^ called here
-10 |   console.log(first.name);
+11 |   console.log(first.name);
    |               ---------- `first` is used here
    |
-help: to keep `first` apart from `user`, declare it with a copy
+help: to keep `first` apart from `team.lead`, declare it with a copy
    |
- 5 |   const first = user.clone();
+ 6 |   const first = team.lead.clone();
 ";
     assert_eq!(found, expected);
 }

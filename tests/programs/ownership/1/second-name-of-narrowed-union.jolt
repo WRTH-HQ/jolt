@@ -1,7 +1,8 @@
-// ownership #1: a second name for an object in a union is that object
+// ownership #1: a second name for a narrowed union field is that object
 type Circle = { kind: "circle"; radius: number };
 type Square = { kind: "square"; side: number };
 type Shape = Circle | Square;
+type Frame = { shape: Shape };
 
 function size(shape: Shape): number {
   if (shape.kind === "circle") {
@@ -11,11 +12,11 @@ function size(shape: Shape): number {
 }
 
 function main() {
-  const shape: Shape = { kind: "circle", radius: 2 };
-  if (shape.kind === "circle") {
-    const circle = shape;
+  const frame: Frame = { shape: { kind: "circle", radius: 2 } };
+  if (frame.shape.kind === "circle") {
+    const circle = frame.shape;
     circle.radius = circle.radius * 2;
   }
   // prints: 4
-  console.log(size(shape));
+  console.log(size(frame.shape));
 }

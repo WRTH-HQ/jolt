@@ -1,11 +1,13 @@
-// ownership #5: a second name does not change the object while a name declared from it is in use
+// ownership #5: a borrowed name does not change its field while a borrow from it is in use
 type Point = { x: number; y: number };
+type Inner = { point: Point };
+type Outer = { inner: Inner };
 
 function main() {
-  const a: Point = { x: 1, y: 2 };
-  const b = a;
-  const c = b;
+  const outer: Outer = { inner: { point: { x: 1, y: 2 } } };
+  const b = outer.inner;
+  const c = b.point;
   // error: borrowed-while-changed
-  b.x = 5;
+  b.point.x = 5;
   console.log(c.x);
 }

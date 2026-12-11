@@ -1,4 +1,4 @@
-// ownership #6: a function that a variable holds is not lent to a function that calls it while a second name for it is in use
+// ownership #6: a function that a variable holds is not passed after `const` moves it to another name
 function counter(): () => number {
   let n = 0;
   return () => {
@@ -14,7 +14,7 @@ function twice(make: () => number): number {
 function main() {
   const next = counter();
   const same = next;
-  // error: borrowed-while-changed
+  // error: used-after-move
   console.log(twice(next));
   console.log(same());
 }

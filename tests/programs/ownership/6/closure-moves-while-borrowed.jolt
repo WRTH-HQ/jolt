@@ -1,14 +1,15 @@
-// ownership #6: a closure that gives an object away is not called while a name borrows it
+// ownership #6: a closure that gives an object away is not called while a name borrows its field
 type User = { name: string; age: number };
-type Team = { lead: User? };
+type Pair = { lead: User };
+type Team = { pair: Pair? };
 
 function main() {
-  const user: User = { name: "ada", age: 36 };
-  const team: Team = { lead: null };
+  const pair: Pair = { lead: { name: "ada", age: 36 } };
+  const team: Team = { pair: null };
   const hire = () => {
-    team.lead = user;
+    team.pair = pair;
   };
-  const same = user;
+  const same = pair.lead;
   // error: moved-while-borrowed
   hire();
   console.log(same.age);
