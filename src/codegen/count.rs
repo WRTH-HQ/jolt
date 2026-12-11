@@ -27,6 +27,9 @@ impl<'ctx> Generator<'ctx, '_> {
         match ty {
             // ownership #6
             Type::String | Type::Function(_) | Type::Array(_) => true,
+            // concurrency #tasks-cannot-outlive-their-owner
+            // A promise is let go of by the one place that holds it.
+            Type::Promise(_) => true,
             Type::Object(object) => {
                 let mut fields = self.types.fields(object).iter();
                 fields.any(|field| self.holds_counted(field.ty))
@@ -84,6 +87,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Boolean
             | Type::StringSet(_)
             | Type::StringPos
+            | Type::Promise(_)
             | Type::Array(_) => Some(self.llvm_type(ty).const_zero()),
             Type::String => Some(self.string_constant("")?),
             Type::Optional(_) => Some(self.null(ty)),
@@ -181,6 +185,16 @@ impl<'ctx> Generator<'ctx, '_> {
                     Count::OneFewer | Count::Ended => self.runtime.string_release,
                 };
                 self.builder.build_call(change, &[buffer.into()], "")?;
+                Ok(())
+            }
+            // concurrency #tasks-cannot-outlive-their-owner
+            // Letting go of a promise ends its task where it waits. No
+            // second place ever holds one.
+            Type::Promise(_) => {
+                if count != Count::OneMore {
+                    self.builder
+                        .build_call(self.runtime.task_release, &[value.into()], "")?;
+                }
                 Ok(())
             }
             // types #arrays-map-and-set

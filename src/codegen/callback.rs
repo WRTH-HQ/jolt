@@ -353,7 +353,9 @@ impl<'ctx> Generator<'ctx, '_> {
         let code = self.builder.build_extract_value(held, 0, "code")?;
         let block = self.builder.build_extract_value(held, 1, "block")?;
         let params = self.types.callable(callable).params.clone();
+        let so_far = self.held_so_far();
         let (mut values, lent) = self.arguments(&params, args)?;
+        self.used(so_far);
         values.push(block.into());
         let call = self.builder.build_indirect_call(
             self.callable_type(callable),

@@ -99,7 +99,11 @@ impl<'ctx> Generator<'ctx, '_> {
                     // ownership #1
                     // A variable whose object moves on holds nothing
                     // from here, so the object is never held twice.
-                    let nothing = match self.ownership.empties(id) {
+                    // concurrency #tasks-cannot-outlive-their-owner
+                    // A promise has one owner: what reads it out of a
+                    // variable takes it.
+                    let takes = self.ownership.empties(id) || matches!(ty, Type::Promise(_));
+                    let nothing = match takes {
                         true => self.nothing_held(declared)?,
                         false => None,
                     };
@@ -149,9 +153,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 UnaryOp::Typeof => self.type_of(*operand)?,
                 // errors #try-pass-the-error-up
                 UnaryOp::Try => return self.tried(id, *operand),
-                UnaryOp::Await | UnaryOp::Unsafe => {
-                    unreachable!("the checker reports this operator")
-                }
+                // concurrency #starting-tasks
+                UnaryOp::Await => return self.awaited(id, *operand),
+                UnaryOp::Unsafe => unreachable!("the checker reports this operator"),
             },
             Expr::Postfix { op, operand } => match op {
                 PostfixOp::Increment => self.step(*operand, "++", span)?.0,
@@ -188,7 +192,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 _ => {
                     let ty = self.types.used_as(*left);
                     let left = self.value(*left)?;
+                    let so_far = self.held_so_far();
+                    self.hold(left, ty);
                     let right = self.value(*right)?;
+                    self.used(so_far);
                     let result = self.operator(*op, op.text(), ty, left, right, span)?;
                     self.release(left, ty)?;
                     self.release(right, ty)?;
@@ -892,6 +899,8 @@ impl<'ctx> Generator<'ctx, '_> {
         if matches!(self.tree.function(function).body, FunctionBody::None) {
             return self.runtime_called(id, function, args);
         }
+        // concurrency #A
+        self.lends_to_task = self.awaited_call == Some(id);
         let result = self.called_on(function, args, receiver)?;
         // ownership #3
         // The value of a borrowed result is a copy that holds its own
@@ -959,10 +968,22 @@ impl<'ctx> Generator<'ctx, '_> {
         args: &[Argument],
         receiver: Option<ExprId>,
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        // concurrency #A
+        // A task that is not waited for where it starts goes on without
+        // its caller, and holds what it is passed itself.
+        let lends_to_task = std::mem::take(&mut self.lends_to_task);
+        let owns = self.tree.function(function).is_async && !lends_to_task;
+        let on = receiver;
+        // What is worked out for the call is held until the call is made.
+        let so_far = self.held_so_far();
         // The object a method is called on is found first, and passed
         // after what is written between the brackets.
         let receiver = match receiver {
-            Some(receiver) => Some(self.lend(receiver)?),
+            Some(receiver) => {
+                let lent = self.lend(receiver)?;
+                self.hold_lent(&lent.1);
+                Some(lent)
+            }
             None => None,
         };
         let params = self.param_types(function);
@@ -976,6 +997,11 @@ impl<'ctx> Generator<'ctx, '_> {
         for &variable in self.names.captures(function) {
             values.push(self.variables[&variable].into());
         }
+        if self.tree.function(function).is_async {
+            let owns = self.context.bool_type().const_int(u64::from(owns), false);
+            values.push(owns.into());
+        }
+        self.used(so_far);
         let call = self
             .builder
             .build_call(self.functions[&function], &values, "")?;
@@ -984,13 +1010,18 @@ impl<'ctx> Generator<'ctx, '_> {
         for (param, argument) in lent {
             // objects #classes
             // What the function keeps is its to clean up from here on.
-            if self.ownership.keeps(function, param) {
+            if owns || self.ownership.keeps(function, param) {
                 self.hand_over(argument)?;
                 // ownership #1
-                if let Some(passed) = args.get(param) {
-                    self.emptied_after(passed.value)?;
+                let passed = args.get(param).map(|passed| passed.value);
+                if let Some(passed) = passed.or(on.filter(|_| param == params.len())) {
+                    self.emptied_after(passed)?;
                 }
-            } else if borrows {
+            } else if borrows || lends_to_task {
+                // concurrency #A
+                // A task that is waited for where it starts borrows what
+                // it is passed until it is done, which is later than its
+                // first stop.
                 self.take_back_later(argument)?;
             } else {
                 self.take_back(argument)?;
@@ -1097,10 +1128,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 values.push(place.into());
             } else if self.is_lent(ty) {
                 let (place, argument) = self.lend(argument.value)?;
+                self.hold_lent(&argument);
                 values.push(place.into());
                 lent.push((index, argument));
             } else {
-                values.push(self.value(argument.value)?.into());
+                let value = self.value(argument.value)?;
+                self.hold(value, ty);
+                values.push(value.into());
             }
         }
         Ok((values, lent))
@@ -1129,6 +1163,7 @@ impl<'ctx> Generator<'ctx, '_> {
         // Every argument is worked out before anything is printed, so a
         // call inside an argument prints its own line first.
         let mut values = Vec::new();
+        let so_far = self.held_so_far();
         for argument in args {
             let ty = self.types.used_as(argument.value);
             // An object that is kept somewhere is read once every
@@ -1137,10 +1172,13 @@ impl<'ctx> Generator<'ctx, '_> {
             let value = if self.is_lent(ty) && self.is_kept(argument.value) {
                 None
             } else {
-                Some(self.value(argument.value)?)
+                let value = self.value(argument.value)?;
+                self.hold(value, ty);
+                Some(value)
             };
             values.push((argument.value, value, ty));
         }
+        self.used(so_far);
         // The line is whole before anything it printed is let go of: a
         // cleanup can print a line of its own.
         // A log line below the level that is asked for is left unwritten

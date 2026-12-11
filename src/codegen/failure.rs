@@ -118,8 +118,9 @@ impl<'ctx> Generator<'ctx, '_> {
         let sides = sides.expect("the checker accepts `try` only where a `Result` is returned");
         let made = self.outcome_object(sides.err, false, Some(error))?;
         let made = self.widen(made, sides.err, returned)?;
+        self.let_go_of_held()?;
         self.release_scopes(0, None)?;
-        self.builder.build_return(Some(&made))?;
+        self.give_back(Some(made))?;
 
         self.builder.position_at_end(went_on);
         if outcome.value == Type::Void {

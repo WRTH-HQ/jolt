@@ -1546,7 +1546,7 @@ impl Checker<'_> {
         }
         self.lent_once(*callee, function, args, &params);
         self.lent(body, *callee, function, args);
-        self.functions_kept_by_task(id, function, args, &params);
+        self.borrows_kept_by_task(id, *callee, function, args, &params);
         let declared = self.function_span(function);
         self.argument_count(span, (&name, declared), &params, args);
 

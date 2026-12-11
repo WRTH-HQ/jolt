@@ -172,7 +172,10 @@ impl<'ctx> Generator<'ctx, '_> {
     // types #strings
     pub(super) fn joined(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let text = self.new_text()?;
+        let so_far = self.held_so_far();
+        self.hold_text(text);
         self.add(text, id)?;
+        self.used(so_far);
         self.finish(text)
     }
 
@@ -186,7 +189,10 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<BasicValueEnum<'ctx>> {
         let text = self.new_text()?;
         self.write(self.runtime.text_add, &[text.into()], old, Type::String)?;
+        let so_far = self.held_so_far();
+        self.hold_text(text);
         self.add(text, value)?;
+        self.used(so_far);
         self.finish(text)
     }
 
@@ -268,10 +274,15 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<BasicValueEnum<'ctx>> {
         let span = self.tree.expr_span(id);
         let string = self.value(object)?;
+        let so_far = self.held_so_far();
+        self.hold(string, Type::String);
         let mut given = Vec::new();
         for argument in args {
-            given.push(self.value(argument.value)?);
+            let value = self.value(argument.value)?;
+            self.hold(value, self.types.used_as(argument.value));
+            given.push(value);
         }
+        self.used(so_far);
         let [start, length] = self.string_parts(string)?;
         let buffer = self.string_buffer(string)?;
         let byte = self.context.i8_type();

@@ -71,6 +71,7 @@ impl<'ctx> Generator<'ctx, '_> {
             unreachable!("the checker gives an object literal an object type");
         };
         let mut made = self.object_type(object).get_undef();
+        let so_far = self.held_so_far();
         // types #optional
         for (index, field) in self.types.fields(object).iter().enumerate() {
             if let Type::Optional(_) = field.ty {
@@ -90,13 +91,15 @@ impl<'ctx> Generator<'ctx, '_> {
                 | Property::Shorthand { name, value } => (name, value),
                 _ => unreachable!("the checker accepts only fields with a plain name"),
             };
-            let (_, index, _) = self.field(ty, *name);
+            let (_, index, field) = self.field(ty, *name);
             let value = self.value(*value)?;
+            self.hold(value, field);
             let with_field = self
                 .builder
                 .build_insert_value(made, value, index, "made")?;
             made = with_field.into_struct_value();
         }
+        self.used(so_far);
         Ok(made.into())
     }
 
@@ -510,6 +513,15 @@ impl<'ctx> Generator<'ctx, '_> {
         match (lent.temporary, &lent.moved) {
             (Some((place, ty)), None) => self.own_once_made(place, ty),
             _ => self.take_back(lent),
+        }
+    }
+
+    /// Notes that the expression being written holds the object that
+    /// was made for `lent`, where one was, while it works out more.
+    // concurrency #tasks-cannot-outlive-their-owner
+    pub(super) fn hold_lent(&mut self, lent: &Lent<'ctx>) {
+        if let Some((place, ty)) = lent.temporary {
+            self.hold_kept(place, ty);
         }
     }
 

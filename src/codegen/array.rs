@@ -286,6 +286,9 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_store(place, pointer.const_null())?;
         let (_, holds) = self.element(ty);
         let llvm = self.llvm_type(holds);
+        // The array is no variable's until all of it is written.
+        let so_far = self.held_so_far();
+        self.hold_kept(place, ty);
         for element in elements {
             if !element.spread {
                 let value = self.value(element.value)?;
@@ -307,6 +310,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 generator.push(place, ty, held)
             })?;
         }
+        self.used(so_far);
         self.builder.build_load(pointer, place, "array")
     }
 

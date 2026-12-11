@@ -399,6 +399,18 @@ pub unsafe extern "C" fn jolt_text_finish(text: *mut Text, result: *mut JoltStri
     unsafe { result.write(new(&text.0)) };
 }
 
+/// Lets go of a text that will not be finished.
+///
+/// # Safety
+///
+/// `text` must come from [`jolt_text_new`] and not be finished, and the
+/// caller gives it up here.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_text_drop(text: *mut Text) {
+    // SAFETY: the caller promises `text` is live and gives it up here.
+    drop(unsafe { Box::from_raw(text) });
+}
+
 #[cfg(test)]
 mod tests {
     use std::slice;

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::codegen::{self, Program};
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::evaluate::{self, Constants};
-use crate::flow;
+use crate::flow::{self, Flows};
 use crate::link;
 use crate::modules;
 use crate::names::{self, Names};
@@ -49,6 +49,7 @@ const LIBRARY: &[(&str, &str)] = &[
     ("std/os", include_str!("../library/os.jolt")),
     ("std/random", include_str!("../library/random.jolt")),
     ("std/test", include_str!("../library/test.jolt")),
+    ("std/time", include_str!("../library/time.jolt")),
 ];
 
 /// Whether the file at `path` holds tests: its name ends in `.test.jolt`.
@@ -142,18 +143,25 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
 
 fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
     let (whole, parts) = whole_program(source).map_err(BuildError::Rejected)?;
-    let (tree, names, types, ownership, constants) = checked(&whole, &parts)
+    let (tree, names, types, ownership, constants, flows) = checked(&whole, &parts)
         .map_err(|diagnostics| BuildError::Rejected(of_files(diagnostics, &parts)))?;
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
     let source = &whole;
     // concurrency #starting-tasks
-    if let Some(task) = types.first_task() {
-        let not_built = Diagnostic::not_built(task, "running a task").with_help(
-            "`jolt check` checks a file with tasks, and nothing runs them yet".to_owned(),
-        );
-        return Err(BuildError::Rejected(vec![not_built]));
+    // Both are checked, and are not run yet.
+    let unrun = types
+        .first_spawn()
+        .map(|at| (at, "running a task that `spawn` starts"));
+    let of_closure = flows.first_task_of_closure().map(|at| {
+        let what = "running a task of a closure that is not waited for where it starts";
+        (tree.expr_span(at), what)
+    });
+    if let Some((at, what)) = unrun.or(of_closure) {
+        let not_built = Diagnostic::not_built(at, what)
+            .with_help("`jolt check` checks it, and nothing runs it yet".to_owned());
+        return Err(BuildError::Rejected(of_files(vec![not_built], &parts)));
     }
     let program = Program {
         source,
@@ -173,7 +181,7 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
     built.map_err(BuildError::Failed)
 }
 
-type Checked = (Tree, Names, Types, Ownership, Constants);
+type Checked = (Tree, Names, Types, Ownership, Constants, Flows);
 
 /// `diagnostics` as the text of each file shows them. One in another
 /// file of the program is a diagnostic of that file. The file the
@@ -262,7 +270,7 @@ fn checked(source: &SourceFile, parts: &Parts) -> Result<Checked, Vec<Diagnostic
     // projects #modules
     // A constant is worked out by code that has passed every check.
     let constants = evaluate::constants(&parsed.tree, &names, &types)?;
-    Ok((parsed.tree, names, types, ownership, constants))
+    Ok((parsed.tree, names, types, ownership, constants, flows))
 }
 
 /// `diagnostics` in the order of the places they report, each once: a

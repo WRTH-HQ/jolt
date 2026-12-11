@@ -28,7 +28,7 @@ use super::optional::{self, Optionals};
 use super::promise::Promises;
 use super::result::Returns;
 use super::string_set::StringSets;
-use super::ty::{Array, Callable, Enum, Object, Optional, Type, Union, ViewKind};
+use super::ty::{Array, Callable, Enum, Object, Optional, Promise, Type, Union, ViewKind};
 use super::undecided::Decisions;
 use super::union::Unions;
 
@@ -82,7 +82,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         widened: HashSet::new(),
         callables: Callables::default(),
         promises: Promises::default(),
-        first_task: None,
+        first_spawn: None,
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
         wanted_by: HashMap::new(),
@@ -213,10 +213,11 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         enums: checker.enums,
         enum_members: checker.enum_members,
         optionals: checker.optionals,
+        promises: checker.promises,
         string_sets: checker.string_sets,
         unions: checker.unions,
         callables: checker.callables,
-        first_task: checker.first_task,
+        first_spawn: checker.first_spawn,
         constants: checker.constants,
         worked_out: checker.worked_out,
         first_given: checker.first_given,
@@ -262,10 +263,11 @@ pub struct Types {
     enums: Enums,
     enum_members: HashMap<ExprId, EnumValue>,
     optionals: Optionals,
+    promises: Promises,
     string_sets: StringSets,
     unions: Unions,
     callables: Callables,
-    first_task: Option<Span>,
+    first_spawn: Option<Span>,
     constants: HashMap<VariableId, Option<ExprId>>,
     worked_out: HashSet<VariableId>,
     first_given: HashSet<ExprId>,
@@ -365,16 +367,23 @@ impl Types {
         self.optionals.inner(optional)
     }
 
+    /// The type of the value a task gives, where `promise` is the type
+    /// of its promise.
+    // concurrency #starting-tasks
+    pub fn awaited(&self, promise: Promise) -> Type {
+        self.promises.awaited(promise)
+    }
+
     /// What the functions of a function type take and return.
     // ownership #6
     pub fn callable(&self, callable: Callable) -> &FunctionType {
         self.callables.get(callable)
     }
 
-    /// Where the file first has a task, when it has one: its first
-    /// `async` function or `Promise` type.
-    pub fn first_task(&self) -> Option<Span> {
-        self.first_task
+    /// Where the file first starts a task with `spawn`, when it does.
+    // concurrency #starting-tasks
+    pub fn first_spawn(&self) -> Option<Span> {
+        self.first_spawn
     }
 
     /// Every string that a type made of a fixed set of strings holds. A
@@ -827,8 +836,8 @@ pub(super) struct Checker<'t> {
     pub widened: HashSet<ExprId>,
     pub callables: Callables,
     pub promises: Promises,
-    /// The first `async` function or `Promise` type of the file.
-    pub first_task: Option<Span>,
+    /// The first call of `spawn` in the file.
+    pub first_spawn: Option<Span>,
     /// The calls that an `await` stands before.
     // concurrency #A
     pub awaited_calls: HashSet<ExprId>,
@@ -1136,7 +1145,6 @@ impl Checker<'_> {
     fn read_signature(&mut self, id: FunctionId) -> Signature {
         let function = self.tree.function(id);
         let mut handled = true;
-        self.note_task(id);
         // objects #generics
         if !self.type_parameters_built(id) {
             handled = false;

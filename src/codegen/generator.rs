@@ -14,7 +14,7 @@ use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetData, TargetMachine,
 };
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, StructType};
-use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
+use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 
 use crate::evaluate::Constants;
 use crate::names::{Names, VariableId};
@@ -24,6 +24,7 @@ use crate::syntax::{ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, St
 use crate::types::{Array, Callable, Type, Types};
 
 use super::callback::Holds;
+use super::task::{Held, Task};
 
 /// A checked program and the function it starts in.
 pub struct Program<'p> {
@@ -71,13 +72,22 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
     generator
         .program()
         .map_err(|error| format!("the code generator made a wrong instruction: {error}"))?;
+    let has_tasks = generator.has_tasks();
     let module = generator.module;
     module
         .verify()
         .map_err(|error| format!("the code generator made wrong code:\n{error}"))?;
-    if optimize {
+    // concurrency #starting-tasks
+    // A coroutine is split into the code that starts it, goes on with it
+    // and ends it early, which LLVM does in passes of its own.
+    let passes = match (optimize, has_tasks) {
+        (true, _) => Some("default<O2>"),
+        (false, true) => Some("coro-early,cgscc(coro-split),coro-cleanup"),
+        (false, false) => None,
+    };
+    if let Some(passes) = passes {
         module
-            .run_passes("default<O2>", &machine, PassBuilderOptions::create())
+            .run_passes(passes, &machine, PassBuilderOptions::create())
             .map_err(|error| error.to_string())?;
     }
     machine
@@ -111,6 +121,18 @@ pub(super) struct Runtime<'ctx> {
     pub math: MathFunctions<'ctx>,
     pub integer_power: FunctionValue<'ctx>,
     pub string_equal: FunctionValue<'ctx>,
+    pub text_drop: FunctionValue<'ctx>,
+    pub task_room: FunctionValue<'ctx>,
+    pub task_free: FunctionValue<'ctx>,
+    pub task_begin: FunctionValue<'ctx>,
+    pub task_done: FunctionValue<'ctx>,
+    pub task_await: FunctionValue<'ctx>,
+    pub task_finished: FunctionValue<'ctx>,
+    pub task_take: FunctionValue<'ctx>,
+    pub task_holds_value: FunctionValue<'ctx>,
+    pub task_release: FunctionValue<'ctx>,
+    pub tasks_code: FunctionValue<'ctx>,
+    pub tasks_run: FunctionValue<'ctx>,
     pub hash_integer: FunctionValue<'ctx>,
     pub hash_number: FunctionValue<'ctx>,
     pub hash_string: FunctionValue<'ctx>,
@@ -267,6 +289,23 @@ pub(super) struct Generator<'ctx, 'p> {
     /// for a call: `sort` gives such an array on after it has run.
     // types #arrays-map-and-set
     pub held_arrays: HashMap<ExprId, PointerValue<'ctx>>,
+    /// What the expression being written has worked out and not yet
+    /// used, the first one first. No variable holds these, so code that
+    /// leaves the function from the middle of the expression lets go
+    /// of each: a task that is let go of while it waits there, and a
+    /// `try` that returns its error.
+    // concurrency #tasks-cannot-outlive-their-owner
+    pub held: Vec<Held<'ctx>>,
+    /// The coroutine being written, in an `async` function.
+    // concurrency #starting-tasks
+    pub task: Option<Task<'ctx>>,
+    /// The call that the `await` being written stands right before: it
+    /// lends what it is passed.
+    // concurrency #A
+    pub awaited_call: Option<ExprId>,
+    /// Whether the call being written starts a task that borrows what
+    /// it is passed: the call of [`Self::awaited_call`].
+    pub lends_to_task: bool,
     /// The code that compares two runs of elements of each array type.
     // objects #equality
     pub equal_code: HashMap<Array, FunctionValue<'ctx>>,
@@ -480,6 +519,36 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             math,
             integer_power: declare("jolt_integer_power", byte.fn_type(&power_params, false)),
             string_equal: declare("jolt_string_equal", byte.fn_type(&two_strings, false)),
+            text_drop: declare("jolt_text_drop", nothing.fn_type(&[pointer.into()], false)),
+            task_room: declare(
+                "jolt_task_room",
+                pointer.fn_type(&[size_type.into()], false),
+            ),
+            task_free: declare("jolt_task_free", nothing.fn_type(&[pointer.into()], false)),
+            task_begin: declare("jolt_task_begin", nothing.fn_type(&[pointer.into()], false)),
+            task_done: declare("jolt_task_done", byte.fn_type(&[pointer.into()], false)),
+            task_await: declare(
+                "jolt_task_await",
+                nothing.fn_type(&[pointer.into(), pointer.into()], false),
+            ),
+            task_finished: declare(
+                "jolt_task_finished",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            task_take: declare("jolt_task_take", nothing.fn_type(&[pointer.into()], false)),
+            task_holds_value: declare(
+                "jolt_task_holds_value",
+                byte.fn_type(&[pointer.into()], false),
+            ),
+            task_release: declare(
+                "jolt_task_release",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            tasks_code: declare(
+                "jolt_tasks_code",
+                nothing.fn_type(&[pointer.into(), pointer.into()], false),
+            ),
+            tasks_run: declare("jolt_tasks_run", nothing.fn_type(&[pointer.into()], false)),
             hash_integer: declare("jolt_hash_integer", widest.fn_type(&[widest.into()], false)),
             hash_number: declare("jolt_hash_number", widest.fn_type(&[number.into()], false)),
             hash_string: declare("jolt_hash_string", widest.fn_type(&string_params, false)),
@@ -625,6 +694,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             made: HashMap::new(),
             armed: HashMap::new(),
             element_code: HashMap::new(),
+            held: Vec::new(),
+            task: None,
+            awaited_call: None,
+            lends_to_task: false,
             held_arrays: HashMap::new(),
             equal_code: HashMap::new(),
             hash_code: HashMap::new(),
@@ -741,7 +814,9 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Union(union) => self.union_type(union).into(),
             // A `null` that no optional type takes in is a bit nothing reads.
             Type::Null => self.context.bool_type().into(),
-            Type::Promise(_) => unreachable!("a file with a task is checked and not built"),
+            // concurrency #starting-tasks
+            // A promise is the address of the block of its task.
+            Type::Promise(_) => self.context.ptr_type(AddressSpace::default()).into(),
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }
@@ -796,7 +871,13 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         // A method is passed the place of the object it is called on.
         let receiver = self.names.receiver_parameter(self.tree, id);
         let receiver = receiver.map(|_| pointer.into());
-        let params: Vec<BasicMetadataTypeEnum> = written.chain(receiver).chain(used).collect();
+        // concurrency #A
+        // An `async` function is passed last whether its task goes on
+        // without its caller, and so holds what it is passed itself.
+        let is_async = self.tree.function(id).is_async;
+        let owns = is_async.then(|| self.context.bool_type().into());
+        let params: Vec<BasicMetadataTypeEnum> =
+            written.chain(receiver).chain(used).chain(owns).collect();
         let made = self.made_by(id);
         let ty = match self.types.result(id) {
             // A constructor returns the object it makes.
@@ -845,22 +926,35 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.scopes.clear();
         self.made.clear();
         self.armed.clear();
-        self.returning = self.types.result(id);
+        self.returning = self.returned_by(id);
         let returns_place = self.types.returns_place(id);
         self.borrowed_result = returns_place.then(|| self.types.result(id));
+        self.task = None;
+        self.held.clear();
+        // concurrency #starting-tasks
+        let is_async = self.tree.function(id).is_async;
+        if is_async {
+            self.task_begin(id)?;
+        }
         self.enter();
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
             let value = function.get_nth_param(index as u32);
             let value = value.expect("declared with this parameter");
             if let Some(default) = self.tree.function(id).params[index].default {
-                self.parameter_or_default(variable, value, ty, default)?;
+                let owns = is_async.then(|| self.task_owns(id, index));
+                self.parameter_or_default(variable, value, ty, default, owns)?;
                 continue;
             }
             if self.is_lent(ty) {
-                self.variables.insert(variable, value.into_pointer_value());
+                let caller = value.into_pointer_value();
+                let place = match is_async {
+                    true => self.task_parameter(caller, ty, self.task_owns(id, index))?,
+                    false => caller,
+                };
+                self.variables.insert(variable, place);
                 continue;
             }
-            let place = self.builder.build_alloca(self.llvm_type(ty), "param")?;
+            let place = self.room(ty)?;
             self.builder.build_store(place, value)?;
             self.variables.insert(variable, place);
             self.own(place, ty);
@@ -869,7 +963,15 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         if let Some((param, this)) = self.names.receiver_parameter(self.tree, id) {
             let place = function.get_nth_param(param as u32);
             let place = place.expect("declared with this parameter");
-            self.variables.insert(this, place.into_pointer_value());
+            let caller = place.into_pointer_value();
+            let place = match is_async {
+                true => {
+                    let object = self.types.variable(this);
+                    self.task_parameter(caller, object, self.task_owns(id, param))?
+                }
+                false => caller,
+            };
+            self.variables.insert(this, place);
         }
         self.making = None;
         if let Some((this, object)) = self.made_by(id) {
@@ -893,6 +995,13 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             FunctionBody::None => unreachable!("the checker accepts only functions with a body"),
         }
         self.leave()?;
+        // concurrency #starting-tasks
+        if is_async {
+            if !self.ended() {
+                self.give_back(None)?;
+            }
+            return self.task_end();
+        }
         if !self.ended() {
             // The checker has shown that a function with a result never
             // gets here.
@@ -920,6 +1029,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         argument: BasicValueEnum<'ctx>,
         taken: Type,
         default: ExprId,
+        owns: Option<IntValue<'ctx>>,
     ) -> Built<()> {
         let kept = self.types.variable(variable);
         let function = self.function();
@@ -938,7 +1048,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 .build_load(self.llvm_type(taken), caller, "given")?;
             (given, own)
         } else {
-            let place = self.builder.build_alloca(self.llvm_type(kept), "param")?;
+            let place = self.room(kept)?;
             let inside = self.narrowed(argument, taken, kept)?;
             self.builder.build_store(place, inside)?;
             self.own(place, kept);
@@ -968,9 +1078,27 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         let chosen = self.builder.build_phi(pointer, "kept")?;
         chosen.add_incoming(&[(&argument, start), (&place, absent_end)]);
         let chosen = chosen.as_basic_value().into_pointer_value();
+        let kept_as = kept;
         let kept = self.narrowed_place(chosen, taken, kept)?;
+        // concurrency #A
+        let kept = match owns {
+            Some(owns) => self.task_parameter(kept, kept_as, owns)?,
+            None => kept,
+        };
         self.variables.insert(variable, kept);
         Ok(())
+    }
+
+    /// The function the program starts in.
+    pub(super) fn main_function(&self) -> FunctionId {
+        self.main
+    }
+
+    /// Whether the program has an `async` function, and so a task.
+    // concurrency #starting-tasks
+    fn has_tasks(&self) -> bool {
+        let mut functions = self.functions.keys();
+        functions.any(|&function| self.tree.function(function).is_async)
     }
 
     /// The C `main` the system starts the program in.
@@ -981,12 +1109,21 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             .add_function("main", int.fn_type(&[], false), None);
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
-        let returned = self
-            .builder
-            .build_call(self.functions[&self.main], &[], "")?;
+        // concurrency #starting-tasks
+        if self.has_tasks() {
+            self.tasks_code()?;
+        }
+        let result = if self.tree.function(self.main).is_async {
+            self.main_task()?
+        } else {
+            let returned = self
+                .builder
+                .build_call(self.functions[&self.main], &[], "")?;
+            returned.try_as_basic_value().basic()
+        };
         // errors #main
-        if let Some(result) = returned.try_as_basic_value().basic() {
-            self.main_returned(result, self.types.result(self.main))?;
+        if let Some(result) = result {
+            self.main_returned(result, self.returned_by(self.main))?;
         }
         self.builder.build_call(self.runtime.end, &[], "")?;
         self.builder.build_return(Some(&int.const_zero()))?;

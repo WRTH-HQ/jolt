@@ -1,0 +1,10 @@
+// `std/time`: waiting for time to pass.
+
+declare function jolt_time_sleep(milliseconds: number): Promise<void>;
+
+// A task that is done once `milliseconds` have passed. A number that is
+// not above zero is no wait: the task is done as soon as another task
+// has had its turn.
+export function sleep(milliseconds: number): Promise<void> {
+  return jolt_time_sleep(milliseconds);
+}

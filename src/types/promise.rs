@@ -62,7 +62,6 @@ impl Checker<'_> {
         let syntax::Type::Name { args, .. } = self.tree.ty(id) else {
             unreachable!("a promise type is written with its name");
         };
-        self.has_task(self.tree.type_span(id));
         let [awaited] = &args[..] else {
             let span = match (args.first(), args.last()) {
                 (Some(&first), Some(&last)) => {
@@ -93,10 +92,10 @@ impl Checker<'_> {
         self.promise(awaited)
     }
 
-    /// Notes that the file has a task, which `at` shows.
-    fn has_task(&mut self, at: Span) {
-        if self.first_task.is_none_or(|first| at.start < first.start) {
-            self.first_task = Some(at);
+    /// Notes that the file starts a task with `spawn`, at `at`.
+    fn has_spawn(&mut self, at: Span) {
+        if self.first_spawn.is_none_or(|first| at.start < first.start) {
+            self.first_spawn = Some(at);
         }
     }
 
@@ -295,14 +294,15 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Reports each function that the call `id` passes to `function`,
-    /// where the call starts a task that no `await` waits for there: the
-    /// task would keep the function, and a function that is passed is
-    /// only lent. `params` are the types of the parameters.
+    /// Reports each function and each view that the call `id` passes to
+    /// `function`, where the call starts a task that no `await` waits
+    /// for there: the task would keep it, and both are only lent.
+    /// `params` are the types of the parameters.
     // concurrency #A
-    pub(super) fn functions_kept_by_task(
+    pub(super) fn borrows_kept_by_task(
         &mut self,
         id: ExprId,
+        callee: ExprId,
         function: FunctionId,
         args: &[Argument],
         params: &[Type],
@@ -311,14 +311,44 @@ impl Checker<'_> {
             return;
         }
         for (argument, &param) in args.iter().zip(params) {
+            let span = self.tree.expr_span(argument.value);
             if let Type::Function(_) = self.resolve(param) {
-                let span = self.tree.expr_span(argument.value);
                 self.unbuilt(
                     span,
                     "passing a function to a task that no `await` waits for",
                 );
             }
+            let passed = self.exprs.get(&argument.value).copied();
+            if let Some(Type::View(..)) = passed.map(|passed| self.resolve(passed)) {
+                self.view_kept_by_task(span, self.tree.expr_span(callee));
+            }
         }
+    }
+
+    /// Reports the view at `span`, passed by the call of `callee` to a
+    /// task that goes on without its caller.
+    // types #a-part-of-an-array-is-a-view
+    fn view_kept_by_task(&mut self, span: Span, callee: Span) {
+        let copy = Edit {
+            span: Span::new(span.end, span.end),
+            replacement: ".clone()".to_owned(),
+        };
+        let help = "`.clone()` gives the task an array of the same elements to keep, and \
+                    with `await` before the call the task borrows the view";
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::MovedOutOfBorrow,
+                "a view borrows the array it is a part of, and cannot move into a task".to_owned(),
+                span,
+                "the task would keep this view".to_owned(),
+            )
+            .with_secondary(
+                callee,
+                "no `await` stands before this call, so its task keeps what it is passed"
+                    .to_owned(),
+            )
+            .with_fix(help.to_owned(), vec![copy]),
+        );
     }
 
     /// The type of `spawn(args)`, the call `id`: a promise of what the
@@ -329,7 +359,7 @@ impl Checker<'_> {
         let Expr::Call { callee, .. } = self.tree.expr(id) else {
             unreachable!("`spawn` is checked where it is called");
         };
-        self.has_task(self.tree.expr_span(*callee));
+        self.has_spawn(self.tree.expr_span(*callee));
         let [argument] = args else {
             self.spawn_takes_one(span, args);
             return Type::Error;
@@ -533,17 +563,5 @@ impl Checker<'_> {
             ),
         };
         self.diagnostics.push(diagnostic);
-    }
-
-    /// Notes the task that a call of `function` starts, when it is
-    /// `async`.
-    pub(super) fn note_task(&mut self, function: FunctionId) {
-        let written = self.tree.function(function);
-        if written.is_async {
-            let at = written
-                .name
-                .map_or(self.function_span(function), |name| name.span);
-            self.has_task(at);
-        }
     }
 }

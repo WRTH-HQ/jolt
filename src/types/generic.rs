@@ -388,7 +388,7 @@ impl Checker<'_> {
         let Some(first) = written.type_params.first() else {
             return true;
         };
-        let is_declared = written.kind == FunctionKind::Declaration && !written.is_async;
+        let is_declared = written.kind == FunctionKind::Declaration;
         if !is_declared || self.names.is_local(function) {
             let what = "type parameters on anything but a function the module declares";
             self.unbuilt(first.name.span, what);

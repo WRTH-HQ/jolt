@@ -151,11 +151,7 @@ impl<'ctx> Generator<'ctx, '_> {
             )?),
             None => value,
         };
-        match value {
-            Some(value) => self.builder.build_return(Some(&value))?,
-            None => self.builder.build_return(None)?,
-        };
-        Ok(())
+        self.give_back(value)
     }
 
     /// Whether a `return` gives the object a variable of the function

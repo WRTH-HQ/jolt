@@ -145,9 +145,11 @@ impl<'ctx> Generator<'ctx, '_> {
         let mut held = Vec::new();
         let mut passed: Vec<BasicMetadataValueEnum> = Vec::new();
         let mut taken: Vec<BasicMetadataTypeEnum> = Vec::new();
+        let so_far = self.held_so_far();
         for argument in args {
             let ty = self.types.used_as(argument.value);
             let value = self.value(argument.value)?;
+            self.hold(value, ty);
             held.push((value, ty));
             match ty {
                 Type::String => {
@@ -168,6 +170,7 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             given.push(ty);
         }
+        self.used(so_far);
         let result = self.types.of(id);
         let gives_string = matches!(result, Type::String | Type::Optional(_));
         let place = match gives_string {
@@ -182,7 +185,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let signature = match result {
             Type::Number => self.context.f64_type().fn_type(&taken, false),
             Type::Boolean => byte.fn_type(&taken, false),
-            Type::Array(_) => pointer.fn_type(&taken, false),
+            Type::Array(_) | Type::Promise(_) => pointer.fn_type(&taken, false),
             _ => self.context.void_type().fn_type(&taken, false),
         };
         let name = self.tree.function(function).name;

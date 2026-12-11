@@ -20,6 +20,7 @@ mod random;
 mod show;
 mod string;
 mod string_method;
+mod task;
 mod test;
 
 pub use array::{
@@ -64,13 +65,18 @@ pub use show::{
 pub use string::{
     JoltString, Text, jolt_string_compare, jolt_string_equal, jolt_string_own, jolt_string_release,
     jolt_string_retain, jolt_text_add_boolean, jolt_text_add_f32, jolt_text_add_integer,
-    jolt_text_add_number, jolt_text_add_string, jolt_text_add_unsigned, jolt_text_finish,
-    jolt_text_new,
+    jolt_text_add_number, jolt_text_add_string, jolt_text_add_unsigned, jolt_text_drop,
+    jolt_text_finish, jolt_text_new,
 };
 pub use string_method::{
     jolt_string_cased, jolt_string_char_at, jolt_string_ends_with, jolt_string_first,
     jolt_string_includes, jolt_string_index_of, jolt_string_is_position, jolt_string_last_index_of,
     jolt_string_pad, jolt_string_repeat, jolt_string_replace, jolt_string_slice,
     jolt_string_split_next, jolt_string_starts_with, jolt_string_step, jolt_string_trim,
+};
+pub use task::{
+    jolt_task_await, jolt_task_begin, jolt_task_done, jolt_task_finished, jolt_task_free,
+    jolt_task_holds_value, jolt_task_release, jolt_task_room, jolt_task_take, jolt_tasks_code,
+    jolt_tasks_run, jolt_time_sleep,
 };
 pub use test::{jolt_test_end, jolt_test_fail, jolt_test_start};

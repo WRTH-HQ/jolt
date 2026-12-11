@@ -8,6 +8,7 @@ mod array_method;
 mod bug;
 mod callback;
 mod conversion;
+mod coroutine;
 mod count;
 mod expression;
 mod failure;
@@ -21,6 +22,7 @@ mod optional;
 mod scope;
 mod statement;
 mod string;
+mod task;
 mod union;
 mod view;
 

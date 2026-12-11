@@ -91,9 +91,13 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<BasicValueEnum<'ctx>> {
         let (array, element) = self.element(ty);
         let mut values = Vec::new();
+        let so_far = self.held_so_far();
         for argument in args {
-            values.push(self.value(argument.value)?);
+            let value = self.value(argument.value)?;
+            self.hold(value, element);
+            values.push(value);
         }
+        self.used(so_far);
         if at_end {
             for value in values {
                 self.push(place, ty, value)?;
