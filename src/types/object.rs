@@ -1415,6 +1415,9 @@ impl Checker<'_> {
                     self.type_text(self.promises.awaited(promise))
                 )
             }
+            Type::Channel(channel) => {
+                format!("Channel<{}>", self.type_text(self.channels.sent(channel)))
+            }
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 inner if self.outcomes.of(inner).is_some() => format!("{}?", self.type_text(inner)),
                 Type::Union(union) => self.union_or_null_text(union),

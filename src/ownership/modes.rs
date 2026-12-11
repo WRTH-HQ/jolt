@@ -428,6 +428,11 @@ impl<'a> Modes<'a> {
         })
     }
 
+    /// Whether the variable `name` holds a channel.
+    pub(super) fn is_channel(&self, name: VariableId) -> bool {
+        matches!(self.types.variable(name), Type::Channel(_))
+    }
+
     /// Whether the variable `name` holds a view.
     pub(super) fn is_view(&self, name: VariableId) -> bool {
         matches!(self.types.variable(name), Type::View(..))

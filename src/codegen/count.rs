@@ -30,6 +30,9 @@ impl<'ctx> Generator<'ctx, '_> {
             // concurrency #tasks-cannot-outlive-their-owner
             // A promise is let go of by the one place that holds it.
             Type::Promise(_) => true,
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            // A channel is counted by every handle to it.
+            Type::Channel(_) => true,
             Type::Object(object) => {
                 let mut fields = self.types.fields(object).iter();
                 fields.any(|field| self.holds_counted(field.ty))
@@ -88,6 +91,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::StringSet(_)
             | Type::StringPos
             | Type::Promise(_)
+            | Type::Channel(_)
             | Type::Array(_) => Some(self.llvm_type(ty).const_zero()),
             Type::String => Some(self.string_constant("")?),
             Type::Optional(_) => Some(self.null(ty)),
@@ -195,6 +199,15 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.builder
                         .build_call(self.runtime.task_release, &[value.into()], "")?;
                 }
+                Ok(())
+            }
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            Type::Channel(_) => {
+                let change = match count {
+                    Count::OneMore => self.runtime.channel_retain,
+                    Count::OneFewer | Count::Ended => self.runtime.channel_release,
+                };
+                self.builder.build_call(change, &[value.into()], "")?;
                 Ok(())
             }
             // types #arrays-map-and-set

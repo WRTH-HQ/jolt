@@ -388,7 +388,7 @@ impl Lowering<'_> {
                 pattern,
                 iterable,
                 body,
-                ..
+                is_await,
             } => {
                 // A `Map` is gone through with a name for the key and
                 // one for the value.
@@ -401,7 +401,10 @@ impl Lowering<'_> {
                     }
                     _ => self.names.binding(*pattern).into_iter().collect(),
                 };
-                let borrowed = self.path(*iterable);
+                // concurrency #two-ways-for-tasks-to-exchange-data
+                // What a channel gives each round is the round's own, and
+                // no second name for anything.
+                let borrowed = self.path(*iterable).filter(|_| !is_await);
                 match borrowed {
                     Some(_) => self.place(*iterable),
                     None => self.value(*iterable),
@@ -917,6 +920,13 @@ impl Lowering<'_> {
             for argument in args {
                 self.taken(argument.value, Taker::Await);
             }
+            return;
+        }
+        // concurrency #two-ways-for-tasks-to-exchange-data
+        // A method of the library keeps what the type checker has found
+        // it to keep, as `send` keeps the value it is passed.
+        if self.effects.contains_key(callee) {
+            self.call(*callee, args);
             return;
         }
         let is_spawn = self.names.is_spawn(self.tree, *callee);

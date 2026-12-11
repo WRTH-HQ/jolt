@@ -61,6 +61,10 @@ impl<'ctx> Generator<'ctx, '_> {
             },
             Expr::Null => self.null(Type::Null),
             // objects #classes
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            Expr::New { args, .. } if matches!(self.types.of(id), Type::Channel(_)) => {
+                self.channel_made(id, args)?
+            }
             Expr::New { args, .. } => self.new_object(id, args)?,
             Expr::Member { .. } if self.types.static_value(id).is_some() => {
                 let constant = self.types.static_value(id);
@@ -620,6 +624,7 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Type::Function(_)
             | Type::Promise(_)
+            | Type::Channel(_)
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {
@@ -814,6 +819,12 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Expr::Member { object, .. } if self.types.is_same_key(id) => {
                 Ok(Some(self.same_key_called(*object, args[0].value)?))
+            }
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            Expr::Member { object, name, .. }
+                if matches!(self.types.of(*object), Type::Channel(_)) =>
+            {
+                self.channel_method(id, *object, *name, args)
             }
             // objects #classes
             // types #arrays-map-and-set

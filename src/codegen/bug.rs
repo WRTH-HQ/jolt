@@ -16,6 +16,7 @@ pub(super) enum Bug {
     InvalidPosition,
     InvalidBase,
     EmptyRace,
+    ClosedChannel,
 }
 
 impl Bug {
@@ -32,6 +33,7 @@ impl Bug {
             Self::InvalidPosition => "invalid-position",
             Self::InvalidBase => "invalid-base",
             Self::EmptyRace => "empty-race",
+            Self::ClosedChannel => "closed-channel",
         }
     }
 

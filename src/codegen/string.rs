@@ -738,6 +738,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::View(..)
             | Type::Function(_)
             | Type::Promise(_)
+            | Type::Channel(_)
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {

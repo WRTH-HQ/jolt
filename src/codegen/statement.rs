@@ -86,6 +86,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder.build_unconditional_branch(next)?;
             }
             // types #arrays-map-and-set
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            Stmt::ForOf {
+                is_await: true,
+                pattern,
+                iterable,
+                body,
+                ..
+            } => self.for_await(*pattern, *iterable, *body)?,
             Stmt::ForOf {
                 pattern,
                 iterable,

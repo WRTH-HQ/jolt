@@ -21,9 +21,10 @@ use crate::names::{Names, Together, VariableId};
 use crate::ownership::Ownership;
 use crate::source::SourceFile;
 use crate::syntax::{ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, Stmt, Tree};
-use crate::types::{Array, Callable, Type, Types};
+use crate::types::{Array, Callable, Channel, Type, Types};
 
 use super::callback::Holds;
+use super::channel::ChannelCode;
 use super::object::Lent;
 use super::spawn::Spawned;
 use super::task::{Held, Task};
@@ -139,6 +140,13 @@ pub(super) struct Runtime<'ctx> {
     pub task_release: FunctionValue<'ctx>,
     pub tasks_code: FunctionValue<'ctx>,
     pub tasks_group: FunctionValue<'ctx>,
+    pub channel_new: FunctionValue<'ctx>,
+    pub channel_retain: FunctionValue<'ctx>,
+    pub channel_release: FunctionValue<'ctx>,
+    pub channel_closed: FunctionValue<'ctx>,
+    pub channel_send: FunctionValue<'ctx>,
+    pub channel_receive: FunctionValue<'ctx>,
+    pub channel_close: FunctionValue<'ctx>,
     pub tasks_run: FunctionValue<'ctx>,
     pub hash_integer: FunctionValue<'ctx>,
     pub hash_number: FunctionValue<'ctx>,
@@ -323,6 +331,9 @@ pub(super) struct Generator<'ctx, 'p> {
     /// the group waits and what each of its tasks gives.
     // concurrency #starting-tasks
     pub groups: HashMap<(Together, Type), GroupCode<'ctx>>,
+    /// The functions the runtime calls for the channels of each type.
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    pub channels: HashMap<Channel, ChannelCode<'ctx>>,
     /// What the call of [`Self::awaited_call`] lent its task, for the
     /// `await` to end the loans once the task is done.
     pub lent_to_task: Vec<Lent<'ctx>>,
@@ -573,6 +584,44 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_tasks_code",
                 nothing.fn_type(&[pointer.into(), pointer.into()], false),
             ),
+            channel_new: declare(
+                "jolt_channel_new",
+                pointer.fn_type(
+                    &[
+                        size_type.into(),
+                        size_type.into(),
+                        pointer.into(),
+                        pointer.into(),
+                        pointer.into(),
+                        pointer.into(),
+                    ],
+                    false,
+                ),
+            ),
+            channel_retain: declare(
+                "jolt_channel_retain",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            channel_release: declare(
+                "jolt_channel_release",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            channel_closed: declare(
+                "jolt_channel_closed",
+                byte.fn_type(&[pointer.into()], false),
+            ),
+            channel_send: declare(
+                "jolt_channel_send",
+                pointer.fn_type(&[pointer.into(), pointer.into()], false),
+            ),
+            channel_receive: declare(
+                "jolt_channel_receive",
+                pointer.fn_type(&[pointer.into(), size_type.into()], false),
+            ),
+            channel_close: declare(
+                "jolt_channel_close",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
             tasks_group: declare(
                 "jolt_tasks_group",
                 pointer.fn_type(
@@ -747,6 +796,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             spawned: HashMap::new(),
             spawned_unwritten: Vec::new(),
             groups: HashMap::new(),
+            channels: HashMap::new(),
             held_arrays: HashMap::new(),
             equal_code: HashMap::new(),
             hash_code: HashMap::new(),
@@ -866,7 +916,9 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Null => self.context.bool_type().into(),
             // concurrency #starting-tasks
             // A promise is the address of the block of its task.
-            Type::Promise(_) => self.context.ptr_type(AddressSpace::default()).into(),
+            Type::Promise(_) | Type::Channel(_) => {
+                self.context.ptr_type(AddressSpace::default()).into()
+            }
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }

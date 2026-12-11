@@ -26,7 +26,8 @@ impl Checker<'_> {
             | Type::Union(_)
             | Type::Enum(_)
             | Type::Function(_)
-            | Type::Promise(_)) => Self::with_article(&self.type_text(ty)),
+            | Type::Promise(_)
+            | Type::Channel(_)) => Self::with_article(&self.type_text(ty)),
             ty => ty.described().to_owned(),
         }
     }

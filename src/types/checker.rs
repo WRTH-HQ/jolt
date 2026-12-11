@@ -16,6 +16,7 @@ use crate::syntax::{
 use super::array::Arrays;
 use super::bits::BitOperand;
 use super::callback::{Callables, FunctionType};
+use super::channel::Channels;
 use super::class::{Classes, Start};
 use super::cleanup;
 use super::enums::{EnumValue, Enums};
@@ -28,7 +29,7 @@ use super::optional::{self, Optionals};
 use super::promise::Promises;
 use super::result::Returns;
 use super::string_set::StringSets;
-use super::ty::{Array, Callable, Enum, Object, Optional, Promise, Type, Union, ViewKind};
+use super::ty::{Array, Callable, Channel, Enum, Object, Optional, Promise, Type, Union, ViewKind};
 use super::undecided::Decisions;
 use super::union::Unions;
 
@@ -82,6 +83,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         widened: HashSet::new(),
         callables: Callables::default(),
         promises: Promises::default(),
+        channels: Channels::default(),
         promise_arrays_used: HashSet::new(),
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
@@ -215,6 +217,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         enum_members: checker.enum_members,
         optionals: checker.optionals,
         promises: checker.promises,
+        channels: checker.channels,
         string_sets: checker.string_sets,
         unions: checker.unions,
         callables: checker.callables,
@@ -264,6 +267,7 @@ pub struct Types {
     enum_members: HashMap<ExprId, EnumValue>,
     optionals: Optionals,
     promises: Promises,
+    channels: Channels,
     string_sets: StringSets,
     unions: Unions,
     callables: Callables,
@@ -364,6 +368,20 @@ impl Types {
     /// The type an optional type adds `null` to.
     pub fn inner(&self, optional: Optional) -> Type {
         self.optionals.inner(optional)
+    }
+
+    /// The type of the values that go through a channel of the type
+    /// `channel`.
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    pub fn sent(&self, channel: Channel) -> Type {
+        self.channels.sent(channel)
+    }
+
+    /// What `receive` gives on a channel of the type `channel`: a value
+    /// that goes through it, or `null`.
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    pub fn received(&self, channel: Channel) -> Type {
+        self.channels.received(channel)
     }
 
     /// The type of the value a task gives, where `promise` is the type
@@ -829,6 +847,7 @@ pub(super) struct Checker<'t> {
     pub widened: HashSet<ExprId>,
     pub callables: Callables,
     pub promises: Promises,
+    pub channels: Channels,
     /// The expressions that give an array of promises where one may be
     /// used: where it is declared, grown or handed on to be waited for.
     // concurrency #tasks-cannot-outlive-their-owner

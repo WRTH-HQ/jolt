@@ -520,7 +520,10 @@ impl<'a> Tracker<'a> {
                 _ => sources.concat(),
             };
             let moved_at = self.tree.expr_span(moved.at);
-            let mut would_move = format!("this would move it {}", self.destination(&moved.into));
+            let mut would_move = format!(
+                "this would move it {}",
+                self.destination(modes, &moved.into)
+            );
             if moved.is_call_that_starts_task() {
                 would_move.push_str(", which no `await` waits for here");
             }
@@ -596,8 +599,13 @@ impl<'a> Tracker<'a> {
     }
 
     /// Where a move goes, as a message says it: "into `cache.latest`".
-    fn destination(&self, into: &Into) -> String {
+    fn destination(&self, modes: &Modes, into: &Into) -> String {
         match into {
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            Into::Place(place) if modes.is_channel(place.root) => {
+                let channel = self.path_text(&Path::variable(place.root));
+                format!("into the channel `{channel}`")
+            }
             Into::Place(place) => format!("into `{}`", self.path_text(place)),
             Into::Name(to, _) => format!("into `{}`", self.path_text(&Path::variable(*to))),
             Into::Object => "into a new object".to_owned(),
@@ -715,7 +723,7 @@ impl<'a> Tracker<'a> {
         let name = self.path_text(&Path::variable(moved.path.root));
         let gone = self.path_text(&moved.path);
         let whole = moved.path.fields.is_empty();
-        let into = self.destination(&moved.into);
+        let into = self.destination(modes, &moved.into);
         let awaited = matches!(moved.into, Into::Await);
         let message = match (whole, surely) {
             // concurrency #tasks-cannot-outlive-their-owner

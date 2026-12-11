@@ -37,6 +37,10 @@ impl Promises {
 
 impl Checker<'_> {
     /// The type of a promise whose task gives an `awaited`.
+    pub(super) fn promise_of(&mut self, awaited: Type) -> Type {
+        self.promise(awaited)
+    }
+
     fn promise(&mut self, awaited: Type) -> Type {
         match self.resolve(awaited) {
             Type::Error => Type::Error,
@@ -234,7 +238,7 @@ impl Checker<'_> {
 
     /// Reports an `await`, whose keyword is at `keyword`, that stands
     /// outside every `async` function.
-    fn await_in_async(&mut self, body: &Body, keyword: Span) {
+    pub(super) fn await_in_async(&mut self, body: &Body, keyword: Span) {
         let label = "only an `async` function can wait for a task".to_owned();
         let Some(function) = body.function else {
             self.diagnostics.push(Diagnostic::new(

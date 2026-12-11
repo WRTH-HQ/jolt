@@ -7,6 +7,7 @@ mod array;
 mod array_method;
 mod bug;
 mod callback;
+mod channel;
 mod conversion;
 mod coroutine;
 mod count;

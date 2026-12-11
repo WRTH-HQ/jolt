@@ -67,6 +67,8 @@ impl Checker<'_> {
                     GlobalType::Library if text == "Result" => return self.result_type(id),
                     // types #a-part-of-an-array-is-a-view
                     GlobalType::Library if text == "View" => return self.view_type(id),
+                    // concurrency #two-ways-for-tasks-to-exchange-data
+                    GlobalType::Library if text == "Channel" => return self.channel_type(id),
                     GlobalType::Never | GlobalType::Library => {
                         return self.unbuilt(span, &format!("`{text}`"));
                     }

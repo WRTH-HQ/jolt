@@ -358,6 +358,23 @@ impl Checker<'_> {
     pub(super) fn not_for_function(&mut self, what: &str, (id, ty): Side) -> bool {
         let callable = match self.resolve(ty) {
             Type::Function(callable) => callable,
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            Type::Channel(_) => {
+                let described = self.described(ty);
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        format!("a channel cannot be {what}, and this is {described}"),
+                        self.tree.expr_span(id),
+                        format!("this is {described}"),
+                    )
+                    .with_help(
+                        "a channel is a handle to a queue: `receive` gives the values in it"
+                            .to_owned(),
+                    ),
+                );
+                return true;
+            }
             // concurrency #starting-tasks
             Type::Promise(_) => {
                 let described = self.described(ty);
@@ -416,21 +433,29 @@ impl Checker<'_> {
     /// Whether a value of the type `ty` is a function or a promise, or
     /// holds one at any depth.
     pub(super) fn function_in(&self, ty: Type) -> bool {
+        self.not_compared_in(ty).is_some()
+    }
+
+    /// What a value of the type `ty` holds, at any depth, that has
+    /// nothing to compare: "a function", "a promise" or "a channel".
+    pub(super) fn not_compared_in(&self, ty: Type) -> Option<&'static str> {
         match self.resolve(ty) {
-            Type::Function(_) | Type::Promise(_) => true,
+            Type::Function(_) => Some("a function"),
+            Type::Promise(_) => Some("a promise"),
+            Type::Channel(_) => Some("a channel"),
             Type::Array(array) | Type::View(array, _) => {
-                self.function_in(self.arrays.element(array))
+                self.not_compared_in(self.arrays.element(array))
             }
             Type::Object(object) => {
                 let mut fields = self.objects.fields(object).iter();
-                fields.any(|field| self.function_in(field.ty))
+                fields.find_map(|field| self.not_compared_in(field.ty))
             }
-            Type::Optional(optional) => self.function_in(self.optionals.inner(optional)),
+            Type::Optional(optional) => self.not_compared_in(self.optionals.inner(optional)),
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
-                members.any(|&member| self.function_in(member))
+                members.find_map(|&member| self.not_compared_in(member))
             }
-            _ => false,
+            _ => None,
         }
     }
 

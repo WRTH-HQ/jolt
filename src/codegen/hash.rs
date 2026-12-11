@@ -100,6 +100,7 @@ impl<'ctx> Generator<'ctx, '_> {
             Type::Function(_)
             | Type::View(..)
             | Type::Promise(_)
+            | Type::Channel(_)
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {

@@ -320,6 +320,13 @@ impl Checker<'_> {
             unreachable!("a `new` is checked as one");
         };
 
+        // concurrency #two-ways-for-tasks-to-exchange-data
+        if self.names.definition(*callee) == Some(Definition::Global(Global::Library))
+            && matches!(self.tree.expr(*callee), Expr::Name(name) if self.tree.text(*name) == "Channel")
+        {
+            return self.channel_made(body, id, type_args, args);
+        }
+
         // objects #generics
         let generic = match self.names.definition(*callee) {
             Some(Definition::Item(class)) => match self.tree.stmt(class) {
@@ -750,6 +757,7 @@ impl Checker<'_> {
             | Type::Enum(_)
             | Type::Function(_)
             | Type::Promise(_)
+            | Type::Channel(_)
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -1396,6 +1404,11 @@ impl Checker<'_> {
                 optional: false,
             } => match self.method_call(body, id, (*object, *name), args, used) {
                 Some(ty) => ty,
+                // concurrency #two-ways-for-tasks-to-exchange-data
+                None if self.is_channel(*object) => {
+                    let method = self.channel_method_call(body, id, (*object, *name), callee, args);
+                    method.unwrap_or(Type::Error)
+                }
                 // types #arrays-map-and-set
                 None => {
                     match self.array_method_call(body, id, (*object, *name), (callee, used), args) {

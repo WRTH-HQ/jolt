@@ -202,7 +202,14 @@ impl Checker<'_> {
                 body: inner,
                 ..
             } => self.for_of(body, *pattern, *iterable, *inner),
-            Stmt::ForOf { .. } => self.unbuilt_statement(span, "for", "`for await` loops"),
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            Stmt::ForOf {
+                is_await: true,
+                pattern,
+                iterable,
+                body: inner,
+                ..
+            } => self.for_await(body, id, (*pattern, *iterable), *inner),
             Stmt::Switch { subject, cases } => self.switch(body, *subject, cases),
             Stmt::Import(_) => self.unbuilt_statement(span, "import", "imports"),
             Stmt::ExportList { .. } => self.unbuilt_statement(span, "export", "export lists"),

@@ -130,9 +130,11 @@ impl Checker<'_> {
             return Some("is a type parameter that extends nothing");
         }
         match asked {
-            BuiltIn::Equatable | BuiltIn::Hashable => self
-                .function_in(to)
-                .then_some("holds a function, which has nothing to compare"),
+            BuiltIn::Equatable | BuiltIn::Hashable => match self.not_compared_in(to)? {
+                "a promise" => Some("holds a promise, which has nothing to compare"),
+                "a channel" => Some("holds a channel, which has nothing to compare"),
+                _ => Some("holds a function, which has nothing to compare"),
+            },
             BuiltIn::Comparable => {
                 let ordered = self.resolve(to).is_number() || self.resolve(to) == Type::String;
                 (!ordered).then_some("is no number and no string, which `<` and `>` put in order")

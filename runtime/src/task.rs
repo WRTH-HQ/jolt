@@ -28,8 +28,13 @@ use std::time::{Duration, Instant};
 
 use crate::memory;
 
+mod channel;
 mod group;
 
+pub use channel::{
+    jolt_channel_close, jolt_channel_closed, jolt_channel_new, jolt_channel_receive,
+    jolt_channel_release, jolt_channel_retain, jolt_channel_send,
+};
 pub use group::jolt_tasks_group;
 
 /// What the compiled code keeps at the start of a coroutine's block.
@@ -76,6 +81,10 @@ enum Kind {
     Coroutine = 0,
     Timer = 1,
     Group = 2,
+    /// A value on its way into a channel.
+    Send = 3,
+    /// A value on its way out of a channel.
+    Receive = 4,
 }
 
 /// What goes on with a coroutine, and what ends it early: the compiled
@@ -235,7 +244,7 @@ pub unsafe extern "C" fn jolt_task_finished(task: *mut u8) {
     unsafe {
         match header(waiter).kind {
             Kind::Group => group::member_done(waiter),
-            Kind::Coroutine | Kind::Timer => {
+            Kind::Coroutine | Kind::Timer | Kind::Send | Kind::Receive => {
                 TASKS.with_borrow_mut(|tasks| tasks.ready.push_back(waiter));
             }
         }
@@ -290,6 +299,11 @@ pub unsafe extern "C" fn jolt_task_release(task: *mut u8) {
         Kind::Group => {
             // SAFETY: the caller promises a live task that it owns.
             unsafe { group::release(task) };
+            return;
+        }
+        Kind::Send | Kind::Receive => {
+            // SAFETY: as above.
+            unsafe { channel::release(task) };
             return;
         }
         Kind::Coroutine => {}

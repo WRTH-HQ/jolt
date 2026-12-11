@@ -306,7 +306,11 @@ impl Checker<'_> {
             let part = self.resolve(part);
             let has_text = !matches!(
                 part,
-                Type::Object(_) | Type::Optional(_) | Type::Null | Type::StringPos
+                Type::Object(_)
+                    | Type::Optional(_)
+                    | Type::Null
+                    | Type::StringPos
+                    | Type::Channel(_)
             );
             if has_text && !self.holds_object(part) {
                 continue;
