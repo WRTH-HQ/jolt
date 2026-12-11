@@ -265,6 +265,21 @@ impl<'ctx> Generator<'ctx, '_> {
         elements: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.of(id);
+        if let Type::Object(tuple) = ty {
+            let fields = self.types.fields(tuple).to_vec();
+            let mut made = self.object_type(tuple).get_undef();
+            let so_far = self.held_so_far();
+            for (index, (element, field)) in elements.iter().zip(&fields).enumerate() {
+                let value = self.value(element.value)?;
+                self.hold(value, field.ty);
+                let with_field =
+                    self.builder
+                        .build_insert_value(made, value, index as u32, "tuple")?;
+                made = with_field.into_struct_value();
+            }
+            self.used(so_far);
+            return Ok(made.into());
+        }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let place = self.room_of(pointer)?;
         self.builder.build_store(place, pointer.const_null())?;
@@ -390,6 +405,21 @@ impl<'ctx> Generator<'ctx, '_> {
         object: ExprId,
         index: ExprId,
     ) -> Built<Kept<'ctx>> {
+        if let Type::Object(tuple) = self.types.of(object) {
+            let crate::syntax::Expr::Number(symbol) = self.tree.expr(index) else {
+                unreachable!("the checker accepts only a literal index on a tuple");
+            };
+            let slot = crate::literal::whole(self.tree.text(*symbol))
+                .expect("the checker accepts only a whole-number index on a tuple")
+                as u32;
+            let field_ty = self.types.fields(tuple)[slot as usize].ty;
+            let (place, temporary) = self.object_place(object)?;
+            let struct_type = self.object_type(tuple);
+            let field = self
+                .builder
+                .build_struct_gep(struct_type, place, slot, "slot")?;
+            return Ok((field, field_ty, temporary));
+        }
         let (_, element) = self.element(self.types.of(object));
         // types #a-part-of-an-array-is-a-view
         if let Type::View(..) = self.types.of(object) {

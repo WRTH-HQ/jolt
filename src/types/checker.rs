@@ -355,6 +355,11 @@ impl Types {
         self.objects.fields(object)
     }
 
+    /// Whether `object` is a tuple type `[A, B]`.
+    pub fn is_tuple(&self, object: Object) -> bool {
+        self.objects.is_tuple(object)
+    }
+
     /// The type a value of an enum is stored as: a `number`, the integer
     /// type written for it, or the set of the strings of its members.
     pub fn kept_as(&self, of: Enum) -> Type {

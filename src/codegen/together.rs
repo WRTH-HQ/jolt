@@ -198,7 +198,9 @@ impl<'ctx> Generator<'ctx, '_> {
         each: Type,
         gives: Type,
     ) -> Built<GroupCode<'ctx>> {
-        if let Some(&code) = self.groups.get(&(together, each)) {
+        let is_tuple = matches!(gives, Type::Object(object) if self.types.is_tuple(object));
+        let key = (together, if is_tuple { gives } else { each });
+        if let Some(&code) = self.groups.get(&key) {
             return Ok(code);
         }
         let outside = self.builder.get_insert_block();
@@ -233,7 +235,7 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_return(None)?;
 
         let failed = match (together, self.types.outcome(each)) {
-            (Together::All, Some(outcome)) => {
+            (Together::All, Some(outcome)) if !is_tuple => {
                 let ty = self.context.i8_type().fn_type(&[pointer.into()], false);
                 let failed =
                     self.module
@@ -285,7 +287,7 @@ impl<'ctx> Generator<'ctx, '_> {
             finish,
             let_go,
         };
-        self.groups.insert((together, each), code);
+        self.groups.insert(key, code);
         Ok(code)
     }
 
@@ -317,6 +319,23 @@ impl<'ctx> Generator<'ctx, '_> {
         each: Type,
         gives: Type,
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        if let Type::Object(tuple) = gives
+            && self.types.is_tuple(tuple)
+        {
+            let fields = self.types.fields(tuple).to_vec();
+            let mut made = self.object_type(tuple).get_undef();
+            for (index, field) in fields.into_iter().enumerate() {
+                let at = self.size_type.const_int(index as u64, false);
+                let value = self
+                    .given_by_member(members, at, field.ty)?
+                    .expect("each tuple promise yields a value");
+                let inserted =
+                    self.builder
+                        .build_insert_value(made, value, index as u32, "slot")?;
+                made = inserted.into_struct_value();
+            }
+            return Ok(Some(made.into()));
+        }
         let function = self.function();
         let (Some(sides), Some(made)) = (self.types.outcome(each), self.types.outcome(gives))
         else {

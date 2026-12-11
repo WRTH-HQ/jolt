@@ -385,7 +385,22 @@ impl Checker<'_> {
         };
         let gives = match self.names.waited_together(self.tree, callee, args) {
             Some((_, [])) => return self.unbuilt(span, "waiting for no tasks"),
-            Some((_, tasks)) => self.tasks_give(body, id, name, tasks),
+            Some((_, tasks)) => {
+                if together == Together::All {
+                    match self.tasks_give_or_tuple(body, id, name, tasks) {
+                        Some(Ok(same)) => Some(same),
+                        Some(Err(tuple)) => {
+                            if self.has_cleanup(tuple) {
+                                return self.unbuilt(span, "a tuple of objects with a cleanup");
+                            }
+                            return self.promise(tuple);
+                        }
+                        None => None,
+                    }
+                } else {
+                    self.tasks_give(body, id, name, tasks)
+                }
+            }
             None => match args {
                 [array] if !array.spread => self.tasks_in_array(body, id, name, array.value),
                 _ => {
@@ -557,6 +572,68 @@ impl Checker<'_> {
             }
         }
         first.filter(|_| fits).map(|(gives, _)| gives)
+    }
+
+    fn tasks_give_or_tuple(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        name: &str,
+        tasks: &[Argument],
+    ) -> Option<Result<Type, Type>> {
+        let lends = self.awaited_calls.contains(&id);
+        let mut awaited = Vec::with_capacity(tasks.len());
+        let mut fits = true;
+        for task in tasks {
+            let at = self.tree.expr_span(task.value);
+            if task.spread {
+                self.unbuilt(at, "promises spread from an array");
+                fits = false;
+                continue;
+            }
+            if lends && matches!(self.tree.expr(task.value), Expr::Call { .. }) {
+                self.awaited_calls.insert(task.value);
+            }
+            let found = self.value(body, task.value);
+            match self.resolve(found) {
+                Type::Error => fits = false,
+                Type::Promise(promise) => {
+                    awaited.push((self.resolve(self.promises.awaited(promise)), at));
+                }
+                found => {
+                    fits = false;
+                    let found = self.described(found);
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::TypeMismatch,
+                        format!("`{name}` waits for promises, and this is {found}"),
+                        at,
+                        "expected a promise".to_owned(),
+                    ));
+                }
+            }
+        }
+        if !fits || awaited.is_empty() {
+            return None;
+        }
+        let first = awaited[0].0;
+        if awaited.iter().all(|&(ty, _)| ty == first) {
+            return Some(Ok(first));
+        }
+        for &(ty, at) in &awaited {
+            if ty == Type::Void {
+                self.unbuilt(at, "`Promise.all` mixing `Promise<void>` with other types");
+                return None;
+            }
+            if self.outcomes.of(ty).is_some() {
+                self.unbuilt(
+                    at,
+                    "`Promise.all` mixing `Result` promises of different types",
+                );
+                return None;
+            }
+        }
+        let types: Vec<Type> = awaited.into_iter().map(|(ty, _)| ty).collect();
+        Some(Err(self.tuple_of(&types)))
     }
 
     /// The type of `timeout(args)`, the call `id` of the function of

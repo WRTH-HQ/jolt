@@ -87,7 +87,11 @@ impl Checker<'_> {
             return None;
         }
         let compared = self.without_null(compared);
-        matches!(self.resolve(compared), Type::Array(_)).then_some(compared)
+        let is_tuple = matches!(
+            self.resolve(compared),
+            Type::Object(object) if self.objects.is_tuple(object)
+        );
+        (matches!(self.resolve(compared), Type::Array(_)) || is_tuple).then_some(compared)
     }
 
     pub(super) fn array_type(&mut self, element: TypeId) -> Type {
@@ -111,6 +115,11 @@ impl Checker<'_> {
     ) -> Type {
         let span = self.tree.expr_span(id);
         let expected = expected.map(|expected| self.without_null(expected));
+        if let Some(Type::Object(tuple)) = expected.map(|expected| self.resolve(expected))
+            && self.objects.is_tuple(tuple)
+        {
+            return self.tuple_written(body, span, elements, tuple);
+        }
         let mut holds = expected.and_then(|expected| self.element_of(expected));
         let Some(first) = elements.first() else {
             return match holds {
@@ -226,6 +235,47 @@ impl Checker<'_> {
         Some(element)
     }
 
+    fn tuple_written(
+        &mut self,
+        body: &mut Body,
+        span: Span,
+        elements: &[Argument],
+        tuple: crate::types::Object,
+    ) -> Type {
+        let fields = self.objects.fields(tuple).to_vec();
+        let described = self.described(Type::Object(tuple));
+        if elements.len() != fields.len() {
+            for element in elements {
+                self.value(body, element.value);
+            }
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!(
+                    "{described} has {} elements, and this has {}",
+                    fields.len(),
+                    elements.len()
+                ),
+                span,
+                format!("expected {} elements", fields.len()),
+            ));
+            return Type::Error;
+        }
+        for (index, (element, field)) in elements.iter().zip(&fields).enumerate() {
+            if element.spread {
+                self.value(body, element.value);
+                self.unbuilt(self.tree.expr_span(element.value), "spreading into a tuple");
+                continue;
+            }
+            let fits = self.expect(body, element.value, field.ty, |want| {
+                (span, format!("element {index} of {described} is {want}"))
+            });
+            if fits {
+                self.takes(element.value, field.ty, Taker::Place);
+            }
+        }
+        Type::Object(tuple)
+    }
+
     pub(super) fn indexed(
         &mut self,
         body: &mut Body,
@@ -235,6 +285,15 @@ impl Checker<'_> {
     ) -> Type {
         let span = self.tree.expr_span(id);
         let found = self.expr(body, object);
+        if let Type::Object(tuple) = self.resolve(found)
+            && self.objects.is_tuple(tuple)
+        {
+            let Some(slot) = self.tuple_index(body, tuple, index) else {
+                return Type::Error;
+            };
+            let ty = self.objects.fields(tuple)[slot].ty;
+            return self.narrowed(body, id, ty);
+        }
         let element = self.elements_of(found);
         self.array_index(body, index);
         // types #a-part-of-an-array-is-a-view

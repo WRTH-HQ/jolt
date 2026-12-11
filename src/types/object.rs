@@ -76,8 +76,8 @@ impl fmt::Display for Always {
 #[derive(Debug, Default)]
 pub struct Objects {
     shapes: Vec<Shape>,
-    /// Each type by its fields, sorted by name.
-    by_fields: HashMap<Vec<Field>, Object>,
+    /// Each type by `(is_tuple, fields)`, sorted by name for plain objects.
+    by_fields: HashMap<(bool, Vec<Field>), Object>,
 }
 
 #[derive(Debug)]
@@ -85,6 +85,7 @@ struct Shape {
     fields: Vec<Field>,
     listed: Listed,
     name: Option<Symbol>,
+    is_tuple: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,7 +98,7 @@ impl Objects {
     pub(super) fn intern(&mut self, fields: Vec<Field>, listed: Listed) -> Object {
         let mut sorted = fields.clone();
         sorted.sort_by_key(|field| field.name);
-        if let Some(&object) = self.by_fields.get(&sorted) {
+        if let Some(&object) = self.by_fields.get(&(false, sorted.clone())) {
             let shape = &mut self.shapes[object.index()];
             if listed < shape.listed {
                 shape.fields = fields;
@@ -110,9 +111,29 @@ impl Objects {
             fields,
             listed,
             name: None,
+            is_tuple: false,
         });
-        self.by_fields.insert(sorted, object);
+        self.by_fields.insert((false, sorted), object);
         object
+    }
+
+    pub(super) fn intern_tuple(&mut self, fields: Vec<Field>) -> Object {
+        if let Some(&object) = self.by_fields.get(&(true, fields.clone())) {
+            return object;
+        }
+        let object = Object::new(self.shapes.len());
+        self.shapes.push(Shape {
+            fields: fields.clone(),
+            listed: Listed::Type(0),
+            name: None,
+            is_tuple: true,
+        });
+        self.by_fields.insert((true, fields), object);
+        object
+    }
+
+    pub(super) fn is_tuple(&self, object: Object) -> bool {
+        self.shapes[object.index()].is_tuple
     }
 
     pub(super) fn listed(&mut self, fields: Vec<Field>, at: u32) -> Object {
@@ -125,6 +146,7 @@ impl Objects {
             fields,
             listed: Listed::Type(0),
             name: Some(name),
+            is_tuple: false,
         });
         object
     }
@@ -474,7 +496,7 @@ impl Checker<'_> {
         let found = self.value(body, value);
         let found = self.resolve(found);
         let source = match found {
-            Type::Object(object) => object,
+            Type::Object(object) if !self.objects.is_tuple(object) => object,
             Type::Error => {
                 *known = false;
                 return;
@@ -859,6 +881,29 @@ impl Checker<'_> {
             }
             return self.array_member(ty, name);
         }
+        if let Type::Object(tuple) = self.resolve(ty)
+            && self.objects.is_tuple(tuple)
+        {
+            if self.tree.text(name.symbol) == "length" {
+                return Type::Number;
+            }
+            let text = self.tree.text(name.symbol);
+            let described = self.described(ty);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::UnknownMember,
+                    format!("{described} has no field `{text}`"),
+                    name.span,
+                    format!("not a field of {described}"),
+                )
+                .with_help(
+                    "read a tuple element by its number, as in `pair[0]`, or take it apart with \
+                     `const [a, b] = pair`"
+                        .to_owned(),
+                ),
+            );
+            return Type::Error;
+        }
         // types #strings
         if self.used_as_string(object, ty) {
             return self.string_member(name);
@@ -1011,7 +1056,10 @@ impl Checker<'_> {
         };
         // Nothing but an object of a class is one, whatever fields it has.
         // And an object of a class is passed whole for an interface.
-        if self.is_made_by_class(expected) {
+        if self.is_made_by_class(expected)
+            || self.objects.is_tuple(found)
+            || self.objects.is_tuple(expected)
+        {
             return false;
         }
         // A field that always holds one value can be read as any value of
@@ -1537,8 +1585,83 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn tuple_type(&mut self, members: &[TypeId]) -> Type {
+        let mut types = Vec::with_capacity(members.len());
+        for &member in members {
+            let span = self.tree.type_span(member);
+            let ty = match self.written_type(member) {
+                Type::Void => self.no_value_type(span),
+                ty => ty,
+            };
+            types.push(ty);
+        }
+        self.tuple_of(&types)
+    }
+
+    pub(super) fn tuple_of(&mut self, elements: &[Type]) -> Type {
+        let fields: Vec<Field> = elements
+            .iter()
+            .enumerate()
+            .map(|(index, &ty)| Field {
+                name: self.tree.tuple_slot(index),
+                ty: self.resolve(ty),
+                readonly: false,
+                always: None,
+            })
+            .collect();
+        Type::Object(self.objects.intern_tuple(fields))
+    }
+
+    pub(super) fn tuple_index(
+        &mut self,
+        body: &mut Body,
+        tuple: Object,
+        index: ExprId,
+    ) -> Option<usize> {
+        let span = self.tree.expr_span(index);
+        let len = self.objects.fields(tuple).len();
+        let described = self.described(Type::Object(tuple));
+        let Expr::Number(symbol) = self.tree.expr(index) else {
+            self.value(body, index);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::InvalidOperand,
+                    "a tuple element is read by a whole-number literal, not this".to_owned(),
+                    span,
+                    "not a whole-number literal".to_owned(),
+                )
+                .with_help("write a literal index like `0` or `1`".to_owned()),
+            );
+            return None;
+        };
+        let text = self.tree.text(*symbol);
+        self.exprs.insert(index, Type::Number);
+        let Some(whole) = literal::whole(text).and_then(|n| usize::try_from(n).ok()) else {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!("`{text}` is not a valid index for {described}"),
+                span,
+                "expected a whole number from 0".to_owned(),
+            ));
+            return None;
+        };
+        if whole >= len {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!("{described} has {len} elements, so index `{whole}` is out of range"),
+                span,
+                format!("only indices 0 to {} exist", len.saturating_sub(1)),
+            ));
+            return None;
+        }
+        Some(whole)
+    }
+
     pub(super) fn object_described(&self, object: Object) -> String {
         let shape = &self.objects.shapes[object.index()];
+        if shape.is_tuple {
+            return format!("a tuple `{}`", self.type_text(Type::Object(object)));
+        }
         match shape.name {
             Some(_) => Self::with_article(&self.type_text(Type::Object(object))),
             None => format!("an object `{}`", self.type_text(Type::Object(object))),
@@ -1632,6 +1755,14 @@ impl Checker<'_> {
             Type::Error => "?".to_owned(),
             Type::Object(object) => {
                 let shape = &self.objects.shapes[object.index()];
+                if shape.is_tuple {
+                    let parts: Vec<String> = shape
+                        .fields
+                        .iter()
+                        .map(|field| self.type_text(field.ty))
+                        .collect();
+                    return format!("[{}]", parts.join(", "));
+                }
                 if let (Some(name), Some((_, args))) = (shape.name, self.class_args.get(&object)) {
                     let args: Vec<String> = args.iter().map(|&arg| self.type_text(arg)).collect();
                     return format!("{}<{}>", self.tree.text(name), args.join(", "));

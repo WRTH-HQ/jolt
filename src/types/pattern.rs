@@ -101,7 +101,7 @@ impl Checker<'_> {
             }
             Pattern::Object { fields, rest } => {
                 let object = match source_ty {
-                    Type::Object(object) => object,
+                    Type::Object(object) if !self.objects.is_tuple(object) => object,
                     Type::Error => {
                         self.bind_pattern_error(pattern);
                         return;
@@ -209,6 +209,47 @@ impl Checker<'_> {
                 }
             }
             Pattern::Array { elements, rest } => {
+                if let Type::Object(tuple) = source_ty
+                    && self.objects.is_tuple(tuple)
+                {
+                    let fields = self.objects.fields(tuple).to_vec();
+                    if elements.len() > fields.len() {
+                        let described = self.described(source_ty);
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::TypeMismatch,
+                            format!(
+                                "{described} has {} elements, and this pattern asks for {}",
+                                fields.len(),
+                                elements.len()
+                            ),
+                            span,
+                            format!("only {} elements exist", fields.len()),
+                        ));
+                        self.bind_pattern_error(pattern);
+                        return;
+                    }
+                    for (index, maybe_elem) in elements.iter().enumerate() {
+                        let Some(element) = maybe_elem else {
+                            continue;
+                        };
+                        let elem_span = self.tree.pattern_span(element.pattern);
+                        let slot_ty = self.resolve(fields[index].ty);
+                        let bound_ty = match element.default {
+                            Some(default_expr) => {
+                                self.default_value(body, elem_span, slot_ty, default_expr, false)
+                            }
+                            None => slot_ty,
+                        };
+                        self.check_pattern(body, element.pattern, bound_ty, allow_cleanup_move);
+                    }
+                    if let Some(rest_pattern) = rest {
+                        let rest_types: Vec<Type> =
+                            fields[elements.len()..].iter().map(|f| f.ty).collect();
+                        let rest_ty = self.tuple_of(&rest_types);
+                        self.check_pattern(body, *rest_pattern, rest_ty, allow_cleanup_move);
+                    }
+                    return;
+                }
                 if let Type::View(_, ViewKind::Picks) = source_ty {
                     self.not_of_lazy_view(span, "elements to take apart");
                     self.bind_pattern_error(pattern);
@@ -225,8 +266,8 @@ impl Checker<'_> {
                         self.diagnostics.push(Diagnostic::new(
                             ErrorName::InvalidOperand,
                             format!(
-                                "only an array can be taken apart with `[ ... ]`, and this is \
-                                 {described}"
+                                "only an array or tuple can be taken apart with `[ ... ]`, and \
+                                 this is {described}"
                             ),
                             span,
                             format!("this is {described}"),
@@ -392,6 +433,22 @@ impl Checker<'_> {
                 taken_in_fields || taken_in_rest
             }
             Pattern::Array { elements, rest } => {
+                if let Type::Object(tuple) = source_ty
+                    && self.objects.is_tuple(tuple)
+                {
+                    let fields = self.objects.fields(tuple);
+                    let taken_in_elems = elements.iter().enumerate().any(|(idx, maybe_elem)| {
+                        let (Some(elem), Some(field)) = (maybe_elem, fields.get(idx)) else {
+                            return false;
+                        };
+                        self.pattern_takes_object(elem.pattern, field.ty)
+                    });
+                    let taken_in_rest = rest.is_some()
+                        && fields
+                            .get(elements.len()..)
+                            .is_some_and(|tail| tail.iter().any(|f| self.holds_object(f.ty)));
+                    return taken_in_elems || taken_in_rest;
+                }
                 let Some(elem_ty) = self.elements_of(source_ty) else {
                     return false;
                 };

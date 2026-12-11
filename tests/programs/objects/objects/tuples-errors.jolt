@@ -1,0 +1,66 @@
+// objects #objects: tuple type errors
+
+type Pair = [string, number];
+
+function makePair(): Pair {
+  return ["a", 1];
+}
+
+function caseWrongLength() {
+  // error: type-mismatch
+  const p: Pair = ["a", 1, true];
+  console.log(p);
+}
+
+function caseWrongElementType() {
+  // error: type-mismatch
+  const p: Pair = [1, 2];
+  console.log(p);
+}
+
+function caseIndexOutOfRange() {
+  const p: Pair = ["a", 1];
+  // error: invalid-operand
+  console.log(p[2]);
+}
+
+function caseDynamicIndex() {
+  const p: Pair = ["a", 1];
+  const i = 0;
+  // error: invalid-operand
+  console.log(p[i]);
+}
+
+function caseUnknownField() {
+  const p: Pair = ["a", 1];
+  // error: unknown-member
+  console.log(p.foo);
+}
+
+function caseDestructureTooMany() {
+  const p: Pair = ["a", 1];
+  // error: type-mismatch
+  const [a, b, c] = p;
+  console.log(a, b, c);
+}
+
+function caseObjectDestructureTuple() {
+  const p: Pair = ["a", 1];
+  // error: invalid-operand
+  const { x } = p;
+  console.log(x);
+}
+
+function caseSpreadTupleIntoObject() {
+  const p: Pair = ["a", 1];
+  // error: invalid-operand
+  const o = { ...p };
+  console.log(o);
+}
+
+function caseAssignUnnamedTuple() {
+  // error: not-assignable
+  makePair()[0] = "b";
+}
+
+function main() {}

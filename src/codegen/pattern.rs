@@ -271,6 +271,65 @@ impl<'ctx> Generator<'ctx, '_> {
                 Ok(())
             }
             Pattern::Array { elements, rest } => {
+                if let Type::Object(tuple) = source_ty {
+                    let struct_val = value.into_struct_value();
+                    let all_fields = self.types.fields(tuple).to_vec();
+                    for (index, maybe_elem) in elements.iter().enumerate() {
+                        let field_ty = all_fields[index].ty;
+                        let extracted =
+                            self.builder
+                                .build_extract_value(struct_val, index as u32, "slot")?;
+                        let Some(elem) = maybe_elem else {
+                            if self.is_held(field_ty) {
+                                self.release(extracted, field_ty)?;
+                            }
+                            continue;
+                        };
+                        let (bound_val, bound_ty) = match elem.default {
+                            Some(default_expr) => {
+                                self.apply_optional_default(extracted, field_ty, default_expr)?
+                            }
+                            None => (extracted, field_ty),
+                        };
+                        self.bind_pattern_from_value(elem.pattern, bound_val, bound_ty)?;
+                    }
+                    if let Some(rest_pattern) = rest {
+                        let rest_ty = self.rest_tuple_type(*rest_pattern);
+                        let Type::Object(rest_obj) = rest_ty else {
+                            unreachable!("the checker gives a tuple rest a tuple type");
+                        };
+                        let mut rest_val = self.object_type(rest_obj).get_undef();
+                        for (dst_idx, src_idx) in (elements.len()..all_fields.len()).enumerate() {
+                            let extracted = self.builder.build_extract_value(
+                                struct_val,
+                                src_idx as u32,
+                                "rest",
+                            )?;
+                            let inserted = self.builder.build_insert_value(
+                                rest_val,
+                                extracted,
+                                dst_idx as u32,
+                                "rest",
+                            )?;
+                            rest_val = inserted.into_struct_value();
+                        }
+                        self.bind_pattern_from_value(*rest_pattern, rest_val.into(), rest_ty)?;
+                    } else {
+                        for (src_idx, src_field) in
+                            all_fields.iter().enumerate().skip(elements.len())
+                        {
+                            if self.is_held(src_field.ty) {
+                                let unused = self.builder.build_extract_value(
+                                    struct_val,
+                                    src_idx as u32,
+                                    "unused",
+                                )?;
+                                self.release(unused, src_field.ty)?;
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
                 let (_, elem_ty) = self.element(source_ty);
                 let (first_ptr, length) = self.run_of(value, source_ty)?;
                 let elem_llvm = self.llvm_type(elem_ty);
@@ -428,6 +487,34 @@ impl<'ctx> Generator<'ctx, '_> {
                 elements,
                 rest: None,
             } => {
+                if let Type::Object(tuple) = source_ty {
+                    let struct_type = self.object_type(tuple);
+                    let all_fields = self.types.fields(tuple).to_vec();
+                    for (index, maybe_elem) in elements.iter().enumerate() {
+                        let Some(elem) = maybe_elem else {
+                            continue;
+                        };
+                        let field_ty = all_fields[index].ty;
+                        let slot = self.builder.build_struct_gep(
+                            struct_type,
+                            place,
+                            index as u32,
+                            "slot",
+                        )?;
+                        if let Some(default_expr) = elem.default {
+                            let held =
+                                self.builder
+                                    .build_load(self.llvm_type(field_ty), slot, "held")?;
+                            self.retain(held, field_ty)?;
+                            let (bound_val, bound_ty) =
+                                self.apply_optional_default(held, field_ty, default_expr)?;
+                            self.bind_pattern_from_value(elem.pattern, bound_val, bound_ty)?;
+                        } else {
+                            self.bind_pattern_from_place(elem.pattern, slot, field_ty)?;
+                        }
+                    }
+                    return Ok(());
+                }
                 let (_, elem_ty) = self.element(source_ty);
                 let llvm = self.llvm_type(source_ty);
                 let arr_val = self.builder.build_load(llvm, place, "array")?;
@@ -478,6 +565,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.bind_pattern_from_value(pattern, value, source_ty)
             }
         }
+    }
+
+    fn rest_tuple_type(&self, rest_pattern: PatternId) -> Type {
+        self.names
+            .binding(rest_pattern)
+            .map(|var| self.types.variable(var))
+            .expect("the checker binds the tuple rest pattern")
     }
 
     fn rest_array_type(&self, rest_pattern: PatternId, source_ty: Type) -> Type {

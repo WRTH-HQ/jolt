@@ -1,0 +1,35 @@
+// ownership #2: tuple ownership and borrow checks
+
+function caseWholeTupleMoves() {
+  const pair: [string, number] = ["ada", 36];
+  const moved = pair;
+  console.log(moved[0]);
+  // error: used-after-move
+  console.log(pair[0]);
+}
+
+function caseTupleBorrowConflict() {
+  const pair: [string[], number] = [["a"], 1];
+  const [tags] = pair;
+  // error: borrowed-while-changed
+  pair[0].push("b");
+  console.log(tags);
+}
+
+function caseLetMovesTuple() {
+  const pair: [string[], number] = [["a"], 1];
+  let [tags, n] = pair;
+  console.log(tags, n);
+  // error: used-after-move
+  console.log(pair[1]);
+}
+
+function caseRestMovesTuple() {
+  const triple: [number, string[], string] = [1, ["a"], "ok"];
+  const [n, ...rest] = triple;
+  console.log(n, rest);
+  // error: used-after-move
+  console.log(triple[0]);
+}
+
+function main() {}

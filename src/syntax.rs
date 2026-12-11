@@ -336,6 +336,14 @@ impl Tree {
         [self.symbol_ids["[key]"], self.symbol_ids["[value]"]]
     }
 
+    pub fn tuple_slot(&self, index: usize) -> Symbol {
+        let key = format!("[{index}]");
+        self.symbol_ids
+            .get(&key)
+            .copied()
+            .unwrap_or_else(|| self.element())
+    }
+
     pub(crate) fn add_expr(&mut self, expr: Expr, span: Span) -> ExprId {
         ExprId(self.exprs.add(expr, span))
     }
@@ -475,6 +483,9 @@ impl Tree {
     pub(crate) fn set_root(&mut self, root: Vec<StmtId>, comments: Vec<Span>) {
         for word in ["this", "ok", "value", "error", "[…]", "[key]", "[value]"] {
             self.intern(word);
+        }
+        for index in 0..16 {
+            self.intern(&format!("[{index}]"));
         }
         self.root = root;
         self.comments = comments;

@@ -1,0 +1,87 @@
+// objects #objects: tuple types, literals, indexing, destructuring, and mixed Promise.all
+
+type User = { name: string; age: number };
+type Pair = [string, number];
+
+function swap(p: Pair): [number, string] {
+  return [p[1], p[0]];
+}
+
+function makeTriple(): [string, number, boolean] {
+  return ["ok-" + 1, 42, true];
+}
+
+async function fetchUser(name: string): Promise<User> {
+  return { name: name + "-fetched", age: 30 };
+}
+
+async function fetchCount(n: number): Promise<number> {
+  return n * 10;
+}
+
+async function main() {
+  const pair: Pair = ["ada", 36];
+  // prints: ["ada", 36] 2
+  console.log(pair, pair.length);
+  // prints: ada 36
+  console.log(pair[0], pair[1]);
+  // prints: true false
+  console.log(pair === ["ada", 36], pair === ["bob", 36]);
+
+  const swapped = swap(pair);
+  // prints: [36, "ada"]
+  console.log(swapped);
+
+  const mutPair: Pair = ["first-" + 1, 10];
+  mutPair[0] = "second-" + 2;
+  mutPair[1] = 20;
+  // prints: ["second-2", 20]
+  console.log(mutPair);
+
+  const copy = mutPair.clone();
+  copy[1] = 99;
+  // prints: 20 99
+  console.log(mutPair[1], copy[1]);
+
+  const [name, age] = pair;
+  // prints: ada 36 ada
+  console.log(name, age, pair[0]);
+
+  const [first, , flag] = makeTriple();
+  // prints: ok-1 true
+  console.log(first, flag);
+
+  const [head, ...rest] = makeTriple();
+  // prints: ok-1 [42, true]
+  console.log(head, rest);
+
+  const optTuple: [string?, number] = [null, 5];
+  const [label = "default", count] = optTuple;
+  // prints: default 5
+  console.log(label, count);
+
+  const pairs: Pair[] = [["a", 1], ["b", 2]];
+  for (const [k, v] of pairs) {
+    console.log(k, v);
+  }
+  // prints: a 1
+  // prints: b 2
+
+  const grid = new Map<[number, number], string>();
+  grid.set([1, 2], "spot-" + 1);
+  // prints: spot-1
+  console.log(grid.get([1, 2]));
+
+  const nested: [[number, number], string] = [[3, 4], "origin"];
+  const [[nx, ny], tag] = nested;
+  // prints: 3 4 origin
+  console.log(nx, ny, tag);
+
+  const [user, total] = await Promise.all([fetchUser("ada"), fetchCount(4)]);
+  // prints: ada-fetched 30 40
+  console.log(user.name, user.age, total);
+
+  const both = await Promise.all([fetchCount(2), fetchUser("bob")]);
+  // prints: [20, { name: "bob-fetched", age: 30 }]
+  console.log(both);
+}

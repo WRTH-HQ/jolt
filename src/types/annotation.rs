@@ -88,7 +88,7 @@ impl Checker<'_> {
                 "types that are one number or one `boolean`"
             }
             syntax::Type::Object(members) => return self.object_type(members),
-            syntax::Type::Tuple(_) => "tuples",
+            syntax::Type::Tuple(members) => return self.tuple_type(members),
             // types #arrays-map-and-set
             syntax::Type::Array(element) => return self.array_type(*element),
             syntax::Type::FixedArray { .. } => "fixed-size arrays",

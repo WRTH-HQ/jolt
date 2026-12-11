@@ -240,6 +240,18 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Member { object, .. } if matches!(self.types.of(*object), Type::View(..)) => {
                 self.view_length(*object)?
             }
+            Expr::Member { object, name, .. }
+                if matches!(self.types.of(*object), Type::Object(tuple) if self.types.is_tuple(tuple))
+                    && self.tree.text(name.symbol) == "length" =>
+            {
+                let Type::Object(tuple) = self.types.of(*object) else {
+                    unreachable!();
+                };
+                let len = self.types.fields(tuple).len() as f64;
+                let (_, temporary) = self.object_place(*object)?;
+                self.release_temporary(temporary)?;
+                self.context.f64_type().const_float(len).into()
+            }
             // types #strings
             Expr::Member { object, name, .. } if self.types.used_as(*object) == Type::String => {
                 self.string_member(*object, *name)?

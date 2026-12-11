@@ -980,6 +980,22 @@ impl Checker<'_> {
                 optional: false,
             } => {
                 let found = self.expr(body, *object);
+                if let Type::Object(tuple) = self.resolve(found)
+                    && self.objects.is_tuple(tuple)
+                {
+                    let Some(slot) = self.tuple_index(body, tuple, *index) else {
+                        return (Type::Error, None);
+                    };
+                    if !self.is_place(*object) && self.borrowed_call_in(*object).is_none() {
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::NotAssignable,
+                            "an element of a tuple that has no name cannot be assigned".to_owned(),
+                            self.tree.expr_span(*object),
+                            "nothing holds this tuple, so the change would be lost".to_owned(),
+                        ));
+                    }
+                    return (self.objects.fields(tuple)[slot].ty, None);
+                }
                 self.array_index(body, *index);
                 let mut element = self.element_of(found);
                 if let Type::View(_, writes) = self.resolve(found) {

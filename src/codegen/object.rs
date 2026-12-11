@@ -810,6 +810,18 @@ impl<'ctx> Generator<'ctx, '_> {
             Type::Object(object) if self.types.is_map(object).is_some() => {
                 self.show_collection(shown, value, object)
             }
+            Type::Object(object) if self.types.is_tuple(object) => {
+                tell(self, self.runtime.shown_open_array)?;
+                let fields = self.types.fields(object).to_vec();
+                let struct_val = value.into_struct_value();
+                for (index, field) in fields.into_iter().enumerate() {
+                    let inside =
+                        self.builder
+                            .build_extract_value(struct_val, index as u32, "inside")?;
+                    self.show(shown, inside, field.ty)?;
+                }
+                tell(self, self.runtime.shown_close)
+            }
             Type::Object(object) => {
                 let fields = self.types.fields(object).to_vec();
                 // An object of a class is written with the name of its
