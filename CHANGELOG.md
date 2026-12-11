@@ -3,6 +3,29 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.4
+
+`Promise.all`, `Promise.allSettled`, `Promise.race` and `timeout` run:
+several tasks, written in the call, are waited for at once, and the ones
+still going when the answer is there are ended. Awaited where they are
+written, such tasks borrow what they are passed, and the new compile error
+`changed-by-tasks` keeps two of them from changing what the other uses. A
+debug build of a program with an `async` function that nothing calls no
+longer fails.
+
+feat:
+- wait for several tasks with Promise.all, allSettled, race and timeout (255d2aa)
+
+fix:
+- build a program with an async function that nothing calls (5134c08)
+
+test:
+- cover waiting for several tasks and rule B (80ec8ab)
+
+docs:
+- say how several tasks are waited for at once (07eb5d5)
+- Promise.all, race and timeout run, rule B is checked (b90338d)
+
 ## v0.5.3
 
 A fix. A program could put promises in an array and read one out again, as
