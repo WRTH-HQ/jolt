@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.19
+
+Optional calls (`fn?.(x)`, `obj?.method(x)`), optional indexing (`arr?.[0]`,
+`pair?.[1]`), and chained optional calls and indexing (`user?.tags[0]`,
+`list?.[0].greet("hi")`) are now built, along with optional function types
+`((...) => R)?` and optional `.length`/`.byteLength`/getter reads. Indexes and
+arguments are evaluated lazily only when the receiver is non-null, and mutating
+methods like `arr?.push(x)` update the receiver in place when present.
+
+feat:
+- add optional calls and indexing (8a3739b)
+
 ## v0.5.18
 
 Rest parameters (`...nums: number[]`) and spread call arguments (`f(...arr)`,
