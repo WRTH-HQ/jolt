@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.10
+
+Step 5, concurrency, is finished here. Tasks run on every core, are waited
+for alone or several at once, pass values through channels, share objects
+through `Shared`, are kept in a `TaskGroup`, and end with their owner,
+cleanups and all; rules A and B are checked by the compiler. The roadmap
+lists what the step leaves and which step builds it: functions and
+promises in fields, with `Box` and interfaces as values, in step 6. The
+next release is the first of step 6.
+
+docs:
+- where step 5 ends (208ea7d)
+- close step 5, list what it leaves (b3d7f7f)
+
 ## v0.5.9
 
 `TaskGroup` is built: a server can keep one task per connection with no
