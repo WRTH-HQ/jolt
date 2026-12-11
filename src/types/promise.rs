@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::names::{Definition, GlobalType, TypeDefinition};
+use crate::names::{Definition, GlobalType, Together, TypeDefinition};
 use crate::source::Span;
 use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, TypeId};
 
@@ -353,6 +353,164 @@ impl Checker<'_> {
             )
             .with_fix(help.to_owned(), vec![copy]),
         );
+    }
+
+    /// The type of the call `id` of a function of `Promise` that waits
+    /// for several tasks at once, with `args`: a promise of what they
+    /// give together. The tasks are the elements of an array written in
+    /// the call, each a promise of the same type.
+    // concurrency #starting-tasks
+    pub(super) fn waited_together(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        callee: ExprId,
+        args: &[Argument],
+    ) -> Type {
+        let span = self.tree.expr_span(id);
+        let callee_span = self.tree.expr_span(callee);
+        let Some(together) = self.names.waits_together(self.tree, callee) else {
+            return self.unbuilt(callee_span, "this function of `Promise`");
+        };
+        let name = match together {
+            Together::All => "Promise.all",
+            Together::AllSettled => "Promise.allSettled",
+            Together::Race | Together::Timeout => "Promise.race",
+        };
+        let Some((_, tasks)) = self.names.waited_together(self.tree, callee, args) else {
+            if let [array] = args
+                && !array.spread
+            {
+                let found = self.value(body, array.value);
+                if found == Type::Error {
+                    return Type::Error;
+                }
+                let what = format!("`{name}` of an array that is not written in the call");
+                return self.unbuilt(self.tree.expr_span(array.value), &what);
+            }
+            self.wrong_argument_count(span, (name, None), args, 1..=1);
+            return Type::Error;
+        };
+        if tasks.is_empty() {
+            return self.unbuilt(span, "waiting for no tasks");
+        }
+        let Some(gives) = self.tasks_give(body, id, name, tasks) else {
+            return Type::Error;
+        };
+        let every = |checker: &mut Self, element: Type| match checker.resolve(element) {
+            Type::Void => Type::Void,
+            _ => checker.array_of(element),
+        };
+        let outcome = self.outcomes.of(self.resolve(gives));
+        let result = match (together, outcome) {
+            (Together::Race | Together::Timeout, _) => gives,
+            // The first failure is the result, and so `try` works on it.
+            (Together::All, Some(outcome)) => {
+                let values = every(self, outcome.value);
+                self.result_made_of(values, outcome.error, span.start)
+            }
+            (Together::All | Together::AllSettled, _) => every(self, gives),
+        };
+        if result != Type::Void && self.has_cleanup(result) {
+            return self.unbuilt(span, "an array of objects with a cleanup");
+        }
+        self.promise(result)
+    }
+
+    /// What each of `tasks`, the promises that the call `id` of `name`
+    /// waits for at once, gives: they are promises of one type. `None`
+    /// where they are not, which is reported.
+    fn tasks_give(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        name: &str,
+        tasks: &[Argument],
+    ) -> Option<Type> {
+        // concurrency #A
+        // Awaited where they start, the tasks borrow what they are
+        // passed, as the task of one awaited call does.
+        let lends = self.awaited_calls.contains(&id);
+        let mut first: Option<(Type, Span)> = None;
+        let mut fits = true;
+        for task in tasks {
+            let at = self.tree.expr_span(task.value);
+            if task.spread {
+                self.unbuilt(at, "promises spread from an array");
+                fits = false;
+                continue;
+            }
+            if lends && matches!(self.tree.expr(task.value), Expr::Call { .. }) {
+                self.awaited_calls.insert(task.value);
+            }
+            let found = self.value(body, task.value);
+            match (self.resolve(found), first) {
+                (Type::Error, _) => fits = false,
+                (Type::Promise(promise), None) => {
+                    first = Some((self.promises.awaited(promise), at));
+                }
+                (Type::Promise(promise), Some((gives, _)))
+                    if self.resolve(self.promises.awaited(promise)) == self.resolve(gives) => {}
+                (found, _) => {
+                    fits = false;
+                    let found = self.described(found);
+                    let (label, wanted) = match first {
+                        Some((gives, first_at)) => {
+                            let gives = self.promise(gives);
+                            let gives = self.described(gives);
+                            (Some((first_at, format!("the first is {gives}"))), gives)
+                        }
+                        None => (None, "a promise".to_owned()),
+                    };
+                    let mut diagnostic = Diagnostic::new(
+                        ErrorName::TypeMismatch,
+                        format!("`{name}` waits for promises of one type, and this is {found}"),
+                        at,
+                        format!("expected {wanted}"),
+                    );
+                    if let Some((first_at, label)) = label {
+                        diagnostic = diagnostic.with_secondary(first_at, label);
+                    }
+                    self.diagnostics.push(diagnostic);
+                }
+            }
+        }
+        first.filter(|_| fits).map(|(gives, _)| gives)
+    }
+
+    /// The type of `timeout(args)`, the call `id` of the function of
+    /// `std/time` that is declared as `function`: a promise of a `Result`
+    /// that holds what the task it is passed gives, or the error the
+    /// function is declared with.
+    // projects #the-standard-library
+    pub(super) fn timeout_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        function: FunctionId,
+        args: &[Argument],
+    ) -> Type {
+        let span = self.tree.expr_span(id);
+        let [wait, task] = args else {
+            self.wrong_argument_count(span, ("timeout", None), args, 2..=2);
+            return Type::Error;
+        };
+        let wait_span = self.tree.expr_span(wait.value);
+        self.expect(body, wait.value, Type::Number, |_| {
+            (wait_span, "how long to wait, in milliseconds".to_owned())
+        });
+        let Some(gives) = self.tasks_give(body, id, "timeout", std::slice::from_ref(task)) else {
+            return Type::Error;
+        };
+        let declared = match self.result(function) {
+            Some(Type::Promise(promise)) => self.outcomes.of(self.promises.awaited(promise)),
+            _ => None,
+        };
+        let Some(declared) = declared else {
+            return Type::Error;
+        };
+        let result = self.result_made_of(gives, declared.error, span.start);
+        self.promise(result)
     }
 
     /// The type of `spawn(args)`, the call `id`: a promise of what the

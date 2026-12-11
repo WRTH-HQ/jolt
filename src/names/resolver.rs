@@ -112,6 +112,10 @@ impl Resolver<'_> {
                 if library == "std/os" && self.tree.text(name.symbol) == "exit" {
                     self.names.end_program_with(*function);
                 }
+                // projects #the-standard-library
+                if library == "std/time" && self.tree.text(name.symbol) == "timeout" {
+                    self.names.time_out_with(*function);
+                }
                 (name, Some(Definition::Function(*function)), None)
             }
             ItemKind::Class(Class { name, .. }) | ItemKind::Enum { name, .. } => {

@@ -70,7 +70,11 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Where the task at `task` keeps the value it gives, a `gives`.
-    fn task_value_place(&self, task: PointerValue<'ctx>, gives: Type) -> Built<PointerValue<'ctx>> {
+    pub(super) fn task_value_place(
+        &self,
+        task: PointerValue<'ctx>,
+        gives: Type,
+    ) -> Built<PointerValue<'ctx>> {
         let byte = self.context.i8_type();
         let at = self.context.i64_type().const_int(KEPT_AT, false);
         // SAFETY: what a task keeps for its owner follows the two
@@ -345,11 +349,13 @@ impl<'ctx> Generator<'ctx, '_> {
         if let Expr::Call { .. } = self.tree.expr(operand) {
             self.awaited_call = Some(operand);
         }
-        let promise = self.value(operand)?.into_pointer_value();
-        // The task borrows what its call lent until it is done or ended.
+        // The tasks started here borrow what their calls lent until they
+        // are done or ended. A wait that stands around this one keeps
+        // its own loans.
         let so_far = self.held_so_far();
-        let lent = std::mem::take(&mut self.lent_to_task);
-        self.held.extend(lent.iter().map(|&lent| Held::Lent(lent)));
+        let around = std::mem::take(&mut self.lent_to_task);
+        let promise = self.value(operand)?.into_pointer_value();
+        let lent = std::mem::replace(&mut self.lent_to_task, around);
         let value = self.waited_for(promise, self.types.of(id))?;
         self.used(so_far);
         for lent in lent {
@@ -461,6 +467,17 @@ impl<'ctx> Generator<'ctx, '_> {
     /// gone into a value, a call or a variable.
     pub(super) fn used(&mut self, so_far: usize) {
         self.held.truncate(so_far);
+    }
+
+    /// Notes that what was held since `so_far` has been used, but for
+    /// what calls lent their tasks: the `await` that waits for those
+    /// tasks ends the loans.
+    pub(super) fn used_but_lent(&mut self, so_far: usize) {
+        let mut at = 0;
+        self.held.retain(|held| {
+            at += 1;
+            at <= so_far || matches!(held, Held::Lent(_))
+        });
     }
 
     /// Lets go of everything the expression being written holds, where

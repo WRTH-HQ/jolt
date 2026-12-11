@@ -18,6 +18,10 @@ pub(crate) struct Flow {
     /// passes it to `spawn`: the task keeps the function.
     // concurrency #A
     pub started: Vec<(ExprId, FunctionId)>,
+    /// The calls, by their numbers in `calls`, whose tasks one `await`
+    /// waits for together: they run at the same time.
+    // concurrency #B
+    pub together: Vec<Vec<usize>>,
     /// The targets of the assignments, in the last part of the head of a
     /// `for`, to a variable the loop declares: the variable is a new one
     /// each time round, and the assignment gives the next one its value.

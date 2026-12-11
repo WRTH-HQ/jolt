@@ -56,6 +56,115 @@ pub(super) fn passed_twice(
     diagnostics
 }
 
+/// Every object, in one function, that two tasks which are waited for
+/// together are both lent, whole or in part, where one of the two changes
+/// or keeps it: the tasks run at the same time, and the other would see
+/// the object change under it.
+// concurrency #B
+pub(super) fn changed_together(
+    tree: &Tree,
+    names: &Names,
+    modes: &Modes,
+    flow: &Flow,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    // A variable that a function uses from around it is shared with the
+    // code around, whatever it holds: a number as much as an object.
+    let objects = |call: &Call| -> Vec<Vec<Source>> {
+        let passed = call.passed.iter();
+        passed.map(|(path, ..)| modes.owned_places(path)).collect()
+    };
+    for together in &flow.together {
+        for (later, &second) in together.iter().enumerate() {
+            let second = &flow.calls[second];
+            let second_objects = objects(second);
+            for &first in &together[..later] {
+                let first = &flow.calls[first];
+                let first_objects = objects(first);
+                let pairs = first_objects.iter().enumerate().flat_map(|(one, object)| {
+                    let others = second_objects.iter().enumerate();
+                    let shared = others
+                        .filter(move |(_, other)| inside(object, other) || inside(other, object));
+                    shared.map(move |(other, _)| (one, other))
+                });
+                let mut wrong = pairs.filter_map(|(one, other)| {
+                    let lent = (&first.passed[one], &second.passed[other]);
+                    changed_by_one(tree, names, modes, lent)
+                });
+                diagnostics.extend(wrong.next());
+            }
+        }
+    }
+    diagnostics
+}
+
+/// What is wrong with lending `first` and `second`, which share an
+/// object, to two tasks that run at the same time. `None` where both
+/// tasks only read it.
+fn changed_by_one(
+    tree: &Tree,
+    names: &Names,
+    modes: &Modes,
+    (first, second): (&(Path, ExprId, To), &(Path, ExprId, To)),
+) -> Option<Diagnostic> {
+    let done_to = |(path, at, to): &(Path, ExprId, To)| -> Option<(&str, Done)> {
+        let kept = modes.kept_by(*to).map(|done| ("keeps", done));
+        let changed = modes.changed_by(*at, *to).map(|done| ("changes", done));
+        // A variable that the function of a task uses from around it is
+        // changed by a new value as well.
+        let given = match to {
+            To::Parameter(function, _) if path.fields.is_empty() => {
+                modes.gives_new_value(*function, path.root)
+            }
+            _ => None,
+        };
+        let given = given.map(|at| {
+            let (at, by) = (tree.expr_span(at), By::Code(at));
+            ("changes", Done { at, by })
+        });
+        kept.or(changed).or(given)
+    };
+    let (does, done, changed, other) = match (done_to(first), done_to(second)) {
+        (Some((does, done)), _) => (does, done, first, second),
+        (None, Some((does, done))) => (does, done, second, first),
+        (None, None) => return None,
+    };
+    let (path, at, to) = changed;
+    let text = path.text(tree, names);
+    let doer = modes.taker(names, *to);
+    let user = modes.taker(names, other.2);
+    let done_by = match does {
+        "keeps" => "kept",
+        _ => "changed",
+    };
+    let message = format!(
+        "`{text}` is {done_by} by a task while another task that runs at the same time uses it"
+    );
+    let label = format!("the task of {doer} {does} `{text}`");
+    let mut diagnostic = Diagnostic::new(
+        ErrorName::ChangedByTasks,
+        message,
+        tree.expr_span(*at),
+        label,
+    );
+    let other_text = other.0.text(tree, names);
+    let uses = match other_text == text {
+        true => format!("the task of {user} uses it at the same time"),
+        false => format!("the task of {user} uses `{other_text}` at the same time"),
+    };
+    if other.1 != *at {
+        diagnostic = diagnostic.with_secondary(tree.expr_span(other.1), uses);
+    }
+    if done.by != By::Callback {
+        diagnostic = diagnostic.with_secondary(done.at, done.label(&doer, does));
+    }
+    Some(diagnostic.with_help(format!(
+        "tasks that are waited for together may read the same thing, and none of them may \
+         change or keep it: wait for the task that {does} `{text}` on its own, with an \
+         `await` of its own"
+    )))
+}
+
 /// Whether one of the places of `inner` is one of the places of `outer` or
 /// inside it.
 fn inside(inner: &[Source], outer: &[Source]) -> bool {

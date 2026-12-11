@@ -1,6 +1,6 @@
 //! Reads a function's body into its flow.
 
-use crate::names::{Definition, Names, VariableId};
+use crate::names::{Definition, Names, Together, VariableId};
 use crate::path::Path;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind,
@@ -614,18 +614,14 @@ impl Lowering<'_> {
             Expr::Unary {
                 op: UnaryOp::Await,
                 operand,
-            } => match self.tree.expr(*operand) {
-                Expr::Call { callee, args, .. } => {
-                    let is_spawn = self.names.is_spawn(self.tree, *callee);
-                    match (self.names.spawned(self.tree, *callee, args), &args[..]) {
-                        // The function runs once, as if it were called here.
-                        (Some(function), _) => self.call_of(args[0].value, Some(function), &[]),
-                        (None, [held]) if is_spawn => self.lending_call(held.value, &[]),
-                        (None, _) => self.lending_call(*callee, args),
-                    };
+            } => {
+                let mut calls = Vec::new();
+                self.awaited(*operand, &mut calls);
+                // concurrency #B
+                if calls.len() > 1 {
+                    self.flow.together.push(calls);
                 }
-                _ => self.taken(*operand, Taker::Await),
-            },
+            }
             // errors #try-pass-the-error-up
             // Where the call failed, the function returns from here.
             Expr::Unary {
@@ -896,6 +892,36 @@ impl Lowering<'_> {
         }
     }
 
+    /// The steps of waiting for `operand`, which an `await` stands
+    /// before. A task started there is lent what it is passed, as by any
+    /// call, and so is each task of the ones that are waited for
+    /// together. The numbers of those calls in the flow's calls are added
+    /// to `calls`.
+    // concurrency #A
+    fn awaited(&mut self, operand: ExprId, calls: &mut Vec<usize>) {
+        let Expr::Call { callee, args, .. } = self.tree.expr(operand) else {
+            self.taken(operand, Taker::Await);
+            return;
+        };
+        if let Some((together, tasks)) = self.names.waited_together(self.tree, *callee, args) {
+            if together == Together::Timeout {
+                self.value(args[0].value);
+            }
+            for task in tasks {
+                self.awaited(task.value, calls);
+            }
+            return;
+        }
+        let is_spawn = self.names.is_spawn(self.tree, *callee);
+        let call = match (self.names.spawned(self.tree, *callee, args), &args[..]) {
+            // The function runs once, as if it were called here.
+            (Some(function), _) => self.call_of(args[0].value, Some(function), &[]),
+            (None, [held]) if is_spawn => self.lending_call(held.value, &[]),
+            (None, _) => self.lending_call(*callee, args),
+        };
+        calls.extend(call);
+    }
+
     /// The steps of a call that no `await` stands before. Gives the
     /// call's number in the flow's calls when it is a call of a function
     /// of the file that lends what it is passed.
@@ -909,6 +935,17 @@ impl Lowering<'_> {
                 self.step(Step::Take { path, at, into });
             }
             self.flow.started.push((at, function));
+            return None;
+        }
+        // concurrency #starting-tasks
+        // The task that waits for several tasks owns them.
+        if let Some((together, tasks)) = self.names.waited_together(self.tree, callee, args) {
+            if together == Together::Timeout {
+                self.value(args[0].value);
+            }
+            for task in tasks {
+                self.taken(task.value, Taker::Task { started });
+            }
             return None;
         }
         // errors #returning-a-result

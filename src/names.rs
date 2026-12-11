@@ -8,4 +8,6 @@ mod scope;
 mod table;
 
 pub use resolver::resolve;
-pub use table::{Definition, Generic, Global, GlobalType, Names, TypeDefinition, VariableId};
+pub use table::{
+    Definition, Generic, Global, GlobalType, Names, Together, TypeDefinition, VariableId,
+};

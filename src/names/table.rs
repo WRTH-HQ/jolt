@@ -39,6 +39,20 @@ pub enum Definition {
     Global(Global),
 }
 
+/// How a call waits for several tasks at once.
+// concurrency #starting-tasks
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Together {
+    /// `Promise.all`: for every task, or for the first that fails.
+    All,
+    /// `Promise.allSettled`: for every task.
+    AllSettled,
+    /// `Promise.race`: for the first task that is done.
+    Race,
+    /// `timeout`: for one task, or for a time to pass.
+    Timeout,
+}
+
 /// A value every module can use without declaring it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Global {
@@ -255,6 +269,10 @@ pub struct Names {
     /// The function `exit` of `std/os`, which ends the program.
     // projects #the-program-entry
     exit: Option<FunctionId>,
+    /// The function `timeout` of `std/time`, which waits for a task and
+    /// for a time at once.
+    // projects #the-standard-library
+    timeout: Option<FunctionId>,
     /// The variable that the `(e)` of each `catch` declares, by the
     /// expression the `catch` is the end of.
     // errors #catch-deal-with-it-here
@@ -630,6 +648,50 @@ impl Names {
         is_library && matches!(tree.expr(callee), Expr::Name(name) if tree.text(*name) == "spawn")
     }
 
+    /// How a call that names `callee` waits for several tasks at once,
+    /// where it names one of the functions of `Promise` that do.
+    // concurrency #starting-tasks
+    pub fn waits_together(&self, tree: &Tree, callee: ExprId) -> Option<Together> {
+        let (object, name) = self.library_member(tree, callee)?;
+        match (object, tree.text(name.symbol)) {
+            ("Promise", "all") => Some(Together::All),
+            ("Promise", "allSettled") => Some(Together::AllSettled),
+            ("Promise", "race") => Some(Together::Race),
+            _ => None,
+        }
+    }
+
+    /// The promises that a call of `callee` with `args` waits for at
+    /// once, each where it is written in the call, and how it waits for
+    /// them: the elements of the array a function of `Promise` is passed,
+    /// or the promise `timeout` from `std/time` is passed.
+    // concurrency #starting-tasks
+    pub fn waited_together<'a>(
+        &self,
+        tree: &'a Tree,
+        callee: ExprId,
+        args: &'a [Argument],
+    ) -> Option<(Together, &'a [Argument])> {
+        if let ([_, task], true) = (args, self.is_timeout(callee)) {
+            return Some((Together::Timeout, std::slice::from_ref(task)));
+        }
+        let together = self.waits_together(tree, callee)?;
+        match args {
+            [array] if !array.spread => match tree.expr(array.value) {
+                Expr::Array(elements) => Some((together, elements)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether a call that names `callee` is a call of `timeout` from
+    /// `std/time`, under whatever name the file imports it.
+    // projects #the-standard-library
+    pub fn is_timeout(&self, callee: ExprId) -> bool {
+        self.timeout.is_some() && self.function_called(callee) == self.timeout
+    }
+
     /// The function of the file that a call of `callee` with `args`
     /// starts as a task of its own: the call names `spawn`, and is passed
     /// that function.
@@ -734,6 +796,10 @@ impl Names {
 
     pub(super) fn end_program_with(&mut self, exit: FunctionId) {
         self.exit = Some(exit);
+    }
+
+    pub(super) fn time_out_with(&mut self, timeout: FunctionId) {
+        self.timeout = Some(timeout);
     }
 
     pub(super) fn exported(&self, module: &str, name: Symbol) -> Option<Exported> {

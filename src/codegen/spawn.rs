@@ -18,6 +18,7 @@ use crate::syntax::{Argument, ExprId, FunctionId};
 use crate::types::{Callable, Type};
 
 use super::generator::{Built, Generator};
+use super::task::Held;
 
 /// A function that `spawn` runs and that is no task itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,6 +52,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 .build_call(code, &[place.into(), goes_on.into()], "task")?;
             if lends {
                 self.lent_to_task.push(lent);
+                self.held.push(Held::Lent(lent));
             } else {
                 self.hand_over(lent)?;
                 self.emptied_after(value)?;

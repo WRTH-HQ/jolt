@@ -28,6 +28,10 @@ use std::time::{Duration, Instant};
 
 use crate::memory;
 
+mod group;
+
+pub use group::jolt_tasks_group;
+
 /// What the compiled code keeps at the start of a coroutine's block.
 const CODE: usize = 2 * size_of::<usize>();
 
@@ -57,10 +61,21 @@ struct Header {
     state: State,
     /// The task that waits for this one, to go on when it is done.
     waiter: *mut u8,
-    /// Whether the block is the runtime's own, with no code.
-    is_native: usize,
-    /// When a timer is due, counted from the start of the program.
+    /// What the block is: a coroutine of the program, or a task of the
+    /// runtime, which has no code.
+    kind: Kind,
+    /// When a timer is due, counted from the start of the program. For a
+    /// group, how far into its block what it keeps of its tasks starts.
     due: u64,
+}
+
+/// What the block of a task is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+enum Kind {
+    Coroutine = 0,
+    Timer = 1,
+    Group = 2,
 }
 
 /// What goes on with a coroutine, and what ends it early: the compiled
@@ -155,7 +170,7 @@ pub unsafe extern "C" fn jolt_task_begin(task: *mut u8) {
         task.add(CODE).cast::<Header>().write(Header {
             state: State::Going,
             waiter: std::ptr::null_mut(),
-            is_native: 0,
+            kind: Kind::Coroutine,
             due: 0,
         });
     }
@@ -211,9 +226,19 @@ pub unsafe extern "C" fn jolt_task_finished(task: *mut u8) {
     // SAFETY: the caller promises a live task.
     let done = unsafe { header(task) };
     done.state = State::Done;
-    if !done.waiter.is_null() {
-        let waiter = done.waiter;
-        TASKS.with_borrow_mut(|tasks| tasks.ready.push_back(waiter));
+    let waiter = done.waiter;
+    if waiter.is_null() {
+        return;
+    }
+    // SAFETY: a task that waits has not been freed: letting go of the
+    // task it waits for comes first, and takes it out of there.
+    unsafe {
+        match header(waiter).kind {
+            Kind::Group => group::member_done(waiter),
+            Kind::Coroutine | Kind::Timer => {
+                TASKS.with_borrow_mut(|tasks| tasks.ready.push_back(waiter));
+            }
+        }
     }
 }
 
@@ -255,11 +280,19 @@ pub unsafe extern "C" fn jolt_task_release(task: *mut u8) {
     // SAFETY: the caller promises a live task.
     let let_go = unsafe { header(task) };
     let_go.waiter = std::ptr::null_mut();
-    if let_go.is_native != 0 {
-        TASKS.with_borrow_mut(|tasks| tasks.timers.retain(|&timer| timer != task));
-        // SAFETY: a task of the runtime is a block of its own.
-        unsafe { jolt_task_free(task) };
-        return;
+    match let_go.kind {
+        Kind::Timer => {
+            TASKS.with_borrow_mut(|tasks| tasks.timers.retain(|&timer| timer != task));
+            // SAFETY: a task of the runtime is a block of its own.
+            unsafe { jolt_task_free(task) };
+            return;
+        }
+        Kind::Group => {
+            // SAFETY: the caller promises a live task that it owns.
+            unsafe { group::release(task) };
+            return;
+        }
+        Kind::Coroutine => {}
     }
     let code = TASKS.with_borrow(|tasks| tasks.code);
     let code = code.expect("the program gives its code before it starts a task");
@@ -280,11 +313,17 @@ pub unsafe extern "C" fn jolt_tasks_run(task: *mut u8) {
     while unsafe { header(task) }.state == State::Going {
         let next = TASKS.with_borrow_mut(|tasks| tasks.ready.pop_front());
         if let Some(next) = next {
-            let code = TASKS.with_borrow(|tasks| tasks.code);
-            let code = code.expect("the program gives its code before it starts a task");
             // SAFETY: a task in the line waits, and has not been freed:
             // letting go of one takes it out of the line.
-            unsafe { (code.resume)(next) };
+            unsafe {
+                if header(next).kind == Kind::Group {
+                    group::run(next);
+                    continue;
+                }
+                let code = TASKS.with_borrow(|tasks| tasks.code);
+                let code = code.expect("the program gives its code before it starts a task");
+                (code.resume)(next);
+            }
             continue;
         }
         if !next_timer() {
@@ -345,7 +384,7 @@ pub extern "C" fn jolt_time_sleep(milliseconds: f64) -> *mut u8 {
         task.add(CODE).cast::<Header>().write(Header {
             state: State::Going,
             waiter: std::ptr::null_mut(),
-            is_native: 1,
+            kind: Kind::Timer,
             due,
         });
     }

@@ -57,7 +57,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Whether `result`, of the `Result` type `ty`, holds a value and not
     /// an error.
-    fn worked(
+    pub(super) fn worked(
         &mut self,
         result: BasicValueEnum<'ctx>,
         ty: Type,
@@ -72,7 +72,7 @@ impl<'ctx> Generator<'ctx, '_> {
     /// What `result`, of the `Result` type `ty`, holds in the field named
     /// `name` of the object type `side`, which the checker has shown it
     /// to be.
-    fn held_in(
+    pub(super) fn held_in(
         &mut self,
         result: BasicValueEnum<'ctx>,
         ty: Type,

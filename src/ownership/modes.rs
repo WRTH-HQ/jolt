@@ -408,6 +408,26 @@ impl<'a> Modes<'a> {
         diagnostics
     }
 
+    /// Where `function` gives `variable` a new value, when it does.
+    // concurrency #B
+    pub(super) fn gives_new_value(
+        &self,
+        function: FunctionId,
+        variable: VariableId,
+    ) -> Option<ExprId> {
+        let flows = self.flows.functions.iter();
+        let mut steps = flows
+            .filter(|(of, _)| *of == function)
+            .flat_map(|(_, flow)| flow.blocks.iter().flat_map(|block| &block.steps));
+        steps.find_map(|step| match step {
+            Step::Set {
+                variable: set,
+                at: Some(at),
+            } if *set == variable => Some(*at),
+            _ => None,
+        })
+    }
+
     /// Whether the variable `name` holds a view.
     pub(super) fn is_view(&self, name: VariableId) -> bool {
         matches!(self.types.variable(name), Type::View(..))

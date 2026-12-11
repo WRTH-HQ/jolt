@@ -1198,6 +1198,10 @@ impl Checker<'_> {
             Expr::Name(symbol) => {
                 let text = self.tree.text(*symbol);
                 match self.names.definition(callee) {
+                    // projects #the-standard-library
+                    Some(Definition::Function(function)) if self.names.is_timeout(callee) => {
+                        self.timeout_called(body, id, function, args)
+                    }
                     Some(Definition::Function(function)) => {
                         let call = Call {
                             span,
@@ -1283,6 +1287,16 @@ impl Checker<'_> {
                         Type::Error
                     }
                 }
+            }
+            // concurrency #starting-tasks
+            Expr::Member {
+                optional: false, ..
+            } if matches!(
+                self.names.library_member(self.tree, callee),
+                Some(("Promise", _))
+            ) =>
+            {
+                self.waited_together(body, id, callee, args)
             }
             // types #numbers
             Expr::Member {
@@ -1656,7 +1670,7 @@ impl Checker<'_> {
         }
     }
 
-    fn wrong_argument_count(
+    pub(super) fn wrong_argument_count(
         &mut self,
         span: Span,
         (name, declared_at): (&str, Option<Span>),

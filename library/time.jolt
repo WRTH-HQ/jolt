@@ -8,3 +8,13 @@ declare function jolt_time_sleep(milliseconds: number): Promise<void>;
 export function sleep(milliseconds: number): Promise<void> {
   return jolt_time_sleep(milliseconds);
 }
+
+// What `timeout` gives where the time ran out before the task was done.
+export class TimeoutError {}
+
+// A task that gives what `task` gives, or a `TimeoutError` where `task`
+// is not done once `milliseconds` have passed: `task` is ended then.
+export declare function timeout<T>(
+  milliseconds: number,
+  task: Promise<T>,
+): Promise<Result<T, TimeoutError>>;

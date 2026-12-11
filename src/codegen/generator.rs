@@ -17,7 +17,7 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, S
 use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 
 use crate::evaluate::Constants;
-use crate::names::{Names, VariableId};
+use crate::names::{Names, Together, VariableId};
 use crate::ownership::Ownership;
 use crate::source::SourceFile;
 use crate::syntax::{ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, Stmt, Tree};
@@ -27,6 +27,7 @@ use super::callback::Holds;
 use super::object::Lent;
 use super::spawn::Spawned;
 use super::task::{Held, Task};
+use super::together::GroupCode;
 
 /// A checked program and the function it starts in.
 pub struct Program<'p> {
@@ -137,6 +138,7 @@ pub(super) struct Runtime<'ctx> {
     pub task_holds_value: FunctionValue<'ctx>,
     pub task_release: FunctionValue<'ctx>,
     pub tasks_code: FunctionValue<'ctx>,
+    pub tasks_group: FunctionValue<'ctx>,
     pub tasks_run: FunctionValue<'ctx>,
     pub hash_integer: FunctionValue<'ctx>,
     pub hash_number: FunctionValue<'ctx>,
@@ -316,6 +318,10 @@ pub(super) struct Generator<'ctx, 'p> {
     // concurrency #starting-tasks
     pub spawned: HashMap<Spawned, FunctionValue<'ctx>>,
     pub spawned_unwritten: Vec<Spawned>,
+    /// The functions the runtime calls for each kind of group, by how
+    /// the group waits and what each of its tasks gives.
+    // concurrency #starting-tasks
+    pub groups: HashMap<(Together, Type), GroupCode<'ctx>>,
     /// What the call of [`Self::awaited_call`] lent its task, for the
     /// `await` to end the loans once the task is done.
     pub lent_to_task: Vec<Lent<'ctx>>,
@@ -562,6 +568,21 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_tasks_code",
                 nothing.fn_type(&[pointer.into(), pointer.into()], false),
             ),
+            tasks_group: declare(
+                "jolt_tasks_group",
+                pointer.fn_type(
+                    &[
+                        size_type.into(),
+                        pointer.into(),
+                        size_type.into(),
+                        size_type.into(),
+                        pointer.into(),
+                        pointer.into(),
+                        pointer.into(),
+                    ],
+                    false,
+                ),
+            ),
             tasks_run: declare("jolt_tasks_run", nothing.fn_type(&[pointer.into()], false)),
             hash_integer: declare("jolt_hash_integer", widest.fn_type(&[widest.into()], false)),
             hash_number: declare("jolt_hash_number", widest.fn_type(&[number.into()], false)),
@@ -715,6 +736,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             lent_to_task: Vec::new(),
             spawned: HashMap::new(),
             spawned_unwritten: Vec::new(),
+            groups: HashMap::new(),
             held_arrays: HashMap::new(),
             equal_code: HashMap::new(),
             hash_code: HashMap::new(),

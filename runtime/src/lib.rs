@@ -77,6 +77,6 @@ pub use string_method::{
 pub use task::{
     jolt_task_await, jolt_task_begin, jolt_task_done, jolt_task_finished, jolt_task_free,
     jolt_task_holds_value, jolt_task_later, jolt_task_release, jolt_task_room, jolt_task_take,
-    jolt_tasks_code, jolt_tasks_run, jolt_time_sleep,
+    jolt_tasks_code, jolt_tasks_group, jolt_tasks_run, jolt_time_sleep,
 };
 pub use test::{jolt_test_end, jolt_test_fail, jolt_test_start};

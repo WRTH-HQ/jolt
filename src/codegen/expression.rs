@@ -14,6 +14,7 @@ use crate::types::{self, EnumValue, Start, Type};
 
 use super::generator::{Built, Generator};
 use super::object::Lent;
+use super::task::Held;
 
 /// What a call gives a function, and the loans to end once the call is
 /// over, each with the number of the parameter it is passed for.
@@ -747,6 +748,13 @@ impl<'ctx> Generator<'ctx, '_> {
         if self.names.is_spawn(self.tree, callee) {
             return Ok(Some(self.spawned(id, args)?));
         }
+        if self
+            .names
+            .waited_together(self.tree, callee, args)
+            .is_some()
+        {
+            return Ok(Some(self.waited_together(id, callee, args)?));
+        }
         match self.names.library_called(self.tree, callee) {
             Some("Ok") => return Ok(Some(self.outcome_made(id, true, args)?)),
             Some("Err") => return Ok(Some(self.outcome_made(id, false, args)?)),
@@ -1037,6 +1045,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 // it is passed until it is done, which is later than its
                 // first stop: the `await` ends the loan.
                 self.lent_to_task.push(argument);
+                self.held.push(Held::Lent(argument));
             } else if borrows {
                 self.take_back_later(argument)?;
             } else {
