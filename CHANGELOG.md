@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.11
+
+Declaring a variable from another whole variable (`const b = a` or
+`let b = a`) now always moves an object, an array or any other owned
+value, instead of having `const` borrow in some functions and move in
+others depending on lines further down. Copied types (`number`, `string`,
+`boolean`, handles) still copy, `.clone()` makes an explicit copy, and a
+`const` for a field, an element, a view or a borrowed call result still
+borrows.
+
+feat:
+- move when const names a whole variable (792b85f)
+
+test:
+- update tests for const whole-variable moves (4807274)
+
+docs:
+- move when const names a variable (18a0146)
+
 ## v0.5.10
 
 Step 5, concurrency, is finished here. Tasks run on every core, are waited
