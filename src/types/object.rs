@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::flow::Effect;
 use crate::literal;
 use crate::names::VariableId;
 use crate::source::Span;
@@ -146,6 +147,14 @@ pub(super) enum Taker {
     Default,
     Place,
     Return,
+}
+
+struct Given {
+    name: Symbol,
+    span: Span,
+    ty: Type,
+    always: Option<Always>,
+    written: Option<Span>,
 }
 
 impl Checker<'_> {
@@ -348,9 +357,10 @@ impl Checker<'_> {
         properties: &[Placed<Property>],
         expected: Option<Object>,
     ) -> Type {
-        let mut given: Vec<(Name, Type)> = Vec::new();
+        let mut given: Vec<Given> = Vec::new();
+        let mut spreads: Vec<(usize, ExprId, Type, Object)> = Vec::new();
         let mut known = true;
-        for property in properties {
+        for (prop_index, property) in properties.iter().enumerate() {
             let (name, value) = match &property.node {
                 Property::Field {
                     name: PropertyName::Name(name),
@@ -364,9 +374,16 @@ impl Checker<'_> {
                 }
                 Property::Shorthand { name, value } => (*name, *value),
                 Property::Spread(value) => {
-                    self.value(body, *value);
-                    self.unbuilt(property.place.0, "spreading into an object");
-                    known = false;
+                    self.spread_into_object(
+                        body,
+                        prop_index,
+                        property.place.0,
+                        *value,
+                        expected,
+                        &mut given,
+                        &mut spreads,
+                        &mut known,
+                    );
                     continue;
                 }
                 Property::Method { .. } => {
@@ -375,33 +392,312 @@ impl Checker<'_> {
                     continue;
                 }
             };
-            let ty = self.field_value(body, name, value, expected);
+            let existing = given.iter().position(|field| field.name == name.symbol);
+            let duplicate = existing.and_then(|at| given[at].written);
+            let (ty, always) = match expected {
+                Some(expected) => {
+                    let ty = self.field_value(body, name, value, Some(expected));
+                    let always = self
+                        .objects
+                        .field(expected, name.symbol)
+                        .and_then(|field| field.always);
+                    (ty, always)
+                }
+                None => match existing.map(|at| given[at].ty) {
+                    Some(prior @ Type::Optional(_))
+                        if matches!(self.tree.expr(value), Expr::Null) =>
+                    {
+                        self.expect(body, value, prior, |_| {
+                            (
+                                name.span,
+                                "the field already holds an optional type".to_owned(),
+                            )
+                        });
+                        (prior, None)
+                    }
+                    _ => (self.field_value(body, name, value, None), None),
+                },
+            };
             self.takes(value, ty, Taker::Place);
-            let first = given.iter().find(|(first, _)| first.symbol == name.symbol);
-            if let Some(&(first, _)) = first {
-                self.duplicate_field(name, first.span);
+            if let Some(first) = duplicate {
+                self.duplicate_field(name, first);
                 continue;
             }
-            given.push((name, ty));
+            let entry = Given {
+                name: name.symbol,
+                span: name.span,
+                ty,
+                always,
+                written: Some(name.span),
+            };
+            match existing {
+                Some(at) => given[at] = entry,
+                None => given.push(entry),
+            }
         }
+        self.take_spread_sources(properties, &spreads);
         let Some(expected) = expected else {
             if !known {
                 return Type::Error;
             }
-            let fields = given.iter().map(|&(name, ty)| Field {
-                name: name.symbol,
-                ty,
+            let fields = given.iter().map(|field| Field {
+                name: field.name,
+                ty: field.ty,
                 readonly: false,
                 always: None,
             });
-            let start = given.first().map_or(0, |(name, _)| name.span.start);
+            let start = given
+                .first()
+                .map_or(self.tree.expr_span(id).start, |field| field.span.start);
             let listed = Listed::Object(start);
             return Type::Object(self.objects.intern(fields.collect(), listed));
         };
         if known {
+            self.check_spread_fields(expected, &given);
             self.check_every_field_given(id, expected, &given);
         }
         Type::Object(expected)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spread_into_object(
+        &mut self,
+        body: &mut Body,
+        prop_index: usize,
+        span: Span,
+        value: ExprId,
+        expected: Option<Object>,
+        given: &mut Vec<Given>,
+        spreads: &mut Vec<(usize, ExprId, Type, Object)>,
+        known: &mut bool,
+    ) {
+        let found = self.value(body, value);
+        let found = self.resolve(found);
+        let source = match found {
+            Type::Object(object) => object,
+            Type::Error => {
+                *known = false;
+                return;
+            }
+            _ => {
+                let described = self.described(found);
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::InvalidOperand,
+                    format!(
+                        "`...` in an object takes the fields of an object, and this is {described}"
+                    ),
+                    span,
+                    format!("this is {described}"),
+                ));
+                *known = false;
+                return;
+            }
+        };
+        if self.has_cleanup(found) {
+            let described = self.described(found);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!("{described} has a cleanup, so it cannot be spread"),
+                span,
+                "an object with a cleanup stands for one thing, and cannot be taken apart"
+                    .to_owned(),
+            ));
+            *known = false;
+            return;
+        }
+        if self.has_private_outside(body, source) {
+            let described = self.described(found);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::PrivateMember,
+                format!("{described} has private fields and cannot be spread here"),
+                span,
+                "only the methods of its class can read its private fields".to_owned(),
+            ));
+            *known = false;
+            return;
+        }
+        let fields = self.objects.fields(source).to_vec();
+        for field in fields {
+            if let Some(expected) = expected
+                && self.objects.field(expected, field.name).is_none()
+            {
+                let text = self.tree.text(field.name);
+                let object = self.described(Type::Object(expected));
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::UnknownMember,
+                    format!("{object} has no field `{text}`"),
+                    span,
+                    format!("`{text}` is spread here, and is not a field of {object}"),
+                ));
+                *known = false;
+                continue;
+            }
+            let source_ty = self.resolve(field.ty);
+            let existing = given.iter().position(|prior| prior.name == field.name);
+            match existing {
+                None => given.push(Given {
+                    name: field.name,
+                    span,
+                    ty: source_ty,
+                    always: field.always,
+                    written: None,
+                }),
+                Some(at) => {
+                    // decisions #absent-and-null: a spread skips `null` over an existing value.
+                    if source_ty == Type::Null {
+                        continue;
+                    }
+                    if let Type::Optional(optional) = source_ty {
+                        let inner = self.optionals.inner(optional);
+                        let prior = given[at].ty;
+                        if prior == Type::Null {
+                            given[at].ty = source_ty;
+                            given[at].span = span;
+                            given[at].always = None;
+                            given[at].written = None;
+                        } else if self.without_null(prior) == inner {
+                            given[at].always = None;
+                            given[at].written = None;
+                            given[at].span = span;
+                        } else if prior != Type::Error && inner != Type::Error {
+                            let text = self.tree.text(field.name);
+                            let (want, got) = (self.described(prior), self.described(source_ty));
+                            self.diagnostics.push(Diagnostic::new(
+                                ErrorName::TypeMismatch,
+                                format!("`{text}` is {want}, and this spread gives {got}"),
+                                span,
+                                format!("gives `{text}` as {got}"),
+                            ));
+                            *known = false;
+                        }
+                    } else {
+                        given[at].ty = source_ty;
+                        given[at].span = span;
+                        given[at].always = field.always;
+                        given[at].written = None;
+                    }
+                }
+            }
+        }
+        spreads.push((prop_index, value, found, source));
+    }
+
+    fn take_spread_sources(
+        &mut self,
+        properties: &[Placed<Property>],
+        spreads: &[(usize, ExprId, Type, Object)],
+    ) {
+        for &(prop_index, value, found, source) in spreads {
+            let takes_object = self.objects.fields(source).iter().any(|field| {
+                self.holds_object(field.ty)
+                    && !self.overwritten_after(properties, spreads, prop_index, field.name)
+            });
+            if takes_object {
+                self.takes(value, found, Taker::Place);
+                let effect = Effect {
+                    takes: true,
+                    ..Effect::default()
+                };
+                self.effects.insert(value, effect);
+            }
+        }
+    }
+
+    fn overwritten_after(
+        &self,
+        properties: &[Placed<Property>],
+        spreads: &[(usize, ExprId, Type, Object)],
+        after: usize,
+        name: Symbol,
+    ) -> bool {
+        for (index, property) in properties.iter().enumerate().skip(after + 1) {
+            match &property.node {
+                Property::Field {
+                    name: PropertyName::Name(field),
+                    ..
+                }
+                | Property::Shorthand { name: field, .. }
+                    if field.symbol == name =>
+                {
+                    return true;
+                }
+                Property::Spread(_) => {
+                    let spread = spreads.iter().find(|&&(at, ..)| at == index);
+                    if let Some(&(_, _, _, source)) = spread
+                        && let Some(field) = self.objects.field(source, name)
+                        && !matches!(self.resolve(field.ty), Type::Null | Type::Optional(_))
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn check_spread_fields(&mut self, expected: Object, given: &[Given]) {
+        let object = self.described(Type::Object(expected));
+        for entry in given {
+            if entry.written.is_some() {
+                continue;
+            }
+            let Some(want) = self.objects.field(expected, entry.name) else {
+                continue;
+            };
+            let text = self.tree.text(entry.name);
+            if !self.type_fits(entry.ty, want.ty) {
+                let (want_desc, found_desc) = (self.described(want.ty), self.described(entry.ty));
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!(
+                        "`{text}` is {want_desc} in {object}, and the spread gives {found_desc}"
+                    ),
+                    entry.span,
+                    format!("gives `{text}` as {found_desc}"),
+                ));
+            } else if let Some(always) = want.always
+                && entry.always != Some(always)
+            {
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!(
+                        "`{text}` is always `{always}` in {object}, and the spread does not guarantee it"
+                    ),
+                    entry.span,
+                    format!("expected `{always}` for `{text}`"),
+                ));
+            }
+        }
+    }
+
+    fn type_fits(&self, found: Type, expected: Type) -> bool {
+        let (found, expected) = (self.resolve(found), self.resolve(expected));
+        if found == expected || found == Type::Error || expected == Type::Error {
+            return true;
+        }
+        match (found, expected) {
+            (Type::Integer(_) | Type::F32, Type::Number) => true,
+            (Type::Integer(from), Type::Integer(to)) => from.widens_to(to),
+            (Type::StringSet(from), Type::StringSet(to)) => self.is_part_of(from, to),
+            (Type::StringSet(_), Type::String) => true,
+            (Type::Union(part), Type::Union(whole)) => self.is_part_of_union(part, whole),
+            (Type::View(from, ViewKind::Writes), Type::View(to, ViewKind::Reads)) => from == to,
+            (Type::Optional(from), Type::Optional(to)) => {
+                self.type_fits(self.optionals.inner(from), self.optionals.inner(to))
+            }
+            (Type::Null, Type::Optional(_)) => true,
+            (_, Type::Optional(to)) => self.type_fits(found, self.optionals.inner(to)),
+            (Type::Enum(of), Type::Number | Type::Integer(_) | Type::String) => {
+                let used_as = self.enums.used_as(of);
+                used_as == expected || self.type_fits(used_as, expected)
+            }
+            (_, Type::Union(union)) => self
+                .unions
+                .member_for(union, found)
+                .is_some_and(|member| self.type_fits(found, member)),
+            _ => false,
+        }
     }
 
     fn field_value(
@@ -510,14 +806,14 @@ impl Checker<'_> {
         ));
     }
 
-    fn check_every_field_given(&mut self, id: ExprId, expected: Object, given: &[(Name, Type)]) {
+    fn check_every_field_given(&mut self, id: ExprId, expected: Object, given: &[Given]) {
         let missing: Vec<String> = self
             .objects
             .fields(expected)
             .iter()
             // types #optional
             .filter(|field| !matches!(field.ty, Type::Optional(_)))
-            .filter(|field| !given.iter().any(|(name, _)| name.symbol == field.name))
+            .filter(|field| !given.iter().any(|entry| entry.name == field.name))
             .map(|field| format!("`{}`", self.tree.text(field.name)))
             .collect();
         let (list, them) = match &missing[..] {

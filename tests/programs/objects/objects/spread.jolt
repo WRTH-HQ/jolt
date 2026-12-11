@@ -1,0 +1,94 @@
+// objects #objects: spreading into a new object
+
+type Config = { host: string; port: number; verbose: boolean };
+type Patch = { host: string?; port: number? };
+type PartialUser = { name: string?; age: number };
+type User = { name: string; age: number };
+type Order = { id: number; tags: string[]; note: string };
+
+class Counter {
+  public value: number;
+  public label: string;
+
+  constructor(value: number, label: string) {
+    this.value = value;
+    this.label = label;
+  }
+}
+
+function makeOrder(id: number, tag: string): Order {
+  return { id, tags: [tag, "extra-" + id], note: "order-" + id };
+}
+
+function withNewTags(order: Order, next: string[]): Order {
+  return { ...order, tags: next };
+}
+
+function main() {
+  const settings: Config = { host: "localhost", port: 8080, verbose: false };
+  const debug = { ...settings, verbose: true };
+  // prints: { host: "localhost", port: 8080, verbose: true }
+  console.log(debug);
+  // prints: false
+  console.log(settings.verbose);
+
+  const port = 9000;
+  const custom: Config = { ...settings, port };
+  // prints: { host: "localhost", port: 9000, verbose: false }
+  console.log(custom);
+
+  const patch: Patch = { host: "example.com", port: null };
+  const merged: Config = { ...settings, ...patch };
+  // prints: { host: "example.com", port: 8080, verbose: false }
+  console.log(merged);
+
+  const emptyPatch: Patch = { host: null, port: 3000 };
+  const merged2 = { ...settings, ...emptyPatch };
+  // prints: { host: "localhost", port: 3000, verbose: false }
+  console.log(merged2);
+
+  const base = { x: 1, y: 2 };
+  const kept = { ...base, ...{ x: null } };
+  // prints: { x: 1, y: 2 }
+  console.log(kept);
+
+  const optA: Patch = { host: "a-" + 1, port: 10 };
+  const optB: Patch = { host: null, port: 20 };
+  const optC: Patch = { host: "c-" + 3, port: null };
+  // prints: { host: "a-1", port: 20 }
+  console.log({ ...optA, ...optB });
+  // prints: { host: "c-3", port: 10 }
+  console.log({ ...optA, ...optC });
+
+  const cleared = { ...optA, host: null };
+  // prints: { host: null, port: 10 }
+  console.log(cleared);
+
+  const partial: PartialUser = { age: 36 };
+  const completed: User = { ...partial, name: "ada" };
+  // prints: { name: "ada", age: 36 }
+  console.log(completed);
+
+  const retyped = { ...base, x: "one" };
+  // prints: { x: "one", y: 2 }
+  console.log(retyped);
+
+  const first = makeOrder(1, "alpha");
+  const moved = { ...first, note: "updated-" + 1 };
+  // prints: { id: 1, tags: ["alpha", "extra-1"], note: "updated-1" }
+  console.log(moved);
+
+  const keptOrder = makeOrder(2, "beta");
+  const cloned = { ...keptOrder.clone(), id: 20 };
+  // prints: 2 20
+  console.log(keptOrder.id, cloned.id);
+
+  const replaced = withNewTags(keptOrder, ["gamma"]);
+  // prints: ["beta", "extra-2"] ["gamma"]
+  console.log(keptOrder.tags, replaced.tags);
+
+  const counter = new Counter(5, "hits-" + 1);
+  const snapshot = { ...counter, value: 6 };
+  // prints: { value: 6, label: "hits-1" }
+  console.log(snapshot);
+}

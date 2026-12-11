@@ -1,0 +1,30 @@
+// ownership #2: object spread ownership checks
+
+type Order = { id: number; tags: string[] };
+
+function retagBorrowed(mut order: Order): Order {
+  // error: moved-out-of-borrow
+  return { ...order, id: 99 };
+}
+
+function adopt(order: Order): Order {
+  return { ...order, id: 2 };
+}
+
+function caseUsedAfterMove() {
+  const order: Order = { id: 1, tags: ["a"] };
+  const next = { ...order, id: 2 };
+  console.log(next.id);
+  // error: used-after-move
+  console.log(order.id);
+}
+
+function caseInferredOwn() {
+  const order: Order = { id: 1, tags: ["a"] };
+  const next = adopt(order);
+  console.log(next.id);
+  // error: used-after-move
+  console.log(order.id);
+}
+
+function main() {}

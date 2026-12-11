@@ -1055,4 +1055,20 @@ impl Checker<'_> {
             self.private_used(body, class, name, "field");
         }
     }
+
+    pub(super) fn has_private_outside(&self, body: &Body, object: Object) -> bool {
+        let Some(class) = self.classes.of(object) else {
+            return false;
+        };
+        let inside = body
+            .function
+            .and_then(|function| self.names.class_around(function));
+        if inside == Some(class) {
+            return false;
+        }
+        self.objects
+            .fields(object)
+            .iter()
+            .any(|field| self.classes.is_private(object, field.name))
+    }
 }

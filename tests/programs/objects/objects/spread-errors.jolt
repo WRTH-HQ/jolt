@@ -1,0 +1,70 @@
+// objects #objects: object spread error checks
+
+type Point = { x: number; y: number };
+
+class Handle {
+  public id: number;
+
+  constructor(id: number) {
+    this.id = id;
+  }
+
+  [Symbol.dispose](): void {
+    console.log(this.id);
+  }
+}
+
+class Secret {
+  private pin: number;
+  public name: string;
+
+  constructor(pin: number, name: string) {
+    this.pin = pin;
+    this.name = name;
+  }
+}
+
+function caseSpreadNonObject() {
+  const n = 42;
+  // error: invalid-operand
+  const a = { ...n };
+  console.log(a);
+}
+
+function caseSpreadCleanup() {
+  const h = new Handle(1);
+  // error: invalid-operand
+  const copy = { ...h };
+  console.log(copy);
+}
+
+function caseSpreadPrivate() {
+  const s = new Secret(1234, "ada");
+  // error: private-member
+  const copy = { ...s };
+  console.log(copy);
+}
+
+function caseSpreadExtraField() {
+  const p3 = { x: 1, y: 2, z: 3 };
+  // error: unknown-member
+  const p: Point = { ...p3 };
+  console.log(p);
+}
+
+function caseSpreadTypeMismatch() {
+  const wrong = { x: "one", y: 2 };
+  // error: type-mismatch
+  const p: Point = { ...wrong };
+  console.log(p);
+}
+
+function caseSpreadOptionalMismatch() {
+  const a = { x: 1 };
+  const b: { x: string? } = { x: "hi" };
+  // error: type-mismatch
+  const c = { ...a, ...b };
+  console.log(c);
+}
+
+function main() {}

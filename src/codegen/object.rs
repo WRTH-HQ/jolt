@@ -7,7 +7,7 @@ use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerV
 
 use crate::names::Definition;
 use crate::syntax::{
-    BinaryOp, Expr, ExprId, FunctionId, Name, Placed, PostfixOp, Property, PropertyName,
+    BinaryOp, Expr, ExprId, FunctionId, Name, Placed, PostfixOp, Property, PropertyName, Symbol,
 };
 use crate::types::{Object, Outcome, Type};
 
@@ -67,6 +67,12 @@ impl<'ctx> Generator<'ctx, '_> {
         let Type::Object(object) = ty else {
             unreachable!("the checker gives an object literal an object type");
         };
+        if properties
+            .iter()
+            .any(|property| matches!(property.node, Property::Spread(_)))
+        {
+            return self.object_literal_with_spread(ty, object, properties);
+        }
         let mut made = self.object_type(object).get_undef();
         let so_far = self.held_so_far();
         // types #optional
@@ -98,6 +104,207 @@ impl<'ctx> Generator<'ctx, '_> {
         }
         self.used(so_far);
         Ok(made.into())
+    }
+
+    fn object_literal_with_spread(
+        &mut self,
+        ty: Type,
+        object: Object,
+        properties: &[Placed<Property>],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let struct_type = self.object_type(object);
+        let place = self.room(ty)?;
+        let target_fields = self.types.fields(object).to_vec();
+        let mut set = vec![false; target_fields.len()];
+        let so_far = self.held_so_far();
+        // types #optional
+        for (index, field) in target_fields.iter().enumerate() {
+            if let Type::Optional(_) = field.ty {
+                let slot =
+                    self.builder
+                        .build_struct_gep(struct_type, place, index as u32, "field")?;
+                self.builder.build_store(slot, self.null(field.ty))?;
+            }
+        }
+        for (prop_index, property) in properties.iter().enumerate() {
+            match &property.node {
+                Property::Field {
+                    name: PropertyName::Name(name),
+                    value,
+                }
+                | Property::Shorthand { name, value } => {
+                    let val_ty = self.types.used_as(*value);
+                    let evaluated = self.value(*value)?;
+                    if self.field_overwritten_after(properties, prop_index, name.symbol) {
+                        self.release(evaluated, val_ty)?;
+                        continue;
+                    }
+                    let index = target_fields
+                        .iter()
+                        .position(|field| field.name == name.symbol)
+                        .expect("the checker accepts only a field the type has");
+                    let dst_ty = target_fields[index].ty;
+                    let wide = self.widen(evaluated, val_ty, dst_ty)?;
+                    self.store_literal_field(
+                        place,
+                        struct_type,
+                        index,
+                        dst_ty,
+                        wide,
+                        &mut set[index],
+                    )?;
+                }
+                Property::Spread(spread) => {
+                    let source_ty = self.types.of(*spread);
+                    let Type::Object(source) = source_ty else {
+                        unreachable!("the checker accepts only an object in object spread");
+                    };
+                    let source_val = self.value(*spread)?.into_struct_value();
+                    let source_fields = self.types.fields(source).to_vec();
+                    for (src_index, src_field) in source_fields.into_iter().enumerate() {
+                        let extracted = self.builder.build_extract_value(
+                            source_val,
+                            src_index as u32,
+                            "spread",
+                        )?;
+                        if self.field_overwritten_after(properties, prop_index, src_field.name) {
+                            self.release(extracted, src_field.ty)?;
+                            continue;
+                        }
+                        let Some(dst_index) = target_fields
+                            .iter()
+                            .position(|field| field.name == src_field.name)
+                        else {
+                            self.release(extracted, src_field.ty)?;
+                            continue;
+                        };
+                        let dst_ty = target_fields[dst_index].ty;
+                        if src_field.ty == Type::Null {
+                            if !set[dst_index] && dst_ty == Type::Null {
+                                self.store_literal_field(
+                                    place,
+                                    struct_type,
+                                    dst_index,
+                                    dst_ty,
+                                    extracted,
+                                    &mut set[dst_index],
+                                )?;
+                            }
+                            continue;
+                        }
+                        if let Type::Optional(optional) = src_field.ty
+                            && set[dst_index]
+                        {
+                            let present = self.is_present(extracted, src_field.ty)?;
+                            let function = self.function();
+                            let overwrite = self.context.append_basic_block(function, "spread.set");
+                            let after = self.context.append_basic_block(function, "spread.after");
+                            self.builder
+                                .build_conditional_branch(present, overwrite, after)?;
+                            self.builder.position_at_end(overwrite);
+                            let inner_ty = self.types.inner(optional);
+                            let inner_val = self.unwrapped(extracted, src_field.ty)?;
+                            let wide = self.widen(inner_val, inner_ty, dst_ty)?;
+                            let slot = self.builder.build_struct_gep(
+                                struct_type,
+                                place,
+                                dst_index as u32,
+                                "field",
+                            )?;
+                            if self.is_held(dst_ty) {
+                                let old =
+                                    self.builder
+                                        .build_load(self.llvm_type(dst_ty), slot, "old")?;
+                                self.builder.build_store(slot, wide)?;
+                                self.release(old, dst_ty)?;
+                            } else {
+                                self.builder.build_store(slot, wide)?;
+                            }
+                            self.builder.build_unconditional_branch(after)?;
+                            self.builder.position_at_end(after);
+                            continue;
+                        }
+                        let wide = self.widen(extracted, src_field.ty, dst_ty)?;
+                        self.store_literal_field(
+                            place,
+                            struct_type,
+                            dst_index,
+                            dst_ty,
+                            wide,
+                            &mut set[dst_index],
+                        )?;
+                    }
+                }
+                _ => unreachable!("the checker accepts only fields with a plain name or spread"),
+            }
+        }
+        self.used(so_far);
+        self.builder.build_load(struct_type, place, "made")
+    }
+
+    fn store_literal_field(
+        &mut self,
+        place: PointerValue<'ctx>,
+        struct_type: StructType<'ctx>,
+        index: usize,
+        field_ty: Type,
+        value: BasicValueEnum<'ctx>,
+        was_set: &mut bool,
+    ) -> Built<()> {
+        let slot = self
+            .builder
+            .build_struct_gep(struct_type, place, index as u32, "field")?;
+        if *was_set {
+            if self.is_held(field_ty) {
+                let old = self
+                    .builder
+                    .build_load(self.llvm_type(field_ty), slot, "old")?;
+                self.builder.build_store(slot, value)?;
+                self.release(old, field_ty)?;
+            } else {
+                self.builder.build_store(slot, value)?;
+            }
+        } else {
+            self.builder.build_store(slot, value)?;
+            self.hold_kept(slot, field_ty);
+            *was_set = true;
+        }
+        Ok(())
+    }
+
+    fn field_overwritten_after(
+        &self,
+        properties: &[Placed<Property>],
+        after: usize,
+        name: Symbol,
+    ) -> bool {
+        for property in properties.iter().skip(after + 1) {
+            match &property.node {
+                Property::Field {
+                    name: PropertyName::Name(field),
+                    ..
+                }
+                | Property::Shorthand { name: field, .. }
+                    if field.symbol == name =>
+                {
+                    return true;
+                }
+                Property::Spread(spread) => {
+                    if let Type::Object(source) = self.types.of(*spread)
+                        && let Some(field) = self
+                            .types
+                            .fields(source)
+                            .iter()
+                            .find(|field| field.name == name)
+                        && !matches!(field.ty, Type::Null | Type::Optional(_))
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     pub(super) fn stops_at_null(&self, object: ExprId) -> bool {

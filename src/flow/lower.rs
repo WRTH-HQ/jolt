@@ -562,7 +562,14 @@ impl Lowering<'_> {
                         Property::Field { value, .. } | Property::Shorthand { value, .. } => {
                             self.taken(*value, Taker::Object);
                         }
-                        Property::Spread(value) => self.value(*value),
+                        Property::Spread(value) => {
+                            let effect = self.effects.get(value);
+                            if effect.is_some_and(|effect| effect.takes) {
+                                self.taken(*value, Taker::Object);
+                            } else {
+                                self.value(*value);
+                            }
+                        }
                         Property::Method { .. } => {}
                     }
                 }
