@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.9
+
+`TaskGroup` is built: a server can keep one task per connection with no
+fixed list of them. `tasks.add(handle(conn))` starts a task the group
+owns, a task that is done is freed at once, `await tasks.join()` waits for
+the rest, and leaving the code that owns the group ends every task still
+in it, with its cleanups.
+
+feat:
+- keep a changing set of tasks with TaskGroup (38143cc)
+
+test:
+- cover TaskGroup (9d4b590)
+
+docs:
+- say what a TaskGroup is and who owns it (7e6bd98)
+- TaskGroup is built (a031b3b)
+
 ## v0.5.8
 
 Tasks run on every core: the thread the program started on and one thread
