@@ -311,6 +311,8 @@ impl Checker<'_> {
                     | Type::Null
                     | Type::StringPos
                     | Type::Channel(_)
+                    | Type::Shared(_)
+                    | Type::Weak(_)
             );
             if has_text && !self.holds_object(part) {
                 continue;

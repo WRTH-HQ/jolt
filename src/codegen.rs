@@ -21,6 +21,7 @@ mod number;
 mod object;
 mod optional;
 mod scope;
+mod shared;
 mod spawn;
 mod statement;
 mod string;

@@ -54,6 +54,13 @@ pub enum Type {
     /// that go through it.
     // concurrency #two-ways-for-tasks-to-exchange-data
     Channel(Channel),
+    /// A handle to an object that many handles share, `Shared<T>`.
+    /// [`Types::shared`](super::Types::shared) gives the type of the
+    /// object.
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    Shared(Shared),
+    /// A handle to a shared object that does not keep it, `Weak<T>`.
+    Weak(Shared),
     /// The type of `null` where nothing says what else the place holds.
     Null,
     /// What a call gives when the function returns nothing.
@@ -91,6 +98,8 @@ impl Type {
             Self::Function(_) => "a function",
             Self::Promise(_) => "a promise",
             Self::Channel(_) => "a channel",
+            Self::Shared(_) => "a shared object",
+            Self::Weak(_) => "a weak handle",
             Self::Null => "`null`",
             Self::Void => "nothing",
             Self::Error => "unknown",
@@ -194,6 +203,20 @@ impl Callable {
 pub struct Channel(u32);
 
 impl Channel {
+    pub(super) fn new(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A type of shared object, as the checker's table of them knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Shared(u32);
+
+impl Shared {
     pub(super) fn new(index: usize) -> Self {
         Self(index as u32)
     }

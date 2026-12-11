@@ -185,6 +185,10 @@ pub struct Effect {
     /// ahead of what is written between the brackets.
     // types #a-part-of-an-array-is-a-view
     pub picked: Option<(ExprId, ExprId)>,
+    /// It calls the function it is passed, once, before it returns, as
+    /// `read` and `update` of a shared object do.
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    pub runs: bool,
 }
 
 /// The effect of each call of a method of the library, by what the call

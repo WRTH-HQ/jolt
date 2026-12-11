@@ -69,6 +69,10 @@ impl Checker<'_> {
                     GlobalType::Library if text == "View" => return self.view_type(id),
                     // concurrency #two-ways-for-tasks-to-exchange-data
                     GlobalType::Library if text == "Channel" => return self.channel_type(id),
+                    GlobalType::Library if text == "Shared" => {
+                        return self.shared_type(id, false);
+                    }
+                    GlobalType::Library if text == "Weak" => return self.shared_type(id, true),
                     GlobalType::Never | GlobalType::Library => {
                         return self.unbuilt(span, &format!("`{text}`"));
                     }

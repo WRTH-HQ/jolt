@@ -375,6 +375,24 @@ impl Checker<'_> {
                 );
                 return true;
             }
+            Type::Shared(_) | Type::Weak(_) => {
+                let described = self.described(ty);
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        format!(
+                            "a handle to a shared object cannot be {what}, and this is {described}"
+                        ),
+                        self.tree.expr_span(id),
+                        format!("this is {described}"),
+                    )
+                    .with_help(
+                        "`read` reaches the object, as in `shared.read((value) => value.count)`"
+                            .to_owned(),
+                    ),
+                );
+                return true;
+            }
             // concurrency #starting-tasks
             Type::Promise(_) => {
                 let described = self.described(ty);
@@ -443,6 +461,7 @@ impl Checker<'_> {
             Type::Function(_) => Some("a function"),
             Type::Promise(_) => Some("a promise"),
             Type::Channel(_) => Some("a channel"),
+            Type::Shared(_) | Type::Weak(_) => Some("a shared object"),
             Type::Array(array) | Type::View(array, _) => {
                 self.not_compared_in(self.arrays.element(array))
             }

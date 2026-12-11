@@ -226,6 +226,7 @@ const GLOBAL_TYPES: &[(&str, GlobalType)] = &[
     ("StringPos", GlobalType::Library),
     ("TaskGroup", GlobalType::Library),
     ("View", GlobalType::Library),
+    ("Weak", GlobalType::Library),
 ];
 
 impl GlobalType {

@@ -696,6 +696,30 @@ impl Checker<'_> {
                 self.field_before_object_shown(object, ty, name, used);
                 return None;
             }
+            // concurrency #two-ways-for-tasks-to-exchange-data
+            ty @ (Type::Shared(_) | Type::Weak(_) | Type::Channel(_)) => {
+                let described = self.described(ty);
+                let help = match ty {
+                    Type::Shared(_) => {
+                        "`read` reaches the object, as in `shared.read((value) => value.count)`"
+                    }
+                    Type::Weak(_) => {
+                        "`deref` gives the `Shared`, or `null` once the object is gone"
+                    }
+                    _ => "a channel has `send`, `receive` and `close`",
+                };
+                let text = self.tree.text(name.symbol);
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::UnknownMember,
+                        format!("{described} has no field `{text}`"),
+                        name.span,
+                        "a handle has no fields of its own".to_owned(),
+                    )
+                    .with_help(help.to_owned()),
+                );
+                return None;
+            }
             _ => {
                 self.unbuilt(name.span, "fields and methods");
                 return None;
@@ -1417,6 +1441,12 @@ impl Checker<'_> {
             }
             Type::Channel(channel) => {
                 format!("Channel<{}>", self.type_text(self.channels.sent(channel)))
+            }
+            Type::Shared(shared) => {
+                format!("Shared<{}>", self.type_text(self.shareds.held(shared)))
+            }
+            Type::Weak(shared) => {
+                format!("Weak<{}>", self.type_text(self.shareds.held(shared)))
             }
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 inner if self.outcomes.of(inner).is_some() => format!("{}?", self.type_text(inner)),

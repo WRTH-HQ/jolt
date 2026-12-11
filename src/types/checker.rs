@@ -28,8 +28,11 @@ use super::object::{Field, Objects, Taker};
 use super::optional::{self, Optionals};
 use super::promise::Promises;
 use super::result::Returns;
+use super::shared::{SharedCall, Shareds};
 use super::string_set::StringSets;
-use super::ty::{Array, Callable, Channel, Enum, Object, Optional, Promise, Type, Union, ViewKind};
+use super::ty::{
+    Array, Callable, Channel, Enum, Object, Optional, Promise, Shared, Type, Union, ViewKind,
+};
 use super::undecided::Decisions;
 use super::union::Unions;
 
@@ -84,6 +87,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         callables: Callables::default(),
         promises: Promises::default(),
         channels: Channels::default(),
+        shareds: Shareds::default(),
+        shared_calls: Vec::new(),
         promise_arrays_used: HashSet::new(),
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
@@ -165,6 +170,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
     }
     checker.borrows_passed_for_result();
     checker.promise_arrays_kept_whole();
+    checker.shared_results_owned();
     checker.implements_checked();
     checker.cleanup_limits();
     for (call, function) in mem::take(&mut checker.calls_before_result) {
@@ -218,6 +224,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         optionals: checker.optionals,
         promises: checker.promises,
         channels: checker.channels,
+        shareds: checker.shareds,
+        shared_calls: checker.shared_calls,
         string_sets: checker.string_sets,
         unions: checker.unions,
         callables: checker.callables,
@@ -268,6 +276,8 @@ pub struct Types {
     optionals: Optionals,
     promises: Promises,
     channels: Channels,
+    shareds: Shareds,
+    shared_calls: Vec<SharedCall>,
     string_sets: StringSets,
     unions: Unions,
     callables: Callables,
@@ -375,6 +385,20 @@ impl Types {
     // concurrency #two-ways-for-tasks-to-exchange-data
     pub fn sent(&self, channel: Channel) -> Type {
         self.channels.sent(channel)
+    }
+
+    /// The type of the object that a shared object of the type `shared`
+    /// holds.
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    pub fn shared(&self, shared: Shared) -> Type {
+        self.shareds.held(shared)
+    }
+
+    /// The functions that `read` and `update` of a shared object are
+    /// passed, each with whether it may change the object.
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    pub fn shared_calls(&self) -> &[SharedCall] {
+        &self.shared_calls
     }
 
     /// What `receive` gives on a channel of the type `channel`: a value
@@ -848,6 +872,10 @@ pub(super) struct Checker<'t> {
     pub callables: Callables,
     pub promises: Promises,
     pub channels: Channels,
+    pub shareds: Shareds,
+    /// The functions that `read` and `update` of a shared object are
+    /// passed.
+    pub shared_calls: Vec<SharedCall>,
     /// The expressions that give an array of promises where one may be
     /// used: where it is declared, grown or handed on to be waited for.
     // concurrency #tasks-cannot-outlive-their-owner

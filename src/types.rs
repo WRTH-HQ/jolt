@@ -25,6 +25,7 @@ mod object;
 mod optional;
 mod promise;
 mod result;
+mod shared;
 mod statement;
 mod string;
 mod string_set;

@@ -326,6 +326,11 @@ impl Checker<'_> {
         {
             return self.channel_made(body, id, type_args, args);
         }
+        if self.names.definition(*callee) == Some(Definition::Global(Global::Library))
+            && matches!(self.tree.expr(*callee), Expr::Name(name) if self.tree.text(*name) == "Shared")
+        {
+            return self.shared_made(body, id, type_args, args, expected);
+        }
 
         // objects #generics
         let generic = match self.names.definition(*callee) {
@@ -758,6 +763,8 @@ impl Checker<'_> {
             | Type::Function(_)
             | Type::Promise(_)
             | Type::Channel(_)
+            | Type::Shared(_)
+            | Type::Weak(_)
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -1407,6 +1414,10 @@ impl Checker<'_> {
                 // concurrency #two-ways-for-tasks-to-exchange-data
                 None if self.is_channel(*object) => {
                     let method = self.channel_method_call(body, id, (*object, *name), callee, args);
+                    method.unwrap_or(Type::Error)
+                }
+                None if self.is_shared(*object) => {
+                    let method = self.shared_method_call(body, id, (*object, *name), callee, args);
                     method.unwrap_or(Type::Error)
                 }
                 // types #arrays-map-and-set

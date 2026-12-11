@@ -17,6 +17,7 @@ mod number;
 mod number_text;
 mod process;
 mod random;
+mod shared;
 mod show;
 mod string;
 mod string_method;
@@ -57,6 +58,10 @@ pub use number_text::{
 };
 pub use process::{jolt_os_argument, jolt_os_exit, jolt_os_variable};
 pub use random::jolt_random_next;
+pub use shared::{
+    jolt_shared_inside, jolt_shared_lock, jolt_shared_new, jolt_shared_release, jolt_shared_retain,
+    jolt_shared_unlock, jolt_shared_weak, jolt_weak_deref, jolt_weak_release, jolt_weak_retain,
+};
 pub use show::{
     Shown, jolt_shown_add_boolean, jolt_shown_add_f32, jolt_shown_add_integer, jolt_shown_add_null,
     jolt_shown_add_number, jolt_shown_add_string, jolt_shown_add_unsigned, jolt_shown_arrow,

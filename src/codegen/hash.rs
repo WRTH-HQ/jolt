@@ -101,6 +101,8 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::View(..)
             | Type::Promise(_)
             | Type::Channel(_)
+            | Type::Shared(_)
+            | Type::Weak(_)
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {

@@ -133,6 +133,9 @@ impl Checker<'_> {
             BuiltIn::Equatable | BuiltIn::Hashable => match self.not_compared_in(to)? {
                 "a promise" => Some("holds a promise, which has nothing to compare"),
                 "a channel" => Some("holds a channel, which has nothing to compare"),
+                "a shared object" => {
+                    Some("holds a handle to a shared object, which has nothing to compare")
+                }
                 _ => Some("holds a function, which has nothing to compare"),
             },
             BuiltIn::Comparable => {

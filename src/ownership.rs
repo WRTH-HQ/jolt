@@ -135,6 +135,8 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     diagnostics.extend(modes.kept_closures_not_built(names));
     // types #a-part-of-an-array-is-a-view
     diagnostics.extend(modes.views_kept(names));
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    diagnostics.extend(modes.changed_through_read());
     // types #arrays-map-and-set
     diagnostics.extend(modes.keys_changed());
     // objects #classes

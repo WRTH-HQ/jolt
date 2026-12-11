@@ -428,6 +428,29 @@ impl<'a> Modes<'a> {
         })
     }
 
+    /// Reports each function passed to `read` of a shared object that
+    /// changes the object: `read` lets many read at once, and only
+    /// `update` has the object to itself.
+    // concurrency #two-ways-for-tasks-to-exchange-data
+    pub(super) fn changed_through_read(&self) -> Vec<Diagnostic> {
+        let reads = self
+            .types
+            .shared_calls()
+            .iter()
+            .filter(|call| !call.changes);
+        let changed = reads.filter_map(|call| self.flows.changes((call.function, 0)));
+        let reported = changed.map(|done| {
+            Diagnostic::new(
+                ErrorName::NotAssignable,
+                "a shared object that is reached with `read` cannot be changed".to_owned(),
+                done.at,
+                "this changes the object".to_owned(),
+            )
+            .with_help("`update` reaches the object to change it".to_owned())
+        });
+        reported.collect()
+    }
+
     /// Whether the variable `name` holds a channel.
     pub(super) fn is_channel(&self, name: VariableId) -> bool {
         matches!(self.types.variable(name), Type::Channel(_))

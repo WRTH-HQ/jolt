@@ -147,6 +147,16 @@ pub(super) struct Runtime<'ctx> {
     pub channel_send: FunctionValue<'ctx>,
     pub channel_receive: FunctionValue<'ctx>,
     pub channel_close: FunctionValue<'ctx>,
+    pub shared_new: FunctionValue<'ctx>,
+    pub shared_inside: FunctionValue<'ctx>,
+    pub shared_retain: FunctionValue<'ctx>,
+    pub shared_release: FunctionValue<'ctx>,
+    pub shared_weak: FunctionValue<'ctx>,
+    pub shared_lock: FunctionValue<'ctx>,
+    pub shared_unlock: FunctionValue<'ctx>,
+    pub weak_retain: FunctionValue<'ctx>,
+    pub weak_release: FunctionValue<'ctx>,
+    pub weak_deref: FunctionValue<'ctx>,
     pub tasks_run: FunctionValue<'ctx>,
     pub hash_integer: FunctionValue<'ctx>,
     pub hash_number: FunctionValue<'ctx>,
@@ -334,6 +344,8 @@ pub(super) struct Generator<'ctx, 'p> {
     /// The functions the runtime calls for the channels of each type.
     // concurrency #two-ways-for-tasks-to-exchange-data
     pub channels: HashMap<Channel, ChannelCode<'ctx>>,
+    /// The code that lets go of what a shared object of each type holds.
+    pub shared_dropped: HashMap<Type, FunctionValue<'ctx>>,
     /// What the call of [`Self::awaited_call`] lent its task, for the
     /// `await` to end the loans once the task is done.
     pub lent_to_task: Vec<Lent<'ctx>>,
@@ -622,6 +634,43 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_channel_close",
                 nothing.fn_type(&[pointer.into()], false),
             ),
+            shared_new: declare(
+                "jolt_shared_new",
+                pointer.fn_type(&[size_type.into(), pointer.into()], false),
+            ),
+            shared_inside: declare(
+                "jolt_shared_inside",
+                pointer.fn_type(&[pointer.into()], false),
+            ),
+            shared_retain: declare(
+                "jolt_shared_retain",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            shared_release: declare(
+                "jolt_shared_release",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            shared_weak: declare(
+                "jolt_shared_weak",
+                pointer.fn_type(&[pointer.into()], false),
+            ),
+            shared_lock: declare(
+                "jolt_shared_lock",
+                byte.fn_type(&[pointer.into(), byte.into()], false),
+            ),
+            shared_unlock: declare(
+                "jolt_shared_unlock",
+                nothing.fn_type(&[pointer.into(), byte.into()], false),
+            ),
+            weak_retain: declare(
+                "jolt_weak_retain",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            weak_release: declare(
+                "jolt_weak_release",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
+            weak_deref: declare("jolt_weak_deref", pointer.fn_type(&[pointer.into()], false)),
             tasks_group: declare(
                 "jolt_tasks_group",
                 pointer.fn_type(
@@ -797,6 +846,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             spawned_unwritten: Vec::new(),
             groups: HashMap::new(),
             channels: HashMap::new(),
+            shared_dropped: HashMap::new(),
             held_arrays: HashMap::new(),
             equal_code: HashMap::new(),
             hash_code: HashMap::new(),
@@ -916,7 +966,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Null => self.context.bool_type().into(),
             // concurrency #starting-tasks
             // A promise is the address of the block of its task.
-            Type::Promise(_) | Type::Channel(_) => {
+            Type::Promise(_) | Type::Channel(_) | Type::Shared(_) | Type::Weak(_) => {
                 self.context.ptr_type(AddressSpace::default()).into()
             }
             Type::Void | Type::Error | Type::Undecided(_) => {

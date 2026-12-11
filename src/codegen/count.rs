@@ -32,7 +32,7 @@ impl<'ctx> Generator<'ctx, '_> {
             Type::Promise(_) => true,
             // concurrency #two-ways-for-tasks-to-exchange-data
             // A channel is counted by every handle to it.
-            Type::Channel(_) => true,
+            Type::Channel(_) | Type::Shared(_) | Type::Weak(_) => true,
             Type::Object(object) => {
                 let mut fields = self.types.fields(object).iter();
                 fields.any(|field| self.holds_counted(field.ty))
@@ -92,6 +92,8 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::StringPos
             | Type::Promise(_)
             | Type::Channel(_)
+            | Type::Shared(_)
+            | Type::Weak(_)
             | Type::Array(_) => Some(self.llvm_type(ty).const_zero()),
             Type::String => Some(self.string_constant("")?),
             Type::Optional(_) => Some(self.null(ty)),
@@ -206,6 +208,16 @@ impl<'ctx> Generator<'ctx, '_> {
                 let change = match count {
                     Count::OneMore => self.runtime.channel_retain,
                     Count::OneFewer | Count::Ended => self.runtime.channel_release,
+                };
+                self.builder.build_call(change, &[value.into()], "")?;
+                Ok(())
+            }
+            Type::Shared(_) | Type::Weak(_) => {
+                let change = match (ty, count) {
+                    (Type::Shared(_), Count::OneMore) => self.runtime.shared_retain,
+                    (Type::Shared(_), _) => self.runtime.shared_release,
+                    (_, Count::OneMore) => self.runtime.weak_retain,
+                    (_, _) => self.runtime.weak_release,
                 };
                 self.builder.build_call(change, &[value.into()], "")?;
                 Ok(())
