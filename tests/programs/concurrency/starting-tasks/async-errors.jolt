@@ -20,9 +20,9 @@ function adder(): (n: number) => number {
   return (n: number) => n + 1;
 }
 
-async function caseAllOfPromisesOfTwoTypes() {
+async function caseRaceOfPromisesOfTwoTypes() {
   // error: type-mismatch
-  console.log(await Promise.all([double(1), name()]));
+  console.log(await Promise.race([double(1), name()]));
 }
 
 async function caseAwaitInClosureThatIsNotAsync() {
@@ -122,5 +122,4 @@ async function caseSpawnWithTwoArguments() {
   await worker;
 }
 
-async function main() {
-}
+async function main() {}
