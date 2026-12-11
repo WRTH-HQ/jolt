@@ -3,6 +3,17 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.15
+
+`array.drain()` and optional `place.take()` are now built. Programs can drain
+an array field or variable into a new owned array leaving it empty, and take
+the value out of an optional field, array element, or `let` variable leaving
+`null` (including classes with `[Symbol.dispose]`), without consuming the
+owning object.
+
+feat:
+- implement array.drain() and place.take() (08dd181)
+
 ## v0.5.14
 
 Object spread (`{ ...a, x: 1 }`) is now built. Programs can build new objects
