@@ -6,7 +6,7 @@ checked for types and ownership, compiled to native code and run. The
 library is [Jolt's own](docs/decisions.md#the-library-corrected).
 Concurrency is started: `async` functions, `spawn` and `Promise.all`
 run tasks, a `Channel` passes values between them and a `Shared` is one
-object they all reach. Tasks on every core are still to come.
+object they all reach. Tasks run on every core.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
