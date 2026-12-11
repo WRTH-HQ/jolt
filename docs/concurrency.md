@@ -5,8 +5,9 @@ an `async` function or closure starts a task, `spawn` starts one from any
 function, `await` waits for it, a promise is named, passed and returned,
 and letting go of one ends its task. Tasks run on the thread the program
 started on for now, one at a time. The functions of `Promise`, `Channel`,
-`Shared`, `TaskGroup` and tasks on every core are not built, and nor is
-an object with a cleanup that a task takes along. See
+`Shared`, `TaskGroup` and tasks on every core are not built, and nor are
+an array of promises and an object with a cleanup that a task takes
+along. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:

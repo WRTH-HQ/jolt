@@ -225,7 +225,8 @@ from `std/time` is the first thing a task waits for. Tasks run on the
 thread the program started on, one at a time, and a program in which
 every task waits stops with the bug `stuck`. Not built yet are
 `Promise.all` and the other functions of `Promise`, `Channel`, `Shared`,
-`Weak`, `TaskGroup`, tasks on every core, an object with a cleanup that a
+`Weak`, `TaskGroup`, tasks on every core, an array of promises, a type
+parameter that stands for a promise, an object with a cleanup that a
 task takes along, a function passed to a task that no `await` waits for,
 and an `async` function used as a value. Each is reported as
 `not-built-yet` at the exact place.
