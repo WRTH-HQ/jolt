@@ -1,0 +1,8 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: a channel of a type that may be `null`
+type Job = { name: string };
+
+async function main() {
+  // error: type-arguments
+  const jobs = new Channel<Job?>(2);
+  jobs.close();
+}

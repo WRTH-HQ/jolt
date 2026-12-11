@@ -1,0 +1,29 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: a channel gives the values that were sent in the order they were sent, and a sender waits while the channel is full
+type Job = { name: string; size: number };
+
+async function produce(jobs: Channel<Job>, count: number): Promise<number[]> {
+  const sent: number[] = [];
+  let n = 0;
+  while (n < count) {
+    await jobs.send({ name: `job${n}`, size: n });
+    sent.push(n);
+    n += 1;
+  }
+  jobs.close();
+  return sent;
+}
+
+async function main() {
+  const jobs = new Channel<Job>(2);
+  const producer = produce(jobs, 4);
+  // prints: two are sent
+  console.log("two are sent");
+  let names = "";
+  let total = 0;
+  for await (const job of jobs) {
+    names += job.name;
+    total += job.size;
+  }
+  // prints: job0job1job2job3 6 [0, 1, 2, 3]
+  console.log(names, total, await producer);
+}

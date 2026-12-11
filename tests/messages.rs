@@ -7840,3 +7840,82 @@ help: tasks that are waited for together may read the same thing, and none of th
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #two-ways-for-tasks-to-exchange-data
+#[test]
+fn a_value_used_after_it_was_sent() {
+    let found = messages(
+        "\
+type Job = { name: string; tags: string[] };
+
+async function main() {
+  const jobs = new Channel<Job>(2);
+  const job: Job = { name: \"a\", tags: [] };
+  await jobs.send(job);
+  console.log(job.name);
+}
+",
+    );
+    let expected = "\
+error[used-after-move]: `job` is used after it moved into the channel `jobs`
+ --> main.jolt:7:15
+  |
+6 |   await jobs.send(job);
+  |                   --- `job` moves here
+7 |   console.log(job.name);
+  |               ^^^^^^^^ used after the move
+  |
+help: to keep `job`, move a copy of it
+  |
+6 |   await jobs.send(job.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #two-ways-for-tasks-to-exchange-data
+#[test]
+fn a_channel_of_a_value_that_may_be_null() {
+    let found = messages(
+        "\
+type Job = { name: string };
+
+async function main() {
+  const jobs = new Channel<Job?>(2);
+  jobs.close();
+}
+",
+    );
+    let expected = "\
+error[type-arguments]: a channel cannot send a value that may be `null`, and this is a `Job?`
+ --> main.jolt:4:28
+  |
+4 |   const jobs = new Channel<Job?>(2);
+  |                            ^^^^ `receive` gives `null` once the channel is closed and empty
+  |
+help: send an object that holds the value, or a `Result`, which is never `null`
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #two-ways-for-tasks-to-exchange-data
+#[test]
+fn a_channel_printed() {
+    let found = messages(
+        "\
+async function main() {
+  const words = new Channel<string>(1);
+  console.log(words);
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: a channel cannot be printed, and this is a `Channel<string>`
+ --> main.jolt:3:15
+  |
+3 |   console.log(words);
+  |               ^^^^^ this is a `Channel<string>`
+  |
+help: a channel is a handle to a queue: `receive` gives the values in it
+";
+    assert_eq!(found, expected);
+}

@@ -1,0 +1,35 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: several tasks receive from one channel, and each value goes to one of them
+import { sleep } from "std/time";
+
+type Job = { name: string; tags: string[] };
+
+async function worker(jobs: Channel<Job>, results: Channel<string>): Promise<
+  number,
+> {
+  let count = 0;
+  for await (const job of jobs) {
+    await sleep(1);
+    await results.send(job.name + job.tags.join(""));
+    count += 1;
+  }
+  return count;
+}
+
+async function main() {
+  const jobs = new Channel<Job>(3);
+  const results = new Channel<string>(16);
+  const workers = [1, 2, 3].map(() => worker(jobs, results));
+  for (const name of ["a", "b", "c", "d", "e", "f", "g"]) {
+    await jobs.send({ name, tags: ["!"] });
+  }
+  jobs.close();
+  const counts = await Promise.all(workers);
+  results.close();
+  const got: string[] = [];
+  for await (const line of results) {
+    got.push(line);
+  }
+  got.sort();
+  // prints: 7 ["a!", "b!", "c!", "d!", "e!", "f!", "g!"]
+  console.log(counts[0] + counts[1] + counts[2], got);
+}

@@ -1,0 +1,9 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: sending on a closed channel stops the program
+async function main() {
+  const words = new Channel<string>(2);
+  words.close();
+  // prints: closed
+  console.log("closed");
+  // stops: closed-channel
+  await words.send("late");
+}

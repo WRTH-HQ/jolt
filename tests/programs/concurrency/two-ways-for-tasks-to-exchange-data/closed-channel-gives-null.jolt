@@ -1,0 +1,11 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: `receive` gives the values still in a closed channel, and `null` once it is empty
+async function main() {
+  const words = new Channel<string>(2);
+  await words.send("a" + "b");
+  await words.send("c");
+  words.close();
+  const first = await words.receive();
+  const second = await words.receive();
+  // prints: ab c null null
+  console.log(first, second, await words.receive(), await words.receive());
+}

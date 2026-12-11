@@ -1,0 +1,10 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: a value is used after it was sent
+type Job = { name: string; tags: string[] };
+
+async function main() {
+  const jobs = new Channel<Job>(2);
+  const job: Job = { name: "a", tags: [] };
+  await jobs.send(job);
+  // error: used-after-move
+  console.log(job.name);
+}

@@ -1,0 +1,12 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: a channel is made with a capacity below one
+async function main() {
+  let size = 2;
+  const fine = new Channel<string>(size);
+  fine.close();
+  size -= 2;
+  // prints: made one
+  console.log("made one");
+  // stops: invalid-count
+  const none = new Channel<string>(size);
+  none.close();
+}
