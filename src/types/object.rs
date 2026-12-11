@@ -902,19 +902,15 @@ impl Checker<'_> {
         }
         let what = match (taker, moved_from) {
             (_, None) => "picking the object that moves",
-            (Taker::Declaration, Some(_)) => "a second name declared with `let` outside a function",
+            (Taker::Declaration, Some(_)) => "a second name declared outside a function",
             (Taker::Default, Some(_)) => "a default that is an object with a name",
             // ownership #1
-            (Taker::Constant(name), Some(_)) => {
-                if !self.flows.has_origin(name) {
-                    "a second name declared outside a function"
-                } else {
-                    let found = self.exprs.get(&id).map(|&found| self.resolve(found));
-                    if found != Some(self.resolve(ty)) {
-                        self.widened.insert(id);
-                    }
-                    return;
+            (Taker::Constant(_), Some(_)) => {
+                let found = self.exprs.get(&id).map(|&found| self.resolve(found));
+                if found != Some(self.resolve(ty)) {
+                    self.widened.insert(id);
                 }
+                return;
             }
             // Whether the object is there to move, or stays where it is
             // and is borrowed, is a question for the ownership rules.

@@ -452,17 +452,15 @@ impl Checker<'_> {
     ) {
         let span = self.tree.expr_span(id);
         let what = match taker {
-            Taker::Constant(name) => {
+            Taker::Constant(_) => {
                 let found = self.exprs.get(&id).map(|&found| self.resolve(found));
                 if found != Some(self.resolve(ty)) {
                     "a second name of a wider type for what a call returns as a borrow"
-                } else if !self.flows.has_origin(name) {
-                    "a second name declared outside a function"
                 } else {
                     return;
                 }
             }
-            Taker::Declaration => "a second name declared with `let` outside a function",
+            Taker::Declaration => "a second name declared outside a function",
             Taker::Default => "a default that is an object with a name",
             // Whether the function was passed what the result borrows
             // from is a question for the ownership rules.

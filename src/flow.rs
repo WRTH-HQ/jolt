@@ -572,12 +572,6 @@ impl Flows {
         }
     }
 
-    /// Whether `name` is a `const` declared with a place that has a name,
-    /// or with a call that can return a borrow.
-    pub(crate) fn has_origin(&self, name: VariableId) -> bool {
-        self.origins.contains_key(&name)
-    }
-
     /// The variables the places of `name`, a `const`, are written from
     /// where it is declared: one for a path, and one for each argument a
     /// borrowed result can be a part of.

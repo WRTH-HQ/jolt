@@ -350,6 +350,10 @@ impl Checker<'_> {
         if !is_view(found) && !is_view(ty) {
             return false;
         }
+        // types #a-part-of-an-array-is-a-view
+        if matches!(taker, Taker::Constant(_)) {
+            self.effects.entry(id).or_default().views = true;
+        }
         if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
             self.lazy_view_taken(id, taker);
             return true;

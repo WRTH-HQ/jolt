@@ -554,7 +554,9 @@ impl Checker<'_> {
             .is_some_and(|init| self.picked(init).is_some());
         let taker = match self.names.binding(declarator.pattern) {
             Some(_) if picks && body.function.is_some() => Taker::Place,
-            Some(variable) if kind == VariableKind::Const => Taker::Constant(variable),
+            Some(variable) if kind == VariableKind::Const && body.function.is_some() => {
+                Taker::Constant(variable)
+            }
             // ownership #1
             // A name that can be given another object owns the one it
             // has, as a variable that is assigned does.

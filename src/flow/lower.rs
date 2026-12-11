@@ -219,8 +219,22 @@ impl Lowering<'_> {
                         self.declared(name);
                         continue;
                     }
+                    // ownership #1
+                    // A `const` declared from a whole variable moves its
+                    // object, as a `let` does; only parts, borrowed call
+                    // results and views borrow.
+                    let is_view = matches!(
+                        self.tree.expr(init),
+                        Expr::Unary {
+                            op: UnaryOp::Mut,
+                            ..
+                        }
+                    ) || self.effects.get(&init).is_some_and(|effect| effect.views);
                     if let (VariableKind::Const, Some(name), Some(path)) =
                         (kind, variable, self.path(init))
+                        && (!path.fields.is_empty()
+                            || self.names.variable(path.root).is_result
+                            || is_view)
                     {
                         self.place(init);
                         self.step(Step::Named {
