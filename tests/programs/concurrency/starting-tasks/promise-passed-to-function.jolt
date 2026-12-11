@@ -1,0 +1,17 @@
+// concurrency #starting-tasks: a function waits for a promise it is passed
+import { sleep } from "std/time";
+
+async function word(): Promise<string> {
+  await sleep(1);
+  return "late";
+}
+
+async function shout(waited: Promise<string>): Promise<string> {
+  const text = await waited;
+  return text.toUpperCase();
+}
+
+async function main() {
+  // prints: LATE
+  console.log(await shout(word()));
+}

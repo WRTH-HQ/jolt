@@ -1,0 +1,12 @@
+// concurrency #starting-tasks: an `async` function with a type parameter gives a promise of the type it is called with
+import { sleep } from "std/time";
+
+async function later<T>(value: T): Promise<T> {
+  await sleep(1);
+  return value;
+}
+
+async function main() {
+  // prints: text [1, 2]
+  console.log(await later("text"), await later([1, 2]));
+}

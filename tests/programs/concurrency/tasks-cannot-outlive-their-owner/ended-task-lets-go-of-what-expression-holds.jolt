@@ -1,0 +1,53 @@
+// concurrency #tasks-cannot-outlive-their-owner: a task that is ended in the middle of an expression lets go of what the expression had worked out
+import { sleep } from "std/time";
+
+type User = { name: string; tags: string[] };
+
+async function slow(text: string): Promise<string> {
+  await sleep(60000);
+  return text;
+}
+
+async function quick(text: string): Promise<string> {
+  await sleep(1);
+  return text + "!";
+}
+
+function made(name: string): User {
+  return { name, tags: [name] };
+}
+
+function joined(first: string, user: User, last: string): string {
+  return first + user.name + last;
+}
+
+async function shape(which: number): Promise<string> {
+  const base = "b" + "ase";
+  if (which === 0) {
+    return `${base} ${await quick("t")} ${await slow("t")}`;
+  }
+  if (which === 1) {
+    return [await quick("a"), base + "x", await slow("a")].join(" ");
+  }
+  if (which === 2) {
+    return joined(base + "1", made("m"), await slow("call"));
+  }
+  const user: User = {
+    name: await quick("n"),
+    tags: [base, await slow("tag")],
+  };
+  return user.name;
+}
+
+async function main() {
+  let which = 0;
+  while (which < 4) {
+    let task = shape(which);
+    await sleep(15);
+    task = quick("done");
+    await task;
+    which += 1;
+  }
+  // prints: every task ended
+  console.log("every task ended");
+}

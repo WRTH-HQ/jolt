@@ -1,0 +1,19 @@
+// concurrency #starting-tasks: an `async` method runs as a task on the object it is called on
+import { sleep } from "std/time";
+
+class Counter {
+  count: number = 0;
+
+  async bump(by: number): Promise<number> {
+    await sleep(1);
+    this.count += by;
+    return this.count;
+  }
+}
+
+async function main() {
+  const counter = new Counter();
+  await counter.bump(2);
+  // prints: 5 5
+  console.log(await counter.bump(3), counter.count);
+}

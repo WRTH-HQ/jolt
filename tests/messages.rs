@@ -2865,40 +2865,6 @@ help: write what the task gives, as in `Promise<number>` or `Promise<void>`
     assert_eq!(found, expected);
 }
 
-// concurrency #starting-tasks
-#[test]
-fn a_file_with_a_task_is_checked_and_not_built() {
-    let text = "\
-async function double(n: number): Promise<number> {
-  return n * 2;
-}
-
-async function main() {
-  console.log(await double(2));
-}
-";
-    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
-    assert!(compile::check(&source).is_empty());
-    let output = Path::new(env!("CARGO_TARGET_TMPDIR")).join("task");
-    let Err(BuildError::Rejected(diagnostics)) = compile::build(&source, &output, false) else {
-        panic!("a file with a task was built");
-    };
-    let found: Vec<String> = diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.render(&source))
-        .collect();
-    let expected = "\
-error[not-built-yet]: the compiler does not handle running a task yet
- --> main.jolt:1:16
-  |
-1 | async function double(n: number): Promise<number> {
-  |                ^^^^^^ not compiled by this version of `jolt`
-  |
-help: `jolt check` checks a file with tasks, and nothing runs them yet
-";
-    assert_eq!(found.join("\n"), expected);
-}
-
 // concurrency #tasks-cannot-outlive-their-owner
 #[test]
 fn a_promise_that_is_never_awaited_shows_where_it_is_named() {
@@ -7562,6 +7528,45 @@ error[type-mismatch]: `K` of `Map` extends `Hashable`, and this uses it with a `
   |                      ^^^ `K` is `T` here
   |
 help: `T` is a type parameter that extends nothing
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_passed_to_a_task_that_goes_on() {
+    let found = messages(
+        "\
+import { sleep } from \"std/time\";
+
+async function total(values: View<number>): Promise<number> {
+  await sleep(1);
+  let sum = 0;
+  for (const value of values) {
+    sum += value;
+  }
+  return sum;
+}
+
+async function main() {
+  const numbers = [1, 2, 3];
+  const part = numbers.slice(1);
+  const waiting = total(part);
+  console.log(await waiting);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: a view borrows the array it is a part of, and cannot move into a task
+  --> main.jolt:15:25
+   |
+15 |   const waiting = total(part);
+   |                   ----- no `await` stands before this call, so its task keeps what it is passed
+   |                         ^^^^ the task would keep this view
+   |
+help: `.clone()` gives the task an array of the same elements to keep, and with `await` before the call the task borrows the view
+   |
+15 |   const waiting = total(part.clone());
 ";
     assert_eq!(found, expected);
 }

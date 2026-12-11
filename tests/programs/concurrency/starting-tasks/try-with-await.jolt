@@ -1,0 +1,23 @@
+// concurrency #starting-tasks: `try await` passes on the error that a task gives
+import { sleep } from "std/time";
+
+async function parsed(text: string): Promise<Result<number, string>> {
+  await sleep(0);
+  const n = number.parse(text);
+  if (n === null) {
+    return Err(`no number in ${text}`);
+  }
+  return Ok(n);
+}
+
+async function sum(a: string, b: string): Promise<Result<number, string>> {
+  const x = try await parsed(a);
+  const y = try await parsed(b);
+  return Ok(x + y);
+}
+
+async function main() {
+  const fine = await sum("1", "2");
+  // prints: Ok(3) Err("no number in x")
+  console.log(fine, await sum("1", "x"));
+}

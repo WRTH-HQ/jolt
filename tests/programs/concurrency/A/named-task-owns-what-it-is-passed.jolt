@@ -1,0 +1,23 @@
+// concurrency #A: a task whose promise has a name holds the object it was passed, and gives it back as its value
+import { sleep } from "std/time";
+
+type User = { name: string; tags: string[] };
+
+async function tagged(user: User, tag: string): Promise<User> {
+  await sleep(1);
+  user.tags.push(tag);
+  return user;
+}
+
+function made(name: string): User {
+  return { name, tags: [] };
+}
+
+async function main() {
+  const waiting = tagged(made("ann"), "new");
+  const ben = made("ben");
+  const other = tagged(ben, "old");
+  const ann = await waiting;
+  // prints: ["new"] ["old"]
+  console.log(ann.tags, (await other).tags);
+}

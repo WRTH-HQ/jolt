@@ -1,0 +1,18 @@
+// concurrency #starting-tasks: a promise that may be `null` is waited for where it holds one
+import { sleep } from "std/time";
+
+async function word(): Promise<string> {
+  await sleep(1);
+  return "ready";
+}
+
+async function main() {
+  let waiting: Promise<string>? = null;
+  if (waiting === null) {
+    waiting = word();
+  }
+  if (waiting !== null) {
+    // prints: ready
+    console.log(await waiting);
+  }
+}

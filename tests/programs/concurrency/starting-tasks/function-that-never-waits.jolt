@@ -1,0 +1,12 @@
+// concurrency #starting-tasks: an `async` function that never waits has run to its end when its call returns
+async function note(text: string): Promise<void> {
+  // prints: first
+  console.log(text);
+}
+
+async function main() {
+  const noted = note("first");
+  // prints: second
+  console.log("second");
+  await noted;
+}

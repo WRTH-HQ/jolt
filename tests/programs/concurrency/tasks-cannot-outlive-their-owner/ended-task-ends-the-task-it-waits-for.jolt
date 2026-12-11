@@ -1,0 +1,40 @@
+// concurrency #tasks-cannot-outlive-their-owner: a task that is ended lets go of the promise it waits for first, then of its own variables
+import { sleep } from "std/time";
+
+class Conn {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  [Symbol.dispose](): void {
+    // prints: close inner
+    // prints: close outer
+    console.log("close", this.name);
+  }
+}
+
+async function inner(): Promise<string> {
+  const conn = new Conn("inner");
+  await sleep(60000);
+  return conn.name;
+}
+
+async function outer(): Promise<string> {
+  const conn = new Conn("outer");
+  const got = await inner();
+  return got + conn.name;
+}
+
+async function quick(): Promise<string> {
+  await sleep(1);
+  return "quick";
+}
+
+async function main() {
+  let task = outer();
+  task = quick();
+  // prints: quick
+  console.log(await task);
+}

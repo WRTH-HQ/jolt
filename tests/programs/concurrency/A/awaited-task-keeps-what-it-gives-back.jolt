@@ -1,0 +1,25 @@
+// concurrency #A: a task that is waited for where it starts and keeps what it is passed holds it from its start
+import { sleep } from "std/time";
+
+type Item = { name: string };
+
+async function later(items: Item[]): Promise<Item[]> {
+  await sleep(1);
+  return items;
+}
+
+async function added(list: Item[], item: Item): Promise<number> {
+  await sleep(1);
+  list.push(item);
+  return list.length;
+}
+
+async function main() {
+  const first: Item[] = [{ name: "a" }];
+  const list = await later(first);
+  const b: Item = { name: "b" };
+  // prints: 2 3
+  console.log(await added(list, b), await added(list, { name: "c" }));
+  // prints: [{ name: "a" }, { name: "b" }, { name: "c" }]
+  console.log(list);
+}

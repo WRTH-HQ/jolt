@@ -1,0 +1,32 @@
+// concurrency #tasks-cannot-outlive-their-owner: giving a variable a new promise ends the task it held, which lets go of what it holds
+import { sleep } from "std/time";
+
+class Conn {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+    // prints: open slow
+    // prints: open quick
+    console.log("open", name);
+  }
+
+  [Symbol.dispose](): void {
+    // prints: close slow
+    // prints: close quick
+    console.log("close", this.name);
+  }
+}
+
+async function work(name: string, wait: number): Promise<string> {
+  const conn = new Conn(name);
+  await sleep(wait);
+  return conn.name;
+}
+
+async function main() {
+  let task = work("slow", 60000);
+  task = work("quick", 1);
+  // prints: quick
+  console.log(await task);
+}

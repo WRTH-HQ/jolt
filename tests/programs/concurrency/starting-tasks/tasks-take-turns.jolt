@@ -1,0 +1,24 @@
+// concurrency #starting-tasks: a task that waits lets the tasks that are ready go on first
+import { sleep } from "std/time";
+
+async function count(name: string, upTo: number): Promise<number> {
+  let n = 0;
+  while (n < upTo) {
+    // prints: a 0
+    // prints: b 0
+    // prints: a 1
+    // prints: b 1
+    console.log(name, n);
+    await sleep(0);
+    n += 1;
+  }
+  return n;
+}
+
+async function main() {
+  const a = count("a", 2);
+  const b = count("b", 2);
+  const first = await a;
+  // prints: 4
+  console.log(first + await b);
+}

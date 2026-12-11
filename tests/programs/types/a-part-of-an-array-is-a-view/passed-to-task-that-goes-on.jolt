@@ -1,0 +1,19 @@
+// types #a-part-of-an-array-is-a-view: a view cannot move into a task that goes on without its caller
+import { sleep } from "std/time";
+
+async function total(values: View<number>): Promise<number> {
+  await sleep(1);
+  let sum = 0;
+  for (const value of values) {
+    sum += value;
+  }
+  return sum;
+}
+
+async function main() {
+  const numbers = [1, 2, 3];
+  const part = numbers.slice(1);
+  // error: moved-out-of-borrow
+  const waiting = total(part);
+  console.log(await waiting);
+}
