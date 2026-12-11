@@ -3,6 +3,16 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.14
+
+Object spread (`{ ...a, x: 1 }`) is now built. Programs can build new objects
+from existing ones, merge defaults with optional patch objects without `null`
+overwriting set fields, and keep originals usable whenever only copied fields
+are taken while moving objects whose non-copied fields are transferred.
+
+feat:
+- implement object spread (55003e6)
+
 ## v0.5.13
 
 Comment noise across the compiler and runtime is trimmed to match the
