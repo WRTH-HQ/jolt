@@ -173,6 +173,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         found.extend(calls::passed_twice(tree, names, &modes, (*function, flow)));
         // concurrency #B
         found.extend(calls::changed_together(tree, names, &modes, flow));
+        found.extend(calls::changed_by_tasks_of_map(tree, names, &modes, of));
         found.extend(borrows::protected(tree, names, &modes, flow));
     }
     // objects #interfaces-with-methods

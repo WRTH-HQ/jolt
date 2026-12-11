@@ -823,7 +823,9 @@ impl Checker<'_> {
         // concurrency #tasks-cannot-outlive-their-owner
         // What a type parameter stands for can be held twice, and a
         // promise has one owner.
-        if bound.iter().any(|&(_, to)| self.holds_promise(to)) {
+        let of_library =
+            matches!(of, Generic::Function(function) if self.tree.is_library(function));
+        if !of_library && bound.iter().any(|&(_, to)| self.holds_promise(to)) {
             let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = self.tree.expr(id) else {
                 unreachable!("a type parameter is given its type by a call");
             };

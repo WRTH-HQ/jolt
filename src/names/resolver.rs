@@ -8,7 +8,8 @@ use crate::source::Span;
 use crate::syntax::{
     ArrayLength, CatchHandler, Class, ClassMember, Expr, ExprId, FunctionBody, FunctionId,
     FunctionKind, Import, ImportNames, Item, ItemKind, Name, Pattern, PatternId, Placed, Property,
-    PropertyName, Stmt, StmtId, Symbol, Tree, Type, TypeId, TypeMember, TypeParam, VariableKind,
+    PropertyName, Stmt, StmtId, Symbol, Tree, Type, TypeId, TypeMember, TypeParam, UnaryOp,
+    VariableKind,
 };
 
 use super::scope::{Found, Scopes};
@@ -1063,7 +1064,17 @@ impl Resolver<'_> {
                 }
                 self.function(*function);
             }
-            Expr::Unary { operand, .. } | Expr::Postfix { operand, .. } => self.expr(*operand),
+            Expr::Unary { operand, op } => {
+                self.expr(*operand);
+                // concurrency #A
+                if let (UnaryOp::Await, Some(tasks)) =
+                    (op, self.names.tasks_of_map(self.tree, *operand))
+                    && let Expr::Call { callee, .. } = self.tree.expr(tasks.call)
+                {
+                    self.names.lend_through_map(tasks.call, *callee);
+                }
+            }
+            Expr::Postfix { operand, .. } => self.expr(*operand),
             Expr::Binary { left, right, .. } => {
                 self.expr(*left);
                 self.expr(*right);

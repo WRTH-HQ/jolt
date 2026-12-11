@@ -573,6 +573,13 @@ impl Checker<'_> {
         {
             self.searched.insert(variable);
         }
+        // concurrency #tasks-cannot-outlive-their-owner
+        // An array of promises that is made here is the variable's.
+        if let Some(init) = declarator.init
+            && matches!(tree.expr(init), Expr::Array(_) | Expr::Call { .. })
+        {
+            self.promise_arrays_used.insert(init);
+        }
         let ty = match (written, declarator.init) {
             (Some((expected, type_span)), Some(init)) => {
                 let fits = self.expect(body, init, expected, |described| {

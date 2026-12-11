@@ -74,6 +74,13 @@ impl Checker<'_> {
             let promise = self.promise_type(*inner);
             return self.optional(promise);
         }
+        // An array of promises is held by a variable.
+        if let syntax::Type::Array(element) = self.tree.ty(id)
+            && self.is_written_promise(*element)
+        {
+            let promise = self.promise_type(*element);
+            return self.array_of(promise);
+        }
         let syntax::Type::Function {
             mode,
             params,

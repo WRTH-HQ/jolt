@@ -98,6 +98,45 @@ pub(super) fn changed_together(
     diagnostics
 }
 
+/// Every variable, in one function, that the tasks an `await` waits for
+/// through the `map` of an array are all lent, where their function
+/// changes or keeps it. The function `map` calls starts one task for
+/// each element, so what it lends of the code around it is lent to all
+/// of them at once, and what it lends of its own parameter is a
+/// different element for each.
+// concurrency #B
+pub(super) fn changed_by_tasks_of_map(
+    tree: &Tree,
+    names: &Names,
+    modes: &Modes,
+    (function, flow): (FunctionId, &Flow),
+) -> Vec<Diagnostic> {
+    let own = tree.function(function).params.len();
+    let own: Vec<_> = (0..own)
+        .filter_map(|param| names.binding(tree.function(function).params[param].pattern))
+        .collect();
+    let mut diagnostics = Vec::new();
+    for &call in &flow.lent_by_map {
+        let passed = &flow.calls[call].passed;
+        let is_own = |(path, ..): &&(Path, ExprId, To)| own.contains(&path.root);
+        let shared = || passed.iter().filter(|lent| !is_own(lent));
+        let wrong = shared().filter_map(|lent| changed_by_one(tree, names, modes, (lent, lent)));
+        let wrong: Vec<Diagnostic> = wrong.take(1).collect();
+        // An element that one task changes can be a part of an object
+        // that every task reads.
+        let read_by_all = shared().find(|(path, at, _)| modes.passes_object(path, *at));
+        let apart = passed.iter().filter(is_own);
+        let part = read_by_all.filter(|_| wrong.is_empty()).and_then(|whole| {
+            let mut changed =
+                apart.filter_map(|lent| changed_by_one(tree, names, modes, (lent, whole)));
+            changed.next()
+        });
+        diagnostics.extend(wrong);
+        diagnostics.extend(part);
+    }
+    diagnostics
+}
+
 /// What is wrong with lending `first` and `second`, which share an
 /// object, to two tasks that run at the same time. `None` where both
 /// tasks only read it.

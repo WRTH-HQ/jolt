@@ -101,6 +101,21 @@ pub unsafe extern "C" fn jolt_array_length(block: *mut u8) -> usize {
     unsafe { header(block) }.map_or(0, |header| header.length)
 }
 
+/// Notes that every element of the array has moved out of it: the array
+/// has none from here, and lets go of nothing they held.
+///
+/// # Safety
+///
+/// `block` must be null or a block made here that has not been freed,
+/// and one place alone must hold it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_emptied(block: *mut u8) {
+    // SAFETY: the caller's promise is the one `header` asks for.
+    if let Some(header) = unsafe { header(block) } {
+        header.length = 0;
+    }
+}
+
 /// Where the elements of the array start. Null for an array with no
 /// block.
 ///

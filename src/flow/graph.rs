@@ -22,6 +22,11 @@ pub(crate) struct Flow {
     /// waits for together: they run at the same time.
     // concurrency #B
     pub together: Vec<Vec<usize>>,
+    /// The calls, by their numbers in `calls`, that each start a task
+    /// for an element of an array, where an `await` waits for all of
+    /// those tasks: they run at the same time.
+    // concurrency #B
+    pub lent_by_map: Vec<usize>,
     /// The targets of the assignments, in the last part of the head of a
     /// `for`, to a variable the loop declares: the variable is a new one
     /// each time round, and the assignment gives the next one its value.

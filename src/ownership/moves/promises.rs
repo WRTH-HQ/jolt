@@ -112,9 +112,11 @@ impl Tracker<'_> {
         flow: &Flow,
     ) -> Vec<(VariableId, Holder)> {
         // types #optional
+        // An array of promises owns its tasks as a promise owns one.
         let is_promise = |ty| match ty {
             Type::Promise(_) => true,
             Type::Optional(optional) => matches!(modes.types.inner(optional), Type::Promise(_)),
+            Type::Array(array) => matches!(modes.types.element(array), Type::Promise(_)),
             _ => false,
         };
         let mut holders: Vec<(VariableId, Holder)> = Vec::new();
@@ -184,19 +186,29 @@ impl Tracker<'_> {
         let inside = self.function_name(function);
         let moves = self.moves_of.get(&variable);
         let first_move = moves.map(|(_, moves)| &self.sites[moves.start]);
+        // An array of promises holds a task for each.
+        let is_array = matches!(modes.types.variable(variable), Type::Array(_));
+        let tasks = if is_array { "tasks" } else { "task" };
         let message = if first_move.is_some() {
             format!(
-                "`{name}` is not awaited or kept on every way through {inside}, so its task could be cancelled"
+                "`{name}` is not awaited or kept on every way through {inside}, so its {tasks} could be cancelled"
             )
         } else {
-            format!("`{name}` is never awaited or kept, so its task would be cancelled")
+            format!("`{name}` is never awaited or kept, so its {tasks} would be cancelled")
         };
         // types #optional
         let may_be_null = matches!(modes.types.variable(variable), Type::Optional(_));
         let label = match holder {
             Holder::Parameter => format!("{inside} takes over a promise here"),
             Holder::Variable if may_be_null => format!("`{name}` can hold a promise"),
+            Holder::Variable if is_array => format!("`{name}` holds promises from here"),
             Holder::Variable | Holder::Call(_) => format!("`{name}` holds a promise from here"),
+        };
+        let help = match is_array {
+            true => "wait for them with a function of `Promise`, as in \
+                     `await Promise.all(...)`, on every way through the code"
+                .to_owned(),
+            false => help,
         };
         let diagnostic = Diagnostic::new(ErrorName::UnusedPromise, message, declared.span, label)
             .with_help(help);

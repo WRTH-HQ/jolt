@@ -611,6 +611,10 @@ impl Checker<'_> {
         let ty = self.object_of_field(body, object, name);
         // types #arrays-map-and-set
         if self.elements_of(ty).is_some() {
+            // concurrency #tasks-cannot-outlive-their-owner
+            if self.tree.text(name.symbol) == "length" {
+                self.promise_arrays_used.insert(object);
+            }
             return self.array_member(ty, name);
         }
         // types #strings

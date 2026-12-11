@@ -355,6 +355,28 @@ impl Checker<'_> {
         );
     }
 
+    /// Reports each array of promises that is used where one cannot be:
+    /// it is declared with, grown with `push`, asked its `length` and
+    /// handed whole to a function of `Promise`. Anything else would read
+    /// a promise out of it, and a promise has one owner.
+    // concurrency #tasks-cannot-outlive-their-owner
+    pub(super) fn promise_arrays_kept_whole(&mut self) {
+        let mut wrong = Vec::new();
+        for (&id, &ty) in &self.exprs {
+            let is_array = matches!(self.resolve(ty), Type::Array(_));
+            let span = self.tree.expr_span(id);
+            let in_library = self.tree.library_at(span.start).is_some();
+            let is_used = self.promise_arrays_used.contains(&id);
+            if is_array && self.holds_promise(ty) && !is_used && !in_library {
+                wrong.push(span);
+            }
+        }
+        wrong.sort_by_key(|span| span.start);
+        for span in wrong {
+            self.unbuilt(span, "this use of an array of promises");
+        }
+    }
+
     /// The type of the call `id` of a function of `Promise` that waits
     /// for several tasks at once, with `args`: a promise of what they
     /// give together. The tasks are the elements of an array written in
@@ -377,24 +399,18 @@ impl Checker<'_> {
             Together::AllSettled => "Promise.allSettled",
             Together::Race | Together::Timeout => "Promise.race",
         };
-        let Some((_, tasks)) = self.names.waited_together(self.tree, callee, args) else {
-            if let [array] = args
-                && !array.spread
-            {
-                let found = self.value(body, array.value);
-                if found == Type::Error {
-                    return Type::Error;
+        let gives = match self.names.waited_together(self.tree, callee, args) {
+            Some((_, [])) => return self.unbuilt(span, "waiting for no tasks"),
+            Some((_, tasks)) => self.tasks_give(body, id, name, tasks),
+            None => match args {
+                [array] if !array.spread => self.tasks_in_array(body, id, name, array.value),
+                _ => {
+                    self.wrong_argument_count(span, (name, None), args, 1..=1);
+                    None
                 }
-                let what = format!("`{name}` of an array that is not written in the call");
-                return self.unbuilt(self.tree.expr_span(array.value), &what);
-            }
-            self.wrong_argument_count(span, (name, None), args, 1..=1);
-            return Type::Error;
+            },
         };
-        if tasks.is_empty() {
-            return self.unbuilt(span, "waiting for no tasks");
-        }
-        let Some(gives) = self.tasks_give(body, id, name, tasks) else {
+        let Some(gives) = gives else {
             return Type::Error;
         };
         let every = |checker: &mut Self, element: Type| match checker.resolve(element) {
@@ -415,6 +431,102 @@ impl Checker<'_> {
             return self.unbuilt(span, "an array of objects with a cleanup");
         }
         self.promise(result)
+    }
+
+    /// What each task of `array` gives, where the call `id` of `name`
+    /// waits for the tasks of an array of promises that is not written
+    /// in the call: one a variable holds, or one the `map` of an array
+    /// gives. `None` where `array` is no array of promises, which is
+    /// reported.
+    fn tasks_in_array(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        name: &str,
+        array: ExprId,
+    ) -> Option<Type> {
+        // concurrency #A
+        // Awaited here, the tasks that the function passed to `map`
+        // starts borrow what it lends them.
+        let lends = self.awaited_calls.contains(&id);
+        let through_map = self.names.tasks_of_map(self.tree, id).filter(|_| lends);
+        if let Some(tasks) = through_map {
+            self.awaited_calls.insert(tasks.call);
+        }
+        let found = self.value(body, array);
+        self.promise_arrays_used.insert(array);
+        let element = match self.resolve(found) {
+            Type::Error => return None,
+            Type::Array(_) => self.element_of(found).map(|element| self.resolve(element)),
+            _ => None,
+        };
+        let Some(Type::Promise(promise)) = element else {
+            let found = self.described(found);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!("`{name}` waits for an array of promises, and this is {found}"),
+                self.tree.expr_span(array),
+                "expected an array of promises".to_owned(),
+            ));
+            return None;
+        };
+        if let Some(tasks) = through_map {
+            self.lent_through_map(tasks);
+        }
+        Some(self.promises.awaited(promise))
+    }
+
+    /// Checks the tasks that an `await` waits for through the `map` of
+    /// an array. They borrow what their call lends, so each thing lent
+    /// has to outlast that call: it is a name of the function `map`
+    /// calls, or of the code around it, and is lent as the type it has.
+    // concurrency #A
+    fn lent_through_map(&mut self, tasks: crate::names::TasksOfMap) {
+        let mapped = self.exprs.get(&tasks.mapped).copied();
+        let mapped = mapped.map(|mapped| self.resolve(mapped));
+        if !matches!(mapped, Some(Type::Array(_) | Type::View(..) | Type::Error)) {
+            let what = "tasks that borrow through a `map` that is not an array's";
+            self.unbuilt(self.tree.expr_span(tasks.mapped), what);
+            return;
+        }
+        let Expr::Call { callee, args, .. } = self.tree.expr(tasks.call) else {
+            unreachable!("the tasks of a `map` are started by a call");
+        };
+        let called = self.methods_called.get(callee).copied();
+        let Some(function) = called.or_else(|| self.names.function_called(*callee)) else {
+            return;
+        };
+        if !self.tree.function(function).is_async {
+            return;
+        }
+        let params = self.signature(function).params.clone().unwrap_or_default();
+        let receiver = match self.tree.expr(*callee) {
+            Expr::Member { object, .. } => Some(*object),
+            _ => None,
+        };
+        let lent = args
+            .iter()
+            .zip(params)
+            .map(|(argument, param)| (argument.value, param));
+        let on = receiver.map(|receiver| {
+            let object = self.exprs.get(&receiver).copied().unwrap_or(Type::Error);
+            (receiver, object)
+        });
+        for (value, param) in lent.chain(on).collect::<Vec<_>>() {
+            if !self.holds_object(param) {
+                continue;
+            }
+            let found = self.exprs.get(&value).copied().unwrap_or(Type::Error);
+            let span = self.tree.expr_span(value);
+            if self.path(value).is_none() {
+                self.unbuilt(span, "an object made for a task that `map` starts");
+            } else if self.resolve(found) != self.resolve(param) {
+                self.unbuilt(
+                    span,
+                    "an object lent as a wider type to a task that `map` starts",
+                );
+            }
+        }
     }
 
     /// What each of `tasks`, the promises that the call `id` of `name`

@@ -755,6 +755,9 @@ impl<'ctx> Generator<'ctx, '_> {
         {
             return Ok(Some(self.waited_together(id, callee, args)?));
         }
+        if self.names.waits_together(self.tree, callee).is_some() {
+            return Ok(Some(self.waited_in_array(id, callee, args[0].value)?));
+        }
         match self.names.library_called(self.tree, callee) {
             Some("Ok") => return Ok(Some(self.outcome_made(id, true, args)?)),
             Some("Err") => return Ok(Some(self.outcome_made(id, false, args)?)),
@@ -912,7 +915,8 @@ impl<'ctx> Generator<'ctx, '_> {
             return self.runtime_called(id, function, args);
         }
         // concurrency #A
-        let lends = self.awaited_call == Some(id);
+        self.lends_through_map = self.names.lends_through_map(id);
+        let lends = self.awaited_call == Some(id) || self.lends_through_map;
         self.lends_to_task = lends;
         let result = self.called_on(function, args, receiver)?;
         // The task of a closure that goes on without its caller took
@@ -992,6 +996,7 @@ impl<'ctx> Generator<'ctx, '_> {
         // A task that is not waited for where it starts goes on without
         // its caller, and holds what it is passed itself.
         let lends_to_task = std::mem::take(&mut self.lends_to_task);
+        let through_map = std::mem::take(&mut self.lends_through_map);
         let owns = self.tree.function(function).is_async && !lends_to_task;
         let on = receiver;
         // What is worked out for the call is held until the call is made.
@@ -1039,6 +1044,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 if let Some(passed) = passed.or(on.filter(|_| param == params.len())) {
                     self.emptied_after(passed)?;
                 }
+            } else if through_map {
+                // What is lent has a name, and nothing was made for it.
+                self.take_back(argument)?;
             } else if lends_to_task {
                 // concurrency #A
                 // A task that is waited for where it starts borrows what

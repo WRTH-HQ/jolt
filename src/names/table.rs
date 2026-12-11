@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use crate::diagnostic::Diagnostic;
 use crate::source::Span;
 use crate::syntax::{
-    Argument, ClassMember, Expr, ExprId, FunctionId, FunctionKind, ItemKind, Name, PatternId,
-    PropertyName, Stmt, StmtId, Symbol, Tree, TypeId,
+    Argument, ClassMember, Expr, ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, Name,
+    PatternId, PropertyName, Stmt, StmtId, Symbol, Tree, TypeId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -51,6 +51,18 @@ pub enum Together {
     Race,
     /// `timeout`: for one task, or for a time to pass.
     Timeout,
+}
+
+/// The tasks that an `await` waits for through the `map` of an array.
+// concurrency #A
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TasksOfMap {
+    /// The array whose `map` is called.
+    pub mapped: ExprId,
+    /// The function `map` calls for each element.
+    pub each: FunctionId,
+    /// The call that function gives, which starts a task.
+    pub call: ExprId,
 }
 
 /// A value every module can use without declaring it.
@@ -269,6 +281,10 @@ pub struct Names {
     /// The function `exit` of `std/os`, which ends the program.
     // projects #the-program-entry
     exit: Option<FunctionId>,
+    /// The calls that start the tasks an `await` waits for through the
+    /// `map` of an array.
+    // concurrency #A
+    lent_through_map: HashSet<ExprId>,
     /// The function `timeout` of `std/time`, which waits for a task and
     /// for a time at once.
     // projects #the-standard-library
@@ -685,6 +701,57 @@ impl Names {
         }
     }
 
+    /// The tasks that `operand`, which an `await` stands before, starts
+    /// through the `map` of an array: it is a call of a function of
+    /// `Promise` that waits for several tasks, passed `array.map(each)`,
+    /// where `each` is a function written there whose value is one call.
+    /// That call starts a task for each element, and the `await` waits
+    /// for all of them, so the tasks borrow what the call lends.
+    // concurrency #A
+    pub fn tasks_of_map(&self, tree: &Tree, operand: ExprId) -> Option<TasksOfMap> {
+        let Expr::Call { callee, args, .. } = tree.expr(operand) else {
+            return None;
+        };
+        self.waits_together(tree, *callee)?;
+        let [array] = &args[..] else {
+            return None;
+        };
+        let Expr::Call { callee, args, .. } = tree.expr(array.value) else {
+            return None;
+        };
+        let (Expr::Member { object, name, .. }, [each]) = (tree.expr(*callee), &args[..]) else {
+            return None;
+        };
+        let Expr::Function(each) = tree.expr(each.value) else {
+            return None;
+        };
+        let FunctionBody::Expr(call) = tree.function(*each).body else {
+            return None;
+        };
+        let Expr::Call {
+            callee: started, ..
+        } = tree.expr(call)
+        else {
+            return None;
+        };
+        let is_map = tree.text(name.symbol) == "map" && !array.spread;
+        let is_plain = !tree.function(*each).is_async && !self.is_spawn(tree, *started);
+        (is_map && is_plain).then_some(TasksOfMap {
+            mapped: *object,
+            each: *each,
+            call,
+        })
+    }
+
+    /// Whether `call`, a call or what one names, starts a task for each
+    /// element of an array whose `map` calls the function it is the
+    /// value of, where an `await` waits for those tasks: the tasks
+    /// borrow what the call lends.
+    // concurrency #A
+    pub fn lends_through_map(&self, call: ExprId) -> bool {
+        self.lent_through_map.contains(&call)
+    }
+
     /// Whether a call that names `callee` is a call of `timeout` from
     /// `std/time`, under whatever name the file imports it.
     // projects #the-standard-library
@@ -796,6 +863,10 @@ impl Names {
 
     pub(super) fn end_program_with(&mut self, exit: FunctionId) {
         self.exit = Some(exit);
+    }
+
+    pub(super) fn lend_through_map(&mut self, call: ExprId, callee: ExprId) {
+        self.lent_through_map.extend([call, callee]);
     }
 
     pub(super) fn time_out_with(&mut self, timeout: FunctionId) {

@@ -82,6 +82,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         widened: HashSet::new(),
         callables: Callables::default(),
         promises: Promises::default(),
+        promise_arrays_used: HashSet::new(),
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
         wanted_by: HashMap::new(),
@@ -161,6 +162,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         }
     }
     checker.borrows_passed_for_result();
+    checker.promise_arrays_kept_whole();
     checker.implements_checked();
     checker.cleanup_limits();
     for (call, function) in mem::take(&mut checker.calls_before_result) {
@@ -827,6 +829,10 @@ pub(super) struct Checker<'t> {
     pub widened: HashSet<ExprId>,
     pub callables: Callables,
     pub promises: Promises,
+    /// The expressions that give an array of promises where one may be
+    /// used: where it is declared, grown or handed on to be waited for.
+    // concurrency #tasks-cannot-outlive-their-owner
+    pub promise_arrays_used: HashSet<ExprId>,
     /// The calls that an `await` stands before.
     // concurrency #A
     pub awaited_calls: HashSet<ExprId>,

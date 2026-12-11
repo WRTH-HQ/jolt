@@ -912,6 +912,13 @@ impl Lowering<'_> {
             }
             return;
         }
+        // The tasks of an array of promises are waited for, and used up.
+        if self.names.waits_together(self.tree, *callee).is_some() {
+            for argument in args {
+                self.taken(argument.value, Taker::Await);
+            }
+            return;
+        }
         let is_spawn = self.names.is_spawn(self.tree, *callee);
         let call = match (self.names.spawned(self.tree, *callee, args), &args[..]) {
             // The function runs once, as if it were called here.
@@ -937,6 +944,14 @@ impl Lowering<'_> {
             self.flow.started.push((at, function));
             return None;
         }
+        // concurrency #A
+        // An `await` waits for the tasks this call starts, one for each
+        // element of an array, so it lends as an awaited call does.
+        if self.names.lends_through_map(callee) {
+            let call = self.lending_call(callee, args);
+            self.flow.lent_by_map.extend(call);
+            return call;
+        }
         // concurrency #starting-tasks
         // The task that waits for several tasks owns them.
         if let Some((together, tasks)) = self.names.waited_together(self.tree, callee, args) {
@@ -945,6 +960,12 @@ impl Lowering<'_> {
             }
             for task in tasks {
                 self.taken(task.value, Taker::Task { started });
+            }
+            return None;
+        }
+        if self.names.waits_together(self.tree, callee).is_some() {
+            for argument in args {
+                self.taken(argument.value, Taker::Task { started });
             }
             return None;
         }

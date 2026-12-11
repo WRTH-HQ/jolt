@@ -170,12 +170,6 @@ impl Checker<'_> {
             Some(element) if self.has_cleanup(element) => {
                 self.unbuilt(span, "an array of objects with a cleanup")
             }
-            // concurrency #tasks-cannot-outlive-their-owner
-            // A promise has one owner, and an element that is read is
-            // held twice.
-            Some(element) if self.holds_promise(element) => {
-                self.unbuilt(span, "an array of promises")
-            }
             Some(element) => self.array_of(element),
             None => Type::Error,
         }
@@ -377,6 +371,11 @@ impl Checker<'_> {
         }
         let text = self.tree.text(name.symbol);
         let span = self.tree.expr_span(id);
+        // concurrency #tasks-cannot-outlive-their-owner
+        // A promise goes into an array of promises, and none is read out.
+        if text == "push" {
+            self.promise_arrays_used.insert(object);
+        }
         // A method that takes a function is a function of the library,
         // written in Jolt and called with the array as its `this`.
         // `sort` with nothing to compare with puts strings in order, and

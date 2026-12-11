@@ -151,6 +151,7 @@ pub(super) struct Runtime<'ctx> {
     // ownership #6
     pub array_length: FunctionValue<'ctx>,
     pub array_elements: FunctionValue<'ctx>,
+    pub array_emptied: FunctionValue<'ctx>,
     pub array_grow: FunctionValue<'ctx>,
     pub array_shrink: FunctionValue<'ctx>,
     pub array_range: FunctionValue<'ctx>,
@@ -325,6 +326,10 @@ pub(super) struct Generator<'ctx, 'p> {
     /// What the call of [`Self::awaited_call`] lent its task, for the
     /// `await` to end the loans once the task is done.
     pub lent_to_task: Vec<Lent<'ctx>>,
+    /// Whether the call being written starts a task for an element of an
+    /// array whose `map` an `await` waits through: it borrows what it is
+    /// passed, and nothing in the function it is in ends the loan.
+    pub lends_through_map: bool,
     /// The code that compares two runs of elements of each array type.
     // objects #equality
     pub equal_code: HashMap<Array, FunctionValue<'ctx>>,
@@ -606,6 +611,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_array_elements",
                 pointer.fn_type(&[pointer.into()], false),
             ),
+            array_emptied: declare(
+                "jolt_array_emptied",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
             array_grow: declare(
                 "jolt_array_grow",
                 pointer.fn_type(
@@ -734,6 +743,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             awaited_call: None,
             lends_to_task: false,
             lent_to_task: Vec::new(),
+            lends_through_map: false,
             spawned: HashMap::new(),
             spawned_unwritten: Vec::new(),
             groups: HashMap::new(),

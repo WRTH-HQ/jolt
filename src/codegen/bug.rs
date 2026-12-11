@@ -15,6 +15,7 @@ pub(super) enum Bug {
     InvalidCount,
     InvalidPosition,
     InvalidBase,
+    EmptyRace,
 }
 
 impl Bug {
@@ -30,6 +31,7 @@ impl Bug {
             Self::InvalidCount => "invalid-count",
             Self::InvalidPosition => "invalid-position",
             Self::InvalidBase => "invalid-base",
+            Self::EmptyRace => "empty-race",
         }
     }
 

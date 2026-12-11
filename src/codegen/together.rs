@@ -17,6 +17,7 @@ use crate::names::Together;
 use crate::syntax::{Argument, Expr, ExprId};
 use crate::types::Type;
 
+use super::bug::Bug;
 use super::generator::{Built, Generator};
 
 /// What the runtime is told a group waits for.
@@ -94,6 +95,80 @@ impl<'ctx> Generator<'ctx, '_> {
             };
             self.builder.build_store(slot, member)?;
         }
+        let count = self.size_type.const_int(count, false);
+        let group = self.started_group(together, each, gives, code, (buffer.into(), count))?;
+        // The group owns its tasks from here.
+        self.used_but_lent(so_far);
+        Ok(group)
+    }
+
+    /// Writes the call `id` that waits for the tasks of `array`, an
+    /// array of promises that a variable holds or a call gives: the
+    /// promise of the group it starts. The promises move out of the
+    /// array, which holds none afterwards.
+    pub(super) fn waited_in_array(
+        &mut self,
+        id: ExprId,
+        callee: ExprId,
+        array: ExprId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let together = self.names.waits_together(self.tree, callee);
+        let together = together.expect("the checker accepts only a function of `Promise`");
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let (_, promise) = self.element(self.types.of(array));
+        let Type::Promise(each) = promise else {
+            unreachable!("the checker accepts only an array of promises");
+        };
+        let each = self.types.awaited(each);
+        let Type::Promise(gives) = self.types.of(id) else {
+            unreachable!("waiting for several tasks gives a promise");
+        };
+        let gives = self.types.awaited(gives);
+        let (place, lent) = self.lend(array)?;
+        let code = self.group_code(together, each, gives)?;
+        let held = self.builder.build_load(pointer, place, "tasks")?;
+        let count = self
+            .builder
+            .build_call(self.runtime.array_length, &[held.into()], "count")?;
+        let count = count
+            .try_as_basic_value()
+            .expect_basic("an array has a length")
+            .into_int_value();
+        if together == Together::Race {
+            let zero = self.size_type.const_zero();
+            let has_task =
+                self.builder
+                    .build_int_compare(IntPredicate::NE, count, zero, "has_task")?;
+            let span = self.tree.expr_span(id);
+            let what = "`Promise.race` was given no task to wait for";
+            self.guard(has_task, Bug::EmptyRace, span, what)?;
+        }
+        let members =
+            self.builder
+                .build_call(self.runtime.array_elements, &[held.into()], "members")?;
+        let members = members
+            .try_as_basic_value()
+            .expect_basic("an array has its elements");
+        let group = self.started_group(together, each, gives, code, (members, count))?;
+        // The group owns the tasks from here.
+        self.builder
+            .build_call(self.runtime.array_emptied, &[held.into()], "")?;
+        self.take_back(lent)?;
+        Ok(group)
+    }
+
+    /// Starts the group that waits in the way of `together` for the
+    /// `count` tasks at `members`, each of which gives an `each`, and
+    /// that gives a `gives` itself.
+    fn started_group(
+        &mut self,
+        together: Together,
+        each: Type,
+        gives: Type,
+        code: GroupCode<'ctx>,
+        (members, count): (BasicValueEnum<'ctx>, IntValue<'ctx>),
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let pointer = self.context.ptr_type(AddressSpace::default());
         let waits = match together {
             Together::All if self.types.outcome(each).is_some() => EVERY_OR_FAILURE,
             Together::All | Together::AllSettled => EVERY,
@@ -111,8 +186,8 @@ impl<'ctx> Generator<'ctx, '_> {
             self.runtime.tasks_group,
             &[
                 self.size_type.const_int(waits, false).into(),
-                buffer.into(),
-                self.size_type.const_int(count, false).into(),
+                members.into(),
+                count.into(),
                 self.size_type.const_int(value_size, false).into(),
                 address(code.failed).into(),
                 address(Some(code.finish)).into(),
@@ -120,8 +195,6 @@ impl<'ctx> Generator<'ctx, '_> {
             ],
             "group",
         )?;
-        // The group owns its tasks from here.
-        self.used_but_lent(so_far);
         Ok(group.try_as_basic_value().expect_basic("a group is a task"))
     }
 
