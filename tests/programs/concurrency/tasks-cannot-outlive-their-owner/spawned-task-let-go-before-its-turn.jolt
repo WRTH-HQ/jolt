@@ -1,0 +1,11 @@
+// concurrency #tasks-cannot-outlive-their-owner: a task that `spawn` starts and that is let go of before its turn never starts
+async function main() {
+  const base = "x" + "y";
+  let task = spawn(() => {
+    console.log("never", base);
+    return base + "1";
+  });
+  task = spawn(() => base + "2");
+  // prints: xy2
+  console.log(await task);
+}

@@ -1,0 +1,16 @@
+// concurrency #starting-tasks: a task that `spawn` starts starts tasks of its own
+import { sleep } from "std/time";
+
+async function joined(text: string): Promise<string> {
+  const a = spawn(async () => {
+    await sleep(2);
+    return text + "a";
+  });
+  const b = spawn(() => spawn(() => text + "b"));
+  return await a + await b;
+}
+
+async function main() {
+  // prints: iaib
+  console.log(await spawn(() => joined("i")));
+}

@@ -1,0 +1,11 @@
+// types #a-part-of-an-array-is-a-view: a function that uses a view from around it does not go with a task that no `await` waits for
+function start(): Promise<number> {
+  const numbers = [1, 2, 3];
+  const part = numbers.slice(1);
+  // error: moved-out-of-borrow
+  return spawn(() => part[0] + part.length);
+}
+
+async function main() {
+  console.log(await start());
+}

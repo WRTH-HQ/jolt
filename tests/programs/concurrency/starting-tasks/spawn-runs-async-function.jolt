@@ -1,0 +1,18 @@
+// concurrency #starting-tasks: `spawn` with an `async` function starts that function's task, which gives what the function returns
+import { sleep } from "std/time";
+
+async function double(n: number): Promise<number> {
+  await sleep(1);
+  return n * 2;
+}
+
+async function main() {
+  const four = await spawn(async () => {
+    const two = await double(1);
+    return two * 2;
+  });
+  const eight = spawn(async () => await double(2) * 2);
+  const twelve = spawn(() => double(6));
+  // prints: 4 8 12
+  console.log(four, await eight, await twelve);
+}

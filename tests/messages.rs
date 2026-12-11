@@ -7570,3 +7570,66 @@ help: `.clone()` gives the task an array of the same elements to keep, and with 
 ";
     assert_eq!(found, expected);
 }
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_used_by_a_kept_function() {
+    let found = messages(
+        "\
+function make(): () => number {
+  const numbers = [1, 2, 3];
+  const part = numbers.slice(1);
+  return () => part[0] + part.length;
+}
+
+function main() {
+  const sum = make();
+  console.log(sum());
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: a view borrows the array it is a part of, and cannot be kept by a function
+ --> main.jolt:4:16
+  |
+4 |   return () => part[0] + part.length;
+  |          --------------------------- the function is kept here, past the array
+  |                ^^^^ `part` is a view, and the function would keep it
+  |
+help: `.clone()` gives an array of the same elements, which the function keeps: declare `part` with it
+  |
+3 |   const part = numbers.slice(1).clone();
+";
+    assert_eq!(found, expected);
+}
+
+// types #a-part-of-an-array-is-a-view
+#[test]
+fn a_view_used_by_a_task_that_goes_on() {
+    let found = messages(
+        "\
+function start(): Promise<number> {
+  const numbers = [1, 2, 3];
+  const part = numbers.slice(1);
+  return spawn(() => part[0] + part.length);
+}
+
+async function main() {
+  console.log(await start());
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: a view borrows the array it is a part of, and cannot move into a task
+ --> main.jolt:4:22
+  |
+4 |   return spawn(() => part[0] + part.length);
+  |                --------------------------- no `await` stands before this call, so its task keeps what the function uses
+  |                      ^^^^ `part` is a view, and the task would keep it
+  |
+help: `.clone()` gives an array of the same elements, which the function keeps: declare `part` with it
+  |
+3 |   const part = numbers.slice(1).clone();
+";
+    assert_eq!(found, expected);
+}

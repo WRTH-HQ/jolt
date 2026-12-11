@@ -1,0 +1,18 @@
+// concurrency #starting-tasks: `spawn` runs a function that a variable holds or a call returns
+function counter(): () => number {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+
+async function main() {
+  const next = counter();
+  const one = await spawn(next);
+  const two = await spawn(next);
+  const other = spawn(counter());
+  const three = spawn(next);
+  // prints: 1 2 1 3
+  console.log(one, two, await other, await three);
+}

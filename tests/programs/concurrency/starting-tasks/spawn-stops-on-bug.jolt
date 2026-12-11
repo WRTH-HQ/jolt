@@ -1,0 +1,13 @@
+// concurrency #starting-tasks: a bug in a function that `spawn` runs stops the program
+function at(values: number[], index: number): number {
+  // stops: index-out-of-range
+  return values[index];
+}
+
+async function main() {
+  const values = [1, 2];
+  const task = spawn(() => at(values, 5));
+  // prints: spawned
+  console.log("spawned");
+  console.log(await task);
+}

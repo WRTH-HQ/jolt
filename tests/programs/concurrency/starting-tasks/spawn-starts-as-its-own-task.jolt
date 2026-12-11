@@ -1,0 +1,14 @@
+// concurrency #starting-tasks: a task that `spawn` starts is a task of its own from its first line, and has its turn when the task that started it waits
+async function main() {
+  // prints: before spawn
+  console.log("before spawn");
+  const worker = spawn(() => {
+    console.log("in the task");
+    return 1;
+  });
+  // prints: after spawn
+  // prints: in the task
+  console.log("after spawn");
+  // prints: 1
+  console.log(await worker);
+}

@@ -1,0 +1,16 @@
+// concurrency #starting-tasks: `spawn` runs a function that is not `async` as a task, and `await` gives what it returns
+function count(text: string): number {
+  return text.byteLength;
+}
+
+function work(): string {
+  return "done";
+}
+
+async function main() {
+  const text = "one" + "two";
+  const total = await spawn(() => count(text));
+  const three = spawn(() => 1 + 2);
+  // prints: 6 3 done onetwo
+  console.log(total, await three, await spawn(work), text);
+}

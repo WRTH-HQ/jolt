@@ -1,0 +1,13 @@
+// types #a-part-of-an-array-is-a-view: a task that is waited for where it starts uses a view from around it
+import { sleep } from "std/time";
+
+async function main() {
+  const numbers = [1, 2, 3];
+  const part = numbers.slice(1);
+  const last = async () => {
+    await sleep(1);
+    return part[part.length - 1];
+  };
+  // prints: 5 3
+  console.log(await spawn(() => part[0] + part[1]), await last());
+}
