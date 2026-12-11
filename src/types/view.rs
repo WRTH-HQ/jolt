@@ -178,7 +178,7 @@ impl Checker<'_> {
         );
         let changes = matches!(
             text,
-            "push" | "pop" | "shift" | "unshift" | "sort" | "reverse" | "splice"
+            "push" | "pop" | "shift" | "unshift" | "sort" | "reverse" | "splice" | "drain"
         );
         let diagnostic = match (text, writes) {
             ("reverse" | "sort", ViewKind::Reads) => diagnostic.with_help(format!(

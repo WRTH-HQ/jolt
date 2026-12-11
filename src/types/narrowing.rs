@@ -187,7 +187,7 @@ impl Checker<'_> {
         fact.shows != Shows::Given && self.reached(changes, &fact.path)
     }
 
-    fn forget_within(&self, body: &mut Body, path: &Path) {
+    pub(super) fn forget_within(&self, body: &mut Body, path: &Path) {
         let mut changes = Changes::default();
         self.assigned(&mut changes, path);
         body.known.retain(|fact| !self.ends(&changes, fact));
@@ -1079,12 +1079,20 @@ impl Checker<'_> {
                 let called = self.called(*callee);
                 // A method that is not known yet can change the object
                 // it is called on.
-                if let Expr::Member { object, .. } = self.tree.expr(*callee)
+                if let Expr::Member {
+                    object,
+                    name,
+                    optional: false,
+                } = self.tree.expr(*callee)
                     && !only_reads
                     && called.is_none()
                     && let Some(path) = self.lent_path(*object)
                 {
-                    self.lent_out(changes, &path);
+                    if self.tree.text(name.symbol) == "take" {
+                        self.assigned(changes, &path);
+                    } else {
+                        self.lent_out(changes, &path);
+                    }
                 }
                 self.changes_in_expr(*callee, changes);
                 match called {

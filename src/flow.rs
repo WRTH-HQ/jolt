@@ -130,6 +130,7 @@ pub type Methods = HashMap<ExprId, FunctionId>;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Effect {
     pub changes: bool,
+    pub replaces: bool,
     pub keeps: bool,
     /// The elements of the array it is made on, and of each array it is
     /// passed, move into the array it gives, as with `concat` on arrays

@@ -1,0 +1,122 @@
+// ownership #2: array.drain() and place.take()
+
+type User = { name: string; age: number };
+
+class Handle {
+  public id: number;
+
+  constructor(id: number) {
+    this.id = id;
+  }
+
+  [Symbol.dispose](): void {
+    console.log("drop", this.id);
+  }
+}
+
+class Queue {
+  public users: User[];
+  public next: User?;
+  public handle: Handle?;
+
+  constructor(users: User[], next: User?, handle: Handle?) {
+    this.users = users;
+    this.next = next;
+    this.handle = handle;
+  }
+
+  takeUsers(): User[] {
+    return this.users.drain();
+  }
+
+  takeNext(): User? {
+    return this.next.take();
+  }
+
+  takeHandle(): Handle? {
+    return this.handle.take();
+  }
+}
+
+class CustomBox {
+  public value: number;
+
+  constructor(value: number) {
+    this.value = value;
+  }
+
+  take(): number {
+    return this.value;
+  }
+}
+
+function main() {
+  const nums = [1, 2, 3];
+  const moved = nums.drain();
+  // prints: [] [1, 2, 3]
+  console.log(nums, moved);
+  nums.push(9);
+  // prints: [9]
+  console.log(nums);
+
+  const q = new Queue(
+    [{ name: "ada", age: 36 }, { name: "bob", age: 41 }],
+    { name: "cora", age: 29 },
+    null,
+  );
+  const drained = q.takeUsers();
+  // prints: 0 2
+  console.log(q.users.length, drained.length);
+  // prints: ada bob
+  console.log(drained[0].name, drained[1].name);
+
+  const first = q.takeNext();
+  const second = q.takeNext();
+  // prints: { name: "cora", age: 29 } null
+  console.log(first, second);
+  // prints: true
+  console.log(q.next === null);
+
+  let slot: User? = { name: "dan-" + 1, age: 22 };
+  if (slot !== null) {
+    const out = slot.take();
+    // prints: { name: "dan-1", age: 22 }
+    console.log(out);
+  }
+  // prints: true
+  console.log(slot === null);
+
+  let text: string? = "hello-" + 2;
+  const s = text.take();
+  // prints: hello-2 true
+  console.log(s, text === null);
+
+  const slots: User?[] = [{ name: "eve-" + 3, age: 30 }, null];
+  const fromArr = slots[0].take();
+  // prints: { name: "eve-3", age: 30 } true
+  console.log(fromArr, slots[0] === null);
+
+  const custom = new CustomBox(42);
+  // prints: 42
+  console.log(custom.take());
+
+  let maybeCustom: CustomBox? = new CustomBox(55);
+  if (maybeCustom !== null) {
+    // prints: 55
+    console.log(maybeCustom.take());
+  }
+
+  testCleanupTake();
+}
+
+function testCleanupTake() {
+  const q = new Queue([], null, new Handle(7));
+  const taken = q.takeHandle();
+  // prints: true
+  console.log(q.handle === null);
+  if (taken !== null) {
+    // prints: 7
+    console.log(taken.id);
+  }
+  // prints: drop 7
+}

@@ -993,7 +993,7 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    fn readonly_field(&mut self, name: Name) {
+    pub(super) fn readonly_field(&mut self, name: Name) {
         let text = self.tree.text(name.symbol);
         self.diagnostics.push(Diagnostic::new(
             ErrorName::ReadonlyField,

@@ -1,0 +1,76 @@
+// ownership #2: drain() and take() type and place errors
+
+type User = { name: string; age: number };
+type Holder = { readonly job: User?; note: string? };
+
+function getJob(): User? {
+  return { name: "ada", age: 36 };
+}
+
+function makeHolder(): Holder {
+  return { job: null, note: "hi" };
+}
+
+function caseTakeParameter(job: User?): User? {
+  // error: not-assignable
+  return job.take();
+}
+
+function caseTakeCallResult() {
+  // error: not-assignable
+  const u = getJob().take();
+  console.log(u);
+}
+
+function caseTakeTempField() {
+  // error: not-assignable
+  const n = makeHolder().note.take();
+  console.log(n);
+}
+
+function caseTakeConst() {
+  const slot: User? = { name: "ada", age: 36 };
+  // error: assign-to-const
+  const u = slot.take();
+  console.log(u);
+}
+
+function caseTakeReadonly(h: Holder) {
+  // error: readonly-field
+  const u = h.job.take();
+  console.log(u);
+}
+
+function caseTakeExtraArg() {
+  let slot: User? = null;
+  // error: wrong-argument-count
+  const u = slot.take(1);
+  console.log(u);
+}
+
+function caseDrainExtraArg() {
+  const arr = [1, 2];
+  // error: wrong-argument-count
+  const out = arr.drain(1);
+  console.log(out);
+}
+
+function caseDrainView() {
+  const arr = [1, 2, 3];
+  const view = arr.slice(0, 2);
+  // error: unknown-member
+  const out = view.drain();
+  console.log(out);
+}
+
+function caseTakeForgetsNarrowing() {
+  let slot: User? = { name: "ada", age: 36 };
+  if (slot !== null) {
+    const taken = slot.take();
+    console.log(taken);
+    // error: may-be-null
+    console.log(slot.name);
+  }
+}
+
+function main() {}

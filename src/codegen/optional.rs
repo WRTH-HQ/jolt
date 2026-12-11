@@ -462,4 +462,14 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.position_at_end(after);
         Ok(())
     }
+
+    // ownership #2
+    pub(super) fn optional_taken(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
+        let (place, declared) = self.place(object)?;
+        let held = self
+            .builder
+            .build_load(self.llvm_type(declared), place, "taken")?;
+        self.builder.build_store(place, self.null(declared))?;
+        Ok(held)
+    }
 }

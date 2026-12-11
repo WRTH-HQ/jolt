@@ -4,13 +4,15 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::flow::Effect;
+use crate::names::Definition;
 use crate::source::Span;
-use crate::syntax::{BinaryOp, Expr, ExprId, Name, TypeId};
+use crate::syntax::{Argument, BinaryOp, Expr, ExprId, Name, TypeId};
 
 use super::checker::{Body, Checker};
 use super::expression::Side;
 use super::object::Taker;
-use super::ty::{Optional, Type};
+use super::ty::{Optional, Type, ViewKind};
 use super::union::Unions;
 
 /// Every optional type of a program, each by the type it adds `null` to.
@@ -356,5 +358,225 @@ impl Checker<'_> {
             )
             .with_help(help),
         );
+    }
+
+    pub(super) fn declared_optional(&self, object: ExprId) -> Option<Type> {
+        let ty = match self.tree.expr(object) {
+            Expr::Name(_) => match self.names.definition(object) {
+                Some(Definition::Variable(variable)) => self.variable_type(variable),
+                _ => return None,
+            },
+            Expr::Member {
+                object: owner,
+                name,
+                optional: false,
+            } => {
+                let owner_ty = self.exprs.get(owner).map(|&ty| self.resolve(ty))?;
+                let Type::Object(of) = owner_ty else {
+                    return None;
+                };
+                self.objects.field(of, name.symbol)?.ty
+            }
+            Expr::Index {
+                object: array,
+                optional: false,
+                ..
+            } => {
+                let array_ty = self.exprs.get(array).copied()?;
+                self.elements_of(array_ty)?
+            }
+            _ => *self.exprs.get(&object)?,
+        };
+        let ty = self.resolve(ty);
+        matches!(ty, Type::Optional(_)).then_some(ty)
+    }
+
+    // ownership #2
+    pub(super) fn optional_method_call(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        callee: ExprId,
+        (object, name): (ExprId, Name),
+        args: &[Argument],
+    ) -> Option<Type> {
+        if self.tree.text(name.symbol) != "take" {
+            return None;
+        }
+        let declared = self.declared_optional(object)?;
+        for argument in args {
+            self.value(body, argument.value);
+        }
+        if !args.is_empty() {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                "`take` takes no argument".to_owned(),
+                self.tree.expr_span(id),
+                "it takes the value out of the place and leaves `null`".to_owned(),
+            ));
+        }
+        let span = self.tree.expr_span(object);
+        let ok = match self.tree.expr(object) {
+            Expr::Name(symbol) => match self.names.definition(object) {
+                Some(Definition::Variable(variable)) => {
+                    self.check_given(body, object);
+                    if self.parameters.contains(&variable) {
+                        self.diagnostics.push(
+                            Diagnostic::new(
+                                ErrorName::NotAssignable,
+                                "`take` cannot be called on a parameter".to_owned(),
+                                span,
+                                "called on a parameter here".to_owned(),
+                            )
+                            .with_help(
+                                "call `take` on an optional field or owning variable".to_owned(),
+                            ),
+                        );
+                        false
+                    } else if self.names.variable(variable).is_const {
+                        let text = self.tree.text(*symbol);
+                        let declared_var = self.names.variable(variable);
+                        let help = if self.constants.contains_key(&variable) {
+                            "a value that changes is kept in a function, in a `let`, and \
+                             passed to the functions that use it"
+                                .to_owned()
+                        } else {
+                            format!("declare `{text}` with `let` if its value has to change")
+                        };
+                        self.diagnostics.push(
+                            Diagnostic::new(
+                                ErrorName::AssignToConst,
+                                format!("`{text}` is a constant and cannot be given a new value"),
+                                span,
+                                "`take` leaves `null` here".to_owned(),
+                            )
+                            .with_secondary(
+                                declared_var.name.span,
+                                "declared with `const`".to_owned(),
+                            )
+                            .with_help(help),
+                        );
+                        false
+                    } else {
+                        true
+                    }
+                }
+                _ => false,
+            },
+            Expr::Member {
+                object: owner,
+                name: field_name,
+                optional: false,
+            } => {
+                let owner_ty = self
+                    .exprs
+                    .get(owner)
+                    .map(|&ty| self.resolve(ty))
+                    .unwrap_or(Type::Error);
+                let Type::Object(of) = owner_ty else {
+                    return Some(Type::Error);
+                };
+                if self.classes.has_getter(of, field_name.symbol) {
+                    self.diagnostics.push(
+                        Diagnostic::new(
+                            ErrorName::NotAssignable,
+                            "`take` cannot be called on a getter".to_owned(),
+                            span,
+                            "a getter has no field to leave `null` in".to_owned(),
+                        )
+                        .with_help(
+                            "call `take` on an optional field or owning variable".to_owned(),
+                        ),
+                    );
+                    false
+                } else if !self.is_place(*owner) {
+                    self.diagnostics.push(
+                        Diagnostic::new(
+                            ErrorName::NotAssignable,
+                            "`take` is written on an optional field or owning variable, not on \
+                             the result of a call"
+                                .to_owned(),
+                            span,
+                            "nothing holds this object, so leaving `null` would be lost".to_owned(),
+                        )
+                        .with_help(
+                            "call `take` on an optional field or owning variable".to_owned(),
+                        ),
+                    );
+                    false
+                } else if let Some(field) = self.objects.field(of, field_name.symbol)
+                    && field.readonly
+                {
+                    self.readonly_field(*field_name);
+                    false
+                } else {
+                    true
+                }
+            }
+            Expr::Index {
+                object: array,
+                optional: false,
+                ..
+            } => {
+                let array_ty = self
+                    .exprs
+                    .get(array)
+                    .map(|&ty| self.resolve(ty))
+                    .unwrap_or(Type::Error);
+                match array_ty {
+                    Type::Array(_) | Type::View(_, ViewKind::Writes) if self.is_place(*array) => {
+                        true
+                    }
+                    _ => {
+                        self.diagnostics.push(
+                            Diagnostic::new(
+                                ErrorName::NotAssignable,
+                                "`take` cannot change this element".to_owned(),
+                                span,
+                                "not a writable place".to_owned(),
+                            )
+                            .with_help(
+                                "call `take` on an optional field or owning variable".to_owned(),
+                            ),
+                        );
+                        false
+                    }
+                }
+            }
+            _ => {
+                let what = if matches!(self.tree.expr(object), Expr::Call { .. }) {
+                    "the result of a call"
+                } else {
+                    "this value"
+                };
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::NotAssignable,
+                        format!(
+                            "`take` is written on an optional field or owning variable, not on \
+                             {what}"
+                        ),
+                        span,
+                        "not a place that can be left `null`".to_owned(),
+                    )
+                    .with_help("call `take` on an optional field or owning variable".to_owned()),
+                );
+                false
+            }
+        };
+        if !ok {
+            return Some(Type::Error);
+        }
+        self.exprs.insert(object, declared);
+        let effect = Effect {
+            changes: true,
+            replaces: true,
+            ..Effect::default()
+        };
+        self.effects.insert(callee, effect);
+        if let Some(path) = self.lent_path(object) {
+            self.forget_within(body, &path);
+        }
+        Some(declared)
     }
 }

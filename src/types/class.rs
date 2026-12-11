@@ -71,6 +71,11 @@ impl Classes {
         class.is_some_and(|class| self.by_statement[class].private.contains(&name))
     }
 
+    pub(super) fn has_getter(&self, object: Object, name: Symbol) -> bool {
+        let class = self.by_object.get(&object);
+        class.is_some_and(|class| self.by_statement[class].getters.contains_key(&name))
+    }
+
     pub(super) fn cleanup(&self, object: Object) -> Option<FunctionId> {
         self.by_statement[self.by_object.get(&object)?].cleanup
     }
@@ -748,6 +753,9 @@ impl Checker<'_> {
         };
         let known = &self.classes.by_statement[&class];
         let Some(&function) = known.methods.get(&name.symbol) else {
+            if self.tree.text(name.symbol) == "take" && self.declared_optional(object).is_some() {
+                return None;
+            }
             let field = self.objects.field(known.object, name.symbol);
             let text = self.tree.text(name.symbol);
             let described = self.described(receiver);

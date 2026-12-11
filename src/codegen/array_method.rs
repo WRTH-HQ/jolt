@@ -33,6 +33,11 @@ impl<'ctx> Generator<'ctx, '_> {
         let result = match text {
             "push" | "unshift" => Some(self.elements_added(place, ty, text == "push", args)?),
             "pop" | "shift" => Some(self.element_taken(id, place, ty, text == "pop")?),
+            "drain" => {
+                let held = self.builder.build_load(pointer, place, "drained")?;
+                self.builder.build_store(place, pointer.const_null())?;
+                Some(held)
+            }
             "reverse" | "sort" | "reorder" => {
                 let block = self.builder.build_load(pointer, place, "array")?;
                 let count = self.length(block)?;

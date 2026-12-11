@@ -1,0 +1,22 @@
+// ownership #2: drain() and take() borrow conflict checks
+
+type User = { name: string; age: number };
+type Holder = { job: User? };
+
+function caseDrainWhileViewed() {
+  const arr = [1, 2, 3];
+  const view = arr.slice(0, 2);
+  // error: borrowed-while-changed
+  const out = arr.drain();
+  console.log(view.length, out.length);
+}
+
+function caseTakeWhileBorrowed() {
+  const holder: Holder = { job: { name: "ada", age: 36 } };
+  const borrowed = holder.job;
+  // error: borrowed-while-changed
+  const taken = holder.job.take();
+  console.log(borrowed, taken);
+}
+
+function main() {}

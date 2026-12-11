@@ -410,6 +410,20 @@ impl Checker<'_> {
                 }
                 (false, self.optional(element))
             }
+            "drain" => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                if !args.is_empty() {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::WrongArgumentCount,
+                        "`drain` takes no argument".to_owned(),
+                        span,
+                        "it takes every element out of the array and leaves it empty".to_owned(),
+                    ));
+                }
+                (false, found)
+            }
             // The library moves the elements of an array it has sorted
             // the numbers of.
             "reorder"

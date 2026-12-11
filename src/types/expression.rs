@@ -1344,8 +1344,15 @@ impl Checker<'_> {
                     let method = self.shared_method_call(body, id, (*object, *name), callee, args);
                     method.unwrap_or(Type::Error)
                 }
-                None => {
-                    match self.array_method_call(body, id, (*object, *name), (callee, used), args) {
+                None => match self.optional_method_call(body, id, callee, (*object, *name), args) {
+                    Some(ty) => ty,
+                    None => match self.array_method_call(
+                        body,
+                        id,
+                        (*object, *name),
+                        (callee, used),
+                        args,
+                    ) {
                         Some(ty) => ty,
                         None => match self.string_method_call(body, id, (*object, *name), args) {
                             Some(ty) => ty,
@@ -1354,8 +1361,8 @@ impl Checker<'_> {
                                 None => self.unbuilt(name.span, "fields and methods"),
                             },
                         },
-                    }
-                }
+                    },
+                },
             },
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
             // A call of the function that another call returns.

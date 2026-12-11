@@ -973,7 +973,9 @@ impl Lowering<'_> {
                 return None;
             }
             let elements = self.path(*object).map(|mut path| {
-                path.fields.push(self.tree.element());
+                if !effect.replaces {
+                    path.fields.push(self.tree.element());
+                }
                 path
             });
             match elements {

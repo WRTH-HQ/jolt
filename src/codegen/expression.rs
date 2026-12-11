@@ -801,6 +801,16 @@ impl<'ctx> Generator<'ctx, '_> {
             {
                 self.shared_method(id, *object, *name, args)
             }
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if self.tree.text(name.symbol) == "take"
+                && matches!(self.types.of(*object), Type::Optional(_))
+                && !self.types.methods_called().contains_key(&callee) =>
+            {
+                Ok(Some(self.optional_taken(*object)?))
+            }
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::Array(_))
                     && !self.types.methods_called().contains_key(&callee) =>
