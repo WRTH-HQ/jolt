@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.0
+
+Step 5, concurrency, starts here: a program with `async` functions is
+built and run. A call starts a task and runs it up to its first wait,
+`await` waits for it, a promise is named, passed and returned, and a
+promise that is let go of ends its task, which runs its cleanups. A task
+is one block of memory with no stack of its own, and `sleep` from
+`std/time` is the first thing one waits for. Tasks run on one thread for
+now; `spawn`, the functions of `Promise`, `Channel` and `Shared` are still
+checked and not built.
+
+feat:
+- run the tasks of async functions (3b8febe)
+
+test:
+- cover running tasks (5b0c5a3)
+
+docs:
+- say how a task runs and what it costs (476da5b)
+- step 5 starts, tasks of async functions run (818a5d6)
+
 ## v0.4.42
 
 Step 4, the library, is finished here. Arrays, views, `Map`, `Set`,
