@@ -220,7 +220,8 @@ its first wait, `spawn` starts a task of its own from any function,
 `await` waits for a task, a promise is named, passed, returned and held
 as a `Promise<T>?`, and a promise that is let go of ends its task, which
 runs its cleanups. `Promise.all`, `Promise.allSettled`, `Promise.race`
-and `timeout` wait for several tasks at once, written in the call. A task
+and `timeout` wait for several tasks at once, written in the call, held
+in an array of promises, or started by the `map` of an array. A task
 that no `await` waits for where it starts takes along what it is passed
 and the variables its function uses; tasks that are waited for where
 they start borrow, and those that are waited for together may read the
@@ -228,11 +229,11 @@ same object and not change it, which is the error `changed-by-tasks`.
 `sleep` and `timeout` come from `std/time`. Tasks run on the thread the
 program started on, one at a time, and a program in which every task
 waits stops with the bug `stuck`. Not built yet are `Channel`, `Shared`,
-`Weak`, `TaskGroup`, tasks on every core, an array of promises that a
-variable holds or `map` gives, a type parameter that stands for a
-promise, an object with a cleanup that a task takes along, a function
-passed to a task that no `await` waits for, and an `async` function used
-as a value. Each is reported as `not-built-yet` at the exact place.
+`Weak`, `TaskGroup`, tasks on every core, a promise read out of an
+array of promises, a type parameter of a program's own function that
+stands for a promise, an object with a cleanup that a task takes along,
+a function passed to a task that no `await` waits for, and an `async`
+function used as a value. Each is reported as `not-built-yet` at the exact place.
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
@@ -406,8 +407,7 @@ by their name, `Promise<T>` and `Promise<T>?` on a parameter, a result or
 a variable, `await`, and `spawn` with a function written in place, a
 closure, a declared function or a function that a variable or a call
 gives. Not
-built is `Promise.all` of an array that `map` gives or a variable holds,
-with the part of rule A that lets such tasks borrow. Not built either are an `async` function or closure used
+built are an `async` function or closure used
 as a value, a promise in a field, and a function passed to a task that no
 `await` waits for. The tasks themselves run.
 
