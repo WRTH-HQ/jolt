@@ -1,0 +1,23 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: a weak handle gives the shared object while a handle keeps it, and `null` once the last handle is gone
+type Config = { name: string };
+type Leaf = { name: string; parent: Weak<Config>? };
+
+function main() {
+  const root: Shared<Config> = new Shared({ name: "root" });
+  const leaf: Shared<Leaf> = new Shared({ name: "leaf", parent: root.weak() });
+  const up = leaf.read((l) => l.parent);
+  const parent = up === null ? null : up.deref();
+  if (parent !== null) {
+    // prints: root
+    console.log(parent.read((p) => p.name));
+  }
+  let gone: Weak<Config>? = null;
+  if (gone === null) {
+    const short = new Shared({ name: "short" });
+    gone = short.weak();
+  }
+  if (gone !== null) {
+    // prints: true
+    console.log(gone.deref() === null);
+  }
+}

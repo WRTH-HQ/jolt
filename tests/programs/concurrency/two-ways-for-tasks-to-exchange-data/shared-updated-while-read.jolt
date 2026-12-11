@@ -1,0 +1,14 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: an `update` of a shared object inside its own `read` stops the program
+type Config = { depth: number };
+
+function main() {
+  const cfg = new Shared({ depth: 1 });
+  // prints: 2
+  console.log(cfg.read((c) => cfg.read((again) => again.depth + c.depth)));
+  cfg.read((c) => {
+    // stops: shared-in-use
+    cfg.update((again) => {
+      again.depth += c.depth;
+    });
+  });
+}

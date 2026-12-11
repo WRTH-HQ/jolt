@@ -7919,3 +7919,85 @@ help: a channel is a handle to a queue: `receive` gives the values in it
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #two-ways-for-tasks-to-exchange-data
+#[test]
+fn a_borrow_leaves_the_lock_of_a_shared_object() {
+    let found = messages(
+        "\
+type Config = { name: string; tags: string[] };
+
+function main() {
+  const cfg = new Shared({ name: \"c\", tags: [\"t\"] });
+  const tags = cfg.read((c) => c.tags);
+  console.log(tags);
+}
+",
+    );
+    let expected = "\
+error[moved-out-of-borrow]: this is borrowed from the shared object, and a borrow cannot leave the lock
+ --> main.jolt:5:32
+  |
+5 |   const tags = cfg.read((c) => c.tags);
+  |                                ^^^^^^ it would be reached after the lock is given back
+  |
+help: return a copy of it, which the caller owns
+  |
+5 |   const tags = cfg.read((c) => c.tags.clone());
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #two-ways-for-tasks-to-exchange-data
+#[test]
+fn a_shared_object_changed_through_read() {
+    let found = messages(
+        "\
+type Config = { name: string; tags: string[] };
+
+function main() {
+  const cfg = new Shared({ name: \"c\", tags: [\"t\"] });
+  cfg.read((c) => {
+    c.tags.push(\"x\");
+  });
+}
+",
+    );
+    let expected = "\
+error[not-assignable]: a shared object that is reached with `read` cannot be changed
+ --> main.jolt:6:5
+  |
+6 |     c.tags.push(\"x\");
+  |     ^^^^^^^^^^^ this changes the object
+  |
+help: `update` reaches the object to change it
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #two-ways-for-tasks-to-exchange-data
+#[test]
+fn a_function_passed_to_update_that_waits() {
+    let found = messages(
+        "\
+type Config = { depth: number };
+
+async function main() {
+  const cfg = new Shared({ depth: 1 });
+  cfg.update(async (c) => {
+    c.depth += 1;
+  });
+}
+",
+    );
+    let expected = "\
+error[invalid-operand]: the function `update` is passed cannot wait, and this one is `async`
+ --> main.jolt:5:14
+  |
+5 |   cfg.update(async (c) => {
+  |              ^^^^^^^^^^^^^^ the object is locked while this function runs
+  |
+help: copy what is needed out of the object, and `await` after the call
+";
+    assert_eq!(found, expected);
+}

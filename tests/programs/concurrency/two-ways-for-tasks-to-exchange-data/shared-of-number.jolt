@@ -1,0 +1,6 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: a `Shared` is made of a number
+function main() {
+  // error: type-arguments
+  const count = new Shared(5);
+  console.log(count.read((n) => n));
+}

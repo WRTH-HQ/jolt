@@ -1,0 +1,28 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: tasks that run at the same time change one shared object through `update`, and `read` gives what is copied out of it
+import { sleep } from "std/time";
+
+type Stats = { uploaded: number; failed: number; names: string[] };
+
+async function upload(stats: Shared<Stats>, path: string): Promise<void> {
+  await sleep(1);
+  stats.update((s) => {
+    if (path.byteLength > 1) {
+      s.uploaded += 1;
+      s.names.push(path);
+    } else {
+      s.failed += 1;
+    }
+  });
+}
+
+async function main() {
+  const stats = new Shared({ uploaded: 0, failed: 0, names: ["start"] });
+  await Promise.all(["ab", "c", "de"].map((path) => upload(stats, path)));
+  await Promise.all([upload(stats, "xy"), upload(stats, "z")]);
+  const names = stats.read((s) => s.names.clone());
+  // prints: 3 done, 2 failed ["start", "ab", "de", "xy"]
+  console.log(
+    stats.read((s) => `${s.uploaded} done, ${s.failed} failed`),
+    names,
+  );
+}

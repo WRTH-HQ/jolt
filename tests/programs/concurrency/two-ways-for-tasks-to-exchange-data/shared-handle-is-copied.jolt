@@ -1,0 +1,38 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: a handle to a shared object is copied like a string: a variable, a task, a kept function and a channel each reach the one object
+import { sleep } from "std/time";
+
+type Stats = { done: number };
+
+function counter(stats: Shared<Stats>): () => number {
+  return () => stats.update((s) => {
+    s.done += 1;
+    return s.done;
+  });
+}
+
+async function main() {
+  const stats = new Shared({ done: 0 });
+  const other = stats;
+  const task = spawn(async () => {
+    await sleep(1);
+    other.update((s) => {
+      s.done += 10;
+    });
+  });
+  stats.update((s) => {
+    s.done += 1;
+  });
+  await task;
+  const bump = counter(stats);
+  bump();
+  const jobs = new Channel<Shared<Stats>>(1);
+  await jobs.send(stats);
+  const got = await jobs.receive();
+  if (got !== null) {
+    got.update((s) => {
+      s.done += 100;
+    });
+  }
+  // prints: 113 113
+  console.log(bump(), stats.read((s) => s.done));
+}
