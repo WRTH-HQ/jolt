@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.20
+
+Function parameter destructuring (`function show({ name, age }: User)`,
+`([a, b]: [number, number]) => a + b`) is now built. Functions, methods,
+constructors, and closures can unpack object, array, and tuple parameters with
+renaming, nested patterns, lazy defaults, holes, `...rest`, and parameter
+defaults, borrowing fields when read and inferring ownership when rest patterns
+take objects.
+
+feat:
+- add parameter destructuring (ca0ebf3)
+
 ## v0.5.19
 
 Optional calls (`fn?.(x)`, `obj?.method(x)`), optional indexing (`arr?.[0]`,
