@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.0
+
+Milestone 6 (low-level programming) begins with explicit integer overflow
+methods (`wrappingAdd`, `wrappingSub`, `wrappingMul`, `saturatingAdd`,
+`saturatingSub`, `checkedAdd`, `checkedSub`, `checkedMul`), the `Bytes`
+type alias for `u8[]`, and checked position-based array windows (`array.view`,
+`mut array.view`, and `view.view`). Sized integers can now perform wrapping
+hash/checksum arithmetic, saturating math, and optional checked math without
+trapping on overflow, and byte buffers can be windowed with bounds checks and
+mutated in place.
+
+feat:
+- add overflow methods, Bytes, view (714c533)
+
 ## v0.5.21
 
 Module export lists (`export { a, b as c }`), re-exports
