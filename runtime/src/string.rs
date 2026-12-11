@@ -53,7 +53,6 @@ impl JoltString {
     }
 }
 
-/// What sits in front of a string's bytes.
 #[repr(C)]
 struct Header {
     /// How many places hold the string. Zero for a string that is part of
@@ -63,7 +62,6 @@ struct Header {
     size: usize,
 }
 
-/// The count of a string that the memory check has freed.
 const FREED: usize = usize::MAX;
 
 /// The text for a string with no bytes, so that none is ever made at run
@@ -163,8 +161,6 @@ unsafe fn header<'a>(buffer: *const u8) -> &'a Header {
     unsafe { &*buffer.cast::<Header>().sub(1) }
 }
 
-/// What the memory check writes over the bytes of a buffer it frees. No
-/// text has this byte in it, so a string that starts with it was freed.
 const FREED_BYTE: u8 = 0xff;
 
 /// The bytes of a string. With the memory check on, ends the program when
@@ -433,7 +429,6 @@ mod tests {
         }
     }
 
-    // types #strings
     #[test]
     fn an_empty_string_is_never_freed() {
         let string = new(b"");
@@ -445,7 +440,6 @@ mod tests {
         }
     }
 
-    // types #strings
     #[test]
     fn a_part_shares_the_bytes_of_its_buffer() {
         let whole = new(b"hello world");
@@ -462,7 +456,6 @@ mod tests {
         }
     }
 
-    // types #strings
     #[test]
     fn a_part_of_no_bytes_holds_no_buffer() {
         let whole = new(b"hello");
@@ -476,7 +469,6 @@ mod tests {
         }
     }
 
-    // types #strings
     #[test]
     fn a_part_is_given_bytes_of_its_own() {
         let whole = new(b"hello world");
@@ -494,7 +486,6 @@ mod tests {
         }
     }
 
-    // types #strings
     #[test]
     fn strings_are_ordered_by_code_point() {
         let compare = |left: &str, right: &str| {

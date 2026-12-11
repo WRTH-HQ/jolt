@@ -26,18 +26,11 @@ use super::{
 };
 use crate::memory;
 
-/// Writes the value at the first address, received, to the second.
 type Received = unsafe extern "C" fn(*const u8, *mut u8);
-/// Writes what a receive gives once the channel is closed and empty.
 type Ended = unsafe extern "C" fn(*mut u8);
-/// Moves the value a receive gave out of it, to the second address: 1
-/// when it gave one.
 type Unreceived = unsafe extern "C" fn(*const u8, *mut u8) -> u8;
-/// Lets go of the value at the address.
 type LetGo = unsafe extern "C" fn(*mut u8);
 
-/// A channel. What it holds is changed under the scheduler's lock, and
-/// how many hold it is counted without: a handle is let go of anywhere.
 struct Channel {
     /// How many handles and tasks hold the channel.
     count: AtomicUsize,
@@ -57,8 +50,6 @@ struct Channel {
     let_go: Option<LetGo>,
 }
 
-/// What a task that sends or receives keeps after its value: its
-/// channel, which it holds until it is let go of.
 #[repr(C)]
 struct Waits {
     channel: *mut Channel,

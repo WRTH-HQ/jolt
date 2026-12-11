@@ -22,11 +22,9 @@ use std::thread;
 
 use crate::memory;
 
-/// How far into a block the object starts.
 const INSIDE: usize = 48;
 const ALIGN: usize = 16;
 
-/// Lets go of what the object at the address holds.
 type LetGo = unsafe extern "C" fn(*mut u8);
 
 #[repr(C)]

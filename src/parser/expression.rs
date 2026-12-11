@@ -15,8 +15,6 @@ impl Parser<'_> {
         self.parse_assignment()
     }
 
-    /// An expression that may be an assignment or an arrow function, and
-    /// stops at a comma.
     pub(super) fn parse_assignment(&mut self) -> ExprId {
         self.nested(Self::parse_assignment_part)
     }
@@ -93,7 +91,6 @@ impl Parser<'_> {
         self.parse_arrow_body(head)
     }
 
-    /// Reads an arrow function up to and including its `=>`.
     fn parse_arrow_head(&mut self, is_async: bool) -> Function {
         if is_async {
             self.bump();
@@ -216,8 +213,6 @@ impl Parser<'_> {
         );
     }
 
-    /// How many `>` tokens touch each other here, up to three, and whether
-    /// an `=` touches the last of them.
     fn greater_run(&self) -> (usize, bool) {
         let mut count = 1;
         while count < 3
@@ -231,7 +226,6 @@ impl Parser<'_> {
         (count, equals)
     }
 
-    /// The binary operator at the next token and how many tokens it takes.
     fn binary_operator(&self) -> Option<(BinaryOp, usize)> {
         let op = match self.peek().kind {
             TokenKind::Keyword(Keyword::Instanceof) => BinaryOp::Instanceof,
@@ -269,8 +263,6 @@ impl Parser<'_> {
         Some((op, 1))
     }
 
-    /// The assignment operator at the next token and how many tokens it
-    /// takes.
     fn assignment_operator(&self) -> Option<(AssignOp, usize)> {
         let TokenKind::Punct(punct) = self.peek().kind else {
             return None;
@@ -302,8 +294,6 @@ impl Parser<'_> {
         Some((AssignOp::Binary(op), 1))
     }
 
-    /// One side of a binary operator: a prefixed call chain, with any
-    /// `catch` that follows it.
     fn parse_operand(&mut self) -> ExprId {
         let start = self.start();
         let mut operand = self.parse_unary();
@@ -365,8 +355,6 @@ impl Parser<'_> {
         CatchHandler::Fallback(self.parse_unary())
     }
 
-    /// Whether the token after the next one starts a name on the same
-    /// line.
     fn names_follow(&self) -> bool {
         let next = self.peek_at(1);
         let is_name = matches!(
@@ -428,8 +416,6 @@ impl Parser<'_> {
             .add_expr(Expr::Postfix { op, operand }, self.span_from(start))
     }
 
-    /// A name or literal with the `.name`, `[index]`, `(args)` and `!` that
-    /// follow it.
     fn parse_call_chain(&mut self) -> ExprId {
         let start = self.start();
         let mut expr = if self.at_keyword(Keyword::New) {
@@ -720,8 +706,6 @@ impl Parser<'_> {
         }
     }
 
-    /// The name of a field or method: a word, a string, a number, or
-    /// `[expression]`.
     pub(super) fn parse_property_name(&mut self) -> PropertyName {
         let token = self.peek();
         match token.kind {

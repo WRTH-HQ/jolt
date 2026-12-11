@@ -11,7 +11,6 @@ use crate::syntax::{Argument, ExprId, Name};
 use super::generator::{Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes `new TaskGroup()`: a group with no task in it.
     pub(super) fn task_group_made(&mut self) -> Built<BasicValueEnum<'ctx>> {
         let made = self
             .builder
@@ -19,8 +18,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(made.try_as_basic_value().expect_basic("a group is made"))
     }
 
-    /// Writes the call of `object.name(args)`, where `object` names the
-    /// task group its owner holds: `add` or `join`.
     pub(super) fn task_group_method(
         &mut self,
         object: ExprId,

@@ -26,17 +26,10 @@ pub(super) struct Task<'ctx> {
     id: Token,
     /// The address its caller knows the task by.
     handle: PointerValue<'ctx>,
-    /// Where the task keeps what its owner reaches: what the runtime
-    /// notes of it, and the value it gives.
     kept: PointerValue<'ctx>,
-    /// The type of the value the task gives.
     gives: Type,
-    /// Where the code goes once the value is written: the last stop.
     done: BasicBlock<'ctx>,
-    /// Where the code goes to free the block of the task.
     freed: BasicBlock<'ctx>,
-    /// Where the code goes to return to whoever called or went on with
-    /// the task.
     left: BasicBlock<'ctx>,
 }
 
@@ -44,21 +37,14 @@ pub(super) struct Task<'ctx> {
 #[derive(Clone, Copy)]
 pub(super) enum Held<'ctx> {
     Value(BasicValueEnum<'ctx>, Type),
-    /// What is kept at a place that no scope lets go of.
     Kept(PointerValue<'ctx>, Type),
-    /// A text that is being put together.
     Text(PointerValue<'ctx>),
-    /// What a call lent the task that the expression waits for.
     Lent(Lent<'ctx>),
 }
 
-/// How far into the block of a task what it keeps for its owner starts:
-/// after the two addresses LLVM keeps there.
 const KEPT_AT: u64 = 16;
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// How a task lays out what it keeps for its owner: four words that
-    /// the runtime notes the task in, then the value the task gives.
     fn task_layout(&self, gives: Type) -> StructType<'ctx> {
         let noted = self.context.i64_type().array_type(4);
         match gives {
@@ -69,7 +55,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Where the task at `task` keeps the value it gives, a `gives`.
     pub(super) fn task_value_place(
         &self,
         task: PointerValue<'ctx>,
@@ -84,8 +69,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_struct_gep(self.task_layout(gives), kept, 1, "given")
     }
 
-    /// What a `return` in the function `id` gives: for an `async`
-    /// function, what its task gives.
     pub(super) fn returned_by(&self, id: FunctionId) -> Type {
         match self.types.result(id) {
             Type::Promise(promise) if self.tree.function(id).is_async => {
@@ -95,9 +78,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Starts the coroutine of the `async` function `id`, at the start
-    /// of its code: the block of the task is made, and the runtime notes
-    /// the task.
     pub(super) fn task_begin(&mut self, gives: Type) -> Built<()> {
         let function = self.function();
         self.mark_coroutine(function);
@@ -248,9 +228,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Ends the function being written with `value`: a `return` of it,
-    /// or, in an `async` function, the value its task gives. The scopes
-    /// are let go of before this.
     pub(super) fn give_back(&mut self, value: Option<BasicValueEnum<'ctx>>) -> Built<()> {
         let Some(task) = &self.task else {
             match value {
@@ -270,9 +247,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes the ends of the coroutine being written: its last stop,
-    /// where its owner finds the value, the freeing of its block, and
-    /// the return to whoever called or went on with it.
     pub(super) fn task_end(&mut self) -> Built<()> {
         let Some(task) = self.task.take() else {
             return Ok(());
@@ -435,43 +409,30 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
-    /// How many values the expression being written holds so far. What
-    /// is held from here on is given up with [`Self::used`].
     pub(super) fn held_so_far(&self) -> usize {
         self.held.len()
     }
 
-    /// Notes that the expression being written holds `value`, a `ty`,
-    /// while it works out more.
     pub(super) fn hold(&mut self, value: BasicValueEnum<'ctx>, ty: Type) {
         if self.is_held(ty) {
             self.held.push(Held::Value(value, ty));
         }
     }
 
-    /// Notes that the expression being written holds what is kept at
-    /// `place`, a `ty` that no scope lets go of.
     pub(super) fn hold_kept(&mut self, place: PointerValue<'ctx>, ty: Type) {
         if self.is_held(ty) {
             self.held.push(Held::Kept(place, ty));
         }
     }
 
-    /// Notes that the expression being written is putting `text`
-    /// together.
     pub(super) fn hold_text(&mut self, text: PointerValue<'ctx>) {
         self.held.push(Held::Text(text));
     }
 
-    /// Notes that what was held since `so_far` has been used: it has
-    /// gone into a value, a call or a variable.
     pub(super) fn used(&mut self, so_far: usize) {
         self.held.truncate(so_far);
     }
 
-    /// Notes that what was held since `so_far` has been used, but for
-    /// what calls lent their tasks: the `await` that waits for those
-    /// tasks ends the loans.
     pub(super) fn used_but_lent(&mut self, so_far: usize) {
         let mut at = 0;
         self.held.retain(|held| {
@@ -480,8 +441,6 @@ impl<'ctx> Generator<'ctx, '_> {
         });
     }
 
-    /// Lets go of everything the expression being written holds, where
-    /// the code leaves the function from the middle of it.
     pub(super) fn let_go_of_held(&mut self) -> Built<()> {
         for held in self.held.clone().into_iter().rev() {
             match held {
@@ -500,9 +459,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Starts the program in a `main` that is `async`: its task is run,
-    /// with every task it starts, until it has given its value, which
-    /// this gives.
     // projects #the-program-entry
     pub(super) fn main_task(&mut self) -> Built<Option<BasicValueEnum<'ctx>>> {
         let main = self.main_function();
@@ -534,8 +490,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
-    /// Writes the two functions the runtime goes on with a task and ends
-    /// one early by, and tells the runtime of them.
     pub(super) fn tasks_code(&mut self) -> Built<()> {
         let pointer = self.context.ptr_type(AddressSpace::default());
         let ty = self.context.void_type().fn_type(&[pointer.into()], false);

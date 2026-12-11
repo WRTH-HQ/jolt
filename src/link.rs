@@ -4,14 +4,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-/// The runtime as a static library, built by `build.rs`.
 const RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libjolt_runtime.a"));
 
-/// The system libraries the runtime needs, as arguments for the linker.
 const RUNTIME_LIBRARIES: &str = include_str!(concat!(env!("OUT_DIR"), "/runtime-libraries.txt"));
 
-/// Linker options that leave out the parts of the runtime a program does
-/// not call, and the debugging data of the runtime.
 const TRIM: &[&str] = if cfg!(target_os = "macos") {
     &["-Wl,-dead_strip", "-Wl,-S"]
 } else {

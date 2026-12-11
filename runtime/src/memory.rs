@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 
 use crate::test;
 
-/// The exit code of a program that failed the check.
 const EXIT_CODE: i32 = 71;
 
 /// How many strings and closures are made and not yet freed.

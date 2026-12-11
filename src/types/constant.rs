@@ -57,9 +57,6 @@ impl Checker<'_> {
         self.constants.insert(variable, value);
     }
 
-    /// Whether a constant's value is made of literals, operators and other
-    /// constants alone, with an error for a part that is not.
-    // projects #modules
     fn is_known_while_compiling(&mut self, id: ExprId) -> bool {
         let what = match self.tree.expr(id) {
             Expr::Number(_)
@@ -70,7 +67,6 @@ impl Checker<'_> {
             | Expr::Error => return true,
             // types #enums
             Expr::Member { .. } if self.enum_members.contains_key(&id) => return true,
-            // types #numbers
             Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => {
                 return true;
             }

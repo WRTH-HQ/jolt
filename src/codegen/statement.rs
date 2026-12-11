@@ -107,13 +107,11 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes a `return` of `value`.
     pub(super) fn returned(&mut self, value: Option<ExprId>) -> Built<()> {
         let mut moved = None;
         let value = match (value, self.borrowed_result) {
             // ownership #3
             (Some(value), Some(result)) => Some(self.borrowed_place(value, result)?.into()),
-            // ownership #6
             (Some(value), None) if self.names.function_passed(self.tree, value).is_some() => {
                 let function = self.names.function_passed(self.tree, value);
                 let function = function.expect("the arm is for a function");
@@ -179,7 +177,6 @@ impl<'ctx> Generator<'ctx, '_> {
     /// The variable that `value` gives the caller inside a result, when
     /// it is `Ok(name)` or `Err(name)` with a variable the function
     /// holds, and whether it is `Ok`.
-    // errors #returning-a-result
     fn returned_in_result(&self, value: ExprId) -> Option<(bool, ExprId)> {
         let Expr::Call { callee, args, .. } = self.tree.expr(value) else {
             return None;
@@ -196,8 +193,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .then_some((holds_value, held.value))
     }
 
-    /// Writes a statement that is the whole of a branch or of a loop's
-    /// body, where a variable it declares ends with it.
     fn scoped(&mut self, stmt: StmtId) -> Built<()> {
         self.enter();
         self.stmt(stmt)?;
@@ -207,7 +202,6 @@ impl<'ctx> Generator<'ctx, '_> {
     fn declarator(&mut self, declarator: &Declarator) -> Built<()> {
         let variable = self.names.binding(declarator.pattern);
         let variable = variable.expect("the checker accepts only named variables");
-        // ownership #6
         // A closure is a function of its own, and its name holds nothing.
         if self.names.closure(variable).is_some() {
             return Ok(());
@@ -216,7 +210,6 @@ impl<'ctx> Generator<'ctx, '_> {
         // types #a-part-of-an-array-is-a-view
         // A view borrows too, and is a value of its own to keep.
         let is_view = matches!(self.types.variable(variable), Type::View(..));
-        // ownership #3
         // A second name for what a call lends, where that may be `null`,
         // holds the address it is given.
         if let Some(init) = declarator.init
@@ -251,14 +244,9 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_store(place, value)?;
         self.variables.insert(variable, place);
         self.own(place, ty);
-        // objects #classes
         self.arm(place, ty)
     }
 
-    /// A value of the type that holds nothing to free, for a variable
-    /// declared without a value to hold until it is given one. The
-    /// checker has shown that nothing reads it.
-    // basics #variables
     pub(super) fn blank(&mut self, ty: Type) -> Built<BasicValueEnum<'ctx>> {
         match ty {
             Type::String => self.string_constant(""),
@@ -313,8 +301,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes any of the loops. `test_first` is false for `do...while`,
-    /// whose body runs once before the condition is looked at.
     fn loop_statement(
         &mut self,
         condition: Option<ExprId>,

@@ -11,16 +11,10 @@ use crate::syntax::{Name, Symbol, Tree};
 /// Why a file was not formatted.
 #[derive(Debug)]
 pub enum FormatError {
-    /// The file has errors, so there is no program to lay out.
     Syntax(Vec<Diagnostic>),
-    /// A comment sits where the formatter cannot keep it.
     Comment(Box<Diagnostic>),
-    /// With the brackets the layout adds, the code would be nested deeper
-    /// than the compiler reads.
     // projects #commands
     TooDeep,
-    /// The new layout would lose a comment or be read as a different
-    /// program. This is a bug in the formatter.
     ChangesMeaning,
 }
 
@@ -83,9 +77,7 @@ pub(super) struct Formatter<'s> {
     /// that no bracket closes. A `|` or `<` after it would be read as part
     /// of that type.
     pub(super) ends_with_type: bool,
-    /// The index of the first comment not yet written out.
     next_comment: usize,
-    /// The first comment that had to be passed over.
     comment_not_kept: Option<Span>,
 }
 
@@ -114,9 +106,6 @@ impl<'s> Formatter<'s> {
         self.symbol(name.symbol)
     }
 
-    /// The offset of the first `bracket` at or after `from` that is not in
-    /// a comment. `from` is the end of the last thing written before the
-    /// bracket, so that only punctuation lies between them.
     pub(super) fn find(&self, from: u32, bracket: char) -> u32 {
         let text = self.source.text();
         let comments = self.tree.comments();
@@ -145,8 +134,6 @@ impl<'s> Formatter<'s> {
         self.source.slice(comment).trim_end().to_owned()
     }
 
-    /// Passes over the comments inside `span`, which is written out exactly
-    /// as it is in the source.
     pub(super) fn skip_comments_in(&mut self, span: Span) {
         self.pass_over_comments_before(span.start);
         while self
@@ -157,13 +144,11 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// Whether a comment is waiting that starts before `offset`.
     pub(super) fn comment_before(&self, offset: u32) -> bool {
         self.pending_comment()
             .is_some_and(|comment| comment.start < offset)
     }
 
-    /// Whether a comment starts inside `span`, taken already or not.
     pub(super) fn comment_in(&self, span: Span) -> bool {
         let comments = self.tree.comments();
         let first = comments.partition_point(|comment| comment.start < span.start);
@@ -172,8 +157,6 @@ impl<'s> Formatter<'s> {
             .is_some_and(|comment| comment.start < span.end)
     }
 
-    /// Records the comments before `offset` as not kept. They sit inside
-    /// something that was laid out without a place for them.
     fn pass_over_comments_before(&mut self, offset: u32) {
         while let Some(comment) = self.pending_comment()
             && comment.start < offset
@@ -183,8 +166,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// Takes the comments that start before `offset`, each on a line of its
-    /// own.
     pub(super) fn comments_before(&mut self, offset: u32) -> Vec<Doc> {
         let mut parts = Vec::new();
         while let Some(comment) = self.pending_comment()
@@ -197,16 +178,12 @@ impl<'s> Formatter<'s> {
         parts
     }
 
-    /// Takes the comment that follows `end` on the same line, when it comes
-    /// before `limit`. It goes to the end of the line it is laid out on.
     pub(super) fn trailing_comment(&mut self, end: u32, limit: u32) -> Option<Doc> {
         let comment = self.comment_on_line_of(end, limit)?;
         self.next_comment += 1;
         Some(Doc::TrailingComment(self.comment_text(comment)))
     }
 
-    /// Takes the `/* ... */` comment that follows `end` on the same line,
-    /// when it comes before `limit`. It stays where it is.
     fn inline_comment(&mut self, end: u32, limit: u32) -> Option<Doc> {
         let comment = self.comment_on_line_of(end, limit)?;
         let text = self.comment_text(comment);
@@ -225,9 +202,6 @@ impl<'s> Formatter<'s> {
         })
     }
 
-    /// Lays out `items` one per line, with the comments between them. A
-    /// blank line in the source stays one blank line. `range` is the inside
-    /// of whatever holds the items.
     pub(super) fn lines<T>(
         &mut self,
         items: &'s [T],
@@ -256,7 +230,6 @@ impl<'s> Formatter<'s> {
         parts
     }
 
-    /// Writes the comments that start before `before`, each on its own line.
     fn comment_lines(
         &mut self,
         before: u32,
@@ -275,8 +248,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// Starts a new line after what ended at `previous_end`, and leaves one
-    /// line blank when the source has a blank line before `next_start`.
     fn separate(&self, parts: &mut Vec<Doc>, previous_end: Option<u32>, next_start: u32) {
         let Some(previous_end) = previous_end else {
             return;
@@ -287,9 +258,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// Lays out `items` with `separator` between them, on one line or one
-    /// per line, with the comments between them. `range` is the inside of
-    /// the brackets that hold the items.
     pub(super) fn list<T>(
         &mut self,
         items: &'s [T],

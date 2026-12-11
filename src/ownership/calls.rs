@@ -8,9 +8,6 @@ use crate::syntax::{ExprId, FunctionId, Tree};
 use super::modes::Modes;
 use crate::flow::{By, Call, Done, Flow, Source, To};
 
-/// Every call, in one function, that passes an object twice, whole or in
-/// part, to a function that changes or keeps what one of the two
-/// parameters is passed.
 // ownership #5
 pub(super) fn passed_twice(
     tree: &Tree,
@@ -104,7 +101,6 @@ pub(super) fn changed_together(
 /// each element, so what it lends of the code around it is lent to all
 /// of them at once, and what it lends of its own parameter is a
 /// different element for each.
-// concurrency #B
 pub(super) fn changed_by_tasks_of_map(
     tree: &Tree,
     names: &Names,
@@ -137,9 +133,6 @@ pub(super) fn changed_by_tasks_of_map(
     diagnostics
 }
 
-/// What is wrong with lending `first` and `second`, which share an
-/// object, to two tasks that run at the same time. `None` where both
-/// tasks only read it.
 fn changed_by_one(
     tree: &Tree,
     names: &Names,
@@ -204,8 +197,6 @@ fn changed_by_one(
     )))
 }
 
-/// Whether one of the places of `inner` is one of the places of `outer` or
-/// inside it.
 fn inside(inner: &[Source], outer: &[Source]) -> bool {
     let mut inner = inner.iter();
     inner.any(|place| {
@@ -215,16 +206,11 @@ fn inside(inner: &[Source], outer: &[Source]) -> bool {
     })
 }
 
-/// What one of the places a call is passed is to the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
-    /// An argument that is written.
     Argument,
-    /// A variable that the closure the call names uses from around it.
     // ownership #6
     Used,
-    /// A variable that a function the call is passed uses from around it.
-    // ownership #6
     UsedByPassed(FunctionId),
 }
 
@@ -245,8 +231,6 @@ fn role(tree: &Tree, call: &Call, to: To) -> Role {
     }
 }
 
-/// What is wrong with passing the arguments numbered `first` and `second`
-/// of `call`, which share an object, in one call.
 fn together(
     tree: &Tree,
     names: &Names,
@@ -258,7 +242,6 @@ fn together(
     let (first_path, first_at, first_to) = &call.passed[first];
     let (second_path, second_at, second_to) = &call.passed[second];
     let (first_role, second_role) = (role(tree, call, *first_to), role(tree, call, *second_to));
-    // ownership #6
     // The function that is passed two functions calls one at a time, and
     // holds nothing of what they use while it does.
     if let (Role::UsedByPassed(one), Role::UsedByPassed(other)) = (first_role, second_role)
@@ -269,7 +252,6 @@ fn together(
     let done_to = |path: &Path, at: ExprId, to: To| -> Option<(&str, Done)> {
         let kept = modes.kept_by(to).map(|done| ("keeps", done));
         let changed = modes.changed_by(at, to).map(|done| match done.by {
-            // ownership #6
             _ if modes.is_function(path) => ("calls", done),
             By::Callback => ("can change", done),
             By::Code(_) | By::PassingOn | By::Mode => ("changes", done),
@@ -293,7 +275,6 @@ fn together(
     let (first_text, second_text) = (first_path.text(tree, names), second_path.text(tree, names));
     let function = &modes.taker(names, *first_to);
     let uses = |role: Role| role != Role::Argument;
-    // ownership #6
     // A function is passed nothing for a variable it uses from around it.
     let passed_function = [first_role, second_role]
         .into_iter()
@@ -415,7 +396,6 @@ fn together(
             diagnostic = diagnostic.with_secondary(used_at, uses_it);
         }
     }
-    // ownership #6
     if done.by == By::Callback {
         return Some(diagnostic);
     }

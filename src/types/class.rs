@@ -26,18 +26,11 @@ pub(super) struct Class {
     object: Object,
     methods: HashMap<Symbol, FunctionId>,
     constructor: Option<FunctionId>,
-    /// The functions that a read of a member runs, and those that giving
-    /// one a value runs.
     getters: HashMap<Symbol, FunctionId>,
     setters: HashMap<Symbol, FunctionId>,
     private: HashSet<Symbol>,
-    /// The `static` fields, each with its type and the value it is
-    /// written with.
     constants: HashMap<Symbol, (Type, ExprId)>,
-    /// The fields that have a value before the first line of the
-    /// constructor runs, each with where the value comes from.
     given: Vec<(Symbol, Start)>,
-    /// The method written `[Symbol.dispose]`.
     cleanup: Option<FunctionId>,
 }
 
@@ -45,11 +38,8 @@ pub(super) struct Class {
 /// constructor runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start {
-    /// The value the field is written with.
     Value(ExprId),
-    /// `null`: the field may be `null` and is written with no value.
     Null,
-    /// A parameter of the constructor that is written as a field.
     Parameter(VariableId),
 }
 
@@ -62,48 +52,33 @@ pub struct Classes {
 }
 
 impl Classes {
-    /// The statement that declares the class whose type is `object`,
-    /// when it is the type of a class.
     pub(super) fn of(&self, object: Object) -> Option<StmtId> {
         self.by_object.get(&object).copied()
     }
 
-    /// The name of the class whose type is `object`, when it is the type
-    /// of a class.
     pub(super) fn name(&self, object: Object) -> Option<Symbol> {
         Some(self.by_statement[self.by_object.get(&object)?].name)
     }
 
-    /// The method named `name` of the class whose type is `object` that
-    /// code outside the class can call, when it has one.
     pub(super) fn method(&self, object: Object, name: Symbol) -> Option<FunctionId> {
         let class = &self.by_statement[self.by_object.get(&object)?];
         let method = class.methods.get(&name).copied();
         method.filter(|_| !class.private.contains(&name))
     }
 
-    /// Whether the member named `name` of the class whose type is
-    /// `object` is private.
     pub(super) fn is_private(&self, object: Object, name: Symbol) -> bool {
         let class = self.by_object.get(&object);
         class.is_some_and(|class| self.by_statement[class].private.contains(&name))
     }
 
-    /// The cleanup of the class whose type is `object`, when it is a
-    /// class and has one.
     pub(super) fn cleanup(&self, object: Object) -> Option<FunctionId> {
         self.by_statement[self.by_object.get(&object)?].cleanup
     }
 
-    /// The constructor of the class whose type is `object`, when it is a
-    /// class and has one.
     pub(super) fn constructor(&self, object: Object) -> Option<FunctionId> {
         self.by_statement[self.by_object.get(&object)?].constructor
     }
 
-    /// The fields of the class whose type is `object` that have a value
-    /// before the first line of its constructor runs, each with where
-    /// the value comes from.
     pub(super) fn given(&self, object: Object) -> &[(Symbol, Start)] {
         match self.by_object.get(&object) {
             Some(class) => &self.by_statement[class].given,
@@ -113,12 +88,6 @@ impl Classes {
 }
 
 impl Checker<'_> {
-    /// Notes where the constructor of the class that `stmt` declares
-    /// gives a field that holds an object with a cleanup its first
-    /// value: the assignments to fields of `this` that it starts with.
-    /// The field holds nothing before, so there is nothing to clean up
-    /// there. A field that gets its first value anywhere else is reported.
-    // objects #classes
     fn first_values(&mut self, stmt: StmtId, class: &syntax::Class, object: Object) {
         let given: Vec<Symbol> = self.classes.by_statement[&stmt]
             .given
@@ -183,8 +152,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Gives `this` its type, `ty`, in each method of the class that
-    /// `stmt` declares.
     pub(super) fn receivers_of(&mut self, stmt: StmtId, ty: Type) {
         for method in self.names.methods() {
             if self.names.class_of(method) != Some(stmt) {
@@ -199,7 +166,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type that the class `class`, declared by `stmt`, is.
     pub(super) fn class_type(&mut self, stmt: StmtId, class: &syntax::Class) -> Type {
         // objects #generics
         for param in &class.type_params {
@@ -394,9 +360,6 @@ impl Checker<'_> {
         Some(fields)
     }
 
-    /// Notes in `known` the `static` field `name`, written with the type
-    /// `ty` and the value `value`. Returns whether it has both a type and
-    /// a value.
     fn static_field(
         &mut self,
         known: &mut Class,
@@ -467,8 +430,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Checks the class that `stmt` declares: the values its fields are
-    /// written with, its constructor and its methods.
     pub(super) fn class(&mut self, stmt: StmtId, class: &syntax::Class) {
         let ty = self.declared_type(stmt, class.name.span);
         let Type::Object(object) = ty else {
@@ -489,7 +450,6 @@ impl Checker<'_> {
                 })
             });
         }
-        // objects #classes
         self.first_values(stmt, class, object);
         if self.classes.constructor(object).is_none() {
             let mut body = Body::of_module();
@@ -503,8 +463,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks the value each field of the class `object` is written
-    /// with, as the value a variable of the field's type is given.
     fn field_values(&mut self, body: &mut Body, object: Object) {
         let tree = self.tree;
         for (name, value) in self.classes.given(object).to_vec() {
@@ -519,8 +477,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports each field of a class with no constructor that nothing
-    /// gives a value.
     fn fields_without_constructor(&mut self, class: &syntax::Class, object: Object) {
         let given: Vec<Symbol> = self
             .classes
@@ -557,9 +513,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Starts the body of `function` where it is a constructor: checks
-    /// the values the fields are written with, and notes which fields
-    /// have a value before the first line.
     pub(super) fn constructor_starts(&mut self, body: &mut Body, function: FunctionId) {
         let Some((this, object)) = self.constructed_by(function) else {
             return;
@@ -576,8 +529,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The variable that stands for `this` in `function` and the type of
-    /// the object it makes, where `function` is a constructor.
     fn constructed_by(&self, function: FunctionId) -> Option<(VariableId, Object)> {
         if self.tree.function(function).kind != FunctionKind::Constructor {
             return None;
@@ -589,8 +540,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The first field of the object a constructor is making that may
-    /// have no value yet, where `this` stands for the object.
     fn field_not_given(&self, body: &Body, this: VariableId) -> Option<Symbol> {
         let Some(&Type::Object(object)) = self.variables.get(&this) else {
             return None;
@@ -607,9 +556,6 @@ impl Checker<'_> {
         })
     }
 
-    /// The type of `this`, the expression `id`. In a constructor it
-    /// stands for an object that is being made, and is used for nothing
-    /// but giving a field its value until every field has one.
     pub(super) fn this(&mut self, body: &mut Body, id: ExprId) -> Type {
         let span = self.tree.expr_span(id);
         let Some(Definition::Variable(this)) = self.names.definition(id) else {
@@ -643,17 +589,12 @@ impl Checker<'_> {
         self.narrowed(body, id, self.variable_type(this))
     }
 
-    /// Notes that the code is about to give a field of `object` a value,
-    /// which a constructor may do before every field has one.
     pub(super) fn field_about_to_be_set(&mut self, object: ExprId) {
         if let Expr::This = self.tree.expr(object) {
             self.set_through = Some(object);
         }
     }
 
-    /// Reports `id`, which names a parameter of a constructor that is
-    /// written as a field: the value is in the field from the first line
-    /// on.
     pub(super) fn field_parameter_used(&mut self, id: ExprId, parameter: VariableId) {
         let name = self.names.variable(parameter).name;
         let text = self.tree.text(name.symbol);
@@ -669,8 +610,6 @@ impl Checker<'_> {
         );
     }
 
-    /// Whether `object` is `this` in a constructor, which gives the
-    /// fields of the object it makes their first values.
     pub(super) fn is_being_made(&self, body: &Body, object: ExprId) -> bool {
         let is_this = matches!(self.tree.expr(object), Expr::This);
         is_this
@@ -679,8 +618,6 @@ impl Checker<'_> {
                 .is_some_and(|function| self.constructed_by(function).is_some())
     }
 
-    /// Reports a constructor that can end, at `end`, with a field that
-    /// has no value.
     pub(super) fn constructor_ends(&mut self, body: &Body, end: Span) {
         let Some(function) = body.function else {
             return;
@@ -706,8 +643,6 @@ impl Checker<'_> {
         );
     }
 
-    /// The type of `new callee(args)`, the expression `id`. `expected`
-    /// is the type of the place the object goes to, where that is known.
     pub(super) fn new_object(
         &mut self,
         body: &mut Body,
@@ -742,7 +677,6 @@ impl Checker<'_> {
             }
             return Type::Error;
         };
-        // objects #generics
         let ty = if class.type_params.is_empty() {
             self.declared_type(stmt, callee_span)
         } else {
@@ -792,7 +726,6 @@ impl Checker<'_> {
     ) -> Option<Type> {
         let receiver = self.expr(body, object);
         let class = match self.resolve(receiver) {
-            // objects #interfaces-with-methods
             Type::Object(of) if self.interfaces.methods(of).is_some() => {
                 let on = (receiver, of);
                 return Some(self.interface_method_call(body, id, on, name, args, used));
@@ -859,7 +792,6 @@ impl Checker<'_> {
             unreachable!("a method is called by a call");
         };
         self.methods_called.insert(*callee, function);
-        // types #arrays-map-and-set
         let gives_keys = match self.collection_of(receiver) {
             Some(("Map", _)) => self.tree.text(name.symbol) == "keys",
             Some(("Set", _)) => self.tree.text(name.symbol) == "values",
@@ -962,7 +894,6 @@ impl Checker<'_> {
         Some(params.first().copied().unwrap_or(Type::Error))
     }
 
-    /// The setter that giving `target` a value runs, when it runs one.
     pub(super) fn setter_of(&self, target: ExprId) -> Option<FunctionId> {
         let method = self.methods_called.get(&target).copied()?;
         (self.tree.function(method).kind == FunctionKind::Setter).then_some(method)
@@ -1013,8 +944,6 @@ impl Checker<'_> {
         Some(ty)
     }
 
-    /// The type of `value instanceof class`, the expression `id`: whether
-    /// the value is an object of the class that `class` names.
     pub(super) fn instance_of(
         &mut self,
         body: &mut Body,
@@ -1067,7 +996,6 @@ impl Checker<'_> {
         Type::Boolean
     }
 
-    /// Whether `id` is the name of a class.
     pub(super) fn is_class(&self, id: ExprId) -> bool {
         let Some(Definition::Item(stmt)) = self.names.definition(id) else {
             return false;
@@ -1078,8 +1006,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports the call of the `static` method `function` by `name` on
-    /// the class `object` names, outside the class, when it is private.
     pub(super) fn static_method_called(&mut self, body: &Body, object: ExprId, name: Name) {
         let Some(Definition::Item(stmt)) = self.names.definition(object) else {
             return;
@@ -1095,8 +1021,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports the use of `name`, a private field or method of the class
-    /// that `class` declares, outside the class.
     fn private_used(&mut self, body: &Body, class: StmtId, name: Name, what: &str) {
         let inside = body
             .function
@@ -1120,8 +1044,6 @@ impl Checker<'_> {
         ));
     }
 
-    /// Reports the use of the field `name` of the class type `object`
-    /// outside the class, when the field is private.
     pub(super) fn private_field_used(&mut self, body: &Body, object: Object, name: Name) {
         let Some(class) = self.classes.of(object) else {
             return;

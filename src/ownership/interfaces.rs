@@ -90,7 +90,6 @@ pub(super) fn does_more_than_asked(tree: &Tree, names: &Names, modes: &Modes) ->
     diagnostics
 }
 
-/// The verb of `does`, which starts with it: "keeps" of "keeps `log`".
 fn does_word(does: &str) -> &str {
     does.split(' ').next().unwrap_or(does)
 }

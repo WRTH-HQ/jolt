@@ -12,8 +12,6 @@ use crate::syntax::{ExprId, FunctionId, Tree};
 
 use super::modes::Modes;
 
-/// Every cleanup that gives away the object it cleans up, or a part of
-/// it: the object is cleaned up as a whole, once.
 pub(super) fn given_away_by_cleanup(tree: &Tree, names: &Names, modes: &Modes) -> Vec<Diagnostic> {
     let cleanups = names.methods().filter(|&method| names.is_cleanup(method));
     let given = cleanups.filter_map(|cleanup| {
@@ -39,10 +37,7 @@ pub(super) fn given_away_by_cleanup(tree: &Tree, names: &Names, modes: &Modes) -
 /// What one function does with the objects with a cleanup that it holds.
 #[derive(Default)]
 pub(super) struct Moved {
-    /// The moves that the generated code cannot make yet.
     pub diagnostics: Vec<Diagnostic>,
-    /// Each expression that names a variable of the function and hands
-    /// its object on for good: the variable does not clean it up.
     pub handed_on: Vec<ExprId>,
     /// Each expression that names a variable of the function whose
     /// object or array, one with no cleanup, moves on for good: the
@@ -56,9 +51,6 @@ pub(super) struct Moved {
     pub given_up: Vec<(ExprId, VariableId)>,
 }
 
-/// Every move, in one function, of an object with a cleanup out of the
-/// place that holds it. `borrowing` is the names that only borrow their
-/// object.
 pub(super) fn moved_with_cleanup(
     tree: &Tree,
     names: &Names,
@@ -107,7 +99,6 @@ pub(super) fn moved_with_cleanup(
                     .diagnostics
                     .push(Diagnostic::not_built(tree.expr_span(*at), into_closure));
             }
-            // concurrency #A
             // An object that goes with a task is the task's from there.
             Step::Take {
                 path,
@@ -127,7 +118,6 @@ pub(super) fn moved_with_cleanup(
                 into: Taker::Return,
                 ..
             } if types.returns_borrow(function) => {}
-            // ownership #1
             // A variable whose object moves into a place, a new object
             // or a new array is done with it there. What goes to the
             // caller is handed over where the function returns.
@@ -179,7 +169,6 @@ pub(super) fn moved_with_cleanup(
                     }
                 }
             }
-            // ownership #1
             // So is a variable whose object is passed to a function
             // that keeps it.
             Step::Pass {

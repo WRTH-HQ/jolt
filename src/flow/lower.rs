@@ -12,7 +12,6 @@ use std::collections::HashSet;
 use super::graph::{Block, Call, Flow, Step, Taker, To};
 use super::{Effects, Methods};
 
-/// A loop or a `switch`: the blocks a `continue` and a `break` go to.
 struct Breakable {
     continues_at: Option<usize>,
     breaks_to: usize,
@@ -26,23 +25,17 @@ struct Lowering<'a> {
     flow: Flow,
     current: usize,
     breakables: Vec<Breakable>,
-    /// The parameters that are functions.
     // ownership #6
     callbacks: HashSet<VariableId>,
-    /// The variables that the `for` loop declares whose head is being
-    /// read past the second `;`.
-    // ownership #6
     round: Vec<VariableId>,
     /// The views with no name that the expression being read has made so
     /// far, each with the call that made it: the expression may use one
     /// until all of it is worked out.
     // types #a-part-of-an-array-is-a-view
     views: Vec<(VariableId, ExprId)>,
-    /// How many expressions around the one being read are being read.
     depth: usize,
 }
 
-/// The flow of `function`, which has a body.
 pub(super) fn flow_of(
     tree: &Tree,
     names: &Names,
@@ -113,14 +106,11 @@ impl Lowering<'_> {
         self.flow.blocks[self.current].next.push(next);
     }
 
-    /// Ends the current block with a jump to `target`. What is written
-    /// after the jump is in a block nothing leads to.
     fn jump(&mut self, target: usize) {
         self.goes_to(target);
         self.current = self.block();
     }
 
-    /// Starts a block that the current one runs into.
     fn next_block(&mut self) -> usize {
         let next = self.block();
         self.goes_to(next);
@@ -132,9 +122,6 @@ impl Lowering<'_> {
         Path::read_by(self.tree, self.names, self.methods, id)
     }
 
-    /// The array that the call that names `callee` gives a view of, when
-    /// it is a call that gives one of an array with a place.
-    // types #a-part-of-an-array-is-a-view
     fn viewed(&self, callee: ExprId) -> Option<Path> {
         let effect = self.effects.get(&callee)?;
         let Expr::Member { object, .. } = self.tree.expr(callee) else {
@@ -146,15 +133,10 @@ impl Lowering<'_> {
         made_here.then(|| self.path(*object))?
     }
 
-    /// Whether the call that names `callee` gives a view.
-    // types #a-part-of-an-array-is-a-view
     fn gives_view(&self, callee: ExprId) -> bool {
         self.effects.get(&callee).is_some_and(|effect| effect.views)
     }
 
-    /// The steps that end the use of the views with no name made so far:
-    /// each is read a last time.
-    // types #a-part-of-an-array-is-a-view
     fn views_used(&mut self) {
         for (view, at) in std::mem::take(&mut self.views) {
             let path = Path::variable(view);
@@ -189,13 +171,11 @@ impl Lowering<'_> {
                     let Some(init) = declarator.init else {
                         continue;
                     };
-                    // ownership #6
                     // A closure is where it is declared, and its name
                     // holds nothing.
                     if variable.is_some_and(|variable| self.names.closure(variable).is_some()) {
                         continue;
                     }
-                    // types #a-part-of-an-array-is-a-view
                     let made = match self.tree.expr(init) {
                         Expr::Unary {
                             op: UnaryOp::Mut,
@@ -377,7 +357,6 @@ impl Lowering<'_> {
             }
             Stmt::Return(value) => {
                 if let Some(value) = value {
-                    // ownership #6
                     match self.names.function_passed(self.tree, *value) {
                         Some(function) => self.kept(function, *value),
                         None => self.returned(*value),
@@ -423,7 +402,6 @@ impl Lowering<'_> {
                     Some(_) => self.place(*iterable),
                     None => self.value(*iterable),
                 }
-                // types #a-part-of-an-array-is-a-view
                 // The loop variable keeps a view the loop goes through
                 // in use.
                 self.views_used();
@@ -437,7 +415,6 @@ impl Lowering<'_> {
                     path.fields.push(self.tree.element());
                     path
                 });
-                // types #a-part-of-an-array-is-a-view
                 // The function of a lazy view picks each time round.
                 let picked = self.effects.get(iterable).and_then(|effect| effect.picked);
                 if let Some((_, test)) = picked {
@@ -479,9 +456,6 @@ impl Lowering<'_> {
         }
     }
 
-    /// The variable that `condition` compares with `null`, and whether
-    /// the condition holds when the variable is `null`.
-    // types #optional
     fn null_test(&self, condition: ExprId) -> Option<(VariableId, bool)> {
         let Expr::Binary { op, left, right } = self.tree.expr(condition) else {
             return None;
@@ -500,9 +474,6 @@ impl Lowering<'_> {
         path.fields.is_empty().then_some((path.root, when_null))
     }
 
-    /// Notes that the step before this point gives a variable `value`,
-    /// where that is written `null`.
-    // types #optional
     fn given(&mut self, value: ExprId) {
         if let Expr::Null = self.tree.expr(value) {
             let block = self.current;
@@ -511,7 +482,6 @@ impl Lowering<'_> {
         }
     }
 
-    /// The variables that the statement `stmt` declares.
     fn declared_by(&self, stmt: StmtId) -> Vec<VariableId> {
         let Stmt::Item(item) = self.tree.stmt(stmt) else {
             return Vec::new();
@@ -539,7 +509,6 @@ impl Lowering<'_> {
         self.breakables.pop();
     }
 
-    /// Runs `side` in a block that the code may skip.
     fn maybe(&mut self, side: impl FnOnce(&mut Self)) {
         let before = self.current;
         self.next_block();
@@ -548,7 +517,6 @@ impl Lowering<'_> {
         self.flow.blocks[before].next.push(after);
     }
 
-    /// Runs one of `first` and `second`.
     fn either(&mut self, first: impl FnOnce(&mut Self), second: impl FnOnce(&mut Self)) {
         let before = self.current;
         self.next_block();
@@ -561,8 +529,6 @@ impl Lowering<'_> {
         self.flow.blocks[after_first].next.push(after);
     }
 
-    /// The steps that working out an expression takes, where its value is
-    /// read.
     fn value(&mut self, id: ExprId) {
         self.depth += 1;
         self.part(id);
@@ -572,8 +538,6 @@ impl Lowering<'_> {
         }
     }
 
-    /// The steps of working out `id`, which may be a part of a larger
-    /// expression.
     fn part(&mut self, id: ExprId) {
         // objects #classes
         // A read of a member with a getter is a call of the getter.
@@ -689,7 +653,6 @@ impl Lowering<'_> {
             Expr::Call { callee, args, .. } => {
                 self.call(*callee, args);
             }
-            // objects #classes
             Expr::New { callee, args, .. } => {
                 let constructor = match self.names.definition(*callee) {
                     Some(Definition::Item(class)) => self.names.constructor(self.tree, class),
@@ -708,11 +671,6 @@ impl Lowering<'_> {
         }
     }
 
-    /// The steps of the handler of the `catch` that ends the expression
-    /// `catch`, which run only where the call failed. A value to fall
-    /// back to goes into `into` when the value of the whole expression
-    /// does.
-    // errors #catch-deal-with-it-here
     fn handled(&mut self, catch: ExprId, handler: &CatchHandler, into: Option<Taker>) {
         match handler {
             CatchHandler::Fallback(value) => self.maybe(|lowering| match into {
@@ -760,10 +718,7 @@ impl Lowering<'_> {
         self.taken(value, Taker::Return);
     }
 
-    /// The steps that working out an expression takes, where its value
-    /// goes into `into` for good.
     fn taken(&mut self, id: ExprId, into: Taker) {
-        // ownership #6
         if let Some(function) = self.names.function_passed(self.tree, id) {
             self.kept(function, id);
             return;
@@ -804,7 +759,6 @@ impl Lowering<'_> {
                     |lowering| lowering.taken(*right, other),
                 );
             }
-            // errors #catch-deal-with-it-here
             Expr::Catch { call, handler } => {
                 self.value(*call);
                 self.handled(id, handler, Some(into));
@@ -813,11 +767,8 @@ impl Lowering<'_> {
         }
     }
 
-    /// The steps that finding the place an expression names takes: none
-    /// for a variable or a field, and the assignment for `user.home = home`.
     fn place(&mut self, id: ExprId) {
         match self.tree.expr(id) {
-            // types #a-part-of-an-array-is-a-view
             Expr::Postfix { operand: inner, .. }
             | Expr::Member { object: inner, .. }
             | Expr::Unary {
@@ -826,7 +777,6 @@ impl Lowering<'_> {
             } => {
                 self.place(*inner);
             }
-            // types #arrays-map-and-set
             Expr::Index { object, index, .. } => {
                 self.place(*object);
                 self.value(*index);
@@ -865,11 +815,7 @@ impl Lowering<'_> {
         }
     }
 
-    /// The steps of giving `target` a value: `value` when it is written,
-    /// and one worked out already when not. `found` is whether the steps
-    /// that find the target's place are taken already.
     fn assigned(&mut self, target: ExprId, value: Option<ExprId>, found: bool) {
-        // objects #classes
         // Giving a member with a setter a value is a call of the setter.
         if let (Some(&setter), Some(value)) = (self.methods.get(&target), value) {
             let args = [Argument {
@@ -909,12 +855,6 @@ impl Lowering<'_> {
         }
     }
 
-    /// The steps of waiting for `operand`, which an `await` stands
-    /// before. A task started there is lent what it is passed, as by any
-    /// call, and so is each task of the ones that are waited for
-    /// together. The numbers of those calls in the flow's calls are added
-    /// to `calls`.
-    // concurrency #A
     fn awaited(&mut self, operand: ExprId, calls: &mut Vec<usize>) {
         let Expr::Call { callee, args, .. } = self.tree.expr(operand) else {
             self.taken(operand, Taker::Await);
@@ -936,7 +876,6 @@ impl Lowering<'_> {
             }
             return;
         }
-        // concurrency #two-ways-for-tasks-to-exchange-data
         // A method of the library keeps what the type checker has found
         // it to keep, as `send` keeps the value it is passed.
         if self.effects.contains_key(callee) {
@@ -953,12 +892,8 @@ impl Lowering<'_> {
         calls.extend(call);
     }
 
-    /// The steps of a call that no `await` stands before. Gives the
-    /// call's number in the flow's calls when it is a call of a function
-    /// of the file that lends what it is passed.
     fn call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
         let started = callee;
-        // concurrency #A
         if let Some(function) = self.names.spawned(self.tree, callee, args) {
             let at = args[0].value;
             for &variable in self.names.captures(function) {
@@ -968,7 +903,6 @@ impl Lowering<'_> {
             self.flow.started.push((at, function));
             return None;
         }
-        // concurrency #A
         // An `await` waits for the tasks this call starts, one for each
         // element of an array, so it lends as an awaited call does.
         if self.names.lends_through_map(callee) {
@@ -993,7 +927,6 @@ impl Lowering<'_> {
             }
             return None;
         }
-        // errors #returning-a-result
         // A result keeps what it is made with.
         let library = self.names.library_called(self.tree, callee);
         if let Some("Ok" | "Err") = library {
@@ -1012,13 +945,11 @@ impl Lowering<'_> {
             self.current = self.block();
             return None;
         }
-        // types #arrays-map-and-set
         // A method of the library changes its object or keeps what it
         // is passed, as the type checker has found.
         let effect = self.effects.get(&callee).copied();
         let effect = effect.filter(|_| self.called(callee).is_none());
         if let (Some(effect), Expr::Member { object, .. }) = (effect, self.tree.expr(callee)) {
-            // concurrency #two-ways-for-tasks-to-exchange-data
             // The function is run once, while the call lasts, as if it
             // were called here.
             if let (true, [passed]) = (effect.runs, args)
@@ -1082,16 +1013,10 @@ impl Lowering<'_> {
         None
     }
 
-    /// The steps of a call whose function is done before the code goes
-    /// on. Gives the call's number in the flow's calls when it is a call
-    /// of a function of the file.
     fn lending_call(&mut self, callee: ExprId, args: &[Argument]) -> Option<usize> {
         self.call_of(callee, self.called(callee), args)
     }
 
-    /// The function of the file that a call of `callee` runs: one it
-    /// names, or the method that the type checker found for it.
-    // objects #classes
     fn called(&self, callee: ExprId) -> Option<FunctionId> {
         // objects #interfaces-with-methods
         // A call of a function that is copied for each class runs the
@@ -1100,18 +1025,14 @@ impl Lowering<'_> {
         found.or_else(|| self.names.function_called(callee))
     }
 
-    /// As `lending_call`, where `function` is the function of the file
-    /// that the call runs, when it runs one.
     fn call_of(
         &mut self,
         callee: ExprId,
         function: Option<FunctionId>,
         args: &[Argument],
     ) -> Option<usize> {
-        // objects #classes
         // A method is passed the object it is called on, after what is
         // written between the brackets.
-        // types #a-part-of-an-array-is-a-view
         // What goes through a lazy view is called on the view it picks
         // from, and is passed the function that picks first.
         let picked = self.effects.get(&callee).and_then(|effect| effect.picked);
@@ -1137,7 +1058,6 @@ impl Lowering<'_> {
         };
         match self.tree.expr(callee) {
             Expr::Member { object, .. } if receiver.is_none() => self.value(*object),
-            // ownership #6
             // The call that gives the function runs first, and its result
             // holds the function.
             Expr::Call { .. } => self.place(callee),
@@ -1167,7 +1087,6 @@ impl Lowering<'_> {
             self.pass(object, to, &mut call.passed);
         }
         for (param, argument) in args.iter().enumerate() {
-            // ownership #6
             // A function that is passed can be called, so the call is
             // passed the variables it uses as well.
             if let Some(passed) = self.names.function_passed(self.tree, argument.value) {
@@ -1211,10 +1130,6 @@ impl Lowering<'_> {
         function.map(|_| self.flow.calls.len() - 1)
     }
 
-    /// The steps of `test`, the function of a lazy view, picking once
-    /// where `at` goes through the view: it is passed `element`, and the
-    /// variables it uses from around it.
-    // types #a-part-of-an-array-is-a-view
     fn picks(&mut self, test: ExprId, at: ExprId, element: Option<Path>) {
         let Some(function) = self.names.function_passed(self.tree, test) else {
             if let Some(callback) = self.callback(test) {
@@ -1248,16 +1163,10 @@ impl Lowering<'_> {
         self.flow.calls.push(call);
     }
 
-    /// The variable `id` names, when it is a function this function was
-    /// passed.
-    // ownership #6
     fn callback(&self, id: ExprId) -> Option<VariableId> {
         self.held(id).filter(|held| self.callbacks.contains(held))
     }
 
-    /// The variable `id` names, when a call of `id` runs the function
-    /// that the variable holds: `id` names no function of the file.
-    // ownership #6
     fn held(&self, id: ExprId) -> Option<VariableId> {
         if self.names.function_called(id).is_some() {
             return None;
@@ -1266,9 +1175,6 @@ impl Lowering<'_> {
         path.fields.is_empty().then_some(path.root)
     }
 
-    /// Whether `function` takes a function as its parameter number
-    /// `param`.
-    // ownership #6
     fn takes_function(&self, function: FunctionId, param: usize) -> bool {
         let param = self.tree.function(function).params.get(param);
         let ty = param.and_then(|param| param.ty).map(|ty| self.tree.ty(ty));
@@ -1278,7 +1184,6 @@ impl Lowering<'_> {
     /// The steps of giving `function`, a closure, to the caller to keep:
     /// each variable it uses from around it goes into the closure for
     /// good. `at` is the closure where it is given.
-    // ownership #6
     fn kept(&mut self, function: FunctionId, at: ExprId) {
         for &variable in self.names.captures(function) {
             let (path, into) = (Path::variable(variable), Taker::Closure(function));
@@ -1287,10 +1192,6 @@ impl Lowering<'_> {
         self.flow.kept.push((at, function));
     }
 
-    /// The steps of passing `function`, a closure, each variable it uses
-    /// from around it, as a parameter after the written ones. `at` is the
-    /// closure where it is called or passed.
-    // ownership #6
     fn uses(&mut self, function: FunctionId, at: ExprId, passed: &mut Vec<(Path, ExprId, To)>) {
         for (param, variable) in self.names.captured_parameters(self.tree, function) {
             let (path, to) = (Path::variable(variable), To::Parameter(function, param));
@@ -1299,9 +1200,6 @@ impl Lowering<'_> {
         }
     }
 
-    /// The steps of passing the argument `id` to `to`. Each place it can
-    /// be read from is added to `passed`: one, or the two sides of a `? :`
-    /// or a `??`, of which the call is passed whichever is picked.
     // ownership #2
     fn pass(&mut self, id: ExprId, to: To, passed: &mut Vec<(Path, ExprId, To)>) {
         if let Some(path) = self.path(id) {
@@ -1351,8 +1249,6 @@ impl Lowering<'_> {
     }
 }
 
-/// The variable of each parameter of `function`, where the parameter is
-/// one name.
 pub(super) fn parameters(
     tree: &Tree,
     names: &Names,
@@ -1363,7 +1259,6 @@ pub(super) fn parameters(
         Pattern::Name(_) => names.binding(param.pattern),
         _ => None,
     });
-    // objects #classes
     let receiver = names.receiver_parameter(tree, function);
     written
         .chain(receiver.map(|(_, this)| Some(this)))

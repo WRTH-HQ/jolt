@@ -20,7 +20,6 @@ use super::{
     jolt_task_release, jolt_task_room, lock, queue, runtime_task, when_stopped,
 };
 
-/// What a group waits for before it gives its value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
 enum Waits {
@@ -32,7 +31,6 @@ enum Waits {
     First = 2,
 }
 
-/// Whether the value at the address is a failure: 1 when it is.
 type Failed = unsafe extern "C" fn(*const u8) -> u8;
 
 /// Writes the value of a group, from its tasks and how many they are,
@@ -41,10 +39,8 @@ type Failed = unsafe extern "C" fn(*const u8) -> u8;
 /// task gave. The values it reads move into what it writes.
 type Finish = unsafe extern "C" fn(*const *mut u8, usize, *mut u8, isize);
 
-/// Lets go of the value of a group that nobody took.
 type LetGo = unsafe extern "C" fn(*mut u8);
 
-/// What a group keeps, in front of the addresses of its tasks.
 #[repr(C)]
 struct Group {
     waits: Waits,

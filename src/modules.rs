@@ -28,8 +28,6 @@ pub struct File {
 /// file the program starts in, or errors in one of the others.
 pub struct Unread {
     pub diagnostics: Vec<Diagnostic>,
-    /// The file the errors are in, where that is not the one the program
-    /// starts in.
     pub file: Option<SourceFile>,
 }
 
@@ -59,8 +57,6 @@ pub fn named_by(importer: &str, source: &str) -> Option<String> {
     Some(format!("./{}", parts.join("/")))
 }
 
-/// The text after `from` in each import of `tree` that names a file,
-/// with where it is written.
 fn imports_of(tree: &Tree) -> Vec<(String, Span)> {
     let imports = tree
         .root()
@@ -99,21 +95,15 @@ pub fn of_program(entry: &SourceFile) -> Result<Vec<File>, Unread> {
     Ok(files)
 }
 
-/// Errors, and the file they are in when it is not the one the program
-/// starts in.
 type Found = (Vec<Diagnostic>, Option<SourceFile>);
 
 struct Reader<'a> {
-    /// The folder of the file the program starts in.
     folder: &'a Path,
     files: &'a mut Vec<File>,
-    /// The files whose imports are being followed, the innermost last.
     being_read: Vec<String>,
 }
 
 impl Reader<'_> {
-    /// Reads the files that `tree`, the file named `importer`, imports
-    /// from, each after the files it imports from itself.
     fn imported_by(&mut self, importer: &str, tree: &Tree) -> Result<(), Found> {
         for (source, at) in imports_of(tree) {
             let Some(name) = named_by(importer, &source) else {
@@ -122,7 +112,6 @@ impl Reader<'_> {
             if self.files.iter().any(|file| file.name == name) {
                 continue;
             }
-            // projects #modules
             if self.being_read.contains(&name) {
                 let cycle = Diagnostic::new(
                     ErrorName::ImportCycle,

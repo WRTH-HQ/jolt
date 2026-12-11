@@ -20,7 +20,6 @@ use crate::types::{Integer, Type, Types};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Number(f64),
-    /// A value of an integer type, which the constant's type names.
     Integer(i128),
     Boolean(bool),
     String(String),
@@ -41,23 +40,15 @@ impl Constants {
     }
 }
 
-/// How many steps a value may take to work out, and how many calls may
-/// be inside one another: past either, the code is taken not to end.
 const STEPS: u32 = 10_000_000;
 const DEPTH: u32 = 200;
 
-/// Why a value was not worked out.
 enum Stopped {
-    /// The code uses something this does not run yet.
     NotBuilt(Span, &'static str),
-    /// The program would stop there with a bug.
     Bug(Span, String),
-    /// The code is still running there after more steps than a value
-    /// may take.
     Endless(Span),
 }
 
-/// How a statement ends.
 enum Ends {
     Normally,
     Break,
@@ -172,14 +163,12 @@ impl Evaluator<'_> {
         Ok(())
     }
 
-    /// The value of `id` as the type it is used as.
     fn value(&mut self, locals: &mut Locals, id: ExprId) -> Worked<Value> {
         let value = self.expr(locals, id)?;
         let (from, to) = (self.types.of(id), self.types.used_as(id));
         self.converted(value, from, to, self.tree.expr_span(id))
     }
 
-    /// `value`, a `from`, as a `to`.
     fn converted(&self, value: Value, from: Type, to: Type, at: Span) -> Worked<Value> {
         match (value, from, to) {
             (value, from, to) if from == to => Ok(value),
@@ -301,8 +290,6 @@ impl Evaluator<'_> {
         }
     }
 
-    /// The variable that `target` names, which the function being run
-    /// declares.
     fn local(&self, locals: &Locals, target: ExprId) -> Worked<VariableId> {
         let span = self.tree.expr_span(target);
         match self.names.definition(target) {
@@ -314,7 +301,6 @@ impl Evaluator<'_> {
         }
     }
 
-    /// Gives the variable `target` its value one up or one down.
     fn stepped(
         &mut self,
         locals: &mut Locals,
@@ -382,7 +368,6 @@ impl Evaluator<'_> {
         self.operated(op, ty, first, second, other, at)
     }
 
-    /// What `op` gives for `left`, a `ty`, and `right`, an `other`.
     fn operated(
         &self,
         op: BinaryOp,
@@ -432,7 +417,6 @@ impl Evaluator<'_> {
         }
     }
 
-    /// `value`, a `ty`, as the text a program joins to a string.
     fn text_of(&self, value: &Value, ty: Type, at: Span) -> Worked<String> {
         match (value, ty) {
             (Value::String(text), _) => Ok(text.clone()),
@@ -443,7 +427,6 @@ impl Evaluator<'_> {
         }
     }
 
-    /// What a call of `function` with `args` returns.
     fn call(&mut self, function: FunctionId, args: Vec<Value>, at: Span) -> Worked<Option<Value>> {
         let written = self.tree.function(function);
         if written.is_async || !self.names.captures(function).is_empty() {
@@ -588,7 +571,6 @@ impl Evaluator<'_> {
     }
 }
 
-/// `value` as a value of the integer type `of`, when it fits.
 fn fitting(value: i128, of: Integer, at: Span) -> Worked<Value> {
     if (of.min()..=of.max()).contains(&value) {
         Ok(Value::Integer(value))

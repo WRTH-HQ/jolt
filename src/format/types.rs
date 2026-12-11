@@ -17,8 +17,6 @@ impl<'s> Formatter<'s> {
         self.type_at(id, UNION, false)
     }
 
-    /// The type after `as`, where a `?` is not read as part of the type
-    /// unless a bracket encloses it.
     pub(super) fn type_after_as(&mut self, id: TypeId) -> Doc {
         self.type_at(id, UNION, true)
     }
@@ -36,8 +34,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// Lays out a type that stands where only types of `level` and above
-    /// are read without brackets.
     fn type_at(&mut self, id: TypeId, level: u8, after_as: bool) -> Doc {
         let tree = self.tree;
         let ty = tree.ty(id);
@@ -139,8 +135,6 @@ impl<'s> Formatter<'s> {
             .collect()
     }
 
-    /// The type that a `type` declaration names, from the `=` on. A union
-    /// that does not fit on the line gets one member per line.
     pub(super) fn aliased_type(&mut self, id: TypeId) -> Doc {
         let Type::Union(members) = self.tree.ty(id) else {
             let ty = self.ty(id);
@@ -159,13 +153,11 @@ impl<'s> Formatter<'s> {
         ])
     }
 
-    /// `<A, B>` after the name of a generic type or function.
     pub(super) fn type_args(&mut self, args: &[TypeId]) -> Doc {
         let args = args.iter().map(|&arg| self.ty(arg)).collect();
         doc::bracketed("<", doc::separated(args, ",", true), ">", false)
     }
 
-    /// `<T, U extends Shape = Circle>`, or nothing when there are none.
     pub(super) fn type_params(&mut self, params: &[TypeParam]) -> Doc {
         if params.is_empty() {
             return doc::text("");
@@ -184,7 +176,6 @@ impl<'s> Formatter<'s> {
         doc::bracketed("<", doc::separated(items, ",", true), ">", false)
     }
 
-    /// Where the last of `params` ends.
     pub(super) fn type_params_end(&self, params: &[TypeParam]) -> Option<u32> {
         let last = params.last()?;
         let end = [last.constraint, last.default]
@@ -195,7 +186,6 @@ impl<'s> Formatter<'s> {
         Some(end)
     }
 
-    /// A field or method of an object type or an interface.
     pub(super) fn type_member(&mut self, member: &'s Placed<TypeMember>) -> Doc {
         match &member.node {
             TypeMember::Field { readonly, name, ty } => {
@@ -224,7 +214,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// Where a property name ends, when the tree records it.
     pub(super) fn property_name_end(&self, name: &PropertyName) -> Option<u32> {
         match name {
             PropertyName::Name(name) => Some(name.span.end),

@@ -41,7 +41,6 @@ pub fn whole(text: &str) -> Option<i128> {
 /// An escape that stands for no character.
 #[derive(Debug, PartialEq, Eq)]
 pub struct InvalidEscape {
-    /// Where the escape is, in bytes of the literal.
     pub range: Range<usize>,
     pub kind: EscapeKind,
 }
@@ -49,12 +48,8 @@ pub struct InvalidEscape {
 /// Why an escape stands for no character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EscapeKind {
-    /// The digits after `\x` or `\u` are missing, or name no character.
     Code,
-    /// One half of a character written as two `\u` escapes, without the
-    /// other.
     HalfPair,
-    /// A digit, other than a `\0` with no digit behind it.
     Digit,
 }
 
@@ -72,8 +67,6 @@ pub fn template_piece(piece: &str) -> Result<String, InvalidEscape> {
     text_before(piece, piece.len() - closing)
 }
 
-/// The text from the second character of `literal` up to `end`, with its
-/// escapes replaced by what they stand for.
 fn text_before(literal: &str, end: usize) -> Result<String, InvalidEscape> {
     let mut text = String::with_capacity(end);
     let mut at = 1;
@@ -101,13 +94,8 @@ fn text_before(literal: &str, end: usize) -> Result<String, InvalidEscape> {
     Ok(text)
 }
 
-/// An escape that stands for no character: how many bytes after the `\\`
-/// belong to it, and why.
 type Unread = (usize, EscapeKind);
 
-/// What an escape stands for, and how many bytes it takes. `tail` is the
-/// text after the `\\`. An escape that stands for no character gives the
-/// bytes to point at.
 fn escape(tail: &str) -> Result<(Option<char>, usize), Unread> {
     let Some(first) = tail.chars().next() else {
         return Err((0, EscapeKind::Code));
@@ -141,8 +129,6 @@ fn escape(tail: &str) -> Result<(Option<char>, usize), Unread> {
     Ok((character, first.len_utf8()))
 }
 
-/// The character with the code that `count` hex digits give, `from` bytes
-/// into `tail`.
 fn code(tail: &str, from: usize, count: usize) -> Result<(Option<char>, usize), Unread> {
     let written: usize = tail[from..].chars().take(count).map(char::len_utf8).sum();
     let length = from + written;
@@ -168,7 +154,6 @@ fn pair(tail: &str) -> Option<Result<(Option<char>, usize), Unread>> {
     Some(Ok((Some(character), 11)))
 }
 
-/// The number that hex digits give.
 fn hex(digits: &str) -> Option<u32> {
     let all_hex = digits.chars().all(|digit| digit.is_ascii_hexdigit());
     if digits.is_empty() || !all_hex {
@@ -209,7 +194,6 @@ mod tests {
         }
     }
 
-    // types #numbers
     #[test]
     fn whole_numbers_are_told_from_the_rest() {
         assert_eq!(whole("42"), Some(42));
@@ -226,7 +210,6 @@ mod tests {
         assert_eq!(whole(".5"), None);
     }
 
-    // types #strings
     #[test]
     fn string_literals_have_their_text() {
         let cases = [
@@ -245,7 +228,6 @@ mod tests {
         }
     }
 
-    // types #strings
     #[test]
     fn escapes_that_stand_for_no_character_are_found() {
         let cases = [
@@ -271,7 +253,6 @@ mod tests {
         }
     }
 
-    // types #strings
     #[test]
     fn template_pieces_lose_their_marks() {
         assert_eq!(template_piece("`whole`").as_deref(), Ok("whole"));
@@ -285,7 +266,6 @@ mod tests {
         assert_eq!(template_piece("}\\xZZ`"), expected);
     }
 
-    // types #strings
     #[test]
     fn a_line_break_in_a_template_is_one_character() {
         assert_eq!(
@@ -295,7 +275,6 @@ mod tests {
         assert_eq!(template_piece("`a\\r\\n`").as_deref(), Ok("a\r\n"));
     }
 
-    // types #strings
     #[test]
     fn a_line_that_ends_with_its_mark_joins_the_next() {
         let cases = [

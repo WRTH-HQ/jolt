@@ -55,10 +55,6 @@ impl Kind {
     }
 }
 
-/// The number that says, in a running program, that a union holds its
-/// type `member`. It is the same in every union that holds the type, so
-/// one union is read as another as it is.
-// types #union-types
 fn label(member: Type) -> u32 {
     match member {
         Type::Object(object) => (Kind::ALL.len() + object.index()) as u32,
@@ -80,16 +76,10 @@ pub struct Unions {
 
 #[derive(Debug)]
 struct Members {
-    /// Ordered by tag.
     by_tag: Vec<Type>,
-    /// The number that stands for each type in a running program.
     tags: Vec<u32>,
-    /// In the order the program first wrote them.
     written: Vec<Type>,
-    /// The name of the first declaration that gave the type one.
     name: Option<Symbol>,
-    /// The first field that tells its objects apart, for a union that
-    /// holds more than one.
     told_by: Option<Symbol>,
 }
 
@@ -97,10 +87,8 @@ struct Members {
 /// field tells the objects apart when each has it with one string or one
 /// whole number and no two have the same, or when one has it as `true`
 /// and the other as `false`.
-// types #union-types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Told {
-    /// The number that stands for the string.
     String(u32),
     Always(Always),
 }
@@ -116,7 +104,6 @@ impl Told {
 }
 
 impl Unions {
-    /// The union of `written`.
     pub(super) fn intern(&mut self, written: Vec<Type>, told_by: Option<Symbol>) -> Union {
         let mut by_tag: Vec<(Type, u32)> = written
             .iter()
@@ -139,20 +126,16 @@ impl Unions {
         union
     }
 
-    /// The types a union holds, ordered by tag.
     pub(super) fn members(&self, union: Union) -> &[Type] {
         &self.unions[union.index()].by_tag
     }
 
-    /// The number that says, in a running program, that a union holds
-    /// its type `member`.
     pub(super) fn tag(&self, union: Union, member: Type) -> Option<u32> {
         let members = &self.unions[union.index()];
         let index = members.by_tag.iter().position(|&held| held == member)?;
         Some(members.tags[index])
     }
 
-    /// The type of the union that a value of type `found` is held as.
     pub(super) fn member_for(&self, union: Union, found: Type) -> Option<Type> {
         let mut members = self.members(union).iter().copied();
         if let Type::Object(_) = found {
@@ -162,13 +145,10 @@ impl Unions {
         members.find(|&member| Kind::of(member) == Some(kind))
     }
 
-    /// The first field that tells the objects of the union apart, when it
-    /// holds more than one.
     pub(super) fn told_by(&self, union: Union) -> Option<Symbol> {
         self.unions[union.index()].told_by
     }
 
-    /// Whether one of the types the union holds is an object.
     pub(super) fn holds_object(&self, union: Union) -> bool {
         let mut members = self.members(union).iter();
         members.any(|member| matches!(member, Type::Object(_)))
@@ -176,10 +156,6 @@ impl Unions {
 }
 
 impl Checker<'_> {
-    /// The union of `members`, each with the place it is written at. A
-    /// union written inside is taken apart, and a type written twice
-    /// counts once.
-    // types #union-types
     pub(super) fn union_of(&mut self, span: Span, members: &[(TypeId, Type)]) -> Type {
         let mut held: Vec<(TypeId, Type)> = Vec::new();
         for &(id, member) in members {
@@ -223,9 +199,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The first field that tells `objects` apart, which the objects of a
-    /// union need when it holds more than one.
-    // types #union-types
     fn told_apart_by(&mut self, span: Span, objects: &[Object]) -> Result<Option<Symbol>, Type> {
         if objects.len() < 2 {
             return Ok(None);
@@ -260,9 +233,6 @@ impl Checker<'_> {
         Err(Type::Error)
     }
 
-    /// The one type that holds every value of two types of one kind,
-    /// where there is one: two sets of strings are a set of all their
-    /// strings, and a set beside `string` is `string`.
     fn strings_together(&mut self, first: Type, second: Type) -> Option<Type> {
         match (first, second) {
             _ if first == second => Some(first),
@@ -297,15 +267,12 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Gives a union the name of its declaration, for messages. The first
-    /// name a type gets stays.
     pub(super) fn name_union(&mut self, ty: Type, name: Symbol) {
         if let Type::Union(union) = ty {
             self.unions.unions[union.index()].name.get_or_insert(name);
         }
     }
 
-    /// A union as it is written in code.
     pub(super) fn union_text(&self, union: Union) -> String {
         let members = &self.unions.unions[union.index()];
         if let Some(name) = members.name {
@@ -316,7 +283,6 @@ impl Checker<'_> {
         texts.join(" | ")
     }
 
-    /// An optional union as it is written in code.
     pub(super) fn union_or_null_text(&self, union: Union) -> String {
         let text = self.union_text(union);
         if self.unions.unions[union.index()].name.is_some() {
@@ -326,8 +292,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether every type of `part` is a type of `whole`. Strings of a set
-    /// are strings of a larger set, and of `string`.
     pub(super) fn is_part_of_union(&self, part: Union, whole: Union) -> bool {
         let strings = self.unions.member_for(whole, Type::String);
         let mut part = self.unions.members(part).iter();
@@ -340,8 +304,6 @@ impl Checker<'_> {
         })
     }
 
-    /// Whether a value of the type is one of the objects of a union, and
-    /// nothing else.
     pub(super) fn is_union_of_objects(&self, ty: Type) -> bool {
         match self.resolve(ty) {
             Type::Union(union) => {
@@ -352,7 +314,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The objects a value of the type can be, when the type is a union.
     fn objects_of(&self, ty: Type) -> Vec<Object> {
         match self.resolve(ty) {
             Type::Union(union) => objects_among(self.unions.members(union)),
@@ -360,17 +321,12 @@ impl Checker<'_> {
         }
     }
 
-    /// The objects of no class that a value of the type can be, when the
-    /// type is a union: the ones an object literal can make.
-    // objects #classes
     fn plain_objects_of(&self, ty: Type) -> Vec<Object> {
         let mut objects = self.objects_of(ty);
         objects.retain(|&object| !self.is_made_by_class(object));
         objects
     }
 
-    /// The first field that tells apart the objects a value of the type
-    /// can be, when the type is a union that holds more than one.
     pub(super) fn told_by(&self, ty: Type) -> Option<Symbol> {
         match self.resolve(ty) {
             Type::Union(union) => self.unions.told_by(union),
@@ -378,8 +334,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The one value that the field `name` holds in each of `objects`,
-    /// when it tells them apart.
     fn told_in_each(&self, objects: &[Object], name: Symbol) -> Option<Vec<Told>> {
         let mut values: Vec<Told> = Vec::new();
         let mut held: HashSet<Told> = HashSet::new();
@@ -399,8 +353,6 @@ impl Checker<'_> {
         Some(values)
     }
 
-    /// Each object of the union of objects `ty` with the one value its
-    /// field `name` holds, when that field tells them apart.
     fn told_by_field(&self, ty: Type, name: Symbol) -> Option<Vec<(Type, Told)>> {
         if !self.is_union_of_objects(ty) {
             return None;
@@ -408,23 +360,16 @@ impl Checker<'_> {
         self.told_among(&self.objects_of(ty), name)
     }
 
-    /// Each of `objects` with the one value its field `name` holds, when
-    /// that field tells them apart.
     fn told_among(&self, objects: &[Object], name: Symbol) -> Option<Vec<(Type, Told)>> {
         let values = self.told_in_each(objects, name)?;
         let objects = objects.iter().map(|&object| Type::Object(object));
         Some(objects.zip(values).collect())
     }
 
-    /// Whether the field `name` tells apart the objects of the union `ty`.
     pub(super) fn is_told_by(&self, ty: Type, name: Symbol) -> bool {
         self.told_by_field(ty, name).is_some()
     }
 
-    /// The type of the field `name` of the union `ty` before a check, when
-    /// the field tells its objects apart: the strings of all of them, a
-    /// `number` or a `boolean`.
-    // types #union-types
     pub(super) fn type_told_by(&mut self, ty: Type, name: Symbol) -> Option<Type> {
         let values = self.told_by_field(ty, name)?;
         let strings: Vec<u32> = values
@@ -440,8 +385,6 @@ impl Checker<'_> {
         })
     }
 
-    /// The value that a literal stands for in a field that tells objects
-    /// apart.
     fn literal_told(&self, value: ExprId) -> Option<Told> {
         Some(match self.tree.expr(value) {
             Expr::Bool(value) => Told::Always(Always::Boolean(*value)),
@@ -458,7 +401,6 @@ impl Checker<'_> {
     /// properties makes: the one object the union holds, or the one that
     /// has the value the literal gives a field that tells its objects
     /// apart, written out or held by a variable that a check has shown.
-    // types #union-types
     pub(super) fn object_made_for(
         &mut self,
         body: &mut Body,
@@ -495,8 +437,6 @@ impl Checker<'_> {
         None
     }
 
-    /// The one string that the variable or the field `value` names has
-    /// been shown to hold.
     fn string_shown(&mut self, body: &mut Body, value: ExprId) -> Option<Told> {
         self.path(value)?;
         // The literal reads the value again as its field, and reports
@@ -510,18 +450,12 @@ impl Checker<'_> {
         }
     }
 
-    /// The object of the union of objects `ty` that has the literal
-    /// `value` in its field `name`, which tells the objects apart.
     fn member_with_value(&self, ty: Type, name: Symbol, value: ExprId) -> Option<Type> {
         let value = self.literal_told(value)?;
         let mut members = self.told_by_field(ty, name)?.into_iter();
         members.find_map(|(member, told)| (told == value).then_some(member))
     }
 
-    /// The union and the numbers that `id` can be, where it reads the
-    /// number that tells the objects of the union apart: one for each
-    /// object that the checks have left.
-    // types #union-types
     pub(super) fn numbers_told_by(&mut self, body: &Body, id: ExprId) -> Option<(Type, Vec<u32>)> {
         let Expr::Member {
             object,
@@ -554,7 +488,6 @@ impl Checker<'_> {
     /// that tells the two objects of a union apart: the value it is read
     /// from, and which object that is where it is `true` and where it is
     /// `false`.
-    // types #union-types
     pub(super) fn asked_by_boolean_field(&self, id: ExprId) -> Option<Asked> {
         let Expr::Member {
             object,
@@ -578,9 +511,6 @@ impl Checker<'_> {
         ))
     }
 
-    /// Adds, to a mismatch between an object and a union of objects, what
-    /// tells the objects of the union apart.
-    // types #union-types
     pub(super) fn with_objects_that_fit(
         &self,
         diagnostic: Diagnostic,
@@ -610,9 +540,6 @@ impl Checker<'_> {
         ))
     }
 
-    /// Reports `object.name = ...` where the field tells the objects of a
-    /// union apart.
-    // types #union-types
     pub(super) fn telling_field_assigned(&mut self, object: ExprId, union: Type, name: Name) {
         let text = self.tree.text(name.symbol);
         let described = self.described(union);
@@ -636,7 +563,6 @@ impl Checker<'_> {
     /// nothing to show which: one that each of them has with one type.
     /// With an error when there is none, or when it is assigned and one of
     /// the objects does not let it be.
-    // types #union-types
     pub(super) fn field_of_every_object(
         &mut self,
         object: ExprId,
@@ -663,7 +589,6 @@ impl Checker<'_> {
                 ))
             }
             None if !self.holds_class(union) => return None,
-            // objects #classes
             _ => match self.class_with_field(union, &held) {
                 Some(class) => Some(format!(
                     "check `{value} instanceof {class}` first, as in `if ({value} instanceof \
@@ -715,7 +640,6 @@ impl Checker<'_> {
         None
     }
 
-    /// Whether one of the objects of `union` is the object of a class.
     fn holds_class(&self, union: Type) -> bool {
         let objects = self.objects_of(union);
         objects
@@ -723,7 +647,6 @@ impl Checker<'_> {
             .any(|&object| self.classes.of(object).is_some())
     }
 
-    /// The name of the first class that `union` holds an object of.
     fn first_class(&self, union: Type) -> Option<&str> {
         let objects = self.objects_of(union);
         let mut names = objects
@@ -732,8 +655,6 @@ impl Checker<'_> {
         names.next().map(|name| self.tree.text(name))
     }
 
-    /// The name of the first class of `union` that has the field `held`
-    /// lists for each of its types.
     fn class_with_field(&self, union: Type, held: &[Option<Field>]) -> Option<&str> {
         let Type::Union(union) = self.resolve(union) else {
             return None;
@@ -748,9 +669,6 @@ impl Checker<'_> {
             .map(|name| self.tree.text(name))
     }
 
-    /// Reports `object.name` where `object` is a union that holds other
-    /// types beside objects, and no check has shown that it is an object.
-    // types #union-types
     pub(super) fn field_before_object_shown(
         &mut self,
         object: ExprId,
@@ -776,8 +694,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Reports `object.name = ...` before a check, where the field is
-    /// `readonly` or always holds one value in one of the objects.
     fn shared_field_assigned(&mut self, union: Type, name: Name, shared: Field) {
         let text = self.tree.text(name.symbol);
         let described = self.described(union);
@@ -797,7 +713,6 @@ impl Checker<'_> {
         ));
     }
 
-    /// The field `name` in each object of `union`, where it has one.
     fn fields_named(&self, union: Type, name: Symbol) -> Vec<Option<Field>> {
         let Type::Union(union) = self.resolve(union) else {
             return Vec::new();
@@ -811,8 +726,6 @@ impl Checker<'_> {
             .collect()
     }
 
-    /// The names of the fields that are read from `union` before a check,
-    /// as a message shows them.
     fn fields_of_every_object(&self, union: Type) -> Vec<String> {
         let Type::Union(members) = self.resolve(union) else {
             return Vec::new();
@@ -831,8 +744,6 @@ impl Checker<'_> {
             .collect()
     }
 
-    /// The type of `typeof operand`: the set of the strings it can give.
-    // types #union-types
     pub(super) fn type_of(&mut self, body: &mut Body, operand: ExprId) -> Type {
         let ty = self.value_before_check(body, operand);
         let may_be_null = matches!(self.resolve(ty), Type::Optional(_) | Type::Null);
@@ -864,7 +775,6 @@ impl Checker<'_> {
     /// `typeof value` or the field of `value` that tells the objects of
     /// its union apart: the value, what is shown when the two are equal,
     /// and what is shown when they are not.
-    // types #union-types
     pub(super) fn asked_which_type(&self, asking: ExprId, string: ExprId) -> Option<Asked> {
         let type_of = |value: &ExprId| self.exprs.get(value).map(|&ty| self.resolve(ty));
         match self.tree.expr(asking) {
@@ -935,9 +845,6 @@ impl Checker<'_> {
         Some((equal, differ))
     }
 
-    /// The union of what `left` says is left of each type of `union`, or
-    /// the one type when one is left. The whole union when none is: no
-    /// value reaches such a place.
     pub(super) fn union_narrowed(
         &mut self,
         union: Union,
@@ -967,7 +874,6 @@ impl Checker<'_> {
     /// when `other` has one of its types: that it holds that type when
     /// they are equal and, where the type has one value only, that it
     /// does not when they differ.
-    // types #union-types
     pub(super) fn shown_by_equal_in_union(
         &self,
         value: ExprId,
@@ -986,9 +892,6 @@ impl Checker<'_> {
         Some((self.checked_path(value)?, Shows::Is(member), differ))
     }
 
-    /// The one type of the two results of `? :` in a place that asks for
-    /// a union, when each of them fits it.
-    // types #union-types
     pub(super) fn common_in_union(
         &mut self,
         then: (ExprId, Type),
@@ -1004,10 +907,6 @@ impl Checker<'_> {
         fits.then_some(expected)
     }
 
-    /// Adds, to an error about the value of `id`, how to find out which
-    /// type it holds when it is a union. `wanted` is the type the place
-    /// takes.
-    // types #union-types
     pub(super) fn with_typeof_help(
         &self,
         diagnostic: Diagnostic,
@@ -1030,12 +929,10 @@ impl Checker<'_> {
     }
 }
 
-/// What `typeof` says about a value of a type that a union holds.
 fn name_of(member: Type) -> &'static str {
     Kind::of(member).map_or("object", Kind::name)
 }
 
-/// The objects among the types of a union.
 fn objects_among(members: &[Type]) -> Vec<Object> {
     let objects = members.iter().filter_map(|&member| match member {
         Type::Object(object) => Some(object),
@@ -1044,10 +941,6 @@ fn objects_among(members: &[Type]) -> Vec<Object> {
     objects.collect()
 }
 
-/// The field that every object has with one type, given the field of that
-/// name in each object. It is `readonly`, or always holds one value, when
-/// it does in any of them.
-// types #union-types
 fn shared_field(held: &[Option<Field>]) -> Option<Field> {
     let first = (*held.first()?)?;
     let (mut readonly, mut always) = (false, None);

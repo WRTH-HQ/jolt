@@ -16,8 +16,6 @@ use super::ty::Type;
 /// The objects the `return`s of one function give.
 #[derive(Debug, Default)]
 pub(super) struct Returns {
-    /// Each parameter, or part of one, that is returned, and whether it
-    /// is the left side of a `??`, which is kept with `null` beside it.
     borrowed: Vec<(ExprId, bool)>,
     /// Each returned object that the caller would own.
     owned: Vec<ExprId>,
@@ -76,10 +74,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Notes `value`, a view that the function of `body` returns: it
-    /// borrows from what the function was passed, or it is a view of an
-    /// array that is gone when the function returns.
-    // types #a-part-of-an-array-is-a-view
     fn note_view(&mut self, body: &mut Body, value: ExprId) {
         let function = body.function;
         let lent = |root| {
@@ -97,15 +91,11 @@ impl Checker<'_> {
         }
     }
 
-    /// Records whether `function`, whose body has been checked, returns a
-    /// borrow, and reports a result that is not borrowed on every path or
-    /// owned on every path.
     pub(super) fn result_kind(&mut self, function: FunctionId, returns: &Returns, result: Type) {
         // A `return` the code cannot get to gives nothing.
         let reached = !self.flows.result_from(function).is_empty();
         let first = returns.borrowed.first().filter(|_| reached);
         let first = first.map(|&(value, _)| value);
-        // concurrency #A
         if self.tree.function(function).is_async {
             // What another function returns as a borrow stays where it
             // is, and a task cannot give that back.
@@ -156,8 +146,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports `owned`, an object of its own that `function` returns, when
-    /// the result of `function` is written `ref`.
     fn owned_where_ref(&mut self, function: FunctionId, owned: ExprId) {
         let result = self.tree.function(function).result.as_ref();
         let Some(result) = result.filter(|result| result.is_ref) else {
@@ -255,7 +243,6 @@ impl Checker<'_> {
     /// as an `expected`: an object whose one field has the type of the
     /// variable. The two are laid out alike, so the object is the value
     /// where it is kept, and nothing is made.
-    // projects #tests
     pub(super) fn is_held_by(&self, function: FunctionId, value: ExprId, expected: Type) -> bool {
         if !self.tree.is_library(function) {
             return false;
@@ -270,8 +257,6 @@ impl Checker<'_> {
         matches!(self.tree.expr(value), Expr::Name(_)) && self.kept_as(value) == Some(held)
     }
 
-    /// The type of the place `id` names, as it is declared: a variable's
-    /// type, or a field's type in its object.
     fn kept_as(&self, id: ExprId) -> Option<Type> {
         match self.tree.expr(id) {
             Expr::Name(_) => {
@@ -294,9 +279,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of a call of `function`, which returns a `result`. Records
-    /// a call whose result is borrowed from its arguments, and reports an
-    /// argument the result cannot stay in.
     pub(super) fn call_result(
         &mut self,
         id: ExprId,
@@ -307,7 +289,6 @@ impl Checker<'_> {
         if let Some(name) = self.names.result(id) {
             self.variables.insert(name, result);
         }
-        // types #a-part-of-an-array-is-a-view
         if let (Type::View(..), Expr::Call { callee, .. }) =
             (self.resolve(result), self.tree.expr(id))
         {
@@ -348,7 +329,6 @@ impl Checker<'_> {
                 continue;
             }
             let span = self.tree.expr_span(argument.value);
-            // types #a-part-of-an-array-is-a-view
             // An array given as a view of all of it stays where it is.
             let lent_as = self.conversions.get(&argument.value).copied();
             if let Some(Type::View(..)) = lent_as.map(|lent_as| self.resolve(lent_as)) {
@@ -363,9 +343,6 @@ impl Checker<'_> {
         result
     }
 
-    /// The call that `id` reads its object from, when that is a call
-    /// whose result is borrowed: `find(users)`, `find(users).home` and
-    /// `find(users)!`.
     pub(super) fn borrowed_call_in(&self, id: ExprId) -> Option<ExprId> {
         match self.tree.expr(id) {
             Expr::Call { .. } => self.borrowed_calls.contains(&id).then_some(id),
@@ -408,8 +385,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The places whose objects the value of `id` is read from: the one it
-    /// names, or the arguments of a call it borrows its result from.
     pub(super) fn read_from(&self, id: ExprId) -> Vec<Path> {
         if let Some(path) = self.lent_path(id) {
             return vec![path];
@@ -441,8 +416,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks the borrowed result of `call`, read by `id`, that `taker`
-    /// takes for good as a `ty`.
     pub(super) fn takes_borrowed_result(
         &mut self,
         id: ExprId,
@@ -473,9 +446,6 @@ impl Checker<'_> {
         self.unbuilt(span, what);
     }
 
-    /// Reports `value`, an object from around the handler of a `catch`
-    /// that the handler returns: the handler only borrows it.
-    // errors #catch-deal-with-it-here
     fn borrow_given_by_handler(&mut self, value: ExprId) {
         let span = self.tree.expr_span(value);
         let name = self.path_text(value).unwrap_or_else(|| "value".to_owned());

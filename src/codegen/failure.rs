@@ -11,8 +11,6 @@ use crate::types::{Outcome, Type};
 use super::generator::{Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes `Ok(args)` or `Err(args)`, the call `id`: the object that
-    /// holds the value or the error.
     // errors #returning-a-result
     pub(super) fn outcome_made(
         &mut self,
@@ -27,9 +25,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.outcome_object(self.types.of(id), holds_value, held)
     }
 
-    /// An object of the type `ty`, one of the two a `Result` is made of:
-    /// its field `ok` says whether it `holds_value`, and `held` is the
-    /// value or the error.
     pub(super) fn outcome_object(
         &mut self,
         ty: Type,
@@ -55,8 +50,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(made.into())
     }
 
-    /// Whether `result`, of the `Result` type `ty`, holds a value and not
-    /// an error.
     pub(super) fn worked(
         &mut self,
         result: BasicValueEnum<'ctx>,
@@ -69,9 +62,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_int_compare(IntPredicate::EQ, held, ok, "worked")
     }
 
-    /// What `result`, of the `Result` type `ty`, holds in the field named
-    /// `name` of the object type `side`, which the checker has shown it
-    /// to be.
     pub(super) fn held_in(
         &mut self,
         result: BasicValueEnum<'ctx>,
@@ -90,8 +80,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_extract_value(object.into_struct_value(), index as u32, "held")
     }
 
-    /// Writes `try operand`, the expression `id`: the value the result
-    /// holds, after a return of its error where it holds one.
     // errors #try-pass-the-error-up
     pub(super) fn tried(
         &mut self,
@@ -130,8 +118,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(value))
     }
 
-    /// Writes `call catch handler`, the expression `id`: the value the
-    /// result holds, or what the handler gives where it holds an error.
     // errors #catch-deal-with-it-here
     pub(super) fn caught(
         &mut self,
@@ -224,9 +210,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(value.as_basic_value()))
     }
 
-    /// Writes the call of `function`, the handler of a `catch`, with
-    /// `error`, the `ty` its call failed with. Gives what it returns.
-    // errors #catch-deal-with-it-here
     fn handler_called(
         &mut self,
         function: FunctionId,
@@ -297,9 +280,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes what the program does with what `main` returned, `result`
-    /// of the `Result` type `ty`: where it holds an error, the error is
-    /// printed and the program ends as one that failed.
     // errors #main
     pub(super) fn main_returned(&mut self, result: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         let outcome = self.types.outcome(ty);

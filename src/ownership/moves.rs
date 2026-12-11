@@ -16,24 +16,16 @@ use super::bits::Bits;
 use super::modes::{Modes, SecondName};
 use crate::flow::{By, ClosureUse, Done, Flow, Step, Taker, To};
 
-/// What to say at a call that starts a task which keeps what it is
-/// passed, or what the function it is passed uses.
 // concurrency #A
 const NOT_AWAITED: &str = "no `await` stands before this call, so its task keeps what it is passed";
 const NOT_AWAITED_SPAWN: &str =
     "no `await` stands before this call, so its task keeps what the function uses";
 
-/// A use of an object that can have moved.
 #[derive(Debug, Clone, Copy)]
 struct Use {
     at: Span,
-    /// Whether a move is on every way to the use.
     surely: bool,
-    /// Whether the code gets from the move to the use only by a loop
-    /// coming round.
     comes_round: bool,
-    /// The closure that the use calls, passes to a call or keeps, when
-    /// it is one: the closure uses the object itself.
     // ownership #6
     by: Option<(FunctionId, ClosureUse)>,
     /// Whether the use gives the variable a new value, which only a
@@ -43,10 +35,8 @@ struct Use {
     given: bool,
 }
 
-/// A step that moves what a variable holds.
 #[derive(Debug)]
 struct Site {
-    /// The block and the number of the step in it.
     step: (usize, usize),
     path: Path,
     at: ExprId,
@@ -80,9 +70,6 @@ fn kept_and_returned(
 }
 
 impl Site {
-    /// Whether the move is a variable of a closure going into the task
-    /// that a call of the closure starts: the call is where it moves.
-    // concurrency #A
     fn is_call_that_starts_task(&self) -> bool {
         matches!(self.into, Into::Task(started) if started == self.at)
     }
@@ -91,72 +78,41 @@ impl Site {
 #[derive(Debug)]
 enum Into {
     Place(Path),
-    /// A `const` declared with the object, and where the object moves on
-    /// from it.
     Name(VariableId, Span),
     Object,
     Array,
     Caller,
     Function(FunctionId, Done),
-    /// A closure that is kept, and takes each variable it uses.
-    // ownership #6
     Closure(FunctionId),
-    /// A task that a call starts with no `await` before it. The call
-    /// names this.
-    // concurrency #A
     Task(ExprId),
-    /// An `await`, which uses up its promise.
     Await,
 }
 
-/// What can have moved before a step.
 #[derive(Debug, Clone, PartialEq)]
 struct State {
-    /// The sites that can have run, with no new value given since.
     reached_by: Bits,
-    /// The variables that a move is on every way to the step for.
     surely_moved: Bits,
 }
 
 struct Tracker<'a> {
     tree: &'a Tree,
     names: &'a Names,
-    /// The moves of the function, in the order they are written.
     sites: Vec<Site>,
-    /// The site of each step that moves, by block and step.
     site_of: HashMap<(usize, usize), usize>,
-    /// The sites that move each variable, which are numbered one after
-    /// the other, and the variable's place in `surely_moved`.
     moves_of: HashMap<VariableId, (usize, Range<usize>)>,
-    /// The call each argument that names an object is passed in.
     call_of: HashMap<ExprId, usize>,
-    /// The steps that would move an object borrowed from the result of a
-    /// call.
     out_of_borrow: Vec<Site>,
-    /// What the function does that is not compiled yet.
     not_built: Vec<Diagnostic>,
-    /// Each function passed where it can be called more than once, that
-    /// moves a variable away.
-    // ownership #6
     run_again: Vec<Diagnostic>,
 }
 
-/// A function that is passed where it can be called more than once.
-// ownership #6
 struct Runs {
-    /// The argument that passes the function.
     passed: ExprId,
     function: FunctionId,
-    /// The function it is passed to.
     taker: FunctionId,
-    /// Where that one can call it for a second time.
     again: ExprId,
 }
 
-/// The report of a function that keeps `path`, which is a variable it uses
-/// from around it, and is passed where it can be called more than once:
-/// the second call would use what the first moved.
-// ownership #6
 fn moved_by_each_run(
     tree: &Tree,
     names: &Names,
@@ -190,8 +146,6 @@ fn moved_by_each_run(
     diagnostic
 }
 
-/// Every use, in one function, of an object that has moved away, and every
-/// move of an object that a name only borrows from the result of a call.
 // ownership #2, ownership #3
 pub(super) fn wrong_moves(
     tree: &Tree,
@@ -208,8 +162,6 @@ pub(super) fn wrong_moves(
     diagnostics
 }
 
-/// For each block, its place in an order that has a block after the
-/// blocks that lead to it, as far as the loops allow.
 fn ranks(flow: &Flow) -> Vec<usize> {
     let mut ranks = vec![usize::MAX; flow.blocks.len()];
     let mut seen = vec![false; flow.blocks.len()];
@@ -233,8 +185,6 @@ fn ranks(flow: &Flow) -> Vec<usize> {
     ranks
 }
 
-/// Adds what `from` knows to what is known before a block. Returns whether
-/// that changed it.
 fn joined(before: &mut Option<State>, from: &State) -> bool {
     let Some(before) = before else {
         *before = Some(from.clone());
@@ -277,7 +227,6 @@ impl<'a> Tracker<'a> {
                         continue;
                     }
                     Step::Pass { path, at, .. } if !modes.passes_object(path, *at) => continue,
-                    // ownership #3
                     Step::Take {
                         path,
                         at,
@@ -322,11 +271,9 @@ impl<'a> Tracker<'a> {
                         else {
                             continue;
                         };
-                        // types #a-part-of-an-array-is-a-view
                         if modes.passes_view(*at) {
                             continue;
                         }
-                        // ownership #6
                         // A function that moves a variable away runs once.
                         let taker = modes.flows.passed_for(*at);
                         let again =
@@ -351,7 +298,6 @@ impl<'a> Tracker<'a> {
                     at,
                     into,
                 };
-                // ownership #3
                 if modes.borrowed_result_name(site.path.root).is_some() {
                     out_of_borrow.push(site);
                 } else {
@@ -395,7 +341,6 @@ impl<'a> Tracker<'a> {
         }
     }
 
-    /// Every use of an object that has moved away.
     fn used_after_move(&self, modes: &Modes, flow: &Flow) -> Vec<Diagnostic> {
         if self.sites.is_empty() {
             return Vec::new();
@@ -442,7 +387,6 @@ impl<'a> Tracker<'a> {
                         let moved = self.moved_outside_call(&state, path.root, *at);
                         moved.zip(Some(*at))
                     }
-                    // concurrency #A
                     Step::Set {
                         variable,
                         at: Some(at),
@@ -486,9 +430,6 @@ impl<'a> Tracker<'a> {
             .collect()
     }
 
-    /// Every step that would move an object that a name only borrows from
-    /// the result of a call. One is reported for each such name.
-    // ownership #3
     fn moved_out_of_borrow(&self, modes: &Modes, flow: &Flow) -> Vec<Diagnostic> {
         let mut first_moves: HashMap<VariableId, &Site> = HashMap::new();
         for site in &self.out_of_borrow {
@@ -577,12 +518,7 @@ impl<'a> Tracker<'a> {
         moves.collect()
     }
 
-    /// The edits that make `moved` move a copy. When the call of a closure
-    /// moves a variable the closure uses, the copy is made where the
-    /// closure keeps it, and the closure's name is given. `None` where no
-    /// `clone` can be written.
     fn copy_in_place(&self, modes: &Modes, moved: &Site) -> Option<(Option<String>, Vec<Edit>)> {
-        // ownership #6
         let (closure, value) = match (modes.flows.closure_used(moved.at), &moved.into) {
             (None, _) => (None, moved.at),
             (Some(closure), Into::Function(_, kept)) => match kept.by {
@@ -598,7 +534,6 @@ impl<'a> Tracker<'a> {
         Some((closure, edits))
     }
 
-    /// Where a move goes, as a message says it: "into `cache.latest`".
     fn destination(&self, modes: &Modes, into: &Into) -> String {
         match into {
             // concurrency #two-ways-for-tasks-to-exchange-data
@@ -624,9 +559,6 @@ impl<'a> Tracker<'a> {
         }
     }
 
-    /// `diagnostic` with the call that starts a task, which names
-    /// `started`, shown as what makes `moved` a move.
-    // concurrency #A
     fn with_task_start(
         &self,
         modes: &Modes,
@@ -646,28 +578,18 @@ impl<'a> Tracker<'a> {
         diagnostic.with_secondary(self.tree.expr_span(started), label.to_owned())
     }
 
-    /// Whether the move number `site` is a variable going into a kept
-    /// closure or a task with the function that uses it: the variable is
-    /// that function's from there, where an object that is passed leaves
-    /// its variable free.
-    // ownership #6, concurrency #A
     fn is_taken_with_function(&self, modes: &Modes, site: usize) -> bool {
         let moved = &self.sites[site];
         let keeps = matches!(moved.into, Into::Task(_) | Into::Closure(_));
         keeps && modes.flows.closure_used(moved.at).is_some()
     }
 
-    /// The first move in the file that can have taken what `variable`
-    /// holds, and whether a move is on every way here.
     fn moved(&self, state: &State, variable: VariableId) -> Option<(usize, bool)> {
         let (place, moves) = self.moves_of.get(&variable)?;
         let site = state.reached_by.first_in(moves.clone())?;
         Some((site, state.surely_moved.has(*place)))
     }
 
-    /// As `moved`, for the argument `passed` when its call starts. A move
-    /// into the function by another argument of the call is left out: what
-    /// one call may be passed together is the rule for passing twice.
     // ownership #5
     fn moved_outside_call(
         &self,
@@ -690,7 +612,6 @@ impl<'a> Tracker<'a> {
         None
     }
 
-    /// Changes `state` to what holds after a step.
     fn after(&self, state: &mut State, flow: &Flow, block: usize, step: usize) {
         if let Step::Set { variable, .. } = &flow.blocks[block].steps[step] {
             if let Some((place, moves)) = self.moves_of.get(variable) {
@@ -780,7 +701,6 @@ impl<'a> Tracker<'a> {
         let label = label.to_owned();
         let mut diagnostic = Diagnostic::new(ErrorName::UsedAfterMove, message, at, label)
             .with_secondary(moved_at, moves);
-        // ownership #6
         let by = by.map(|(by, _)| by);
         let uses = by.zip(by.and_then(|by| self.names.captured_at(by, moved.path.root)));
         let kept_at = match &moved.into {
@@ -834,7 +754,6 @@ impl<'a> Tracker<'a> {
                 let help = "an `await` gives what the task gives once; keep that in a variable";
                 return diagnostic.with_help(help.to_owned());
             }
-            // ownership #6
             Into::Closure(_) if given => {
                 let help = format!(
                     "the function that is kept uses the variable `{name}`, so the variable is \

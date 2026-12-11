@@ -210,8 +210,6 @@ pub struct Diagnostic {
     pub primary: Label,
     secondary: Vec<Label>,
     help: Option<Help>,
-    /// The file the diagnostic is in, where that is another file of the
-    /// program than the one that was given to be checked.
     // projects #modules
     file: Option<Arc<SourceFile>>,
 }
@@ -236,7 +234,6 @@ impl Diagnostic {
     /// whose text was read from `start` up to `end` of the text that was
     /// checked as a whole: its places are places in that file, and the
     /// ones it shows in other files are left out.
-    // projects #modules
     pub fn in_file(mut self, file: Arc<SourceFile>, start: u32, end: u32) -> Self {
         let inside = |span: Span| span.start >= start && span.end <= end;
         let moved = |span: Span| Span::new(span.start - start, span.end - start);
@@ -258,7 +255,6 @@ impl Diagnostic {
     /// This diagnostic as one of `file`, another file of the program
     /// that was read on its own: its places are places in that file
     /// already.
-    // projects #modules
     pub fn of_file(mut self, file: Arc<SourceFile>) -> Self {
         self.file = Some(file);
         self
@@ -376,8 +372,6 @@ fn expand_tabs(text: &str) -> String {
     text.replace('\t', "    ")
 }
 
-/// Spaces up to the label's column, then one mark per character of the span
-/// that lies on `line`.
 fn underline(source: &SourceFile, span: Span, line: usize, mark: char) -> String {
     let line_text = source.line_text(line);
     let line_start = span.start as usize - byte_column(source, span.start);

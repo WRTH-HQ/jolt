@@ -20,7 +20,6 @@ use crate::types::Type;
 use super::bug::Bug;
 use super::generator::{Built, Generator};
 
-/// What the runtime is told a group waits for.
 const EVERY: u64 = 0;
 const EVERY_OR_FAILURE: u64 = 1;
 const FIRST: u64 = 2;
@@ -34,8 +33,6 @@ pub(super) struct GroupCode<'ctx> {
 }
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes the call `id` that waits for several tasks at once: the
-    /// promise of the group it starts.
     pub(super) fn waited_together(
         &mut self,
         id: ExprId,
@@ -157,9 +154,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(group)
     }
 
-    /// Starts the group that waits in the way of `together` for the
-    /// `count` tasks at `members`, each of which gives an `each`, and
-    /// that gives a `gives` itself.
     fn started_group(
         &mut self,
         together: Together,
@@ -198,9 +192,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(group.try_as_basic_value().expect_basic("a group is a task"))
     }
 
-    /// The functions the runtime calls for a group that waits in the way
-    /// of `together` for tasks that each give an `each`, and that gives
-    /// a `gives` itself.
     fn group_code(
         &mut self,
         together: Together,
@@ -298,8 +289,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code)
     }
 
-    /// What the task numbered `at` of `members` gave, an `each`, which
-    /// moves out of the task. `None` where a task gives nothing.
     fn given_by_member(
         &mut self,
         members: PointerValue<'ctx>,
@@ -320,10 +309,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(given))
     }
 
-    /// What a group that waits for every one of its `count` tasks gives:
-    /// what each gave, in the order the tasks are written. Where a task
-    /// can fail, it is the `Result` that holds those values, or the
-    /// error of the task `decided_by` where that is one of them.
     fn given_by_every(
         &mut self,
         members: PointerValue<'ctx>,
@@ -364,10 +349,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(self.widen(object, made.ok, gives)?))
     }
 
-    /// An array, of the type `array`, of what each of the `count` tasks
-    /// gave, in order: the value itself, or with `held` the field of
-    /// that name in the side of the `Result` the task gave. `None` where
-    /// there is no value to keep.
     fn values_of_every(
         &mut self,
         members: PointerValue<'ctx>,
@@ -415,9 +396,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(self.builder.build_load(pointer, place, "values")?))
     }
 
-    /// What `timeout` gives, a `gives`: the `Result` that holds what its
-    /// task gave, where that was done first, and the error it is declared
-    /// with where the time ran out.
     fn given_in_time(
         &mut self,
         members: PointerValue<'ctx>,

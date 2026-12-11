@@ -19,7 +19,6 @@ impl Checker<'_> {
         }
     }
 
-    // types #strings
     pub(super) fn template(
         &mut self,
         body: &mut Body,
@@ -73,12 +72,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic.with_help(help));
     }
 
-    /// Reports a `$&` or the like in the text written as what `replace`
-    /// or `replaceAll` puts in: it is put in as it is, and the same call
-    /// written for Node would put a part of the string in its place. The
-    /// text may be joined from pieces written in the call, or chosen from
-    /// them with `? :`.
-    // types #strings
     fn no_pattern_in_replacement(&mut self, method: &str, replacement: ExprId) {
         let Some(Format {
             span,
@@ -102,9 +95,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic.with_help(help));
     }
 
-    /// Whether `id`, a value of the type `found`, is a string where its
-    /// characters are gone through or a method of strings is called on
-    /// it. One of a fixed set of strings is used as the string it is.
     pub(super) fn used_as_string(&mut self, id: ExprId, found: Type) -> bool {
         match self.resolve(found) {
             Type::String => true,
@@ -116,9 +106,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `object.name` where `object` is a string: its size in
-    /// bytes.
-    // types #strings
     pub(super) fn string_member(&mut self, name: Name) -> Type {
         let text = self.tree.text(name.symbol);
         match text {
@@ -154,7 +141,6 @@ impl Checker<'_> {
 
     /// The type of the call `id` of `object.name(args)` where `object` is
     /// a string. `None` when `object` is no string, with it checked.
-    // types #strings
     pub(super) fn string_method_call(
         &mut self,
         body: &mut Body,
@@ -196,8 +182,6 @@ impl Checker<'_> {
         Some(result)
     }
 
-    /// Reports a call of `name` on a string, which has no such method
-    /// yet or at all.
     fn no_string_method(&mut self, name: Name) -> Type {
         let text = self.tree.text(name.symbol);
         let mut diagnostic = Diagnostic::new(
@@ -214,8 +198,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// What the text that `id` joins or chooses can be, as far as
-    /// `marks` go.
     fn written_text(&self, id: ExprId, marks: Marks) -> WrittenText {
         let tree = self.tree;
         match tree.expr(id) {
@@ -252,8 +234,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports an escape that stands for no character. `literal` is where
-    /// the literal or the template piece with the escape is written.
     pub(super) fn invalid_escape(&mut self, literal: Span, escape: &InvalidEscape) -> Type {
         let InvalidEscape { range, kind } = escape;
         let escape = Span::new(
@@ -289,17 +269,11 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Whether `+` between these two types joins them into a string.
-    // types #strings
     pub(super) fn joins(both: (Type, Type)) -> bool {
         let is_text = |ty| matches!(ty, Type::String | Type::StringSet(_));
         is_text(both.0) || is_text(both.1)
     }
 
-    /// The type of the string that `parts` are joined into, with an error
-    /// for each part that has no text. `place` is what joins them, as a
-    /// message names it.
-    // types #strings
     pub(super) fn joined(&mut self, place: &str, parts: &[Side]) -> Type {
         let mut ty = Type::String;
         for &(id, part) in parts {
@@ -344,9 +318,6 @@ impl Checker<'_> {
         ty
     }
 
-    /// Reports `target += value` where the two are joined into a string
-    /// that `target` cannot hold.
-    // types #strings
     pub(super) fn joined_into_other_type(&mut self, target: Side) {
         let described = self.described(target.1);
         self.diagnostics.push(Diagnostic::new(
@@ -358,32 +329,21 @@ impl Checker<'_> {
     }
 }
 
-/// A `%d` or the like in text written in the code.
 struct Format {
     span: Span,
     label: &'static str,
-    /// The two characters, as in `%d`.
     format: String,
 }
 
-/// What text written in the code can be, as far as a `%d` or the like
-/// goes.
 struct WrittenText {
-    /// The first `%d` or the like in it.
     format: Option<Format>,
-    /// The first character of a `%d` or the like.
     mark: char,
-    /// The second characters of a `%d` or the like that the text can start
-    /// with, each with the piece that has it.
     starts: Vec<(char, Span)>,
-    /// The pieces the text can end in, where that piece ends with the
-    /// mark.
     marks: Vec<Span>,
     can_be_empty: bool,
 }
 
 impl WrittenText {
-    /// A value that is not written out.
     fn not_written(marks: Marks) -> Self {
         Self {
             format: None,
@@ -394,8 +354,6 @@ impl WrittenText {
         }
     }
 
-    /// One piece at `span`: `written` as the code has it, with its
-    /// escapes, and the `text` it stands for.
     fn piece(span: Span, written: &str, text: &str, marks: Marks) -> Self {
         let format = marks.first_in(text).map(|at| {
             let format = &text[at..at + 2];
@@ -427,7 +385,6 @@ impl WrittenText {
         }
     }
 
-    /// This text with `next` joined to its end.
     fn then(mut self, mut next: Self) -> Self {
         let across = || {
             let (&mark, &(letter, start)) = (self.marks.first()?, next.starts.first()?);
@@ -453,7 +410,6 @@ impl WrittenText {
         }
     }
 
-    /// This text or `other`, whichever a `? :` chooses.
     fn or(mut self, mut other: Self) -> Self {
         self.starts.append(&mut other.starts);
         self.marks.append(&mut other.marks);
@@ -467,30 +423,23 @@ impl WrittenText {
     }
 }
 
-/// Two characters that stand for something else in text that JavaScript
-/// is handed: a mark, and one of the characters that give it a meaning.
 #[derive(Clone, Copy)]
 struct Marks {
     mark: char,
     after: &'static str,
 }
 
-/// A `%` and a letter that says how the next argument of `console.log` is
-/// written, or `%%`.
 const FORMATS: Marks = Marks {
     mark: '%',
     after: "sdifjoOc%",
 };
 
-/// A `$` and what makes it stand for a part of the string that `replace`
-/// is called on, or `$$`.
 const PATTERNS: Marks = Marks {
     mark: '$',
     after: "$&`'",
 };
 
 impl Marks {
-    /// Where the first of them starts in `text`.
     fn first_in(self, text: &str) -> Option<usize> {
         let is_one = |at: &usize| {
             let after = text[at + 1..].chars().next();

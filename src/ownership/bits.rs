@@ -25,7 +25,6 @@ impl Bits {
 }
 
 impl Bits {
-    /// The numbers in the set, lowest first.
     pub(super) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         let words = self.0.iter().enumerate();
         words.flat_map(|(word, &bits)| {
@@ -35,7 +34,6 @@ impl Bits {
         })
     }
 
-    /// The lowest number of the set that is in `range`.
     pub(super) fn first_in(&self, range: Range<usize>) -> Option<usize> {
         let mut from = range.start;
         while from < range.end {
@@ -49,7 +47,6 @@ impl Bits {
         None
     }
 
-    /// Takes every number in `range` out of the set.
     pub(super) fn clear(&mut self, range: Range<usize>) {
         let mut from = range.start;
         while from < range.end {
@@ -65,7 +62,6 @@ impl Bits {
         }
     }
 
-    /// Adds every number of `other`. Returns whether that changed the set.
     pub(super) fn add_all(&mut self, other: &Bits) -> bool {
         let mut changed = false;
         for (known, &new) in self.0.iter_mut().zip(&other.0) {

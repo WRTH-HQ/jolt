@@ -14,7 +14,6 @@ impl Checker<'_> {
         self.decisions.resolve(ty)
     }
 
-    /// The type as a message names it.
     pub(super) fn described(&self, ty: Type) -> String {
         match self.resolve(ty) {
             Type::Undecided(open) if self.decisions.needs_integer(open) => "an integer".to_owned(),
@@ -34,8 +33,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of a number literal. A whole number is left for the code
-    /// around it to decide.
     // types #numbers
     pub(super) fn number_literal(&mut self, id: ExprId, text: &str) -> Type {
         let Some(value) = literal::whole(text) else {
@@ -46,8 +43,6 @@ impl Checker<'_> {
         Type::Undecided(self.decisions.open())
     }
 
-    /// Makes `-` in front of a whole-number literal part of the literal, so
-    /// that `-128` fits an `i8` although `128` does not.
     pub(super) fn negated_literal(&mut self, id: ExprId, operand: ExprId) {
         if !matches!(self.tree.expr(operand), Expr::Number(_)) {
             return;
@@ -63,9 +58,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks each `-` from `first` on against the type its operand ended
-    /// up with.
-    // types #numbers
     pub(super) fn check_negations(&mut self, first: usize) {
         for operand in self.unchecked_negations.split_off(first) {
             let ty = self.exprs.get(&operand).copied();
@@ -85,9 +77,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks the literals from `first` on against the types they ended up
-    /// with.
-    // types #numbers
     pub(super) fn check_literals(&mut self, first: usize) {
         for id in self.unchecked_literals.split_off(first) {
             let ty = self.exprs.get(&id).map(|&ty| self.resolve(ty));
@@ -116,8 +105,6 @@ impl Checker<'_> {
         }
     }
 
-    /// A number literal as its code has it, with the `-` in front of it
-    /// when it has one.
     pub(super) fn number_as_written(&self, id: ExprId) -> Option<String> {
         let (sign, digits) = match self.tree.expr(id) {
             Expr::Unary { operand, .. } => ("-", *operand),
@@ -230,7 +217,6 @@ impl Checker<'_> {
                 }
                 fits
             }
-            // types #union-types
             (_, Type::Union(union)) => {
                 let member = self.unions.member_for(union, found);
                 let fits = member.is_some_and(|member| self.fit(id, found, member));
@@ -243,8 +229,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the expression is a number written out, with or without a
-    /// `-` in front.
     pub(super) fn is_number_literal(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Number(_) => true,
@@ -256,8 +240,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The one type both sides of an operator are used as, when there is
-    /// one.
     pub(super) fn common(&mut self, left: (ExprId, Type), right: (ExprId, Type)) -> Option<Type> {
         // A literal beside an `f32` is an `f32`, though the `f32` could
         // become a `number` as well.
@@ -274,9 +256,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `/` between the two sides divides one `f32` by another: both
-    /// are one, or one is and the other is a literal.
-    // types #numbers
     pub(super) fn both_f32(&mut self, left: (ExprId, Type), right: (ExprId, Type)) -> bool {
         let both = (self.resolve(left.1), self.resolve(right.1));
         match both {
@@ -287,12 +266,10 @@ impl Checker<'_> {
         }
     }
 
-    // types #numbers
     pub(super) fn conversion(&mut self, body: &mut Body, value: ExprId, ty: TypeId) -> Type {
         let target = self.written_type(ty);
         let found = self.value(body, value);
         let found = self.resolve(found);
-        // types #enums
         let (_, as_number) = self.enum_as_value((value, found));
         let wrong = match (as_number, target) {
             (Type::Error, _) | (_, Type::Error) => return target,
@@ -329,8 +306,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// `left.div(right)`, the division that gives a whole number.
-    // types #numbers
     pub(super) fn div(
         &mut self,
         body: &mut Body,
@@ -340,7 +315,6 @@ impl Checker<'_> {
         args: &[Argument],
     ) -> Type {
         let left = self.value(body, object);
-        // types #enums
         let (_, left) = self.enum_as_value((object, left));
         let left = self.resolve(left);
         if !left.is_number() {
@@ -396,8 +370,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether one side of `div` is a whole number, with an error when it
-    /// is a `number`. A literal that could be either becomes an integer.
     fn whole(&mut self, id: ExprId, ty: Type) -> bool {
         match ty {
             Type::Number | Type::F32 => {
@@ -423,7 +395,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports two number types that no operator can mix.
     pub(super) fn two_number_types(
         &mut self,
         op: &str,

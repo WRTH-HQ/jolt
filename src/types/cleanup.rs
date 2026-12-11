@@ -15,8 +15,6 @@ use super::optional::Optionals;
 use super::ty::Type;
 use super::union::Unions;
 
-/// Whether a value of the type is, or holds, an object of a class with
-/// a cleanup.
 pub(super) fn has_cleanup(
     classes: &Classes,
     objects: &Objects,
@@ -37,8 +35,6 @@ pub(super) fn has_cleanup(
 }
 
 impl Checker<'_> {
-    /// Whether a value of the type is, or holds, an object of a class
-    /// with a cleanup.
     pub(super) fn has_cleanup(&self, ty: Type) -> bool {
         let ty = self.resolve(ty);
         has_cleanup(
@@ -50,9 +46,6 @@ impl Checker<'_> {
         )
     }
 
-    /// Checks how `function`, the cleanup of a class, is written: it
-    /// takes nothing, returns nothing, and belongs to one object.
-    /// `place` is where its name is written.
     pub(super) fn cleanup_written(
         &mut self,
         function: FunctionId,
@@ -95,9 +88,6 @@ impl Checker<'_> {
         self.result_wanted(function, Type::Void, place);
     }
 
-    /// Reports a field, a parameter or a variable of the type `ty` that
-    /// is written at `span` in a way that is not built for a type with a
-    /// cleanup. Returns whether it reported one.
     pub(super) fn cleanup_not_kept_in(&mut self, span: Span, ty: Type, what: &str) -> bool {
         if !self.has_cleanup(ty) {
             return false;
@@ -106,8 +96,6 @@ impl Checker<'_> {
         true
     }
 
-    /// Reports `object.clone()` where the object has a cleanup: it stands
-    /// for one thing, and is not copied.
     pub(super) fn clone_with_cleanup(&mut self, name: Span, ty: Type) -> bool {
         if !self.has_cleanup(ty) {
             return false;
@@ -122,8 +110,6 @@ impl Checker<'_> {
         true
     }
 
-    /// Reports `object[Symbol.dispose]()`, a call that names `callee`:
-    /// only the compiler calls a cleanup.
     pub(super) fn cleanup_called(&mut self, callee: ExprId) -> bool {
         let Expr::Index { index, .. } = self.tree.expr(callee) else {
             return false;
@@ -148,9 +134,6 @@ impl Checker<'_> {
         true
     }
 
-    /// Whether `id` is `a ? b : c` where each side names a place that
-    /// holds a value of the type `id` gives: the object it picks is used
-    /// where it is kept.
     fn picks_in_place(&self, id: ExprId) -> bool {
         let Expr::Conditional {
             then, otherwise, ..
@@ -165,8 +148,6 @@ impl Checker<'_> {
         })
     }
 
-    /// The expression that `id` reads its object from, through each `.`
-    /// and `!` it is written with.
     fn root_of(&self, id: ExprId) -> ExprId {
         match self.tree.expr(id) {
             Expr::Member { object, .. } => self.root_of(*object),
@@ -178,9 +159,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports each use of an object with a cleanup that the generated
-    /// code cannot run its cleanup exactly once for. Runs once every
-    /// expression has its type.
     pub(super) fn cleanup_limits(&mut self) {
         // An object with a cleanup that is a part of an object with no
         // name is read where it is, as the object of a `.`: taken out, it

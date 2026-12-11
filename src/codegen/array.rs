@@ -19,8 +19,6 @@ use super::generator::{Breakable, Built, Generator};
 use super::object::Kept;
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// The type of the elements of `ty`, the type of an array or of a
-    /// view of one.
     pub(super) fn element(&self, ty: Type) -> (Array, Type) {
         let (Type::Array(array) | Type::View(array, _)) = ty else {
             unreachable!("the checker accepts only an array or a view here");
@@ -88,8 +86,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code.as_global_value().as_pointer_value())
     }
 
-    /// Where the first element of `value` is and how many it has, for an
-    /// array or a view of the type `ty`.
     pub(super) fn run_of(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -103,9 +99,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok((first.into_pointer_value(), length))
     }
 
-    /// Writes whether `left` and `right`, two arrays or views of the
-    /// type `ty`, are equal: they have the same number of elements, and
-    /// each element equals the one in the same place.
     // objects #equality
     pub(super) fn arrays_equal(
         &mut self,
@@ -130,10 +123,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(same.into_int_value())
     }
 
-    /// The code that compares two runs of elements of the type `array`.
-    /// It is made once for a type, and before its body is written, so
-    /// that a type whose elements hold arrays of the same type is
-    /// compared by a call of it.
     fn equal_code_of(&mut self, array: Array) -> Built<FunctionValue<'ctx>> {
         if let Some(&code) = self.equal_code.get(&array) {
             return Ok(code);
@@ -203,8 +192,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code)
     }
 
-    /// Runs `each` on the place of each of the `length` elements of the
-    /// type `element` that start at `elements`.
     pub(super) fn over_elements(
         &mut self,
         elements: PointerValue<'ctx>,
@@ -253,8 +240,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .expect_basic("the runtime returns a value here"))
     }
 
-    /// Adds `value` as the last element of the array of the type `ty`
-    /// that the variable at `place` holds.
     pub(super) fn push(
         &mut self,
         place: PointerValue<'ctx>,
@@ -274,7 +259,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes `[a, b, c]`, the expression `id`.
     pub(super) fn array_written(
         &mut self,
         id: ExprId,
@@ -314,13 +298,11 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_load(pointer, place, "array")
     }
 
-    /// How many elements the array that `block` is has, as a `number`.
     pub(super) fn length(&mut self, block: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
         let length = self.array_call(self.runtime.array_length, &[block])?;
         Ok(length.into_int_value())
     }
 
-    /// Writes `object.length` for an array.
     pub(super) fn array_length(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let (place, temporary) = self.object_place(object)?;
@@ -334,9 +316,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(length.into())
     }
 
-    /// The number of an element that `index` gives, checked against the
-    /// `length` of its array: the program stops on one the array does
-    /// not have.
     fn checked_index(
         &mut self,
         index: ExprId,
@@ -405,8 +384,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Where the element `object[index]` is kept, its type, and the array
-    /// itself when it had no place of its own.
     pub(super) fn element_place(
         &mut self,
         id: ExprId,
@@ -438,7 +415,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok((place, element, temporary))
     }
 
-    /// Whether a value of the type has an array in it.
     pub(super) fn holds_array(&self, ty: Type) -> bool {
         match ty {
             Type::Array(_) => true,
@@ -450,9 +426,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// A copy of `value`, a `ty` that this code holds, that shares no
-    /// array with it: each array in it is made again, element by
-    /// element. `value` is let go of.
     // ownership #1
     pub(super) fn copied(
         &mut self,
@@ -493,18 +466,15 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Writes `for (const name of iterable) body`.
     pub(super) fn for_of(
         &mut self,
         pattern: PatternId,
         iterable: ExprId,
         body: StmtId,
     ) -> Built<()> {
-        // types #strings
         if self.types.used_as(iterable) == Type::String {
             return self.for_of_string(pattern, iterable, body);
         }
-        // types #a-part-of-an-array-is-a-view
         if let Type::View(..) = self.types.of(iterable) {
             return self.for_of_view(pattern, iterable, body);
         }
@@ -577,10 +547,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.leave()
     }
 
-    /// Makes `variable`, the variable of a loop, stand for the element
-    /// of the type `element` kept at `current`: a second name for it
-    /// where the variable borrows, and a copy of its own where it does
-    /// not.
     fn element_named(
         &mut self,
         variable: VariableId,
@@ -601,12 +567,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes `for (pattern of iterable) body` where `iterable` is a
-    /// `Map` or a `Set`, the object type `collection`. Its entries are
-    /// kept in arrays, one for the keys of a `Map` and one for its
-    /// values, and the names of the pattern stand for the elements of
-    /// each in turn, in the order the arrays are kept in.
-    // types #arrays-map-and-set
     fn for_of_collection(
         &mut self,
         pattern: PatternId,
@@ -692,8 +652,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.leave()
     }
 
-    /// Adds the elements of `value`, an array of the type `ty`, to
-    /// `shown`, with `each` to add one.
     pub(super) fn show_elements(
         &mut self,
         value: BasicValueEnum<'ctx>,

@@ -21,7 +21,6 @@ pub(super) enum Bug {
 }
 
 impl Bug {
-    /// The name in the message, which tests name in `// stops:` lines.
     fn name(self) -> &'static str {
         match self {
             Self::IntegerOverflow => "integer-overflow",

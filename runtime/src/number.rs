@@ -13,7 +13,6 @@ pub(crate) fn f32_text(value: f32) -> String {
     written(value.into(), format!("{:e}", value.abs()))
 }
 
-/// The text of `value`. `scientific` is its size written by `{:e}`.
 fn written(value: f64, scientific: String) -> String {
     if value.is_nan() {
         return "NaN".to_owned();
@@ -101,7 +100,6 @@ mod tests {
         }
     }
 
-    // types #numbers
     #[test]
     fn an_f32_is_written_as_itself() {
         let cases = [
@@ -122,7 +120,6 @@ mod tests {
         }
     }
 
-    // types #numbers
     #[test]
     fn power_follows_javascript() {
         assert_eq!(jolt_number_power(2.0, 10.0), 1024.0);

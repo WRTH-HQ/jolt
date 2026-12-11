@@ -21,7 +21,6 @@ impl Parser<'_> {
         self.parse_union_type(false)
     }
 
-    /// The type of a result, which may start with `ref`.
     pub(super) fn parse_result_type(&mut self) -> ResultType {
         self.parse_result(true)
     }
@@ -162,8 +161,6 @@ impl Parser<'_> {
         None
     }
 
-    /// `in_expression` is whether the type is the one after `as`, where a
-    /// `<` can also be the operator.
     fn parse_primary_type(&mut self, in_expression: bool) -> TypeId {
         let start = self.start();
         let token = self.peek();
@@ -224,7 +221,6 @@ impl Parser<'_> {
         self.tree.add_type(ty, self.span_from(start))
     }
 
-    /// Reads `<A, B>`, or nothing when what follows the `<` is not that.
     // types #not-supported
     fn parse_type_args_or_nothing(&mut self) -> Vec<TypeId> {
         let checkpoint = self.checkpoint();
@@ -237,7 +233,6 @@ impl Parser<'_> {
         args
     }
 
-    /// Reads `<A, B>`.
     pub(super) fn parse_type_args(&mut self) -> Vec<TypeId> {
         let mut args = Vec::new();
         self.expect(Punct::Lt);
@@ -251,7 +246,6 @@ impl Parser<'_> {
         args
     }
 
-    /// Reads `<T, U extends Shape = Circle>`, or nothing when there is no `<`.
     pub(super) fn parse_type_params(&mut self) -> Vec<TypeParam> {
         let mut params = Vec::new();
         if !self.eat(Punct::Lt) {
@@ -276,7 +270,6 @@ impl Parser<'_> {
         params
     }
 
-    /// Reads the `{ ... }` of an object type or an interface.
     pub(super) fn parse_type_members(&mut self) -> Vec<Placed<TypeMember>> {
         let closer = self.closer();
         let mut members = Vec::new();
@@ -344,8 +337,6 @@ impl Parser<'_> {
         TypeMember::Field { readonly, name, ty }
     }
 
-    /// Reads the `?` of `name?: T`, which is an error reported once the type
-    /// has been read.
     pub(super) fn optional_marker(&mut self) -> Option<Span> {
         let found = self.at(Punct::Question) && self.is_punct(1, Punct::Colon);
         found.then(|| self.bump().span)

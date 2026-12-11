@@ -23,16 +23,11 @@ use super::task::Held;
 /// A function that `spawn` runs and that is no task itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Spawned {
-    /// A function of the file, which is passed the place of each
-    /// variable it uses from around it.
     Function(FunctionId),
-    /// A function of this type that a variable holds.
     Held(Callable),
 }
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes `spawn(function)`, the call `id`: the promise of the task
-    /// it starts.
     pub(super) fn spawned(&mut self, id: ExprId, args: &[Argument]) -> Built<BasicValueEnum<'ctx>> {
         // concurrency #A
         // Awaited where it starts, the task works with what is around it
@@ -79,9 +74,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(task.try_as_basic_value().expect_basic("a task is returned"))
     }
 
-    /// The code of the task that runs `spawned`. It is passed the place
-    /// of each thing the function works with, and then whether the task
-    /// goes on without the code that starts it.
     fn spawned_code(&mut self, spawned: Spawned) -> FunctionValue<'ctx> {
         if let Some(&code) = self.spawned.get(&spawned) {
             return code;
@@ -100,9 +92,6 @@ impl<'ctx> Generator<'ctx, '_> {
         code
     }
 
-    /// The types of what the task that runs `spawned` takes: the
-    /// variables a function of the file uses, or the function a variable
-    /// holds.
     fn worked_with(&self, spawned: Spawned) -> Vec<Type> {
         match spawned {
             Spawned::Function(function) => {
@@ -114,8 +103,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Writes the tasks that `spawn` needs for the functions it was
-    /// given, once every function of the program is written.
     pub(super) fn write_spawned(&mut self) -> Built<()> {
         while let Some(spawned) = self.spawned_unwritten.pop() {
             self.define_spawned(spawned)?;

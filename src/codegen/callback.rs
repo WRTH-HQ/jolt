@@ -24,9 +24,7 @@ use super::generator::{Built, Generator};
 /// function uses from around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Holds {
-    /// Where the code around the function keeps the variable.
     Places,
-    /// The variable itself.
     Variables,
 }
 
@@ -36,8 +34,6 @@ pub(super) enum Holds {
 const HEADER: u32 = 3;
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// The function `argument` is, where a call passes it as a `callable`
-    /// for as long as the call runs.
     pub(super) fn lent_function(
         &mut self,
         argument: FunctionId,
@@ -62,9 +58,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.function_value(callable, code, places)
     }
 
-    /// The function `kept` is, where it is given away as a `callable` to
-    /// be kept: each variable it uses goes into a block of its own, with
-    /// what it holds now.
     pub(super) fn kept_function(
         &mut self,
         kept: FunctionId,
@@ -121,7 +114,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value.into_struct_value().into())
     }
 
-    /// The block of a function value that uses the variables `used`.
     fn block_type(&self, used: &[VariableId], holds: Holds) -> StructType<'ctx> {
         let pointer: BasicTypeEnum = self.context.ptr_type(AddressSpace::default()).into();
         let fields: Vec<BasicTypeEnum> = match holds {
@@ -137,10 +129,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.context.struct_type(&fields, false)
     }
 
-    /// The address of the code that lets go of what the variables of the
-    /// closure `kept` hold, which the runtime calls with the closure's
-    /// block before it frees the block. Null when they hold nothing
-    /// counted.
     fn dropped(&mut self, kept: FunctionId) -> Built<PointerValue<'ctx>> {
         let pointer = self.context.ptr_type(AddressSpace::default());
         let address = |code: &Option<inkwell::values::FunctionValue<'ctx>>| match code {
@@ -189,8 +177,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code.as_global_value().as_pointer_value())
     }
 
-    /// How a function of the type `callable` is called: with what the
-    /// type says it takes, then its block.
     fn callable_type(&self, callable: Callable) -> inkwell::types::FunctionType<'ctx> {
         let ty = self.types.callable(callable);
         let pointer = self.context.ptr_type(AddressSpace::default());
@@ -202,10 +188,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// The address of the code that calls `function` the way a `callable`
-    /// is called, with a block that `holds` this for each variable the
-    /// function uses. A function may take fewer values than a `callable`
-    /// is passed, and give a value where a `callable` gives none.
     fn passed_as(
         &mut self,
         function: FunctionId,
@@ -285,7 +267,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code.as_global_value().as_pointer_value())
     }
 
-    /// Writes a call of the function that `callee`, a variable, holds.
     pub(super) fn call_passed(
         &mut self,
         callee: ExprId,
@@ -305,8 +286,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.call_held(held, callable, args)
     }
 
-    /// Writes a call of the function that the call `callee` returns, and
-    /// lets go of that function once it has run.
     pub(super) fn call_returned(
         &mut self,
         callee: ExprId,
@@ -322,8 +301,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result)
     }
 
-    /// Writes a call of the function `held`, a `callable`, with `values`
-    /// as what it is passed.
     // types #a-part-of-an-array-is-a-view
     pub(super) fn call_held_with(
         &mut self,
@@ -343,7 +320,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(call.try_as_basic_value().basic())
     }
 
-    /// Writes a call of the function `held`, a `callable`, with `args`.
     fn call_held(
         &mut self,
         held: StructValue<'ctx>,

@@ -98,11 +98,7 @@ pub struct Tree {
     /// there was before its parameters and after its end: its nodes are
     /// the ones in between.
     extents: Vec<Option<(TreeLength, TreeLength)>>,
-    /// The copies made of functions, each with the function it is a
-    /// copy of and the declarations it is made for.
     instances: Vec<Instance>,
-    /// How many functions the file had as it was read, once a copy has
-    /// been added after them.
     read_functions: Option<usize>,
     /// The modules of the library, when the file was read with the
     /// library after it: the name each is imported by and where its text
@@ -115,11 +111,7 @@ pub struct Tree {
     /// from.
     // projects #modules
     files: Vec<(String, u32)>,
-    /// For each class, how much of the tree there was before it and
-    /// after its end: its nodes are the ones in between.
     class_extents: HashMap<StmtId, (TreeLength, TreeLength)>,
-    /// The copies made of classes, each with the class it is a copy of
-    /// and the types it is made for.
     class_instances: Vec<ClassInstance>,
     symbols: Vec<String>,
     symbol_ids: HashMap<String, Symbol>,
@@ -131,13 +123,11 @@ pub struct Tree {
 /// function is used with there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Instance {
-    /// The function as it is written.
     pub of: FunctionId,
     /// The types the copy is for, as a message writes them: one for each
     /// type parameter of the function, then one for each parameter that
     /// takes an object of any class an interface fits.
     pub types: String,
-    /// The copy.
     pub function: FunctionId,
 }
 
@@ -145,11 +135,8 @@ pub struct Instance {
 /// parameters stand for there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClassInstance {
-    /// The statement that declares the class as it is written.
     pub of: StmtId,
-    /// The types the copy is for, as a message writes them.
     pub types: String,
-    /// The statement that declares the copy.
     pub class: StmtId,
 }
 
@@ -240,7 +227,6 @@ impl Tree {
     /// Notes the other files of the program, which are written after
     /// the file and before the library: each by the name it is imported
     /// by and where its text starts.
-    // projects #modules
     pub fn set_files(&mut self, files: Vec<(String, u32)>) {
         self.files = files;
     }
@@ -248,7 +234,6 @@ impl Tree {
     /// The name of the file of the program that is written at `offset`,
     /// where that is not the file the program starts in. `None` for a
     /// place in that file or in the library.
-    // projects #modules
     pub fn file_at(&self, offset: u32) -> Option<&str> {
         if self.library_at(offset).is_some() {
             return None;
@@ -260,7 +245,6 @@ impl Tree {
 
     /// The names of the other files of the program, a file after the
     /// files it imports from.
-    // projects #modules
     pub fn files(&self) -> impl Iterator<Item = &str> {
         self.files.iter().map(|(name, _)| name.as_str())
     }
@@ -348,7 +332,6 @@ impl Tree {
     /// The names that stand for the keys and for the values of a `Map`
     /// in the place a loop through it names: the two are kept apart, so
     /// a value is changed while the name of its key is in use.
-    // types #arrays-map-and-set
     pub fn entry_parts(&self) -> [Symbol; 2] {
         [self.symbol_ids["[key]"], self.symbol_ids["[value]"]]
     }
@@ -523,7 +506,6 @@ impl Tree {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
-    /// Stands in for an expression that could not be read.
     Error,
     Name(Symbol),
     This,
@@ -531,7 +513,6 @@ pub enum Expr {
     Bool(bool),
     Number(Symbol),
     String(Symbol),
-    /// `strings` has one more entry than `values`: the text around each `${}`.
     Template {
         strings: Vec<Name>,
         values: Vec<ExprId>,
@@ -606,8 +587,6 @@ pub enum Property {
         name: PropertyName,
         value: ExprId,
     },
-    /// `{ x }`: the field `x`, given the value of the name `x`. `value` is
-    /// that name as an expression.
     Shorthand {
         name: Name,
         value: ExprId,
@@ -629,11 +608,8 @@ pub enum PropertyName {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CatchHandler {
-    /// `f() catch value`
     Fallback(ExprId),
-    /// `f() catch { ... }` and `f() catch (e) { ... }`
     Block { binding: Option<Name>, body: StmtId },
-    /// `f() catch (e) => ...`
     Arrow(FunctionId),
 }
 
@@ -649,7 +625,6 @@ pub enum UnaryOp {
     Await,
     Try,
     Unsafe,
-    /// `mut` in front of what makes a view: the view writes to its array.
     // types #a-part-of-an-array-is-a-view
     Mut,
 }
@@ -658,7 +633,6 @@ pub enum UnaryOp {
 pub enum PostfixOp {
     Increment,
     Decrement,
-    /// `x!`
     NonNull,
 }
 
@@ -750,9 +724,7 @@ pub enum AssignOp {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
-    /// Stands in for a type that could not be read.
     Error,
-    /// `User`, `fs.File`, `Map<string, User>`
     Name {
         path: Vec<Name>,
         args: Vec<TypeId>,
@@ -804,7 +776,6 @@ pub enum Mode {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResultType {
-    /// Written `ref T`: the result borrows.
     pub is_ref: bool,
     pub ty: TypeId,
 }
@@ -815,8 +786,6 @@ pub struct Function {
     pub name: Option<Name>,
     pub is_async: bool,
     pub type_params: Vec<TypeParam>,
-    /// `this` written before the parameters of a method, to say with
-    /// `mut` or `own` what the method does to the object it is called on.
     pub receiver: Option<Param>,
     pub params: Vec<Param>,
     pub result: Option<ResultType>,
@@ -836,7 +805,6 @@ pub enum FunctionKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum FunctionBody {
-    /// A signature only: `declare function` and interface methods.
     None,
     Block(StmtId),
     Expr(ExprId),
@@ -875,16 +843,13 @@ pub enum Visibility {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
-    /// Stands in for a pattern that could not be read.
     Error,
     Name(Name),
-    /// The `this` parameter of a method, written to give it a mode.
     This,
     Object {
         fields: Vec<ObjectPatternField>,
         rest: Option<Name>,
     },
-    /// `None` is a skipped element: `[, second]`.
     Array {
         elements: Vec<Option<ArrayPatternElement>>,
         rest: Option<PatternId>,
@@ -894,7 +859,6 @@ pub enum Pattern {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectPatternField {
     pub key: Name,
-    /// `{ key: value }`. `None` binds the key's own name.
     pub value: Option<PatternId>,
     pub default: Option<ExprId>,
 }
@@ -907,7 +871,6 @@ pub struct ArrayPatternElement {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
-    /// Stands in for a statement that could not be read.
     Error,
     Empty,
     Expr(ExprId),
@@ -957,7 +920,6 @@ pub enum Stmt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Case {
     pub place: Place,
-    /// `None` is `default:`.
     pub test: Option<ExprId>,
     pub body: Vec<StmtId>,
 }
@@ -982,7 +944,6 @@ pub enum ItemKind {
         kind: VariableKind,
         declarators: Vec<Declarator>,
     },
-    /// `declared` is `declare function`: defined outside Jolt.
     Function {
         declared: bool,
         function: FunctionId,
@@ -1001,7 +962,6 @@ pub enum ItemKind {
     },
     Enum {
         name: Name,
-        /// The integer type written after the name, as in `enum Level: u8`.
         stored_as: Option<TypeId>,
         members: Vec<Placed<EnumMember>>,
     },
@@ -1053,16 +1013,13 @@ pub struct EnumMember {
 pub struct Import {
     pub names: ImportNames,
     pub source: Symbol,
-    /// The `with { key: "value" }` pairs of an embedded file.
     pub attributes: Vec<(Name, Symbol)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImportNames {
     Named(Vec<ImportName>),
-    /// `import * as name`
     Namespace(Name),
-    /// `import name from "./file" with { ... }`
     Default(Name),
 }
 

@@ -17,14 +17,9 @@ use super::ty::Type;
 // errors #keeping-a-result-for-later
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
-    /// The type of the object that holds a value: `{ ok: true, value: T }`.
     pub ok: Type,
-    /// The type of the object that holds an error:
-    /// `{ ok: false, error: E }`.
     pub err: Type,
-    /// The `T`. It is `void` for a result that holds no value.
     pub value: Type,
-    /// The `E`.
     pub error: Type,
 }
 
@@ -41,7 +36,6 @@ impl Outcomes {
 }
 
 impl Checker<'_> {
-    /// The type written `Result<T, E>`, where `id` is all of it.
     pub(super) fn result_type(&mut self, id: TypeId) -> Type {
         let syntax::Type::Name { args, .. } = self.tree.ty(id) else {
             unreachable!("a `Result` type is written with its name");
@@ -73,8 +67,6 @@ impl Checker<'_> {
         self.result_made_of(value, error, span.start)
     }
 
-    /// The `Result` type that holds a `value` when a call worked and an
-    /// `error` when it did not. `at` is where it is first written.
     pub(super) fn result_made_of(&mut self, value: Type, error: Type, at: u32) -> Type {
         let tree = self.tree;
         let told = |holds: bool| Field {
@@ -108,7 +100,6 @@ impl Checker<'_> {
         ty
     }
 
-    /// What the `Result` type `ty` is made of, when it is one.
     pub(super) fn outcome(&self, ty: Type) -> Option<Outcome> {
         self.outcomes.of(self.resolve(ty))
     }
@@ -167,8 +158,6 @@ impl Checker<'_> {
         Some(made)
     }
 
-    /// Checks `args`, what `Ok` or `Err` is passed where the result holds
-    /// a `taken` on that side.
     fn outcome_arguments(
         &mut self,
         body: &mut Body,
@@ -218,9 +207,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `try operand`, the expression `id`: what the result
-    /// holds when the call worked. When it did not, the function returns
-    /// the error.
     // errors #try-pass-the-error-up
     pub(super) fn tried(&mut self, body: &mut Body, id: ExprId, operand: ExprId) -> Type {
         let start = self.tree.expr_span(id).start;
@@ -304,7 +290,6 @@ impl Checker<'_> {
         outcome.value
     }
 
-    /// Whether a `found` is a promise of a `Result`.
     fn is_promised_result(&self, found: Type) -> bool {
         match self.resolve(found) {
             Type::Promise(promise) => self.outcome(self.promises.awaited(promise)).is_some(),
@@ -312,9 +297,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports `operand`, a promise of a `Result` that `word` is written
-    /// with: the task has to be waited for before its result is there.
-    // errors #try-pass-the-error-up
     fn result_not_awaited(&mut self, word: &str, does: &str, operand: ExprId, found: Type) {
         let described = self.described(found);
         let span = self.tree.expr_span(operand);
@@ -333,9 +315,6 @@ impl Checker<'_> {
         );
     }
 
-    /// Whether an error of type `found` can be returned as one of type
-    /// `expected`: it is that type, or one of the types of that union.
-    // errors #try-pass-the-error-up
     fn error_fits(&self, found: Type, expected: Type) -> bool {
         let (found, expected) = (self.resolve(found), self.resolve(expected));
         match (found, expected) {
@@ -350,9 +329,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `call catch handler`, the expression `id`: what the
-    /// result holds when the call worked, which the handler stands in
-    /// for when it did not.
     // errors #catch-deal-with-it-here
     pub(super) fn caught(
         &mut self,
@@ -454,11 +430,6 @@ impl Checker<'_> {
         outcome.map_or(Type::Error, |outcome| outcome.value)
     }
 
-    /// Checks `function`, the arrow written after the `catch` that ends
-    /// `id`: it is called with the error, and what it returns is what the
-    /// `catch` falls back to. Its one parameter is a name with no type,
-    /// and its result is not written.
-    // errors #catch-deal-with-it-here
     fn handler_called(
         &mut self,
         body: &mut Body,
@@ -513,8 +484,6 @@ impl Checker<'_> {
         Type::Void
     }
 
-    /// Reports the statement `id` when its value is a `Result`: nothing
-    /// looks at whether the call failed.
     // errors #a-result-cannot-be-ignored
     pub(super) fn unused_result(&mut self, id: ExprId, ty: Type) {
         if self.outcome(ty).is_none() {

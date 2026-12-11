@@ -6,8 +6,6 @@
 
 use crate::string::{self, JoltString, is_space, text};
 
-/// A count a program gives as a number: no part after the point, and
-/// zero for a number below zero or one that is no number.
 fn count_of(count: f64) -> usize {
     if count.is_nan() { 0 } else { count as usize }
 }
@@ -246,7 +244,6 @@ pub unsafe extern "C" fn jolt_string_replace(
     unsafe { result.write(string::new(replaced.as_bytes())) };
 }
 
-/// What a search gives in place of a position when it finds nothing.
 const NOT_FOUND: usize = usize::MAX;
 
 /// Whether `at` is a position in the string: the start of one of its
@@ -373,7 +370,6 @@ pub unsafe extern "C" fn jolt_string_step(
     }
 }
 
-/// Where [`jolt_string_split_next`] has no piece left to give.
 const DONE: usize = usize::MAX;
 
 /// Writes the next piece of a string that is cut at each `separator` to

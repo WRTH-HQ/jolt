@@ -14,8 +14,6 @@ use super::object::Taker;
 use super::ty::{Type, ViewKind};
 
 impl Checker<'_> {
-    /// The type of a view of an array of the type `array`, or of what
-    /// the view `array` is a view of, that writes or not.
     pub(super) fn view_of(&self, array: Type, writes: ViewKind) -> Type {
         match self.resolve(array) {
             Type::Array(array) | Type::View(array, _) => Type::View(array, writes),
@@ -23,9 +21,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `function`, a method of the library, is called on a
-    /// view, and whether it writes through it: one that only reads the
-    /// elements does not.
     pub(super) fn receives_view(&mut self, function: FunctionId) -> Option<ViewKind> {
         self.signature(function);
         let this = self.names.receiver(function);
@@ -36,8 +31,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the elements of `ty`, when it is an array or a view of
-    /// one: what `[i]` and `for...of` give.
     pub(super) fn elements_of(&self, ty: Type) -> Option<Type> {
         match self.resolve(ty) {
             Type::Array(array) | Type::View(array, _) => Some(self.arrays.element(array)),
@@ -45,7 +38,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type written as `View<T>`, which is the written type `id`.
     pub(super) fn view_type(&mut self, id: TypeId) -> Type {
         let span = self.tree.type_span(id);
         let syntax::Type::Name { args, .. } = self.tree.ty(id) else {
@@ -76,8 +68,6 @@ impl Checker<'_> {
         self.view_of(array, ViewKind::Reads)
     }
 
-    /// Records that the call `id`, which names `callee`, gives a view
-    /// of the type `view` of the object it is called on.
     pub(super) fn view_given(&mut self, id: ExprId, callee: ExprId, view: Type) {
         let effect = Effect {
             views: true,
@@ -90,8 +80,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the call `id` of the method `name` on a view of the
-    /// type `view`. `callee` is what the call names.
     pub(super) fn view_method_call(
         &mut self,
         body: &mut Body,
@@ -208,8 +196,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The type of `mut operand`, the expression `id`: a `mut` view of
-    /// the array that `operand` is or makes a view of.
     pub(super) fn mut_view(&mut self, body: &mut Body, id: ExprId, operand: ExprId) -> Type {
         let found = self.expr(body, operand);
         let span = self.tree.expr_span(id);
@@ -254,8 +240,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `id` is a call of `slice` on an array or on a `mut` view,
-    /// which `mut` in front of it makes a `mut` view of.
     fn makes_mut_view(&self, id: ExprId) -> bool {
         let Expr::Call { callee, .. } = self.tree.expr(id) else {
             return false;
@@ -268,7 +252,6 @@ impl Checker<'_> {
             && matches!(on, Some(Type::Array(_) | Type::View(_, ViewKind::Writes)))
     }
 
-    /// Reports `id`, a `found`, given where a `mut` view is asked for.
     pub(super) fn mut_view_wanted(&mut self, id: ExprId, found: Type) {
         let span = self.tree.expr_span(id);
         let described = self.described(found);
@@ -289,8 +272,6 @@ impl Checker<'_> {
         );
     }
 
-    /// Reports `view[i] = value`, where `target` is the `view[i]` and
-    /// `view` the expression in front of the `[`.
     pub(super) fn element_of_view_assigned(&mut self, target: ExprId, view: ExprId) {
         let span = self.tree.expr_span(target);
         let name = self.path_text(view);
@@ -341,16 +322,12 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks `id` where `taker` takes it as a `ty`, when it is a view
-    /// or is taken as one. Returns whether it is: nothing takes a view
-    /// for good.
     pub(super) fn view_taken(&mut self, id: ExprId, ty: Type, taker: Taker) -> bool {
         let found = self.exprs.get(&id).copied().unwrap_or(ty);
         let is_view = |ty: Type| matches!(self.resolve(ty), Type::View(..));
         if !is_view(found) && !is_view(ty) {
             return false;
         }
-        // types #a-part-of-an-array-is-a-view
         if matches!(taker, Taker::Constant(_)) {
             self.effects.entry(id).or_default().views = true;
         }
@@ -371,8 +348,6 @@ impl Checker<'_> {
         true
     }
 
-    /// Reports `value`, a view that a function returns of an array that
-    /// is the function's own.
     pub(super) fn view_outlives(&mut self, value: ExprId) {
         let span = self.tree.expr_span(value);
         self.diagnostics.push(
@@ -390,8 +365,6 @@ impl Checker<'_> {
         );
     }
 
-    /// Checks `const name = id`, where `id` is a view: the array it is
-    /// a view of has to outlast the statement.
     pub(super) fn view_named(&mut self, id: ExprId, span: Span) {
         let Some(array) = self.unnamed_viewed_by(id) else {
             return;
@@ -424,8 +397,6 @@ impl Checker<'_> {
         );
     }
 
-    /// Reports a view, written at `span`, that is `kept` where an array
-    /// of its own is asked for.
     pub(super) fn view_kept(&mut self, span: Span, kept: &str) {
         // Where the place asks for an array, the view is reported once.
         let reported = |diagnostic: &Diagnostic| {

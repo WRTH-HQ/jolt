@@ -26,7 +26,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(view.into_struct_value().into())
     }
 
-    /// Where the first element of `view` is, and how many it has.
     pub(super) fn view_parts(
         &self,
         view: BasicValueEnum<'ctx>,
@@ -73,15 +72,11 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok((first.into_pointer_value(), count))
     }
 
-    /// Writes `id`, an array, where a view is asked for: a view of all
-    /// of it.
     pub(super) fn view_of_all(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let (first, count) = self.elements_of(id)?;
         self.view_made(first, count)
     }
 
-    /// Writes `object.slice(args)`, where `object` is an array or a
-    /// view: a view of the elements the two numbers pick.
     pub(super) fn sliced(
         &mut self,
         object: ExprId,
@@ -117,9 +112,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.view_made(from, count)
     }
 
-    /// Writes the call `id` of `object.name(args)`, a method of a view
-    /// that is not written in the library. `None` is the value of one
-    /// that gives nothing.
     pub(super) fn view_method(
         &mut self,
         id: ExprId,
@@ -145,8 +137,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(value))
     }
 
-    /// The function that `test` names or is, to call where a lazy view
-    /// is gone through, with the type it is called as.
     fn picking(&mut self, test: ExprId) -> Built<(StructValue<'ctx>, Callable)> {
         let callable = self.types.picks_as(test);
         let callable = callable.expect("the checker gives the function of a lazy view its type");
@@ -157,8 +147,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok((held.into_struct_value(), callable))
     }
 
-    /// Whether the function `held`, a `callable`, picks the element of
-    /// the type `ty` kept at `place`, which has the number `index`.
     fn picked(
         &mut self,
         held: StructValue<'ctx>,
@@ -184,7 +172,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(picked.into_int_value())
     }
 
-    /// Writes `object.length` for a view.
     pub(super) fn view_length(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let (_, count) = self.elements_of(object)?;
         let number = self.context.f64_type();
@@ -194,8 +181,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(length.into())
     }
 
-    /// Writes `object.clone()` for a view: a new array that holds a copy
-    /// of each element.
     fn view_cloned(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let (array, element) = self.element(self.types.of(object));
         let ty = Type::Array(array);
@@ -213,8 +198,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_load(pointer, made, "copy")
     }
 
-    /// Adds the elements of the view `value`, of the type `ty`, to what
-    /// is shown, with `each` to add one.
     pub(super) fn show_viewed(
         &mut self,
         value: BasicValueEnum<'ctx>,

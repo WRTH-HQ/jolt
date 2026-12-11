@@ -15,7 +15,6 @@ use super::{
     jolt_task_release, jolt_task_room, lock, queue, runtime_task, when_stopped,
 };
 
-/// What a group keeps, after its header.
 struct Set {
     members: Vec<Task>,
     /// The `join` that waits for the group to have no task left, where
@@ -23,8 +22,6 @@ struct Set {
     join: *mut u8,
 }
 
-/// Where what the task keeps starts: after the header, at a place that
-/// its header names.
 const KEPT_AT: usize = (CODE + size_of::<Header>()).next_multiple_of(16);
 
 /// # Safety

@@ -14,8 +14,6 @@ use crate::types::Type;
 use super::generator::{Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Whether `id` gives a borrow that may be `null`: a call of a
-    /// function that lends one, or a name declared with such a call.
     pub(super) fn is_lent_or_null(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => match self.names.definition(id) {
@@ -29,8 +27,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// The address that `id` gives, where [`Self::is_lent_or_null`]: of
-    /// the object it borrows, or none for `null`. A call is made here.
     pub(super) fn lent_address(&mut self, id: ExprId) -> Built<PointerValue<'ctx>> {
         let pointer = self.context.ptr_type(AddressSpace::default());
         match self.tree.expr(id) {
@@ -50,14 +46,10 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Whether `address`, a borrow that may be `null`, is of an object.
     pub(super) fn has_object(&self, address: PointerValue<'ctx>) -> Built<IntValue<'ctx>> {
         self.builder.build_is_not_null(address, "is_lent")
     }
 
-    /// The value that `address`, a borrow that may be `null`, stands
-    /// for, as a `ty`: a copy of the object that holds its own strings,
-    /// or `null`.
     pub(super) fn lent_value(
         &mut self,
         address: PointerValue<'ctx>,
@@ -87,9 +79,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value.as_basic_value())
     }
 
-    /// The address of the object that `id` gives, or none where it gives
-    /// `null`, for a function to return as a borrow of the type `result`,
-    /// which may be `null`.
     pub(super) fn lent_or_null(&mut self, id: ExprId, result: Type) -> Built<PointerValue<'ctx>> {
         let pointer = self.context.ptr_type(AddressSpace::default());
         let ty = self.types.of(id);

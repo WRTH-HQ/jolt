@@ -14,21 +14,14 @@ use crate::types::{Type, ViewKind};
 use super::bits::Bits;
 use super::modes::{Modes, SecondName};
 
-/// A `const` that borrows the object it is declared with.
 struct Borrow {
     name: VariableId,
-    /// The places it can name, each from the variable that owns the
-    /// object.
     sources: Vec<Source>,
-    /// Whether the code changes the object through it.
     changes: bool,
-    /// The expression it is declared with.
     declared_with: ExprId,
-    /// The expressions that use it, in the order they are written.
     uses: Vec<ExprId>,
 }
 
-/// What a step does to the place it names.
 enum Access {
     Read,
     Change,
@@ -46,9 +39,6 @@ struct Checker<'a> {
     number_of: HashMap<VariableId, usize>,
 }
 
-/// Every step, in one function, that a second name still in use protects
-/// its object from: a change, a move or a new value for what it borrows,
-/// and any use of what it borrows to change.
 // ownership #5
 pub(super) fn protected(tree: &Tree, names: &Names, modes: &Modes, flow: &Flow) -> Vec<Diagnostic> {
     let mut checker = Checker {
@@ -78,8 +68,6 @@ pub(super) fn protected(tree: &Tree, names: &Names, modes: &Modes, flow: &Flow) 
     diagnostics
 }
 
-/// The variable a step reads or changes a place of, with the expression
-/// that does it.
 fn used_by(step: &Step) -> Option<(&Path, ExprId)> {
     match step {
         Step::Read { path, at }
@@ -92,8 +80,6 @@ fn used_by(step: &Step) -> Option<(&Path, ExprId)> {
     }
 }
 
-/// Whether one of `places` and one of `sources` are the same place, or
-/// one is inside the other.
 fn overlap(places: &[Source], sources: &[Source]) -> bool {
     places.iter().any(|place| {
         let shares = |source: &Source| {
@@ -145,8 +131,6 @@ impl Checker<'_> {
         }
     }
 
-    /// For each block that can run, the borrows still in use when it
-    /// ends. A borrow is in use from its declaration to its last use.
     fn in_use_after_blocks(&self, flow: &Flow) -> Vec<Option<Bits>> {
         let count = flow.blocks.len();
         let mut before_blocks: Vec<Vec<usize>> = vec![Vec::new(); count];
@@ -188,8 +172,6 @@ impl Checker<'_> {
             .collect()
     }
 
-    /// Changes `in_use`, the borrows in use after `step`, to those in use
-    /// before it.
     fn before(&self, in_use: &mut Bits, step: &Step) {
         if let Step::Set { variable, .. } = step {
             if let Some(&number) = self.number_of.get(variable) {
@@ -253,8 +235,6 @@ impl Checker<'_> {
         Some((path, at, access))
     }
 
-    /// What is wrong with `step` while the borrows `in_use` are in use
-    /// after it.
     fn conflict(&self, step: &Step, in_use: &Bits) -> Option<Diagnostic> {
         let (written, at, access) = self.access(step)?;
         let places = self.modes.owned_places(&written);
@@ -266,7 +246,6 @@ impl Checker<'_> {
             .map(|number| &self.borrows[number])
             .find(|borrow| {
                 let allowed = through.contains(&borrow.name);
-                // types #a-part-of-an-array-is-a-view
                 // A view protects how many elements its array has, and
                 // nothing else of it.
                 let held = self.modes.types.variable(borrow.name);
@@ -288,11 +267,6 @@ impl Checker<'_> {
         Some(self.report(&written, at, &access, protected))
     }
 
-    /// Whether what the step at `at` does to `written` leaves every
-    /// array that the view `borrow` can be a part of where it is, with
-    /// the elements it has: a read, elements that change places, or a
-    /// new value for a place whose old value takes no such array with it.
-    // types #a-part-of-an-array-is-a-view
     fn keeps_length(&self, written: &Path, at: ExprId, access: &Access, borrow: &Borrow) -> bool {
         let types = self.modes.types;
         // How far below a place the view is known to be of `written` is:
@@ -354,9 +328,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the value that an assignment to `target` replaces: of
-    /// the element or the field it names. [`Type::Error`] where that is
-    /// not known.
     fn replaced_by(&self, target: ExprId) -> Type {
         let types = self.modes.types;
         match self.tree.expr(target) {
@@ -411,7 +382,6 @@ impl Checker<'_> {
                 format!("`{what}` is used while `{name}` borrows {borrowed} to change it"),
                 "used here",
             ),
-            // ownership #6
             Access::Change if self.modes.is_function(written) => (
                 ErrorName::BorrowedWhileChanged,
                 format!(
@@ -436,7 +406,6 @@ impl Checker<'_> {
             ),
             Access::PassedToChange(to, by) => {
                 let function = self.modes.taker(self.names, *to);
-                // ownership #6
                 let changes = match by {
                     _ if self.modes.is_function(written) => "which can call it",
                     By::Callback => "which can change it",
@@ -477,7 +446,6 @@ impl Checker<'_> {
         };
         let span = self.tree.expr_span(at);
         let declared = self.tree.expr_span(borrow.declared_with);
-        // ownership #6
         let by_closure = self.done_by_closure(written, at, access);
         let (message, label) = match &by_closure {
             Some((closure, does, _)) => {
@@ -546,7 +514,6 @@ impl Checker<'_> {
     /// the call does to `written`, a variable the closure uses: the
     /// closure's name, what it does as in "changed", and where it does it
     /// with what to write there.
-    // ownership #6
     fn done_by_closure(
         &self,
         written: &Path,
@@ -593,9 +560,6 @@ impl Checker<'_> {
         Some(self.path_text(&Path { root, fields }))
     }
 
-    /// Whether the call that is passed the argument `at` is passed the
-    /// object of the second name `name` as well, or of a name declared
-    /// from it.
     fn passed_with(&self, at: ExprId, name: VariableId) -> bool {
         let Some(call) = self.call_passed(at) else {
             return false;
@@ -607,7 +571,6 @@ impl Checker<'_> {
         })
     }
 
-    /// The call that is passed the argument `at`.
     fn call_passed(&self, at: ExprId) -> Option<&Call> {
         let is_argument = |call: &&Call| call.passed.iter().any(|&(_, passed, _)| passed == at);
         self.flow.calls.iter().find(is_argument)

@@ -27,8 +27,6 @@ pub(super) struct ChannelCode<'ctx> {
 }
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes `new Channel<T>(args)`, the expression `id`: the handle of
-    /// a new channel.
     pub(super) fn channel_made(
         &mut self,
         id: ExprId,
@@ -81,8 +79,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(made.try_as_basic_value().expect_basic("a channel is made"))
     }
 
-    /// Writes the call `id` of `object.name(args)`, where `object` is a
-    /// channel: `send`, `receive` or `close`.
     pub(super) fn channel_method(
         &mut self,
         id: ExprId,
@@ -147,8 +143,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(given)
     }
 
-    /// The functions the runtime calls for a channel of the type
-    /// `channel`.
     fn channel_code(&mut self, channel: Channel) -> Built<ChannelCode<'ctx>> {
         if let Some(&code) = self.channels.get(&channel) {
             return Ok(code);
@@ -230,9 +224,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code)
     }
 
-    /// Writes `for await (pattern of iterable) body`: each round waits
-    /// for the next value of the channel, which is the round's own, and
-    /// the loop ends once the channel is closed and empty.
     pub(super) fn for_await(
         &mut self,
         pattern: PatternId,

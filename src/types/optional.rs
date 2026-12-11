@@ -62,8 +62,6 @@ pub(super) fn can_be_object(optionals: &Optionals, unions: &Unions, ty: Type) ->
 }
 
 impl Checker<'_> {
-    /// `inner` with `null` added. A type that already has it stays as it
-    /// is.
     pub(super) fn optional(&mut self, inner: Type) -> Type {
         match self.resolve(inner) {
             ty @ (Type::Optional(_) | Type::Error) => ty,
@@ -71,7 +69,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type without `null`, for a type that has it.
     pub(super) fn without_null(&self, ty: Type) -> Type {
         match self.resolve(ty) {
             Type::Optional(optional) => self.optionals.inner(optional),
@@ -79,13 +76,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a value of the type can be an object.
     pub(super) fn holds_object(&self, ty: Type) -> bool {
         can_be_object(&self.optionals, &self.unions, self.resolve(ty))
     }
 
-    /// The type written as `T?`, where `id` is all of it and `inner` is the
-    /// `T`.
     // types #optional
     pub(super) fn optional_type(&mut self, id: TypeId, inner: TypeId) -> Type {
         let inner_span = self.tree.type_span(inner);
@@ -110,8 +104,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports a variable whose only clue to its type is `null`.
-    // types #optional
     pub(super) fn null_needs_type(&mut self, span: Span, name: &str) -> Type {
         self.diagnostics.push(
             Diagnostic::new(
@@ -127,10 +119,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The one type of two values where one is `null` and the other is
-    /// not. `expected` is the type the place around them asks for, when it
-    /// asks for one.
-    // types #optional
     pub(super) fn common_with_null(
         &mut self,
         left: Side,
@@ -165,8 +153,6 @@ impl Checker<'_> {
         Some(optional)
     }
 
-    /// The type of `operand!`.
-    // types #optional
     pub(super) fn non_null(&mut self, body: &mut Body, operand: ExprId) -> Type {
         let ty = self.value_before_null_check(body, operand);
         match self.resolve(ty) {
@@ -181,8 +167,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `left ?? right`.
-    // types #optional
     pub(super) fn nullish_or(&mut self, body: &mut Body, left: ExprId, right: ExprId) -> Type {
         let left_ty = self.value_before_null_check(body, left);
         let inner = match self.resolve(left_ty) {
@@ -215,9 +199,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The type of `left ?? right` where `right` is a literal of a type or
-    /// a string that a check has ruled out of `left`: what `left` is
-    /// declared to hold, which has both.
     fn nullish_or_ruled_out(
         &mut self,
         body: &mut Body,
@@ -242,9 +223,6 @@ impl Checker<'_> {
         self.fit(right, right_ty, inner).then_some(inner)
     }
 
-    /// The type of `target ??= value`, where `target` is declared as
-    /// `declared`.
-    // types #optional
     pub(super) fn assign_if_null(
         &mut self,
         body: &mut Body,
@@ -284,8 +262,6 @@ impl Checker<'_> {
         ty
     }
 
-    /// The type of `object?.name`.
-    // types #optional
     pub(super) fn optional_member(
         &mut self,
         body: &mut Body,
@@ -305,10 +281,6 @@ impl Checker<'_> {
         self.optional_member_of(id, object, inner, name)
     }
 
-    /// The type of `id`, the field `name` of `object` in a chain that
-    /// stops at a `null`. `reached` is the type of the object where the
-    /// chain has not stopped.
-    // types #optional
     pub(super) fn optional_member_of(
         &mut self,
         id: ExprId,
@@ -327,7 +299,6 @@ impl Checker<'_> {
 
     /// Reports `===` or `!==` between `null` and a value that is never
     /// `null`, and returns whether it did.
-    // types #optional
     pub(super) fn never_equals_null(&mut self, op: BinaryOp, left: Side, right: Side) -> bool {
         let value = match (self.resolve(left.1), self.resolve(right.1)) {
             (Type::Null, Type::Null) => return false,
@@ -344,10 +315,6 @@ impl Checker<'_> {
         true
     }
 
-    /// Reports an operator for values that may be `null` on a value whose
-    /// type has no `null`, or has nothing else. `rule` says what the
-    /// operator does.
-    // types #optional
     fn never_null(&mut self, id: ExprId, ty: Type, rule: &str, help: &str) -> Type {
         let (found, label) = match ty {
             Type::Null => ("`null` itself".to_owned(), "this is always `null`"),
@@ -365,8 +332,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Reports `object.name` where `object`, a `ty`, may be `null`.
-    // types #optional
     pub(super) fn may_be_null(&mut self, object: ExprId, ty: Type, name: Name) {
         let described = self.described(ty);
         let (subject, help) = match self.path_text(object) {

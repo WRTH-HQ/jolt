@@ -4,8 +4,6 @@ use std::io::{self, Write};
 use std::process;
 use std::slice;
 
-/// What the program's exit code is after a bug: the code `sysexits.h`
-/// gives to an error inside the software itself.
 const EXIT_CODE: i32 = 70;
 
 /// Writes `message` to the error output and ends the program.

@@ -9,7 +9,6 @@ use crate::token::{Keyword, Punct, Token, TokenKind};
 
 /// What reading one source file gives.
 pub struct Parsed {
-    /// Holds `Error` nodes where the source could not be read.
     pub tree: Tree,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -52,10 +51,7 @@ pub(super) struct Parser<'s> {
     /// Set by an error the parser cannot read past. Errors are not reported
     /// while it is set. The statement loop clears it after skipping ahead.
     pub(super) recovering: bool,
-    /// How many parts of the code, one inside another, are being read.
     depth: u32,
-    /// Set where the code nests too deep. Nothing after that is read or
-    /// reported.
     stopped: bool,
 }
 
@@ -99,8 +95,6 @@ impl Parser<'_> {
         self.peek().kind == TokenKind::Eof
     }
 
-    /// Whether the token `ahead` is the word `word`, where the word is not
-    /// reserved: `async`, `type`, `mut` and the like.
     pub(super) fn is_word(&self, ahead: usize, word: &str) -> bool {
         let token = self.peek_at(ahead);
         token.kind == TokenKind::Ident && self.source.slice(token.span) == word
@@ -146,7 +140,6 @@ impl Parser<'_> {
         self.peek().span.start
     }
 
-    /// The span from `start` to the end of the last token read.
     pub(super) fn span_from(&self, start: u32) -> Span {
         let end = match self.position.checked_sub(1) {
             Some(previous) => self.tokens[previous].span.end,
@@ -163,8 +156,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Reads a name. When the next token is not one, reports an error and
-    /// returns an empty name at that token.
     pub(super) fn name(&mut self, description: &str) -> Name {
         if self.peek().kind == TokenKind::Ident {
             let token = self.bump();
@@ -174,7 +165,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Reads the name after a `.`, where reserved words are names too.
     pub(super) fn member_name(&mut self) -> Name {
         match self.peek().kind {
             TokenKind::Ident | TokenKind::Keyword(_) => {
@@ -198,7 +188,6 @@ impl Parser<'_> {
         self.tree.intern(self.source.slice(token.span))
     }
 
-    /// Reads a string literal and returns it as written, quotes included.
     pub(super) fn string_literal(&mut self) -> Symbol {
         if self.peek().kind == TokenKind::String {
             let token = self.bump();
@@ -216,7 +205,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Reports an error the parser can read past.
     pub(super) fn report(&mut self, diagnostic: Diagnostic) {
         self.error_count += 1;
         if !self.recovering && !self.stopped {
@@ -224,7 +212,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Reports an error that leaves the rest of the statement unreadable.
     pub(super) fn fail(&mut self, diagnostic: Diagnostic) {
         self.report(diagnostic);
         self.recovering = true;
@@ -241,7 +228,6 @@ impl Parser<'_> {
         ));
     }
 
-    /// Reads a part of the code that sits inside the part being read.
     pub(super) fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         let outer = self.depth;
         self.deepen();
@@ -250,8 +236,6 @@ impl Parser<'_> {
         part
     }
 
-    /// Counts one more level for the part being read, as each operator of a
-    /// chain adds one. The level ends with the `nested` part around it.
     // projects #commands
     pub(super) fn deepen(&mut self) {
         self.depth += 1;
@@ -289,7 +273,6 @@ impl Parser<'_> {
         checkpoint
     }
 
-    /// Whether anything read since `checkpoint` was an error.
     pub(super) fn failed_since(&self, checkpoint: &Checkpoint) -> bool {
         self.error_count > checkpoint.error_count
     }
@@ -303,7 +286,6 @@ impl Parser<'_> {
         self.stopped = checkpoint.stopped;
     }
 
-    /// Keeps what was read since `checkpoint`.
     pub(super) fn commit(&mut self, checkpoint: Checkpoint) {
         self.recovering |= checkpoint.recovering;
     }
@@ -333,13 +315,10 @@ impl Parser<'_> {
         }
     }
 
-    /// The token index of the bracket that closes the one the parser is at.
     pub(super) fn closer(&self) -> Option<usize> {
         self.closing_bracket(0).map(|ahead| self.position + ahead)
     }
 
-    /// After an error inside brackets, moves to just past the closing
-    /// bracket, so that recovery carries on from outside them.
     pub(super) fn skip_past(&mut self, closer: Option<usize>) {
         if let Some(closer) = closer
             && self.recovering
@@ -349,7 +328,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Reads `open item, item close`. A comma may follow the last item.
     pub(super) fn delimited<T>(
         &mut self,
         open: Punct,

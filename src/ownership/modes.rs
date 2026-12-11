@@ -17,21 +17,11 @@ pub(super) struct Modes<'a> {
     pub types: &'a Types,
     pub flows: &'a Flows,
     kept: HashMap<Parameter, Done>,
-    /// The constants declared with a path that take its object over, each
-    /// with the first place that moves the object on.
     owners: HashMap<VariableId, Span>,
-    /// The constants declared with a path that the code changes the
-    /// object through.
     changing: HashSet<VariableId>,
-    /// The names of results that can be a part of an object made for the
-    /// call, which the function owns.
     // ownership #3
     of_made: HashSet<VariableId>,
-    /// The variables that are given a new value after they are declared,
-    /// by more than a `for` loop that starts its next round.
     given_again: HashSet<VariableId>,
-    /// Where the code changes a key of a `Map` or a value of a `Set`
-    /// while the collection keeps it.
     // types #arrays-map-and-set
     key_changes: Vec<(Span, Option<Span>)>,
 }
@@ -39,19 +29,13 @@ pub(super) struct Modes<'a> {
 /// What a `const` declared with a path or with the result of a call is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SecondName {
-    /// It holds a copy of a value that is no object.
     Copy,
-    /// It holds an object of its own, which a function made and returned.
     Apart,
-    /// It is the new owner of the object, which moves to it.
     Owner,
-    /// It borrows the object where it is. `changes` is whether the code
-    /// changes the object through it.
     Borrow { changes: bool },
 }
 
 impl<'a> Modes<'a> {
-    /// Reads the modes from what the functions do.
     // ownership #2
     pub(super) fn of(tree: &'a Tree, types: &'a Types, flows: &'a Flows) -> Self {
         let mut modes = Self {
@@ -65,7 +49,6 @@ impl<'a> Modes<'a> {
             of_made: HashSet::new(),
             key_changes: Vec::new(),
         };
-        // types #arrays-map-and-set
         let key_views: HashSet<VariableId> = flows
             .steps()
             .filter_map(|step| match step {
@@ -86,13 +69,11 @@ impl<'a> Modes<'a> {
             .collect();
         for (inside, step) in flows.steps_by_function() {
             match step {
-                // ownership #3
                 Step::Take {
                     path,
                     into: Taker::Return,
                     ..
                 } if modes.returns_borrow_of(inside, path) => {}
-                // ownership #3
                 Step::NamedResult { name, at, .. } if types.borrows_made_object(*at) => {
                     modes.of_made.insert(*name);
                 }
@@ -159,9 +140,6 @@ impl<'a> Modes<'a> {
         modes
     }
 
-    /// Reports each place that changes a key of a `Map` or a value of a
-    /// `Set` where the collection keeps it.
-    // types #arrays-map-and-set
     pub(super) fn keys_changed(&self) -> Vec<Diagnostic> {
         let report = |&(at, by): &(Span, Option<Span>)| {
             let label = match by {
@@ -187,10 +165,6 @@ impl<'a> Modes<'a> {
         self.key_changes.iter().map(report).collect()
     }
 
-    /// Whether what the expression `at` takes or passes from `path` is an
-    /// object. Where `at` is a closure that is called, passed or kept,
-    /// that is each variable the closure uses.
-    // ownership #6
     pub(super) fn passes_object(&self, path: &Path, at: ExprId) -> bool {
         if self.flows.closure_used(at).is_some() {
             self.types.can_be_object(self.types.variable(path.root))
@@ -217,16 +191,12 @@ impl<'a> Modes<'a> {
         keeps && with_function && self.given_again.contains(&variable)
     }
 
-    /// Whether `path` names a variable that holds a function. A call of
-    /// the function is what changes it.
-    // ownership #6
     pub(super) fn is_function(&self, path: &Path) -> bool {
         let held = self.types.variable(path.root);
         path.fields.is_empty() && matches!(held, Type::Function(_))
     }
 
     fn owns(&mut self, name: VariableId, moved_on: Span) {
-        // ownership #3
         // The object of a borrowed result stays where it is.
         if self.borrowed_result_name(name) == Some(name) {
             return;
@@ -237,8 +207,6 @@ impl<'a> Modes<'a> {
         }
     }
 
-    /// Where the object of `name`, a `const` that takes over the object
-    /// it is declared with, first moves on.
     pub(super) fn moved_on(&self, name: VariableId) -> Option<Span> {
         self.owners.get(&name).copied()
     }
@@ -252,9 +220,6 @@ impl<'a> Modes<'a> {
         self.kept.get(&(function, param)).copied().filter(|_| !lent)
     }
 
-    /// Every parameter written `mut` that its function keeps: `mut` says
-    /// the function borrows it.
-    // ownership #2
     pub(super) fn kept_though_lent(&self, tree: &Tree, names: &Names) -> Vec<Diagnostic> {
         let lent = self.flows.marked(Mode::Mut).into_iter();
         let kept = lent.filter_map(|(parameter, marked)| {
@@ -291,7 +256,6 @@ impl<'a> Modes<'a> {
 
     /// Every function passed to a call or given to a caller that keeps
     /// what it is passed: what calls it only lends it that.
-    // ownership #6
     pub(super) fn kept_by_passed(&self, names: &Names) -> Vec<Diagnostic> {
         let tree = self.tree;
         let mut diagnostics = Vec::new();
@@ -318,10 +282,6 @@ impl<'a> Modes<'a> {
         diagnostics
     }
 
-    /// Each written parameter that `function` keeps, where the function is
-    /// used as a value. `lends` starts the message for a function that
-    /// has a name, and `handed` is where the function is used and what
-    /// to say there.
     fn keeps_lent(
         &self,
         names: &Names,
@@ -377,7 +337,6 @@ impl<'a> Modes<'a> {
     /// given new values and belongs to a function around the one that
     /// keeps it: the closure takes the variable with it, and the code
     /// that still runs there would have to stop using it.
-    // ownership #6
     pub(super) fn kept_closures_not_built(&self, names: &Names) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
         for (function, flow) in &self.flows.functions {
@@ -408,7 +367,6 @@ impl<'a> Modes<'a> {
         diagnostics
     }
 
-    /// Where `function` gives `variable` a new value, when it does.
     // concurrency #B
     pub(super) fn gives_new_value(
         &self,
@@ -428,9 +386,6 @@ impl<'a> Modes<'a> {
         })
     }
 
-    /// Reports each function passed to `read` of a shared object that
-    /// changes the object: `read` lets many read at once, and only
-    /// `update` has the object to itself.
     // concurrency #two-ways-for-tasks-to-exchange-data
     pub(super) fn changed_through_read(&self) -> Vec<Diagnostic> {
         let reads = self
@@ -451,17 +406,14 @@ impl<'a> Modes<'a> {
         reported.collect()
     }
 
-    /// Whether the variable `name` holds a channel.
     pub(super) fn is_channel(&self, name: VariableId) -> bool {
         matches!(self.types.variable(name), Type::Channel(_))
     }
 
-    /// Whether the variable `name` holds a view.
     pub(super) fn is_view(&self, name: VariableId) -> bool {
         matches!(self.types.variable(name), Type::View(..))
     }
 
-    /// Whether the argument `at` passes a view.
     pub(super) fn passes_view(&self, at: ExprId) -> bool {
         matches!(self.types.of(at), Type::View(..))
     }
@@ -500,10 +452,6 @@ impl<'a> Modes<'a> {
         diagnostics
     }
 
-    /// The report of the view `variable`, used at `used` by a function
-    /// that is kept at `at`, or goes with a task started there.
-    /// `declared` is what the view is declared with, in the function
-    /// that keeps the closure.
     fn view_kept(
         &self,
         names: &Names,
@@ -547,8 +495,6 @@ impl<'a> Modes<'a> {
         }
     }
 
-    /// The edits that make the expression `value` a copy of what it is.
-    /// `None` where no `clone` can be written.
     pub(super) fn copied(&self, value: ExprId) -> Option<Vec<Edit>> {
         // A value that may be `null` has no `clone` to call, and nor has
         // a function or a promise.
@@ -570,10 +516,6 @@ impl<'a> Modes<'a> {
         Some(edits)
     }
 
-    /// Where what is passed to `to` is kept. A function that is itself a
-    /// parameter keeps nothing: a function that is passed to another is
-    /// only lent what it is passed.
-    // ownership #6
     pub(super) fn kept_by(&self, to: To) -> Option<Done> {
         match to {
             To::Parameter(function, param) => self.kept(function, param),
@@ -587,7 +529,6 @@ impl<'a> Modes<'a> {
         self.flows.changed_by(self.tree, at, to)
     }
 
-    /// What a message calls the function that `to` is a parameter of.
     pub(super) fn taker(&self, names: &Names, to: To) -> String {
         match to {
             To::Parameter(function, _) => names.function_name(self.tree, function),
@@ -598,7 +539,6 @@ impl<'a> Modes<'a> {
         }
     }
 
-    /// The constants that borrow the object they are declared with.
     pub(super) fn borrowing(&self) -> HashSet<VariableId> {
         let names = self.flows.steps().filter_map(|step| match step {
             Step::Named { name, .. } | Step::NamedResult { name, .. } => Some(*name),
@@ -609,18 +549,11 @@ impl<'a> Modes<'a> {
             .collect()
     }
 
-    /// The places `path` can name, each written from the variable that
-    /// owns the object: through every second name that borrows, and no
-    /// further.
-    // ownership #1
     pub(super) fn owned_places(&self, path: &Path) -> Vec<Source> {
         let borrows = |name| matches!(self.second_name(name), SecondName::Borrow { .. });
         self.flows.sources(path, borrows)
     }
 
-    /// The places `path` can name, each written from a variable that is
-    /// no second name: through every second name, the ones that take
-    /// their object over included.
     pub(super) fn first_places(&self, path: &Path) -> Vec<Source> {
         let is_second_name = |name| !self.named_from(name).is_empty();
         self.flows.sources(path, is_second_name)
@@ -629,7 +562,6 @@ impl<'a> Modes<'a> {
     /// Whether `path` names a parameter or a part of one, under any name,
     /// and nothing that `function` owns. Returning it from `function`
     /// returns a borrow.
-    // ownership #3
     /// Whether a `return` of `path` in `function` gives the caller a
     /// borrow: the path names a parameter or a part of one, and the
     /// function is not `async`, whose result outlasts its call.
@@ -639,11 +571,9 @@ impl<'a> Modes<'a> {
     }
 
     fn is_of_parameter(&self, function: FunctionId, path: &Path) -> bool {
-        // ownership #6
         if self.flows.lent_parameter_in(function, path.root).is_some() {
             return true;
         }
-        // ownership #3
         // An object made for a call is the function's own.
         let mut names = self.names_before(path.root).into_iter();
         if names.any(|name| self.of_made.contains(&name)) {
@@ -654,9 +584,6 @@ impl<'a> Modes<'a> {
         roots.all(|root| self.flows.lent_parameter_in(function, root).is_some())
     }
 
-    /// Whether `name` is the name of a result that can be a part of an
-    /// object made for the call that gives it.
-    // ownership #3
     pub(super) fn is_of_made_object(&self, name: VariableId) -> bool {
         self.of_made.contains(&name)
     }
@@ -672,8 +599,6 @@ impl<'a> Modes<'a> {
         parameters.find_map(|parameter| self.kept.get(&parameter).copied())
     }
 
-    /// What `name`, a `const` declared with a path, is.
-    // ownership #2
     pub(super) fn second_name(&self, name: VariableId) -> SecondName {
         let holds_object = self.types.can_be_object(self.types.variable(name));
         if !holds_object && !self.types.names_entry(name) {
@@ -688,12 +613,8 @@ impl<'a> Modes<'a> {
         }
     }
 
-    /// The variables the places of `name` are written from where it is
-    /// declared, when it is a `const` declared with a path or with a
-    /// borrowed result.
     fn named_from(&self, name: VariableId) -> Vec<VariableId> {
         let result_of = self.flows.named_result_of(name);
-        // ownership #3
         if result_of.is_some_and(|function| !self.types.returns_borrow(function)) {
             return Vec::new();
         }
@@ -718,10 +639,6 @@ impl<'a> Modes<'a> {
         names
     }
 
-    /// `variable`, then the variables it is declared from, as far as a
-    /// move of its object goes: to a name declared with a borrowed result,
-    /// whose object stays where it is.
-    // ownership #3
     fn names_moved_with(&self, variable: VariableId) -> Vec<VariableId> {
         let mut names = vec![variable];
         let mut last = variable;
@@ -734,9 +651,6 @@ impl<'a> Modes<'a> {
         names
     }
 
-    /// The name declared with a borrowed result that `variable` is, or is
-    /// a second name of.
-    // ownership #3
     pub(super) fn borrowed_result_name(&self, variable: VariableId) -> Option<VariableId> {
         let &last = self.names_moved_with(variable).last()?;
         self.flows.named_result_of(last)?;

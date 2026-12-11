@@ -26,7 +26,6 @@ pub struct Shown {
     class: String,
 }
 
-/// One of the values that is open.
 struct Open {
     /// What ends it: `}`, `]` or `)`.
     close: char,
@@ -41,8 +40,6 @@ struct Open {
 }
 
 impl Shown {
-    /// Writes what goes between the value before and the one that comes
-    /// next, in whatever is open.
     fn next(&mut self) {
         let Some(open) = self.open.last_mut() else {
             return;
@@ -59,8 +56,6 @@ impl Shown {
         open.count += 1;
     }
 
-    /// Writes `between` in place of what would go before the value that
-    /// comes next, so that value belongs to the one before it.
     fn join(&mut self, between: &str) {
         self.text.push_str(between);
         if let Some(open) = self.open.last_mut() {
@@ -73,7 +68,6 @@ impl Shown {
         self.text.push_str(value);
     }
 
-    /// Starts a value that `start` opens and `close` ends.
     fn open(&mut self, start: &str, close: char, is_spaced: bool) {
         self.next();
         self.text.push_str(start);
@@ -96,8 +90,6 @@ impl Shown {
     }
 }
 
-/// A field's name as it is written: as it is when it is a plain word, and
-/// as a string when it is not.
 fn name_text(name: &str) -> String {
     let mut letters = name.chars();
     let starts_plain = letters
@@ -110,8 +102,6 @@ fn name_text(name: &str) -> String {
     }
 }
 
-/// A string as it is written inside a value: between `"`, with what would
-/// end it or cannot be seen written as an escape.
 fn quoted(value: &str) -> String {
     let mut text = String::with_capacity(value.len() + 2);
     text.push('"');
@@ -333,7 +323,6 @@ pub(crate) unsafe fn finish(shown: *mut Shown) -> String {
 mod tests {
     use super::{Shown, name_text, quoted};
 
-    // objects #printing
     #[test]
     fn a_value_is_written_as_it_is_in_code_on_one_line() {
         let mut shown = Shown::default();
@@ -355,7 +344,6 @@ mod tests {
         assert_eq!(shown.text, "{ name: \"ada\", tags: [1, 2], empty: {} }");
     }
 
-    // objects #printing
     #[test]
     fn a_string_in_a_value_is_quoted_with_its_escapes() {
         assert_eq!(quoted("plain"), "\"plain\"");
@@ -367,7 +355,6 @@ mod tests {
         assert_eq!(quoted("héllo 😀"), "\"héllo 😀\"");
     }
 
-    // objects #printing
     #[test]
     fn a_name_that_is_not_a_plain_word_is_quoted() {
         assert_eq!(name_text("name"), "name");

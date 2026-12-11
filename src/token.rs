@@ -6,7 +6,6 @@ use crate::source::Span;
 pub(crate) struct Token {
     pub kind: TokenKind,
     pub span: Span,
-    /// A line break sits between the previous token and this one.
     pub newline_before: bool,
 }
 
@@ -25,13 +24,9 @@ pub(crate) enum TokenKind {
 /// its delimiters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TemplatePart {
-    /// `` `text` ``
     Whole,
-    /// `` `text${ ``
     Head,
-    /// `}text${`
     Middle,
-    /// `` }text` ``
     Tail,
 }
 

@@ -6,22 +6,17 @@ use crate::syntax::{BinaryOp, ExprId};
 use super::checker::Checker;
 use super::ty::Type;
 
-/// One side of an operator and its type.
 type Side = (ExprId, Type);
 
 /// A side of a bit operator, kept until every type in its function is
 /// decided.
 pub(super) struct BitOperand {
-    /// The operator as the program has it: `|`, `<<=`.
     op: String,
     side: Side,
-    /// Whether this is the second side of its operator, which is passed
-    /// over when the first side already has an error.
     second: bool,
 }
 
 impl Checker<'_> {
-    /// `&`, `|` and `^`, which take two integers of one type.
     // low-level #integer-arithmetic
     pub(super) fn bit_operator(&mut self, op: &str, left: Side, right: Side) -> Type {
         if !(self.sized(op, left, false) && self.sized(op, right, true)) {
@@ -36,7 +31,6 @@ impl Checker<'_> {
         }
     }
 
-    /// `~`.
     pub(super) fn bit_not(&mut self, operand: Side) -> Type {
         if self.sized("~", operand, false) {
             operand.1
@@ -45,9 +39,6 @@ impl Checker<'_> {
         }
     }
 
-    /// `<<`, `>>` and `>>>`. The left side gives the type; the right side
-    /// is any integer.
-    // low-level #integer-arithmetic
     pub(super) fn shift(&mut self, op: &str, left: Side, right: Side) -> Type {
         let left_fits = self.sized(op, left, false);
         let amount = match self.resolve(right.1) {
@@ -76,8 +67,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a side can be an integer whose size the code names. What
-    /// cannot be told yet is checked by [`Checker::check_bit_operands`].
     pub(super) fn sized(&mut self, op: &str, side: Side, second: bool) -> bool {
         match self.resolve(side.1) {
             Type::Error => false,
@@ -110,9 +99,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic.with_help(help.to_owned()));
     }
 
-    /// Checks the sides of bit operators from `first` on against the types
-    /// they ended up with.
-    // low-level #integer-arithmetic
     pub(super) fn check_bit_operands(&mut self, first: usize) {
         let mut first_side_failed = false;
         for operand in self.unchecked_bit_operands.split_off(first) {

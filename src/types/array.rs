@@ -42,7 +42,6 @@ impl Arrays {
 }
 
 impl Checker<'_> {
-    /// The type of an array whose elements are of the type `element`.
     pub(super) fn array_of(&mut self, element: Type) -> Type {
         match self.resolve(element) {
             Type::Error => Type::Error,
@@ -57,7 +56,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the elements of `ty`, when it is an array type.
     pub(super) fn element_of(&self, ty: Type) -> Option<Type> {
         match self.resolve(ty) {
             Type::Array(array) => Some(self.arrays.element(array)),
@@ -65,9 +63,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the type has an array in a part of it that may be `null`
-    /// or is one of several types. `in_choice` is whether the type itself
-    /// is such a part.
     pub(super) fn array_in_choice(&self, ty: Type, in_choice: bool) -> bool {
         match self.resolve(ty) {
             Type::Array(array) => {
@@ -86,9 +81,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type that an array written at `id` is checked against where
-    /// it is compared with a value of the type `compared`: that type,
-    /// when it is an array, so that `[]` has elements of its type.
     // objects #equality
     pub(super) fn array_compared_with(&self, compared: Type, id: ExprId) -> Option<Type> {
         if !matches!(self.tree.expr(id), Expr::Array(_)) {
@@ -98,7 +90,6 @@ impl Checker<'_> {
         matches!(self.resolve(compared), Type::Array(_)).then_some(compared)
     }
 
-    /// The type written as `T[]`, where `element` is the `T`.
     pub(super) fn array_type(&mut self, element: TypeId) -> Type {
         let span = self.tree.type_span(element);
         let element = match self.written_type(element) {
@@ -111,9 +102,6 @@ impl Checker<'_> {
         self.array_of(element)
     }
 
-    /// The type of `[a, b, c]`, the expression `id`. Where the place it
-    /// goes to takes an array, each element is checked as an element of
-    /// that. Anywhere else the first element says what the array holds.
     pub(super) fn array_written(
         &mut self,
         body: &mut Body,
@@ -175,12 +163,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks `value`, written after `...` in an array that holds
-    /// `holds`, where that is known yet: an array or a view whose
-    /// elements go into the new array. Numbers and strings are copied.
-    /// Objects move, which uses up the array they come from. Gives what
-    /// the new array holds.
-    // types #arrays-map-and-set
     fn spread_into_array(
         &mut self,
         body: &mut Body,
@@ -244,8 +226,6 @@ impl Checker<'_> {
         Some(element)
     }
 
-    /// The type of `object[index]`: the element of an array with that
-    /// number.
     pub(super) fn indexed(
         &mut self,
         body: &mut Body,
@@ -264,7 +244,6 @@ impl Checker<'_> {
         match (element, self.resolve(found)) {
             (Some(element), _) => self.narrowed(body, id, element),
             (None, Type::Error) => Type::Error,
-            // types #strings
             (None, Type::String) => {
                 self.diagnostics.push(
                     Diagnostic::new(
@@ -296,8 +275,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks `index`, written between `[` and `]`: the number of an
-    /// element.
     pub(super) fn array_index(&mut self, body: &mut Body, index: ExprId) {
         let found = self.value(body, index);
         let found = self.resolve(found);
@@ -316,11 +293,8 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `object.name` where `object` is an array of the type
-    /// `ty`: its `length`.
     pub(super) fn array_member(&mut self, ty: Type, name: Name) -> Type {
         let text = self.tree.text(name.symbol);
-        // types #a-part-of-an-array-is-a-view
         if let Type::View(_, ViewKind::Picks) = self.resolve(ty) {
             return self.not_of_lazy_view(name.span, &format!("`{text}`"));
         }
@@ -350,7 +324,6 @@ impl Checker<'_> {
         args: &[Argument],
     ) -> Option<Type> {
         let found = self.exprs.get(&object).copied()?;
-        // types #a-part-of-an-array-is-a-view
         if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
             let call = (id, callee, used);
             return Some(self.lazy_method_call(body, call, (object, name), args));
@@ -392,7 +365,6 @@ impl Checker<'_> {
             if let ("reduce", [_]) = (text, args) {
                 return Some(self.unbuilt(span, "`reduce` with no value to start from"));
             }
-            // types #a-part-of-an-array-is-a-view
             // A method that only reads takes a view, and is given the
             // array as a view of all of it.
             if let Some(writes) = self.receives_view(function) {
@@ -512,11 +484,6 @@ impl Checker<'_> {
         self.diagnostics.len() == before
     }
 
-    /// Reports a call of `sort` or `reverse` on `object`, an array with
-    /// a name, whose value is used: the method changes that array and
-    /// makes no other, so what it gave would be a second name for it.
-    /// Called on an array with no name, it gives that array on.
-    // types #arrays-map-and-set
     fn nothing_given_back(&mut self, object: ExprId, name: Name) -> Type {
         let text = self.tree.text(name.symbol);
         let array = self.path_text(object);
@@ -577,7 +544,6 @@ impl Checker<'_> {
             }
             "includes" | "indexOf" | "lastIndexOf" => {
                 self.library_arguments(body, id, name, &[element], 0, args);
-                // objects #equality
                 if self.function_in(element) {
                     let described = self.described(element);
                     self.diagnostics.push(Diagnostic::new(
@@ -598,7 +564,6 @@ impl Checker<'_> {
                     self.optional(Type::Integer(isize))
                 }
             }
-            // types #a-part-of-an-array-is-a-view
             "slice" => {
                 self.library_arguments(body, id, name, &[number, number], 2, args);
                 self.view_of(array, ViewKind::Reads)
@@ -629,8 +594,6 @@ impl Checker<'_> {
         Some(result)
     }
 
-    /// The class of the library that an object of the type `ty` is made
-    /// from, by its name, with the types it is made for: `Map` or `Set`.
     pub(super) fn collection_of(&self, ty: Type) -> Option<(&str, Vec<Type>)> {
         let Type::Object(object) = self.resolve(ty) else {
             return None;
@@ -647,8 +610,6 @@ impl Checker<'_> {
         (self.tree.library_at(at) == Some("")).then(|| (name, types.clone()))
     }
 
-    /// Whether `id` is a call of a method that searches and gives where
-    /// it found something, or `null`.
     // types #numbers
     pub(super) fn is_search(&self, id: ExprId) -> bool {
         let Expr::Call { callee, .. } = self.tree.expr(id) else {
@@ -667,7 +628,6 @@ impl Checker<'_> {
     /// gives, a number or a position that may be `null`, and the other is
     /// written `-1`: a search that finds nothing gives `null`. Returns
     /// whether that is what is compared.
-    // types #numbers
     pub(super) fn search_compared_with_minus_one(&mut self, left: Side, right: Side) -> bool {
         let is_minus_one = |id: ExprId| match self.tree.expr(id) {
             Expr::Unary {
@@ -712,9 +672,6 @@ impl Checker<'_> {
         true
     }
 
-    /// Checks the head of `for (const name of iterable)`: the loop goes
-    /// through the elements of an array, and the variable is each of
-    /// them in turn.
     pub(super) fn for_of_head(&mut self, body: &mut Body, pattern: PatternId, iterable: ExprId) {
         let found = self.expr(body, iterable);
         let span = self.tree.expr_span(iterable);
@@ -725,7 +682,6 @@ impl Checker<'_> {
         let element = match (self.elements_of(found), self.resolve(found)) {
             (Some(element), _) => element,
             (None, Type::Error) => Type::Error,
-            // types #strings
             (None, found) if self.used_as_string(iterable, found) => Type::String,
             (None, found) => {
                 let described = self.described(found);
@@ -741,7 +697,6 @@ impl Checker<'_> {
                 Type::Error
             }
         };
-        // types #a-part-of-an-array-is-a-view
         if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
             self.lazy_view_gone_through(body, iterable);
         }
@@ -759,9 +714,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `id` is where a `Map` or a `Set` of the library keeps
-    /// its keys, read inside the class itself.
-    // types #arrays-map-and-set
     fn is_keys_of_this(&self, id: ExprId) -> bool {
         let Expr::Member { object, name, .. } = self.tree.expr(id) else {
             return false;
@@ -771,12 +723,6 @@ impl Checker<'_> {
             && self.tree.library_at(name.span.start) == Some("")
     }
 
-    /// Checks the head of `for (pattern of iterable)` where `iterable`
-    /// is a `Map` or a `Set` of `types`. A `Set` is gone through with
-    /// one name, for each value. A `Map` is gone through with two, as
-    /// `[key, value]`: no pair is made, and each names what the `Map`
-    /// keeps, where it keeps it.
-    // types #arrays-map-and-set
     fn collection_gone_through(&mut self, pattern: PatternId, iterable: ExprId, types: &[Type]) {
         let names = match self.tree.pattern(pattern) {
             Pattern::Name(_) => vec![pattern],
@@ -845,8 +791,6 @@ impl Checker<'_> {
         );
     }
 
-    /// The statement `stmt` is `for (... of iterable) inner`: checks it,
-    /// and returns whether the code after it can be reached.
     pub(super) fn for_of(
         &mut self,
         body: &mut Body,

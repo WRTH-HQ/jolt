@@ -11,8 +11,6 @@ use super::table::{Definition, TypeDefinition};
 pub(super) struct Value {
     pub definition: Definition,
     pub span: Span,
-    /// False for a `let` or `const` until the walk has passed its
-    /// declaration.
     pub declared: bool,
 }
 
@@ -20,13 +18,11 @@ pub(super) struct Value {
 struct Scope {
     values: HashMap<Symbol, Value>,
     types: HashMap<Symbol, (TypeDefinition, Span)>,
-    /// The scope that holds a function's parameters.
     starts_function: bool,
 }
 
 pub(super) enum Found {
     Value(Definition),
-    /// Declared further down in the function the name is used in.
     NotYetDeclared(Span),
     Nothing,
 }

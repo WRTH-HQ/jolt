@@ -14,14 +14,11 @@ use super::bug::Bug;
 use super::generator::{Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes `String(args)`: the text of a value.
     pub(super) fn conversion_called(&mut self, args: &[Argument]) -> Built<BasicValueEnum<'ctx>> {
         let first = args.first().expect("the checker asks for an argument");
         self.text_of(first.value)
     }
 
-    /// Writes the call `id` of `parse` on a number type: the number that
-    /// all of a string writes, or `null`.
     pub(super) fn parse_called(
         &mut self,
         id: ExprId,
@@ -101,8 +98,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_select(is_read, some, self.null(optional), "parsed")
     }
 
-    /// Calls a function of the runtime that reads a number from a string,
-    /// and gives what it answers: 1 where it read one.
     fn parse_code(
         &mut self,
         function: FunctionValue<'ctx>,
@@ -115,7 +110,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code.into_int_value())
     }
 
-    /// The text of the value of `id`, as a template string writes it.
     fn text_of(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.used_as(id);
         let value = self.value(id)?;
@@ -220,7 +214,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
-    /// Writes the call of `Number.name(args)`: a question about a number.
     pub(super) fn number_asked(
         &mut self,
         name: Name,
@@ -271,8 +264,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(answer.into())
     }
 
-    /// Writes the call `id` of `object.name(args)`, where `object` is a
-    /// number or a `boolean`: `toString` or `toFixed`.
     pub(super) fn text_method(
         &mut self,
         id: ExprId,

@@ -14,7 +14,6 @@ use crate::types::{Array, Type};
 use super::generator::{Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes the hash of the value of `object`.
     pub(super) fn hash_called(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.used_as(object);
         let value = self.value(object)?;
@@ -23,9 +22,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(hash.into())
     }
 
-    /// Writes whether the values of `left` and `right` are the same key:
-    /// equal as `===` says, or both `NaN`, which equals nothing and is
-    /// one key all the same.
     pub(super) fn same_key_called(
         &mut self,
         left: ExprId,
@@ -51,7 +47,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(same.into())
     }
 
-    /// Writes the hash of `value`, a `ty`.
     pub(super) fn hash_of(
         &mut self,
         ty: Type,
@@ -112,10 +107,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// The code that gives the hash of a run of elements of the type
-    /// `array`: made from how many there are and the hash of each in
-    /// order. It is made once for a type, before its body is written,
-    /// as the code that compares two runs is.
     fn hash_code_of(&mut self, array: Array) -> Built<FunctionValue<'ctx>> {
         if let Some(&code) = self.hash_code.get(&array) {
             return Ok(code);
@@ -159,7 +150,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code)
     }
 
-    /// Calls `function` of the runtime, which gives a hash.
     pub(super) fn hashed(
         &self,
         function: FunctionValue<'ctx>,
@@ -172,8 +162,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(hash.into_int_value())
     }
 
-    /// Writes the hash of `value`, of the optional type `ty`: one number
-    /// for `null`, and another made from the value where there is one.
     fn optional_hash(&mut self, ty: Type, value: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
         let word = self.context.i64_type();
         let function = self.function();

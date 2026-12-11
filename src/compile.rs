@@ -24,10 +24,7 @@ use crate::types::{self, Types};
 /// Why a file did not become a program.
 #[derive(Debug)]
 pub enum BuildError {
-    /// The file has errors.
     Rejected(Vec<Diagnostic>),
-    /// The file is fine and the program could not be written. The text says
-    /// why.
     Failed(String),
 }
 
@@ -58,11 +55,8 @@ pub fn is_test_file(path: &str) -> bool {
     path.ends_with(".test.jolt")
 }
 
-/// Where each part of the text that is read as a whole starts: the file
-/// the program starts in, then its other files, then the library.
 struct Parts {
     file_end: u32,
-    /// The other files of the program, each with where its text starts.
     // projects #modules
     files: Vec<(u32, Arc<SourceFile>)>,
     names: Vec<(String, u32)>,
@@ -70,7 +64,6 @@ struct Parts {
 }
 
 impl Parts {
-    /// Where the text of the library starts.
     fn library_start(&self) -> u32 {
         self.modules
             .first()
@@ -78,9 +71,6 @@ impl Parts {
     }
 }
 
-/// `source` with the other files of its program and the library after
-/// it, and where each part starts. `Err` with what is wrong where a file
-/// the program imports from cannot be read.
 fn whole_program(source: &SourceFile) -> Result<(SourceFile, Parts), Vec<Diagnostic>> {
     let others = modules::of_program(source).map_err(|unread| {
         let file = unread.file.map(Arc::new);
@@ -169,10 +159,6 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
 
 type Checked = (Tree, Names, Types, Ownership, Constants);
 
-/// `diagnostics` as the text of each file shows them. One in another
-/// file of the program is a diagnostic of that file. The file the
-/// program starts in ends at `file_end`, and a place in the library is
-/// not a place in it.
 fn of_files(diagnostics: Vec<Diagnostic>, parts: &Parts) -> Vec<Diagnostic> {
     let library_start = parts.library_start();
     let shown = |diagnostic: Diagnostic| {
@@ -180,7 +166,6 @@ fn of_files(diagnostics: Vec<Diagnostic>, parts: &Parts) -> Vec<Diagnostic> {
         let starts = parts.files.iter().map(|&(start, _)| start);
         let ends = starts.skip(1).chain([library_start]);
         let mut files = parts.files.iter().zip(ends);
-        // projects #modules
         let file = files.find(|&(&(start, _), end)| at >= start && at < end);
         match file {
             Some(((start, file), end)) => diagnostic.in_file(Arc::clone(file), *start, end),
@@ -190,17 +175,13 @@ fn of_files(diagnostics: Vec<Diagnostic>, parts: &Parts) -> Vec<Diagnostic> {
     diagnostics.into_iter().map(shown).collect()
 }
 
-/// Takes `source`, a file with the other `parts` of its program after
-/// it, through every check.
 fn checked(source: &SourceFile, parts: &Parts) -> Result<Checked, Vec<Diagnostic>> {
     let mut parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
     }
     parsed.tree.set_libraries(parts.modules.clone());
-    // projects #modules
     parsed.tree.set_files(parts.names.clone());
-    // projects #tests
     if is_test_file(source.path()) {
         parsed.tree.tests_as_main(parts.file_end);
     }
@@ -253,16 +234,11 @@ fn checked(source: &SourceFile, parts: &Parts) -> Result<Checked, Vec<Diagnostic
     if !ownership.diagnostics.is_empty() {
         return Err(in_order(std::mem::take(&mut ownership.diagnostics)));
     }
-    // projects #modules
     // A constant is worked out by code that has passed every check.
     let constants = evaluate::constants(&parsed.tree, &names, &types)?;
     Ok((parsed.tree, names, types, ownership, constants))
 }
 
-/// `diagnostics` in the order of the places they report, each once: a
-/// function that is copied for the classes it is used with is read once
-/// for each, and what is wrong in it is wrong in every copy.
-// objects #interfaces-with-methods
 fn in_order(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
     diagnostics.dedup_by(|second, first| second.repeats(first));
@@ -281,7 +257,6 @@ fn no_main(source: &SourceFile) -> Diagnostic {
     .with_help("add `function main() { ... }`".to_owned())
 }
 
-/// Makes an empty folder for the files of one build.
 fn scratch_directory() -> Result<PathBuf, String> {
     static BUILDS: AtomicU32 = AtomicU32::new(0);
     let build = BUILDS.fetch_add(1, Ordering::Relaxed);

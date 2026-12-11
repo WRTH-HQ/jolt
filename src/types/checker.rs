@@ -286,9 +286,6 @@ pub struct Types {
     constants: HashMap<VariableId, Option<ExprId>>,
     worked_out: HashSet<VariableId>,
     first_given: HashSet<ExprId>,
-    /// The types that are a `Map` or a `Set` of the library, each with
-    /// whether it is a `Map`.
-    // types #arrays-map-and-set
     collections: HashMap<Object, bool>,
     borrowed_results: HashSet<FunctionId>,
     widened: HashSet<ExprId>,
@@ -304,28 +301,20 @@ pub struct Types {
     class_patterns: HashSet<StmtId>,
     arrays: Arrays,
     effects: Effects,
-    /// The type each function that picks for a lazy view is called as.
     // types #a-part-of-an-array-is-a-view
     lazy_tests: HashMap<ExprId, Callable>,
-    /// Each call that gives the hash of the value it is made on.
-    // types #arrays-map-and-set
     hashes: HashSet<ExprId>,
-    /// Each call that says whether two keys are the same key.
-    // types #arrays-map-and-set
     same_keys: HashSet<ExprId>,
     /// The variables of loops that stand for a key of a `Map` or a value
     /// of a `Set` where the collection keeps it, and the calls that give
     /// a view of them.
-    // types #arrays-map-and-set
     key_names: HashSet<VariableId>,
     key_views: HashSet<ExprId>,
-    /// The variables of the loops that go through a `Map` or a `Set`.
     // ownership #6
     entry_names: HashSet<VariableId>,
     /// Each function passed to `forEach` of a `Map` or a `Set`, with the
     /// argument that passes it and the number of its parameter that is
     /// handed a key.
-    // types #arrays-map-and-set
     key_takers: Vec<(ExprId, FunctionId, usize)>,
     interfaces: Interfaces,
     covered: HashSet<ExprId>,
@@ -391,21 +380,18 @@ impl Types {
 
     /// The type of the object that a shared object of the type `shared`
     /// holds.
-    // concurrency #two-ways-for-tasks-to-exchange-data
     pub fn shared(&self, shared: Shared) -> Type {
         self.shareds.held(shared)
     }
 
     /// The functions that `read` and `update` of a shared object are
     /// passed, each with whether it may change the object.
-    // concurrency #two-ways-for-tasks-to-exchange-data
     pub fn shared_calls(&self) -> &[SharedCall] {
         &self.shared_calls
     }
 
     /// What `receive` gives on a channel of the type `channel`: a value
     /// that goes through it, or `null`.
-    // concurrency #two-ways-for-tasks-to-exchange-data
     pub fn received(&self, channel: Channel) -> Type {
         self.channels.received(channel)
     }
@@ -418,7 +404,6 @@ impl Types {
     }
 
     /// What the functions of a function type take and return.
-    // ownership #6
     pub fn callable(&self, callable: Callable) -> &FunctionType {
         self.callables.get(callable)
     }
@@ -498,21 +483,18 @@ impl Types {
     /// Whether `function` gives its caller the place its result is kept
     /// in: it returns a borrow of an object. A view it returns is a value
     /// of its own, which holds the borrow.
-    // types #a-part-of-an-array-is-a-view
     pub fn returns_place(&self, function: FunctionId) -> bool {
         self.returns_borrow(function) && !matches!(self.result(function), Type::View(..))
     }
 
     /// The type that `test`, the function that picks for a lazy view,
     /// is called as: with an element and its number, for a `boolean`.
-    // types #a-part-of-an-array-is-a-view
     pub fn picks_as(&self, test: ExprId) -> Option<Callable> {
         self.lazy_tests.get(&test).copied()
     }
 
     /// Whether `call` gives the hash of the value it is made on: the
     /// number a `Map` and a `Set` find a key by.
-    // types #arrays-map-and-set
     pub fn is_hash(&self, call: ExprId) -> bool {
         self.hashes.contains(&call)
     }
@@ -521,7 +503,6 @@ impl Types {
     /// key of a `Map` or a value of a `Set`, where the collection keeps
     /// it: a collection finds a key by what it holds, so the key is not
     /// changed there.
-    // types #arrays-map-and-set
     pub fn names_key(&self, variable: VariableId) -> bool {
         self.key_names.contains(&variable)
     }
@@ -530,14 +511,12 @@ impl Types {
     /// `Map` or a `Set`. It names what the collection keeps where it
     /// keeps it, a number or a string as well, so the loop borrows the
     /// collection whatever it holds.
-    // ownership #6
     pub fn names_entry(&self, variable: VariableId) -> bool {
         self.entry_names.contains(&variable)
     }
 
     /// Whether `call` gives a view of the keys of a `Map` or of the
     /// values of a `Set`.
-    // types #arrays-map-and-set
     pub fn gives_keys(&self, call: ExprId) -> bool {
         self.key_views.contains(&call)
     }
@@ -545,7 +524,6 @@ impl Types {
     /// Each function passed to `forEach` of a `Map` or a `Set`: the
     /// argument that passes it, the function, and the number of its
     /// parameter that is handed a key where the collection keeps it.
-    // types #arrays-map-and-set
     pub fn key_takers(&self) -> &[(ExprId, FunctionId, usize)] {
         &self.key_takers
     }
@@ -553,14 +531,12 @@ impl Types {
     /// Whether `call` says whether the value it is made on and the one
     /// it is passed are the same key of a `Map` or a `Set`: equal as
     /// `===` says, or both `NaN`.
-    // types #arrays-map-and-set
     pub fn is_same_key(&self, call: ExprId) -> bool {
         self.same_keys.contains(&call)
     }
 
     /// Whether a value of the type `ty` has an array in it, at any depth
     /// that is kept with the value.
-    // types #a-part-of-an-array-is-a-view
     pub fn holds_array(&self, ty: Type) -> bool {
         match ty {
             Type::Array(_) => true,
@@ -580,7 +556,6 @@ impl Types {
     /// Whether `function` gives its caller a borrow that may be `null`:
     /// the address of the object, or no address. Its result is a `T?`,
     /// and the object is kept as a `T` or as a `T?`.
-    // ownership #3
     pub fn lends_or_null(&self, function: FunctionId) -> bool {
         self.returns_place(function) && matches!(self.result(function), Type::Optional(_))
     }
@@ -613,28 +588,24 @@ impl Types {
     }
 
     /// The class type that the `instanceof` which `expr` is asks about.
-    // objects #classes
     pub fn instance_check(&self, expr: ExprId) -> Option<Type> {
         self.instance_checks.get(&expr).copied()
     }
 
     /// The value that `expr` stands for, when it names a `static` field
     /// of a class. A constant has no place of its own.
-    // objects #classes
     pub fn static_value(&self, expr: ExprId) -> Option<ExprId> {
         self.static_values.get(&expr).copied()
     }
 
     /// Whether `object` is the type of a `Map` of the library, where it is
     /// one of a `Map` or of a `Set`: `None` for any other type.
-    // types #arrays-map-and-set
     pub fn is_map(&self, object: Object) -> Option<bool> {
         self.collections.get(&object).copied()
     }
 
     /// The name of the class whose type is `object`, when it is the type
     /// of a class.
-    // objects #classes
     pub fn class_name(&self, object: Object) -> Option<Symbol> {
         self.classes.name(object)
     }
@@ -642,7 +613,6 @@ impl Types {
     /// Whether `function` is compiled as its copies and not as itself:
     /// one of its parameters takes an object of any class that an
     /// interface with methods fits.
-    // objects #interfaces-with-methods
     pub fn is_copied(&self, function: FunctionId) -> bool {
         let params = self.params.get(&function);
         params.is_some_and(|params| {
@@ -656,20 +626,17 @@ impl Types {
     /// The copies of functions that calls need and the tree does not
     /// have yet: each function, with the types it is to be copied for as
     /// a message writes them.
-    // objects #interfaces-with-methods
     pub fn instances_wanted(&self) -> &[(FunctionId, String)] {
         &self.instances_wanted
     }
 
     /// The type of the elements of an array type.
-    // types #arrays-map-and-set
     pub fn element(&self, array: Array) -> Type {
         self.arrays.element(array)
     }
 
     /// What each call of a method of the library does to its object and
     /// to what it is passed, by what the call names.
-    // types #arrays-map-and-set
     pub fn effects(&self) -> &Effects {
         &self.effects
     }
@@ -677,7 +644,6 @@ impl Types {
     /// The copies of classes that the code needs and the tree does not
     /// have yet: each class, with the types it is to be copied for as a
     /// message writes them.
-    // objects #generics
     pub fn class_instances_wanted(&self) -> &[(StmtId, String)] {
         &self.class_instances_wanted
     }
@@ -685,14 +651,12 @@ impl Types {
     /// Whether the copy of a class that `class` declares is made for a
     /// type parameter of the code around it: it is checked, and no code
     /// is made for it.
-    // objects #generics
     pub fn is_class_pattern(&self, class: StmtId) -> bool {
         self.class_patterns.contains(&class)
     }
 
     /// Each method of a class that stands in for a method of an
     /// interface the class is written to implement.
-    // objects #interfaces-with-methods
     pub fn implemented(&self) -> &[Implemented] {
         &self.implemented
     }
@@ -700,21 +664,18 @@ impl Types {
     /// Whether `assignment`, in a constructor, gives a field that holds
     /// an object with a cleanup its first value: the field holds nothing
     /// to clean up before it.
-    // objects #classes
     pub fn is_first_given(&self, assignment: ExprId) -> bool {
         self.first_given.contains(&assignment)
     }
 
     /// The cleanup of the class whose type is `object`, when it is a
     /// class and has one: the method written `[Symbol.dispose]`.
-    // objects #classes
     pub fn cleanup(&self, object: Object) -> Option<FunctionId> {
         self.classes.cleanup(object)
     }
 
     /// Whether a value of the type is, or holds, an object of a class
     /// with a cleanup.
-    // objects #classes
     pub fn has_cleanup(&self, ty: Type) -> bool {
         cleanup::has_cleanup(
             &self.classes,
@@ -727,7 +688,6 @@ impl Types {
 
     /// The constructor of the class whose type is `object`, when it is a
     /// class and has one.
-    // objects #classes
     pub fn constructor(&self, object: Object) -> Option<FunctionId> {
         self.classes.constructor(object)
     }
@@ -735,7 +695,6 @@ impl Types {
     /// The fields of the class whose type is `object` that have a value
     /// before its constructor runs, each with the value it is written
     /// with: `None` for a field that starts as `null`.
-    // objects #classes
     pub fn fields_given(&self, object: Object) -> &[(Symbol, Start)] {
         self.classes.given(object)
     }
@@ -743,7 +702,6 @@ impl Types {
     /// Whether the result of `call` is a borrow that can be a part of an
     /// object made for the call, which lives until the block the call
     /// stands in ends.
-    // ownership #3
     pub fn borrows_made_object(&self, call: ExprId) -> bool {
         self.borrows_made.contains(&call)
     }
@@ -762,124 +720,62 @@ impl Types {
 pub(super) struct Checker<'t> {
     pub tree: &'t Tree,
     pub names: &'t Names,
-    /// What each function does with its parameters.
     pub flows: &'t Flows,
     signatures: HashMap<FunctionId, Signature>,
-    /// The functions whose bodies have been checked, or are being checked.
     checked: HashSet<FunctionId>,
-    /// The type of each variable whose declaration has been checked.
     pub variables: HashMap<VariableId, Type>,
     pub exprs: HashMap<ExprId, Type>,
     pub decisions: Decisions,
-    /// The value of each whole-number literal.
     pub literals: HashMap<ExprId, i128>,
-    /// The literals not yet checked against the type they ended up with.
     pub unchecked_literals: Vec<ExprId>,
-    /// The operands of `-` not yet checked against the type they ended up
-    /// with.
     pub unchecked_negations: Vec<ExprId>,
-    /// The sides of bit operators not yet checked against the type they
-    /// ended up with.
     pub unchecked_bit_operands: Vec<BitOperand>,
-    /// The type each expression is converted to where it is used.
     pub conversions: HashMap<ExprId, Type>,
-    /// The calls whose value nothing uses, made while the result type of
-    /// the function they call was being found. Their type is that result.
     pub calls_before_result: Vec<(ExprId, FunctionId)>,
-    /// Each function passed where what it returns is used, with the
-    /// argument that passes it.
-    // ownership #6
     pub passed_for_result: Vec<(ExprId, FunctionId)>,
     pub objects: Objects,
     pub enums: Enums,
-    /// The value of each expression that names a member of an enum.
     pub enum_members: HashMap<ExprId, EnumValue>,
     pub optionals: Optionals,
     pub string_sets: StringSets,
     pub unions: Unions,
-    /// The value of each module-level constant, when it has one with no
-    /// error.
     pub constants: HashMap<VariableId, Option<ExprId>>,
-    /// The assignments in constructors that give a field which holds an
-    /// object with a cleanup its first value.
-    // objects #classes
     pub first_given: HashSet<ExprId>,
     /// Whether the constant being checked calls a function or joins
     /// strings, and the constants that do: each has to be worked out
     /// while compiling.
     pub works_out: bool,
     pub worked_out: HashSet<VariableId>,
-    /// What each `&&` and `||` shows, from when it was checked until the
-    /// code around it asks.
     pub shown_by_sides: HashMap<ExprId, Shown>,
-    /// The variables declared without a value.
     pub unset: HashSet<VariableId>,
-    /// For each expression after a `?.` in its chain, the type it has
-    /// when the chain did not stop at a `null`.
     // types #optional
     pub chains: HashMap<ExprId, Type>,
-    /// The type each `type`, `interface` and `enum` declaration stands for. `None`
-    /// while the declaration is being read.
     pub declared: HashMap<StmtId, Option<Type>>,
     pub classes: Classes,
     pub outcomes: Outcomes,
-    /// For each `try`, the type of the error it passes on and the type
-    /// the function returns it as.
-    // errors #try-pass-the-error-up
     pub tried: HashMap<ExprId, (Type, Type)>,
-    /// The method that each call of one runs, by what the call names.
-    // objects #classes
     pub methods_called: Methods,
-    /// `this` where it is the object of the field that an assignment is
-    /// about to set.
-    // objects #classes
     pub set_through: Option<ExprId>,
-    /// The value that each expression which names a `static` field
-    /// stands for.
-    // objects #classes
     pub static_values: HashMap<ExprId, ExprId>,
-    /// The class type that each `instanceof` asks about.
-    // objects #classes
     pub instance_checks: HashMap<ExprId, Type>,
-    /// The parameters of constructors that are written as fields.
-    // objects #classes
     pub property_parameters: HashSet<VariableId>,
-    /// The variables declared with what a search gives, as in
-    /// `const at = items.indexOf(x)`.
     // types #numbers
     pub searched: HashSet<VariableId>,
-    /// The variables that are parameters.
     pub parameters: HashSet<VariableId>,
-    /// For each function whose body has been checked, the first `return`
-    /// that gives a borrow, when one does.
     pub borrowed_results: HashMap<FunctionId, Option<ExprId>>,
-    /// The calls whose result is borrowed from their arguments.
     pub borrowed_calls: HashSet<ExprId>,
-    /// The calls whose result is borrowed and can be a part of an object
-    /// that was made for the call.
-    // ownership #3
     pub borrows_made: HashSet<ExprId>,
-    /// The subject of each `switch` with no `default` whose cases hold
-    /// every value the subject can have.
     pub covered: HashSet<ExprId>,
     /// For each function that calls itself where its result can come
     /// from what it is passed, the first such call: the result is taken
     /// as a borrow there, before the body has shown that it is one.
-    // ownership #3
     pub taken_as_borrowed: HashMap<FunctionId, ExprId>,
-    /// The named objects that a `const` is declared with as a wider type
-    /// than their own, which moves them there.
-    // ownership #1
     pub widened: HashSet<ExprId>,
     pub callables: Callables,
     pub promises: Promises,
     pub channels: Channels,
     pub shareds: Shareds,
-    /// The functions that `read` and `update` of a shared object are
-    /// passed.
     pub shared_calls: Vec<SharedCall>,
-    /// The expressions that give an array of promises where one may be
-    /// used: where it is declared, grown or handed on to be waited for.
     // concurrency #tasks-cannot-outlive-their-owner
     pub promise_arrays_used: HashSet<ExprId>,
     /// The expressions that give a task group where one may be used:
@@ -887,77 +783,39 @@ pub(super) struct Checker<'t> {
     /// `add` or `join`.
     // concurrency #keeping-a-changing-set-of-tasks
     pub task_groups_used: HashSet<ExprId>,
-    /// The calls that an `await` stands before.
     // concurrency #A
     pub awaited_calls: HashSet<ExprId>,
-    /// The types a call passes to a function that is written where the
-    /// call takes one: its parameters may leave their types out.
-    // ownership #6
     pub contextual: HashMap<FunctionId, Vec<Type>>,
-    /// The code that wants the result of each function whose result type
-    /// is not written and comes from there.
     pub wanted_by: HashMap<FunctionId, Span>,
-    // types #arrays-map-and-set
     pub arrays: Arrays,
-    /// What each call of a method of the library does, by what the call
-    /// names.
     pub effects: Effects,
-    /// Each call of `filter`, with the view it picks from and the
-    /// function that picks.
-    // types #a-part-of-an-array-is-a-view
     pub lazy_views: HashMap<ExprId, (ExprId, ExprId)>,
-    /// Each `const` that holds a lazy view, with the function that
-    /// picks for it.
     pub lazy_names: HashMap<VariableId, ExprId>,
-    /// The type each function that picks for a lazy view is called as.
     pub lazy_tests: HashMap<ExprId, Callable>,
-    /// Each call that gives the hash of the value it is made on.
-    // types #arrays-map-and-set
     pub hashes: HashSet<ExprId>,
-    /// Each call that says whether two keys are the same key.
-    // types #arrays-map-and-set
     pub same_keys: HashSet<ExprId>,
     /// The variables of loops that stand for a key of a `Map` or a value
     /// of a `Set` where the collection keeps it, and the calls that give
     /// a view of them.
-    // types #arrays-map-and-set
     pub key_names: HashSet<VariableId>,
     pub key_views: HashSet<ExprId>,
-    /// The variables of the loops that go through a `Map` or a `Set`.
-    // ownership #6
     pub entry_names: HashSet<VariableId>,
     /// Each function passed to `forEach` of a `Map` or a `Set`, with the
     /// argument that passes it and the number of its parameter that is
     /// handed a key.
-    // types #arrays-map-and-set
     pub key_takers: Vec<(ExprId, FunctionId, usize)>,
-    // objects #interfaces-with-methods
     pub interfaces: Interfaces,
-    /// Each class written to implement an interface, with the type of
-    /// the interface and where the class names it.
     pub to_implement: Vec<(StmtId, Object, Span)>,
-    /// Each method of a class that stands in for one of an interface.
     pub implemented: Vec<Implemented>,
-    /// Whether the type being read is that of a parameter that can take
-    /// an object of any class an interface fits.
     pub interface_allowed: bool,
-    /// Whether the type being read is that of a parameter or of a
-    /// `const`, which can hold a view.
-    // types #a-part-of-an-array-is-a-view
     pub view_allowed: bool,
     /// The copies of functions that calls need and the tree does not
     /// have: the function, and the types it is to be copied for, as a
     /// message writes them.
     pub instances_wanted: Vec<(FunctionId, String)>,
-    /// What each type parameter of a function stands for in the function
-    /// as it is written, and the object types that are such types.
-    // objects #generics
     pub type_parameters: HashMap<(Generic, usize), Type>,
     pub parameter_types: HashSet<Object>,
-    /// For each such type, the type its type parameter extends.
     pub extended: HashMap<Object, Object>,
-    /// The interface of the language's own that each type parameter is
-    /// written to extend, by the type that stands for the parameter.
     // objects #built-in-interfaces
     pub promised: HashMap<Object, BuiltIn>,
     /// The type aliases and interfaces with type parameters whose code
@@ -965,16 +823,9 @@ pub(super) struct Checker<'t> {
     /// the types that reading them has given.
     pub types_read: Vec<(StmtId, Vec<Type>)>,
     pub types_made: HashMap<(StmtId, Vec<Type>), Type>,
-    /// The types each copy of a class is made for, one for each of its
-    /// type parameters, by the statement that declares the copy.
     pub bound_classes: HashMap<StmtId, Vec<Type>>,
-    /// For the type of each copy of a class, the class as it is written
-    /// and the types the copy is made for.
     pub class_args: HashMap<Object, (StmtId, Vec<Type>)>,
-    /// The copies of classes that the code needs and the tree does not
-    /// have: the class, and the types it is to be copied for.
     pub class_instances_wanted: Vec<(StmtId, String)>,
-    /// The copies of classes whose members have been checked.
     pub checked_classes: HashSet<StmtId>,
     /// The types each copy of a function is made for, as the calls that
     /// run it have them: one for each type parameter, then one for each
@@ -994,9 +845,7 @@ pub(super) struct Signature {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResultState {
-    /// Not written, and the body has not been checked yet.
     Unknown,
-    /// Not written, and the body is being checked to find it.
     Finding,
     Known(Type),
 }
@@ -1004,11 +853,8 @@ enum ResultState {
 /// A loop or a `switch`: what a `break` leaves.
 pub(super) struct Breakable {
     pub is_loop: bool,
-    /// Whether a `break` leaves it.
     pub left: bool,
-    /// What is known at each `break` that leaves it.
     pub known_where_left: Vec<Known>,
-    /// What is known at each `continue` that starts a loop's next turn.
     pub known_where_continued: Vec<Known>,
 }
 
@@ -1016,23 +862,14 @@ pub(super) struct Breakable {
 pub(super) struct Body {
     /// `None` for the value of a module-level constant.
     pub function: Option<FunctionId>,
-    /// `None` until the first `return` of a function whose result type is
-    /// not written.
     pub result: Option<Type>,
-    /// Where `result` comes from: the written type, or the first `return`.
     pub result_source: Option<Span>,
-    /// The loops and `switch` statements around the current statement,
-    /// the innermost last.
     pub breakables: Vec<Breakable>,
-    /// What the code has shown about its variables and fields at the
-    /// statement being checked.
     pub known: Known,
     pub returns: Returns,
 }
 
 impl Body {
-    /// What the checker knows where a module-level constant gets its
-    /// value, outside every function.
     pub(super) fn of_module() -> Self {
         Self {
             function: None,
@@ -1078,7 +915,6 @@ impl Checker<'_> {
                 declared: false,
                 function,
             } => self.function(*function),
-            // projects #the-standard-library
             // The library declares the functions of the runtime it
             // calls, which have no body to check.
             ItemKind::Function {
@@ -1092,7 +928,6 @@ impl Checker<'_> {
             | ItemKind::Enum { name, .. } => {
                 self.declared_type(stmt, name.span);
             }
-            // objects #classes
             ItemKind::Class(class) => self.class(stmt, class),
             // A `const` is checked with the constants, and a `let` is
             // reported with the names.
@@ -1101,8 +936,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `import`, the statement `stmt`, takes names from a module
-    /// of the library or from another file of the program.
     // projects #the-standard-library, projects #modules
     fn is_from_module(&self, stmt: StmtId, import: &Import) -> bool {
         let source = self.tree.text(import.source);
@@ -1114,8 +947,6 @@ impl Checker<'_> {
         is_named && (is_file || self.tree.libraries().any(|library| library == source))
     }
 
-    /// Reports a declaration the checker does not handle. Uses of its name
-    /// are then left alone.
     pub(super) fn unbuilt_item(&mut self, item: &Item) {
         let (span, what) = match &item.kind {
             // A variable is checked where it is declared.
@@ -1142,8 +973,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Every function whose parameters have their types, with those
-    /// types, in the order the functions are written.
     pub(super) fn parameter_types(&self) -> Vec<(FunctionId, Vec<Type>)> {
         let typed = self.signatures.iter().filter_map(|(&id, signature)| {
             let params = signature.params.clone()?;
@@ -1162,11 +991,6 @@ impl Checker<'_> {
         &self.signatures[&id]
     }
 
-    /// The type of a parameter of `function` that is written as `ty`. A
-    /// function declared in the module can take an object of any class
-    /// that an interface with methods fits, and a copy of one takes the
-    /// class it is made for: `taken_for` counts those parameters.
-    // objects #interfaces-with-methods
     fn parameter_type(&mut self, function: FunctionId, ty: TypeId, taken_for: &mut usize) -> Type {
         let written = self.tree.function(function);
         let is_declared = written.kind == FunctionKind::Declaration && !written.is_async;
@@ -1194,13 +1018,11 @@ impl Checker<'_> {
     fn read_signature(&mut self, id: FunctionId) -> Signature {
         let function = self.tree.function(id);
         let mut handled = true;
-        // objects #generics
         if !self.type_parameters_built(id) {
             handled = false;
         }
 
         let mut params = Vec::new();
-        // objects #interfaces-with-methods
         let mut taken_for = 0;
         for param in &function.params {
             let span = self.tree.pattern_span(param.pattern);
@@ -1219,7 +1041,6 @@ impl Checker<'_> {
             let ty = match (param.ty, param.default) {
                 (Some(ty), _) => self.parameter_type(id, ty, &mut taken_for),
                 (None, Some(default)) => self.type_of_default(span, default),
-                // ownership #6
                 (None, None) => {
                     let contextual = self.contextual.get(&id);
                     let passed = contextual.and_then(|passed| passed.get(params.len()));
@@ -1238,7 +1059,6 @@ impl Checker<'_> {
             } else {
                 ty
             };
-            // types #a-part-of-an-array-is-a-view
             let is_mut = matches!(&param.mode, Some(mode) if mode.node == Mode::Mut);
             let ty = match self.resolve(ty) {
                 Type::View(array, _) if is_mut => Type::View(array, ViewKind::Writes),
@@ -1250,7 +1070,6 @@ impl Checker<'_> {
             }
             // A call may leave the argument out or give `null`, and the
             // default takes its place.
-            // types #optional
             let taken = match param.default {
                 Some(_) => self.optional(ty),
                 None => ty,
@@ -1258,7 +1077,6 @@ impl Checker<'_> {
             params.push(taken);
         }
 
-        // types #arrays-map-and-set
         // In a function of the library, `this` is the array the function
         // is called on, of the type written for it.
         if let (true, Some(receiver), Some(this)) = (
@@ -1266,7 +1084,6 @@ impl Checker<'_> {
             &function.receiver,
             self.names.receiver(id),
         ) {
-            // types #a-part-of-an-array-is-a-view
             self.view_allowed = true;
             let ty = receiver.ty.map_or(Type::Error, |ty| self.place_type(ty));
             self.view_allowed = false;
@@ -1279,13 +1096,11 @@ impl Checker<'_> {
         }
 
         let result = match &function.result {
-            // objects #classes
             None if function.kind == FunctionKind::Constructor => ResultState::Known(Type::Void),
             Some(result) if function.is_async => {
                 ResultState::Known(self.async_result(id, result.ty))
             }
             Some(result) => {
-                // types #a-part-of-an-array-is-a-view
                 let is_name = matches!(self.tree.ty(result.ty), syntax::Type::Name { .. });
                 self.view_allowed = is_name;
                 let found = self.place_type(result.ty);
@@ -1300,8 +1115,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of a parameter that is written with a default and no
-    /// type: the type of the default, when that is a literal.
     // basics #functions
     fn type_of_default(&mut self, span: Span, default: ExprId) -> Type {
         match self.tree.expr(default) {
@@ -1326,9 +1139,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Checks the default of each parameter that has one, as the value a
-    /// variable of the parameter's type is given.
-    // basics #functions
     fn defaults(&mut self, body: &mut Body, id: FunctionId) {
         let tree = self.tree;
         for param in &tree.function(id).params {
@@ -1356,7 +1166,6 @@ impl Checker<'_> {
         }
     }
 
-    // basics #functions
     pub(super) fn parameter_needs_type(&mut self, span: Span) -> Type {
         self.diagnostics.push(
             Diagnostic::new(
@@ -1380,14 +1189,11 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Where a message about a whole function points: its name, or the
-    /// start of its body when it has none.
     pub(super) fn function_span(&self, id: FunctionId) -> Span {
         let function = self.tree.function(id);
         if let Some(name) = function.name {
             return name.span;
         }
-        // objects #classes
         if let Some(named) = self.names.method_span(self.tree, id) {
             return named;
         }
@@ -1414,14 +1220,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks the body of a function, once.
     pub(super) fn function(&mut self, id: FunctionId) {
         self.function_knowing(id, Known::new());
     }
 
-    /// Checks the body of a function, once. `known` is what is known
-    /// where the body starts. The body of an `async` function returns
-    /// what its task gives, and a call of it gives a promise of that.
     pub(super) fn function_knowing(&mut self, id: FunctionId, known: Known) {
         if !self.checked.insert(id) {
             return;
@@ -1474,7 +1276,6 @@ impl Checker<'_> {
                     checker.expr(&mut body, *value);
                     false
                 }
-                // ownership #6
                 FunctionBody::Expr(value) => {
                     checker.returned_value(&mut body, *value);
                     false
@@ -1494,8 +1295,6 @@ impl Checker<'_> {
         self.check_main(id, result);
     }
 
-    /// Runs `check`, then decides every number type it left open and
-    /// checks the literals against the types they ended up with.
     pub(super) fn settled<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
         let first_undecided = self.decisions.count();
         let first_literal = self.unchecked_literals.len();
@@ -1509,9 +1308,6 @@ impl Checker<'_> {
         checked
     }
 
-    /// Gives `id`, a function whose result type is not written and whose
-    /// body is still to be checked, the type that the code at `by` wants
-    /// of it: its body is checked as if that type were written.
     pub(super) fn result_wanted(&mut self, id: FunctionId, wanted: Type, by: Span) {
         self.signature(id);
         if self.tree.function(id).result.is_none() {
@@ -1527,7 +1323,6 @@ impl Checker<'_> {
             .result = result;
     }
 
-    // basics #functions
     fn missing_return(&mut self, body: &Body, block: StmtId, result: Type) {
         let function = body.function.expect("a function's own body");
         let name = self.function_name(function);
@@ -1548,7 +1343,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// The label for the place a function's result type comes from.
     pub(super) fn result_source_label(&mut self, body: &Body, result: Type) -> String {
         let function = body.function.expect("a `return` stands in a function");
         let name = self.function_name(function);
@@ -1570,7 +1364,6 @@ impl Checker<'_> {
         if function.name.map(|name| self.tree.text(name.symbol)) != Some("main") {
             return;
         }
-        // projects #modules
         // The program starts in the `main` of the file it is built from.
         let at = function.name.map(|name| name.span.start);
         if at.is_some_and(|at| self.tree.file_at(at).is_some()) {

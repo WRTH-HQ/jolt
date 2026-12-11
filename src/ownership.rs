@@ -19,8 +19,6 @@ use crate::types::Types;
 
 use modes::Modes;
 
-/// The second names, among `borrowing`, that are declared with what a
-/// call lends where that may be `null`, or with another such name.
 // ownership #3
 fn lent_or_null(
     types: &Types,
@@ -63,20 +61,13 @@ fn lent_or_null(
 /// What the ownership rules say about one file.
 #[derive(Debug, Default)]
 pub struct Ownership {
-    /// Every use of an object that the rules forbid.
     pub diagnostics: Vec<Diagnostic>,
     borrowing: HashSet<VariableId>,
-    /// The expressions that name a variable and hand its object with a
-    /// cleanup on for good.
     // objects #classes
     handed_on: HashSet<ExprId>,
     emptied: HashSet<ExprId>,
     given_up: HashSet<(ExprId, VariableId)>,
-    /// The parameters that their functions keep.
     kept: HashSet<(FunctionId, usize)>,
-    /// The second names declared with what a call lends where that may
-    /// be `null`.
-    // ownership #3
     lent_or_null: HashSet<VariableId>,
 }
 
@@ -91,7 +82,6 @@ impl Ownership {
     /// Whether `name` is a second name for what a call lends, where that
     /// may be `null`: it holds the address of the object, or no address,
     /// and not a place that an optional value is kept in.
-    // ownership #3
     pub fn borrows_or_null(&self, name: VariableId) -> bool {
         self.lent_or_null.contains(&name)
     }
@@ -99,7 +89,6 @@ impl Ownership {
     /// Whether `expr` names a variable whose object, which has a
     /// cleanup, moves on for good there: the variable is done with it and
     /// does not clean it up.
-    // objects #classes
     pub fn hands_on(&self, expr: ExprId) -> bool {
         self.handed_on.contains(&expr)
     }
@@ -107,7 +96,6 @@ impl Ownership {
     /// Whether `expr` names a variable whose object or array moves on
     /// for good there: the variable holds nothing afterwards, so the
     /// object has one holder all along and nothing is counted twice.
-    // ownership #1
     pub fn empties(&self, expr: ExprId) -> bool {
         self.emptied.contains(&expr)
     }
@@ -139,7 +127,6 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     diagnostics.extend(modes.changed_through_read());
     // types #arrays-map-and-set
     diagnostics.extend(modes.keys_changed());
-    // objects #classes
     diagnostics.extend(cleanup::given_away_by_cleanup(tree, names, &modes));
     // objects #interfaces-with-methods
     diagnostics.extend(interfaces::does_more_than_asked(tree, names, &modes));
@@ -165,7 +152,6 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         } else {
             &mut diagnostics
         };
-        // objects #classes
         let moved = cleanup::moved_with_cleanup(tree, names, &modes, &borrowing, of);
         found.extend(moved.diagnostics);
         handed_on.extend(moved.handed_on);
@@ -178,7 +164,6 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         found.extend(calls::changed_by_tasks_of_map(tree, names, &modes, of));
         found.extend(borrows::protected(tree, names, &modes, flow));
     }
-    // objects #interfaces-with-methods
     // What is wrong in a function is wrong in each copy of it, and is
     // reported for the function as it is written.
     for diagnostic in in_copies {

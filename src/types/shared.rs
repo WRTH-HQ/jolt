@@ -17,8 +17,6 @@ use super::ty::{Shared, Type};
 /// object.
 #[derive(Debug, Default)]
 pub struct Shareds {
-    /// The object each holds, and a handle to it that may be `null`:
-    /// what a weak handle gives.
     held: Vec<(Type, Type)>,
     by_held: HashMap<Type, Shared>,
 }
@@ -42,15 +40,11 @@ pub struct SharedCall {
 }
 
 impl Checker<'_> {
-    /// Whether the expression `id`, which has been checked, is a handle
-    /// to a shared object, or a weak one.
     pub(super) fn is_shared(&self, id: ExprId) -> bool {
         let found = self.exprs.get(&id).map(|&found| self.resolve(found));
         matches!(found, Some(Type::Shared(_) | Type::Weak(_)))
     }
 
-    /// The type of a handle to a shared object of the type `held`,
-    /// written at `at`. The object is one that is lent to a function.
     fn shared_of(&mut self, held: Type, at: Span) -> Type {
         let held = self.resolve(held);
         if held == Type::Error {
@@ -85,8 +79,6 @@ impl Checker<'_> {
         Type::Shared(shared)
     }
 
-    /// The type written `Shared<T>` or `Weak<T>`, where `id` is all of
-    /// it.
     pub(super) fn shared_type(&mut self, id: TypeId, is_weak: bool) -> Type {
         let syntax::Type::Name { args, .. } = self.tree.ty(id) else {
             unreachable!("the type of a shared object is written with its name");
@@ -112,8 +104,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `new Shared<T>(args)`, the expression `id`: a handle
-    /// to the object it is passed, which moves into the shared block.
     pub(super) fn shared_made(
         &mut self,
         body: &mut Body,
@@ -214,9 +204,6 @@ impl Checker<'_> {
         Some(result)
     }
 
-    /// The type of `shared.read(args)` or `shared.update(args)`, the
-    /// call `id`: what the function it is passed returns. The function
-    /// is written in the call, and takes the shared object.
     fn shared_reached(
         &mut self,
         body: &mut Body,

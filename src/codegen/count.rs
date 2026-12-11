@@ -9,20 +9,15 @@ use crate::types::Type;
 
 use super::generator::{Built, Generator};
 
-/// Which way a count goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Count {
     OneMore,
     OneFewer,
-    /// The place that owned the value is done with: the cleanups of the
-    /// objects in it run, and then it is one place fewer.
     // objects #classes
     Ended,
 }
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Whether a value of the type is counted or has a counted value
-    /// inside it.
     pub(super) fn holds_counted(&self, ty: Type) -> bool {
         match ty {
             // ownership #6
@@ -49,24 +44,14 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Whether a place that holds a value of the type has something to
-    /// do when it is done with it: a count to lower or a cleanup to run.
     pub(super) fn is_held(&self, ty: Type) -> bool {
         self.holds_counted(ty) || self.types.has_cleanup(ty)
     }
 
-    /// Lets go of `value`, which the place that owned it is done with:
-    /// the cleanup of each object in it runs, and what it holds is freed
-    /// when no other place holds it.
-    // objects #classes
     pub(super) fn end(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(Count::Ended, value, ty)
     }
 
-    /// Lets go of `value`, the value of the expression `id` that nothing
-    /// uses any more. An object that was made there has no other owner,
-    /// and one that has a name was only read.
-    // objects #classes
     pub(super) fn let_go(
         &mut self,
         id: ExprId,
@@ -119,18 +104,14 @@ impl<'ctx> Generator<'ctx, '_> {
         })
     }
 
-    /// Records one more place that holds `value`.
     pub(super) fn retain(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(Count::OneMore, value, ty)
     }
 
-    /// Records one place fewer that holds `value`, which frees it when
-    /// that was the last.
     pub(super) fn release(&mut self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         self.count(Count::OneFewer, value, ty)
     }
 
-    /// Whether `count` has something to do for a value of the type.
     fn counts(&self, count: Count, ty: Type) -> bool {
         self.holds_counted(ty) || (count == Count::Ended && self.types.has_cleanup(ty))
     }
@@ -138,7 +119,6 @@ impl<'ctx> Generator<'ctx, '_> {
     fn count(&mut self, count: Count, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
         match ty {
             Type::Object(object) => {
-                // objects #classes
                 // The cleanup is lent the object, and may change it. Its
                 // fields are let go of as it leaves them.
                 let value = match self.types.cleanup(object).filter(|_| count == Count::Ended) {
@@ -197,7 +177,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder.build_call(change, &[buffer.into()], "")?;
                 Ok(())
             }
-            // concurrency #tasks-cannot-outlive-their-owner
             // Letting go of a promise ends its task where it waits. No
             // second place ever holds one.
             Type::Promise(_) => {
@@ -207,7 +186,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
                 Ok(())
             }
-            // concurrency #two-ways-for-tasks-to-exchange-data
             Type::Channel(_) => {
                 let change = match count {
                     Count::OneMore => self.runtime.channel_retain,
@@ -242,7 +220,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder.build_call(change, &[value.into()], "")?;
                 Ok(())
             }
-            // ownership #6
             Type::Function(_) => {
                 let function = value.into_struct_value();
                 let kept = self.builder.build_extract_value(function, 1, "kept")?;

@@ -5,7 +5,6 @@ use crate::source::{SourceFile, Span};
 use crate::token::{Keyword, PUNCTUATION, Punct, TemplatePart, Token, TokenKind};
 
 pub(crate) struct Lexed {
-    /// Ends with one `Eof` token.
     pub tokens: Vec<Token>,
     pub comments: Vec<Span>,
     pub diagnostics: Vec<Diagnostic>,
@@ -31,8 +30,6 @@ struct Lexer<'s> {
     text: &'s str,
     offset: usize,
     newline_before: bool,
-    /// One entry per `${` that is still open: the number of `{` opened inside
-    /// it and not yet closed.
     open_templates: Vec<u32>,
     lexed: Lexed,
 }
@@ -199,8 +196,6 @@ impl Lexer<'_> {
         self.push(TokenKind::Number, start);
     }
 
-    /// Reads digits and `_` separators. Returns whether there was at least
-    /// one digit and every `_` sat between two digits.
     fn digits(&mut self, is_digit: fn(char) -> bool) -> bool {
         let start = self.offset;
         let length = self
@@ -249,8 +244,6 @@ impl Lexer<'_> {
         self.push(TokenKind::String, start);
     }
 
-    /// Reads template text up to the closing backtick or the next `${`.
-    /// `start` is the offset of the backtick or `}` that opened this piece.
     fn template_text(&mut self, start: usize, starts_template: bool) {
         let ends_template = loop {
             match self.peek() {

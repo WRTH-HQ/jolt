@@ -18,9 +18,7 @@ use super::ty::{Enum, Integer, Type};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EnumValue {
     Number(f64),
-    /// A member of an enum that is stored as an integer type.
     Whole(i128),
-    /// The number that stands for the string.
     String(u32),
 }
 
@@ -28,12 +26,9 @@ pub enum EnumValue {
 struct Members {
     name: Symbol,
     members: Vec<(Symbol, EnumValue)>,
-    /// The type a value is stored as: a `number`, the integer type written
-    /// for the enum, or the set of the strings of the members.
     kept_as: Type,
 }
 
-/// The members of an enum, and the type their values are stored as.
 type Read = (Vec<(Symbol, EnumValue)>, Type);
 
 const UNBUILT_VALUE: &str = "a member of an `enum` with a value that is not a number or a string";
@@ -48,14 +43,10 @@ pub struct Enums {
 }
 
 impl Enums {
-    /// The type a value of the enum is stored as: a `number`, the integer
-    /// type written for it, or the set of the strings of its members.
     pub(super) fn kept_as(&self, of: Enum) -> Type {
         self.enums[of.index()].kept_as
     }
 
-    /// The type a value of the enum is used as where its own value is
-    /// asked for: a `number`, its integer type or a `string`.
     pub(super) fn used_as(&self, of: Enum) -> Type {
         match self.kept_as(of) {
             Type::StringSet(_) => Type::String,
@@ -73,8 +64,6 @@ impl Enums {
 }
 
 impl Checker<'_> {
-    /// The type that the declaration of an enum makes.
-    // types #enums
     pub(super) fn enum_type(
         &mut self,
         name: Name,
@@ -98,8 +87,6 @@ impl Checker<'_> {
         Type::Enum(made)
     }
 
-    /// The members of an enum with no type written, and the type their
-    /// values are stored as.
     fn members_as_written(&mut self, members: &[Placed<EnumMember>]) -> Result<Read, Type> {
         let tree = self.tree;
         let mut held: Vec<(Symbol, EnumValue)> = Vec::new();
@@ -148,9 +135,6 @@ impl Checker<'_> {
         Ok((held, kept_as))
     }
 
-    /// The members of an enum stored as the type written at `stored_as`,
-    /// each a whole number that fits it.
-    // types #enums
     fn whole_members(
         &mut self,
         stored_as: TypeId,
@@ -181,9 +165,6 @@ impl Checker<'_> {
         Ok((held, Type::Integer(integer)))
     }
 
-    /// The error for a member whose value is not a number or a string
-    /// written out: one worked out, as in `1 << 2`, is not built, and any
-    /// other value is not one a member can have.
     fn no_enum_value(&mut self, written: ExprId) -> Type {
         let span = self.tree.expr_span(written);
         let other_literal = matches!(
@@ -202,8 +183,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The integer type written after the name of an enum, with an error
-    /// for any other type.
     fn integer_stored_as(&mut self, written: TypeId) -> Result<Integer, Type> {
         let ty = self.written_type(written);
         let help = match self.resolve(ty) {
@@ -223,8 +202,6 @@ impl Checker<'_> {
         Err(self.stored_as_no_integer(self.tree.type_span(written), label, help))
     }
 
-    /// The error for an enum whose own name is the type written for it, at
-    /// `used`.
     pub(super) fn enum_stored_as_itself(&mut self, used: Span) -> Type {
         self.stored_as_no_integer(used, "this is the `enum` itself".to_owned(), INTEGER_TYPES)
     }
@@ -240,9 +217,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Whether `whole`, the value of the member `name`, fits `integer`,
-    /// with an error when it does not. `written` is the value as it is
-    /// written, for a member that has one.
     fn member_fits(
         &mut self,
         name: Name,
@@ -274,8 +248,6 @@ impl Checker<'_> {
         false
     }
 
-    /// The error for a member of an enum stored as `integer` whose value
-    /// is a string, or a number that is not whole.
     fn member_not_whole(
         &mut self,
         written: ExprId,
@@ -303,9 +275,6 @@ impl Checker<'_> {
         );
     }
 
-    /// The value a member of an enum is written with, when that is a
-    /// number or a string. With `whole`, a number written with digits only
-    /// is read as a whole number.
     fn written_enum_value(&mut self, written: ExprId, whole: bool) -> Option<EnumValue> {
         let tree = self.tree;
         let number = |symbol: Symbol, sign: i8| {
@@ -351,7 +320,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Whether the expression is the name of an enum.
     pub(super) fn is_enum(&self, id: ExprId) -> bool {
         let Some(Definition::Item(stmt)) = self.names.definition(id) else {
             return false;
@@ -362,9 +330,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `id`, which is `object.name` where `object` names an
-    /// enum: the enum, with an error when it has no such member.
-    // types #enums
     pub(super) fn enum_member(&mut self, id: ExprId, object: ExprId, name: Name) -> Type {
         let Some(Definition::Item(stmt)) = self.names.definition(object) else {
             return Type::Error;
@@ -398,9 +363,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Reports `===` or `!==` between a value of an enum and a value that
-    /// is not of an enum. Returns whether it did.
-    // types #enums
     pub(super) fn enum_beside_other_type(&mut self, op: BinaryOp, left: Side, right: Side) -> bool {
         let inside = |ty: Type| self.without_null(self.resolve(ty));
         let (of, other) = match (inside(left.1), inside(right.1)) {
@@ -447,9 +409,6 @@ impl Checker<'_> {
         true
     }
 
-    /// One side of an operator that works on numbers or on strings. A
-    /// value of an enum is used there as the value it stands for.
-    // types #enums
     pub(super) fn enum_as_value(&mut self, side: Side) -> Side {
         let Type::Enum(of) = self.resolve(side.1) else {
             return side;

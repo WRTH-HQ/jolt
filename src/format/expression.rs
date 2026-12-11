@@ -17,21 +17,17 @@ const POSTFIX: u8 = 16;
 const CALL: u8 = 17;
 const PRIMARY: u8 = 18;
 
-/// The fewest calls in a chain like `a.b().c().d()` for it to be laid out
-/// with one call per line when it does not fit on one.
 const CALLS_TO_BREAK_CHAIN: usize = 3;
 
 fn binary_level(op: BinaryOp) -> u8 {
     1 + op.precedence()
 }
 
-/// Whether `a op b op c` is written without brackets for `(a op b) op c`.
 fn chains(op: BinaryOp) -> bool {
     op != BinaryOp::Power && op.precedence() != BinaryOp::COMPARISON
 }
 
 struct ChainLink {
-    /// Whether the link starts with `.name`.
     starts_at_member: bool,
     has_call: bool,
     parts: Vec<Doc>,
@@ -42,8 +38,6 @@ impl<'s> Formatter<'s> {
         self.expr_at(id, ASSIGNMENT)
     }
 
-    /// Lays out an expression that stands where only expressions of `level`
-    /// and above are read without brackets.
     fn expr_at(&mut self, id: ExprId, level: u8) -> Doc {
         if self.level(id) < level {
             self.in_brackets(id)
@@ -58,9 +52,6 @@ impl<'s> Formatter<'s> {
         doc::concat(vec![doc::text("("), inner, doc::text(")")])
     }
 
-    /// How tightly the outermost operator of the expression binds. An
-    /// expression that takes in everything to its right, like an arrow
-    /// function, is at the lowest level.
     fn level(&self, id: ExprId) -> u8 {
         let tree = self.tree;
         match tree.expr(id) {
@@ -91,7 +82,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// The expression that the first token of `id` belongs to.
     fn leftmost(&self, mut id: ExprId) -> &'s Expr {
         let tree = self.tree;
         loop {
@@ -109,14 +99,10 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// Whether the expression starts with `{`, which is read as a block
-    /// where a statement or a function body can start.
     pub(super) fn starts_with_brace(&self, id: ExprId) -> bool {
         matches!(self.leftmost(id), Expr::Object(_))
     }
 
-    /// An expression that is a statement. One that starts like a block or a
-    /// declaration is put in brackets.
     pub(super) fn statement_expr(&mut self, id: ExprId) -> Doc {
         let read_as_statement = match self.leftmost(id) {
             Expr::Object(_) => true,
@@ -130,8 +116,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// The value after an `=`, with the space in front of it. A row of
-    /// binary operators that does not fit moves to the next line whole.
     pub(super) fn assigned(&mut self, id: ExprId) -> Doc {
         match self.tree.expr(id) {
             Expr::Binary { .. } => {
@@ -142,7 +126,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// The condition of an `if` or a loop, with its brackets.
     pub(super) fn condition(&mut self, id: ExprId) -> Doc {
         let inner = match self.tree.expr(id) {
             Expr::Binary { .. } => self.binary(id, false),
@@ -282,8 +265,6 @@ impl<'s> Formatter<'s> {
         doc
     }
 
-    /// `a + b + c`: operators of one precedence in a row, which break
-    /// together. `indented` moves the lines after the first to the right.
     fn binary(&mut self, id: ExprId, indented: bool) -> Doc {
         let tree = self.tree;
         let mut rights = Vec::new();
@@ -416,8 +397,6 @@ impl<'s> Formatter<'s> {
         doc::concat(parts)
     }
 
-    /// What `new` is applied to: a dotted name, or anything else in
-    /// brackets.
     fn new_callee(&mut self, id: ExprId) -> Doc {
         match self.tree.expr(id) {
             Expr::Name(_) | Expr::This => self.expr_bare(id),
@@ -433,8 +412,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// `base.name(args)[index]!`: everything that follows one name or
-    /// literal.
     fn chain(&mut self, id: ExprId) -> Doc {
         let tree = self.tree;
         let mut nodes = Vec::new();
@@ -497,8 +474,6 @@ impl<'s> Formatter<'s> {
         ]))
     }
 
-    /// One `.name`, `[index]`, `(args)` or `!` of a chain, with whether it
-    /// is a `.name` and whether it is a call.
     fn chain_part(&mut self, id: ExprId) -> (Doc, bool, bool) {
         let tree = self.tree;
         match tree.expr(id) {
@@ -545,7 +520,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// `(a, b)`. `inside` is what lies between the brackets in the source.
     pub(super) fn call_arguments(&mut self, args: &'s [Argument], inside: Span) -> Doc {
         if self.keeps_last_argument_open(args, inside) {
             let mut parts = vec![doc::text("(")];
@@ -562,9 +536,6 @@ impl<'s> Formatter<'s> {
         doc::bracketed("(", arguments, ")", false)
     }
 
-    /// Whether the call is laid out as `f(a, {` ... `})`: the last argument
-    /// spreads over lines and the ones before it are short. `inside` is what
-    /// lies between the brackets in the source.
     fn keeps_last_argument_open(&self, args: &[Argument], inside: Span) -> bool {
         let tree = self.tree;
         let Some((last, others)) = args.split_last() else {
@@ -590,8 +561,6 @@ impl<'s> Formatter<'s> {
             && !self.comment_in(Span::new(last_span.end, inside.end))
     }
 
-    /// Whether the expression has brackets of its own to break at, so that
-    /// it can stay on the line of what comes before it.
     pub(super) fn breaks_inside(&self, id: ExprId) -> bool {
         matches!(
             self.tree.expr(id),
@@ -617,7 +586,6 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// Arguments or array elements, without the brackets around them.
     fn arguments(&mut self, args: &'s [Argument], inside: Span) -> Vec<Doc> {
         self.list(
             args,

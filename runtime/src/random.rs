@@ -12,7 +12,6 @@ thread_local! {
     static STATE: Cell<[u64; 2]> = const { Cell::new([0, 0]) };
 }
 
-/// A state that differs each time a program runs.
 fn seed() -> [u64; 2] {
     let fresh = || RandomState::new().build_hasher().finish();
     // The steps below never leave a state of all zeros.
@@ -41,7 +40,6 @@ pub extern "C" fn jolt_random_next() -> f64 {
 mod tests {
     use super::jolt_random_next;
 
-    // types #numbers
     #[test]
     fn a_random_number_stays_below_one_and_changes() {
         let numbers: Vec<f64> = (0..1000).map(|_| jolt_random_next()).collect();

@@ -25,16 +25,12 @@ use super::generator::Generator;
 pub(super) struct Token(LLVMValueRef);
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// The instruction of LLVM called `name`, for the types in `over`
-    /// where it is written for more than one.
     fn coroutine_instruction(&self, name: &str, over: &[BasicTypeEnum]) -> FunctionValue<'ctx> {
         let found = Intrinsic::find(name);
         let declared = found.and_then(|found| found.get_declaration(&self.module, over));
         declared.expect("LLVM has the coroutine instructions")
     }
 
-    /// Calls `function` with `args` where a token is among them or is
-    /// what the call gives.
     fn call_with_token(
         &self,
         function: FunctionValue<'ctx>,
@@ -58,7 +54,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// The token that stands for no token.
     fn no_token(&self) -> LLVMValueRef {
         // SAFETY: the context is live, and a null value of the token type
         // is the token LLVM calls `none`.
@@ -82,7 +77,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Token(self.call_with_token(id, &args))
     }
 
-    /// Whether the coroutine needs a block made for it.
     pub(super) fn coroutine_needs_room(&self, id: Token) -> IntValue<'ctx> {
         let alloc = self.coroutine_instruction("llvm.coro.alloc", &[]);
         let needs = self.call_with_token(alloc, &[id.0]);
@@ -90,7 +84,6 @@ impl<'ctx> Generator<'ctx, '_> {
         unsafe { IntValue::new(needs) }
     }
 
-    /// How many bytes the block of the coroutine has.
     pub(super) fn coroutine_size(&self) -> IntValue<'ctx> {
         let size = self.coroutine_instruction("llvm.coro.size", &[self.size_type.into()]);
         let call = self.builder.build_call(size, &[], "size");
@@ -113,9 +106,6 @@ impl<'ctx> Generator<'ctx, '_> {
         unsafe { PointerValue::new(handle) }
     }
 
-    /// Notes where the coroutine at `handle` goes on from, ahead of the
-    /// stop that comes next: from here on another piece of code may go
-    /// on with it or end it.
     pub(super) fn coroutine_save(&self, handle: PointerValue<'ctx>) -> Token {
         let save = self.coroutine_instruction("llvm.coro.save", &[]);
         Token(self.call_with_token(save, &[handle.as_value_ref()]))
@@ -134,7 +124,6 @@ impl<'ctx> Generator<'ctx, '_> {
         unsafe { IntValue::new(how) }
     }
 
-    /// The block of memory to free for the coroutine at `handle`.
     pub(super) fn coroutine_room(
         &self,
         id: Token,
@@ -159,9 +148,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.call_with_token(end, &args);
     }
 
-    /// Marks `function` as a coroutine for LLVM to split into the code
-    /// that starts it, the code that goes on with it and the code that
-    /// ends it early.
     pub(super) fn mark_coroutine(&self, function: FunctionValue<'ctx>) {
         let kind = inkwell::attributes::Attribute::get_named_enum_kind_id("presplitcoroutine");
         let attribute = self.context.create_enum_attribute(kind, 0);

@@ -2,8 +2,6 @@
 //! Two values that `===` holds equal have one hash. The function is the
 //! same in every run, and no key is kept for it.
 
-/// Spreads the bits of `bits`, so that numbers close to each other land
-/// far apart.
 const fn mixed(mut bits: u64) -> u64 {
     bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);

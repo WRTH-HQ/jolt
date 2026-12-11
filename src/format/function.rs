@@ -9,8 +9,6 @@ use crate::syntax::{
 };
 
 impl<'s> Formatter<'s> {
-    /// A function from its type parameters on. `lower` is an offset after
-    /// the function's name and before its `(`.
     pub(super) fn function_rest(&mut self, function: &'s Function, lower: u32) -> Doc {
         let mut parts = vec![self.type_params(&function.type_params)];
         let lower = self.type_params_end(&function.type_params).unwrap_or(lower);
@@ -24,8 +22,6 @@ impl<'s> Formatter<'s> {
         doc::concat(parts)
     }
 
-    /// `function name() { ... }` or an arrow function, as an expression that
-    /// starts at `start`.
     pub(super) fn function_expression(&mut self, function: &'s Function, start: u32) -> Doc {
         let after_async = if function.is_async {
             start + "async".len() as u32
@@ -49,7 +45,6 @@ impl<'s> Formatter<'s> {
         doc::concat(parts)
     }
 
-    /// An arrow function. `lower` is an offset before its parameters.
     pub(super) fn arrow(&mut self, function: &'s Function, lower: u32) -> Doc {
         let mut parts = Vec::new();
         if function.is_async {
@@ -93,14 +88,10 @@ impl<'s> Formatter<'s> {
         }
     }
 
-    /// `(a: A, b: B)`. `lower` is an offset before the `(` with only
-    /// punctuation between them.
     pub(super) fn params(&mut self, params: &'s [Param], lower: u32) -> Doc {
         self.params_after(&[], params, lower)
     }
 
-    /// As `params`, with `this` before them where a method is written
-    /// with it: `receiver` holds it, or nothing.
     fn params_after(&mut self, receiver: &'s [Param], params: &'s [Param], lower: u32) -> Doc {
         let open = self.find(lower, '(');
         let last = params.last().or(receiver.last());
@@ -205,8 +196,6 @@ impl<'s> Formatter<'s> {
     }
 }
 
-/// The words in front of a field, method or parameter, each followed by a
-/// space.
 pub(super) fn modifiers(modifiers: Modifiers) -> String {
     let mut words = String::new();
     match modifiers.visibility {

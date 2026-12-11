@@ -72,7 +72,6 @@ pub extern "C" fn jolt_math_hypot(x: f64, y: f64) -> f64 {
 mod tests {
     use super::{jolt_math_round, jolt_math_sign};
 
-    // types #numbers
     #[test]
     fn round_goes_up_from_halfway() {
         assert_eq!(jolt_math_round(2.5), 3.0);
@@ -88,7 +87,6 @@ mod tests {
         assert!(jolt_math_round(f64::NAN).is_nan());
     }
 
-    // types #numbers
     #[test]
     fn sign_keeps_zero_and_nan() {
         assert_eq!(jolt_math_sign(-3.5), -1.0);

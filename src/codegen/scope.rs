@@ -15,8 +15,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.scopes.push(Vec::new());
     }
 
-    /// Ends the innermost scope. Code that runs off its end lets go of
-    /// what its variables hold.
     pub(super) fn leave(&mut self) -> Built<()> {
         if !self.ended() {
             self.release_scopes_from(self.scopes.len() - 1)?;
@@ -25,8 +23,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Records that the innermost scope has a new variable, kept at
-    /// `place`, which holds the value it was given.
     pub(super) fn own(&mut self, place: PointerValue<'ctx>, ty: Type) {
         if self.is_held(ty) {
             let scope = self.scopes.last_mut();
@@ -34,15 +30,10 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Lets go of what the variables of every scope from `depth` inwards
-    /// hold, which is what a jump out of those scopes has to do first.
     pub(super) fn release_scopes_from(&mut self, depth: usize) -> Built<()> {
         self.release_scopes(depth, None)
     }
 
-    /// Lets go of what the variables of every scope from `depth` inwards
-    /// hold, apart from the variable kept at `moved`, whose value goes
-    /// somewhere else.
     pub(super) fn release_scopes(
         &mut self,
         depth: usize,
@@ -65,9 +56,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Notes that the variable kept at `place`, which holds a `ty`, has
-    /// an object of its own to clean up. A variable of any other type
-    /// has nothing noted.
     // objects #classes
     pub(super) fn arm(&mut self, place: PointerValue<'ctx>, ty: Type) -> Built<()> {
         if !self.types.has_cleanup(ty) {
@@ -83,10 +71,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Notes that the object of the variable that `id` names has moved
-    /// on for good, where the ownership rules say that it does there:
-    /// its new owner cleans it up.
-    // objects #classes
     pub(super) fn handed_on(&mut self, id: ExprId) -> Built<()> {
         if !self.ownership.hands_on(id) {
             return Ok(());
@@ -105,10 +89,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Lets go of `value`, a `ty` that the variable kept at `place` held
-    /// and is done with. Its cleanups run unless the object has moved on
-    /// to another owner.
-    // objects #classes
     fn end_of(
         &mut self,
         place: PointerValue<'ctx>,
@@ -137,10 +117,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Keeps an object that was made for a call, at `place`, until the
-    /// innermost scope ends: the result of the call can be a part of it.
-    /// The code may get to the end of the scope without having made it.
-    // ownership #3
     pub(super) fn own_once_made(&mut self, place: PointerValue<'ctx>, ty: Type) -> Built<()> {
         if !self.is_held(ty) {
             return Ok(());
@@ -187,8 +163,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Gives a variable that already has a value a new one, and lets go of
-    /// the one from before.
     pub(super) fn replace(
         &mut self,
         place: PointerValue<'ctx>,

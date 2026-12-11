@@ -11,8 +11,6 @@ use super::checker::{Body, Checker};
 use super::ty::Type;
 
 impl Checker<'_> {
-    /// Checks `declarator` when it declares a closure, and says whether it
-    /// does.
     pub(super) fn closure_declared(&mut self, body: &Body, declarator: &Declarator) -> bool {
         let variable = self.names.binding(declarator.pattern);
         let closure = variable.and_then(|variable| self.names.closure(variable));
@@ -33,23 +31,18 @@ impl Checker<'_> {
         true
     }
 
-    /// Checks the body of `function`, a closure written in `body`.
     pub(super) fn closure_checked(&mut self, body: &Body, function: FunctionId) {
         // The closure runs where it is called, after what is checked
         // between here and there may have changed.
         self.function_knowing(function, self.lasting(&body.known));
     }
 
-    /// Reports a closure that is used as a value: `id` names one, and no
-    /// call stands around it.
     pub(super) fn closure_as_value(&mut self, id: ExprId) -> Option<Type> {
         self.names.closure_called(id)?;
         let span = self.tree.expr_span(id);
         Some(self.unbuilt(span, "a closure used as a value"))
     }
 
-    /// Reports a parameter that holds a function and is used as a value:
-    /// `id` names one, and it is neither called nor passed to a call.
     pub(super) fn callback_as_value(&mut self, id: ExprId, variable: VariableId) -> Option<Type> {
         if !self.is_callback(variable) || !self.parameters.contains(&variable) {
             return None;
@@ -58,9 +51,6 @@ impl Checker<'_> {
         Some(self.unbuilt(span, "keeping a function that was passed as an argument"))
     }
 
-    /// The variables declared outside `function`, a closure, that the
-    /// call that names `callee` gives a new value by running it, and those
-    /// whose objects the call changes.
     pub(super) fn changed_by_closure(
         &self,
         callee: ExprId,

@@ -21,8 +21,6 @@ use super::task::Held;
 pub(super) type Passed<'ctx> = (Vec<BasicMetadataValueEnum<'ctx>>, Vec<(usize, Lent<'ctx>)>);
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes the code of an expression. `None` is the value of a call to
-    /// a function that returns nothing.
     pub(super) fn expr(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
         // types #a-part-of-an-array-is-a-view
         if let (Type::Array(_), Type::View(..)) = (self.types.of(id), self.types.used_as(id)) {
@@ -35,8 +33,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(value))
     }
 
-    /// The value of an expression before it is turned into the type it is
-    /// used as.
     pub(super) fn own_value(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
         let span = self.tree.expr_span(id);
         let ty = self.types.of(id);
@@ -122,13 +118,11 @@ impl<'ctx> Generator<'ctx, '_> {
                         }
                         None => self.retain(value, ty)?,
                     }
-                    // objects #classes
                     self.handed_on(id)?;
                     value
                 }
             },
             Expr::Unary { op, operand } => match op {
-                // types #a-part-of-an-array-is-a-view
                 UnaryOp::Mut => match self.types.of(*operand) {
                     Type::Array(_) => self.view_of_all(*operand)?,
                     _ => self.value(*operand)?,
@@ -172,7 +166,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 PostfixOp::NonNull => self.non_null(id, *operand)?,
             },
             Expr::Binary { op, left, right } => match op {
-                // objects #classes
                 BinaryOp::Instanceof => self.instance_of(id, *left)?.into(),
                 BinaryOp::And | BinaryOp::Or => {
                     let left = self.boolean(*left)?;
@@ -220,7 +213,6 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Object(properties) => self.object_literal(id, properties)?,
             // types #enums
             Expr::Member { .. } if self.types.enum_member(id).is_some() => self.enum_member(id),
-            // types #numbers
             Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => {
                 let member = self.names.library_member(self.tree, id);
                 let (object, name) = member.expect("the arm is for a part of the library");
@@ -237,7 +229,6 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Member { object, name, .. } if self.stops_at_null(*object) => {
                 self.optional_member(id, *object, *name)?
             }
-            // objects #classes
             Expr::Member { object, .. } if self.types.methods_called().contains_key(&id) => {
                 let getter = self.types.methods_called()[&id];
                 return self.value_called(id, getter, &[], Some(*object));
@@ -246,7 +237,6 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Member { object, .. } if matches!(self.types.of(*object), Type::Array(_)) => {
                 self.array_length(*object)?
             }
-            // types #a-part-of-an-array-is-a-view
             Expr::Member { object, .. } if matches!(self.types.of(*object), Type::View(..)) => {
                 self.view_length(*object)?
             }
@@ -287,7 +277,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(value))
     }
 
-    /// Writes an expression whose value nothing uses.
     pub(super) fn discard(&mut self, id: ExprId) -> Built<()> {
         if let Expr::Assign { op, target, value } = self.tree.expr(id) {
             self.assign(id, *op, *target, *value)?;
@@ -297,9 +286,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// The value of the module-level constant that `name` names, when it
-    /// names one. A constant has no place of its own: its value is worked
-    /// out where it is used.
     pub(super) fn constant_value(&self, name: ExprId) -> Option<ExprId> {
         match self.names.definition(name) {
             Some(Definition::Variable(variable)) => self.types.constant(variable),
@@ -307,11 +293,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// The value of the module-level constant that `name` names, which
-    /// is declared with `constant`, when it was worked out while
-    /// compiling and is a number, a boolean or a string: it is written
-    /// into the program as it is.
-    // projects #modules
     fn worked_out(
         &mut self,
         name: ExprId,
@@ -353,14 +334,12 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value.expect("the checker accepts only a value here"))
     }
 
-    /// The value of a number of any type as a `number`.
     fn as_number(&mut self, id: ExprId) -> Built<FloatValue<'ctx>> {
         let value = self.value(id)?;
         let ty = self.types.used_as(id);
         Ok(self.widen(value, ty, Type::Number)?.into_float_value())
     }
 
-    /// Writes a condition. An optional object stands for "is not `null`".
     // types #conditions
     pub(super) fn boolean(&mut self, id: ExprId) -> Built<IntValue<'ctx>> {
         if let Type::Optional(_) = self.types.of(id) {
@@ -369,8 +348,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(self.value(id)?.into_int_value())
     }
 
-    /// Writes `++` or `--` on a variable. Returns its value before and
-    /// after.
     fn step(
         &mut self,
         operand: ExprId,
@@ -435,9 +412,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value().into_int_value())
     }
 
-    /// Writes an operator on two values of type `ty` that are already
-    /// worked out. `written` is the operator as the program has it, which
-    /// can be `+=` for `+`.
     fn operator(
         &mut self,
         op: BinaryOp,
@@ -459,7 +433,6 @@ impl<'ctx> Generator<'ctx, '_> {
             let (left, right) = (left.into_int_value(), right.into_int_value());
             return self.integer_operator(op, written, integer, left, right, span);
         }
-        // types #strings
         if ty == Type::StringPos {
             let predicate = match op {
                 BinaryOp::Less => IntPredicate::ULT,
@@ -509,7 +482,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
-    /// Writes a shift of `left`, a `ty`, by the value of `amount`.
     fn shifted(
         &mut self,
         op: BinaryOp,
@@ -528,8 +500,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(shifted.into())
     }
 
-    /// The value of an expression that names a member of an enum.
-    // types #enums
     fn enum_member(&self, id: ExprId) -> BasicValueEnum<'ctx> {
         match self.types.enum_member(id) {
             Some(EnumValue::Number(number)) => self.context.f64_type().const_float(number).into(),
@@ -559,7 +529,6 @@ impl<'ctx> Generator<'ctx, '_> {
         equal: bool,
     ) -> Built<IntValue<'ctx>> {
         match ty {
-            // types #enums
             Type::Enum(of) => self.equal(self.types.kept_as(of), left, right, equal),
             Type::Number | Type::F32 => {
                 // `NaN` is equal to nothing, itself included.
@@ -652,7 +621,6 @@ impl<'ctx> Generator<'ctx, '_> {
         if op == AssignOp::Binary(BinaryOp::NullishOr) {
             return self.assign_if_null(id, target, value);
         }
-        // objects #classes
         // The checker has shown that nothing uses what this gives.
         if let (Some(&setter), Expr::Member { object, .. }) = (
             self.types.methods_called().get(&target),
@@ -703,7 +671,6 @@ impl<'ctx> Generator<'ctx, '_> {
             }
         };
         let stored = self.widen(new, ty, declared)?;
-        // objects #classes
         // A field has nothing to let go of where its constructor gives it
         // its first value.
         if self.types.is_first_given(id) {
@@ -756,7 +723,6 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
         let console = Some(Definition::Global(Global::Console));
         // errors
-        // concurrency #starting-tasks
         if self.names.is_spawn(self.tree, callee) {
             return Ok(Some(self.spawned(id, args)?));
         }
@@ -777,7 +743,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.panic_called(id, args)?;
                 return Ok(None);
             }
-            // types #numbers
             Some(_) => return Ok(Some(self.conversion_called(args)?)),
             None => {}
         }
@@ -803,9 +768,7 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok(None);
         }
         match self.tree.expr(callee) {
-            // ownership #6
             Expr::Call { .. } => self.call_returned(callee, args),
-            // objects #classes
             Expr::Member { .. } if self.names.function_called(callee).is_some() => {
                 let function = self.names.function_called(callee);
                 let function = function.expect("the arm is for a function");
@@ -814,20 +777,17 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::Name(_) => {
                 // objects #interfaces-with-methods
                 let copy = self.types.methods_called().get(&callee).copied();
-                // ownership #6
                 let Some(function) = copy.or_else(|| self.names.function_called(callee)) else {
                     return self.call_passed(callee, args);
                 };
                 self.value_called(id, function, args, None)
             }
-            // types #arrays-map-and-set
             Expr::Member { object, .. } if self.types.is_hash(id) => {
                 Ok(Some(self.hash_called(*object)?))
             }
             Expr::Member { object, .. } if self.types.is_same_key(id) => {
                 Ok(Some(self.same_key_called(*object, args[0].value)?))
             }
-            // concurrency #two-ways-for-tasks-to-exchange-data
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::Channel(_)) =>
             {
@@ -841,29 +801,24 @@ impl<'ctx> Generator<'ctx, '_> {
             {
                 self.shared_method(id, *object, *name, args)
             }
-            // objects #classes
-            // types #arrays-map-and-set
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::Array(_))
                     && !self.types.methods_called().contains_key(&callee) =>
             {
                 self.array_method(id, *object, *name, args)
             }
-            // types #a-part-of-an-array-is-a-view
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::View(..))
                     && !self.types.methods_called().contains_key(&callee) =>
             {
                 self.view_method(id, *object, *name, args)
             }
-            // types #strings
             Expr::Member { object, name, .. }
                 if self.types.used_as(*object) == Type::String
                     && self.tree.text(name.symbol) != "clone" =>
             {
                 Ok(Some(self.string_method(id, *object, *name, args)?))
             }
-            // types #optional
             Expr::Member {
                 object,
                 name,
@@ -871,7 +826,6 @@ impl<'ctx> Generator<'ctx, '_> {
             } if self.tree.text(name.symbol) == "clone" => {
                 Ok(Some(self.cloned_where_present(id, *object)?))
             }
-            // types #numbers
             Expr::Member { object, name, .. }
                 if matches!(self.tree.text(name.symbol), "toString" | "toFixed")
                     && matches!(
@@ -885,7 +839,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 let method = self.types.methods_called()[&callee];
                 let (receiver, args) = self.called_with(callee, args);
                 let given = self.value_called(id, method, &args, receiver)?;
-                // types #arrays-map-and-set
                 // `sort` gives an array with no name on, in order.
                 let sorted = receiver.and_then(|receiver| self.held_arrays.get(&receiver));
                 match (given, sorted, self.types.of(id)) {
@@ -902,16 +855,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.console_log(self.tree.text(name.symbol), args)?;
                 Ok(None)
             }
-            // ownership #1
             // The value of a place is read as a copy that holds its own
             // strings.
             Expr::Member { object, .. } if args.is_empty() => {
                 let value = self.value(*object)?;
-                // types #strings
                 if self.types.of(id) == Type::String {
                     return Ok(Some(self.string_owned(value)?));
                 }
-                // types #arrays-map-and-set
                 Ok(Some(self.copied(value, self.types.of(id))?))
             }
             Expr::Member { object, .. } => {
@@ -927,8 +877,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Writes the call `id` of `function`, a method of `receiver` when
-    /// that is given, and gives its value.
     fn value_called(
         &mut self,
         id: ExprId,
@@ -952,7 +900,6 @@ impl<'ctx> Generator<'ctx, '_> {
         {
             self.given_to_task(*callee, self.names.captures(function))?;
         }
-        // ownership #3
         // The value of a borrowed result is a copy that holds its own
         // strings, as the value of any place is.
         // A borrow that may be `null` is an address, or none.
@@ -973,8 +920,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result)
     }
 
-    /// Writes a call of `function`. Gives what the function returns: its
-    /// value, or the place of a borrowed result.
     pub(super) fn called(
         &mut self,
         function: FunctionId,
@@ -987,7 +932,6 @@ impl<'ctx> Generator<'ctx, '_> {
     /// and what it is passed, where it is passed `args` as it is
     /// written. What goes through a lazy view is called on the view that
     /// picks from, and is passed the function that picks first.
-    // types #a-part-of-an-array-is-a-view
     pub(super) fn called_with(
         &self,
         callee: ExprId,
@@ -1009,16 +953,12 @@ impl<'ctx> Generator<'ctx, '_> {
         (Some(from), args.collect())
     }
 
-    /// As `called`, where `function` is a method called on `receiver`
-    /// when that is given.
-    // objects #classes
     pub(super) fn called_on(
         &mut self,
         function: FunctionId,
         args: &[Argument],
         receiver: Option<ExprId>,
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
-        // concurrency #A
         // A task that is not waited for where it starts goes on without
         // its caller, and holds what it is passed itself.
         let lends_to_task = std::mem::take(&mut self.lends_to_task);
@@ -1044,7 +984,6 @@ impl<'ctx> Generator<'ctx, '_> {
             values.push(place.into());
             lent.push((params.len(), receiver));
         }
-        // ownership #6
         for &variable in self.names.captures(function) {
             values.push(self.variables[&variable].into());
         }
@@ -1058,14 +997,11 @@ impl<'ctx> Generator<'ctx, '_> {
         let call = self
             .builder
             .build_call(self.functions[&function], &values, "")?;
-        // ownership #3
         let borrows = self.types.returns_borrow(function);
         for (param, argument) in lent {
-            // objects #classes
             // What the function keeps is its to clean up from here on.
             if owns || self.ownership.keeps(function, param) {
                 self.hand_over(argument)?;
-                // ownership #1
                 let passed = args.get(param).map(|passed| passed.value);
                 if let Some(passed) = passed.or(on.filter(|_| param == params.len())) {
                     self.emptied_after(passed)?;
@@ -1074,7 +1010,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 // What is lent has a name, and nothing was made for it.
                 self.take_back(argument)?;
             } else if lends_to_task {
-                // concurrency #A
                 // A task that is waited for where it starts borrows what
                 // it is passed until it is done, which is later than its
                 // first stop: the `await` ends the loan.
@@ -1089,10 +1024,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(call.try_as_basic_value().basic())
     }
 
-    /// Lets go of the object of the variable that `id` names, where it
-    /// was passed to a function that keeps it: the function holds it
-    /// now, and the variable holds nothing from here.
-    // ownership #1
     pub(super) fn emptied_after(&mut self, id: ExprId) -> Built<()> {
         if !self.ownership.empties(id) {
             return Ok(());
@@ -1101,9 +1032,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.emptied(place, declared)
     }
 
-    /// Lets go of each of the variables `used` that the task started at
-    /// `at` took along with its function: the task holds what they held.
-    // concurrency #A
     pub(super) fn given_to_task(&mut self, at: ExprId, used: &[VariableId]) -> Built<()> {
         for &variable in used {
             if self.ownership.gives_up(at, variable) {
@@ -1114,8 +1042,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Lets go of what the variable at `place`, a `declared`, holds, and
-    /// leaves it holding nothing.
     fn emptied(&mut self, place: PointerValue<'ctx>, declared: Type) -> Built<()> {
         let Some(nothing) = self.nothing_held(declared)? else {
             return Ok(());
@@ -1128,10 +1054,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes `new callee(args)`, the expression `id`: a call of the
-    /// constructor, or the values the fields are written with when the
-    /// class has none.
-    // objects #classes
     fn new_object(&mut self, id: ExprId, args: &[Argument]) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.of(id);
         let Type::Object(object) = ty else {
@@ -1145,9 +1067,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_load(self.llvm_type(ty), place, "made")
     }
 
-    /// Makes room for an object of the class type `ty` and gives each
-    /// field the value it is written with. Returns the place.
-    // objects #classes
     pub(super) fn made(&mut self, ty: Type) -> Built<PointerValue<'ctx>> {
         let Type::Object(object) = ty else {
             unreachable!("a class declares an object type");
@@ -1182,13 +1101,10 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(place)
     }
 
-    /// What a call gives a function that takes `params` for `args`, and
-    /// the loans to end once the call is over.
     pub(super) fn arguments(&mut self, params: &[Type], args: &[Argument]) -> Built<Passed<'ctx>> {
         let mut values = Vec::new();
         let mut lent = Vec::new();
         for (index, &ty) in params.iter().enumerate() {
-            // types #optional
             let Some(argument) = args.get(index) else {
                 if self.is_lent(ty) {
                     values.push(self.null_place(ty).into());
@@ -1197,7 +1113,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
                 continue;
             };
-            // ownership #6
             let passed = self.names.function_passed(self.tree, argument.value);
             if let (Type::Function(callable), Some(passed)) = (ty, passed) {
                 let function = self.lent_function(passed, callable)?;
@@ -1218,9 +1133,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok((values, lent))
     }
 
-    /// Writes the line of `console.log(args)`, or of the call named
-    /// `method` that writes one as it does.
-    // projects #the-program-entry
     fn console_log(&mut self, method: &str, args: &[Argument]) -> Built<()> {
         // The stream the line goes to, and its level as the runtime
         // takes it: 1 for a line that is always written, and from 2 on
@@ -1284,8 +1196,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Prints one argument of `console.log` to `stream`. What a union
-    /// holds is printed as a value of that type on its own is.
     pub(super) fn log(
         &mut self,
         stream: IntValue<'ctx>,

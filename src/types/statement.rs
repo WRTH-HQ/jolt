@@ -19,11 +19,9 @@ use super::string_set::quoted;
 use super::ty::Type;
 use crate::path::Path;
 
-/// What a `case` written as a literal holds.
 #[derive(PartialEq)]
 enum CaseValue {
     Whole(i128),
-    /// The bits of a number that is not whole.
     Fraction(u64),
     String(String),
     Boolean(bool),
@@ -31,7 +29,6 @@ enum CaseValue {
 }
 
 impl CaseValue {
-    /// `1.0` and `1` are one value, and so are `0` and `-0`.
     fn of_number(value: f64) -> Self {
         let whole = value as i128;
         if whole as f64 == value {
@@ -43,7 +40,6 @@ impl CaseValue {
 }
 
 impl Checker<'_> {
-    /// Checks a statement. Returns whether the statement after it can run.
     pub(super) fn stmt(&mut self, body: &mut Body, id: StmtId) -> bool {
         let span = self.tree.stmt_span(id);
         match self.tree.stmt(id) {
@@ -216,16 +212,12 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports a statement the checker does not handle, at its first word.
     fn unbuilt_statement(&mut self, span: Span, word: &str, what: &str) -> bool {
         let word_span = Span::new(span.start, span.start + word.len() as u32);
         self.unbuilt(word_span, what);
         true
     }
 
-    /// Checks the body of a loop. Returns whether its end is reached, and
-    /// what was noted of the ways that leave it and that start its next
-    /// turn.
     pub(super) fn loop_body(&mut self, body: &mut Body, inner: StmtId) -> (bool, Breakable) {
         body.breakables.push(Breakable {
             is_loop: true,
@@ -237,9 +229,6 @@ impl Checker<'_> {
         (ends, body.breakables.pop().expect("pushed above"))
     }
 
-    /// Sets what is known after a loop: `known`, which the loop cannot
-    /// change, and what is known on every one of the `ways_out` of it,
-    /// each a `break` or the condition being false.
     // types #optional
     pub(super) fn after_loop(body: &mut Body, known: Known, ways_out: Vec<Known>) {
         body.known = known;
@@ -277,7 +266,6 @@ impl Checker<'_> {
         ));
     }
 
-    /// Checks a `switch`. Returns whether the statement after it can run.
     // basics #switch
     fn switch(&mut self, body: &mut Body, subject: ExprId, cases: &[Case]) -> bool {
         let tree = self.tree;
@@ -315,7 +303,6 @@ impl Checker<'_> {
                     if fits {
                         self.check_case_is_new(test, &mut values);
                     }
-                    // types #optional, types #union-types
                     if !runs_off_end {
                         shown = self.shown_by_case(subject, test, &tests).when_true;
                     }
@@ -434,9 +421,6 @@ impl Checker<'_> {
         true
     }
 
-    /// Reports a `case` whose literal an earlier case of the `switch`
-    /// holds, and remembers the literal of any other.
-    // basics #switch
     fn check_case_is_new(&mut self, test: ExprId, values: &mut Vec<(CaseValue, Span)>) {
         let Some(value) = self.case_value(test) else {
             return;
@@ -457,13 +441,11 @@ impl Checker<'_> {
         );
     }
 
-    /// The value of a `case` that is written as a literal.
     fn case_value(&self, test: ExprId) -> Option<CaseValue> {
         let tree = self.tree;
         if let Some(&whole) = self.literals.get(&test) {
             return Some(CaseValue::Whole(whole));
         }
-        // types #enums
         match self.enum_members.get(&test) {
             Some(&EnumValue::Number(number)) => return Some(CaseValue::of_number(number)),
             Some(&EnumValue::Whole(whole)) => return Some(CaseValue::Whole(whole)),
@@ -496,7 +478,6 @@ impl Checker<'_> {
         }
     }
 
-    // basics #switch
     fn second_default(&mut self, span: Span, first: Span) {
         self.diagnostics.push(
             Diagnostic::new(
@@ -557,7 +538,6 @@ impl Checker<'_> {
             Some(variable) if kind == VariableKind::Const && body.function.is_some() => {
                 Taker::Constant(variable)
             }
-            // ownership #1
             // A name that can be given another object owns the one it
             // has, as a variable that is assigned does.
             _ if body.function.is_some() => Taker::Place,
@@ -636,7 +616,6 @@ impl Checker<'_> {
                 );
                 Type::Error
             }
-            // basics #variables
             (Some((written, _)), None) => {
                 // objects #classes
                 let what = "a variable for an object with a cleanup that is declared with no value";
@@ -667,14 +646,12 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks `value` as what a function written `=> value` returns.
     pub(super) fn returned_value(&mut self, body: &mut Body, value: ExprId) {
         self.returned(body, self.tree.expr_span(value), Some(value));
     }
 
     // basics #functions
     fn returned(&mut self, body: &mut Body, span: Span, value: Option<ExprId>) {
-        // objects #classes
         self.constructor_ends(body, span);
         let tree = self.tree;
         let function = body.function.expect("a `return` stands in a function");
@@ -685,7 +662,6 @@ impl Checker<'_> {
             .map(|(source, result)| (source, self.result_source_label(body, result)));
         match (body.result, value) {
             (None, Some(value)) => {
-                // ownership #6
                 let ty = match self.function_to_keep(body, value, None) {
                     Some(found) => found,
                     None => self.expr(body, value),
@@ -731,7 +707,6 @@ impl Checker<'_> {
                 let because = |described: &str| {
                     source.unwrap_or((span, format!("{name} returns {described}")))
                 };
-                // ownership #6
                 let fits = match self.function_to_keep(body, value, Some(expected)) {
                     Some(found) => self.expect_found(value, found, expected, because),
                     None => self.expect(body, value, expected, because),

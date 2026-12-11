@@ -15,8 +15,6 @@ use super::ty::{Channel, Type};
 /// through it.
 #[derive(Debug, Default)]
 pub struct Channels {
-    /// What goes through each, and what `receive` gives of it: that
-    /// type or `null`.
     sent: Vec<(Type, Type)>,
     by_sent: HashMap<Type, Channel>,
 }
@@ -42,13 +40,11 @@ impl Channels {
 }
 
 impl Checker<'_> {
-    /// Whether the expression `id`, which has been checked, is a channel.
     pub(super) fn is_channel(&self, id: ExprId) -> bool {
         let found = self.exprs.get(&id).map(|&found| self.resolve(found));
         matches!(found, Some(Type::Channel(_)))
     }
 
-    /// The type written `Channel<T>`, where `id` is all of it.
     pub(super) fn channel_type(&mut self, id: TypeId) -> Type {
         let syntax::Type::Name { args, .. } = self.tree.ty(id) else {
             unreachable!("a channel type is written with its name");
@@ -71,10 +67,6 @@ impl Checker<'_> {
         self.channel_of(sent, sent_span)
     }
 
-    /// The type of a channel that values of the type `sent`, written at
-    /// `at`, go through. `receive` gives `null` once the channel is
-    /// closed and empty, so a value that may be `null` itself cannot be
-    /// told from that, and a value that only borrows cannot be sent.
     fn channel_of(&mut self, sent: Type, at: crate::source::Span) -> Type {
         match self.resolve(sent) {
             Type::Error => Type::Error,
@@ -109,9 +101,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `new Channel<T>(args)`, the expression `id`: a
-    /// channel that holds as many values as it is passed, and one where
-    /// it is passed nothing.
     pub(super) fn channel_made(
         &mut self,
         body: &mut Body,
@@ -215,9 +204,6 @@ impl Checker<'_> {
         Some(result)
     }
 
-    /// Checks the head of `for await (pattern of iterable)`: it goes
-    /// through the values a channel gives until the channel is closed
-    /// and empty, and each value is the loop's own.
     pub(super) fn for_await_head(&mut self, body: &mut Body, pattern: PatternId, iterable: ExprId) {
         let found = self.expr(body, iterable);
         let sent = match self.resolve(found) {
@@ -247,8 +233,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks `for await (pattern of iterable) inner`, the statement
-    /// `stmt`.
     pub(super) fn for_await(
         &mut self,
         body: &mut Body,

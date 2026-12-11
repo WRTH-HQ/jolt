@@ -12,7 +12,6 @@ use super::ty::{Integer, Type};
 
 /// The number type that the name `text` stands for where it is written
 /// as a value, as `i32` is in `i32.parse(text)`.
-// types #numbers
 pub fn number_type_named(text: &str) -> Option<Type> {
     match text {
         "number" | "f64" => Some(Type::Number),
@@ -68,8 +67,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports the name of the number type `text`, or a part of it, used
-    /// at `span` as a value: only a call of its `parse` is one.
     pub(super) fn type_as_value(&mut self, span: Span, text: &str) -> Type {
         self.diagnostics.push(
             Diagnostic::new(
@@ -121,8 +118,6 @@ impl Checker<'_> {
         self.optional(target)
     }
 
-    /// The type of the call `id` of `Number.name(args)`: a question about
-    /// a number.
     pub(super) fn number_asked(
         &mut self,
         body: &mut Body,

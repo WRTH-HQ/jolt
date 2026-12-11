@@ -24,7 +24,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// The type an optional type `ty` adds `null` to.
     pub(super) fn inner(&self, ty: Type) -> Type {
         let Type::Optional(optional) = ty else {
             unreachable!("the checker accepts only an optional value here");
@@ -32,7 +31,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.types.inner(optional)
     }
 
-    /// `null` as a value of the type `ty`.
     pub(super) fn null(&self, ty: Type) -> BasicValueEnum<'ctx> {
         self.llvm_type(ty).const_zero()
     }
@@ -50,7 +48,6 @@ impl<'ctx> Generator<'ctx, '_> {
         null.as_pointer_value()
     }
 
-    /// `value` as a value of the optional type `ty`.
     pub(super) fn some(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -66,7 +63,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(filled.into_struct_value().into())
     }
 
-    /// Whether `value`, of the optional type `ty`, is not `null`.
     pub(super) fn is_present(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -82,8 +78,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(first.into_int_value())
     }
 
-    /// The value inside `value`, of the optional type `ty`, which is not
-    /// `null`.
     pub(super) fn unwrapped(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -96,8 +90,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_extract_value(value.into_struct_value(), 1, "inside")
     }
 
-    /// `value`, read from a place declared as `declared`, as the type `ty`
-    /// that the checker has shown it to have there.
     pub(super) fn narrowed(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -127,8 +119,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Where the value of type `ty` is, inside a place declared as
-    /// `declared`.
     pub(super) fn narrowed_place(
         &self,
         place: PointerValue<'ctx>,
@@ -149,7 +139,6 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             _ => (place, declared),
         };
-        // types #union-types
         match (inside, ty) {
             _ if inside == ty => Ok(place),
             (Type::StringSet(_), Type::StringSet(_)) => Ok(place),
@@ -157,11 +146,7 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Whether the optional value of an expression is not `null`. A value
-    /// that has a place is looked at where it is, and not held.
-    // types #optional
     pub(super) fn present(&mut self, id: ExprId) -> Built<IntValue<'ctx>> {
-        // ownership #3
         if self.is_lent_or_null(id) && matches!(self.types.of(id), Type::Optional(_)) {
             let address = self.lent_address(id)?;
             return self.has_object(address);
@@ -182,8 +167,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(present)
     }
 
-    /// The side of `===` or `!==` that is compared with a `null` written
-    /// on the other side.
     pub(super) fn compared_with_null(&self, left: ExprId, right: ExprId) -> Option<ExprId> {
         let is_optional = |id| matches!(self.types.of(id), Type::Optional(_));
         match (self.tree.expr(left), self.tree.expr(right)) {
@@ -193,8 +176,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Writes `value === null`, or `value !== null` for [`BinaryOp::NotEqual`].
-    // types #optional
     pub(super) fn is_null(&mut self, op: BinaryOp, value: ExprId) -> Built<IntValue<'ctx>> {
         let present = self.present(value)?;
         if op == BinaryOp::NotEqual {
@@ -204,14 +185,12 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Stops the program unless `present`, at the `!` that ends `span`.
     pub(super) fn guard_present(&mut self, present: IntValue<'ctx>, span: Span) -> Built<()> {
         let mark = Span::new(span.end.saturating_sub(1), span.end);
         self.guard(present, Bug::NullValue, mark, "`!` was given `null`")
     }
 
     /// Writes `operand!`: the value inside, held by the caller.
-    // types #optional
     pub(super) fn non_null(&mut self, id: ExprId, operand: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.used_as(operand);
         let value = self.value(operand)?;
@@ -220,8 +199,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.unwrapped(value, ty)
     }
 
-    /// Where the value inside `operand!` is kept, for an `operand` kept at
-    /// `place`.
     pub(super) fn non_null_place(
         &mut self,
         id: ExprId,
@@ -239,7 +216,6 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Writes `left ?? right`. The right side runs only when the left one
     /// is `null`.
-    // types #optional
     pub(super) fn nullish_or(
         &mut self,
         id: ExprId,
@@ -275,7 +251,6 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Writes `target ??= value`, and gives what the target holds after
     /// it. The value is worked out, and stored, only when the target holds
     /// `null`.
-    // types #optional
     pub(super) fn assign_if_null(
         &mut self,
         id: ExprId,
@@ -313,9 +288,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value())
     }
 
-    /// Writes `object?.clone()`, the expression `id`: a copy of the
-    /// object, or `null` when there is no object.
-    // types #optional
     pub(super) fn cloned_where_present(
         &mut self,
         id: ExprId,
@@ -349,9 +321,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(copy.as_basic_value())
     }
 
-    /// Writes `object?.name`: the field, or `null` when there is no
-    /// object.
-    // types #optional
     pub(super) fn optional_member(
         &mut self,
         id: ExprId,
@@ -391,9 +360,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value())
     }
 
-    /// Whether two values of the optional type `ty` are both `null`, or
-    /// both there and equal.
-    // types #optional
     pub(super) fn optionals_equal(
         &mut self,
         ty: Type,
@@ -431,9 +397,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value().into_int_value())
     }
 
-    /// `value`, of the optional type `from`, as the optional type `to`,
-    /// which holds every value that `from` does.
-    // types #optional
     pub(super) fn widen_optional(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -461,8 +424,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value())
     }
 
-    /// Runs `then` on the value inside `value`, of the optional type `ty`,
-    /// when it is not `null`.
     pub(super) fn when_present(
         &mut self,
         value: BasicValueEnum<'ctx>,

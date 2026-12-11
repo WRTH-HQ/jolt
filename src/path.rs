@@ -54,7 +54,6 @@ impl Path {
             // objects #classes
             // A member that runs a getter gives a value, and names no place.
             Expr::Member { .. } if calls.contains_key(&id) => None,
-            // objects #classes
             Expr::Name(_) | Expr::This => match names.definition(id) {
                 Some(Definition::Variable(variable)) => Some(Self::variable(variable)),
                 _ => None,
@@ -68,7 +67,6 @@ impl Path {
                 path.fields.push(name.symbol);
                 Some(path)
             }
-            // types #arrays-map-and-set
             // Every element of an array is one place: which element an
             // expression names is known only when the program runs.
             Expr::Index {
@@ -143,7 +141,6 @@ impl Path {
                 path.fields.push(name.symbol);
                 Some(path)
             }
-            // types #arrays-map-and-set
             Expr::Index {
                 object,
                 optional: false,

@@ -20,13 +20,9 @@ use super::ty::{Object, Type};
 // objects #built-in-interfaces
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BuiltIn {
-    /// Two values are compared with `===`.
     Equatable,
-    /// Two values are put in order with `<` and `>`, and compared.
     Comparable,
-    /// A value is copied with `.clone()`.
     Clone,
-    /// A value is the key of a `Map` or a value of a `Set`.
     Hashable,
 }
 
@@ -50,16 +46,12 @@ impl BuiltIn {
         }
     }
 
-    /// Whether a type that has this can be compared with `===`.
     fn compares(self) -> bool {
         matches!(self, Self::Equatable | Self::Comparable | Self::Hashable)
     }
 }
 
 impl Checker<'_> {
-    /// The interface of the language's own that `constraint`, written
-    /// after `extends`, names.
-    // objects #built-in-interfaces
     pub(super) fn built_in(&self, constraint: TypeId) -> Option<BuiltIn> {
         match self.tree.ty(constraint) {
             syntax::Type::Name { path, args } if args.is_empty() => match &path[..] {
@@ -70,10 +62,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The interface of the language's own that `ty` is promised to
-    /// have, where it is what a type parameter stands for in the code
-    /// as it is written.
-    // objects #built-in-interfaces
     pub(super) fn promised_of(&self, ty: Type) -> Option<BuiltIn> {
         match self.resolve(ty) {
             Type::Object(object) => self.promised.get(&object).copied(),
@@ -81,10 +69,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `ty` is what a type parameter stands for in the code as
-    /// it is written, with nothing that says two values of it are
-    /// compared with `===`.
-    // objects #built-in-interfaces
     pub(super) fn is_not_compared(&self, ty: Type) -> bool {
         match self.resolve(ty) {
             Type::Object(object) if self.is_type_parameter(object) => {
@@ -94,18 +78,11 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether both of `types` are one type parameter that extends
-    /// `Comparable`, so that `<` and `>` put two values of it in order.
-    // objects #built-in-interfaces
     pub(super) fn are_ordered(&self, types: (Type, Type)) -> bool {
         let (left, right) = (self.resolve(types.0), self.resolve(types.1));
         left == right && self.promised_of(left) == Some(BuiltIn::Comparable)
     }
 
-    /// Whether `ty` is what a type parameter stands for in the code as
-    /// it is written, with nothing that says a value of it is copied
-    /// with `.clone()`.
-    // objects #built-in-interfaces
     pub(super) fn is_not_cloned(&self, ty: Type) -> bool {
         match self.resolve(ty) {
             Type::Object(object) if self.is_type_parameter(object) => {
@@ -115,9 +92,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Why a value of the type `to` does not have `asked`, an interface
-    /// of the language's own. `None` where it has it.
-    // objects #built-in-interfaces
     fn lacks_built_in(&self, to: Type, asked: BuiltIn) -> Option<&'static str> {
         // A type parameter has what it is written to extend.
         if let Some(promised) = self.promised_of(to) {
@@ -148,7 +122,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type parameters that `of` is written with.
     fn type_params_of(&self, of: Generic) -> &[TypeParam] {
         match of {
             Generic::Function(function) => &self.tree.function(function).type_params,
@@ -164,7 +137,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What a message calls `of`.
     fn generic_name(&self, of: Generic) -> String {
         match of {
             Generic::Function(function) => self.function_name(function),
@@ -210,7 +182,6 @@ impl Checker<'_> {
             return known;
         }
         let written = self.type_params_of(of)[index].clone();
-        // objects #built-in-interfaces
         let promised = written
             .constraint
             .and_then(|constraint| self.built_in(constraint));
@@ -253,13 +224,9 @@ impl Checker<'_> {
         Type::Object(object)
     }
 
-    /// Reports a type parameter of `function` that the call `id` uses
-    /// with a type that lacks what the parameter extends. `bound` is what
-    /// each stands for in the call. Returns whether every one fits.
     fn extended_types_fit(&mut self, id: ExprId, of: Generic, bound: &[(Object, Type)]) -> bool {
         let mut fits = true;
         for &(parameter, to) in bound {
-            // objects #built-in-interfaces
             if let Some(&asked) = self.promised.get(&parameter) {
                 fits &= self.has_built_in(id, of, (parameter, to), asked);
                 continue;
@@ -303,10 +270,6 @@ impl Checker<'_> {
         fits
     }
 
-    /// Reports the call `id` of `of` where it uses `parameter`, a type
-    /// parameter that extends `asked`, with the type `to` that does not
-    /// have it. Returns whether the type has it.
-    // objects #built-in-interfaces
     fn has_built_in(
         &mut self,
         id: ExprId,
@@ -340,10 +303,6 @@ impl Checker<'_> {
         false
     }
 
-    /// Checks the types that the class `class` is written with at
-    /// `span`, as in `Map<Key, string>`, against what its type
-    /// parameters extend.
-    // objects #built-in-interfaces
     pub(super) fn class_types_fit(&mut self, class: StmtId, types: &[Type], span: Span) -> bool {
         let of = Generic::Class(class);
         let mut fits = true;
@@ -380,14 +339,10 @@ impl Checker<'_> {
         fits
     }
 
-    /// Whether `object` is what a type parameter stands for in a function
-    /// as it is written.
     pub(super) fn is_type_parameter(&self, object: Object) -> bool {
         self.parameter_types.contains(&object)
     }
 
-    /// Reports how the type parameters of `function` are written, where
-    /// that is not built. Returns whether all of it is.
     pub(super) fn type_parameters_built(&mut self, function: FunctionId) -> bool {
         let written = self.tree.function(function);
         let Some(first) = written.type_params.first() else {
@@ -410,8 +365,6 @@ impl Checker<'_> {
         built
     }
 
-    /// Whether a type parameter of a function as it is written is a
-    /// part of the type.
     pub(super) fn mentions_type_parameter(&self, ty: Type) -> bool {
         match self.resolve(ty) {
             Type::Object(object) => {
@@ -520,10 +473,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What the array that the call `id` is made on says about the type
-    /// parameters of `of`, where that is a function of the library called
-    /// as a method of an array: the type its elements have.
-    // types #arrays-map-and-set
     fn bound_by_array(&mut self, id: ExprId, of: Generic) -> Vec<(Object, Type)> {
         let Generic::Function(function) = of else {
             return Vec::new();
@@ -579,7 +528,6 @@ impl Checker<'_> {
             _ => Vec::new(),
         };
         let name = self.generic_name(of);
-        // types #arrays-map-and-set
         // The array a method is called on says what the type of its
         // elements is, and the call writes the other types.
         let mut bound = self.bound_by_array(id, of);
@@ -624,9 +572,7 @@ impl Checker<'_> {
                 Type::Optional(optional) => (self.optionals.inner(optional), true),
                 param => (param, false),
             };
-            // types #arrays-map-and-set
             // An array says what the type parameter its elements have is.
-            // types #a-part-of-an-array-is-a-view
             // So does a view, where a view is asked for.
             if let Type::Array(array) | Type::View(array, _) = asked {
                 let takes_view = matches!(asked, Type::View(..));
@@ -798,7 +744,6 @@ impl Checker<'_> {
             (of, found.map_or(Type::Error, |&(_, to)| to))
         });
         let bound: Vec<(Object, Type)> = in_order.collect();
-        // types #a-part-of-an-array-is-a-view
         // What a type parameter stands for can be kept, and a view cannot.
         let view = bound
             .iter()
@@ -843,9 +788,6 @@ impl Checker<'_> {
         self.extended_types_fit(id, of, &bound).then_some(bound)
     }
 
-    /// The class that `class` declares with type parameters, used with
-    /// the types written as `args`: `Pair<number, string>`. `span` is
-    /// where the whole type is written.
     pub(super) fn class_used_with(&mut self, class: StmtId, args: &[TypeId], span: Span) -> Type {
         let of = Generic::Class(class);
         let count = self.type_params_of(of).len();
@@ -865,7 +807,6 @@ impl Checker<'_> {
             return Type::Error;
         }
         let types: Vec<Type> = args.iter().map(|&arg| self.written_type(arg)).collect();
-        // objects #built-in-interfaces
         if !self.class_types_fit(class, &types, span) {
             return Type::Error;
         }
@@ -913,9 +854,6 @@ impl Checker<'_> {
         made
     }
 
-    /// The type that the code of the type alias or the interface that
-    /// `declared` declares with type parameters gives, read with what
-    /// its type parameters stand for now.
     pub(super) fn generic_type_read(&mut self, declared: StmtId) -> Type {
         let Stmt::Item(item) = self.tree.stmt(declared) else {
             return Type::Error;
@@ -982,9 +920,6 @@ impl Checker<'_> {
         ty
     }
 
-    /// The text that names a copy made for `types`: each as a message
-    /// writes it, and for a type parameter of the code around, what
-    /// declares it, since two of them can have one name.
     fn key_of(&self, types: &[Type]) -> String {
         let texts: Vec<String> = types
             .iter()
@@ -1001,8 +936,6 @@ impl Checker<'_> {
         texts.join(", ")
     }
 
-    /// Adds to `found` what declares each type parameter that is a part
-    /// of the type, in the order they are met.
     fn parameters_in(&self, ty: Type, found: &mut Vec<(Generic, usize)>) {
         match self.resolve(ty) {
             Type::Object(object) if self.is_type_parameter(object) => {

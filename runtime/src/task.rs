@@ -41,22 +41,15 @@ pub use channel::{
 pub use group::jolt_tasks_group;
 pub use set::{jolt_taskset_add, jolt_taskset_join, jolt_taskset_new, jolt_taskset_release};
 
-/// What the compiled code keeps at the start of a coroutine's block.
 const CODE: usize = 2 * size_of::<usize>();
 
-/// How a block is laid out before its first byte: its size, kept for
-/// freeing it. The block itself is aligned as a coroutine asks.
 const BEFORE: usize = 16;
 const ALIGN: usize = 16;
 
-/// The exit code of a program that stopped on a bug.
 const BUG: i32 = 70;
 
-/// How many bytes of stack a thread that runs tasks has: as many as the
-/// thread the program started on.
 const STACK: usize = 8 << 20;
 
-/// What a task is doing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum State {
@@ -68,7 +61,6 @@ enum State {
     Taken = 2,
 }
 
-/// Where a task is, for the threads that run tasks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Run {
@@ -82,8 +74,6 @@ enum Run {
     Ended = 3,
 }
 
-/// What the runtime keeps of a task, after the code's two addresses.
-/// The compiled code keeps four words for it.
 #[repr(C)]
 struct Header {
     state: State,
@@ -104,7 +94,6 @@ struct Header {
 
 const _: () = assert!(size_of::<Header>() == 4 * size_of::<u64>());
 
-/// What the block of a task is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Kind {
@@ -121,15 +110,12 @@ enum Kind {
     Join = 6,
 }
 
-/// What goes on with a coroutine, and what ends it early: the compiled
-/// code gives both when the program starts.
 #[derive(Clone, Copy)]
 struct Code {
     resume: unsafe extern "C" fn(*mut u8),
     destroy: unsafe extern "C" fn(*mut u8),
 }
 
-/// The address of a task, as the scheduler keeps it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Task(*mut u8);
 
@@ -173,7 +159,6 @@ fn lock() -> MutexGuard<'static, Tasks> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Waits for [`CHANGED`], for at most `limit` where one is given.
 fn wait(tasks: MutexGuard<'static, Tasks>, limit: Option<Duration>) -> MutexGuard<'static, Tasks> {
     match limit {
         Some(limit) => {
@@ -467,8 +452,6 @@ pub unsafe extern "C" fn jolt_task_release(task: *mut u8) {
     }
 }
 
-/// Starts the threads that run tasks beside the one the program started
-/// on: one for each other core.
 fn start_threads() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
@@ -493,10 +476,6 @@ pub unsafe extern "C" fn jolt_tasks_run(task: *mut u8) {
     work(task);
 }
 
-/// Runs tasks from the line, the one that has waited longest first. The
-/// thread the program started on is given the program's `task`, and
-/// returns once it is done. Every other thread is given none, and runs
-/// tasks for as long as the program does.
 fn work(until: *mut u8) {
     let mut tasks = lock();
     loop {
@@ -548,13 +527,10 @@ fn work(until: *mut u8) {
     }
 }
 
-/// How long the program has run, in nanoseconds.
 fn now() -> u64 {
     u64::try_from(started().elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// Ends the program: the task it waits for waits itself, and nothing is
-/// left that could let it go on.
 fn stuck() -> ! {
     crate::console::stopping();
     let message = "bug[stuck]: every task is waiting, and nothing is left to wake one\n";

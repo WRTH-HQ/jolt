@@ -16,14 +16,11 @@ use super::object::Taker;
 use super::ty::Type;
 
 impl Checker<'_> {
-    /// Whether the expression `id`, which has been checked, is a task
-    /// group.
     pub(super) fn is_task_group(&self, id: ExprId) -> bool {
         let found = self.exprs.get(&id).map(|&found| self.resolve(found));
         matches!(found, Some(Type::TaskGroup))
     }
 
-    /// The type of `new TaskGroup(args)`, the expression `id`.
     pub(super) fn task_group_made(
         &mut self,
         body: &mut Body,
@@ -40,8 +37,6 @@ impl Checker<'_> {
         Type::TaskGroup
     }
 
-    /// The type of the call `id` of `object.name(args)` where `object`
-    /// is a task group: `add` or `join`.
     pub(super) fn task_group_method_call(
         &mut self,
         body: &mut Body,
@@ -99,8 +94,6 @@ impl Checker<'_> {
         result
     }
 
-    /// Checks `task`, which `add` of a task group is passed: a promise of
-    /// a task that gives nothing, which moves into the group.
     fn task_added(&mut self, body: &mut Body, task: ExprId) {
         let found = self.value(body, task);
         let gives = match self.resolve(found) {
@@ -129,9 +122,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Reports each task group that is used another way than through
-    /// the `const` that owns it: it has one owner, and nothing else may
-    /// hold it.
     pub(super) fn task_groups_kept_by_owner(&mut self) {
         let mut wrong = Vec::new();
         for (&id, &ty) in &self.exprs {

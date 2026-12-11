@@ -24,8 +24,6 @@ pub struct Interfaces {
 }
 
 impl Interfaces {
-    /// The methods that the interface whose type is `object` asks for,
-    /// when it is the type of an interface with methods.
     pub(super) fn methods(&self, object: Object) -> Option<&[(Name, FunctionId)]> {
         self.by_object.get(&object).map(Vec::as_slice)
     }
@@ -104,9 +102,6 @@ impl Checker<'_> {
         Type::Object(object)
     }
 
-    /// Gives `parameter`, the type a type parameter stands for in a
-    /// function as it is written, the methods of `asked`, which it
-    /// extends.
     // objects #generics
     pub(super) fn extends_interface(&mut self, parameter: Object, asked: Object) {
         if let Some(methods) = self.interfaces.methods(asked) {
@@ -115,15 +110,12 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether no object written as `{ ... }` is of the type `object`:
-    /// it is the type of a class, or of an interface with methods.
     pub(super) fn is_made_by_class(&self, object: Object) -> bool {
         self.classes.of(object).is_some()
             || self.interfaces.methods(object).is_some()
             || self.is_type_parameter(object)
     }
 
-    /// Whether the type is that of an interface with methods.
     pub(super) fn is_interface(&self, ty: Type) -> bool {
         matches!(ty, Type::Object(object)
             if self.interfaces.methods(object).is_some() && !self.is_type_parameter(object))
@@ -195,18 +187,12 @@ impl Checker<'_> {
         None
     }
 
-    /// Whether an object of the class type `found` can be passed where
-    /// the interface type `expected` is asked for: `expected` is an
-    /// interface with methods, and the class has all it asks for.
     pub(super) fn fits_interface(&mut self, found: Object, expected: Object) -> bool {
         self.interfaces.methods(expected).is_some()
             && self.classes.of(found).is_some()
             && self.lacks(found, expected).is_none()
     }
 
-    /// `diagnostic`, which reports a `found` where an `expected` is asked
-    /// for, with what the class lacks where those are a class and an
-    /// interface with methods.
     pub(super) fn with_what_lacks(
         &mut self,
         diagnostic: Diagnostic,
@@ -287,9 +273,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Notes each method of the class type `class` that stands in for a
-    /// method of the interface type `interface`, which the class has all
-    /// of.
     fn implemented_by(&mut self, class: Object, interface: Object) {
         let methods = self
             .interfaces
@@ -314,9 +297,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the call `id` of `object.name(args)`, where `object`
-    /// is an object of any class that the interface type `interface`
-    /// fits: what the method of that name is declared to return.
     pub(super) fn interface_method_call(
         &mut self,
         body: &mut Body,
@@ -363,8 +343,6 @@ impl Checker<'_> {
         self.call_function(body, call, args)
     }
 
-    /// Notes that the class `class` is written to implement what `named`
-    /// names. Whether it does is checked once every class is known.
     pub(super) fn implements(&mut self, class: StmtId, named: TypeId) {
         let span = self.tree.type_span(named);
         let Some(TypeDefinition::Item(stmt)) = self.names.type_definition(named) else {
@@ -393,9 +371,6 @@ impl Checker<'_> {
         ));
     }
 
-    /// Checks each class that is written to implement an interface: it
-    /// has every field and every method the interface asks for, with the
-    /// same types.
     pub(super) fn implements_checked(&mut self) {
         for (class, interface, named) in std::mem::take(&mut self.to_implement) {
             let Some(Type::Object(object)) = self.declared.get(&class).copied().flatten() else {

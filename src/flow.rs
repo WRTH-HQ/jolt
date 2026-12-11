@@ -24,15 +24,10 @@ pub(crate) struct Done {
 /// What shows that a function does something to a parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum By {
-    /// The function's own code does it, with this expression.
     Code(ExprId),
-    /// A function the parameter is passed on to does it.
     PassingOn,
-    /// The parameter is written with the mode that says so.
     // ownership #2
     Mode,
-    /// It is passed to a function that is itself a parameter, and that
-    /// can be a function that does it.
     // ownership #6
     Callback,
 }
@@ -55,11 +50,9 @@ impl Done {
 /// A function and the number of one of its parameters.
 pub(crate) type Parameter = (FunctionId, usize);
 
-/// A parameter that is passed on to another function.
 #[derive(Debug)]
 struct Passed {
     from: Parameter,
-    /// What is passed, and the argument that passes it.
     path: Path,
     at: ExprId,
     span: Span,
@@ -69,19 +62,15 @@ struct Passed {
 /// function can tell. It is passed them by its caller, so it is read
 /// twice: once for callers whose functions only read what they are passed,
 /// and once for the others.
-// ownership #6
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Callbacks {
     Read = 0,
     Change = 1,
 }
 
-/// What a `const` is declared with, when that has a name.
 #[derive(Debug)]
 enum Origin {
     Path(Path),
-    /// The result of a call of `function`. `args` are the arguments that
-    /// name a place, each with the number of its parameter.
     Result {
         function: FunctionId,
         args: Vec<(usize, Path)>,
@@ -102,55 +91,29 @@ pub(crate) struct Source {
 #[derive(Debug, Default)]
 pub struct Flows {
     pub(crate) functions: Vec<(FunctionId, Flow)>,
-    /// The calls of methods the flows were read with.
     // objects #classes
     methods: Methods,
     parameter_of: HashMap<VariableId, Parameter>,
-    /// The mode each parameter is written with, when it is written with
-    /// one, and where.
     modes: HashMap<Parameter, (Mode, Span)>,
-    /// What each `const` declared with a path or with a call is declared
-    /// with.
     origins: HashMap<VariableId, Origin>,
-    /// For each function that returns a borrow, the parameters its result
-    /// can be a part of.
     result_from: HashMap<FunctionId, Vec<usize>>,
     /// For each function, the variables it uses that are declared in a
     /// function around it, each with the number it has after the written
     /// parameters: a call of the function is passed them as well.
-    // ownership #6
     captured: HashMap<(FunctionId, VariableId), usize>,
-    /// Each closure where a call names it or is passed it or a `return`
-    /// gives it, and which of those it is.
     closures_used: HashMap<ExprId, (FunctionId, ClosureUse)>,
-    /// Each parameter that holds a function which its own function can
-    /// call more than once, with a place where it can be a second call.
-    // ownership #6
     run_again: HashMap<Parameter, ExprId>,
-    /// For each parameter, the parameters passed on to it.
     passed_from: HashMap<Parameter, Vec<Passed>>,
-    /// What each function changes of what it is passed, for each of the
-    /// two things the functions it is passed can do.
-    // ownership #6
     changed: [HashMap<Parameter, Done>; 2],
-    /// For each argument that names a place, what its call names.
     callee_of: HashMap<ExprId, ExprId>,
-    /// What every call names that is passed a function which changes what
-    /// that one is passed.
-    // ownership #6
     with_changing: HashSet<ExprId>,
-    /// Each variable a closure uses from around it and gives a new value.
-    // ownership #6
     given: HashMap<Parameter, Done>,
 }
 
 /// What is done with a closure where it is named or written.
-// ownership #6
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClosureUse {
-    /// A call names it.
     Called,
-    /// A call is passed it, for this parameter.
     Passed(Parameter),
     /// A `return` gives it to the caller to keep, or a task that no
     /// `await` waits for is started with it and keeps it.
@@ -159,7 +122,6 @@ pub(crate) enum ClosureUse {
 
 /// The method that each call of one runs, by what the call names: the
 /// type of the object says which, so the type checker finds them.
-// objects #classes
 pub type Methods = HashMap<ExprId, FunctionId>;
 
 /// What a method of the library does to the object it is called on and to
@@ -167,26 +129,19 @@ pub type Methods = HashMap<ExprId, FunctionId>;
 // types #arrays-map-and-set
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Effect {
-    /// It changes the object, as `push` changes its array.
     pub changes: bool,
-    /// The object keeps what the method is passed.
     pub keeps: bool,
     /// The elements of the array it is made on, and of each array it is
     /// passed, move into the array it gives, as with `concat` on arrays
     /// of objects. For an array spread into a new one, the effect is
     /// kept under the array that is spread.
-    // types #arrays-map-and-set
     pub takes: bool,
-    /// It gives a view of the object, which borrows it, as `slice` does.
     // types #a-part-of-an-array-is-a-view
     pub views: bool,
     /// What goes through a lazy view goes through this view, the first
     /// of the two, and is passed this function, which picks from it,
     /// ahead of what is written between the brackets.
-    // types #a-part-of-an-array-is-a-view
     pub picked: Option<(ExprId, ExprId)>,
-    /// It calls the function it is passed, once, before it returns, as
-    /// `read` and `update` of a shared object do.
     // concurrency #two-ways-for-tasks-to-exchange-data
     pub runs: bool,
 }
@@ -214,7 +169,6 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods, effects: &Effects) ->
     });
     // objects #interfaces-with-methods
     let functions = functions.chain(tree.instances().iter().map(|copy| copy.function));
-    // ownership #6
     let closures = names.local_functions();
     let mut flows = Flows {
         methods: methods.clone(),
@@ -231,7 +185,6 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods, effects: &Effects) ->
                 let written = (mode.node, mode.place.0);
                 flows.modes.insert((function, index), written);
             }
-            // objects #classes
             // A parameter that is written as a field is kept in the field.
             let field = written
                 .filter(|param| param.modifiers.visibility.is_some() || param.modifiers.readonly);
@@ -239,7 +192,6 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods, effects: &Effects) ->
                 let kept = (Mode::Own, tree.pattern_span(param.pattern));
                 flows.modes.insert((function, index), kept);
             }
-            // objects #classes
             // The mode of a method is written on `this`.
             let receiver = tree.function(function).receiver.as_ref();
             let on_this = receiver.and_then(|receiver| receiver.mode.as_ref());
@@ -261,7 +213,6 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods, effects: &Effects) ->
         let flow = lower::flow_of(tree, names, (methods, effects), function);
         for call in &flow.calls {
             for (_, at, _) in &call.passed {
-                // errors #catch-deal-with-it-here
                 // A `catch` calls the handler written after it.
                 let handler = call.function.filter(|&called| names.is_handler(called));
                 if let Some(closure) = names.function_passed(tree, *at).or(handler) {
@@ -283,7 +234,6 @@ pub fn read(tree: &Tree, names: &Names, methods: &Methods, effects: &Effects) ->
     flows.origins = origins(&flows);
     flows.result_from = result_from(&flows);
 
-    // ownership #2
     let mut changed = flows.marked(Mode::Mut);
     let mut given = HashMap::new();
     let mut lent = Vec::new();
@@ -359,10 +309,6 @@ fn origins(flows: &Flows) -> HashMap<VariableId, Origin> {
     origins
 }
 
-/// The parameters each function's result can be a part of: those it
-/// returns, whole or in part, under any name. A result named after the
-/// result of another function depends on what that one returns, so this
-/// goes round until nothing is added.
 // ownership #3
 fn result_from(flows: &Flows) -> HashMap<FunctionId, Vec<usize>> {
     let mut result_from: HashMap<FunctionId, Vec<usize>> = HashMap::new();
@@ -402,11 +348,6 @@ fn result_from(flows: &Flows) -> HashMap<FunctionId, Vec<usize>> {
     }
 }
 
-/// Each parameter that holds a function which its own function can call
-/// more than once: twice on one way through its code, in a loop, or by
-/// passing it on to a function that can. A function can pass its callback
-/// on to itself, so this goes round until nothing is added.
-// ownership #6
 fn run_again(flows: &Flows, tree: &Tree) -> HashMap<Parameter, ExprId> {
     let mut run_again: HashMap<Parameter, ExprId> = HashMap::new();
     loop {
@@ -484,7 +425,6 @@ impl Flows {
     /// Every step of every function that the code can get to.
     /// The method that the call which names `callee` runs, as far as the
     /// flows were read with it.
-    // objects #classes
     pub(crate) fn method(&self, callee: ExprId) -> Option<FunctionId> {
         self.methods.get(&callee).copied()
     }
@@ -598,13 +538,10 @@ impl Flows {
 
     /// The parameters of `function` that its result can be a part of.
     /// Empty when no `return` gives a parameter or a part of one.
-    // ownership #3
     pub(crate) fn result_from(&self, function: FunctionId) -> &[usize] {
         self.result_from.get(&function).map_or(&[], Vec::as_slice)
     }
 
-    /// The parameters of `function` that `path`, written in its body,
-    /// names or names a part of, under any name.
     fn parameters_named(&self, function: FunctionId, path: &Path) -> Vec<Parameter> {
         // A name declared outside the function is what the function is
         // passed.
@@ -619,7 +556,6 @@ impl Flows {
     /// The parameter of `function` that `variable` is, when it is one: a
     /// parameter the function is written with, or a variable it uses that
     /// is declared in a function around it.
-    // ownership #6
     pub(crate) fn parameter_in(
         &self,
         function: FunctionId,
@@ -633,7 +569,6 @@ impl Flows {
 
     /// The parameter of `function` that `variable` is, when it is one
     /// whose object stays the caller's: one that is not written `own`.
-    // ownership #2
     pub(crate) fn lent_parameter_in(
         &self,
         function: FunctionId,
@@ -645,20 +580,17 @@ impl Flows {
 
     /// The closure that `at` is, where a call names it or is passed it.
     /// What the closure uses is passed to the call there.
-    // ownership #6
     pub(crate) fn closure_used(&self, at: ExprId) -> Option<FunctionId> {
         self.closures_used.get(&at).map(|&(closure, _)| closure)
     }
 
     /// The closure that `at` is, and what is done with it there.
-    // ownership #6
     pub(crate) fn closure_use(&self, at: ExprId) -> Option<(FunctionId, ClosureUse)> {
         self.closures_used.get(&at).copied()
     }
 
     /// The parameter that the closure `at` is passed for, where a call is
     /// passed it.
-    // ownership #6
     pub(crate) fn passed_for(&self, at: ExprId) -> Option<Parameter> {
         match self.closures_used.get(&at) {
             Some(&(_, ClosureUse::Passed(taker))) => Some(taker),
@@ -669,7 +601,6 @@ impl Flows {
     /// A place where `parameter`, which holds a function, can be called
     /// for a second time by its own function. `None` when the function
     /// calls it once at most.
-    // ownership #6
     pub(crate) fn run_again(&self, parameter: Parameter) -> Option<ExprId> {
         self.run_again.get(&parameter).copied()
     }
@@ -680,7 +611,6 @@ impl Flows {
     }
 
     /// Whether `variable` is a parameter whose object stays the caller's.
-    // ownership #2
     pub(crate) fn is_lent_parameter(&self, variable: VariableId) -> bool {
         let parameter = self.written_parameter(variable);
         parameter.is_some_and(|parameter| self.mode(parameter) != Some(Mode::Own))
@@ -704,7 +634,6 @@ impl Flows {
     /// Where what the argument `at` passes to `to` is changed by the
     /// call: where the function gives a field of it a new value, or passes
     /// it on to a function that does. `None` when it does neither.
-    // ownership #2
     pub(crate) fn changed_by(&self, tree: &Tree, at: ExprId, to: To) -> Option<Done> {
         match to {
             To::Parameter(function, param) => {
@@ -714,7 +643,6 @@ impl Flows {
                     .get(&(function, param))
                     .copied()
             }
-            // ownership #6
             To::Callback(..) => {
                 let (at, by) = (tree.expr_span(at), By::Callback);
                 Some(Done { at, by })
@@ -724,7 +652,6 @@ impl Flows {
 
     /// Whether what the argument `at` passes to `to` is changed only by a
     /// function that the call is passed with it.
-    // ownership #6
     pub(crate) fn changed_by_passed(&self, at: ExprId, to: To) -> bool {
         let To::Parameter(function, param) = to else {
             return false;
@@ -737,7 +664,6 @@ impl Flows {
     /// Where a function changes what it takes for `parameter`, whatever
     /// the functions it is passed do: where it gives a field of it a new
     /// value, or passes it on to a function that does.
-    // objects #interfaces-with-methods
     pub(crate) fn changes(&self, parameter: Parameter) -> Option<Done> {
         self.changed[Callbacks::Read as usize]
             .get(&parameter)
@@ -752,10 +678,6 @@ impl Flows {
         self.changed[usize::from(changing)].contains_key(&(function, param))
     }
 
-    /// Adds to what each function changes what it passes on to a function
-    /// that changes it. `lent` is every parameter that is passed on, with
-    /// the argument that passes it and what it is passed to.
-    // ownership #6
     fn changed_through(&mut self, tree: &Tree, lent: &[(Parameter, ExprId, To)]) {
         let mut call_of = HashMap::new();
         for (_, flow) in &self.functions {
@@ -841,14 +763,12 @@ impl Flows {
 
     /// Whether `function`, a closure, gives the variable it uses as its
     /// parameter number `param` a new value, or calls a closure that does.
-    // ownership #6
     pub(crate) fn given_new(&self, function: FunctionId, param: usize) -> bool {
         self.given.contains_key(&(function, param))
     }
 
     /// Where `function`, a closure, gives the variable it uses as its
     /// parameter number `param` a new value, when it does.
-    // ownership #6
     pub(crate) fn given_new_at(&self, function: FunctionId, param: usize) -> Option<Done> {
         self.given.get(&(function, param)).copied()
     }
@@ -856,7 +776,6 @@ impl Flows {
     /// Adds to `done` each parameter that is passed on to a parameter in
     /// it: a function does to a parameter what the function it passes it
     /// on to does.
-    // ownership #2
     pub(crate) fn passed_on(
         &self,
         done: &mut HashMap<Parameter, Done>,

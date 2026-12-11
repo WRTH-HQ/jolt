@@ -33,8 +33,6 @@ impl Parser<'_> {
         statement
     }
 
-    /// Skips to where the next statement or class member can start: past a
-    /// `;`, before a `}`, or before a word that starts a line.
     pub(super) fn synchronize(&mut self) {
         let mut depth = 0u32;
         loop {
@@ -63,8 +61,6 @@ impl Parser<'_> {
         self.recovering = false;
     }
 
-    /// Ends a statement: a `;`, or a line break, `}` or the end of the file
-    /// where the `;` would be.
     pub(super) fn finish_statement(&mut self) {
         if self.eat(Punct::Semicolon) {
             return;
@@ -157,7 +153,6 @@ impl Parser<'_> {
         statements
     }
 
-    /// Reads `(condition)`.
     fn parse_condition(&mut self) -> ExprId {
         let closer = self.closer();
         self.expect(Punct::LParen);
@@ -324,7 +319,6 @@ impl Parser<'_> {
         }))
     }
 
-    /// Reads `{ a, b as c }` in an import or an export.
     pub(super) fn parse_import_names(&mut self) -> Vec<ImportName> {
         self.delimited(Punct::LBrace, Punct::RBrace, |parser| {
             let name = parser.name("a name");

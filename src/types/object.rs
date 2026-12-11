@@ -23,8 +23,6 @@ pub struct Field {
     pub name: Symbol,
     pub ty: Type,
     pub readonly: bool,
-    /// For a field written with the type `true`, `false` or one whole
-    /// number: the value it always holds.
     // objects #objects
     pub always: Option<Always>,
 }
@@ -34,14 +32,11 @@ pub struct Field {
 pub(super) enum Used {
     Read,
     Assigned,
-    /// Given its first value, by the constructor of its class.
     // objects #classes
     Made,
 }
 
 impl Used {
-    /// The words a message puts between a field and the value it is a
-    /// field of.
     pub(super) fn of(self) -> &'static str {
         match self {
             Self::Read => "read from",
@@ -51,7 +46,6 @@ impl Used {
 }
 
 /// The one value that a field always holds.
-// objects #objects
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Always {
     Boolean(bool),
@@ -59,7 +53,6 @@ pub enum Always {
 }
 
 impl Always {
-    /// The type of a field that always holds the value.
     pub(super) fn ty(self) -> Type {
         match self {
             Self::Boolean(_) => Type::Boolean,
@@ -79,7 +72,6 @@ impl fmt::Display for Always {
 
 /// Every object type of a program. Two that list the same fields are one
 /// type, in whatever order they list them.
-// objects #objects
 #[derive(Debug, Default)]
 pub struct Objects {
     shapes: Vec<Shape>,
@@ -89,16 +81,11 @@ pub struct Objects {
 
 #[derive(Debug)]
 struct Shape {
-    /// In the order of the place that outranks every other place the type
-    /// is written at.
     fields: Vec<Field>,
     listed: Listed,
-    /// The name of the first declaration that gave the type one.
     name: Option<Symbol>,
 }
 
-/// Where fields are listed, by where in the file the list starts. A type
-/// outranks an object, and of two of a kind the first in the file does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Listed {
     Type(u32),
@@ -127,15 +114,10 @@ impl Objects {
         object
     }
 
-    /// The type with these `fields`, as a type written at `at` in the
-    /// file lists them.
     pub(super) fn listed(&mut self, fields: Vec<Field>, at: u32) -> Object {
         self.intern(fields, Listed::Type(at))
     }
 
-    /// A type of its own with these `fields`, which a class named `name`
-    /// declares: no other type is the same, whatever fields it lists.
-    // objects #classes
     pub(super) fn declare(&mut self, fields: Vec<Field>, name: Symbol) -> Object {
         let object = Object::new(self.shapes.len());
         self.shapes.push(Shape {
@@ -159,21 +141,14 @@ impl Objects {
 /// What takes a value for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Taker {
-    /// A variable being declared with `let` outside every function.
     Declaration,
-    /// A `const` being declared.
     Constant(VariableId),
-    /// A parameter, for the calls that leave it out.
     Default,
-    /// A variable or a field that is assigned, or a field of an object
-    /// being made.
     Place,
     Return,
 }
 
 impl Checker<'_> {
-    /// The type a `type` or an `interface` declaration gives its name.
-    /// `used` is where the name is written.
     pub(super) fn declared_type(&mut self, stmt: StmtId, used: Span) -> Type {
         match self.declared.get(&stmt) {
             Some(Some(ty)) => return *ty,
@@ -199,7 +174,6 @@ impl Checker<'_> {
         {
             return self.enum_type(*name, *stored_as, members);
         }
-        // objects #classes
         if let ItemKind::Class(class) = &item.kind {
             return self.class_type(stmt, class);
         }
@@ -243,8 +217,6 @@ impl Checker<'_> {
         ty
     }
 
-    /// Gives an object type the name of its declaration, for messages. The
-    /// first name a type gets stays.
     fn name_object(&mut self, ty: Type, name: Symbol) {
         if let Type::Object(object) = ty {
             let shape = &mut self.objects.shapes[object.index()];
@@ -252,7 +224,6 @@ impl Checker<'_> {
         }
     }
 
-    // objects #objects
     pub(super) fn part_of_itself(&mut self, stmt: StmtId, used: Span) -> Type {
         let name = match self.tree.stmt(stmt) {
             Stmt::Item(item) => match &item.kind {
@@ -282,9 +253,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The type written as `{ name: T; ... }`, or by the members of an
-    /// `interface` that has no methods.
-    // objects #objects
     pub(super) fn object_type(&mut self, members: &[Placed<TypeMember>]) -> Type {
         match self.fields_written(members, None) {
             Some((fields, start)) => Type::Object(self.objects.intern(fields, Listed::Type(start))),
@@ -316,7 +284,6 @@ impl Checker<'_> {
                     known = false;
                     continue;
                 }
-                // objects #interfaces-with-methods
                 TypeMember::Method {
                     name: PropertyName::Name(name),
                     function,
@@ -374,10 +341,6 @@ impl Checker<'_> {
         );
     }
 
-    /// The type of `{ name: value, ... }`. `expected` is the object type
-    /// the place around it asks for, when it asks for one: each value is
-    /// then checked against the field it fills.
-    // objects #objects
     pub(super) fn object_literal(
         &mut self,
         body: &mut Body,
@@ -441,7 +404,6 @@ impl Checker<'_> {
         Type::Object(expected)
     }
 
-    /// The type of the value a new object gives its field `name`.
     fn field_value(
         &mut self,
         body: &mut Body,
@@ -485,10 +447,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The number that a field with the type `number`, a number literal,
-    /// always holds. With an error for one that cannot tell the objects of
-    /// a union apart.
-    // objects #objects
     fn number_always_held(&mut self, ty: TypeId, number: Symbol) -> Result<Always, Type> {
         let text = self.tree.text(number);
         let held = literal::whole(text).and_then(|whole| u32::try_from(whole).ok());
@@ -504,7 +462,6 @@ impl Checker<'_> {
         Err(Type::Error)
     }
 
-    /// Whether `value` is the literal that a field always holds.
     fn is_written_as(&self, value: ExprId, always: Always) -> bool {
         match (always, self.tree.expr(value)) {
             (Always::Boolean(always), Expr::Bool(given)) => always == *given,
@@ -515,9 +472,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports a value for the field `name` of a new object that is not
-    /// the value the field always holds.
-    // objects #objects
     fn not_the_value_it_always_holds(
         &mut self,
         name: Name,
@@ -546,8 +500,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Reports `object.name = ...` where the field always holds one value.
-    // objects #objects
     fn always_field_assigned(&mut self, name: Name, always: Always) {
         let text = self.tree.text(name.symbol);
         self.diagnostics.push(Diagnostic::new(
@@ -558,7 +510,6 @@ impl Checker<'_> {
         ));
     }
 
-    // objects #objects
     fn check_every_field_given(&mut self, id: ExprId, expected: Object, given: &[(Name, Type)]) {
         let missing: Vec<String> = self
             .objects
@@ -583,8 +534,6 @@ impl Checker<'_> {
         ));
     }
 
-    /// The type of `id`, which is `object.name`.
-    // objects #objects
     pub(super) fn member(
         &mut self,
         body: &mut Body,
@@ -592,7 +541,6 @@ impl Checker<'_> {
         object: ExprId,
         name: Name,
     ) -> Type {
-        // objects #classes
         if let Some(ty) = self.static_member(body, id, object, name) {
             return ty;
         }
@@ -602,7 +550,6 @@ impl Checker<'_> {
         {
             return self.library_number(library, name);
         }
-        // types #numbers
         if let Some((library, name)) = self.names.library_member(self.tree, id)
             && conversion::number_type_named(library).is_some()
         {
@@ -611,7 +558,6 @@ impl Checker<'_> {
         let ty = self.object_of_field(body, object, name);
         // types #arrays-map-and-set
         if self.elements_of(ty).is_some() {
-            // concurrency #tasks-cannot-outlive-their-owner
             if self.tree.text(name.symbol) == "length" {
                 self.promise_arrays_used.insert(object);
             }
@@ -621,7 +567,6 @@ impl Checker<'_> {
         if self.used_as_string(object, ty) {
             return self.string_member(name);
         }
-        // types #optional
         if let Some(&reached) = self.chains.get(&object)
             && !matches!(self.resolve(reached), Type::Optional(_))
         {
@@ -639,7 +584,6 @@ impl Checker<'_> {
                 return told;
             }
         }
-        // objects #classes
         if let Some(read) = self.getter_read(body, id, ty, name) {
             return read;
         }
@@ -652,10 +596,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of `object` in `object.name`. One of the objects of a
-    /// union is read as the union when the field is the one that tells
-    /// them apart, whichever it has been shown to be.
-    // types #union-types
     pub(super) fn object_of_field(&mut self, body: &mut Body, object: ExprId, name: Name) -> Type {
         let before = self.value_before_check(body, object);
         if self.is_told_by(before, name.symbol) {
@@ -666,15 +606,10 @@ impl Checker<'_> {
         ty
     }
 
-    /// The field `name` of `object`, a value of type `ty`, with an error
-    /// when there is none.
     pub(super) fn field(&mut self, object: ExprId, ty: Type, name: Name) -> Option<Field> {
         self.field_used(object, ty, name, Used::Read)
     }
 
-    /// The field `name` of `object`, a value of type `ty`, that the code
-    /// reads or assigns. With an error when there is none, or when it
-    /// cannot be assigned.
     pub(super) fn field_used(
         &mut self,
         object: ExprId,
@@ -762,7 +697,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    // objects #objects
     fn readonly_field(&mut self, name: Name) {
         let text = self.tree.text(name.symbol);
         self.diagnostics.push(Diagnostic::new(
@@ -773,17 +707,13 @@ impl Checker<'_> {
         ));
     }
 
-    /// Whether `found` is an object type with every field of the object
-    /// type `expected`, and with others besides.
     // objects #passing-an-object-with-extra-fields
     pub(super) fn has_extra_fields(&self, found: Type, expected: Type) -> bool {
         let both = (self.resolve(found), self.resolve(expected));
         let (Type::Object(found), Type::Object(expected)) = both else {
             return false;
         };
-        // objects #classes
         // Nothing but an object of a class is one, whatever fields it has.
-        // objects #interfaces-with-methods
         // And an object of a class is passed whole for an interface.
         if self.is_made_by_class(expected) {
             return false;
@@ -841,7 +771,6 @@ impl Checker<'_> {
                     _ => false,
                 })
             };
-            // types #optional
             let is_given = |field: &Field| {
                 matches!(self.resolve(field.ty), Type::Optional(_)) || is_written(field)
             };
@@ -853,9 +782,6 @@ impl Checker<'_> {
             .then_some(compared)
     }
 
-    /// Checks a value that `taker` takes for good. An object that already
-    /// has a name would have to move there, and whether it may is a
-    /// question for the ownership rules.
     // ownership #1
     pub(super) fn takes(&mut self, id: ExprId, ty: Type, taker: Taker) {
         // types #a-part-of-an-array-is-a-view
@@ -881,7 +807,6 @@ impl Checker<'_> {
             self.takes_borrowed_result(id, call, ty, taker);
             return;
         }
-        // ownership #1
         // The object moves from the side that is picked.
         if moved_from.is_none()
             && let Some(sides) = self.picked(id)
@@ -904,7 +829,6 @@ impl Checker<'_> {
             (_, None) => "picking the object that moves",
             (Taker::Declaration, Some(_)) => "a second name declared outside a function",
             (Taker::Default, Some(_)) => "a default that is an object with a name",
-            // ownership #1
             (Taker::Constant(_), Some(_)) => {
                 let found = self.exprs.get(&id).map(|&found| self.resolve(found));
                 if found != Some(self.resolve(ty)) {
@@ -919,8 +843,6 @@ impl Checker<'_> {
         self.unbuilt(self.tree.expr_span(id), what);
     }
 
-    /// Reports a call that lends an object with a later argument that
-    /// changes where the object is kept.
     // ownership #5
     pub(super) fn lent_once(
         &mut self,
@@ -936,7 +858,6 @@ impl Checker<'_> {
             if !self.holds_object(found) || self.is_of_new_object(argument.value) {
                 continue;
             }
-            // types #a-part-of-an-array-is-a-view
             // A view is passed as the value it is, and writes where its
             // array is.
             if let Type::View(..) = self.resolve(found) {
@@ -975,7 +896,6 @@ impl Checker<'_> {
                     continue;
                 }
                 let Some(path) = self.lent_path(side) else {
-                    // ownership #3
                     // What a borrowed result is protected from while the
                     // other arguments are worked out is a question for
                     // the ownership rules.
@@ -1003,8 +923,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The two values an expression gives one of, when it is `a ? b : c`
-    /// or `b ?? c`.
     pub(super) fn picked(&self, id: ExprId) -> Option<[ExprId; 2]> {
         match self.tree.expr(id) {
             Expr::Conditional {
@@ -1019,8 +937,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The expressions the value of `id` comes from: `id` itself, or each
-    /// side of a `? :` or a `??`, and of those inside one.
     pub(super) fn picked_from(&self, id: ExprId) -> Vec<ExprId> {
         match self.picked(id) {
             Some(sides) => {
@@ -1031,9 +947,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a function that is passed `id` is lent the object where it
-    /// is kept: under a name, in a borrowed result, or on each side of a
-    /// `? :` or a `??` whose sides are kept as the one type it gives.
     // ownership #2
     pub(super) fn is_lent_in_place(&self, id: ExprId) -> bool {
         let Some([first, second]) = self.picked(id) else {
@@ -1068,7 +981,6 @@ impl Checker<'_> {
             if !ty.is_some_and(|ty| self.holds_object(ty)) {
                 continue;
             }
-            // types #a-part-of-an-array-is-a-view
             // A view is in use until the call, and the ownership rules
             // keep its array as it is until then.
             if let Some(Type::View(..)) = ty.map(|ty| self.resolve(ty)) {
@@ -1117,9 +1029,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports `object.field = value` where working out the value changes
-    /// `object`, which is found before the value is worked out.
-    // ownership #5
     pub(super) fn kept_while_assigned(&mut self, target: ExprId, value: ExprId) {
         let Expr::Member { object, .. } = self.tree.expr(target) else {
             return;
@@ -1137,8 +1046,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What a message calls the object that `id` names: its path in
-    /// backticks.
     fn named(&self, id: ExprId) -> String {
         match self.path_text(id) {
             Some(path) => format!("`{path}`"),
@@ -1146,10 +1053,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports `replaces`, which can give the place that `used` names
-    /// another object before the code that found the object there has
-    /// used it. `found` is what to say at `used`.
-    // ownership #5
     fn replaced_before_use(
         &mut self,
         (used, found): (ExprId, String),
@@ -1168,8 +1071,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// `object.clone()`, a separate object with what `object` holds.
-    // ownership #1
     pub(super) fn clone_of(
         &mut self,
         body: &mut Body,
@@ -1185,7 +1086,6 @@ impl Checker<'_> {
         if ty == Type::Error {
             return Type::Error;
         }
-        // types #a-part-of-an-array-is-a-view
         if let Type::View(array, _) = self.resolve(ty) {
             return Type::Array(array);
         }
@@ -1230,11 +1130,9 @@ impl Checker<'_> {
             );
             return Type::Error;
         }
-        // objects #classes
         if self.clone_with_cleanup(name.span, ty) {
             return Type::Error;
         }
-        // types #arrays-map-and-set
         if self.array_in_choice(ty, false) {
             let what = "a copy of a value with an array in a part that may be `null` or of \
                         several types";
@@ -1256,9 +1154,6 @@ impl Checker<'_> {
         ty
     }
 
-    /// The type of `object?.clone(args)`: a copy of the object where
-    /// there is one, and `null` where there is none.
-    // types #optional
     pub(super) fn clone_where_present(
         &mut self,
         body: &mut Body,
@@ -1275,7 +1170,6 @@ impl Checker<'_> {
         if self.resolve(ty) == Type::Error || self.clone_with_cleanup(name.span, inner) {
             return Type::Error;
         }
-        // types #arrays-map-and-set
         if self.array_in_choice(inner, false) {
             let what = "a copy of a value with an array in a part that may be `null` or of \
                         several types";
@@ -1296,21 +1190,17 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether nothing else holds the value of the expression: it makes
-    /// its object, or its value is no object.
     pub(super) fn is_new_object(&self, id: ExprId) -> bool {
         let found = self.exprs.get(&id);
         if found.is_some_and(|&found| found != Type::Error && !self.holds_object(found)) {
             return true;
         }
-        // ownership #6
         // A closure or a declared function is made into a value where it
         // is named.
         if self.names.function_passed(self.tree, id).is_some() {
             return true;
         }
         match self.tree.expr(id) {
-            // ownership #3
             Expr::Call { .. } => !self.borrowed_calls.contains(&id),
             Expr::Object(_)
             | Expr::Array(_)
@@ -1340,8 +1230,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the value of the expression is a new object or a part of
-    /// one, as `load().home` is: nothing with a name holds it.
     fn is_of_new_object(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Member { object, .. } => self.is_of_new_object(*object),
@@ -1353,8 +1241,6 @@ impl Checker<'_> {
         }
     }
 
-    /// An object type as a message names it: "a `Point`", or its fields
-    /// when no declaration names it.
     pub(super) fn object_described(&self, object: Object) -> String {
         let shape = &self.objects.shapes[object.index()];
         match shape.name {
@@ -1363,7 +1249,6 @@ impl Checker<'_> {
         }
     }
 
-    /// A type written as `text`, as a message names it: "an `i32?`".
     pub(super) fn with_article(text: &str) -> String {
         let is_vowel = |letter: char| "aeiou".contains(letter.to_ascii_lowercase());
         let is_consonant = |letter: char| letter.is_ascii_alphabetic() && !is_vowel(letter);
@@ -1383,7 +1268,6 @@ impl Checker<'_> {
         format!("{article} `{text}`")
     }
 
-    /// The type as it is written in code.
     pub(super) fn type_text(&self, ty: Type) -> String {
         match self.resolve(ty) {
             Type::Number | Type::Undecided(_) => "number".to_owned(),
@@ -1405,7 +1289,6 @@ impl Checker<'_> {
                 None => self.union_text(union),
             },
             Type::Enum(of) => self.tree.text(self.enums.name(of)).to_owned(),
-            // types #a-part-of-an-array-is-a-view
             Type::View(array, writes) => {
                 let element = self.type_text(self.arrays.element(array));
                 match writes {
@@ -1414,7 +1297,6 @@ impl Checker<'_> {
                     ViewKind::Picks => format!("lazy View<{element}>"),
                 }
             }
-            // types #arrays-map-and-set
             Type::Array(array) => {
                 let element = self.arrays.element(array);
                 let text = self.type_text(element);
@@ -1454,7 +1336,6 @@ impl Checker<'_> {
             Type::Error => "?".to_owned(),
             Type::Object(object) => {
                 let shape = &self.objects.shapes[object.index()];
-                // objects #generics
                 if let (Some(name), Some((_, args))) = (shape.name, self.class_args.get(&object)) {
                     let args: Vec<String> = args.iter().map(|&arg| self.type_text(arg)).collect();
                     return format!("{}<{}>", self.tree.text(name), args.join(", "));

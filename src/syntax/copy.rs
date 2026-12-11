@@ -29,7 +29,6 @@ impl Moved {
     }
 }
 
-/// A part of the tree that holds ids, which a copy moves.
 trait Copied {
     fn moved(&mut self, by: &Moved);
 }
@@ -429,8 +428,6 @@ impl Copied for Function {
 }
 
 impl Tree {
-    /// Copies every node from `start` up to `end`, each under a new id,
-    /// and gives how far the ids moved.
     fn copy_between(&mut self, start: TreeLength, end: TreeLength) -> Moved {
         let by = Moved {
             start,

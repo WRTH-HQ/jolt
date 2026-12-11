@@ -25,21 +25,13 @@ pub(super) struct Fact {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Shows {
-    /// A variable declared without a value has been given one. Nothing
-    /// ends this.
     // basics #variables
     Given,
     NotNull,
-    /// The value is `null`, which rules out everything else it can be.
     Null,
-    /// The value in a union is of this type.
     Is(Type),
-    /// The value in a union is of another type than this.
     IsNot(Type),
-    /// The value in a set of strings is the string with this number.
     IsString(u32),
-    /// The value in a set of strings is another string than the one with
-    /// this number.
     IsNotString(u32),
 }
 
@@ -58,13 +50,10 @@ pub(super) type Known = HashSet<Fact>;
 pub(super) struct Shown {
     pub when_true: Vec<Fact>,
     pub when_false: Vec<Fact>,
-    /// Each path a check of the condition is about, with the type of the
-    /// value checked.
     checked: Vec<(Path, Type)>,
 }
 
 impl Shown {
-    /// What the condition shows with a `!` before it.
     fn reversed(self) -> Self {
         Self {
             when_true: self.when_false,
@@ -74,28 +63,18 @@ impl Shown {
     }
 }
 
-/// What a piece of code can change when it runs. Each path is written
-/// from its first name.
 #[derive(Debug, Default)]
 struct Changes {
-    /// Given a new value.
     assigned: Vec<Path>,
-    /// Lent to a function, which can give its fields new values.
     lent: Vec<Path>,
-    /// Changed somewhere inside, through a name for a borrowed result.
     through: Vec<Through>,
 }
 
-/// A change made through a name for a borrowed result.
 // ownership #3
 #[derive(Debug)]
 struct Through {
-    /// The place that is changed, as the code writes it.
     written: Path,
-    /// What the name borrows from, written from its first name.
     source: Path,
-    /// Whether the place is given a new value. When not, its fields can
-    /// be.
     is_assigned: bool,
 }
 
@@ -104,8 +83,6 @@ impl Changes {
         self.assigned.is_empty() && self.lent.is_empty() && self.through.is_empty()
     }
 
-    /// Whether what `path`, written from its first name, holds can differ
-    /// after the changes.
     fn reach(&self, path: &Path) -> bool {
         let assigned = self.assigned.iter().any(|outer| path.is_within(outer));
         let lent = |outer: &Path| path.is_within(outer) && path.fields.len() > outer.fields.len();
@@ -113,19 +90,12 @@ impl Changes {
         assigned || self.lent.iter().any(lent) || through.any(lent)
     }
 
-    /// Whether the changes are to `path`, written from its first name, to
-    /// what it is a part of or to a part of it.
     fn touch(&self, path: &Path) -> bool {
         let through = self.through.iter().map(|through| &through.source);
         let mut changed = self.assigned.iter().chain(&self.lent).chain(through);
         changed.any(|other| path.is_within(other) || other.is_within(path))
     }
 
-    /// Whether what `written` holds can differ after the changes. It is
-    /// written from a name for a borrowed result, which borrows from
-    /// `source`. A change through that same name is to a place that is
-    /// known, and any other is taken to be to the same object.
-    // ownership #3
     fn reach_result(&self, written: &Path, source: &Path) -> bool {
         let touches = |other: &Path| source.is_within(other) || other.is_within(source);
         let mut changed = self.assigned.iter().chain(&self.lent);
@@ -145,7 +115,6 @@ impl Changes {
 }
 
 impl Checker<'_> {
-    /// The path an expression names, when it names one.
     pub(super) fn path(&self, id: ExprId) -> Option<Path> {
         Path::named_by(self.tree, self.names, &self.methods_called, id)
     }
@@ -155,9 +124,6 @@ impl Checker<'_> {
         Path::held_by(self.tree, self.names, &self.methods_called, id)
     }
 
-    /// The path of the place `id` reads its value from, where a call's
-    /// result stands for a place too.
-    // ownership #3
     pub(super) fn read_path(&self, id: ExprId) -> Option<Path> {
         Path::read_by(self.tree, self.names, &self.methods_called, id)
     }
@@ -172,7 +138,6 @@ impl Checker<'_> {
         // it is checked, has no type yet and is taken for a second name.
         let is_second_name = |name: VariableId| {
             let declared = self.variables.get(&name);
-            // ownership #3
             // A result its function owns is an object apart from what the
             // function was passed.
             let result_of = self.flows.named_result_of(name);
@@ -183,13 +148,10 @@ impl Checker<'_> {
         self.flows.sources(path, is_second_name)
     }
 
-    /// Records that `path` is given a new value.
     fn assigned(&self, changes: &mut Changes, path: &Path) {
         self.changed(changes, path, true);
     }
 
-    /// Records that the fields of what `path` holds can be given new
-    /// values.
     fn lent_out(&self, changes: &mut Changes, path: &Path) {
         self.changed(changes, path, false);
     }
@@ -210,7 +172,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the changes can make what `path` holds differ.
     fn reached(&self, changes: &Changes, path: &Path) -> bool {
         let mut places = self.first_names(path).into_iter();
         places.any(|place| {
@@ -222,19 +183,16 @@ impl Checker<'_> {
         })
     }
 
-    /// Whether the changes can make `fact` untrue.
     fn ends(&self, changes: &Changes, fact: &Fact) -> bool {
         fact.shows != Shows::Given && self.reached(changes, &fact.path)
     }
 
-    /// Forgets what a new value for `path` makes untrue.
     fn forget_within(&self, body: &mut Body, path: &Path) {
         let mut changes = Changes::default();
         self.assigned(&mut changes, path);
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
-    /// Whether working out any of `exprs` can change what `path` holds.
     // ownership #5
     pub(super) fn can_change(&self, exprs: impl IntoIterator<Item = ExprId>, path: &Path) -> bool {
         let mut changes = Changes::default();
@@ -244,9 +202,6 @@ impl Checker<'_> {
         self.reached(&changes, path)
     }
 
-    /// Whether working out any of `exprs` can change what `path` holds or
-    /// any part of it.
-    // ownership #5
     pub(super) fn can_change_within(
         &self,
         exprs: impl IntoIterator<Item = ExprId>,
@@ -260,7 +215,6 @@ impl Checker<'_> {
         places.any(|place| changes.touch(&place.path))
     }
 
-    /// A path as the program writes it: `user.nickname`.
     pub(super) fn path_text(&self, id: ExprId) -> Option<String> {
         match self.tree.expr(id) {
             Expr::Name(symbol) => Some(self.tree.text(*symbol).to_owned()),
@@ -276,8 +230,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type that reading `id` gives where it stands. `declared` is the
-    /// type of the variable or the field it names.
     // types #optional, types #union-types
     pub(super) fn narrowed(&mut self, body: &Body, id: ExprId, declared: Type) -> Type {
         let Some(path) = self.path(id) else {
@@ -305,8 +257,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What the checks leave of the type `ty`, a union or a set of strings,
-    /// where `knows` says what they have shown about the value.
     // types #union-types
     fn left_by_checks(&mut self, ty: Type, knows: impl Fn(Shows) -> bool + Copy) -> Type {
         let strings = self
@@ -327,9 +277,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The types of `union` that the checks leave. `strings` is its set of
-    /// strings, with whether a check has shown the value to be one of
-    /// them.
     fn members_kept(
         &self,
         union: Union,
@@ -346,8 +293,6 @@ impl Checker<'_> {
         members.iter().copied().filter(left).collect()
     }
 
-    /// What the checks rule out of the type `ty`, a union or a set of
-    /// strings: each type and each string the value can no longer be.
     fn ruled_out(&self, ty: Type, knows: impl Fn(Shows) -> bool + Copy) -> HashSet<Shows> {
         let mut ruled_out = HashSet::new();
         let ty = self.without_null(ty);
@@ -372,11 +317,6 @@ impl Checker<'_> {
         ruled_out
     }
 
-    /// What holds where one of two conditions does: what both show, and
-    /// what both rule out of a path, as `v === "a" || v === "b"` rules out
-    /// every other string. `checked` has the type of each path a check is
-    /// about.
-    // types #union-types
     fn shown_by_either(
         &self,
         first: Vec<Fact>,
@@ -418,19 +358,12 @@ impl Checker<'_> {
         shown
     }
 
-    /// The type of a value that is asked whether it is `null`: its type
-    /// with `null` where its variable or its field is declared with it,
-    /// whatever has been shown, so that asking again is not an error.
     // types #optional
     pub(super) fn value_before_null_check(&mut self, body: &mut Body, id: ExprId) -> Type {
         let not_null = |shows| shows == Shows::NotNull;
         self.without(body, id, not_null, |checker, body| checker.value(body, id))
     }
 
-    /// The type of a value that is asked which type of its union it
-    /// holds: the union, whichever type it has been shown to hold, so
-    /// that asking again is not an error.
-    // types #union-types
     pub(super) fn value_before_check(&mut self, body: &mut Body, id: ExprId) -> Type {
         self.before_check(body, id, |checker, body| checker.value(body, id))
     }
@@ -440,7 +373,6 @@ impl Checker<'_> {
     /// one of the objects of a union. Where the place the argument names
     /// is declared as the parameter is, the function is lent that place,
     /// whatever has been shown about what it holds.
-    // ownership #2
     pub(super) fn lent_value(&mut self, body: &mut Body, id: ExprId, expected: Type) -> Type {
         let about_value = |shows| shows != Shows::Given;
         let declared = self.without(body, id, about_value, |checker, body| {
@@ -458,9 +390,6 @@ impl Checker<'_> {
         lent
     }
 
-    /// Runs `check` with nothing known about which type of its union the
-    /// value of `id` holds.
-    // types #union-types
     pub(super) fn before_check<R>(
         &mut self,
         body: &mut Body,
@@ -474,8 +403,6 @@ impl Checker<'_> {
         self.without(body, id, which_type, check)
     }
 
-    /// Runs `check` without the facts about the path `id` names that
-    /// `left_out` picks.
     fn without<R>(
         &mut self,
         body: &mut Body,
@@ -499,8 +426,6 @@ impl Checker<'_> {
         result
     }
 
-    /// The part of `known` that nothing ends: that a variable has been
-    /// given a value, and what was shown about the value of a `const`.
     pub(super) fn lasting(&self, known: &Known) -> Known {
         let lasts = |fact: &&Fact| {
             let is_const = self.names.variable(fact.path.root).is_const;
@@ -509,15 +434,11 @@ impl Checker<'_> {
         known.iter().filter(lasts).cloned().collect()
     }
 
-    /// Records that `path`, declared as `declared`, now holds the value of
-    /// the expression `value`.
-    // types #optional, types #union-types
     pub(super) fn given(&self, body: &mut Body, path: Option<Path>, declared: Type, value: ExprId) {
         let Some(path) = path else {
             return;
         };
         self.forget_within(body, &path);
-        // basics #variables
         // objects #classes
         // A constructor gives the fields of `this` their values one by
         // one.
@@ -545,7 +466,6 @@ impl Checker<'_> {
 
     /// Records that `path` was given a value where it held `null`.
     /// `never_null` is whether that value is never `null` itself.
-    // types #optional
     pub(super) fn given_if_null(&self, body: &mut Body, path: Option<Path>, never_null: bool) {
         let Some(path) = path else {
             return;
@@ -556,9 +476,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Records that a call was given `args`. The function can change the
-    /// fields of each object it is lent.
-    // ownership #5
     pub(super) fn lent(
         &self,
         body: &mut Body,
@@ -571,10 +488,6 @@ impl Checker<'_> {
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
-    /// The function of the file that a call of `callee` runs: one it
-    /// names, the constructor of the class it names, or the method that
-    /// an earlier reading of the file found for it.
-    // objects #classes
     fn called(&self, callee: ExprId) -> Option<FunctionId> {
         let named = self.names.function_called(callee);
         let made = match self.names.definition(callee) {
@@ -587,8 +500,6 @@ impl Checker<'_> {
         self.flows.method(callee).or(named).or(made)
     }
 
-    /// Records that a function a parameter holds was called with `args`.
-    /// It can change the fields of each object it is lent.
     // ownership #6
     pub(super) fn lent_to_callback(&self, body: &mut Body, args: &[Argument]) {
         let mut changes = Changes::default();
@@ -598,9 +509,6 @@ impl Checker<'_> {
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
-    /// Records that a method of the library has changed the object that
-    /// `object` names: what the checks showed of it and of what is in it
-    /// may no longer hold.
     // types #arrays-map-and-set
     pub(super) fn changed_in_place(&self, body: &mut Body, object: ExprId) {
         let Some(path) = self.lent_path(object) else {
@@ -611,9 +519,6 @@ impl Checker<'_> {
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
-    /// Records that `function`, the closure written after the `catch`
-    /// that ends `catch`, may have run: what it gives a new value or
-    /// changes is no longer what the checks showed.
     // errors #catch-deal-with-it-here
     pub(super) fn handler_ran(&self, body: &mut Body, catch: ExprId, function: FunctionId) {
         let mut changes = Changes::default();
@@ -627,8 +532,6 @@ impl Checker<'_> {
         body.known.retain(|fact| !self.ends(&changes, fact));
     }
 
-    /// Records what a call of `function` with `args` can change, where
-    /// `callee` is what the call names.
     fn changes_in_call(
         &self,
         callee: ExprId,
@@ -639,7 +542,6 @@ impl Checker<'_> {
         for path in self.changed_by(callee, function, args) {
             self.lent_out(changes, &path);
         }
-        // objects #classes
         // A method is passed the object it is called on.
         if let Expr::Member { object, .. } = self.tree.expr(callee)
             && let Some((this, _)) = self.names.receiver_parameter(self.tree, function)
@@ -648,7 +550,6 @@ impl Checker<'_> {
         {
             self.lent_out(changes, &path);
         }
-        // ownership #6
         // The call runs the closure itself, and each one it is passed.
         let passed = args
             .iter()
@@ -667,7 +568,6 @@ impl Checker<'_> {
     /// The paths of the arguments whose objects a call of `function` can
     /// change. A function that only reads a parameter leaves what the
     /// caller has checked as it is.
-    // ownership #5
     fn changed_by<'a>(
         &'a self,
         callee: ExprId,
@@ -682,9 +582,6 @@ impl Checker<'_> {
         sides.filter_map(|side| self.read_path(side))
     }
 
-    /// Reports a read of a variable that was declared without a value
-    /// and may not have been given one where `id` reads it.
-    // basics #variables
     pub(super) fn check_given(&mut self, body: &Body, id: ExprId) {
         let Some(Definition::Variable(variable)) = self.names.definition(id) else {
             return;
@@ -709,10 +606,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Forgets, in front of a loop, what any part of the loop can change:
-    /// each part can run after all the others have. Returns what is still
-    /// known, which holds at every point of the loop and after it.
-    // ownership #5
     pub(super) fn before_loop(
         &self,
         body: &mut Body,
@@ -728,10 +621,6 @@ impl Checker<'_> {
         body.known.clone()
     }
 
-    /// Forgets, in front of the cases of a `switch`, what working out
-    /// their values can change. Returns what is still known, which holds
-    /// where a case starts from the top.
-    // ownership #5
     pub(super) fn before_cases(&self, body: &mut Body, tests: &[ExprId]) -> Known {
         let mut changes = Changes::default();
         for &test in tests {
@@ -741,16 +630,11 @@ impl Checker<'_> {
         body.known.clone()
     }
 
-    /// What `condition` shows once it has been worked out.
-    // types #optional, types #union-types
     pub(super) fn shown(&mut self, condition: ExprId) -> Shown {
         let kept = self.shown_by_sides.remove(&condition);
         kept.unwrap_or_else(|| self.shown_by(condition))
     }
 
-    /// Keeps what the `&&` or `||` at `id` shows, from what its `left`
-    /// side shows, for the code around it to ask for. In a long chain each
-    /// operator is then worked out once, from the one inside it.
     pub(super) fn keep_shown(&mut self, id: ExprId, op: BinaryOp, left: Shown, right: ExprId) {
         let right_shown = self.shown(right);
         let shown = self.shown_by_sides(op, left, right, right_shown);
@@ -768,9 +652,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The assignment whose value one side of a check asks about: the
-    /// side itself, or what it reads a field of or takes the `typeof`, as
-    /// in `(shape = next()).kind === "circle"`.
     fn assignment_checked(&self, id: ExprId) -> Option<ExprId> {
         match self.tree.expr(id) {
             Expr::Assign { .. } => Some(id),
@@ -783,10 +664,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Drops from what `left === right` shows the facts that working out
-    /// the two sides ends. A fact about the path one side assigns holds
-    /// for the value given there, so only the other side's changes after
-    /// it count.
     fn still_shown(&self, left: ExprId, right: ExprId, facts: &mut Vec<Fact>) {
         let changes_in = |id: ExprId| {
             let mut changes = Changes::default();
@@ -851,7 +728,6 @@ impl Checker<'_> {
                 let (left, right_shown) = (self.shown_by(*left), self.shown_by(*right));
                 self.shown_by_sides(*op, left, *right, right_shown)
             }
-            // objects #classes
             Expr::Binary {
                 op: BinaryOp::Instanceof,
                 left,
@@ -892,8 +768,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What `left op right` shows, where `op` is `&&` or `||`, from what
-    /// its two sides show.
     fn shown_by_sides(
         &self,
         op: BinaryOp,
@@ -945,8 +819,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What `left === right` shows.
-    // types #optional
     fn shown_by_equal(&self, left: ExprId, right: ExprId) -> Shown {
         if let Some(shown) = self.shown_by_typeof(left, right) {
             return shown;
@@ -1008,9 +880,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What `id` shows as a condition when it is the `true` or `false`
-    /// that tells the two objects of a union apart.
-    // types #union-types
     fn shown_by_boolean_field(&self, id: ExprId) -> Option<Shown> {
         let (value, when_true, when_false) = self.asked_by_boolean_field(id)?;
         let path = self.path(value)?;
@@ -1028,9 +897,6 @@ impl Checker<'_> {
         })
     }
 
-    /// What `left === right` shows when one side asks which type of its
-    /// union a path holds, and the other is the string for one.
-    // types #union-types
     fn shown_by_typeof(&self, left: ExprId, right: ExprId) -> Option<Shown> {
         let asked = self.asked_which_type(left, right);
         let (value, equal, differ) = asked.or_else(|| self.asked_which_type(right, left))?;
@@ -1237,10 +1103,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a call of `callee` is one of the language's own that
-    /// changes neither the object it is called on nor its arguments:
-    /// `console.log` and the like, `clone`, `div`, and a call that gives
-    /// a view.
     fn only_reads(&self, callee: ExprId) -> bool {
         let Expr::Member { object, name, .. } = self.tree.expr(callee) else {
             return false;

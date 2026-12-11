@@ -36,10 +36,7 @@ struct Resolver<'t> {
     tree: &'t Tree,
     scopes: Scopes,
     names: Names,
-    /// Whether the statement about to be walked is at the top of the
-    /// module.
     at_top_level: bool,
-    /// The functions around the code being walked, the innermost last.
     functions: Vec<FunctionId>,
 }
 
@@ -94,9 +91,6 @@ impl Resolver<'_> {
         self.scopes.pop();
     }
 
-    /// Notes what `stmt`, a statement at the top of the module `library`
-    /// of the library, exports under its name.
-    // projects #the-standard-library
     fn export(&mut self, library: &str, stmt: StmtId) {
         let Stmt::Item(item) = self.tree.stmt(stmt) else {
             return;
@@ -113,7 +107,6 @@ impl Resolver<'_> {
                 if library == "std/os" && self.tree.text(name.symbol) == "exit" {
                     self.names.end_program_with(*function);
                 }
-                // projects #the-standard-library
                 if library == "std/time" && self.tree.text(name.symbol) == "timeout" {
                     self.names.time_out_with(*function);
                 }
@@ -126,7 +119,6 @@ impl Resolver<'_> {
             ItemKind::Interface { name, .. } | ItemKind::TypeAlias { name, .. } => {
                 (*name, None, Some(TypeDefinition::Item(stmt)))
             }
-            // projects #modules
             // A constant is exported under each name it declares.
             ItemKind::Variable { declarators, .. } => {
                 for declarator in declarators {
@@ -146,7 +138,6 @@ impl Resolver<'_> {
         self.names.export(library, name.symbol, (value, ty));
     }
 
-    // projects #modules
     fn check_top_level(&mut self, stmt: StmtId) {
         let span = self.tree.stmt_span(stmt);
         let diagnostic = match self.tree.stmt(stmt) {
@@ -182,7 +173,6 @@ impl Resolver<'_> {
         self.names.diagnostics.push(diagnostic);
     }
 
-    // projects #modules
     fn export_inside_block(&mut self, stmt: StmtId) {
         let start = self.tree.stmt_span(stmt).start;
         let export = Span::new(start, start + "export".len() as u32);
@@ -198,9 +188,6 @@ impl Resolver<'_> {
             .push(diagnostic.with_help(help.to_owned()));
     }
 
-    /// Declares what the statements of one block declare, before any of them
-    /// is walked: a function or a type may be used above the line that
-    /// declares it.
     fn declare_ahead(&mut self, stmts: &[StmtId]) {
         for &stmt in stmts {
             match self.tree.stmt(stmt) {
@@ -265,13 +252,11 @@ impl Resolver<'_> {
     }
 
     fn declare_import(&mut self, stmt: StmtId, import: &Import) {
-        // projects #the-standard-library
         // A name imported from a module of the library is a name for
         // what that module declares.
         let source = self.tree.text(import.source);
         let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
         let library = self.tree.libraries().find(|&library| library == source);
-        // projects #modules
         // So is a name imported from another file of the program.
         let importer = self.tree.file_at(self.tree.stmt_span(stmt).start);
         let file = modules::named_by(importer.unwrap_or(modules::ENTRY), source);
@@ -483,8 +468,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Walks the body of a loop or a branch, which is a block of its own
-    /// even when it is written without braces.
     fn body(&mut self, stmt: StmtId) {
         self.block(&[stmt]);
     }
@@ -571,7 +554,6 @@ impl Resolver<'_> {
             }
             Stmt::Return(value) => {
                 if let Some(value) = value {
-                    // ownership #6
                     if let (Expr::Function(function), Some(&by)) =
                         (self.tree.expr(*value), self.functions.last())
                     {
@@ -629,7 +611,6 @@ impl Resolver<'_> {
                 }
             }
             ItemKind::Function { function, .. } => {
-                // ownership #6
                 if !self.functions.is_empty() {
                     if let Some(name) = self.tree.function(*function).name {
                         self.scopes.mark_declared(name.symbol);
@@ -737,8 +718,6 @@ impl Resolver<'_> {
         self.scopes.pop();
     }
 
-    /// Declares `type_params`, which `of` is written with when they are
-    /// those of a function.
     fn type_params(&mut self, type_params: &[TypeParam], of: Option<Generic>) {
         for (index, type_param) in type_params.iter().enumerate() {
             let of = of.map(|of| (of, index));
@@ -754,9 +733,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Records a `const` in a function body that is declared with a
-    /// function: a closure.
-    // ownership #6
     fn closure(&mut self, kind: VariableKind, pattern: PatternId, init: ExprId) {
         let variable = self.names.binding(pattern);
         if let (VariableKind::Const, Some(variable), Expr::Function(function), false) = (
@@ -774,10 +750,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Records a `const` in a function body that is declared with the
-    /// name of a closure or of a declared function: a second name for
-    /// that function.
-    // ownership #6
     fn second_name_of_function(&mut self, kind: VariableKind, pattern: PatternId, init: ExprId) {
         let is_local = kind == VariableKind::Const && !self.functions.is_empty();
         let is_name = matches!(self.tree.expr(init), Expr::Name(_));
@@ -790,9 +762,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Records the use of a variable by each function around the use that
-    /// does not declare it.
-    // ownership #6
     fn captured(&mut self, symbol: Symbol, definition: Definition, at: ExprId) {
         let Definition::Variable(variable) = definition else {
             return;
@@ -814,14 +783,12 @@ impl Resolver<'_> {
             self.declare(name, Definition::Function(id), true);
             self.scopes.push();
         }
-        // objects #classes
         let around = self.functions.iter().rev().skip(1);
         let class = self.names.class_of(id);
         let class = class.or_else(|| around.clone().find_map(|&f| self.names.class_around(f)));
         if let Some(class) = class {
             self.names.write_in_class(id, class);
         }
-        // types #arrays-map-and-set
         // In a function of the library, `this` is the array it is called
         // on.
         let is_array_method = self.tree.is_library(id) && function.receiver.is_some();
@@ -920,7 +887,6 @@ impl Resolver<'_> {
         let tree = self.tree;
         let text = tree.text(first.symbol);
         let definition = self.scopes.ty(first.symbol);
-        // types #arrays-map-and-set
         // A type the library declares for every program, such as `Map`.
         let built_in = self.names.exported("", first.symbol);
         let definition = definition.or_else(|| built_in.and_then(|(_, ty)| ty));
@@ -965,8 +931,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Looks up a name used as a value and reports it when it has no
-    /// declaration it may use.
     fn value(&mut self, name: Name) -> Option<Definition> {
         let tree = self.tree;
         let text = tree.text(name.symbol);
@@ -984,7 +948,6 @@ impl Resolver<'_> {
                 None
             }
             Found::Nothing => {
-                // types #arrays-map-and-set
                 // A class the library declares for every program, such
                 // as `Map`.
                 if let Some((Some(built_in), _)) = self.names.exported("", name.symbol) {
@@ -1024,7 +987,6 @@ impl Resolver<'_> {
     fn expr(&mut self, id: ExprId) {
         match self.tree.expr(id) {
             Expr::Error | Expr::Null | Expr::Bool(_) | Expr::Number(_) | Expr::String(_) => {}
-            // objects #classes
             Expr::This => {
                 let symbol = self.tree.this();
                 if let Found::Value(definition) = self.scopes.value(symbol) {
@@ -1058,7 +1020,6 @@ impl Resolver<'_> {
                 }
             }
             Expr::Function(function) => {
-                // ownership #6
                 if !self.functions.is_empty() {
                     self.names.write_local(*function);
                 }
@@ -1102,7 +1063,6 @@ impl Resolver<'_> {
             }
             Expr::Member { object, name, .. } => {
                 self.expr(*object);
-                // objects #classes
                 if let Some(Definition::Item(class)) = self.names.definition(*object)
                     && let Some(method) = self.names.static_method(class, name.symbol)
                 {
@@ -1138,7 +1098,6 @@ impl Resolver<'_> {
                     let symbol = *symbol;
                     self.names.name_result(id, Name { symbol, span });
                 }
-                // objects #classes
                 // What a method returns can be a part of its object.
                 if let (Expr::Call { .. }, Expr::Member { object, name, .. }) =
                     (self.tree.expr(id), self.tree.expr(*callee))
@@ -1150,7 +1109,6 @@ impl Resolver<'_> {
                     self.ty(ty);
                 }
                 for argument in args {
-                    // ownership #6
                     if let (Expr::Function(function), false) =
                         (self.tree.expr(argument.value), self.functions.is_empty())
                     {
@@ -1218,7 +1176,6 @@ fn with_similar(diagnostic: Diagnostic, span: Span, similar: Option<&str>) -> Di
     }
 }
 
-/// The candidate that `text` is most likely a misspelling of.
 fn closest<'c>(text: &str, candidates: impl Iterator<Item = &'c str>) -> Option<&'c str> {
     let length = text.chars().count();
     let limit = if length < 3 { 0 } else { length.div_ceil(3) };

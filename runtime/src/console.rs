@@ -24,15 +24,10 @@ use crate::number;
 use crate::show::{self, Shown};
 use crate::string;
 
-/// The stream number of standard error.
 const ERRORS: u32 = 2;
 
-/// What `console.log` and `console.error` are to [`jolt_console_begin`]:
-/// lines that are always written, with nothing in front.
 const PRINTED: u32 = 1;
 
-/// The levels of the log lines, as [`jolt_console_begin`] takes them, and
-/// the word each is written with. A higher number is a lower level.
 const LEVELS: [(u32, &str); 4] = [(2, "warn"), (3, "info"), (4, "debug"), (5, "trace")];
 
 /// The level log lines are written down to when `JOLT_LOG` names none.
@@ -47,7 +42,6 @@ thread_local! {
     static LINE: RefCell<(u32, Vec<u8>)> = const { RefCell::new((0, Vec::new())) };
 }
 
-/// The lowest level that is written: what `JOLT_LOG` names, read once.
 fn lowest_level() -> u32 {
     static LOWEST: OnceLock<u32> = OnceLock::new();
     *LOWEST.get_or_init(|| {
@@ -89,7 +83,6 @@ fn write(stream: u32, bytes: &[u8]) {
     });
 }
 
-/// Writes what was put together of the line on this thread, whole.
 fn line_ended() {
     let (stream, line) = LINE.with_borrow_mut(std::mem::take);
     let _ = match stream {

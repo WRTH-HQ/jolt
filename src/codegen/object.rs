@@ -28,8 +28,6 @@ pub(super) struct Lent<'ctx> {
     moved: Option<Moved<'ctx>>,
 }
 
-/// An object moved to `place`, of the type `wider`, for the time of a call,
-/// from where it is `kept` as a `ty`.
 #[derive(Clone, Copy)]
 struct Moved<'ctx> {
     place: PointerValue<'ctx>,
@@ -49,7 +47,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.context.struct_type(&fields, false)
     }
 
-    /// Where the field `name` sits in an object of type `ty`, and its type.
     pub(super) fn field(&self, ty: Type, name: Name) -> (StructType<'ctx>, u32, Type) {
         let Type::Object(object) = ty else {
             unreachable!("the checker accepts a field only of an object");
@@ -60,8 +57,6 @@ impl<'ctx> Generator<'ctx, '_> {
         (self.object_type(object), index as u32, fields[index].ty)
     }
 
-    /// Writes `{ name: value, ... }`. The values are worked out in the
-    /// order they are written.
     // objects #objects
     pub(super) fn object_literal(
         &mut self,
@@ -105,14 +100,10 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(made.into())
     }
 
-    /// Whether `object`, in `object.name`, is part of a chain that a `?.`
-    /// stops at a `null`, so that there may be no object to read.
-    // types #optional
     pub(super) fn stops_at_null(&self, object: ExprId) -> bool {
         matches!(self.types.of(object), Type::Optional(_))
     }
 
-    /// Whether the object an expression gives is kept somewhere already.
     pub(super) fn has_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => self.constant_value(id).is_none(),
@@ -128,9 +119,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// The two sides of `id`, when it is a `? :` or a `??` and each side
-    /// is kept as the type `id` gives. The object it picks is then used
-    /// where it is kept, and not as a copy.
     // ownership #2
     fn picked_in_place(&self, id: ExprId) -> Option<[ExprId; 2]> {
         let ty = self.types.of(id);
@@ -157,8 +145,6 @@ impl<'ctx> Generator<'ctx, '_> {
         kept.then_some(sides)
     }
 
-    /// Whether the object an expression gives is still kept once the
-    /// expression is worked out: under a name, or in a borrowed result.
     fn lasts(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => self.constant_value(id).is_none(),
@@ -176,9 +162,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Where the object picked by `id`, a `? :` or a `??`, is kept. With
-    /// `result`, the place is one for a function to return as a borrow of
-    /// that type.
     // ownership #2, ownership #3
     pub(super) fn picked_place(
         &mut self,
@@ -240,8 +223,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Writes the choice of one of two places: what `first` gives where
-    /// `condition` holds, and what `second` gives where it does not.
     fn either_place(
         &mut self,
         condition: IntValue<'ctx>,
@@ -272,9 +253,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(place.as_basic_value().into_pointer_value())
     }
 
-    /// The function `callee` names, when a call of it gives a borrow: the
-    /// place its result is kept in, and not a value.
-    // ownership #3
     pub(super) fn lender(&self, callee: ExprId) -> Option<FunctionId> {
         // ownership #6
         // objects #classes
@@ -284,9 +262,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.types.returns_place(function).then_some(function)
     }
 
-    /// Where the object that `id` gives is kept, for a function to return
-    /// as a borrow of the type `result`.
-    // ownership #3
     pub(super) fn borrowed_place(&mut self, id: ExprId, result: Type) -> Built<PointerValue<'ctx>> {
         if let Type::Optional(_) = result {
             return self.lent_or_null(id, result);
@@ -314,9 +289,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(place)
     }
 
-    /// Whether an expression only names where an object is kept: a
-    /// variable, a field of one, or either with `!`. Reading it changes
-    /// nothing.
     pub(super) fn is_kept(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) => self.constant_value(id).is_none(),
@@ -340,8 +312,6 @@ impl<'ctx> Generator<'ctx, '_> {
             // A part of the library, such as `process.argv`, is a value
             // that is made where it is read.
             Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => Ok(None),
-            // objects #classes
-            // ownership #3
             _ if self.is_lent_or_null(id) => {
                 let declared = match self.tree.expr(id) {
                     Expr::Name(_) => self.variable_place(id).1,
@@ -377,12 +347,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 index,
                 optional: false,
             } => Ok(Some(self.element_place(id, *object, *index)?)),
-            // ownership #3
             Expr::Call { callee, args, .. } => {
                 let Some(function) = self.lender(*callee) else {
                     return Ok(None);
                 };
-                // objects #classes
                 let (receiver, args) = self.called_with(*callee, args);
                 let place = self.called_on(function, &args, receiver)?;
                 let place = place.expect("a borrowed result is a place");
@@ -410,7 +378,6 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok((self.narrowed_place(place, declared, ty)?, temporary));
         }
         match self.tree.expr(id) {
-            // ownership #3
             Expr::Postfix {
                 op: PostfixOp::NonNull,
                 operand,
@@ -443,8 +410,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Lets go of what a temporary holds now, which a function that was
-    /// lent it may have changed.
     pub(super) fn release_temporary(&mut self, temporary: Temporary<'ctx>) -> Built<()> {
         let Some((place, ty)) = temporary else {
             return Ok(());
@@ -460,13 +425,10 @@ impl<'ctx> Generator<'ctx, '_> {
     /// objects as well, is lent a place of that type. The object is moved
     /// there for the call and back after it, and nothing else can reach
     /// it in between.
-    // ownership #2
     pub(super) fn lend(&mut self, id: ExprId) -> Built<(PointerValue<'ctx>, Lent<'ctx>)> {
-        // objects #classes
         self.handed_on(id)?;
         let (ty, wider) = (self.types.of(id), self.types.used_as(id));
         let moved = None;
-        // ownership #3
         // A result can borrow from what the call is passed, and outlast
         // the function that makes the call.
         if ty == Type::Null {
@@ -507,10 +469,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok((place, Lent { temporary, moved }))
     }
 
-    /// Ends the loan of an argument of a call whose result can be a part
-    /// of what it was passed: an object made for the call stays until the
-    /// scope ends.
-    // ownership #3
     pub(super) fn take_back_later(&mut self, lent: Lent<'ctx>) -> Built<()> {
         match (lent.temporary, &lent.moved) {
             (Some((place, ty)), None) => self.own_once_made(place, ty),
@@ -518,8 +476,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Notes that the expression being written holds the object that
-    /// was made for `lent`, where one was, while it works out more.
     // concurrency #tasks-cannot-outlive-their-owner
     pub(super) fn hold_lent(&mut self, lent: &Lent<'ctx>) {
         if let Some((place, ty)) = lent.temporary {
@@ -527,8 +483,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Ends the loan of an argument once the call is over.
-    // ownership #2
     pub(super) fn take_back(&mut self, lent: Lent<'ctx>) -> Built<()> {
         if let Some(moved) = lent.moved {
             let wider = self.llvm_type(moved.wider);
@@ -542,7 +496,6 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Ends the loan of an argument that the function keeps: an object
     /// made for the call is the function's to clean up, and the caller
     /// only stops holding it.
-    // objects #classes
     pub(super) fn hand_over(&mut self, lent: Lent<'ctx>) -> Built<()> {
         if let Some(moved) = lent.moved {
             let wider = self.llvm_type(moved.wider);
@@ -557,7 +510,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.release(held, ty)
     }
 
-    /// Where the variable named by `id` is kept, and its type.
     pub(super) fn variable_place(&self, id: ExprId) -> (PointerValue<'ctx>, Type) {
         let Some(Definition::Variable(variable)) = self.names.definition(id) else {
             unreachable!("the checker accepts only a variable here");
@@ -565,10 +517,7 @@ impl<'ctx> Generator<'ctx, '_> {
         (self.variables[&variable], self.types.variable(variable))
     }
 
-    /// Where the target of an assignment is kept, and its type: a
-    /// variable, or a field of an object that has a place.
     pub(super) fn place(&mut self, id: ExprId) -> Built<(PointerValue<'ctx>, Type)> {
-        // types #arrays-map-and-set
         if let Expr::Index { object, index, .. } = self.tree.expr(id) {
             let (place, element, _) = self.element_place(id, *object, *index)?;
             return Ok((place, element));
@@ -580,8 +529,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.field_place(place, self.types.of(*object), *name)
     }
 
-    /// Where the field `name` is kept in the object of type `ty` kept at
-    /// `place`, and the field's type.
     pub(super) fn field_place(
         &self,
         place: PointerValue<'ctx>,
@@ -601,7 +548,6 @@ impl<'ctx> Generator<'ctx, '_> {
 
     /// Writes `id`, which is `object.name`: the value of the field, held
     /// by the caller.
-    // objects #objects
     pub(super) fn member(
         &mut self,
         id: ExprId,
@@ -620,7 +566,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(value)
     }
 
-    /// Prints `value`, which holds an object, as `console.log` writes it.
     // objects #printing
     pub(super) fn log_object(
         &mut self,
@@ -642,9 +587,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Adds `value`, of the type `ty`, to `shown`: an object field by
-    /// field, an array element by element, and all of each.
-    // objects #printing
     fn show(
         &mut self,
         shown: PointerValue<'ctx>,
@@ -658,7 +600,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 .map(|_| ())
         };
         match ty {
-            // types #arrays-map-and-set
             Type::Object(object) if self.types.is_map(object).is_some() => {
                 self.show_collection(shown, value, object)
             }
@@ -684,7 +625,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
                 tell(self, self.runtime.shown_close)
             }
-            // types #optional
             Type::Optional(_) => self.by_presence(
                 value,
                 ty,
@@ -692,7 +632,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 |generator| tell(generator, generator.runtime.shown_add_null),
             ),
             Type::Null => tell(self, self.runtime.shown_add_null),
-            // types #arrays-map-and-set
             Type::Array(_) => {
                 tell(self, self.runtime.shown_open_array)?;
                 self.show_elements(value, ty, |generator, inside, element| {
@@ -700,7 +639,6 @@ impl<'ctx> Generator<'ctx, '_> {
                 })?;
                 tell(self, self.runtime.shown_close)
             }
-            // types #a-part-of-an-array-is-a-view
             Type::View(..) => {
                 tell(self, self.runtime.shown_open_array)?;
                 self.show_viewed(value, ty, |generator, inside, element| {
@@ -716,7 +654,6 @@ impl<'ctx> Generator<'ctx, '_> {
                     generator.show_outcome(shown, inside, side, outcome)
                 })
             }
-            // types #union-types
             Type::Union(_) => self.write_union(value, ty, |generator, inside, member| {
                 generator.show(shown, inside, member)
             }),
@@ -724,8 +661,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// What a function of the runtime that takes `shown` and a name is
-    /// passed for the name `text`.
     fn named(
         &mut self,
         shown: PointerValue<'ctx>,
@@ -736,10 +671,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok([shown.into(), start, length])
     }
 
-    /// Adds one side of a `Result` to `shown`: `Ok(value)`, or `Ok()`
-    /// where it holds no value, or `Err(error)`. `inside` is the object
-    /// of the type `side` that the result holds.
-    // objects #printing
     fn show_outcome(
         &mut self,
         shown: PointerValue<'ctx>,
@@ -773,11 +704,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Adds `value`, a `Map` or a `Set` of the type `object`, to `shown`:
-    /// `Map { key => value, ... }` or `Set { value, ... }`. The library
-    /// keeps the keys of either in its first field, an array, and a `Map`
-    /// keeps the value of each key at the same place in its second.
-    // objects #printing
     fn show_collection(
         &mut self,
         shown: PointerValue<'ctx>,
@@ -836,7 +762,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Whether two objects of one type hold equal fields.
     // objects #equality
     pub(super) fn objects_equal(
         &mut self,

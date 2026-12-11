@@ -18,8 +18,6 @@ use super::object::Taker;
 use super::ty::{Type, ViewKind};
 
 impl Checker<'_> {
-    /// The type of the call `id` of `object.filter(args)`, which names
-    /// `callee`, where `object` is an array or a view.
     pub(super) fn lazy_view(
         &mut self,
         body: &mut Body,
@@ -71,8 +69,6 @@ impl Checker<'_> {
         lazy
     }
 
-    /// Records that `from`, which a lazy view picks from, is used as a
-    /// view where it is gone through.
     fn viewed_whole(&mut self, from: ExprId) {
         let found = self.exprs.get(&from).map(|&found| self.resolve(found));
         if let Some(Type::Array(array) | Type::View(array, ViewKind::Picks)) = found {
@@ -81,10 +77,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The view that `id`, a lazy view, picks from, and the function
-    /// that picks: both written in a call of `filter`, or the name of a
-    /// `const` that holds the lazy view with the function it was made
-    /// with.
     fn picked_by(&self, id: ExprId) -> Option<(ExprId, ExprId)> {
         match self.tree.expr(id) {
             Expr::Call { .. } => self.lazy_views.get(&id).copied(),
@@ -98,9 +90,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Records what going through `id`, a lazy view, goes through, for
-    /// `through`, the call or the loop that does. `None`, with an
-    /// error, where that is not known here.
     fn gone_through(
         &mut self,
         body: &Body,
@@ -133,7 +122,6 @@ impl Checker<'_> {
         Some((from, test))
     }
 
-    /// Checks `for (... of iterable)`, where `iterable` is a lazy view.
     pub(super) fn lazy_view_gone_through(&mut self, body: &Body, iterable: ExprId) {
         self.gone_through(body, iterable, iterable);
     }
@@ -199,8 +187,6 @@ impl Checker<'_> {
         self.call_function(body, call, &passed)
     }
 
-    /// Reports `what`, written at `span`, which a lazy view does not
-    /// have.
     pub(super) fn not_of_lazy_view(&mut self, span: Span, what: &str) -> Type {
         self.diagnostics.push(
             Diagnostic::new(
@@ -218,7 +204,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Reports a lazy view, written at `span`, that is printed.
     pub(super) fn lazy_view_not_printed(&mut self, span: Span) {
         let copy = Edit {
             span: Span::new(span.end, span.end),
@@ -236,8 +221,6 @@ impl Checker<'_> {
         );
     }
 
-    /// Checks `id`, a lazy view, where `taker` takes it: a `const` holds
-    /// one of a view with a name, and nothing else takes one.
     pub(super) fn lazy_view_taken(&mut self, id: ExprId, taker: Taker) {
         let span = self.tree.expr_span(id);
         let Taker::Constant(name) = taker else {

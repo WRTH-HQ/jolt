@@ -11,10 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::memory;
 
-/// Lets go of what the variables in a block hold.
 type Drop = unsafe extern "C" fn(*mut u8);
 
-/// What a block starts with.
 #[repr(C)]
 struct Header {
     /// How many places hold the closure.
@@ -24,10 +22,8 @@ struct Header {
     drop: Option<Drop>,
 }
 
-/// The count of a block that the memory check has freed.
 const FREED: usize = usize::MAX;
 
-/// What every variable the compiler lays out in a block fits.
 const ALIGNMENT: usize = 16;
 
 fn layout(size: usize) -> Layout {
@@ -150,7 +146,6 @@ mod tests {
         }
     }
 
-    // ownership #6
     #[test]
     fn a_closure_with_no_variables_has_nothing_to_count() {
         // SAFETY: a null block is one of a closure that uses no variable.

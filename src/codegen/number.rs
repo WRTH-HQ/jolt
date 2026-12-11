@@ -28,8 +28,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .const_int(value as u64, integer.is_signed())
     }
 
-    /// Stops the program with `bug` unless `fine` holds. `what` is the
-    /// first line of the message.
     pub(super) fn guard(
         &mut self,
         fine: IntValue<'ctx>,
@@ -129,13 +127,11 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// The `f32` nearest to a `number`.
     fn to_f32(&self, value: FloatValue<'ctx>) -> Built<FloatValue<'ctx>> {
         let f32 = self.context.f32_type();
         self.builder.build_float_trunc(value, f32, "f32")
     }
 
-    /// The same value in an integer type of another width.
     fn resize(&self, value: IntValue<'ctx>, from: Integer, to: Integer) -> Built<IntValue<'ctx>> {
         let ty = self.integer_type(to);
         if to.bits() < from.bits() {
@@ -246,7 +242,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Stops the program unless `value`, a `from`, is a value of `to`.
     fn guard_range(
         &mut self,
         value: IntValue<'ctx>,
@@ -288,9 +283,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Writes an operator on two integers of one type. `written` is the
-    /// operator as the program has it.
-    // types #numbers
     pub(super) fn integer_operator(
         &mut self,
         op: BinaryOp,
@@ -339,8 +331,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(compared.into())
     }
 
-    /// Writes `<<`, `>>` or `>>>` on an integer. `amount` is an integer of
-    /// any type, and the program stops when it is the width or more.
     // low-level #integer-arithmetic
     pub(super) fn shift(
         &mut self,
@@ -378,8 +368,6 @@ impl<'ctx> Generator<'ctx, '_> {
         )
     }
 
-    /// Writes `+`, `-` or `*`, named by `instruction`. `op` is the operator
-    /// as the program wrote it, which can also be `++` or `--`.
     pub(super) fn checked(
         &mut self,
         instruction: &str,
@@ -454,7 +442,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.into_int_value())
     }
 
-    /// Writes `left.div(right)`.
     pub(super) fn divide(
         &mut self,
         integer: Integer,

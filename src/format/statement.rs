@@ -9,7 +9,6 @@ use crate::syntax::{
     ImportNames, Item, ItemKind, Placed, Stmt, StmtId, TypeId, VariableKind,
 };
 
-/// `{`, the lines indented, `}`.
 fn braces(lines: Vec<Doc>) -> Doc {
     if lines.is_empty() {
         return doc::text("{}");
@@ -172,8 +171,6 @@ impl<'s> Formatter<'s> {
         braces(lines)
     }
 
-    /// The statement that an `if` or a loop runs, with the space or line
-    /// break in front of it.
     fn body(&mut self, id: StmtId) -> Doc {
         match self.tree.stmt(id) {
             Stmt::Block(_) => doc::concat(vec![doc::text(" "), self.statement(id)]),
@@ -246,7 +243,6 @@ impl<'s> Formatter<'s> {
         doc::concat(parts)
     }
 
-    /// `{ a, b as c }` in an import or an export.
     fn import_names(&mut self, names: &[ImportName]) -> Doc {
         let mut items = Vec::new();
         for name in names {
@@ -378,7 +374,6 @@ impl<'s> Formatter<'s> {
         doc::concat(parts)
     }
 
-    /// `const a = 1, b = 2`, without the `;`.
     fn variable(&mut self, kind: VariableKind, declarators: &[Declarator]) -> Doc {
         let mut items = Vec::new();
         for declarator in declarators {
@@ -424,7 +419,6 @@ impl<'s> Formatter<'s> {
         doc::concat(parts)
     }
 
-    /// `A, B` after `implements` or `extends`.
     fn type_names(&mut self, types: &[TypeId]) -> Doc {
         let mut parts = Vec::new();
         for (index, &ty) in types.iter().enumerate() {

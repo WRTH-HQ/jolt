@@ -11,15 +11,12 @@ use crate::syntax::{Argument, Name};
 use super::generator::{Built, Generator, MathFunctions};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// The number that `object.name` stands for, where `object` is
-    /// `Math` or `Number`.
     pub(super) fn library_number(&self, object: &str, name: Name) -> BasicValueEnum<'ctx> {
         let number = library::member(object, self.tree.text(name.symbol));
         let number = number.expect("the checker accepts only the numbers the library has");
         self.context.f64_type().const_float(number).into()
     }
 
-    /// Writes the call of `Math.name(args)`.
     pub(super) fn math_called(
         &mut self,
         name: Name,
@@ -85,7 +82,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.into())
     }
 
-    /// Calls a function that takes numbers and gives one.
     fn math_function(
         &mut self,
         function: FunctionValue<'ctx>,
@@ -99,7 +95,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(number.into_float_value())
     }
 
-    /// Calls the instruction of LLVM named `name` on numbers.
     pub(super) fn math_instruction(
         &mut self,
         name: &str,

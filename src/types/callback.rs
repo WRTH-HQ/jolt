@@ -55,14 +55,10 @@ pub(super) struct Passing<'a> {
 }
 
 impl Checker<'_> {
-    /// The type of a function that takes and returns what `ty` says.
     pub(super) fn function_type(&mut self, ty: FunctionType) -> Type {
         Type::Function(self.callables.of(ty))
     }
 
-    /// The type that a parameter, a result or a variable is written with
-    /// as `id`. A function type and a `Promise`, with or without a `?`,
-    /// are taken there and nowhere else.
     pub(super) fn place_type(&mut self, id: TypeId) -> Type {
         // concurrency #starting-tasks
         if self.is_written_promise(id) {
@@ -131,7 +127,6 @@ impl Checker<'_> {
         Type::Function(self.callables.of(FunctionType { params, result }))
     }
 
-    /// The function type as it is written in code.
     pub(super) fn function_type_text(&self, ty: &FunctionType) -> String {
         let params: Vec<String> = ty.params.iter().map(|&ty| self.type_text(ty)).collect();
         format!("({}) => {}", params.join(", "), self.type_text(ty.result))
@@ -141,8 +136,6 @@ impl Checker<'_> {
         self.function_type_text(self.callables.get(callable))
     }
 
-    /// Checks `argument` as the function a call passes where `taker` takes
-    /// one of the type `expected`.
     pub(super) fn callback_argument(
         &mut self,
         body: &mut Body,
@@ -202,9 +195,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks `function`, the closure that `declarator` declares with
-    /// the type `written`: the type gives its parameters their types
-    /// where they have none, and the closure is called as that type says.
     pub(super) fn closure_of_type(
         &mut self,
         body: &Body,
@@ -290,10 +280,6 @@ impl Checker<'_> {
         Some(found)
     }
 
-    /// Reports each function that returns a borrow and is passed where
-    /// what it returns is used. Whether a function returns a borrow is
-    /// known once its body is checked.
-    // ownership #3
     pub(super) fn borrows_passed_for_result(&mut self) {
         for (argument, function) in std::mem::take(&mut self.passed_for_result) {
             if let Some(Some(_)) = self.borrowed_results.get(&function) {
@@ -303,8 +289,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `variable`, a parameter that holds a function, is one of
-    /// a function around the one being checked.
     fn is_from_around(&self, body: &Body, variable: VariableId) -> bool {
         let of = self.flows.written_parameter(variable);
         of.is_some_and(|(function, _)| Some(function) != body.function)
@@ -352,9 +336,6 @@ impl Checker<'_> {
         Some(ty)
     }
 
-    /// Reports `value` where it is a function or a promise and `what` is
-    /// done with it, which needs text or contents: neither has any.
-    /// Returns whether it is one.
     pub(super) fn not_for_function(&mut self, what: &str, (id, ty): Side) -> bool {
         let callable = match self.resolve(ty) {
             Type::Function(callable) => callable,
@@ -393,7 +374,6 @@ impl Checker<'_> {
                 );
                 return true;
             }
-            // concurrency #starting-tasks
             Type::Promise(_) => {
                 let described = self.described(ty);
                 self.diagnostics.push(
@@ -448,14 +428,10 @@ impl Checker<'_> {
         true
     }
 
-    /// Whether a value of the type `ty` is a function or a promise, or
-    /// holds one at any depth.
     pub(super) fn function_in(&self, ty: Type) -> bool {
         self.not_compared_in(ty).is_some()
     }
 
-    /// What a value of the type `ty` holds, at any depth, that has
-    /// nothing to compare: "a function", "a promise" or "a channel".
     pub(super) fn not_compared_in(&self, ty: Type) -> Option<&'static str> {
         match self.resolve(ty) {
             Type::Function(_) => Some("a function"),
@@ -478,7 +454,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `variable` holds a function.
     pub(super) fn is_callback(&self, variable: VariableId) -> bool {
         matches!(self.variables.get(&variable), Some(Type::Function(_)))
     }
@@ -510,9 +485,6 @@ impl Checker<'_> {
         Some(FunctionType { params, result })
     }
 
-    /// The type of a `result` once a function is used as a value. A number
-    /// still to be decided becomes what is `wanted` where that is a number
-    /// type, and is left open where nothing is wanted of the result.
     // types #numbers
     pub(super) fn decided_result(&mut self, result: Type, wanted: Option<Type>) -> Type {
         let Type::Undecided(open) = self.resolve(result) else {
@@ -529,9 +501,6 @@ impl Checker<'_> {
         ty
     }
 
-    /// Why a function that is a `found` cannot be called as a `wanted`,
-    /// when it cannot. A function may take fewer values than it is passed,
-    /// and what it returns is left unused where nothing is wanted.
     fn misfit(
         &self,
         function: Option<FunctionId>,
@@ -589,8 +558,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// The type a call of `variable`, a parameter that holds a function of
-    /// the type `callable`, gives.
     pub(super) fn call_callback(
         &mut self,
         body: &mut Body,

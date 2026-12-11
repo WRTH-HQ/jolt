@@ -14,21 +14,14 @@ use super::super::bits::Bits;
 use super::super::modes::{Modes, SecondName};
 use super::{Into, Tracker};
 
-/// What holds a promise that the function owns.
 #[derive(Debug, Clone, Copy)]
 enum Holder {
-    /// A variable the function declares.
     Variable,
-    /// A parameter that the function takes over.
     Parameter,
-    /// A call whose result has no name.
     Call(ExprId),
 }
 
 impl Tracker<'_> {
-    /// Every promise that `function` owns and can reach its end with, or
-    /// declare again when a loop comes round, without having awaited it or
-    /// handed it on.
     pub(super) fn promises_not_used(
         &self,
         modes: &Modes,
@@ -103,15 +96,12 @@ impl Tracker<'_> {
         diagnostics
     }
 
-    /// Each variable of `function` that holds a promise the function owns:
-    /// one it declares or is given, and not one it only borrows.
     fn promise_holders(
         &self,
         modes: &Modes,
         function: FunctionId,
         flow: &Flow,
     ) -> Vec<(VariableId, Holder)> {
-        // types #optional
         // An array of promises owns its tasks as a promise owns one.
         let is_promise = |ty| match ty {
             Type::Promise(_) => true,
@@ -196,7 +186,6 @@ impl Tracker<'_> {
         } else {
             format!("`{name}` is never awaited or kept, so its {tasks} would be cancelled")
         };
-        // types #optional
         let may_be_null = matches!(modes.types.variable(variable), Type::Optional(_));
         let label = match holder {
             Holder::Parameter => format!("{inside} takes over a promise here"),

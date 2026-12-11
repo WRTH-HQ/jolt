@@ -12,16 +12,13 @@ pub struct Undecided(u32);
 
 #[derive(Debug, Clone, Copy)]
 enum State {
-    /// `integer` is whether the type has to be an integer.
     Open { integer: bool },
-    /// Decided, possibly as another undecided type that it now shares.
     Decided(Type),
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Decisions {
     states: Vec<State>,
-    /// For each type, whether a variable declared with no type has it.
     for_variable: Vec<bool>,
 }
 
@@ -66,8 +63,6 @@ impl Decisions {
         self.decide(first, Type::Undecided(second));
     }
 
-    /// The last of the undecided types `undecided` was joined to: the one
-    /// that was decided for all of them, or is still open.
     fn last(&self, mut undecided: Undecided) -> Undecided {
         while let State::Decided(Type::Undecided(next)) = self.states[undecided.0 as usize] {
             undecided = next;

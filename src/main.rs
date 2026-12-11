@@ -43,8 +43,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Builds the program in `path`. Without `program` it is named after the
-/// source file and put in the current folder.
 fn build(path: &str, program: Option<&str>, optimize: bool) -> ExitCode {
     let program = match program {
         Some(program) => PathBuf::from(program),
@@ -59,8 +57,6 @@ fn build(path: &str, program: Option<&str>, optimize: bool) -> ExitCode {
     }
 }
 
-/// Builds the program in `path` and runs it with `arguments`. The program's
-/// exit code becomes this one's.
 fn run(path: &str, arguments: &[&str]) -> ExitCode {
     let directory = env::temp_dir().join(format!("jolt-run-{}", process::id()));
     if let Err(error) = fs::create_dir_all(&directory) {
@@ -85,9 +81,6 @@ fn run(path: &str, arguments: &[&str]) -> ExitCode {
     code
 }
 
-/// The exit code of `jolt run` for a program that ended with `status`:
-/// the program's own. One that the system stopped has none, so that is
-/// reported, and the code is 128 and the number of the signal.
 // projects #commands
 fn code_of(status: ExitStatus) -> u8 {
     if let Some(code) = status.code() {
@@ -101,7 +94,6 @@ fn code_of(status: ExitStatus) -> u8 {
     1
 }
 
-/// Builds `path` into `program`, reporting what goes wrong.
 fn build_to(path: &str, program: &Path, optimize: bool) -> Result<(), ExitCode> {
     let Some(source) = read(path) else {
         return Err(finish(1));
@@ -121,7 +113,6 @@ fn build_to(path: &str, program: &Path, optimize: bool) -> Result<(), ExitCode> 
     }
 }
 
-/// Reads a source file, or reports why it cannot be read.
 fn read(path: &str) -> Option<SourceFile> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -137,10 +128,6 @@ fn read(path: &str) -> Option<SourceFile> {
     source
 }
 
-/// Runs the tests of each test file in `paths`: a file is run itself, and
-/// a folder is searched for files named `*.test.jolt`. With no path the
-/// current folder is searched. The exit code says whether every test of
-/// every file passed.
 // projects #tests
 fn test(paths: &[&str]) -> ExitCode {
     let mut files = Vec::new();
@@ -178,10 +165,6 @@ fn test(paths: &[&str]) -> ExitCode {
     }
 }
 
-/// Adds the test files in `folder` and the folders in it to `files`. A
-/// folder whose name starts with a dot, and `target` and `node_modules`,
-/// hold no tests of the project.
-// projects #tests
 fn test_files_in(folder: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
@@ -225,8 +208,6 @@ fn check(paths: &[&str]) -> ExitCode {
     finish(error_count)
 }
 
-/// Formats each file. With `write` the file is rewritten; without it the
-/// files that would change are listed, and one such file is a failure.
 fn format_files(paths: &[&str], write: bool) -> ExitCode {
     let mut error_count = 0;
     let mut unformatted_count = 0;
@@ -291,7 +272,6 @@ mod tests {
 
     use super::code_of;
 
-    // projects #commands
     #[test]
     fn a_program_the_system_stopped_ends_with_128_and_the_signal() {
         let stopped = Command::new("sh").args(["-c", "kill -SEGV $$"]).status();

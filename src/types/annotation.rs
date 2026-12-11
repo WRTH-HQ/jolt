@@ -45,7 +45,6 @@ impl Checker<'_> {
                         return ty;
                     }
                     // The declaration behind the name has the error.
-                    // objects #generics
                     Some(TypeDefinition::Parameter(Some((of, index)))) => {
                         self.takes_no_type_arguments(text, args);
                         return self.type_parameter(of, index);

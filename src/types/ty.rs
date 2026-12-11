@@ -5,30 +5,19 @@ use super::undecided::Undecided;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
     Number,
-    /// A float of half the size of a `number`.
     F32,
     Integer(Integer),
     Boolean,
     String,
-    /// A position in a string: the start of one of its characters, or
-    /// its end.
     // types #strings
     StringPos,
-    /// An object with fixed fields. [`Types::fields`](super::Types::fields)
-    /// lists them.
     Object(Object),
-    /// A value of another type, or `null`.
-    /// [`Types::inner`](super::Types::inner) gives the other type.
     Optional(Optional),
     /// One of a fixed set of strings.
     /// [`Types::string_number`](super::Types::string_number) gives the
     /// number that stands for each.
     StringSet(StringSet),
-    /// A value of one of several types.
-    /// [`Types::members`](super::Types::members) lists them.
     Union(Union),
-    /// A member of an enum. [`Types::kept_as`](super::Types::kept_as)
-    /// gives the type its values are stored as.
     Enum(Enum),
     /// An array that grows, `T[]`.
     /// [`Types::element`](super::Types::element) gives the type of its
@@ -45,8 +34,6 @@ pub enum Type {
     /// and returns.
     // ownership #6
     Function(Callable),
-    /// The promise of what a task gives once it is done. Only the checker
-    /// knows the type of that: no code is made for a promise.
     // concurrency #starting-tasks
     Promise(Promise),
     /// A handle to a queue between tasks, `Channel<T>`.
@@ -57,19 +44,12 @@ pub enum Type {
     /// A handle to an object that many handles share, `Shared<T>`.
     /// [`Types::shared`](super::Types::shared) gives the type of the
     /// object.
-    // concurrency #two-ways-for-tasks-to-exchange-data
     Shared(Shared),
-    /// A handle to a shared object that does not keep it, `Weak<T>`.
     Weak(Shared),
-    /// A changing set of tasks that one owner keeps, `TaskGroup`.
     // concurrency #keeping-a-changing-set-of-tasks
     TaskGroup,
-    /// The type of `null` where nothing says what else the place holds.
     Null,
-    /// What a call gives when the function returns nothing.
     Void,
-    /// The type of something that already has an error. It fits everywhere,
-    /// so one mistake is reported once.
     Error,
     /// The type of a whole-number literal until the code around it decides
     /// between `number` and an integer type. No [`Types`](super::Types)
@@ -78,9 +58,6 @@ pub enum Type {
 }
 
 impl Type {
-    /// The type as a message names it: "a `number`". An object type and an
-    /// optional type are named in full by
-    /// [`Checker::described`](super::checker::Checker).
     pub(super) fn described(self) -> &'static str {
         match self {
             Self::Number | Self::Undecided(_) => "a `number`",
@@ -119,12 +96,9 @@ impl Type {
 }
 
 /// What a view does with the elements of its array.
-// types #a-part-of-an-array-is-a-view
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ViewKind {
-    /// It reads them.
     Reads,
-    /// It gives them new values as well: a `mut` view.
     Writes,
     /// It reads the ones a function picks, when it is gone through: the
     /// lazy view that `filter` gives. Which function is known where the
@@ -370,8 +344,6 @@ impl Integer {
         }
     }
 
-    /// Whether every value of this type is a value of the larger `wider`,
-    /// so that no `as` is needed between them.
     // types #numbers
     pub(super) fn widens_to(self, wider: Integer) -> bool {
         self.is_signed() == wider.is_signed() && self.bits() < wider.bits()

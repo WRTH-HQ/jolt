@@ -10,8 +10,6 @@ use super::checker::{Body, Checker};
 use super::ty::Type;
 
 impl Checker<'_> {
-    /// The type of `object.name`, where `object` is `Math` or `Number`:
-    /// a number it holds under that name.
     pub(super) fn library_number(&mut self, object: &str, name: Name) -> Type {
         let text = self.tree.text(name.symbol);
         if library::member(object, text).is_some() {
@@ -35,7 +33,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The type of the call `id` of `Math.name(args)`.
     pub(super) fn math_called(
         &mut self,
         body: &mut Body,

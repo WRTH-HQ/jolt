@@ -36,7 +36,6 @@ impl Promises {
 }
 
 impl Checker<'_> {
-    /// The type of a promise whose task gives an `awaited`.
     pub(super) fn promise_of(&mut self, awaited: Type) -> Type {
         self.promise(awaited)
     }
@@ -48,8 +47,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a value of the type `ty` is a promise or holds one: a
-    /// promise, one that may be `null`, or an array of either.
     pub(super) fn holds_promise(&self, ty: Type) -> bool {
         match self.resolve(ty) {
             Type::Promise(_) => true,
@@ -59,7 +56,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `id` is written `Promise<...>`.
     pub(super) fn is_written_promise(&self, id: TypeId) -> bool {
         let syntax::Type::Name { path, .. } = self.tree.ty(id) else {
             return false;
@@ -72,7 +68,6 @@ impl Checker<'_> {
         is_library && self.tree.text(name.symbol) == "Promise"
     }
 
-    /// The type written as `Promise<T>`, where `id` is all of it.
     pub(super) fn promise_type(&mut self, id: TypeId) -> Type {
         let syntax::Type::Name { args, .. } = self.tree.ty(id) else {
             unreachable!("a promise type is written with its name");
@@ -107,9 +102,6 @@ impl Checker<'_> {
         self.promise(awaited)
     }
 
-    /// What a `return` in the body of `function` gives, where a call of
-    /// the function gives a `result`: for an `async` function, what its
-    /// promise is waited for.
     pub(super) fn returned_in(&self, function: FunctionId, result: Type) -> Type {
         if !self.tree.function(function).is_async {
             return result;
@@ -120,8 +112,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What a call of `function` gives, where a `return` in its body
-    /// gives a `returned`: for an `async` function, a promise of it.
     pub(super) fn given_by_call(&mut self, function: FunctionId, returned: Type) -> Type {
         if self.tree.function(function).is_async {
             self.promise(returned)
@@ -168,8 +158,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The result type that `function`, which is `async`, is written
-    /// with as `written`, with an error when that is no promise.
     pub(super) fn async_result(&mut self, function: FunctionId, written: TypeId) -> Type {
         let result = self.place_type(written);
         if matches!(result, Type::Promise(_) | Type::Error) {
@@ -197,7 +185,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// The type `await operand` gives, where `id` is all of it.
     pub(super) fn awaited(&mut self, body: &mut Body, id: ExprId, operand: ExprId) -> Type {
         let start = self.tree.expr_span(id).start;
         let keyword = Span::new(start, start + "await".len() as u32);
@@ -236,8 +223,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports an `await`, whose keyword is at `keyword`, that stands
-    /// outside every `async` function.
     pub(super) fn await_in_async(&mut self, body: &Body, keyword: Span) {
         let label = "only an `async` function can wait for a task".to_owned();
         let Some(function) = body.function else {
@@ -271,9 +256,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Reports the statement `id`, which stands in the function `inside`,
-    /// when its value is a promise: nothing waits for the task or keeps
-    /// it.
     // concurrency #tasks-cannot-outlive-their-owner
     pub(super) fn unused_promise(&mut self, inside: Option<FunctionId>, id: ExprId, ty: Type) {
         if !matches!(self.resolve(ty), Type::Promise(_)) {
@@ -363,7 +345,6 @@ impl Checker<'_> {
     /// it is declared with, grown with `push`, asked its `length` and
     /// handed whole to a function of `Promise`. Anything else would read
     /// a promise out of it, and a promise has one owner.
-    // concurrency #tasks-cannot-outlive-their-owner
     pub(super) fn promise_arrays_kept_whole(&mut self) {
         let mut wrong = Vec::new();
         for (&id, &ty) in &self.exprs {
@@ -385,7 +366,6 @@ impl Checker<'_> {
     /// for several tasks at once, with `args`: a promise of what they
     /// give together. The tasks are the elements of an array written in
     /// the call, each a promise of the same type.
-    // concurrency #starting-tasks
     pub(super) fn waited_together(
         &mut self,
         body: &mut Body,
@@ -437,11 +417,6 @@ impl Checker<'_> {
         self.promise(result)
     }
 
-    /// What each task of `array` gives, where the call `id` of `name`
-    /// waits for the tasks of an array of promises that is not written
-    /// in the call: one a variable holds, or one the `map` of an array
-    /// gives. `None` where `array` is no array of promises, which is
-    /// reported.
     fn tasks_in_array(
         &mut self,
         body: &mut Body,
@@ -449,7 +424,6 @@ impl Checker<'_> {
         name: &str,
         array: ExprId,
     ) -> Option<Type> {
-        // concurrency #A
         // Awaited here, the tasks that the function passed to `map`
         // starts borrow what it lends them.
         let lends = self.awaited_calls.contains(&id);
@@ -480,11 +454,6 @@ impl Checker<'_> {
         Some(self.promises.awaited(promise))
     }
 
-    /// Checks the tasks that an `await` waits for through the `map` of
-    /// an array. They borrow what their call lends, so each thing lent
-    /// has to outlast that call: it is a name of the function `map`
-    /// calls, or of the code around it, and is lent as the type it has.
-    // concurrency #A
     fn lent_through_map(&mut self, tasks: crate::names::TasksOfMap) {
         let mapped = self.exprs.get(&tasks.mapped).copied();
         let mapped = mapped.map(|mapped| self.resolve(mapped));
@@ -533,9 +502,6 @@ impl Checker<'_> {
         }
     }
 
-    /// What each of `tasks`, the promises that the call `id` of `name`
-    /// waits for at once, gives: they are promises of one type. `None`
-    /// where they are not, which is reported.
     fn tasks_give(
         &mut self,
         body: &mut Body,
@@ -543,7 +509,6 @@ impl Checker<'_> {
         name: &str,
         tasks: &[Argument],
     ) -> Option<Type> {
-        // concurrency #A
         // Awaited where they start, the tasks borrow what they are
         // passed, as the task of one awaited call does.
         let lends = self.awaited_calls.contains(&id);
@@ -629,9 +594,6 @@ impl Checker<'_> {
         self.promise(result)
     }
 
-    /// The type of `spawn(args)`, the call `id`: a promise of what the
-    /// function it is passed gives. The function takes nothing, and what
-    /// it uses of the code around it is what the task works with.
     pub(super) fn spawned(&mut self, body: &mut Body, id: ExprId, args: &[Argument]) -> Type {
         let span = self.tree.expr_span(id);
         let [argument] = args else {
@@ -657,7 +619,6 @@ impl Checker<'_> {
         // what the function returns of it moves out with the result.
         // Awaited here, the function is called, and would return a
         // borrow.
-        // concurrency #A
         let is_called = self.awaited_calls.contains(&id);
         match self.tree.expr(value) {
             Expr::Function(_) if is_called => self.closure_checked(body, function),
@@ -687,12 +648,6 @@ impl Checker<'_> {
         promise
     }
 
-    /// The type of the call `id`, which passes `spawn` the `value`, where
-    /// that is no function of the file: a promise of what the function
-    /// gives that a variable holds. Awaited there, the function is
-    /// called; anywhere else the task keeps it, and a function that was
-    /// only lent cannot be kept.
-    // concurrency #A
     fn spawned_with_held(&mut self, body: &mut Body, id: ExprId, value: ExprId) -> Type {
         // The function that a call returns is held by the result of the
         // call.
@@ -761,8 +716,6 @@ impl Checker<'_> {
         );
     }
 
-    /// Reports `value`, a `found` that `spawn` is passed and that is no
-    /// function it can run.
     fn not_a_task(&mut self, value: ExprId, found: Type) {
         let span = self.tree.expr_span(value);
         match self.resolve(found) {
@@ -794,10 +747,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports the function that `value` passes to `spawn`, which takes
-    /// parameters: nothing is passed to the function of a task. It is
-    /// `function` when it is one of the file, and one that a variable
-    /// holds when not.
     fn task_takes_nothing(&mut self, value: ExprId, function: Option<FunctionId>) {
         let params = match (function, self.names.definition(value)) {
             (Some(function), _) => self.tree.function(function).params.len(),

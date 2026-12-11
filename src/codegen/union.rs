@@ -19,14 +19,11 @@ impl<'ctx> Generator<'ctx, '_> {
         self.context.struct_type(&fields, false)
     }
 
-    /// How many words of eight bytes a value in a union takes.
     fn words(&self, member: Type) -> u32 {
         let bytes = self.target.get_abi_size(&self.llvm_type(member));
         bytes.div_ceil(8).max(1) as u32
     }
 
-    /// The number that says the union type `union` holds its type
-    /// `member`.
     pub(super) fn tag(&self, union: Type, member: Type) -> IntValue<'ctx> {
         let Type::Union(union) = union else {
             unreachable!("the checker accepts only a union here");
@@ -36,9 +33,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.context.i32_type().const_int(u64::from(tag), false)
     }
 
-    /// Where the value of type `ty` is, inside the place of a union that
-    /// the checker has shown to hold it. A smaller union starts where the
-    /// whole one does.
     pub(super) fn place_in_union(
         &self,
         place: PointerValue<'ctx>,
@@ -52,8 +46,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_struct_gep(llvm, place, 1, "inside")
     }
 
-    /// The number that says which of its objects the union kept at `place`
-    /// holds.
     fn object_held(&self, place: PointerValue<'ctx>, union: Type) -> Built<BasicValueEnum<'ctx>> {
         let llvm = self.llvm_type(union).into_struct_type();
         let tag = self.builder.build_struct_gep(llvm, place, 0, "tag")?;
@@ -61,9 +53,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_load(self.context.i32_type(), tag, "told")
     }
 
-    /// Where the field `name`, which every object of `union` has with one
-    /// type, is kept in the union at `place`, and the field's type. Each
-    /// object may keep it at a place of its own.
     pub(super) fn field_place_in_union(
         &self,
         place: PointerValue<'ctx>,
@@ -111,8 +100,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(tag.into_int_value())
     }
 
-    /// Writes `value instanceof Class`, the expression `id`: whether the
-    /// value, which is `value`, holds an object of the class.
     // objects #classes
     pub(super) fn instance_of(&mut self, id: ExprId, value: ExprId) -> Built<IntValue<'ctx>> {
         let asked = self.types.instance_check(id);
@@ -139,7 +126,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(answer)
     }
 
-    /// The types of the union type `ty`.
     fn members(&self, ty: Type) -> Vec<Type> {
         let Type::Union(union) = ty else {
             unreachable!("the checker accepts only a union here");
@@ -147,8 +133,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.types.members(union).to_vec()
     }
 
-    /// `value` as a value of the union type `union`. `from` is its type:
-    /// a type that becomes one of the union's, or a smaller union.
     pub(super) fn in_union(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -179,10 +163,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_load(ty, place, "union")
     }
 
-    /// `value`, of the union type `from`, as the union type `union`, which
-    /// holds a `string` where `from` holds the set of strings `set`. A
-    /// string of a set is kept as its number, and as a `string` it is its
-    /// text.
     fn set_as_string_in_union(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -216,8 +196,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value())
     }
 
-    /// `value`, of the union type `union`, as the type `ty` the checker
-    /// has shown it to hold: one of the union's types, or a smaller union.
     pub(super) fn out_of_union(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -234,8 +212,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_load(self.llvm_type(ty), inside, "held")
     }
 
-    /// A union value as the union type `to`, which holds the type the
-    /// value has. Only the room differs.
     fn resized(&self, value: BasicValueEnum<'ctx>, to: Type) -> Built<BasicValueEnum<'ctx>> {
         let from = value.into_struct_value();
         let to = self.llvm_type(to).into_struct_type();
@@ -265,10 +241,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(resized.into_struct_value().into())
     }
 
-    /// Runs `then` on the value inside the union `value`, for the type it
-    /// holds. `skip` says which types `then` is not run for. With a
-    /// `result`, which is a type and the value to give for a skipped
-    /// type, the value `then` gave is returned.
     fn by_member(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -314,9 +286,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(Some(phi.as_basic_value()))
     }
 
-    /// Runs `count` on what a union holds, when that is counted. With
-    /// `ended`, the place that owned the union is done with it, and
-    /// `count` runs for an object with a cleanup as well.
     pub(super) fn count_in_union(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -335,8 +304,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Whether two values of the union type `ty` hold the same type and
-    /// equal values of it.
     // types #union-types
     pub(super) fn unions_equal(
         &mut self,
@@ -379,8 +346,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.as_basic_value().into_int_value())
     }
 
-    /// Writes the hash of `value`, of the union type `ty`: made from
-    /// which type it holds and the hash of the value as that type.
     // types #arrays-map-and-set
     pub(super) fn union_hash(
         &mut self,
@@ -407,7 +372,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.hashed(self.runtime.hash_both, &[tag.into(), inside.into()])
     }
 
-    /// Runs `write` on the value a union holds, with its type.
     pub(super) fn write_union(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -427,9 +391,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes `typeof operand`: the string for the type the value has, as
-    /// one of the set of strings `typeof` gives here.
-    // types #union-types
     pub(super) fn type_of(&mut self, operand: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.used_as(operand);
         let value = self.value(operand)?;
@@ -438,7 +399,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result.into())
     }
 
-    /// What `typeof` says about `value`, of the type `ty`.
     fn name_of_type(&self, value: BasicValueEnum<'ctx>, ty: Type) -> Built<IntValue<'ctx>> {
         // types #enums
         let ty = match ty {

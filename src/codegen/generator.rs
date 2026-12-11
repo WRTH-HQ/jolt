@@ -253,9 +253,7 @@ pub(super) struct Writers<'ctx> {
 pub(super) struct Breakable<'ctx> {
     /// Where a `continue` jumps to. `None` for a `switch`.
     pub next: Option<inkwell::basic_block::BasicBlock<'ctx>>,
-    /// Where a `break` jumps to.
     pub end: inkwell::basic_block::BasicBlock<'ctx>,
-    /// How many scopes are open around it.
     pub depth: usize,
 }
 
@@ -271,56 +269,31 @@ pub(super) struct Generator<'ctx, 'p> {
     pub(super) constants: &'p Constants,
     main: FunctionId,
     pub runtime: Runtime<'ctx>,
-    /// The sizes of types on the computer the program is built for.
     pub target: TargetData,
-    /// The integer as wide as a pointer, which holds a string's length.
     pub size_type: IntType<'ctx>,
-    /// A string: where its bytes start, how many there are, and the
-    /// buffer they are in.
     pub string_type: StructType<'ctx>,
-    /// A view: where its first element is, and how many it has.
     // types #a-part-of-an-array-is-a-view
     pub view_type: StructType<'ctx>,
     pub functions: HashMap<FunctionId, FunctionValue<'ctx>>,
-    /// The function that gives the text of a value whose type is a fixed
-    /// set of strings, in a program that has such a type.
     pub string_of_set: Option<FunctionValue<'ctx>>,
     /// The code that calls a function the way a function of a type is
     /// called, for each function that is used as a value of that type
     /// and each kind of block it then has.
-    // ownership #6
     pub passed: HashMap<(FunctionId, Callable, Holds), FunctionValue<'ctx>>,
     /// The code that lets go of what the variables of a kept closure
     /// hold, for each closure that is kept. `None` for one whose
     /// variables hold nothing counted.
-    // ownership #6
     pub dropped: HashMap<FunctionId, Option<FunctionValue<'ctx>>>,
-    /// Where each variable of the function being written is kept.
     pub variables: HashMap<VariableId, PointerValue<'ctx>>,
-    /// The result type of the function being written, when it returns a
-    /// borrow.
     pub borrowed_result: Option<Type>,
-    /// The loops and `switch` statements around the statement being
-    /// written, innermost last.
     pub breakables: Vec<Breakable<'ctx>>,
-    /// The open scopes, innermost last, each with the places and types of
-    /// its variables that hold a counted value.
     pub scopes: Vec<Vec<(PointerValue<'ctx>, Type)>>,
-    /// For each place in a scope that holds a value only once the code
-    /// has made one there, the place of the flag that says it has.
     // ownership #3
     pub made: HashMap<PointerValue<'ctx>, PointerValue<'ctx>>,
-    /// For each variable that holds an object with a cleanup, where it is
-    /// noted whether the object is still the variable's to clean up.
     // objects #classes
     pub armed: HashMap<PointerValue<'ctx>, PointerValue<'ctx>>,
-    /// The code the runtime runs on the elements of the arrays of each
-    /// type: to hold each once more, and to let go of each.
     // types #arrays-map-and-set
     pub element_code: HashMap<(Array, bool), FunctionValue<'ctx>>,
-    /// Where each array with no name is held that a view was made of
-    /// for a call: `sort` gives such an array on after it has run.
-    // types #arrays-map-and-set
     pub held_arrays: HashMap<ExprId, PointerValue<'ctx>>,
     /// What the expression being written has worked out and not yet
     /// used, the first one first. No variable holds these, so code that
@@ -329,48 +302,25 @@ pub(super) struct Generator<'ctx, 'p> {
     /// `try` that returns its error.
     // concurrency #tasks-cannot-outlive-their-owner
     pub held: Vec<Held<'ctx>>,
-    /// The coroutine being written, in an `async` function.
-    // concurrency #starting-tasks
     pub task: Option<Task<'ctx>>,
-    /// The call that the `await` being written stands right before: it
-    /// lends what it is passed.
     // concurrency #A
     pub awaited_call: Option<ExprId>,
-    /// Whether the call being written starts a task that borrows what
-    /// it is passed: the call of [`Self::awaited_call`].
     pub lends_to_task: bool,
-    /// The task written for each function that `spawn` runs and that is
-    /// no task itself, and those of them whose code is still to write.
-    // concurrency #starting-tasks
     pub spawned: HashMap<Spawned, FunctionValue<'ctx>>,
     pub spawned_unwritten: Vec<Spawned>,
-    /// The functions the runtime calls for each kind of group, by how
-    /// the group waits and what each of its tasks gives.
-    // concurrency #starting-tasks
     pub groups: HashMap<(Together, Type), GroupCode<'ctx>>,
-    /// The functions the runtime calls for the channels of each type.
     // concurrency #two-ways-for-tasks-to-exchange-data
     pub channels: HashMap<Channel, ChannelCode<'ctx>>,
-    /// The code that lets go of what a shared object of each type holds.
     pub shared_dropped: HashMap<Type, FunctionValue<'ctx>>,
-    /// What the call of [`Self::awaited_call`] lent its task, for the
-    /// `await` to end the loans once the task is done.
     pub lent_to_task: Vec<Lent<'ctx>>,
     /// Whether the call being written starts a task for an element of an
     /// array whose `map` an `await` waits through: it borrows what it is
     /// passed, and nothing in the function it is in ends the loan.
     pub lends_through_map: bool,
-    /// The code that compares two runs of elements of each array type.
     // objects #equality
     pub equal_code: HashMap<Array, FunctionValue<'ctx>>,
-    /// The code that gives the hash of a run of elements of each array
-    /// type.
-    // types #arrays-map-and-set
     pub hash_code: HashMap<Array, FunctionValue<'ctx>>,
-    /// What the function being written returns.
     pub returning: Type,
-    /// In a constructor, the place and the type of the object it makes.
-    // objects #classes
     pub making: Option<(PointerValue<'ctx>, Type)>,
 }
 
@@ -894,7 +844,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         // is compiled as its copies, one for each class it is used with.
         let copies = self.tree.instances().iter().map(|copy| copy.function);
         let functions = functions.into_iter().chain(copies);
-        // ownership #6
         let closures = self.names.local_functions();
         let methods = self.names.methods();
         let functions = functions.chain(methods).chain(closures);
@@ -962,17 +911,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Integer(integer) => self.integer_type(integer).into(),
             Type::Boolean => self.context.bool_type().into(),
             Type::String => self.string_type.into(),
-            // types #strings
             Type::StringPos => self.size_type.into(),
             Type::Object(object) => self.object_type(object).into(),
-            // types #arrays-map-and-set
             Type::Array(_) => self.context.ptr_type(AddressSpace::default()).into(),
             Type::View(..) => self.view_type.into(),
             Type::Optional(optional) => self.optional_type(optional),
             // types #union-types
             Type::StringSet(_) => self.context.i32_type().into(),
             Type::Enum(of) => self.llvm_type(self.types.kept_as(of)),
-            // ownership #6
             // A function is called through its address, with the places
             // of the variables it uses.
             Type::Function(_) => {
@@ -984,7 +930,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Union(union) => self.union_type(union).into(),
             // A `null` that no optional type takes in is a bit nothing reads.
             Type::Null => self.context.bool_type().into(),
-            // concurrency #starting-tasks
             // A promise is the address of the block of its task.
             Type::Promise(_)
             | Type::Channel(_)
@@ -997,8 +942,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         }
     }
 
-    /// The variable of each parameter of a function, and the type a call
-    /// gives it as.
     pub(super) fn param_types(&self, function: FunctionId) -> Vec<(VariableId, Type)> {
         let params = &self.tree.function(function).params;
         let variables = params.iter().map(|param| {
@@ -1020,12 +963,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         }
     }
 
-    /// Whether a function is lent a parameter of the type: an object, a
-    /// function, a union that holds an object, or one of those or `null`.
-    // ownership #2
     pub(super) fn is_lent(&self, ty: Type) -> bool {
         match ty {
-            // ownership #6
             Type::Object(_) | Type::Function(_) | Type::Array(_) => true,
             Type::Union(union) => self.types.holds_object(union),
             Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
@@ -1036,16 +975,13 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     fn declare(&mut self, id: FunctionId) {
         let written = self.param_types(id);
         let written = written.iter().map(|&(_, ty)| self.param_type(ty));
-        // ownership #6
         // A closure is passed the place of each variable it uses from
         // around it.
         let pointer = self.context.ptr_type(AddressSpace::default());
         let used = self.names.captures(id).iter().map(|_| pointer.into());
-        // objects #classes
         // A method is passed the place of the object it is called on.
         let receiver = self.names.receiver_parameter(self.tree, id);
         let receiver = receiver.map(|_| pointer.into());
-        // concurrency #A
         // An `async` function is passed last how its task starts:
         // whether it goes on without its caller, and so holds what it is
         // passed itself, and whether it is a task of its own from its
@@ -1063,7 +999,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 self.llvm_type(object).fn_type(&params, false)
             }
             Type::Void => self.context.void_type().fn_type(&params, false),
-            // ownership #3
             // A borrowed result is where the object is kept.
             _ if self.types.returns_place(id) => {
                 let pointer = self.context.ptr_type(AddressSpace::default());
@@ -1082,9 +1017,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.functions.insert(id, value);
     }
 
-    /// The variable that stands for `this` in `function` and the type of
-    /// the object it makes, where `function` is a constructor.
-    // objects #classes
     fn made_by(&self, function: FunctionId) -> Option<(VariableId, Type)> {
         if self.tree.function(function).kind != FunctionKind::Constructor {
             return None;
@@ -1108,7 +1040,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.borrowed_result = returns_place.then(|| self.types.result(id));
         self.task = None;
         self.held.clear();
-        // concurrency #starting-tasks
         let is_async = self.tree.function(id).is_async;
         if is_async {
             self.task_begin(self.returned_by(id))?;
@@ -1136,7 +1067,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             self.variables.insert(variable, place);
             self.own(place, ty);
         }
-        // objects #classes
         if let Some((param, this)) = self.names.receiver_parameter(self.tree, id) {
             let place = function.get_nth_param(param as u32);
             let place = place.expect("declared with this parameter");
@@ -1156,12 +1086,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             self.variables.insert(this, place);
             self.making = Some((place, object));
         }
-        // ownership #6
         for (param, variable) in self.names.captured_parameters(self.tree, id) {
             let place = function.get_nth_param(param as u32);
             let place = place.expect("declared with this parameter");
             let place = place.into_pointer_value();
-            // concurrency #A
             // A task that goes on without its caller takes the variables
             // its closure uses with it.
             let place = match is_async {
@@ -1173,7 +1101,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             };
             self.variables.insert(variable, place);
         }
-        // concurrency #starting-tasks
         if is_async {
             let later = function.get_last_param();
             let later = later.expect("an `async` function is passed how its task starts");
@@ -1189,7 +1116,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             FunctionBody::None => unreachable!("the checker accepts only functions with a body"),
         }
         self.leave()?;
-        // concurrency #starting-tasks
         if is_async {
             if !self.ended() {
                 self.give_back(None)?;
@@ -1213,9 +1139,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         Ok(())
     }
 
-    /// Sets up a parameter that has a default: it holds the argument,
-    /// and the value of `default` where the call gave none or `null`.
-    /// `taken` is the type the call gives the argument as.
     // types #optional
     fn parameter_or_default(
         &mut self,
@@ -1274,7 +1197,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         let chosen = chosen.as_basic_value().into_pointer_value();
         let kept_as = kept;
         let kept = self.narrowed_place(chosen, taken, kept)?;
-        // concurrency #A
         let kept = match owns {
             Some(owns) => self.task_parameter(kept, kept_as, owns)?,
             None => kept,
@@ -1283,20 +1205,15 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         Ok(())
     }
 
-    /// The function the program starts in.
     pub(super) fn main_function(&self) -> FunctionId {
         self.main
     }
 
-    /// Whether the program has an `async` function or a `spawn`, and so
-    /// a task.
-    // concurrency #starting-tasks
     fn has_tasks(&self) -> bool {
         let mut functions = self.functions.keys();
         !self.spawned.is_empty() || functions.any(|&function| self.tree.function(function).is_async)
     }
 
-    /// The C `main` the system starts the program in.
     fn entry(&mut self) -> Built<()> {
         let int = self.context.i32_type();
         let function = self
@@ -1304,7 +1221,6 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             .add_function("main", int.fn_type(&[], false), None);
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
-        // concurrency #starting-tasks
         if self.has_tasks() {
             self.tasks_code()?;
         }
@@ -1325,27 +1241,21 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         Ok(())
     }
 
-    /// The function being written.
     pub(super) fn function(&self) -> FunctionValue<'ctx> {
         let block = self.builder.get_insert_block();
         let function = block.and_then(|block| block.get_parent());
         function.expect("the builder is inside a function")
     }
 
-    /// Whether the block being written already ends in a jump or a return.
     pub(super) fn ended(&self) -> bool {
         let block = self.builder.get_insert_block();
         block.is_some_and(|block| block.get_terminator().is_some())
     }
 
-    /// Makes room for a variable. Every variable's room is made at the
-    /// start of the function, which is where LLVM looks for the ones it can
-    /// keep in registers.
     pub(super) fn room(&self, ty: Type) -> Built<PointerValue<'ctx>> {
         self.room_of(self.llvm_type(ty))
     }
 
-    /// Makes room, at the start of the function, for a value of the type.
     pub(super) fn room_of(&self, ty: impl BasicType<'ctx>) -> Built<PointerValue<'ctx>> {
         let entry = self.function().get_first_basic_block();
         let entry = entry.expect("the function has its first block");

@@ -1,25 +1,18 @@
 //! A layout that has not yet been fitted to the page: text, and the places
 //! where a line may break.
 
-/// The widest a line may be when it can be broken.
 const WIDTH: usize = 80;
 const INDENT: usize = 2;
 
 #[derive(Debug, Clone)]
 pub(super) enum Doc {
     Text(String),
-    /// A space, or a line break when the group around it is broken.
     Line,
-    /// Nothing, or a line break when the group around it is broken.
     SoftLine,
-    /// Always a line break. It breaks every group around it.
     HardLine,
     /// Text that appears only when the group around it is broken.
     IfBroken(&'static str),
-    /// A comment that goes at the end of the line it is on. It breaks every
-    /// group around it.
     TrailingComment(String),
-    /// Nothing, but it breaks every group around it.
     BreakParent,
     Concat(Vec<Doc>),
     Indent(Box<Doc>),
@@ -44,9 +37,6 @@ pub(super) fn group(inner: Doc) -> Doc {
     Doc::Group(Box::new(inner))
 }
 
-/// `open`, then `inside` on one line or indented on lines of its own, then
-/// `close`. `spaced` puts a space inside the brackets when all is on one
-/// line: `{ a, b }`.
 pub(super) fn bracketed(open: &str, inside: Vec<Doc>, close: &str, spaced: bool) -> Doc {
     if inside.is_empty() {
         return text(&format!("{open}{close}"));
@@ -122,7 +112,6 @@ pub(super) fn render(doc: &Doc) -> String {
 struct Printer<'d> {
     out: String,
     column: usize,
-    /// Trailing comments waiting for the end of the line.
     line_suffix: Vec<&'d String>,
 }
 
@@ -157,8 +146,6 @@ fn forces_break(doc: &Doc) -> bool {
     }
 }
 
-/// Whether `doc`, laid out on one line starting at `column`, fits together
-/// with whatever follows it up to the next line break.
 fn fits(doc: &Doc, column: usize, rest: &[(usize, bool, &Doc)]) -> bool {
     let mut width = column;
     let mut rest = rest.iter().rev();

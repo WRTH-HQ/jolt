@@ -10,7 +10,6 @@ use crate::types::Type;
 use super::generator::{Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes the call `id` of `object.name(args)`, a method of an array.
     pub(super) fn array_method(
         &mut self,
         id: ExprId,
@@ -79,9 +78,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result)
     }
 
-    /// Adds what `args` give to the array of the type `ty` that the
-    /// variable at `place` holds, at its end or at its start, and gives
-    /// the new length.
     fn elements_added(
         &mut self,
         place: PointerValue<'ctx>,
@@ -124,9 +120,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(length.into())
     }
 
-    /// Takes the last or the first element off the array of the type
-    /// `ty` that the variable at `place` holds, for the call `id`, which
-    /// gives it, or `null` for an array with none.
     fn element_taken(
         &mut self,
         id: ExprId,
@@ -198,7 +191,6 @@ impl<'ctx> Generator<'ctx, '_> {
     /// `reorder`, the method named `method`, on `elements`: where the
     /// first element of an array or a `mut` view of the type `ty` is,
     /// and how many it has. The elements change places where they are.
-    // types #a-part-of-an-array-is-a-view
     pub(super) fn elements_moved(
         &mut self,
         (first, count): (PointerValue<'ctx>, IntValue<'ctx>),
@@ -234,7 +226,6 @@ impl<'ctx> Generator<'ctx, '_> {
     /// `lastIndexOf` or `at`, the method named `method`, on `elements`:
     /// where the first element of an array or a view of the type `ty`
     /// is, and how many it has.
-    // types #a-part-of-an-array-is-a-view
     pub(super) fn elements_read(
         &mut self,
         id: ExprId,
@@ -249,8 +240,6 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
-    /// Writes `join`: the `elements` as one string, with what `args`
-    /// give, or a comma, between them.
     fn elements_joined(
         &mut self,
         (first, count): (PointerValue<'ctx>, IntValue<'ctx>),
@@ -286,8 +275,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.finish(text)
     }
 
-    /// Writes `includes`, `indexOf` or `lastIndexOf`, the method named
-    /// `method` of the call `id`, on `elements`.
     fn element_searched(
         &mut self,
         id: ExprId,
@@ -320,10 +307,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_select(is_found, some, self.null(optional), "found")
     }
 
-    /// The number of the first of the `length` elements at `elements`
-    /// that equals what `search` looks for, or of the last one when it
-    /// looks from the end. The highest number there is when no element
-    /// does.
     fn position_of(
         &mut self,
         (elements, length): (PointerValue<'ctx>, IntValue<'ctx>),
@@ -410,8 +393,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .into_int_value())
     }
 
-    /// Adds a copy of each element of the array `block`, of the type
-    /// `ty`, to the array that the variable at `made` holds.
     fn elements_copied(
         &mut self,
         made: PointerValue<'ctx>,
@@ -425,13 +406,10 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 }
 
-/// What `includes`, `indexOf` and `lastIndexOf` look for in an array.
 #[derive(Clone, Copy)]
 struct Search<'ctx> {
-    /// The type of the elements.
     element: Type,
     wanted: BasicValueEnum<'ctx>,
     from_end: bool,
-    /// Whether `NaN` counts as equal to `NaN`.
     finds_nan: bool,
 }

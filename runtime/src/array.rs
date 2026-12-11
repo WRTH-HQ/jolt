@@ -18,11 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::memory;
 use crate::string::JoltString;
 
-/// Does something to the `length` elements that start at `elements`:
-/// lets go of what each holds, or records one more holder of it.
 type Each = unsafe extern "C" fn(*mut u8, usize);
 
-/// What a block starts with. The elements follow at [`ELEMENTS`].
 #[repr(C)]
 struct Header {
     /// How many places hold the array.
@@ -36,13 +33,10 @@ struct Header {
     drop: Option<Each>,
 }
 
-/// The count of a block that the memory check has freed.
 const FREED: usize = usize::MAX;
 
-/// What every element the compiler lays out fits.
 const ALIGNMENT: usize = 16;
 
-/// Where the elements start in a block.
 const ELEMENTS: usize = 48;
 
 fn layout(element: usize, capacity: usize) -> Layout {
@@ -509,7 +503,6 @@ mod tests {
         }
     }
 
-    // types #arrays-map-and-set
     #[test]
     fn an_array_that_two_places_hold_grows_into_a_block_of_its_own() {
         let mut array: *mut u8 = ptr::null_mut();
@@ -531,7 +524,6 @@ mod tests {
         assert_eq!(DROPPED.load(Ordering::Relaxed), 3);
     }
 
-    // types #arrays-map-and-set
     #[test]
     fn elements_change_places_inside_the_array() {
         // SAFETY: each block is made by `jolt_array_order` with six

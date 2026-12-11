@@ -18,8 +18,6 @@ use super::bug::Bug;
 use super::generator::{Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
-    /// Writes `new Shared(args)`, the expression `id`: a handle to a
-    /// new block that holds the object.
     pub(super) fn shared_made(
         &mut self,
         id: ExprId,
@@ -45,7 +43,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(block)
     }
 
-    /// Where the object of the shared block `block` is kept.
     fn shared_inside(&mut self, block: BasicValueEnum<'ctx>) -> Built<PointerValue<'ctx>> {
         let inside =
             self.builder
@@ -56,9 +53,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(inside.into_pointer_value())
     }
 
-    /// The address of the code that lets go of what a shared object of
-    /// the type `held` holds, which the runtime calls with the last
-    /// handle. Null when it holds nothing.
     fn shared_let_go(&mut self, held: Type) -> Built<PointerValue<'ctx>> {
         let pointer = self.context.ptr_type(AddressSpace::default());
         if !self.is_held(held) {
@@ -87,9 +81,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(code.as_global_value().as_pointer_value())
     }
 
-    /// Writes the call `id` of `object.name(args)`, where `object` is a
-    /// handle to a shared object or a weak one: `read`, `update`, `weak`
-    /// or `deref`.
     pub(super) fn shared_method(
         &mut self,
         id: ExprId,
@@ -129,10 +120,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(given)
     }
 
-    /// Writes `read` or `update` of the shared block at `handle`, the
-    /// call `id`: the function written in the call is run with the
-    /// object, while the lock of the block is held, and what it returns
-    /// is the value.
     fn shared_reached(
         &mut self,
         id: ExprId,

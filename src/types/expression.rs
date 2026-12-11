@@ -20,11 +20,8 @@ use super::ty::{Integer, Type, ViewKind};
 /// Where a condition is written, which decides the help its error gives.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Asked {
-    /// The test of an `if`, a loop or `? :`.
     Test,
-    /// The operand of `!`.
     Not,
-    /// A side of `&&` or `||`.
     Logical(BinaryOp),
 }
 
@@ -37,18 +34,14 @@ pub(super) struct Call {
     pub callee_span: Span,
     pub function: FunctionId,
     pub id: ExprId,
-    /// Whether anything uses the value the call gives.
     pub used: bool,
 }
 
 impl Checker<'_> {
-    /// The type of an expression whose value is used.
     pub(super) fn value(&mut self, body: &mut Body, id: ExprId) -> Type {
         self.value_for(body, id, None)
     }
 
-    /// The type of an expression whose value goes to a place that asks for
-    /// an `expected`, when the place asks for a type.
     pub(super) fn value_for(
         &mut self,
         body: &mut Body,
@@ -87,8 +80,6 @@ impl Checker<'_> {
         self.expect_found(id, found, expected, because)
     }
 
-    /// Checks that the value of `id`, a `found`, has the type its place
-    /// asks for, as [`Self::expect`] does.
     pub(super) fn expect_found(
         &mut self,
         id: ExprId,
@@ -187,8 +178,6 @@ impl Checker<'_> {
         false
     }
 
-    /// Checks an expression that stands as a statement, so that nothing
-    /// uses its value.
     pub(super) fn unused(&mut self, body: &mut Body, id: ExprId) {
         match self.tree.expr(id) {
             Expr::Call { .. } => {
@@ -213,8 +202,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of an expression. Only a call, or an `await` of one whose
-    /// task gives nothing, can give [`Type::Void`].
     pub(super) fn expr(&mut self, body: &mut Body, id: ExprId) -> Type {
         self.expr_for(body, id, None)
     }
@@ -246,7 +233,6 @@ impl Checker<'_> {
             } => self.conditional(body, [*condition, *then, *otherwise], expected),
             // objects #generics
             Expr::New { .. } => self.made_with_new(body, id, expected),
-            // types #union-types
             Expr::String(_) => {
                 let in_set = expected.and_then(|expected| self.literal_in_set(id, expected));
                 in_set.unwrap_or_else(|| self.expr_type(body, id))
@@ -275,10 +261,8 @@ impl Checker<'_> {
             Expr::Assign { op, target, value } => self.assign(body, span, *op, *target, *value),
             Expr::Call { .. } | Expr::Object(_) | Expr::Conditional { .. } => Type::Error,
             Expr::Null => Type::Null,
-            // objects #classes
             Expr::This => self.this(body, id),
             Expr::Template { strings, values } => self.template(body, strings, values),
-            // types #arrays-map-and-set
             Expr::Array(elements) => self.array_written(body, id, elements, None),
             Expr::Function(_) => self.unbuilt(span, "functions used as values"),
             Expr::As { value, ty } => self.conversion(body, *value, *ty),
@@ -294,22 +278,16 @@ impl Checker<'_> {
                 optional: true,
             } => self.optional_member(body, id, *object, *name),
             Expr::Member { object, name, .. } => self.member(body, id, *object, *name),
-            // types #arrays-map-and-set
             Expr::Index {
                 object,
                 index,
                 optional: false,
             } => self.indexed(body, id, *object, *index),
             Expr::Index { .. } => self.unbuilt(span, "an element read with `?.`"),
-            // objects #classes
             Expr::New { .. } => self.made_with_new(body, id, None),
         }
     }
 
-    /// The type of `new callee<type_args>(args)`, the expression `id`.
-    /// `expected` is the type of the place the object goes to, where that
-    /// is known.
-    // objects #classes
     fn made_with_new(&mut self, body: &mut Body, id: ExprId, expected: Option<Type>) -> Type {
         let Expr::New {
             callee,
@@ -337,7 +315,6 @@ impl Checker<'_> {
             return self.task_group_made(body, id, args);
         }
 
-        // objects #generics
         let generic = match self.names.definition(*callee) {
             Some(Definition::Item(class)) => match self.tree.stmt(class) {
                 Stmt::Item(item) => matches!(&item.kind,
@@ -393,7 +370,6 @@ impl Checker<'_> {
                     return ty;
                 }
                 self.check_given(body, id);
-                // objects #classes
                 if self.property_parameters.contains(&variable) {
                     self.field_parameter_used(id, variable);
                 }
@@ -407,7 +383,6 @@ impl Checker<'_> {
                 let Expr::Name(name) = self.tree.expr(id) else {
                     unreachable!("a name is checked as one");
                 };
-                // types #numbers
                 let text = self.tree.text(*name);
                 if conversion::number_type_named(text).is_some() {
                     self.type_as_value(span, text)
@@ -424,8 +399,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of a variable. A variable whose declaration was not checked
-    /// already has an error.
     pub(super) fn variable_type(&self, variable: VariableId) -> Type {
         self.variables
             .get(&variable)
@@ -443,7 +416,6 @@ impl Checker<'_> {
             UnaryOp::Negate | UnaryOp::Plus => {
                 let text = if op == UnaryOp::Negate { "-" } else { "+" };
                 let side = (operand, self.value(body, operand));
-                // types #enums
                 let side = self.enum_as_value(side);
                 if !self.is_number(text, side) {
                     return Type::Error;
@@ -467,7 +439,6 @@ impl Checker<'_> {
             // errors #try-pass-the-error-up
             UnaryOp::Try => self.tried(body, id, operand),
             UnaryOp::Unsafe => self.unbuilt(span, "`unsafe`"),
-            // types #a-part-of-an-array-is-a-view
             UnaryOp::Mut => self.mut_view(body, id, operand),
         }
     }
@@ -498,11 +469,9 @@ impl Checker<'_> {
                 return Type::Boolean;
             }
             BinaryOp::NullishOr => return self.nullish_or(body, left, right),
-            // objects #classes
             BinaryOp::Instanceof => return self.instance_of(body, id, left, right),
             _ => {}
         }
-        // types #optional
         let asks_about_null = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual)
             && [left, right]
                 .iter()
@@ -532,10 +501,7 @@ impl Checker<'_> {
         self.operator(op, (left, left_ty), (right, right_ty))
     }
 
-    /// The type an operator gives for two sides that are already checked.
-    // basics #operators
     fn operator(&mut self, op: BinaryOp, left: Side, right: Side) -> Type {
-        // types #enums
         let (left, right) = match op {
             BinaryOp::Equal | BinaryOp::NotEqual => (left, right),
             _ => (self.enum_as_value(left), self.enum_as_value(right)),
@@ -556,7 +522,6 @@ impl Checker<'_> {
                 if !left_fits || !right_fits {
                     return Type::Error;
                 }
-                // types #numbers
                 if op == BinaryOp::Divide && !self.both_f32(left, right) {
                     return Type::Number;
                 }
@@ -574,9 +539,7 @@ impl Checker<'_> {
                     self.not_promised(op.text(), "put in order", "Comparable", left, right);
                     return Type::Boolean;
                 }
-                // types #union-types
                 let both = (self.as_string(left), self.as_string(right));
-                // types #strings
                 if matches!(both, (Type::StringPos, _) | (_, Type::StringPos)) {
                     let known = both.0 != Type::Error && both.1 != Type::Error;
                     if both.0 != both.1 && known {
@@ -598,20 +561,17 @@ impl Checker<'_> {
                 Type::Boolean
             }
             BinaryOp::Equal | BinaryOp::NotEqual => {
-                // ownership #6
                 if self.not_for_function("compared", left)
                     || self.not_for_function("compared", right)
                     || (!matches!(both, (Type::Null, _) | (_, Type::Null))
                         && (self.not_with_function_in(left) || self.not_with_function_in(right)))
                 {
-                    // objects #built-in-interfaces
                 } else if !matches!(both, (Type::Null, _) | (_, Type::Null))
                     && [left, right]
                         .iter()
                         .any(|side| self.is_not_compared(side.1))
                 {
                     self.not_promised(op.text(), "compared", "Equatable", left, right);
-                    // types #numbers
                 } else if self.search_compared_with_minus_one(left, right) {
                 } else if both.0.is_number() && both.1.is_number() {
                     self.one_number_type(op, left, right);
@@ -636,10 +596,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports the operator `op` between `left` and `right`, one of
-    /// which is of a type parameter that is not written to extend
-    /// `interface`: nothing says its values can be `done`.
-    // objects #built-in-interfaces
     fn not_promised(&mut self, op: &str, done: &str, interface: &str, left: Side, right: Side) {
         let is_parameter = |checker: &Self, side: &Side| matches!(checker.resolve(side.1), Type::Object(object) if checker.is_type_parameter(object));
         let (id, ty) = if is_parameter(self, &left) {
@@ -664,7 +620,6 @@ impl Checker<'_> {
         );
     }
 
-    /// The type two numbers are used as by the operator between them.
     fn one_number_type(&mut self, op: BinaryOp, left: Side, right: Side) -> Type {
         match self.common(left, right) {
             Some(ty) => ty,
@@ -675,14 +630,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether one side of an arithmetic operator is a number, with an error
-    /// when it is not.
     fn is_number(&mut self, op: &str, side: Side) -> bool {
         self.takes_number(&format!("`{op}` works on numbers"), side)
     }
 
-    /// Whether one side of an operator is a number, with an error when it
-    /// is not. `rule` says what the operator takes.
     fn takes_number(&mut self, rule: &str, side: Side) -> bool {
         let (id, ty) = side;
         let ty = self.resolve(ty);
@@ -696,7 +647,6 @@ impl Checker<'_> {
             format!("this is {}", self.described(ty)),
         );
         let mut diagnostic = self.with_typeof_help(diagnostic, id, ty, Type::Number);
-        // types #strings
         if ty == Type::StringPos {
             let help = "`next` and `prev` move a position by one character, as in \
                         `text.next(at)`";
@@ -712,8 +662,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// The error for an operator that follows `rule` and has sides of two
-    /// types.
     pub(super) fn of_two_types(&self, rule: &str, first: Side, second: Side) -> Diagnostic {
         let (first_described, second_described) =
             (self.described(first.1), self.described(second.1));
@@ -800,7 +748,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// Whether ` !== 0` can be written straight after the expression.
     fn binds_tighter_than_comparison(&self, id: ExprId) -> bool {
         matches!(
             self.tree.expr(id),
@@ -817,7 +764,6 @@ impl Checker<'_> {
         value: ExprId,
     ) -> Type {
         let (declared, variable) = self.assign_target(body, target);
-        // objects #classes
         // Giving a member with a setter a value is a call of the setter,
         // and gives no value itself.
         if let Some(setter) = self.setter_of(target) {
@@ -895,11 +841,7 @@ impl Checker<'_> {
         target_ty
     }
 
-    /// Checks `target op= value`, where the result goes back into `target`
-    /// and so has to be of its type.
-    // basics #operators
     fn assign_with_operator(&mut self, op: BinaryOp, target: Side, value: Side) {
-        // types #enums
         let value = self.enum_as_value(value);
         let text = format!("{}=", op.text());
         let both = (self.resolve(target.1), self.resolve(value.1));
@@ -937,7 +879,6 @@ impl Checker<'_> {
         if !(self.is_number(&text, target) & self.is_number(&text, value)) {
             return;
         }
-        // types #numbers
         if op == BinaryOp::Divide && both.0 != Type::F32 {
             if self.fit(value.0, Type::Number, target.1) {
                 self.fit(value.0, value.1, Type::Number);
@@ -959,8 +900,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of what an assignment changes, and the variable when it is
-    /// one.
     // basics #variables
     fn assign_target(&mut self, body: &mut Body, target: ExprId) -> (Type, Option<VariableId>) {
         let span = self.tree.expr_span(target);
@@ -1012,11 +951,9 @@ impl Checker<'_> {
                     Some(Definition::Item(_)) | None => return (Type::Error, None),
                 }
             }
-            // types #enums
             Expr::Member { object, .. } if self.is_enum(*object) => {
                 not_assignable("a member of an `enum`".to_owned())
             }
-            // objects #classes
             Expr::Member { object, .. } if self.is_class(*object) => {
                 not_assignable("a `static` field, which is a constant,".to_owned())
             }
@@ -1025,7 +962,6 @@ impl Checker<'_> {
                 name,
                 optional: false,
             } => return (self.field_target(body, target, *object, *name), None),
-            // types #optional
             Expr::Member { .. } => {
                 let help =
                     "check the object against `null` first, and assign to its field with `.`";
@@ -1038,7 +974,6 @@ impl Checker<'_> {
                 let help = "remove the `!`: the variable or the field itself is given the value";
                 not_assignable("the value that `!` gives".to_owned()).with_help(help.to_owned())
             }
-            // types #arrays-map-and-set
             Expr::Index {
                 object,
                 index,
@@ -1047,7 +982,6 @@ impl Checker<'_> {
                 let found = self.expr(body, *object);
                 self.array_index(body, *index);
                 let mut element = self.element_of(found);
-                // types #a-part-of-an-array-is-a-view
                 if let Type::View(_, writes) = self.resolve(found) {
                     match writes {
                         ViewKind::Writes => element = self.elements_of(found),
@@ -1072,7 +1006,6 @@ impl Checker<'_> {
         (Type::Error, None)
     }
 
-    /// The type of the field `object.name` as the target of an assignment.
     // objects #objects
     fn field_target(
         &mut self,
@@ -1081,7 +1014,6 @@ impl Checker<'_> {
         object: ExprId,
         name: Name,
     ) -> Type {
-        // objects #classes
         self.field_about_to_be_set(object);
         let ty = self.object_of_field(body, object, name);
         if let Some(taken) = self.setter_target(body, target, ty, name) {
@@ -1095,7 +1027,6 @@ impl Checker<'_> {
         } else {
             Used::Assigned
         };
-        // types #union-types
         if self.is_told_by(ty, name.symbol) {
             self.telling_field_assigned(object, ty, name);
             return Type::Error;
@@ -1114,8 +1045,6 @@ impl Checker<'_> {
         field.ty
     }
 
-    /// Whether the expression is a variable or a field reached from one,
-    /// with or without a `!` on the way.
     pub(super) fn is_place(&self, id: ExprId) -> bool {
         match self.tree.expr(id) {
             Expr::Name(_) | Expr::This => true,
@@ -1128,7 +1057,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports `parameter = ...` for a parameter that holds an object.
     // ownership #1
     pub(super) fn keeps_its_object(
         &mut self,
@@ -1156,7 +1084,6 @@ impl Checker<'_> {
         );
     }
 
-    /// `++` and `--`, before or after a variable.
     fn step(&mut self, body: &mut Body, operand: ExprId, op: &str) -> Type {
         let (declared, _) = self.assign_target(body, operand);
         self.check_given(body, operand);
@@ -1169,7 +1096,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The type a call gives. `used` is whether anything uses that value.
     fn call(&mut self, body: &mut Body, id: ExprId, used: bool) -> Type {
         let span = self.tree.expr_span(id);
         let Expr::Call {
@@ -1186,7 +1112,6 @@ impl Checker<'_> {
         }
         let callee = *callee;
         let callee_span = self.tree.expr_span(callee);
-        // objects #generics
         // A function the file declares with type parameters takes them.
         let generic = match self.names.definition(callee) {
             Some(Definition::Function(function)) => {
@@ -1197,7 +1122,6 @@ impl Checker<'_> {
         if let (Some(&first), false) = (type_args.first(), generic) {
             return self.unbuilt(self.tree.type_span(first), "type arguments");
         }
-        // objects #classes
         if self.cleanup_called(callee) {
             return Type::Error;
         }
@@ -1280,7 +1204,6 @@ impl Checker<'_> {
                             symbol: *symbol,
                             span: callee_span,
                         };
-                        // types #numbers
                         match self.conversion_called(body, id, name, args) {
                             Some(ty) => ty,
                             None => self.unbuilt(callee_span, "the standard library"),
@@ -1309,7 +1232,6 @@ impl Checker<'_> {
                     }
                 }
             }
-            // concurrency #starting-tasks
             Expr::Member {
                 optional: false, ..
             } if matches!(
@@ -1319,7 +1241,6 @@ impl Checker<'_> {
             {
                 self.waited_together(body, id, callee, args)
             }
-            // types #numbers
             Expr::Member {
                 name,
                 optional: false,
@@ -1342,7 +1263,6 @@ impl Checker<'_> {
             {
                 self.math_called(body, id, *name, args)
             }
-            // types #numbers
             Expr::Member {
                 name,
                 optional: false,
@@ -1358,14 +1278,12 @@ impl Checker<'_> {
                 optional: false,
             } if self.tree.text(name.symbol) == "clone" => {
                 let found = self.value(body, *object);
-                // types #a-part-of-an-array-is-a-view
                 if let Type::View(_, ViewKind::Picks) = self.resolve(found) {
                     let call = (id, callee, used);
                     return self.lazy_method_call(body, call, (*object, *name), args);
                 }
                 self.clone_of(body, span, *object, *name, args)
             }
-            // types #optional
             Expr::Member {
                 object,
                 name,
@@ -1378,7 +1296,6 @@ impl Checker<'_> {
                 name,
                 optional: false,
             } if self.tree.text(name.symbol) == "div" => self.div(body, span, *object, *name, args),
-            // types #arrays-map-and-set
             // The library finds a key by its hash, which every value
             // that is compared with `===` has.
             Expr::Member {
@@ -1410,14 +1327,12 @@ impl Checker<'_> {
                 self.same_keys.insert(id);
                 Type::Boolean
             }
-            // objects #classes
             Expr::Member {
                 object,
                 name,
                 optional: false,
             } => match self.method_call(body, id, (*object, *name), args, used) {
                 Some(ty) => ty,
-                // concurrency #two-ways-for-tasks-to-exchange-data
                 None if self.is_channel(*object) => {
                     let method = self.channel_method_call(body, id, (*object, *name), callee, args);
                     method.unwrap_or(Type::Error)
@@ -1429,14 +1344,11 @@ impl Checker<'_> {
                     let method = self.shared_method_call(body, id, (*object, *name), callee, args);
                     method.unwrap_or(Type::Error)
                 }
-                // types #arrays-map-and-set
                 None => {
                     match self.array_method_call(body, id, (*object, *name), (callee, used), args) {
                         Some(ty) => ty,
-                        // types #strings
                         None => match self.string_method_call(body, id, (*object, *name), args) {
                             Some(ty) => ty,
-                            // types #numbers
                             None => match self.text_method_call(body, id, (*object, *name), args) {
                                 Some(ty) => ty,
                                 None => self.unbuilt(name.span, "fields and methods"),
@@ -1446,7 +1358,6 @@ impl Checker<'_> {
                 }
             },
             Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
-            // ownership #6
             // A call of the function that another call returns.
             Expr::Call { .. } => {
                 let held = self.value(body, callee);
@@ -1475,9 +1386,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The number type that `callee` names a part of, as `i32.parse`
-    /// does.
-    // types #numbers
     fn number_type_of(&self, callee: ExprId) -> Option<Type> {
         let (library, _) = self.names.library_member(self.tree, callee)?;
         conversion::number_type_named(library)
@@ -1512,7 +1420,6 @@ impl Checker<'_> {
                 "arguments spread from an array",
             );
         }
-        // objects #generics
         // The call is checked against what the function takes once each
         // type parameter stands for the type the call uses it with.
         let mut bound = Vec::new();
@@ -1555,7 +1462,6 @@ impl Checker<'_> {
                     .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
                 (span, format!("{name} takes {described} here"))
             };
-            // ownership #6
             if let Type::Function(callable) = expected {
                 let at = param
                     .ty
@@ -1564,7 +1470,6 @@ impl Checker<'_> {
                 self.callback_argument(body, argument.value, callable, taker);
                 continue;
             }
-            // ownership #2
             if self.holds_object(expected) && !matches!(expected, Type::Object(_)) {
                 let found = self.lent_value(body, argument.value, expected);
                 self.expect_found(argument.value, found, expected, because);
@@ -1582,10 +1487,8 @@ impl Checker<'_> {
         let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = tree.expr(id) else {
             unreachable!("a call is checked as one");
         };
-        // objects #interfaces-with-methods
         let written = function;
         let function = self.copy_called(*callee, function, args, &params, &bound);
-        // objects #generics
         // Until its copy is made, a generic function is not called as
         // what it is written as: the file is read again with the copy.
         if is_generic && function == written {
@@ -1607,8 +1510,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports a call, shown by `at`, that needs the result type of
-    /// `function` while the body that decides it is still being checked.
     pub(super) fn result_type_needed(&mut self, at: Span, function: FunctionId) -> Type {
         let name = self.function_name(function);
         self.diagnostics.push(
@@ -1630,9 +1531,6 @@ impl Checker<'_> {
         Type::Error
     }
 
-    /// Reports a call that passes `args` to something declared at
-    /// `declared` that takes `params`, when it is passed too few or too
-    /// many.
     pub(super) fn argument_count(
         &mut self,
         span: Span,
@@ -1640,7 +1538,6 @@ impl Checker<'_> {
         params: &[Type],
         args: &[Argument],
     ) {
-        // types #optional
         // A parameter with an error has said so where it is declared.
         let is_needed =
             |&param: &Type| !matches!(self.resolve(param), Type::Optional(_) | Type::Error);
@@ -1654,9 +1551,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks what the call `id` passes to `name`, a method the language
-    /// has of its own that takes `params`, the last `optional` of which
-    /// may be left out.
     pub(super) fn library_arguments(
         &mut self,
         body: &mut Body,
@@ -1686,9 +1580,6 @@ impl Checker<'_> {
         self.library_argument_count(id, name, params.len() - optional..=params.len(), args);
     }
 
-    /// Reports the call `id` of `name`, a method or a function the
-    /// language has of its own, when it does not pass as many arguments
-    /// as `taken` says.
     pub(super) fn library_argument_count(
         &mut self,
         id: ExprId,
@@ -1771,8 +1662,6 @@ impl Checker<'_> {
             .push(diagnostic.with_secondary(declared_at, declared));
     }
 
-    /// Checks `console.log(args)`, or the call named `method` that takes
-    /// what it does.
     // projects #the-program-entry
     fn console_log(&mut self, body: &mut Body, method: &str, args: &[Argument]) -> Type {
         for argument in args {
@@ -1782,13 +1671,10 @@ impl Checker<'_> {
                 continue;
             }
             let ty = self.value(body, argument.value);
-            // ownership #6
             self.not_for_function("printed", (argument.value, ty));
-            // types #a-part-of-an-array-is-a-view
             if let Type::View(_, ViewKind::Picks) = self.resolve(ty) {
                 self.lazy_view_not_printed(span);
             }
-            // types #strings
             let printed = self.without_null(ty);
             if self.resolve(printed) == Type::StringPos {
                 let described = self.described(ty);
@@ -1814,7 +1700,6 @@ impl Checker<'_> {
     }
 }
 
-/// A count with the word that fits it: "1 argument", "2 arguments".
 fn counted(count: usize, one: &str, many: &str) -> String {
     let word = if count == 1 { one } else { many };
     format!("{count} {word}")

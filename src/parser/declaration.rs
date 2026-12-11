@@ -129,7 +129,6 @@ impl Parser<'_> {
         self.parse_declarator_rest(pattern)
     }
 
-    /// Reads the `: Type = value` after a declared name or pattern.
     pub(super) fn parse_declarator_rest(&mut self, pattern: PatternId) -> Declarator {
         let ty = self.eat(Punct::Colon).then(|| self.parse_type());
         let init = self.eat(Punct::Eq).then(|| self.parse_assignment());
@@ -153,7 +152,6 @@ impl Parser<'_> {
         self.parse_function_rest(FunctionKind::Expression, name, is_async, true)
     }
 
-    /// The signature of a method in an interface or an object type.
     pub(super) fn parse_method_signature(&mut self) -> FunctionId {
         self.parse_function_rest(FunctionKind::Method, None, false, false)
     }
@@ -190,9 +188,6 @@ impl Parser<'_> {
         self.tree.add_function_since(function, start)
     }
 
-    /// Takes `this` out of `params` when it is written first: it stands
-    /// for the object a method is called on, and is no value a call
-    /// passes.
     pub(super) fn receiver_of(&self, params: &mut Vec<Param>) -> Option<Param> {
         let first = params.first()?;
         matches!(self.tree.pattern(first.pattern), Pattern::This).then(|| params.remove(0))
@@ -202,9 +197,6 @@ impl Parser<'_> {
         self.delimited(Punct::LParen, Punct::RParen, Self::parse_param)
     }
 
-    /// Whether the token `ahead` can follow a modifier or a mode in a
-    /// parameter. A parameter that is itself named `mut` or `readonly` is
-    /// followed by `:`, `,`, `=` or `)` instead.
     fn continues_param(&self, ahead: usize) -> bool {
         matches!(
             self.peek_at(ahead).kind,
@@ -312,8 +304,6 @@ impl Parser<'_> {
         })
     }
 
-    /// Whether the word at the next token is a modifier of the member that
-    /// follows, and not the member's own name.
     fn prefixes_member(&self) -> bool {
         !matches!(
             self.peek_at(1).kind,

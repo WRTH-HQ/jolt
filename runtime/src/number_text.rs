@@ -5,9 +5,6 @@
 use crate::number;
 use crate::string::{self, JoltString, text};
 
-/// Whether all of `text` is a number written with digits: an optional
-/// sign, digits, then optionally a point with digits after it, then
-/// optionally an exponent.
 fn is_decimal(text: &str) -> bool {
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
     let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
@@ -25,22 +22,16 @@ fn is_decimal(text: &str) -> bool {
     mantissa_fits && exponent_fits
 }
 
-/// The number that all of `text` writes, when it writes one that a
-/// `number` can hold.
 fn parsed(text: &str) -> Option<f64> {
     let number: f64 = text.parse().ok().filter(|_| is_decimal(text))?;
     number.is_finite().then_some(number)
 }
 
-/// The `f32` that all of `text` writes, when it writes one that an `f32`
-/// can hold.
 fn parsed_f32(text: &str) -> Option<f32> {
     let number: f32 = text.parse().ok().filter(|_| is_decimal(text))?;
     number.is_finite().then_some(number)
 }
 
-/// The whole number that all of `text` writes in `base`: an optional
-/// sign and digits. `None` where it writes none, or one outside `fits`.
 fn parsed_whole(text: &str, base: u32, fits: (i128, i128)) -> Option<i128> {
     let (is_negative, digits) = match text.as_bytes().first()? {
         b'-' => (true, &text[1..]),
@@ -59,8 +50,6 @@ fn parsed_whole(text: &str, base: u32, fits: (i128, i128)) -> Option<i128> {
     (fits.0..=fits.1).contains(&number).then_some(number)
 }
 
-/// How many digits the number has after the point when it is written
-/// out in full.
 fn digits_after_point(value: f64) -> usize {
     let exponent = ((value.to_bits() >> 52) & 0x7ff) as usize;
     // The lowest bit of a number stands for two to the power of its
@@ -68,7 +57,6 @@ fn digits_after_point(value: f64) -> usize {
     1075_usize.saturating_sub(exponent.max(1))
 }
 
-/// What `value.toFixed(digits)` gives, for `digits` from 0 to 100.
 fn fixed(value: f64, digits: usize) -> String {
     if !value.is_finite() {
         return number::text(value);
@@ -208,7 +196,6 @@ pub extern "C" fn jolt_number_is_integer(value: f64) -> u8 {
 mod tests {
     use super::{fixed, parsed, parsed_f32, parsed_whole};
 
-    // types #numbers
     #[test]
     fn a_number_is_read_from_a_whole_string() {
         assert_eq!(parsed("12.5"), Some(12.5));
@@ -226,7 +213,6 @@ mod tests {
         }
     }
 
-    // types #numbers
     #[test]
     fn a_whole_number_is_read_in_a_base_and_has_to_fit() {
         let byte = (0, 255);
@@ -252,7 +238,6 @@ mod tests {
         );
     }
 
-    // types #numbers
     #[test]
     fn a_number_is_written_with_a_fixed_count_of_digits() {
         assert_eq!(fixed(1.005, 2), "1.00");

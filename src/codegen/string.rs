@@ -21,7 +21,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.string_constant(&text)
     }
 
-    /// A string that is part of the program.
     pub(super) fn string_constant(&mut self, text: &str) -> Built<BasicValueEnum<'ctx>> {
         let length = self.size_type.const_int(text.len() as u64, false);
         // The runtime looks for a count and a size in front of the bytes of
@@ -47,7 +46,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(self.string_type.const_named_struct(&fields).into())
     }
 
-    /// The value of a string literal whose type is a fixed set of strings.
     // types #union-types
     pub(super) fn string_in_set(&self, literal: &str) -> IntValue<'ctx> {
         let text = literal::string(literal).expect("the checker reports a wrong escape");
@@ -56,9 +54,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.context.i32_type().const_int(u64::from(number), false)
     }
 
-    /// Writes the function that gives the text of a value whose type is a
-    /// fixed set of strings, when the program has such a type.
-    // types #union-types
     pub(super) fn define_string_of_set(&mut self) -> Built<()> {
         let strings = self.types.set_strings();
         if strings.is_empty() {
@@ -90,7 +85,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// The text of `value`, whose type is a fixed set of strings.
     pub(super) fn string_of_set(&self, value: BasicValueEnum<'ctx>) -> Built<BasicValueEnum<'ctx>> {
         let function = self.string_of_set;
         let function = function.expect("written for a program with such a type");
@@ -100,8 +94,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .expect_basic("the function returns a string"))
     }
 
-    /// The start and the length of a string, as the runtime's functions
-    /// that read its bytes take them.
     pub(super) fn string_parts(
         &mut self,
         string: BasicValueEnum<'ctx>,
@@ -112,8 +104,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok([start.into(), length.into()])
     }
 
-    /// The buffer the bytes of a string are in, which is what is counted
-    /// and what a part of the string shares.
     pub(super) fn string_buffer(
         &mut self,
         string: BasicValueEnum<'ctx>,
@@ -123,8 +113,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(buffer.into())
     }
 
-    /// `string` with bytes of its own: a copy where it is a part of a
-    /// larger buffer. `string` is let go of.
     pub(super) fn string_owned(
         &mut self,
         string: BasicValueEnum<'ctx>,
@@ -137,7 +125,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(owned)
     }
 
-    /// Writes `<`, `>`, `<=` or `>=` between two strings.
     // types #strings
     pub(super) fn ordered(
         &mut self,
@@ -167,9 +154,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_int_compare(predicate, order.into_int_value(), zero, "ordered")
     }
 
-    /// Writes a `+` that joins, or a template string. The result is held
-    /// by one place.
-    // types #strings
     pub(super) fn joined(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
         let text = self.new_text()?;
         let so_far = self.held_so_far();
@@ -179,9 +163,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.finish(text)
     }
 
-    /// Writes the new value of a string after `+= value`. `old` is the
-    /// value from before, which is read here and not held on to.
-    // types #strings
     pub(super) fn joined_onto(
         &mut self,
         old: BasicValueEnum<'ctx>,
@@ -196,9 +177,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.finish(text)
     }
 
-    /// Writes `object.name` for a string: its size in bytes, or one of
-    /// its two ends as a position.
-    // types #strings
     pub(super) fn string_member(
         &mut self,
         object: ExprId,
@@ -224,7 +202,6 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Stops the program when `at` is no position in the string with
     /// these `parts`. `method` is the method that takes it, in the call
     /// at `span`.
-    // types #strings
     fn checked_position(
         &mut self,
         parts: [BasicMetadataValueEnum<'ctx>; 2],
@@ -249,8 +226,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.guard(fine, Bug::InvalidPosition, span, &what)
     }
 
-    /// Calls a function of the runtime that gives a position, or the
-    /// highest number there is for none.
     fn position_given(
         &mut self,
         function: FunctionValue<'ctx>,
@@ -263,8 +238,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(position.into_int_value())
     }
 
-    /// Writes the call `id` of `object.name(args)`, a method of a string.
-    // types #strings
     pub(super) fn string_method(
         &mut self,
         id: ExprId,
@@ -435,7 +408,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(result)
     }
 
-    /// Whether `number` is a count: a whole number from zero up.
     pub(super) fn is_count(&mut self, number: FloatValue<'ctx>) -> Built<IntValue<'ctx>> {
         let zero = self.context.f64_type().const_zero();
         let infinity = self.context.f64_type().const_float(f64::INFINITY);
@@ -456,9 +428,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(fine)
     }
 
-    /// Stops the program with `invalid-count` where `number`, which the
-    /// call at `span` gives the method `method` as its `named`, is no
-    /// count.
     fn count_given(
         &mut self,
         number: FloatValue<'ctx>,
@@ -472,8 +441,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.guard(fine, Bug::InvalidCount, span, &what)
     }
 
-    /// Calls a function of the runtime that writes a string to the place
-    /// it is passed after `args`, and gives that string.
     fn string_given(
         &mut self,
         function: FunctionValue<'ctx>,
@@ -485,9 +452,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_load(self.string_type, result, "given")
     }
 
-    /// Gets ready to go through the pieces of `string` that `separator`
-    /// stands between, or through its characters when the separator has
-    /// no bytes.
     fn pieces(
         &mut self,
         string: BasicValueEnum<'ctx>,
@@ -513,8 +477,6 @@ impl<'ctx> Generator<'ctx, '_> {
         })
     }
 
-    /// Moves on to the next of `pieces`, which is then held at the place
-    /// for it, and gives whether there was one.
     fn next_piece(&mut self, pieces: &Pieces<'ctx>) -> Built<IntValue<'ctx>> {
         let split_next = self.runtime.string_methods.split_next;
         let call = self.builder.build_call(split_next, &pieces.args, "more")?;
@@ -526,9 +488,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_int_compare(IntPredicate::NE, more.into_int_value(), zero, "more")
     }
 
-    /// Adds the pieces of `string` between each `separator` to the array
-    /// of the type `ty` that `made` holds. With no text to separate by,
-    /// the pieces are the characters.
     pub(super) fn pieces_into(
         &mut self,
         made: PointerValue<'ctx>,
@@ -555,9 +514,6 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    /// Writes `for (const name of iterable) body` where `iterable` is a
-    /// string: the variable is each of its characters in turn.
-    // types #strings
     pub(super) fn for_of_string(
         &mut self,
         pattern: PatternId,
@@ -615,9 +571,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .into_pointer_value())
     }
 
-    /// Adds an expression to a text. The sides of a `+` that joins and the
-    /// parts of a template string go in one by one, each as soon as it is
-    /// worked out, so no string is made for a part of the whole.
     fn add(&mut self, text: PointerValue<'ctx>, id: ExprId) -> Built<()> {
         let tree = self.tree;
         match tree.expr(id) {
@@ -660,8 +613,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_load(self.string_type, result, "joined")
     }
 
-    /// Hands the value inside an optional to the one of `writers` that
-    /// takes it, or the text `null` when there is none.
     // types #optional
     fn write_optional(
         &mut self,
@@ -678,8 +629,6 @@ impl<'ctx> Generator<'ctx, '_> {
         )
     }
 
-    /// Hands `value` to the one of `writers` that takes a value of its
-    /// type, after the arguments in `before`.
     pub(super) fn write(
         &mut self,
         writers: Writers<'ctx>,
@@ -754,10 +703,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 }
 
-/// The pieces of a string as the runtime gives them one by one.
 struct Pieces<'ctx> {
-    /// What `jolt_string_split_next` is passed for the next piece.
     args: [BasicMetadataValueEnum<'ctx>; 7],
-    /// Where the piece it gave last is held.
     piece: PointerValue<'ctx>,
 }
