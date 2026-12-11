@@ -170,6 +170,12 @@ impl Checker<'_> {
             Some(element) if self.has_cleanup(element) => {
                 self.unbuilt(span, "an array of objects with a cleanup")
             }
+            // concurrency #tasks-cannot-outlive-their-owner
+            // A promise has one owner, and an element that is read is
+            // held twice.
+            Some(element) if self.holds_promise(element) => {
+                self.unbuilt(span, "an array of promises")
+            }
             Some(element) => self.array_of(element),
             None => Type::Error,
         }

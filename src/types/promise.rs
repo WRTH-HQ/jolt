@@ -44,6 +44,17 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether a value of the type `ty` is a promise or holds one: a
+    /// promise, one that may be `null`, or an array of either.
+    pub(super) fn holds_promise(&self, ty: Type) -> bool {
+        match self.resolve(ty) {
+            Type::Promise(_) => true,
+            Type::Optional(optional) => self.holds_promise(self.optionals.inner(optional)),
+            Type::Array(array) => self.holds_promise(self.arrays.element(array)),
+            _ => false,
+        }
+    }
+
     /// Whether `id` is written `Promise<...>`.
     pub(super) fn is_written_promise(&self, id: TypeId) -> bool {
         let syntax::Type::Name { path, .. } = self.tree.ty(id) else {

@@ -820,6 +820,19 @@ impl Checker<'_> {
             );
             return None;
         }
+        // concurrency #tasks-cannot-outlive-their-owner
+        // What a type parameter stands for can be held twice, and a
+        // promise has one owner.
+        if bound.iter().any(|&(_, to)| self.holds_promise(to)) {
+            let (Expr::Call { callee, .. } | Expr::New { callee, .. }) = self.tree.expr(id) else {
+                unreachable!("a type parameter is given its type by a call");
+            };
+            self.unbuilt(
+                self.tree.expr_span(*callee),
+                "a type parameter that stands for a promise",
+            );
+            return None;
+        }
         self.extended_types_fit(id, of, &bound).then_some(bound)
     }
 
