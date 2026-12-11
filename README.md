@@ -3,8 +3,9 @@
 Status: early. Programs of one file or several, with objects, classes,
 generics, `Result`, arrays, strings, `Map`, `Set`, files and tests, are
 checked for types and ownership, compiled to native code and run. The
-library is [Jolt's own](docs/decisions.md#the-library-corrected), and
-concurrency is still to come.
+library is [Jolt's own](docs/decisions.md#the-library-corrected).
+Concurrency is started: `async` functions run as tasks, and `spawn`,
+channels and shared state are still to come.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps

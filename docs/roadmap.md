@@ -212,7 +212,20 @@ tool the row of step 4 asks for: it reads a file named on the command
 line, counts its words in a `Map`, sorts them and prints the most
 frequent. What each part still lacks is said where the part is described,
 and where it goes is listed under
-[what step 4 leaves](#what-step-4-leaves). The next release starts step 5.
+[what step 4 leaves](#what-step-4-leaves).
+
+Step 5, concurrency, is started. A program with `async` functions is
+built and run: a call starts a task and runs it up to its first wait,
+`await` waits for it, a promise is named, passed, returned and held as a
+`Promise<T>?`, and a promise that is let go of ends its task, which runs
+its cleanups. `sleep` from `std/time` is the first thing a task waits
+for. Tasks run on the thread the program started on, one at a time, and
+a program in which every task waits stops with the bug `stuck`. Not
+built yet are `spawn`, an `async` closure that is not waited for where it
+is called, `Promise.all` and the other functions of `Promise`, `Channel`,
+`Shared`, `Weak`, `TaskGroup` and tasks on every core. A file that uses
+one of them passes `jolt check`, which checks it against the rules of
+[concurrency](concurrency.md), and `jolt build` says which is not built.
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
@@ -295,12 +308,12 @@ under [what step 4 leaves](#what-step-4-leaves).
 | Parser for the grammar in these documents | Done. Every code sample in `docs/` is read without error |
 | Names | Done: every name is looked up, following [names](basics.md#names) and the [module rules](projects.md#modules). A name imported from another file of the program, or from a module of the library, is the name of what that file exports |
 | Type checking | Done for `number`, `f32`, the sized integers, `boolean`, `string`, object types and their fields, optional types with `null` and the checks that narrow them, types that are a fixed set of strings, unions of numbers, strings and booleans with the `typeof` checks that narrow them, unions of objects that a field tells apart, unions of objects and other types, enums, functions, `let` and `const`, module-level constants, operators, template strings, `if`, `switch` and the loops, following [basics](basics.md), [numbers](types.md#numbers), [strings](types.md#strings), [optionals](types.md#optional-t), [objects](objects.md#objects) and [conditions](types.md#conditions). Everything else is reported as `not-built-yet` |
-| Ownership | Done for numbers, strings, objects, functions and tasks. A named object moves when it is stored in a field or a new object, returned, or passed to a function that keeps it, and a use after the move is reported. Which parameters a function changes and which it keeps is worked out from its body and the functions it calls, and one object passed for two parameters of a call is reported when the function changes or keeps either. A check of a field holds past a call that only reads the object. `clone` copies an object. A `const` can be a second name for an object or for a field of one: it borrows the object, which is protected from changes and moves while the name is in use, or owns it when the name is kept, has a wider type or is declared with a choice between objects. A name declared with `let` owns its object. A function that returns a parameter or a part of one returns a borrow, and a `const` declared with its result is a second name for a part of the arguments. The result can also be used where the call stands: read, passed on, changed through or returned. An object picked with `? :` or `??` is lent, moved or returned from the side that is picked. `mut` and `own` written before a parameter, and `ref` before a result type, are promises the body is checked against. A `const` declared with a function inside a function is a closure: it is called by its name, uses the variables around it where they are, and each call is checked for what its body does to them. A parameter can have a function type: a call passes it a closure, a function written in place, a declared function or a callback of its own, and the function changes what it hands to its callback only when the callback does. A closure that gives a variable away is passed to a function that calls it once at most. A function can return a closure, a declared function or a function it holds: the variables the closure uses go with it, and the variable that holds the result owns it like an object, calls it, lends it to a function and moves it on. Tasks are checked with no runtime behind them: an `async` function gives a `Promise<T>`, `await` waits for one and uses it up, a call that `await` stands right before lends what it is passed, and any other call of an `async` function moves what it is passed into its task. `spawn` starts a task with a function: awaited there, the function runs as a call of it, and anywhere else the task takes the variables the function uses. A promise that a function owns is awaited or handed on, on every way to its end. What later steps add is below |
-| LLVM output | Done for everything the type checker handles. A `number` is an `f64`, and an `f32` is LLVM's `float`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. An object is its fields side by side, and a function is passed a pointer to it. A variable whose object or array moves on holds nothing from there, so an array has one holder and is never copied because two places count it. A borrowed result is a pointer to where the object is kept. A function value is the address of its code and of a block: the places of the variables a closure uses while it is only passed, and the variables themselves, counted like a string, once it is kept. A `T?` is a `T` with a bit in front that says whether it is there, and a `string?` is a string whose address is zero for `null`. A value of a fixed set of strings is a number that stands for its string. A union is a number that says which type it holds, and then room for the largest of them. Integer arithmetic, `as` and `!` are checked, and a bug stops the program with a message that names the place; the stack trace is not built |
-| Runtime | Started, in `runtime/`: writing to the output, a number as text, `**`, strings, their counts and their methods, joining, arrays, stopping on a bug, and the [memory check](decisions.md#designer-decisions) the tests run with |
+| Ownership | Done for numbers, strings, objects, functions and tasks. A named object moves when it is stored in a field or a new object, returned, or passed to a function that keeps it, and a use after the move is reported. Which parameters a function changes and which it keeps is worked out from its body and the functions it calls, and one object passed for two parameters of a call is reported when the function changes or keeps either. A check of a field holds past a call that only reads the object. `clone` copies an object. A `const` can be a second name for an object or for a field of one: it borrows the object, which is protected from changes and moves while the name is in use, or owns it when the name is kept, has a wider type or is declared with a choice between objects. A name declared with `let` owns its object. A function that returns a parameter or a part of one returns a borrow, and a `const` declared with its result is a second name for a part of the arguments. The result can also be used where the call stands: read, passed on, changed through or returned. An object picked with `? :` or `??` is lent, moved or returned from the side that is picked. `mut` and `own` written before a parameter, and `ref` before a result type, are promises the body is checked against. A `const` declared with a function inside a function is a closure: it is called by its name, uses the variables around it where they are, and each call is checked for what its body does to them. A parameter can have a function type: a call passes it a closure, a function written in place, a declared function or a callback of its own, and the function changes what it hands to its callback only when the callback does. A closure that gives a variable away is passed to a function that calls it once at most. A function can return a closure, a declared function or a function it holds: the variables the closure uses go with it, and the variable that holds the result owns it like an object, calls it, lends it to a function and moves it on. Tasks are checked, and those of `async` functions run: an `async` function gives a `Promise<T>`, `await` waits for one and uses it up, a call that `await` stands right before lends what it is passed, and any other call of an `async` function moves what it is passed into its task. `spawn` starts a task with a function: awaited there, the function runs as a call of it, and anywhere else the task takes the variables the function uses. A promise that a function owns is awaited or handed on, on every way to its end. What later steps add is below |
+| LLVM output | Done for everything the type checker handles. A `number` is an `f64`, and an `f32` is LLVM's `float`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. An object is its fields side by side, and a function is passed a pointer to it. A variable whose object or array moves on holds nothing from there, so an array has one holder and is never copied because two places count it. A borrowed result is a pointer to where the object is kept. A function value is the address of its code and of a block: the places of the variables a closure uses while it is only passed, and the variables themselves, counted like a string, once it is kept. A `T?` is a `T` with a bit in front that says whether it is there, and a `string?` is a string whose address is zero for `null`. A value of a fixed set of strings is a number that stands for its string. A union is a number that says which type it holds, and then room for the largest of them. Integer arithmetic, `as` and `!` are checked, and a bug stops the program with a message that names the place; the stack trace is not built. An `async` function is an LLVM coroutine: its task is one block that holds its variables and its value, and a promise is the address of that block |
+| Runtime | Started, in `runtime/`: writing to the output, a number as text, `**`, strings, their counts and their methods, joining, arrays, stopping on a bug, tasks with their queue and timers on one thread, and the [memory check](decisions.md#designer-decisions) the tests run with |
 | `jolt build <file>`, `jolt run <file>` | Build a file, with the files it imports from, into a native program, with `--release` to optimize; `run` builds and runs it. There is no `jolt.json` yet, so the file to start in is named |
 | `jolt test [path]` | Runs the tests of the `*.test.jolt` files it is given or finds, and ends with 0 when all pass |
-| `jolt check <file>` | Reports syntax, name, type and ownership errors. A file with a task is checked here and not built |
+| `jolt check <file>` | Reports syntax, name, type and ownership errors. A file with `spawn`, or with an `async` closure that is not waited for where it is called, is checked here and not built |
 | Tests | Jolt programs under `tests/`, one folder per rule: pieces of code that are only read in `tests/syntax/`, whole programs that go through every check in `tests/programs/` and are built and run when they say what they print or where they stop. The reading rules are in `tests/reading.rs`, the formatter's layout in `tests/formatting.rs`, whole messages in `tests/messages.rs`, and the `jolt test` command and the examples in `tests/testing.rs` |
 | Formatter (`jolt fmt`) | Done, with the layout described under [formatting](projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
 | Syntax highlighting | Done: a TextMate grammar and a VS Code extension in `editors/vscode/`. On GitHub, `.jolt` files are coloured as TypeScript |
@@ -390,8 +403,10 @@ built are `Promise.all` and the other ways to wait for several tasks, and
 with them rule B, which is about tasks that run at the same time: both
 wait for arrays. Not built either are an `async` function or closure used
 as a value, a promise in a field, and a function passed to a task that no
-`await` waits for. Nothing runs a task: `jolt build` and `jolt run` say
-so for a file that has one.
+`await` waits for. The task of an `async` function runs. Nothing runs
+the task that `spawn` starts, or that of an `async` closure which is not
+waited for where it is called: `jolt build` and `jolt run` say so for a
+file that has one.
 
 ### What step 2 leaves
 
@@ -421,8 +436,9 @@ place, and nothing that breaks one of them is accepted.
 Of the errors, `Result<T, E>`, `Ok`, `Err`, `try`, `catch` with a value,
 a block or an arrow, a `Result` left unused, `panic` and a `main` that
 returns a `Result` are built, and so is `instanceof`, which tells the
-classes of an error apart. `try` and `catch` are checked together with
-`await`, as tasks are: nothing runs them yet. Not built is `isolate`.
+classes of an error apart. `try` and `catch` are built together with
+`await`: `try await` passes on the error a task gives. Not built is
+`isolate`.
 
 Of the generics, a function declared in the module and a class can have
 type parameters: each is checked as it is written, with a type parameter
@@ -509,8 +525,8 @@ place, or is a compile error that says what to write.
   callback that is kept as a value: a function kept past the call it was
   passed to is what a task and a handler are, and the runtime keeps them
   the same way. With them go a lazy view that is passed to a function or
-  gone through in a closure, which has to carry its function. `std/time`
-  and `std/net` wait for tasks too.
+  gone through in a closure, which has to carry its function. The rest
+  of `std/time`, which has `sleep` now, and `std/net` wait for tasks too.
 - **Step 6, with the heap types written in Jolt.** `Box<T>`, which
   [low-level programming](low-level.md#boxt) describes: a type that
   holds itself, as in `next: Box<Node>?` and, through an array, in
