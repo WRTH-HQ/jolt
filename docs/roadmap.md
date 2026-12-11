@@ -214,29 +214,25 @@ frequent. What each part still lacks is said where the part is described,
 and where it goes is listed under
 [what step 4 leaves](#what-step-4-leaves).
 
-Step 5, concurrency, is started. A program with tasks is built and run:
-a call of an `async` function or closure starts a task and runs it up to
-its first wait, `spawn` starts a task of its own from any function,
-`await` waits for a task, a promise is named, passed, returned and held
-as a `Promise<T>?`, and a promise that is let go of ends its task, which
-runs its cleanups. `Promise.all`, `Promise.allSettled`, `Promise.race`
-and `timeout` wait for several tasks at once, written in the call, held
-in an array of promises, or started by the `map` of an array. A task
-that no `await` waits for where it starts takes along what it is passed
-and the variables its function uses; tasks that are waited for where
-they start borrow, and those that are waited for together may read the
-same object and not change it, which is the error `changed-by-tasks`.
-`sleep` and `timeout` come from `std/time`. Tasks run on every core, and
-a program in which every task waits stops with the bug `stuck`. A `Channel<T>` passes values between
-tasks, with `send`, `receive`, `close` and `for await`, and a `Shared<T>`
-is one object that many handles reach with `read` and `update`, with
-`Weak<T>` for back links, and a `TaskGroup` keeps a changing set of
-tasks. Not built yet are a `TaskGroup` used another way than through its
-owner's name, a promise read out of an
-array of promises, a type parameter of a program's own function that
-stands for a promise, an object with a cleanup that a task takes along,
-a function passed to a task that no `await` waits for, and an `async`
-function used as a value. Each is reported as `not-built-yet` at the exact place.
+Step 5, concurrency, is built. A program with tasks is built and run: a
+call of an `async` function or closure starts a task and runs it up to its
+first wait, `spawn` starts a task of its own from any function, `await`
+waits for a task, a promise is named, passed, returned and held as a
+`Promise<T>?`, and a promise that is let go of ends its task, which runs
+its cleanups. `Promise.all`, `Promise.allSettled`, `Promise.race` and
+`timeout` wait for several tasks at once, written in the call, held in an
+array of promises, or started by the `map` of an array. A task that no
+`await` waits for where it starts takes along what it is passed and the
+variables its function uses; tasks that are waited for where they start
+borrow, and those that are waited for together may read the same object
+and not change it, which is the error `changed-by-tasks`. A `Channel<T>`
+passes values between tasks, with `send`, `receive`, `close` and `for
+await`; a `Shared<T>` is one object that many handles reach with `read`
+and `update`, with `Weak<T>` for back links; and a `TaskGroup` keeps a
+changing set of tasks. `sleep` and `timeout` come from `std/time`. Tasks
+run on every core, and a program in which every task waits stops with the
+bug `stuck`. What step 5 leaves, and which step builds it, is listed under
+[what step 5 leaves](#what-step-5-leaves). The next release starts step 6.
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
@@ -497,9 +493,11 @@ needs. Until then each is reported as `not-built-yet` at the exact place.
   parameters, and a default for a type parameter; a constant that holds
   an object or an array; and a function or a promise in a field, with
   the modes on a function type.
-- **Step 5, with the task runtime.** An `async` function used as a value,
-  an object with a cleanup that a task or a kept function takes, a cleanup
-  that has to wait, and `isolate`.
+- **Step 5, with the task runtime**, took `try` and `catch` together
+  with `await`. An `async` function used as a value, an object with a
+  cleanup that a task or a kept function takes, a cleanup that has to
+  wait, and `isolate` move on with
+  [what step 5 leaves](#what-step-5-leaves).
 - **The generated code and smaller rules.** An object with a cleanup that
   moves out of a field or out of an object with no name, a field that
   holds one and gets its first value after other code of the constructor,
@@ -523,16 +521,14 @@ each other. What is listed as not built goes to the step that builds what
 it needs. Until then each is reported as `not-built-yet` at the exact
 place, or is a compile error that says what to write.
 
-- **Step 5, with the task runtime.** `Promise.all`, `Promise.race` and
-  rule B of [concurrency](concurrency.md): they take an array of
-  promises, and nothing runs a promise yet. A function or a promise in a
-  field, a function type inside another type, `mut` and `own` on a
-  function type and the two kinds of kept closure they name, and a
-  callback that is kept as a value: a function kept past the call it was
-  passed to is what a task and a handler are, and the runtime keeps them
-  the same way. With them go a lazy view that is passed to a function or
-  gone through in a closure, which has to carry its function. The rest
-  of `std/time`, which has `sleep` now, and `std/net` wait for tasks too.
+- **Step 5, with the task runtime**, took `Promise.all`,
+  `Promise.race` and rule B of [concurrency](concurrency.md), with
+  arrays of promises, and `sleep` and `timeout` of `std/time`. A function
+  or a promise in a field, a function type inside another type, `mut`
+  and `own` on a function type and the two kinds of kept closure they
+  name, a callback that is kept as a value, a lazy view that is passed to
+  a function or gone through in a closure, and the rest of `std/time` and
+  `std/net` move on with [what step 5 leaves](#what-step-5-leaves).
 - **Step 6, with the heap types written in Jolt.** `Box<T>`, which
   [low-level programming](low-level.md#boxt) describes: a type that
   holds itself, as in `next: Box<Node>?` and, through an array, in
@@ -559,6 +555,42 @@ place, or is a compile error that says what to write.
   error the checker finds inside the library's own code is shown at the
   end of the file, where it should be shown at the call; the built-in
   interfaces now stop the known cases before they get there.
+
+### What step 5 leaves
+
+Tasks run on every core, are waited for one at a time or several at once,
+pass values through channels and share objects through `Shared`, and are
+ended with their owner. Rule A and rule B of
+[concurrency](concurrency.md) are checked by the compiler. What was left
+for step 5 by the steps before it, and is not about running tasks, goes
+on to the step that builds what it needs. Until then each is reported as
+`not-built-yet` at the exact place.
+
+- **Step 6, with the heap types written in Jolt.** A function or a
+  promise in a field, a function type inside another type, `mut` and
+  `own` on a function type and the two kinds of kept closure they name,
+  a callback kept as a value, an `async` function used as a value, a
+  function passed to a task that no `await` waits for, and a lazy view
+  passed to a function or gone through in a closure. Each is a value
+  whose code is chosen when the program runs, kept in memory a field or
+  an element owns: the same layout that `Box<Shape>` gives an interface
+  with methods, which step 6 builds with `Ptr`. With them go an object
+  with a cleanup that a task, a kept function, a channel or a `Shared`
+  takes, as arrays of objects with a cleanup do, and `isolate`, which
+  needs the unwinding of step 6. The rest of `std/time` and `std/net`
+  are written with the library in step 6.
+- **No step of the table.** A cleanup that has to wait for a task.
+- **Smaller things, known and not done.** A promise read out of an
+  array of promises, a type parameter of a program's own function that
+  stands for a promise, and a `TaskGroup` used another way than through
+  its owner's name. A `join` that no `await` waits for where it is called.
+  Tasks that borrow through `map` and are passed an object made for the
+  call, or one lent as a wider type. `Promise.race` of an array that may
+  be empty is checked when the program runs, as the bug `empty-race`.
+  Two shared objects that hold handles to each other are never freed,
+  and dropping a promise inside `update` waits for ever where that task
+  waits for the same lock: [what is not prevented](concurrency.md#what-is-not-prevented)
+  says so.
 
 ## Versions
 
