@@ -370,7 +370,7 @@ FAIL rejects text
 
 `std/fs` reads and writes a file whole, as text, and waits for the system
 while it does: its functions are called with no `await`. Of `std/time`,
-`sleep` is built.
+`sleep`, `timeout` and `TimeoutError` are built.
 
 ```ts
 import { readText, writeText, exists, IoError } from "std/fs";

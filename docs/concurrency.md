@@ -2,12 +2,13 @@
 
 Status: partly built. A program with tasks is built and run: a call of
 an `async` function or closure starts a task, `spawn` starts one from any
-function, `await` waits for it, a promise is named, passed and returned,
-and letting go of one ends its task. Tasks run on the thread the program
-started on for now, one at a time. The functions of `Promise`, `Channel`,
-`Shared`, `TaskGroup` and tasks on every core are not built, and nor are
-an array of promises and an object with a cleanup that a task takes
-along. See
+function, `await` waits for it, `Promise.all`, `Promise.allSettled`,
+`Promise.race` and `timeout` wait for several at once, a promise is
+named, passed and returned, and letting go of one ends its task. Tasks
+run on the thread the program started on for now, one at a time.
+`Channel`, `Shared`, `TaskGroup` and tasks on every core are not built,
+and nor are an array of promises that a variable holds or `map` gives,
+and an object with a cleanup that a task takes along. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -154,6 +155,43 @@ the meanings they already have:
   on it directly. See [errors](errors.md).
 - **`Promise.allSettled`** waits for every task and gives back every result,
   failed or not.
+- **`Promise.race`** waits for the first task that is done and gives what
+  it gave. The others are ended. Where two are done at the same moment,
+  the one written first wins.
+- **`timeout(milliseconds, task)`** from `std/time` waits for one task,
+  and no longer than the time it is given. It gives a
+  `Result<T, TimeoutError>`: `Ok` with what the task gave, or `Err` where
+  the time ran out, and then the task is ended. A task that gives a
+  `Result` itself keeps it inside: the two failures stay apart.
+
+The tasks are written in the call, as the elements of an array, and are
+promises of one type: `Promise.all([load(a), load(b)])`. A promise that a
+variable holds is an element like any other. `Promise.all` and
+`Promise.allSettled` give an array of what each task gave, in the order
+the tasks are written, or nothing where the tasks give nothing. Where the
+tasks give a `Result<T, E>`, `Promise.all` gives a `Result<T[], E>`.
+
+```ts
+import { sleep, timeout } from "std/time";
+
+async function double(n: number, wait: number): Promise<number> {
+  await sleep(wait);
+  return n * 2;
+}
+
+async function main() {
+  const both = await Promise.all([double(1, 5), double(2, 1)]);
+  console.log(both);                                              // [2, 4]
+  console.log(await Promise.race([double(1, 50), double(2, 1)])); // 4
+  const late = await timeout(5, double(1, 1000));
+  console.log(late.ok);                                           // false
+}
+```
+
+- **Waiting for several tasks makes one more task, in one block.** That
+  task owns the ones it waits for, so letting go of its promise ends
+  them all. The array in the call is how the tasks are written, and is
+  not made when the program runs.
 
 ## Two ways for tasks to exchange data
 
@@ -316,6 +354,19 @@ await Promise.all(files.map(async (path) => {
   const r = await upload(path);
   if (r.ok) done += 1;    // error: `done` is changed by tasks that run at the same time
 }));                      // help: wrap it in `Shared`
+```
+
+The tasks of one `Promise.all`, `Promise.allSettled` or `Promise.race`
+run at the same time. What two of them are lent, whole or in part, none
+of them changes or keeps, and a variable that the functions of two of
+them use is given a new value by none. It is the compile error
+`changed-by-tasks`. Two elements of one array count as one object here,
+as they do wherever a call is passed two of them.
+
+```ts
+const got = await Promise.all([rename(user), show(user)]);
+// error[changed-by-tasks]: `user` is changed by a task while another task
+//                          that runs at the same time uses it
 ```
 
 Together with "sending moves", these two rules mean no two tasks can ever
