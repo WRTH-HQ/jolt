@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.6
+
+`Channel<T>` is built: tasks pass values to each other through a bounded
+queue, with `send`, `receive`, `close` and `for await`. Sending moves the
+value, a full channel makes the sender wait, and many tasks can share one
+channel, since its handles copy like strings. A `receive` that loses a
+race or times out takes no value, so nothing that was sent is ever lost.
+
+feat:
+- pass values between tasks with Channel<T> (8153a23)
+
+test:
+- cover sending, receiving, closing and for await (e21cb2e)
+
+docs:
+- say what a channel costs and what closing and letting go do (5a1694e)
+- Channel is built (a43870e)
+
 ## v0.5.5
 
 A number of tasks that is known only when the program runs can be waited
