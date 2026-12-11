@@ -1,0 +1,21 @@
+// concurrency #A: a task that is waited for where it starts borrows what it is passed until it is done, also where the parameter has a wider type
+import { sleep } from "std/time";
+
+async function fill(list: number[]?, upTo: number): Promise<void> {
+  await sleep(1);
+  if (list !== null) {
+    let n = 0;
+    while (n < upTo) {
+      list.push(n);
+      n += 1;
+    }
+  }
+}
+
+async function main() {
+  const list: number[] = [];
+  await fill(list, 100);
+  await fill(null, 1);
+  // prints: 100 99
+  console.log(list.length, list[99]);
+}

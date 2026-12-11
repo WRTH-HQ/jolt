@@ -1,0 +1,38 @@
+// errors #cleanup: an object with no name that an awaited call is passed is cleaned up once its task is done, or is ended
+import { sleep } from "std/time";
+
+class Conn {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  [Symbol.dispose](): void {
+    // prints: close first
+    // prints: close never
+    console.log("close", this.name);
+  }
+}
+
+async function use(conn: Conn, wait: number): Promise<string> {
+  await sleep(wait);
+  return conn.name;
+}
+
+async function slow(): Promise<string> {
+  return await use(new Conn("never"), 60000);
+}
+
+async function quick(): Promise<string> {
+  await sleep(1);
+  return "quick";
+}
+
+async function main() {
+  const name = await use(new Conn("first"), 1);
+  let task = slow();
+  task = quick();
+  // prints: first quick
+  console.log(name, await task);
+}
