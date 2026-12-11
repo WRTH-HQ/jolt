@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.5
+
+A number of tasks that is known only when the program runs can be waited
+for: `Promise.all`, `Promise.allSettled` and `Promise.race` take an array
+of promises that a variable holds or that the `map` of an array gives, as
+in `await Promise.all(paths.map((path) => measure(path)))`. Awaited there,
+the tasks borrow their element and what the call passes from the code
+around, and `changed-by-tasks` keeps them from changing what they share.
+An array of promises is grown with `push` and handed on whole, so no
+promise is ever held twice.
+
+feat:
+- wait for an array of promises, and for the tasks map starts (897b30c)
+
+test:
+- cover arrays of promises and tasks started by map (71196bc)
+
+docs:
+- say what an array of promises is for, and how map lends (4e3623c)
+- arrays of promises and map with Promise.all are built (0b24adb)
+
 ## v0.5.4
 
 `Promise.all`, `Promise.allSettled`, `Promise.race` and `timeout` run:
