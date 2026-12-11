@@ -6,9 +6,9 @@ function, `await` waits for it, `Promise.all`, `Promise.allSettled`,
 `Promise.race` and `timeout` wait for several at once, a promise is
 named, passed and returned, and letting go of one ends its task. Tasks
 run on the thread the program started on for now, one at a time.
-A `Channel<T>` passes values between tasks. `Shared`, `TaskGroup` and
-tasks on every core are not built, and nor is an object with a cleanup
-that a task takes along. See
+A `Channel<T>` passes values between tasks, and a `Shared<T>` is one
+object that many handles reach. `TaskGroup` and tasks on every core are
+not built, and nor is an object with a cleanup that a task takes along. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -315,6 +315,39 @@ const tags = cfg.read((c) => c.tags.clone());   // ok
 ```
 
 - **Freed with the last handle.**
+- **`read` lets the function change nothing.** A function passed to
+  `read` that changes the object is a compile error; `update` is the one
+  that changes it.
+- **A `Shared` holds an object or an array**, which `new Shared(value)`
+  moves into it. A number or a string goes in an object:
+  `new Shared({ count: 0 })`.
+- **The function is written in the call**, takes the object and nothing
+  else, and is not `async`.
+- **A handle is one block.** It holds the object, how many handles and
+  weak handles there are, and the lock. Making a `Shared` is that one
+  allocation, and `read` and `update` allocate nothing.
+- **A lock that is already held stops the program** with the bug
+  `shared-in-use`: an `update` inside a `read` or an `update` of the same
+  object, or a `read` inside its `update`. Tasks run on one thread for
+  now, and a function passed to `read` or `update` cannot wait, so no
+  other task can be holding the lock.
+
+A `Weak<T>` is a handle that does not keep the object. `shared.weak()`
+gives one, and `weak.deref()` gives a `Shared<T>`, or `null` once the
+last handle is gone. A back link from a child to its parent is a `Weak`,
+so the two do not keep each other alive.
+
+```ts
+type Leaf = { name: string; parent: Weak<Config>? };
+
+const root = new Shared({ name: "root" });
+const leaf = new Shared({ name: "leaf", parent: root.weak() });
+const up = leaf.read((l) => l.parent);
+const parent = up === null ? null : up.deref();   // `Shared<Config>?`
+```
+
+Neither a handle nor a weak handle has text, a field or anything to
+compare.
 
 The same type lets a stored callback change state:
 
