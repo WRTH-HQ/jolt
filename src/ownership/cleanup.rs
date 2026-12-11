@@ -155,9 +155,11 @@ pub(super) fn moved_with_cleanup(
                     }
                 }
             }
-            Step::Named { name, path, at }
-                if types.has_cleanup(types.variable(*name)) && !borrowing.contains(name) =>
-            {
+            Step::Named {
+                name,
+                path,
+                at: Some(at),
+            } if types.has_cleanup(types.variable(*name)) && !borrowing.contains(name) => {
                 match held(path) {
                     Held::Variable => moved.handed_on.push(*at),
                     Held::Parameter => {}

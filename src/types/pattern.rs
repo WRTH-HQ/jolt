@@ -407,7 +407,7 @@ impl Checker<'_> {
         }
     }
 
-    fn pattern_takes_object(&self, pattern: PatternId, source_ty: Type) -> bool {
+    pub(super) fn pattern_takes_object(&self, pattern: PatternId, source_ty: Type) -> bool {
         let source_ty = self.resolve(source_ty);
         match self.tree.pattern(pattern) {
             Pattern::Error | Pattern::This => false,

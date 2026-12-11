@@ -20,7 +20,9 @@ use crate::evaluate::Constants;
 use crate::names::{Names, Together, VariableId};
 use crate::ownership::Ownership;
 use crate::source::SourceFile;
-use crate::syntax::{ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, Stmt, Tree};
+use crate::syntax::{
+    ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, Pattern, Stmt, Tree,
+};
 use crate::types::{Array, Callable, Channel, Type, Types};
 
 use super::callback::Holds;
@@ -1048,24 +1050,28 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
             let value = function.get_nth_param(index as u32);
             let value = value.expect("declared with this parameter");
-            if let Some(default) = self.tree.function(id).params[index].default {
+            let param = &self.tree.function(id).params[index];
+            if let Some(default) = param.default {
                 let owns = is_async.then(|| self.task_owns(id, index));
                 self.parameter_or_default(variable, value, ty, default, owns)?;
-                continue;
-            }
-            if self.is_lent(ty) {
+            } else if self.is_lent(ty) {
                 let caller = value.into_pointer_value();
                 let place = match is_async {
                     true => self.task_parameter(caller, ty, self.task_owns(id, index))?,
                     false => caller,
                 };
                 self.variables.insert(variable, place);
-                continue;
+            } else {
+                let place = self.room(ty)?;
+                self.builder.build_store(place, value)?;
+                self.variables.insert(variable, place);
+                self.own(place, ty);
             }
-            let place = self.room(ty)?;
-            self.builder.build_store(place, value)?;
-            self.variables.insert(variable, place);
-            self.own(place, ty);
+            if !matches!(self.tree.pattern(param.pattern), Pattern::Name(_)) {
+                let place = self.variables[&variable];
+                let param_ty = self.types.variable(variable);
+                self.bind_pattern_from_place(param.pattern, place, param_ty)?;
+            }
         }
         if let Some((param, this)) = self.names.receiver_parameter(self.tree, id) {
             let place = function.get_nth_param(param as u32);

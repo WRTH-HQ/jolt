@@ -75,7 +75,7 @@ pub(crate) enum Step {
     Named {
         name: VariableId,
         path: Path,
-        at: ExprId,
+        at: Option<ExprId>,
     },
     /// A `const` is declared with the result of the call with this number
     /// in the flow's calls. Where the function returns a borrow, it is a

@@ -827,6 +827,17 @@ impl Resolver<'_> {
             if let Some(ty) = param.ty {
                 self.ty(ty);
             }
+            if !matches!(self.tree.pattern(param.pattern), Pattern::Name(_)) {
+                let hidden = self.names.add_variable(Variable {
+                    name: Name {
+                        symbol: self.tree.this(),
+                        span: self.tree.pattern_span(param.pattern),
+                    },
+                    is_const: false,
+                    is_result: false,
+                });
+                self.names.bind(param.pattern, hidden);
+            }
             self.declare_pattern(param.pattern, false, false);
         }
         // A default is worked out after the parameters before it, and may

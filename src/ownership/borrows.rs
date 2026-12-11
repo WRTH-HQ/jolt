@@ -18,7 +18,7 @@ struct Borrow {
     name: VariableId,
     sources: Vec<Source>,
     changes: bool,
-    declared_with: ExprId,
+    declared_with: Option<ExprId>,
     uses: Vec<ExprId>,
 }
 
@@ -73,10 +73,15 @@ fn used_by(step: &Step) -> Option<(&Path, ExprId)> {
         Step::Read { path, at }
         | Step::Change { path, at }
         | Step::Take { path, at, .. }
-        | Step::Named { path, at, .. }
+        | Step::Named {
+            path, at: Some(at), ..
+        }
         | Step::Pass { path, at, .. }
         | Step::Called { path, at, .. } => Some((path, *at)),
-        Step::Set { .. } | Step::NamedResult { .. } | Step::Runs { .. } => None,
+        Step::Set { .. }
+        | Step::Named { at: None, .. }
+        | Step::NamedResult { .. }
+        | Step::Runs { .. } => None,
     }
 }
 
@@ -94,24 +99,26 @@ impl Checker<'_> {
         let flow = self.flow;
         let steps = || flow.blocks.iter().flat_map(|block| &block.steps);
         for step in steps() {
-            let (Step::Named { name, at, .. } | Step::NamedResult { name, at, .. }) = step else {
-                continue;
+            let (name, declared_with) = match step {
+                Step::Named { name, at, .. } => (*name, *at),
+                Step::NamedResult { name, at, .. } => (*name, Some(*at)),
+                _ => continue,
             };
-            let SecondName::Borrow { changes } = self.modes.second_name(*name) else {
+            let SecondName::Borrow { changes } = self.modes.second_name(name) else {
                 continue;
             };
             // types #a-part-of-an-array-is-a-view
             // A `mut` view is there to write through.
             let writes = matches!(
-                self.modes.types.variable(*name),
+                self.modes.types.variable(name),
                 Type::View(_, ViewKind::Writes)
             );
-            self.number_of.insert(*name, self.borrows.len());
+            self.number_of.insert(name, self.borrows.len());
             self.borrows.push(Borrow {
-                name: *name,
+                name,
                 sources: Vec::new(),
                 changes: changes || writes,
-                declared_with: *at,
+                declared_with,
                 uses: Vec::new(),
             });
         }
@@ -202,13 +209,14 @@ impl Checker<'_> {
                 (path.clone(), *at, access)
             }
             Step::Named { name, path, at } => {
+                let at = (*at)?;
                 let access = match self.modes.second_name(*name) {
                     SecondName::Owner => Access::Move,
                     SecondName::Copy | SecondName::Apart | SecondName::Borrow { .. } => {
                         Access::Read
                     }
                 };
-                (path.clone(), *at, access)
+                (path.clone(), at, access)
             }
             Step::Pass { path, at, to } => {
                 // ownership #6
@@ -445,7 +453,10 @@ impl Checker<'_> {
             }
         };
         let span = self.tree.expr_span(at);
-        let declared = self.tree.expr_span(borrow.declared_with);
+        let declared = borrow.declared_with.map_or_else(
+            || self.names.variable(borrow.name).name.span,
+            |expr| self.tree.expr_span(expr),
+        );
         let by_closure = self.done_by_closure(written, at, access);
         let (message, label) = match &by_closure {
             Some((closure, does, _)) => {
@@ -486,7 +497,9 @@ impl Checker<'_> {
         }
         // A copy is no help to a name that is there to change the object,
         // and a value that may be `null` has no `clone` to call.
-        let has_clone = !matches!(self.modes.types.of(borrow.declared_with), Type::Optional(_));
+        let has_clone = borrow
+            .declared_with
+            .is_some_and(|expr| !matches!(self.modes.types.of(expr), Type::Optional(_)));
         if !borrow.changes && has_clone {
             let edit = Edit {
                 span: Span::new(declared.end, declared.end),

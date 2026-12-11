@@ -78,6 +78,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         chains: HashMap::new(),
         declared: HashMap::new(),
         parameters: HashSet::new(),
+        moved_param_patterns: HashSet::new(),
         borrowed_results: HashMap::new(),
         borrowed_calls: HashSet::new(),
         taken_as_borrowed: HashMap::new(),
@@ -257,6 +258,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         interfaces: checker.interfaces,
         covered: checker.covered,
         borrows_made: checker.borrows_made,
+        moved_param_patterns: checker.moved_param_patterns,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -288,6 +290,7 @@ pub struct Types {
     first_given: HashSet<ExprId>,
     collections: HashMap<Object, bool>,
     borrowed_results: HashSet<FunctionId>,
+    moved_param_patterns: HashSet<(FunctionId, usize)>,
     widened: HashSet<ExprId>,
     classes: Classes,
     outcomes: Outcomes,
@@ -483,6 +486,10 @@ impl Types {
     // ownership #3
     pub fn returns_borrow(&self, function: FunctionId) -> bool {
         self.borrowed_results.contains(&function)
+    }
+
+    pub fn pattern_moves_parameter(&self, function: FunctionId, index: usize) -> bool {
+        self.moved_param_patterns.contains(&(function, index))
     }
 
     /// Whether `function` gives its caller the place its result is kept
@@ -767,6 +774,7 @@ pub(super) struct Checker<'t> {
     // types #numbers
     pub searched: HashSet<VariableId>,
     pub parameters: HashSet<VariableId>,
+    pub moved_param_patterns: HashSet<(FunctionId, usize)>,
     pub borrowed_results: HashMap<FunctionId, Option<ExprId>>,
     pub borrowed_calls: HashSet<ExprId>,
     pub borrows_made: HashSet<ExprId>,
@@ -1032,8 +1040,16 @@ impl Checker<'_> {
         let param_count = function.params.len();
         for (index, param) in function.params.iter().enumerate() {
             let span = self.tree.pattern_span(param.pattern);
-            if !matches!(self.tree.pattern(param.pattern), Pattern::Name(_)) {
-                self.unbuilt(span, "parameters that take a value apart");
+            let is_destructured = !matches!(self.tree.pattern(param.pattern), Pattern::Name(_));
+            if is_destructured && (param.modifiers.visibility.is_some() || param.modifiers.readonly)
+            {
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::InvalidOperand,
+                    "a parameter that takes a value apart cannot be a field of the class"
+                        .to_owned(),
+                    span,
+                    "write a plain parameter name to declare a field".to_owned(),
+                ));
                 handled = false;
                 continue;
             }
@@ -1174,27 +1190,37 @@ impl Checker<'_> {
 
     fn defaults(&mut self, body: &mut Body, id: FunctionId) {
         let tree = self.tree;
-        for param in &tree.function(id).params {
-            let Some(default) = param.default else {
-                continue;
-            };
-            let (Some(variable), Pattern::Name(name)) = (
-                self.names.binding(param.pattern),
-                tree.pattern(param.pattern),
-            ) else {
+        for (index, param) in tree.function(id).params.iter().enumerate() {
+            let Some(variable) = self.names.binding(param.pattern) else {
                 continue;
             };
             let expected = self.variables.get(&variable).copied();
             let expected = expected.unwrap_or(Type::Error);
-            let (span, name) = (name.span, tree.text(name.symbol));
-            // The default runs for some calls only.
-            let before = body.known.clone();
-            let fits = self.expect(body, default, expected, |described| {
-                (span, format!("`{name}` is declared as {described}"))
-            });
-            body.known.retain(|fact| before.contains(fact));
-            if fits {
-                self.takes(default, expected, Taker::Default);
+            if let Some(default) = param.default {
+                let (span, label) = match tree.pattern(param.pattern) {
+                    Pattern::Name(name) => (
+                        name.span,
+                        format!("`{}` is declared as", tree.text(name.symbol)),
+                    ),
+                    _ => (tree.pattern_span(param.pattern), "declared as".to_owned()),
+                };
+                // The default runs for some calls only.
+                let before = body.known.clone();
+                let fits = self.expect(body, default, expected, |described| {
+                    (span, format!("{label} {described}"))
+                });
+                body.known.retain(|fact| before.contains(fact));
+                if fits {
+                    self.takes(default, expected, Taker::Default);
+                }
+            }
+            if !matches!(tree.pattern(param.pattern), Pattern::Name(_)) {
+                self.check_pattern(body, param.pattern, expected, true);
+                if self.pattern_needs_owned(param.pattern)
+                    && self.pattern_takes_object(param.pattern, expected)
+                {
+                    self.moved_param_patterns.insert((id, index));
+                }
             }
         }
     }

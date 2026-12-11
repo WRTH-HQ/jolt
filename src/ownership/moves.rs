@@ -239,7 +239,11 @@ impl<'a> Tracker<'a> {
                         }
                         continue;
                     }
-                    Step::Named { name, path, at } => {
+                    Step::Named {
+                        name,
+                        path,
+                        at: Some(at),
+                    } => {
                         if modes.second_name(*name) != SecondName::Owner {
                             continue;
                         }
@@ -254,6 +258,7 @@ impl<'a> Tracker<'a> {
                         };
                         (path, *at, Into::Name(*name, moved_on))
                     }
+                    Step::Named { at: None, .. } => continue,
                     Step::Take { path, at, into } => {
                         let into = match into {
                             Taker::Place(place) => Into::Place(place.clone()),
@@ -377,8 +382,11 @@ impl<'a> Tracker<'a> {
                     Step::Read { path, at }
                     | Step::Change { path, at }
                     | Step::Take { path, at, .. }
-                    | Step::Named { path, at, .. }
+                    | Step::Named {
+                        path, at: Some(at), ..
+                    }
                     | Step::Pass { path, at, .. } => self.moved(&state, path.root).zip(Some(*at)),
+                    Step::Named { at: None, .. } => None,
                     // A function that borrows what it is passed uses it when
                     // the call starts, after every argument is worked out.
                     Step::Called { path, at, to }

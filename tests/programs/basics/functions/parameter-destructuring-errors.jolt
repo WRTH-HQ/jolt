@@ -1,0 +1,29 @@
+// basics #functions: parameter destructuring type errors
+type User = {
+  name: string;
+};
+
+// error: unknown-member
+function badField({ missing }: User): number {
+  console.log(missing);
+  return 0;
+}
+
+// error: invalid-operand
+function badObject({ x }: number): number {
+  console.log(x);
+  return 0;
+}
+
+// error: invalid-operand
+function badArray([a]: number): number {
+  console.log(a);
+  return 0;
+}
+
+function main() {
+  const u: User = { name: "Ada" };
+  badField(u);
+  badObject(1);
+  badArray(1);
+}

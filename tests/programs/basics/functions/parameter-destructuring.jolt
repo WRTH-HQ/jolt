@@ -1,0 +1,166 @@
+// basics #functions: function parameter destructuring
+type User = {
+  name: string;
+  age: number;
+};
+
+type Person = {
+  name: string;
+  nick: string?;
+};
+
+type Address = {
+  city: string;
+};
+
+type Account = {
+  owner: string;
+  address: Address;
+};
+
+type Order = {
+  id: number;
+  item: string;
+  total: number;
+};
+
+type RangeStart = {
+  start: number;
+};
+
+class Box {
+  tag: string;
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+}
+
+class Wrapper {
+  box: Box;
+  constructor(box: Box) {
+    this.box = box;
+  }
+}
+
+class Calc {
+  scale: number;
+  constructor({ start }: RangeStart) {
+    this.scale = start;
+  }
+  combine([a, b]: [number, number]): number {
+    return (a + b) * this.scale;
+  }
+}
+
+function show({ name, age }: User): string {
+  return name + ":" + age;
+}
+
+function greet({ name: n, nick = "anon" }: Person): string {
+  return n + "(" + nick + ")";
+}
+
+function cityOf({ address: { city } }: Account): string {
+  return city;
+}
+
+function withoutId({ id, ...rest }: Order): string {
+  return id + "=" + rest.item + ":" + rest.total;
+}
+
+function sumPair([a, b]: [number, number]): number {
+  return a + b;
+}
+
+function pick([, second = 99, ...tail]: number[]): string {
+  return second + "/" + tail.length;
+}
+
+function defaultUser(): User {
+  return { name: "guest", age: 0 };
+}
+
+function label({ name }: User = defaultUser()): string {
+  return "user=" + name;
+}
+
+function spanWidth({ start }: RangeStart, end: number = start + 10): number {
+  return end - start;
+}
+
+function readTag({ box }: Wrapper): string {
+  return box.tag;
+}
+
+function tailBoxes([first, ...rest]: Box[]): Box[] {
+  console.log(first.tag);
+  return rest;
+}
+
+function main() {
+  const u: User = { name: "Ada", age: 30 };
+  // prints: Ada:30
+  console.log(show(u));
+  // prints: Ada
+  console.log(u.name);
+
+  const p1: Person = { name: "Lin", nick: "L" };
+  const p2: Person = { name: "Max", nick: null };
+  // prints: Lin(L)
+  console.log(greet(p1));
+  // prints: Max(anon)
+  console.log(greet(p2));
+
+  const acc: Account = { owner: "Ada", address: { city: "Accra" } };
+  // prints: Accra
+  console.log(cityOf(acc));
+
+  const order: Order = { id: 7, item: "book", total: 25 };
+  // prints: 7=book:25
+  console.log(withoutId(order));
+  // prints: book
+  console.log(order.item);
+
+  const pair: [number, number] = [4, 9];
+  // prints: 13
+  console.log(sumPair(pair));
+
+  const nums = [1, 2, 3, 4];
+  // prints: 2/2
+  console.log(pick(nums));
+  // prints: 99/0
+  console.log(pick([1]));
+
+  // prints: user=guest
+  console.log(label());
+  // prints: user=Ada
+  console.log(label(u));
+
+  const rs: RangeStart = { start: 5 };
+  // prints: 10
+  console.log(spanWidth(rs));
+  // prints: 15
+  console.log(spanWidth(rs, 20));
+
+  const calc = new Calc({ start: 3 });
+  // prints: 21
+  console.log(calc.combine([2, 5]));
+
+  const adder = ([x, y]: [number, number]) => x * 10 + y;
+  // prints: 42
+  console.log(adder([4, 2]));
+
+  const w = new Wrapper(new Box("alpha"));
+  // prints: alpha
+  console.log(readTag(w));
+  // prints: alpha
+  console.log(w.box.tag);
+
+  const boxes = [new Box("one"), new Box("two"), new Box("three")];
+  // prints: one
+  const rest = tailBoxes(boxes);
+  // prints: 2
+  console.log(rest.length);
+  // prints: two
+  console.log(rest[0].tag);
+}

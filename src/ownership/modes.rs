@@ -78,7 +78,9 @@ impl<'a> Modes<'a> {
                     modes.of_made.insert(*name);
                 }
                 // ownership #1
-                Step::Named { name, at, .. } if types.taken_as_wider(*at) => {
+                Step::Named {
+                    name, at: Some(at), ..
+                } if types.taken_as_wider(*at) => {
                     modes.owns(*name, tree.expr_span(*at));
                 }
                 Step::Take { path, at, .. } if modes.passes_object(path, *at) => {
@@ -104,6 +106,17 @@ impl<'a> Modes<'a> {
                     modes.given_again.insert(*variable);
                 }
                 _ => {}
+            }
+        }
+        for &(function, _) in &flows.functions {
+            for (index, param) in tree.function(function).params.iter().enumerate() {
+                if types.pattern_moves_parameter(function, index) {
+                    let span = tree.pattern_span(param.pattern);
+                    modes.kept.entry((function, index)).or_insert(Done {
+                        at: span,
+                        by: By::Mode,
+                    });
+                }
             }
         }
         // A string passed on to a function that keeps objects is copied.
@@ -438,11 +451,8 @@ impl<'a> Modes<'a> {
                     };
                     let declared = flow.blocks.iter().flat_map(|block| &block.steps);
                     let declared = declared.clone().find_map(|step| match step {
-                        Step::Named { name, at, .. } | Step::NamedResult { name, at, .. }
-                            if *name == variable =>
-                        {
-                            Some(*at)
-                        }
+                        Step::Named { name, at, .. } if *name == variable => *at,
+                        Step::NamedResult { name, at, .. } if *name == variable => Some(*at),
                         _ => None,
                     });
                     diagnostics.push(self.view_kept(names, variable, used, at, is_task, declared));

@@ -67,6 +67,13 @@ pub(super) fn flow_of(
         if let Some(default) = param.default {
             lowering.value(default);
         }
+        if !matches!(tree.pattern(param.pattern), Pattern::Name(_)) {
+            let base = (!lowering.pattern_has_rest(param.pattern))
+                .then(|| names.binding(param.pattern).map(Path::variable))
+                .flatten();
+            let mut bound = Vec::new();
+            lowering.bind_pattern_flow(param.pattern, base, None, &mut bound);
+        }
     }
     match function.body {
         FunctionBody::Block(body) => lowering.stmt(body),
@@ -196,7 +203,11 @@ impl Lowering<'_> {
                         // or passed is done with once the call is.
                         self.views_used();
                         if let Some(path) = self.viewed(*callee) {
-                            self.step(Step::Named { name, path, at });
+                            self.step(Step::Named {
+                                name,
+                                path,
+                                at: Some(at),
+                            });
                         } else if let Some(call) = call {
                             self.step(Step::NamedResult { name, call, at });
                         }
@@ -224,7 +235,7 @@ impl Lowering<'_> {
                         self.step(Step::Named {
                             name,
                             path,
-                            at: init,
+                            at: Some(init),
                         });
                         self.declared(name);
                         continue;
@@ -447,7 +458,11 @@ impl Lowering<'_> {
                         };
                         if let (VariableKind::Const, Some(path)) = (kind, named) {
                             let at = *iterable;
-                            self.step(Step::Named { name, path, at });
+                            self.step(Step::Named {
+                                name,
+                                path,
+                                at: Some(at),
+                            });
                         }
                         self.declared(name);
                     }
@@ -455,7 +470,7 @@ impl Lowering<'_> {
                     let base = (*kind == VariableKind::Const && !self.pattern_has_rest(*pattern))
                         .then(|| element.clone())
                         .flatten();
-                    self.bind_pattern_flow(*pattern, base, *iterable, &mut variables);
+                    self.bind_pattern_flow(*pattern, base, Some(*iterable), &mut variables);
                 }
                 self.breakable(Some(turn_end), after, |lowering| lowering.stmt(*body));
                 self.goes_to(turn_end);
@@ -480,7 +495,7 @@ impl Lowering<'_> {
         let mut bound = Vec::new();
         if takes {
             self.taken(init, Taker::Object);
-            self.bind_pattern_flow(pattern, None, init, &mut bound);
+            self.bind_pattern_flow(pattern, None, Some(init), &mut bound);
             return;
         }
         if kind == VariableKind::Const
@@ -488,11 +503,11 @@ impl Lowering<'_> {
             && let Some(base) = self.path(init)
         {
             self.place(init);
-            self.bind_pattern_flow(pattern, Some(base), init, &mut bound);
+            self.bind_pattern_flow(pattern, Some(base), Some(init), &mut bound);
             return;
         }
         self.value(init);
-        self.bind_pattern_flow(pattern, None, init, &mut bound);
+        self.bind_pattern_flow(pattern, None, Some(init), &mut bound);
     }
 
     fn pattern_has_rest(&self, pattern: PatternId) -> bool {
@@ -518,7 +533,7 @@ impl Lowering<'_> {
         &mut self,
         pattern: PatternId,
         base: Option<Path>,
-        at: ExprId,
+        at: Option<ExprId>,
         bound: &mut Vec<VariableId>,
     ) {
         match self.tree.pattern(pattern) {
@@ -952,7 +967,11 @@ impl Lowering<'_> {
                     // The promise of a task that starts here is new each
                     // time, and borrows from nothing.
                     if let Some(path) = self.viewed(*callee) {
-                        self.step(Step::Named { name, path, at: id });
+                        self.step(Step::Named {
+                            name,
+                            path,
+                            at: Some(id),
+                        });
                         self.views.push((name, id));
                     } else if let Some(call) = call {
                         self.step(Step::NamedResult { name, call, at: id });
@@ -1459,10 +1478,7 @@ pub(super) fn parameters(
     function: FunctionId,
 ) -> Vec<Option<VariableId>> {
     let params = tree.function(function).params.iter();
-    let written = params.map(|param| match tree.pattern(param.pattern) {
-        Pattern::Name(_) => names.binding(param.pattern),
-        _ => None,
-    });
+    let written = params.map(|param| names.binding(param.pattern));
     let receiver = names.receiver_parameter(tree, function);
     written
         .chain(receiver.map(|(_, this)| Some(this)))
