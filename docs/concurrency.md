@@ -1,12 +1,12 @@
 # Concurrency in Jolt
 
-Status: partly built. A program with `async` functions is built and
-run: a call starts a task, `await` waits for it, a promise is named,
-passed and returned, and letting go of one ends its task. Tasks run on
-the thread the program started on for now, one at a time. `spawn`, the
-functions of `Promise`, `Channel`, `Shared`, `TaskGroup` and tasks on
-every core are not built: the compiler checks the first against the rules
-below and does not run it. See
+Status: partly built. A program with tasks is built and run: a call of
+an `async` function or closure starts a task, `spawn` starts one from any
+function, `await` waits for it, a promise is named, passed and returned,
+and letting go of one ends its task. Tasks run on the thread the program
+started on for now, one at a time. The functions of `Promise`, `Channel`,
+`Shared`, `TaskGroup` and tasks on every core are not built, and nor is
+an object with a cleanup that a task takes along. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -116,6 +116,27 @@ const total = await spawn(() => countWords(hugeText));    // ordinary function, 
 const worker = spawn(async () => {                        // a block of code as its own task
   for await (const job of jobs) await run(job);
 });
+```
+
+- **A task that `spawn` starts is a task of its own from its first
+  line.** The function does not run on the task that called `spawn`, as
+  an `async` function does up to its first wait: it waits for its turn.
+  While tasks run on one thread, that turn comes when the task that
+  called `spawn` next waits, so `await spawn(work)` runs `work` there and
+  then.
+- **A function that is not `async` is run by a task made for it.** That
+  task is one block, as every task is: it holds the variables the
+  function uses from around it, or the function where a variable held
+  it. `spawn` allocates that block and nothing else.
+- **A task that is let go of before its turn never starts.**
+
+```ts
+const worker = spawn(() => {
+  console.log("in the task");           // printed second
+  return 1;
+});
+console.log("after spawn");             // printed first
+console.log(await worker);              // 1
 ```
 
 `spawn` takes one function, and that function takes nothing: the task works
@@ -366,6 +387,7 @@ on and frees what was borrowed.
 - **An `async` task** stops at its next `await`, which is normally at once.
 - **A plain function run with `spawn` has no `await`, so it runs to its
   end.** A `timeout` around it answers only when the function has finished.
+  One that has not had its turn yet is not started.
 
 ```ts
 // Gives `Err(TimeoutError)` after one second: `download` stops at its next `await`.

@@ -1039,7 +1039,9 @@ total(numbers);                              // 15: an array is given as a view 
   from a function whose result is a `T[]`, or passed to a parameter that
   is one, and a view passed to a
   [task that goes on without its caller](concurrency.md#starting-tasks):
-  with `await` before the call the task borrows the view. `View<T>` is
+  with `await` before the call the task borrows the view. A function
+  that uses a view from around it is not kept, and does not go with such
+  a task, for the same reason: it would outlast the array. `View<T>` is
   written as the type of a parameter, of a `const`
   or of a result, and anywhere else is the same error.
 - **A function gives back a view of what it was passed.** Its result
