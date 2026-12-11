@@ -7,8 +7,7 @@ function, `await` waits for it, `Promise.all`, `Promise.allSettled`,
 named, passed and returned, and letting go of one ends its task. Tasks
 run on the thread the program started on for now, one at a time.
 `Channel`, `Shared`, `TaskGroup` and tasks on every core are not built,
-and nor are an array of promises that a variable holds or `map` gives,
-and an object with a cleanup that a task takes along. See
+and nor is an object with a cleanup that a task takes along. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -193,6 +192,26 @@ async function main() {
   them all. The array in the call is how the tasks are written, and is
   not made when the program runs.
 
+Where the number of tasks is known only when the program runs, they are
+in an array of promises, a `Promise<T>[]`: one that the `map` of an array
+gives, or one a variable holds. Such an array is declared, grown with
+`push`, asked its `length`, and handed whole to `Promise.all`,
+`Promise.allSettled` or `Promise.race`, which takes the promises out of
+it. No promise is read out of it in any other way, since a promise has
+one owner, and like a promise it has to be waited for on every way
+through the code. `Promise.race` of an array with no promise in it is the
+bug `empty-race`.
+
+```ts
+const sizes = await Promise.all(paths.map((path) => measure(path)));
+
+const tasks: Promise<number>[] = [];
+for (const path of paths) {
+  tasks.push(measure(path.clone()));    // named, so each task owns its path
+}
+const all = await Promise.all(tasks);
+```
+
 ## Two ways for tasks to exchange data
 
 ### Pass it: `Channel<T>`
@@ -300,6 +319,17 @@ The loan lasts until the task is done or is ended, which is later than
 the moment its call returns. An object with no name that is made for the
 call, as in `await send(new Conn(host))`, lasts as long, and is cleaned
 up then.
+
+Through `map`, the borrowing shape is `array.map((x) => start(x))`
+written as what the function of `Promise` is passed, under the `await`:
+a function written there whose value is one call, which starts a task.
+What that call lends is a name: the element, or a variable of the code
+around. An object made for the call, one lent as a wider type, an
+`async` function as what `map` calls, and `spawn` there, are not built in
+this shape. Each task is lent a different element, which it may change.
+What every task is lent of the code around, none changes or keeps, and
+where they are all lent an object from there, none changes its element
+either, which can be a part of that object: `changed-by-tasks`.
 
 A closure written inside the `await` expression borrows too, like any
 closure passed as an argument. So `await spawn(() => ...)` runs its function
