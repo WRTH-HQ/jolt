@@ -47,7 +47,10 @@ pub(super) type Built<T> = Result<T, BuilderError>;
 
 /// Writes the object file of `program` to `object`.
 pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<(), String> {
-    Target::initialize_native(&InitializationConfig::default())?;
+    static NATIVE: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    NATIVE
+        .get_or_init(|| Target::initialize_native(&InitializationConfig::default()))
+        .clone()?;
     let triple = TargetMachine::get_default_triple();
     let target = Target::from_triple(&triple).map_err(|error| error.to_string())?;
     let level = if optimize {
