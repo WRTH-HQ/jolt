@@ -798,9 +798,15 @@ impl Checker<'_> {
                 return Some(self.interface_method_call(body, id, on, name, args, used));
             }
             Type::Object(of) => self.classes.of(of)?,
-            // The object has the error.
+            // The object has the error. A function written as an
+            // argument takes what the method would give it, which is
+            // unknown, and has no error of its own for that.
             Type::Error => {
                 for argument in args {
+                    if let Expr::Function(function) = self.tree.expr(argument.value) {
+                        let params = self.tree.function(*function).params.len();
+                        self.contextual.insert(*function, vec![Type::Error; params]);
+                    }
                     self.value(body, argument.value);
                 }
                 return Some(Type::Error);
