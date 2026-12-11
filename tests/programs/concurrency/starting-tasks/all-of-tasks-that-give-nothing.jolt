@@ -1,0 +1,15 @@
+// concurrency #starting-tasks: `Promise.all` of tasks that give nothing gives nothing, once every task is done
+import { sleep } from "std/time";
+
+async function note(text: string, wait: number): Promise<void> {
+  await sleep(wait);
+  // prints: note b
+  // prints: note a
+  console.log("note", text);
+}
+
+async function main() {
+  await Promise.all([note("a", 3), note("b", 1)]);
+  // prints: both are done
+  console.log("both are done");
+}

@@ -1,0 +1,33 @@
+// concurrency #starting-tasks: `Promise.race` gives what the first task that is done gave, and ends the others
+import { sleep } from "std/time";
+
+class Conn {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  [Symbol.dispose](): void {
+    // prints: close fast
+    // prints: close slow
+    console.log("close", this.name);
+  }
+}
+
+async function held(name: string, wait: number): Promise<string> {
+  const conn = new Conn(name);
+  await sleep(wait);
+  return conn.name + "!";
+}
+
+async function same(text: string): Promise<string> {
+  return text;
+}
+
+async function main() {
+  // prints: fast!
+  console.log(await Promise.race([held("slow", 60000), held("fast", 1)]));
+  // prints: first
+  console.log(await Promise.race([same("first"), same("second")]));
+}

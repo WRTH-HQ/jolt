@@ -1,0 +1,17 @@
+// concurrency #starting-tasks: `Promise.all` waits for tasks that `spawn` starts
+function count(text: string): number {
+  return text.byteLength;
+}
+
+async function main() {
+  const text = "abc" + "def";
+  const other = "xy" + "z";
+  // prints: [6, 3, 6]
+  console.log(
+    await Promise.all([
+      spawn(() => count(text)),
+      spawn(() => count(other)),
+      spawn(() => count(text)),
+    ]),
+  );
+}

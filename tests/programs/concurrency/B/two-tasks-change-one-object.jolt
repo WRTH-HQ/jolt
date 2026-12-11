@@ -1,0 +1,16 @@
+// concurrency #B: two tasks that are waited for together are lent one object, and both change it
+import { sleep } from "std/time";
+
+type User = { name: string; tags: string[] };
+
+async function tag(user: User, tag: string): Promise<number> {
+  await sleep(1);
+  user.tags.push(tag);
+  return user.tags.length;
+}
+
+async function main() {
+  const ann: User = { name: "ann", tags: [] };
+  // error: changed-by-tasks
+  console.log(await Promise.all([tag(ann, "a"), tag(ann, "b")]));
+}

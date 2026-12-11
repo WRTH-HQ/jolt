@@ -1,0 +1,13 @@
+// concurrency #starting-tasks: the tasks `Promise.all` waits for are promises of one type
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function name(): Promise<string> {
+  return "ann";
+}
+
+async function main() {
+  // error: type-mismatch
+  console.log(await Promise.all([double(1), name()]));
+}

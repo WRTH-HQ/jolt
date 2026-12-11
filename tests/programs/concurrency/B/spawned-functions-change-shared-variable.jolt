@@ -1,0 +1,13 @@
+// concurrency #B: two functions that `spawn` runs at the same time use one variable, and one gives it a new value
+async function main() {
+  let done = 0;
+  await Promise.all([
+    // error: changed-by-tasks
+    spawn(() => {
+      done += 1;
+    }),
+    spawn(() => {
+      console.log(done);
+    }),
+  ]);
+}

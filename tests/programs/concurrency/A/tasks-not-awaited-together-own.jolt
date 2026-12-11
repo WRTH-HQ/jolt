@@ -1,0 +1,22 @@
+// concurrency #A: tasks that a group waits for and no `await` stands before take what they are passed
+import { sleep } from "std/time";
+
+type User = { name: string; tags: string[] };
+
+async function tagged(user: User, tag: string): Promise<User> {
+  await sleep(1);
+  user.tags.push(tag);
+  return user;
+}
+
+async function main() {
+  const ann: User = { name: "ann", tags: [] };
+  const both = Promise.all([
+    tagged(ann, "a"),
+    tagged({ name: "ben", tags: [] }, "b"),
+  ]);
+  // prints: started
+  console.log("started");
+  // prints: [{ name: "ann", tags: ["a"] }, { name: "ben", tags: ["b"] }]
+  console.log(await both);
+}

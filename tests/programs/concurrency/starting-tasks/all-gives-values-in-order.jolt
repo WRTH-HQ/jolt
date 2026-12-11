@@ -1,0 +1,23 @@
+// concurrency #starting-tasks: `Promise.all` gives what each task gave, in the order the tasks are written
+import { sleep } from "std/time";
+
+type User = { name: string; tags: string[] };
+
+async function double(n: number, wait: number): Promise<number> {
+  await sleep(wait);
+  return n * 2;
+}
+
+async function made(name: string, wait: number): Promise<User> {
+  await sleep(wait);
+  return { name, tags: [name] };
+}
+
+async function main() {
+  // prints: [2, 4, 6]
+  console.log(await Promise.all([double(1, 5), double(2, 1), double(3, 3)]));
+  const first = made("a", 2);
+  const second = made("b", 1);
+  // prints: [{ name: "a", tags: ["a"] }, { name: "b", tags: ["b"] }]
+  console.log(await Promise.all([first, second]));
+}

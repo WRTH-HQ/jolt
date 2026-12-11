@@ -1,0 +1,51 @@
+// concurrency #A: tasks that are waited for together where they start borrow what they are passed, and may read the same object
+import { sleep } from "std/time";
+
+type User = { name: string; visits: number };
+
+class Conn {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  [Symbol.dispose](): void {
+    // prints: close a
+    // prints: close b
+    console.log("close", this.name);
+  }
+}
+
+async function named(user: User, wait: number): Promise<string> {
+  await sleep(wait);
+  return user.name + String(user.visits);
+}
+
+async function used(conn: Conn, wait: number): Promise<string> {
+  await sleep(wait);
+  return conn.name;
+}
+
+async function visit(user: User): Promise<string> {
+  await sleep(1);
+  user.visits += 1;
+  return user.name;
+}
+
+async function main() {
+  const ann: User = { name: "ann", visits: 3 };
+  const ben: User = { name: "ben", visits: 0 };
+  const names = await Promise.all([
+    named(ann, 2),
+    named(ann, 1),
+    named({ name: "c", visits: 9 }, 1),
+  ]);
+  const conns = await Promise.all([
+    used(new Conn("a"), 2),
+    used(new Conn("b"), 1),
+  ]);
+  await Promise.all([visit(ann), visit(ben)]);
+  // prints: ["ann3", "ann3", "c9"] ["a", "b"] 4 1
+  console.log(names, conns, ann.visits, ben.visits);
+}

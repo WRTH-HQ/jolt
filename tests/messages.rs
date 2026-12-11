@@ -7633,3 +7633,145 @@ help: `.clone()` gives an array of the same elements, which the function keeps: 
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #B
+#[test]
+fn an_object_changed_by_one_of_two_tasks() {
+    let found = messages(
+        "\
+import { sleep } from \"std/time\";
+
+type User = { name: string; tags: string[] };
+
+async function tag(user: User, tag: string): Promise<number> {
+  await sleep(1);
+  user.tags.push(tag);
+  return user.tags.length;
+}
+
+async function main() {
+  const ann: User = { name: \"ann\", tags: [] };
+  console.log(await Promise.all([tag(ann, \"a\"), tag(ann, \"b\")]));
+}
+",
+    );
+    let expected = "\
+error[changed-by-tasks]: `ann` is changed by a task while another task that runs at the same time uses it
+  --> main.jolt:13:38
+   |
+ 7 |   user.tags.push(tag);
+   |   -------------- `tag` changes it here
+  ...
+13 |   console.log(await Promise.all([tag(ann, \"a\"), tag(ann, \"b\")]));
+   |                                      ^^^ the task of `tag` changes `ann`
+   |                                                     --- the task of `tag` uses it at the same time
+   |
+help: tasks that are waited for together may read the same thing, and none of them may change or keep it: wait for the task that changes `ann` on its own, with an `await` of its own
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #B
+#[test]
+fn a_variable_changed_by_one_of_two_spawned_functions() {
+    let found = messages(
+        "\
+async function main() {
+  let done = 0;
+  await Promise.all([
+    spawn(() => {
+      done += 1;
+    }),
+    spawn(() => {
+      console.log(done);
+    }),
+  ]);
+}
+",
+    );
+    let expected = "\
+error[changed-by-tasks]: `done` is changed by a task while another task that runs at the same time uses it
+ --> main.jolt:4:11
+  |
+4 |     spawn(() => {
+  |           ^^^^^^^ the task of the function passed to `spawn` changes `done`
+5 |       done += 1;
+  |       ---- the function passed to `spawn` changes it here
+ ...
+7 |     spawn(() => {
+  |           ------- the task of the function passed to `spawn` uses it at the same time
+  |
+help: tasks that are waited for together may read the same thing, and none of them may change or keep it: wait for the task that changes `done` on its own, with an `await` of its own
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #B
+#[test]
+fn an_object_kept_by_one_of_two_tasks() {
+    let found = messages(
+        "\
+import { sleep } from \"std/time\";
+
+type User = { name: string; tags: string[] };
+
+async function keep(user: User): Promise<User> {
+  await sleep(1);
+  return user;
+}
+
+async function copy(user: User): Promise<User> {
+  await sleep(1);
+  return user.clone();
+}
+
+async function main() {
+  const ann: User = { name: \"ann\", tags: [] };
+  console.log(await Promise.all([copy(ann), keep(ann)]));
+}
+",
+    );
+    let expected = "\
+error[changed-by-tasks]: `ann` is kept by a task while another task that runs at the same time uses it
+  --> main.jolt:17:50
+   |
+ 7 |   return user;
+   |          ---- `keep` keeps it here
+  ...
+17 |   console.log(await Promise.all([copy(ann), keep(ann)]));
+   |                                       --- the task of `copy` uses it at the same time
+   |                                                  ^^^ the task of `keep` keeps `ann`
+   |
+help: tasks that are waited for together may read the same thing, and none of them may change or keep it: wait for the task that keeps `ann` on its own, with an `await` of its own
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #starting-tasks
+#[test]
+fn promises_of_two_types_waited_for_together() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function name(): Promise<string> {
+  return \"ann\";
+}
+
+async function main() {
+  console.log(await Promise.all([double(1), name()]));
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: `Promise.all` waits for promises of one type, and this is a `Promise<string>`
+  --> main.jolt:10:45
+   |
+10 |   console.log(await Promise.all([double(1), name()]));
+   |                                  --------- the first is a `Promise<number>`
+   |                                             ^^^^^^ expected a `Promise<number>`
+";
+    assert_eq!(found, expected);
+}

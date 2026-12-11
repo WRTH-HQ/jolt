@@ -1,0 +1,16 @@
+// concurrency #starting-tasks: a task that waits for several tasks is one of the tasks another waits for
+import { sleep } from "std/time";
+
+async function word(text: string, wait: number): Promise<string> {
+  await sleep(wait);
+  return text;
+}
+
+async function main() {
+  const got = await Promise.all([
+    Promise.race([word("slow", 60000), word("fast", 1)]),
+    word("other", 2),
+  ]);
+  // prints: ["fast", "other"]
+  console.log(got);
+}

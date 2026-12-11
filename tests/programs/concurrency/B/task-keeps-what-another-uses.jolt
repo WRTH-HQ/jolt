@@ -1,0 +1,20 @@
+// concurrency #B: a task keeps an object that a task waited for with it is lent
+import { sleep } from "std/time";
+
+type User = { name: string; tags: string[] };
+
+async function keep(user: User): Promise<User> {
+  await sleep(1);
+  return user;
+}
+
+async function copy(user: User): Promise<User> {
+  await sleep(1);
+  return user.clone();
+}
+
+async function main() {
+  const ann: User = { name: "ann", tags: [] };
+  // error: changed-by-tasks
+  console.log(await Promise.all([copy(ann), keep(ann)]));
+}

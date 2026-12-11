@@ -1,0 +1,46 @@
+// projects #the-standard-library: `timeout` from `std/time` gives what its task gave, or a `TimeoutError` where the time ran out, and then the task is ended
+import { sleep, timeout } from "std/time";
+
+class Conn {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  [Symbol.dispose](): void {
+    // prints: close late
+    console.log("close", this.name);
+  }
+}
+
+async function double(n: number, wait: number): Promise<number> {
+  await sleep(wait);
+  return n * 2;
+}
+
+async function held(name: string): Promise<string> {
+  const conn = new Conn(name);
+  await sleep(60000);
+  return conn.name;
+}
+
+async function parsed(text: string): Promise<Result<number, string>> {
+  await sleep(1);
+  const n = number.parse(text);
+  if (n === null) {
+    return Err(`no number in ${text}`);
+  }
+  return Ok(n);
+}
+
+async function main() {
+  const late = await timeout(2, held("late"));
+  const early = await timeout(60000, double(4, 1));
+  // prints: false Ok(8)
+  console.log(late.ok, early);
+  const waiting = timeout(50, double(5, 1));
+  const inside = await timeout(50, parsed("x"));
+  // prints: Ok(10) Ok(Err("no number in x"))
+  console.log(await waiting, inside);
+}

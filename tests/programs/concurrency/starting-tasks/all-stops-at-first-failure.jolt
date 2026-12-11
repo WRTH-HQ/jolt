@@ -1,0 +1,46 @@
+// concurrency #starting-tasks: `Promise.all` of tasks that give a `Result` gives the values, or the first error, and ends the tasks that are still going
+import { sleep } from "std/time";
+
+class Conn {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  [Symbol.dispose](): void {
+    // prints: close slow
+    console.log("close", this.name);
+  }
+}
+
+async function parsed(text: string, wait: number): Promise<
+  Result<number, string>,
+> {
+  await sleep(wait);
+  const n = number.parse(text);
+  if (n === null) {
+    return Err(`no number in ${text}`);
+  }
+  return Ok(n);
+}
+
+async function slow(text: string): Promise<Result<number, string>> {
+  const conn = new Conn("slow");
+  await sleep(60000);
+  return Err(conn.name + text);
+}
+
+async function sum(a: string, b: string): Promise<Result<number, string>> {
+  const both = try await Promise.all([parsed(a, 2), parsed(b, 1)]);
+  return Ok(both[0] + both[1]);
+}
+
+async function main() {
+  // prints: Err("no number in x")
+  console.log(await Promise.all([slow("1"), parsed("x", 1)]));
+  // prints: Ok([1, 2])
+  console.log(await Promise.all([parsed("1", 3), parsed("2", 1)]));
+  // prints: Ok(3) Err("no number in y")
+  console.log(await sum("1", "2"), await sum("y", "2"));
+}

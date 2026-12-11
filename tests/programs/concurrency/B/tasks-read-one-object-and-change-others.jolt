@@ -1,0 +1,29 @@
+// concurrency #B: tasks that are waited for together read one object, and each changes an object of its own
+import { sleep } from "std/time";
+
+type User = { name: string; tags: string[] };
+
+async function tag(user: User, from: User): Promise<number> {
+  await sleep(1);
+  user.tags.push(from.name);
+  return user.tags.length;
+}
+
+async function main() {
+  const ann: User = { name: "ann", tags: [] };
+  const ben: User = { name: "ben", tags: ["b"] };
+  const from: User = { name: "from", tags: [] };
+  let total = 5;
+  const sums = await Promise.all([
+    spawn(() => total + 1),
+    spawn(() => total + 2),
+  ]);
+  total = 0;
+  // prints: [1, 2] [6, 7] ["from"] ["b", "from"]
+  console.log(
+    await Promise.all([tag(ann, from), tag(ben, from)]),
+    sums,
+    ann.tags,
+    ben.tags,
+  );
+}
