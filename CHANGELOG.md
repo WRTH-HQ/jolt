@@ -3,6 +3,21 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.21
+
+Module export lists (`export { a, b as c }`), re-exports
+(`export { a as b } from "./mod"`), and namespace imports
+(`import * as ns from "./mod"`, `import * as os from "std/os"`) are now built.
+Modules can re-export values, constants, classes, enums, and types through
+barrel files, and callers can access module exports through a namespace prefix
+including qualified types (`ns.Point`), constructors (`new ns.Counter()`),
+static methods (`ns.Counter.zero()`), enums (`ns.Color.Blue`), constants, and
+callbacks. Module-level constants are now checked and evaluated in module
+dependency order.
+
+feat:
+- export lists and namespace imports (ecb836e)
+
 ## v0.5.20
 
 Function parameter destructuring (`function show({ name, age }: User)`,
