@@ -236,6 +236,11 @@ expression the promise may be:
   it applies to the built-in `map` only, where every call gets a different
   element.
 
+The loan lasts until the task is done or is ended, which is later than
+the moment its call returns. An object with no name that is made for the
+call, as in `await send(new Conn(host))`, lasts as long, and is cleaned
+up then.
+
 A closure written inside the `await` expression borrows too, like any
 closure passed as an argument. So `await spawn(() => ...)` runs its function
 with the variables around it where they are, and the function may change
