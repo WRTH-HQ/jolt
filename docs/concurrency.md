@@ -6,8 +6,9 @@ function, `await` waits for it, `Promise.all`, `Promise.allSettled`,
 `Promise.race` and `timeout` wait for several at once, a promise is
 named, passed and returned, and letting go of one ends its task. Tasks
 run on the thread the program started on for now, one at a time.
-`Channel`, `Shared`, `TaskGroup` and tasks on every core are not built,
-and nor is an object with a cleanup that a task takes along. See
+A `Channel<T>` passes values between tasks. `Shared`, `TaskGroup` and
+tasks on every core are not built, and nor is an object with a cleanup
+that a task takes along. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -231,10 +232,50 @@ jobs.close();
 ```
 
 - **Always bounded.** A channel has a fixed capacity (1 if not given). A fast
-  sender waits for a slow receiver instead of filling memory.
+  sender waits for a slow receiver instead of filling memory. The capacity
+  is a whole number from 1 up, and any other stops the program with the
+  bug `invalid-count`.
 - **Handles copy like strings**, so many tasks can send to and receive from
-  the same channel. Each value goes to exactly one receiver.
-- **Sending on a closed channel is a bug** and stops the program.
+  the same channel. Each value goes to exactly one receiver. The channel
+  is one block that its handles count, and is freed with the last one:
+  the values still in it are let go of then.
+- **Sending on a closed channel is a bug** and stops the program:
+  `closed-channel`. So is closing a channel while a task waits to send
+  on it.
+- **`send` and `receive` each give a promise**, so both are waited for
+  with `await`, raced and given a `timeout` like any task. `receive`
+  gives a `T?`, so a `Channel<T?>` is a compile error: its `null` could
+  not be told from the end.
+- **A `receive` that is let go of takes no value.** One that waited is
+  out of the line. One that already had its value, as the loser of a
+  `Promise.race` can, gives it back: the value is the next one received.
+- **`for await (const value of channel)`** receives until the channel is
+  closed and empty. Each value is the round's own.
+
+A channel of objects with a cleanup, of promises, of functions and of
+views is not built.
+
+```ts
+type Job = { name: string; size: number };
+
+async function produce(jobs: Channel<Job>): Promise<void> {
+  for (const name of ["a", "b", "c"]) {
+    await jobs.send({ name, size: 1 });   // waits while two jobs are in the queue
+  }
+  jobs.close();
+}
+
+async function main() {
+  const jobs = new Channel<Job>(2);
+  const producer = produce(jobs);
+  let total = 0;
+  for await (const job of jobs) {
+    total += job.size;
+  }
+  await producer;
+  console.log(total);                     // 3
+}
+```
 
 ### Share it: `Shared<T>`
 
