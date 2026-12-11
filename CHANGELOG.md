@@ -3,6 +3,17 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.16
+
+Object and array destructuring are now built for `const`, `let`, and `for...of`
+loops. Programs can unpack fields and elements with renaming, nested patterns,
+lazy defaults on `null` or short arrays, and `...rest` patterns, borrowing
+destructured fields from variables while giving owned names from call results,
+`let`, and rest patterns.
+
+feat:
+- implement object and array destructuring (160844d)
+
 ## v0.5.15
 
 `array.drain()` and optional `place.take()` are now built. Programs can drain
