@@ -1,0 +1,39 @@
+// types #a-part-of-an-array-is-a-view: consolidated error checks
+class Stack {
+  private items: number[] = [1, 2, 3];
+
+  top(count: number): View<number> {
+    return this.items.slice(-count);
+  }
+
+  push(n: number) {
+    this.items.push(n);
+  }
+}
+
+function caseArrayChangedWhileMutViewInUse() {
+  const numbers = [1, 2, 3];
+  const tail = mut numbers.slice(1);
+  // error: borrowed-while-changed
+  numbers[0] = 5;
+  tail[0] = 9;
+}
+
+function caseArrayReadWhileMutViewInUse() {
+  const numbers = [1, 2, 3];
+  const tail = mut numbers.slice(1);
+  // error: used-while-borrowed
+  console.log(numbers[0]);
+  tail[0] = 9;
+}
+
+function caseMethodChangesWhileResultInUse() {
+  const stack = new Stack();
+  const top = stack.top(2);
+  // error: borrowed-while-changed
+  stack.push(4);
+  console.log(top);
+}
+
+function main() {
+}

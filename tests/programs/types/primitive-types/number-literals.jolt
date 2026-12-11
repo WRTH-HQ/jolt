@@ -1,5 +1,0 @@
-// types #primitive-types: the ways a number is written
-function main() {
-  // prints: 42 9.99 18000000000 255 10 15 0.5 1000
-  console.log(42, 9.99, 18_000_000_000, 0xff, 0b1010, 0o17, .5, 1e3);
-}

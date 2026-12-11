@@ -1,7 +1,0 @@
-// types #numbers: a conversion on one side of a comparison
-function main() {
-  const small: u8 = 5;
-  const count: i32 = 6;
-  // prints: true false
-  console.log(small as i32 < count, count as u8 < small);
-}

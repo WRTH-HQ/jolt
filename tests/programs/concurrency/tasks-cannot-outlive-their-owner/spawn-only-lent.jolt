@@ -1,9 +1,0 @@
-// concurrency #tasks-cannot-outlive-their-owner: the promise of a `spawn` that is only lent to a call
-function peek(waiting: Promise<number>): void {
-  console.log("peeked");
-}
-
-function main() {
-  // error: unused-promise
-  peek(spawn(() => 1));
-}

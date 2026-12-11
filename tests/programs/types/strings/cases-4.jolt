@@ -1,0 +1,133 @@
+// types #strings: consolidated runtime checks
+function mark(): string {
+  return "[$&]";
+}
+function double(n: number): number {
+  return n * 2;
+}
+
+function caseReplacementNotWrittenInCall() {
+  // prints: a[$&]b
+  console.log("a-b".replace("-", mark()));
+}
+
+function caseReplacementWithDollar() {
+  // prints: $5 costs $1
+  console.log("5 costs 1".replace("5", "$5").replace("1", "$1"));
+}
+
+function caseSearched() {
+  const text = "héllo wörld";
+  // prints: true false true
+  console.log(text.includes("lo w"), text.includes("low"), text.includes(""));
+  // prints: true false
+  console.log(text.startsWith("hé"), text.startsWith("éllo"));
+  // prints: true false
+  console.log(text.endsWith("örld"), text.endsWith("wör"));
+}
+
+function caseSliceWithNothingBetween() {
+  const text = "héllo";
+  const at = text.next(text.start);
+  // prints: [] [] [héllo]
+  console.log(
+    "[" + text.slice(at, at) + "]",
+    "[" + text.slice(text.end, text.start) + "]",
+    "[" + text.slice(text.start) + "]",
+  );
+}
+
+function caseSplitIntoCharacters() {
+  const letters = "hé😀".split("");
+  // prints: ["h", "é", "😀"] 3
+  console.log(letters, letters.length);
+  // prints: 0
+  console.log("".split("").length);
+}
+
+function caseSplit() {
+  const parts = "one,two,,three".split(",");
+  // prints: ["one", "two", "", "three"] 4
+  console.log(parts, parts.length);
+  // prints: ["a", "b"] ["whole"] [""]
+  console.log("a, b".split(", "), "whole".split("-"), "".split("-"));
+}
+
+function caseSpreadIntoArray() {
+  const word = "héllo";
+  const characters = [...word];
+  // prints: 5 ["h", "é", "l", "l", "o"]
+  console.log(characters.length, characters);
+}
+
+function caseTemplateCarriageReturn() {
+  // prints: one
+  // prints: two
+  console.log(`one
+two`);
+  // prints: true
+  console.log(`a
+b` === "a\nb");
+}
+
+function caseTemplateEscapes() {
+  const price = 5;
+  // prints: `tick` $5 ${price} \ é
+  console.log(`\`tick\` $${price} \${price} \\ é`);
+  // prints: one
+  // prints:   two 5
+  console.log(`one
+  two ${price}`);
+  // prints: a
+  // prints: b
+  console.log(`a\nb`);
+}
+
+function caseTemplate() {
+  const name = "Ada";
+  const age: u8 = 36;
+  // prints: Ada is 36
+  console.log(`${name} is ${age}`);
+  // prints: twice: 72, older: false
+  console.log(`twice: ${double(age)}, older: ${age > 40}`);
+  // prints: [Ada][Ada!]
+  console.log(`[${name}][${name + "!"}]`);
+  // prints: a-b2c-d
+  console.log(`a-${`b${1 + 1}c`}-d`);
+  // prints: plain
+  console.log(`plain`);
+  // prints: true
+  console.log(`` === "");
+  const kept = `${name}${name}`;
+  // prints: AdaAda
+  console.log(kept);
+}
+
+function caseUpperAndLowerCase() {
+  // prints: HÉLLO héllo
+  console.log("Héllo".toUpperCase(), "HÉllo".toLowerCase());
+  // prints: STRASSE όσος
+  console.log("straße".toUpperCase(), "ΌΣΟΣ".toLowerCase());
+}
+
+function caseWholeNumberAsCount() {
+  const times: i32 = 2;
+  const width: u8 = 4;
+  // prints: abab --ab
+  console.log("ab".repeat(times), "ab".padStart(width, "-"));
+}
+
+function main() {
+  caseReplacementNotWrittenInCall();
+  caseReplacementWithDollar();
+  caseSearched();
+  caseSliceWithNothingBetween();
+  caseSplitIntoCharacters();
+  caseSplit();
+  caseSpreadIntoArray();
+  caseTemplateCarriageReturn();
+  caseTemplateEscapes();
+  caseTemplate();
+  caseUpperAndLowerCase();
+  caseWholeNumberAsCount();
+}

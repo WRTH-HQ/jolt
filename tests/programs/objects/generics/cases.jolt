@@ -1,0 +1,190 @@
+// objects #generics: consolidated runtime checks
+class Counter<T> {
+  constructor(public held: T, public count: number) {}
+
+  next(held: T): Counter<T> {
+    return new Counter(held, this.count + 1);
+  }
+}
+class Box<T> {
+  constructor(public value: T) {}
+
+  get(): T {
+    return this.value;
+  }
+
+  set(mut this, value: T): void {
+    this.value = value;
+  }
+}
+function next(box: Box<number>): number {
+  return box.get() + 1;
+}
+class Pair<A, B> {
+  constructor(public first: A, public second: B) {}
+}
+interface Shape {
+  name: string;
+  area(): number;
+}
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+function describe<T extends Shape>(shape: T): string {
+  return shape.name + " of area " + shape.area();
+}
+type Named = { name: string };
+class Dog {
+  name = "rex";
+  legs = 4;
+}
+function label<T extends Named>(value: T): string {
+  return "<" + value.name + ">";
+}
+function larger<T extends Shape>(first: T, second: T): T {
+  return first.area() > second.area() ? first : second;
+}
+type User = { name: string };
+function identity<T>(value: T): T {
+  return value;
+}
+function twice<T>(value: T): T {
+  return identity(identity(value));
+}
+function wrap<T>(value: T): Box<T> {
+  return new Box(value);
+}
+function orElse<T>(value: T?, fallback: T): T {
+  if (value === null) {
+    return fallback;
+  }
+  return value;
+}
+function second<A, B>(first: A, second: B): B {
+  console.log("first", first);
+  return second;
+}
+function none<T>(): T? {
+  return null;
+}
+function unbox<T>(box: Box<T>): T {
+  return box.get();
+}
+function apply<T, U>(value: T, change: (value: T) => U): U {
+  return change(value);
+}
+
+function caseClassNamesItself() {
+  const counter = new Counter("c", 1).next("d");
+  // prints: d 2
+  console.log(counter.held, counter.count);
+}
+
+function caseClassTypeWritten() {
+  const box: Box<number> = new Box<number>(1);
+  // prints: 2
+  console.log(next(box));
+}
+
+function caseClassWithTwoTypeParameters() {
+  const pair = new Pair(1, "one");
+  // prints: 1 one
+  console.log(pair.first, pair.second);
+}
+
+function caseClassWithTypeParameter() {
+  const count = new Box(5);
+  const text = new Box("five");
+  count.set(count.get() + 1);
+  // prints: 6 five
+  console.log(count.get(), text.get());
+  // prints: Box { value: 6 } Box { value: "five" }
+  console.log(count, text);
+}
+
+function caseExtendsInterface() {
+  // prints: circle of area 12
+  console.log(describe(new Circle(2)));
+}
+
+function caseExtendsObjectType() {
+  // prints: <plain> <rex>
+  console.log(label({ name: "plain" }), label(new Dog()));
+}
+
+function caseExtendsResultHasTypeOfCall() {
+  const first = new Circle(1);
+  const second = new Circle(2);
+  // prints: 2
+  console.log(larger(first, second).radius);
+}
+
+function caseFunctionUsedWithSeveralTypes() {
+  const user: User = { name: "ann" };
+  // prints: 5 text true { name: "ann" }
+  console.log(identity(5), identity("text"), identity(true), identity(user));
+}
+
+function caseGenericCallsGeneric() {
+  // prints: 21 deep
+  console.log(twice(21), twice("deep"));
+}
+
+function caseGenericFunctionReturnsGenericClass() {
+  // prints: w 2
+  console.log(wrap("w").get(), wrap(2).value);
+}
+
+function caseOptionalOfTypeParameter() {
+  const none: string? = null;
+  // prints: fallback given
+  console.log(orElse(none, "fallback"), orElse("given", "fallback"));
+}
+
+function caseTwoTypeParameters() {
+  // prints: first 1
+  // prints: two
+  console.log(second(1, "two"));
+}
+
+function caseTypeArgumentWritten() {
+  // prints: null 3
+  console.log(none<string>(), identity<number>(3));
+}
+
+function caseTypeParameterFromGenericClass() {
+  // prints: in 9
+  console.log(unbox(new Box("in")), unbox(new Box(9)));
+}
+
+function caseTypeParameterFromPassedFunction() {
+  // prints: 8 abc!
+  console.log(
+    apply(4, (n: number) => n * 2),
+    apply("abc", (s: string) => s + "!"),
+  );
+}
+
+function main() {
+  caseClassNamesItself();
+  caseClassTypeWritten();
+  caseClassWithTwoTypeParameters();
+  caseClassWithTypeParameter();
+  caseExtendsInterface();
+  caseExtendsObjectType();
+  caseExtendsResultHasTypeOfCall();
+  caseFunctionUsedWithSeveralTypes();
+  caseGenericCallsGeneric();
+  caseGenericFunctionReturnsGenericClass();
+  caseOptionalOfTypeParameter();
+  caseTwoTypeParameters();
+  caseTypeArgumentWritten();
+  caseTypeParameterFromGenericClass();
+  caseTypeParameterFromPassedFunction();
+}

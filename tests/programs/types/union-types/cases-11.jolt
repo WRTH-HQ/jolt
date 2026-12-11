@@ -1,0 +1,65 @@
+// types #union-types: consolidated runtime checks
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number }
+  | { kind: "dot" };
+
+function describe(s: Shape): string {
+  switch (s.kind) {
+    case "dot":
+      return "dot";
+    case "circle":
+    case "square":
+      return s.kind;
+  }
+}
+function size(s: Shape): number {
+  switch (s.kind) {
+    case "circle":
+      return s.radius;
+    case "dot":
+      return 0;
+    default:
+      return s.side * 4;
+  }
+}
+type Reply = { code: 200; body: string } | { code: 404 };
+function same(a: Reply, b: Reply): boolean {
+  return a === b;
+}
+function show(reply: Reply) {
+  console.log(reply, typeof reply.code);
+}
+
+function caseObjectsSwitchDefault() {
+  // prints: dot circle square
+  console.log(
+    describe({ kind: "dot" }),
+    describe({ kind: "circle", radius: 1 }),
+    describe({ kind: "square", side: 1 }),
+  );
+  // prints: 0 1 8
+  console.log(
+    size({ kind: "dot" }),
+    size({ kind: "circle", radius: 1 }),
+    size({ kind: "square", side: 2 }),
+  );
+}
+
+function caseObjectsToldApartByNumberPrinted() {
+  // prints: { code: 200, body: "hi" } number
+  show({ code: 200, body: "hi" });
+  // prints: { code: 404 } number
+  show({ code: 404 });
+  // prints: true false false
+  console.log(
+    same({ code: 404 }, { code: 404 }),
+    same({ code: 404 }, { code: 200, body: "" }),
+    same({ code: 200, body: "a" }, { code: 200, body: "b" }),
+  );
+}
+
+function main() {
+  caseObjectsSwitchDefault();
+  caseObjectsToldApartByNumberPrinted();
+}

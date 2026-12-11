@@ -1,0 +1,28 @@
+// ownership #2: consolidated runtime checks
+type User = { name: string; age: number };
+type Cache = { latest: User?; best: User };
+function birthday(user: User): void {
+  user.age += 1;
+}
+type Team = { lead: User };
+
+function casePickedWithNullishLent() {
+  const cache: Cache = { latest: null, best: { name: "ada", age: 36 } };
+  birthday(cache.latest ?? cache.best);
+  cache.latest = { name: "grace", age: 45 };
+  birthday(cache.latest ?? cache.best);
+  // prints: 46 37
+  console.log(`${cache.latest?.age ?? 0} ${cache.best.age}`);
+}
+
+function casePickedWithNullishMoved() {
+  const cache: Cache = { latest: null, best: { name: "ada", age: 36 } };
+  const team: Team = { lead: cache.latest ?? cache.best };
+  // prints: ada
+  console.log(team.lead.name);
+}
+
+function main() {
+  casePickedWithNullishLent();
+  casePickedWithNullishMoved();
+}

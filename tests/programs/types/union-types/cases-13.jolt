@@ -1,0 +1,40 @@
+// types #union-types: consolidated runtime checks
+type Shape =
+  | { kind: "circle"; r: number }
+  | { kind: "square"; side: number }
+  | { kind: "dot" };
+
+function size(s: Shape): number {
+  if (s.kind === "circle" || s.kind === "square") {
+    return s.kind === "circle" ? s.r : s.side;
+  }
+  return 0;
+}
+type Size = "auto" | number;
+type Side = "left" | "right";
+type Both = Size | Side;
+function show(both: Both): string {
+  if (typeof both === "number") {
+    return "pixels " + both;
+  }
+  return both;
+}
+
+function caseObjectsTellingFieldEitherOfTwo() {
+  // prints: 2 3 0
+  console.log(
+    size({ kind: "circle", r: 2 }),
+    size({ kind: "square", side: 3 }),
+    size({ kind: "dot" }),
+  );
+}
+
+function caseStringsOfTwoUnions() {
+  // prints: auto left pixels 3
+  console.log(show("auto"), show("left"), show(3));
+}
+
+function main() {
+  caseObjectsTellingFieldEitherOfTwo();
+  caseStringsOfTwoUnions();
+}

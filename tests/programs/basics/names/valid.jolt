@@ -1,0 +1,28 @@
+// basics #names: consolidated valid checks
+function add(a: number, b: number): number {
+  return a + b;
+}
+
+function caseDeclarationOverConsole() {
+  const console = 3;
+  const next: number = console + 1;
+}
+
+function caseFunctionUsedAbove() {
+  console.log(add(1, 2));
+}
+
+function caseInnerBlock() {
+  const total = 3;
+  {
+    const total = "inner";
+    console.log(total);
+  }
+  console.log(total + 1);
+}
+
+function main() {
+  caseDeclarationOverConsole();
+  caseFunctionUsedAbove();
+  caseInnerBlock();
+}

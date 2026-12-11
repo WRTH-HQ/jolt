@@ -1,0 +1,129 @@
+// objects #generics: consolidated error checks
+function first<T>(a: T, b: T): T {
+  return a;
+}
+function sum<T>(a: T, b: T): number {
+  // error: invalid-operand
+  return a + 1;
+}
+class Box<T> {
+  constructor(public value: T) {}
+
+  get(): T {
+    return this.value;
+  }
+
+  set(mut this, value: T): void {
+    this.value = value;
+  }
+}
+// error: type-mismatch
+function same<T extends number>(value: T): T {
+  return value;
+}
+interface Shape {
+  name: string;
+  area(): number;
+}
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+function sides<T extends Shape>(shape: T): number {
+  // error: unknown-member
+  return shape.sides();
+}
+class Dot {
+  name = "dot";
+}
+function describe<T extends Shape>(shape: T): string {
+  return shape.name + " of area " + shape.area();
+}
+function name<T>(value: T): string {
+  // error: unknown-member
+  return value.name;
+}
+class Empty<T> {
+  count = 0;
+}
+function none<T>(): T? {
+  return null;
+}
+// error: recursive-type
+type Chain<T> = { value: T; next: Chain<T> };
+type Pair<A, B> = { first: A; second: B };
+function identity<T>(value: T): T {
+  return value;
+}
+
+function caseArgumentsOfTwoTypes() {
+  // error: type-mismatch
+  console.log(first(1, "two"));
+}
+
+function caseArithmeticOnTypeParameter() {
+  console.log(sum(1, 2));
+}
+
+function caseClassOfTwoTypesDiffer() {
+  // error: type-mismatch
+  const box: Box<string> = new Box(1);
+  console.log(box);
+}
+
+function caseClassTypeWithoutTypes() {
+  // error: type-arguments
+  const box: Box = new Box(1);
+  console.log(box);
+}
+
+function caseExtendsANumber() {
+  console.log(same(1));
+}
+
+function caseExtendsMethodNotNamed() {
+  console.log(sides(new Circle(1)));
+}
+
+function caseExtendsNotMet() {
+  // error: type-mismatch
+  console.log(describe(new Dot()));
+}
+
+function caseFieldOfTypeParameter() {
+  console.log(name({ name: "ann" }));
+}
+
+function caseNewDoesNotSayType() {
+  // error: type-arguments
+  const empty = new Empty();
+  console.log(empty.count);
+}
+
+function caseTypeParameterNotTold() {
+  // error: type-arguments
+  console.log(none());
+}
+
+function caseTypePartOfItself() {
+  console.log(1);
+}
+
+function caseTypeUsedWithTooFewTypes() {
+  // error: type-arguments
+  const pair: Pair<number> = { first: 1, second: 2 };
+  console.log(pair);
+}
+
+function caseWrongCountOfTypeArguments() {
+  // error: type-arguments
+  console.log(identity<number, string>(1));
+}
+
+function main() {
+}

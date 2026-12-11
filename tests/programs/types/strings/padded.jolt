@@ -1,9 +1,0 @@
-// types #strings: `padStart` and `padEnd` make a string a number of characters long
-function main() {
-  // prints: 007 [7  ]
-  console.log("7".padStart(3, "0"), "[" + "7".padEnd(3) + "]");
-  // prints: ababax éééx
-  console.log("x".padStart(6, "ab"), "x".padStart(4, "é"));
-  // prints: long long
-  console.log("long".padStart(2, "-"), "long".padEnd(9, ""));
-}

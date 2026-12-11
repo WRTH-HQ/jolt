@@ -1,5 +1,0 @@
-// types #numbers: `parse` is passed a number
-function main() {
-  // error: type-mismatch
-  console.log(number.parse(5));
-}

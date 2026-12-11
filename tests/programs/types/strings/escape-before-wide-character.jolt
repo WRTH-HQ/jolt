@@ -1,9 +1,0 @@
-// types #strings: an escape cut short by a character of several bytes
-function main() {
-  // error: invalid-escape
-  console.log("\x€");
-  // error: invalid-escape
-  console.log("\u123é");
-  // error: invalid-escape
-  console.log(`\xaé`);
-}

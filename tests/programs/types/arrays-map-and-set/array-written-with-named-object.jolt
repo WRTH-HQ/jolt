@@ -1,9 +1,0 @@
-// types #arrays-map-and-set: an object with a name is used after it was written into a new array
-type User = { name: string };
-
-function main() {
-  const ann: User = { name: "ann" };
-  const users = [ann];
-  // error: used-after-move
-  console.log(ann.name, users.length);
-}

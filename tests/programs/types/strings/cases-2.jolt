@@ -1,0 +1,244 @@
+// types #strings: consolidated runtime checks
+function pick(word: string, rounds: number): string {
+  let out = "";
+  for (let i = 0; i < rounds; i++) {
+    switch (word + i) {
+      case "a0": {
+        const part = "first" + i;
+        out += part;
+        continue;
+      }
+      case "a" + 1:
+        const part = "second" + i;
+        out += " " + part;
+        break;
+      case "a2":
+        const part = "third" + i;
+        return out + " " + part;
+      default:
+        out += " rest";
+    }
+    out += ",";
+  }
+  return out;
+}
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number; label: string };
+
+function make(flag: boolean, label: string): Shape {
+  if (flag) {
+    return { kind: "circle", radius: 1 };
+  }
+  return { kind: "square", side: 2, label: label + "?" };
+}
+type User = { name: string; nick: string? };
+function nick(user: User): string {
+  return user.nick ?? "none";
+}
+type Tag = { kind: "tag"; label: string };
+type Note = { kind: "note"; text: string };
+type Item = Tag | Note;
+function relabel(item: Item?) {
+  if (item !== null && item.kind === "tag") {
+    item.label = item.label + "!";
+  }
+}
+function has(text: string, wanted: string): boolean {
+  for (const ch of text + "!") {
+    if (ch === wanted) {
+      return true;
+    }
+  }
+  return false;
+}
+function greeting(name: string): { text: string; to: string } {
+  return { text: "hello " + name, to: name };
+}
+
+function caseFreedInSwitch() {
+  // prints: first0 second1,
+  console.log(pick("a", 2));
+  // prints: first0 second1, third2
+  console.log(pick("a", 5));
+  // prints:  rest, rest,
+  console.log(pick("b", 2));
+}
+
+function caseFreedInUnionOfObjects() {
+  const text = "la" + "bel";
+  let s = make(false, text);
+  if (s.kind === "square") {
+    s.label += "!";
+    // prints: label?!
+    console.log(s.label);
+  }
+  s = make(true, text);
+  s = { kind: "square", side: 1, label: text + text };
+  make(false, text);
+  // prints: square
+  console.log(s.kind);
+}
+
+function caseFreedWhenGivenIfNull() {
+  const user: User = { name: "ada", nick: null };
+  user.nick ??= user.name + "!";
+  user.nick ??= user.name + "?";
+  // prints: ada!
+  console.log(nick(user));
+
+  let text: string? = null;
+  const joined = (text ??= "a" + "b") + "c";
+  // prints: abc
+  console.log(joined);
+}
+
+function caseFreedWhenLentAsWiderType() {
+  const tag: Tag = { kind: "tag", label: "a" + "b" };
+  relabel(tag);
+  relabel(tag);
+  // prints: ab!!
+  console.log(tag.label);
+  relabel({ kind: "note", text: "n" + "o" });
+  relabel(null);
+}
+
+function caseFreedWhenLoopReturns() {
+  // prints: true false
+  console.log(has("héllo", "é"), has("héllo", "x"));
+}
+
+function caseFreedWhenPrintedInObject() {
+  const name = "a" + "da";
+  // prints: { text: "hello ada", to: "ada" }
+  console.log(greeting(name));
+  // prints: { text: "bye ada" }
+  console.log({ text: "bye " + name });
+}
+
+function caseFreedWhenReplaced() {
+  let a = "a" + 1;
+  let b = a;
+  a = "b" + 2;
+  // prints: b2 a1
+  console.log(a, b);
+  a = a;
+  b = a = a + b;
+  // prints: b2a1 b2a1
+  console.log(a, b);
+  a = b = "plain";
+  // prints: plain plain
+  console.log(a, b);
+  const pick = a === b ? a + "!" : b;
+  // prints: plain!
+  console.log(pick);
+  {
+    const inner = pick + pick;
+    b = inner;
+  }
+  // prints: plain!plain!
+  console.log(b);
+  a + b;
+  `${a}${b}`;
+}
+
+function caseIndexOfFromPosition() {
+  const text = "a-b-c";
+  const first = text.indexOf("-");
+  if (first !== null) {
+    const second = text.indexOf("-", text.next(first));
+    // prints: true
+    console.log(second === text.lastIndexOf("-"));
+    if (second !== null) {
+      // prints: b c true
+      console.log(
+        text.slice(text.next(first), second),
+        text.slice(text.next(second)),
+        text.indexOf("-", text.next(second)) === null,
+      );
+    }
+  }
+}
+
+function caseJoinedFromTheLeft() {
+  // prints: n: 12
+  console.log("n: " + 1 + 2);
+  // prints: 3 is n
+  console.log(1 + 2 + " is n");
+  // prints: n: 3
+  console.log("n: " + (1 + 2));
+}
+
+function caseJoinedIntoVariable() {
+  let text = "a";
+  text += "b";
+  text += 1;
+  text += true;
+  // prints: ab1true
+  console.log(text);
+  text += text;
+  // prints: ab1trueab1true
+  console.log(text);
+  const kept = text;
+  text += "!";
+  // prints: ab1trueab1true ab1trueab1true!
+  console.log(kept, text);
+  // prints: ab1trueab1true!? ab1trueab1true!?
+  console.log(text += "?", text);
+}
+
+function caseJoinedLinesCarriageReturn() {
+  // prints: one two
+  console.log("one \
+two");
+  // prints: three four
+  console.log(`three \
+four`);
+}
+
+function caseJoinedLines() {
+  // prints: one two
+  console.log("one \
+two");
+  // prints: three four
+  console.log(`three \
+four`);
+}
+
+function caseJoinedNegativeZero() {
+  // prints: -0 -0
+  console.log("" + -0, `${-0}`);
+}
+
+function caseJoinedWithOtherValues() {
+  const count = 3;
+  const level: u8 = 200;
+  const below: i64 = -9000000000;
+  // prints: count: 3
+  console.log("count: " + count);
+  // prints: 3 left
+  console.log(count + " left");
+  // prints: 200 -9000000000 0.5 1e+21
+  console.log(level + " " + below + " " + 0.5 + " " + 1e21);
+  // prints: ready: true false
+  console.log("ready: " + true + " " + (count > 5));
+  // prints: 1.5
+  console.log(count.div(2) + "." + 5);
+}
+
+function main() {
+  caseFreedInSwitch();
+  caseFreedInUnionOfObjects();
+  caseFreedWhenGivenIfNull();
+  caseFreedWhenLentAsWiderType();
+  caseFreedWhenLoopReturns();
+  caseFreedWhenPrintedInObject();
+  caseFreedWhenReplaced();
+  caseIndexOfFromPosition();
+  caseJoinedFromTheLeft();
+  caseJoinedIntoVariable();
+  caseJoinedLinesCarriageReturn();
+  caseJoinedLines();
+  caseJoinedNegativeZero();
+  caseJoinedWithOtherValues();
+}

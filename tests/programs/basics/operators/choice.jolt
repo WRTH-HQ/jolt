@@ -1,9 +1,0 @@
-// basics #operators: `? :` gives one of its two values
-function describe(n: number): string {
-  return n < 0 ? "negative" : n === 0 ? "zero" : "positive";
-}
-
-function main() {
-  // prints: negative zero positive
-  console.log(describe(-5), describe(0), describe(5));
-}

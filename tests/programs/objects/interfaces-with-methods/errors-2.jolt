@@ -1,0 +1,77 @@
+// objects #interfaces-with-methods: consolidated error checks
+type Tag = { text: string };
+interface Tagged {
+  tag: Tag;
+  size(): number;
+}
+class Box {
+  tag: Tag = { text: "box" };
+
+  size(): number {
+    return 1;
+  }
+}
+class Shelf {
+  tag: Tag = { text: "" };
+}
+function strip(tagged: Tagged, shelf: Shelf): void {
+  shelf.tag = tagged.tag;
+  // error: used-after-move
+  console.log(tagged.tag);
+}
+interface Counter {
+  next(): number;
+}
+class Clicks implements Counter {
+  count = 0;
+
+  next(): number {
+    // error: not-implemented
+    this.count += 1;
+    return this.count;
+  }
+}
+type Entry = { text: string };
+interface Sink {
+  write(mut this, entry: Entry): void;
+}
+class Latest implements Sink {
+  entry: Entry = { text: "" };
+
+  write(entry: Entry): void {
+    // error: not-implemented
+    this.entry = entry;
+  }
+}
+interface Source {
+  latest(): Entry;
+}
+class Kept implements Source {
+  entry: Entry = { text: "kept" };
+
+  // error: not-implemented
+  latest(): Entry {
+    return this.entry;
+  }
+}
+
+function caseFieldOfInterfaceMovedOut() {
+  strip(new Box(), new Shelf());
+}
+
+function caseMethodChangesThisNotSaid() {
+  console.log(new Clicks().next());
+}
+
+function caseMethodKeepsArgumentNotSaid() {
+  const latest = new Latest();
+  latest.write({ text: "one" });
+  console.log(latest.entry);
+}
+
+function caseMethodReturnsBorrowNotSaid() {
+  console.log(new Kept().latest());
+}
+
+function main() {
+}

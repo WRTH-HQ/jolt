@@ -1,0 +1,24 @@
+// types #numbers: consolidated error checks
+function next(n: i32): i32 {
+  return n + 1;
+}
+
+function caseUnknownPartOfNumber() {
+  // error: unknown-member
+  console.log(Number.isOdd(3));
+}
+
+function caseVariableFromUse() {
+  let i = 0;
+  i = next(i);
+  // error: type-mismatch
+  i = 1.5;
+
+  let ratio = 0;
+  ratio = 1.5;
+  // error: type-mismatch
+  next(ratio);
+}
+
+function main() {
+}

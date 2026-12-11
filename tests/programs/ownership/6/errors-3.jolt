@@ -1,0 +1,130 @@
+// ownership #6: consolidated error checks
+type User = { name: string; age: number };
+function visit(user: User, run: () => void) {
+  run();
+  console.log(user.age);
+}
+type Team = { lead: User };
+function each(a: User, b: User, visit: (user: User) => void) {
+  visit(a);
+  visit(b);
+}
+function birthday(): (user: User) => void {
+  return (user) => {
+    user.age += 1;
+  };
+}
+function celebrate(user: User) {
+  const older = birthday();
+  older(user);
+}
+function pair(user: User, run: (a: User, b: User) => void) {
+  // error: passed-twice
+  run(user, user);
+}
+function greeter(user: User): () => string {
+  return () => "hello, " + user.name;
+}
+
+function caseCallbackChangesPassedObject() {
+  const ada: User = { name: "ada", age: 36 };
+  // error: passed-twice
+  visit(ada, () => {
+    ada.age += 1;
+  });
+}
+
+function caseCallbackChangesWhileBorrowed() {
+  const team: Team = { lead: { name: "ada", age: 36 } };
+  const bob: User = { name: "bob", age: 41 };
+  const same = team.lead;
+  // error: borrowed-while-changed
+  each(team.lead, bob, (user) => {
+    user.age += 1;
+  });
+  console.log(same.age);
+}
+
+function caseClosureGivesNewObjectWhileBorrowed() {
+  let team: Team = { lead: { name: "Ann", age: 3 } };
+  const first = team.lead;
+  const reset = () => {
+    team = { lead: { name: "Bea", age: 4 } };
+  };
+  // error: borrowed-while-changed
+  reset();
+  console.log(first.name);
+}
+
+function caseClosureKeptByClosureMovesObject() {
+  const ada: User = { name: "ada", age: 36 };
+  const greeter = () => {
+    return () => console.log(ada.name);
+  };
+  const greet = greeter();
+  // error: used-after-move
+  console.log(ada.age);
+  greet();
+}
+
+function caseClosurePassedObjectItUses() {
+  const user: User = { name: "ada", age: 36 };
+  const older = (than: User) => {
+    than.age = user.age + 1;
+  };
+  // error: passed-twice
+  older(user);
+}
+
+function caseClosureUsesTwoNames() {
+  const team: Team = { lead: { name: "ada", age: 36 } };
+  const same = team.lead;
+  const older = () => {
+    team.lead.age = same.age + 1;
+  };
+  // error: passed-twice
+  older();
+}
+
+function caseFunctionKeptByLetTakesObject() {
+  const user: User = { name: "Ann", age: 3 };
+  let grow = () => {
+    user.age += 1;
+    return user.age;
+  };
+  // error: used-after-move
+  console.log(user.age);
+  console.log(grow());
+}
+
+function caseHeldFunctionChangesLentObjectWhileBorrowed() {
+  const team: Team = { lead: { name: "ada", age: 36 } };
+  const same = team.lead;
+  // error: borrowed-while-changed
+  celebrate(team.lead);
+  console.log(same.age);
+}
+
+function caseObjectPassedTwiceToCallback() {
+  const ada: User = { name: "ada", age: 36 };
+  pair(ada, (a, b) => console.log(a.name, b.name));
+}
+
+function caseObjectUsedAfterReturnedClosureTakesIt() {
+  const ada: User = { name: "ada", age: 36 };
+  const hello = greeter(ada);
+  // error: used-after-move
+  console.log(ada.name);
+  console.log(hello());
+}
+
+function caseVariableGivenAnewAfterKeptFunctionTookIt() {
+  let total = 0;
+  let read = () => total;
+  // error: used-after-move
+  total = 5;
+  console.log(read());
+}
+
+function main() {
+}

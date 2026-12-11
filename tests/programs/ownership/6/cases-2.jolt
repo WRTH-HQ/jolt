@@ -1,0 +1,228 @@
+// ownership #6: consolidated runtime checks
+type User = { name: string; age: number };
+function visit(user: User, run: () => void) {
+  run();
+  console.log(user.age);
+}
+type Team = { lead: User };
+function each(a: User, b: User, visit: (user: User) => void) {
+  visit(a);
+  visit(b);
+}
+function repeat(times: number, run: (round: number, note: string) => void) {
+  for (let i = 0; i < times; i += 1) {
+    run(i, "round");
+  }
+}
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+function grow(user: User, years: number) {
+  const birthday = () => {
+    user.age += 1;
+  };
+  for (let i = 0; i < years; i += 1) {
+    birthday();
+  }
+}
+function find(age: number): User? {
+  return age > 0 ? { name: "ada", age: age } : null;
+}
+function show(user: User) {
+  console.log(user.name, user.age);
+}
+function one(): number {
+  return 1;
+}
+function pick(first: boolean): () => number {
+  if (first) {
+    return one;
+  }
+  const two = () => 2;
+  return two;
+}
+function double(n: number): number {
+  return n * 2;
+}
+
+function caseCallbackReadsPassedObject() {
+  const ada: User = { name: "ada", age: 36 };
+  // prints: ada
+  // prints: 36
+  visit(ada, () => {
+    console.log(ada.name);
+  });
+}
+
+function caseCallbackReadsWhileBorrowed() {
+  const team: Team = { lead: { name: "ada", age: 36 } };
+  const bob: User = { name: "bob", age: 41 };
+  const same = team.lead;
+  // prints: ada
+  // prints: bob
+  each(team.lead, bob, (user) => console.log(user.name));
+  // prints: 36
+  console.log(same.age);
+}
+
+function caseCallbackTakesFewer() {
+  let count = 0;
+  repeat(3, () => {
+    count += 1;
+  });
+  repeat(2, (round) => {
+    count += round;
+  });
+  // prints: 4
+  console.log(count);
+}
+
+function caseClosureReturnedByClosure() {
+  const counter = () => {
+    let n = 10;
+    return () => {
+      n += 1;
+      return n;
+    };
+  };
+  const next = counter();
+  const other = counter();
+  // prints: 11 12
+  console.log(next(), next());
+  // prints: 11
+  console.log(other());
+}
+
+function caseClosureReturned() {
+  const next = counter();
+  const other = counter();
+  // prints: 1 2 3
+  console.log(next(), next(), next());
+  // prints: 1
+  console.log(other());
+}
+
+function caseClosureReturnsBorrow() {
+  const user: User = { name: "Ann", age: 3 };
+  const get = () => user;
+  get().age += 1;
+  const same = get();
+  same.age += 1;
+  // prints: 5
+  console.log(user.age);
+}
+
+function caseClosureTakesCallback() {
+  let count = 0;
+  const twice = (run: (step: number) => void) => {
+    run(1);
+    run(10);
+  };
+  twice((step) => {
+    count += step;
+  });
+  // prints: 11
+  console.log(count);
+}
+
+function caseClosureUsesParameter() {
+  const user: User = { name: "ada", age: 36 };
+  grow(user, 3);
+  // prints: 39
+  console.log(user.age);
+}
+
+function caseClosureWithResult() {
+  const rate = 2;
+  const scaled = (amount: number): number => amount * rate;
+  // prints: 10
+  console.log(scaled(5));
+}
+
+function caseConstCheckedOutsideClosure() {
+  const user = find(36);
+  if (user !== null) {
+    const greet = () => console.log(user.name);
+    // prints: ada
+    greet();
+  }
+}
+
+function caseDeclaredFunctionPassed() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  // prints: ada 36
+  // prints: bob 41
+  each(ada, bob, show);
+}
+
+function caseDeclaredFunctionReturned() {
+  const first = pick(true);
+  const second = pick(false);
+  // prints: 1 2
+  console.log(first(), second());
+}
+
+function caseFunctionDeclaredInsideCallsItself() {
+  function factorial(n: number): number {
+    return n <= 1 ? 1 : n * factorial(n - 1);
+  }
+  // prints: 120
+  console.log(factorial(5));
+}
+
+function caseFunctionDeclaredInsideFunction() {
+  const user: User = { name: "Ann", age: 3 };
+  let total = 0;
+  function count(n: number): number {
+    total += n;
+    user.age += 1;
+    return total;
+  }
+  // prints: 2
+  console.log(count(2));
+  // prints: 5 5
+  console.log(count(3), user.age);
+}
+
+function caseFunctionKeptByLetCopiesUnchangedNumber() {
+  const limit = 3;
+  let under = (n: number) => n < limit;
+  // prints: 3
+  console.log(limit);
+  // prints: true
+  console.log(under(2));
+}
+
+function caseFunctionKeptByLet() {
+  const base = 10;
+  let change = (n: number) => n + base;
+  // prints: 11
+  console.log(change(1));
+  change = double;
+  // prints: 8
+  console.log(change(4));
+}
+
+function main() {
+  caseCallbackReadsPassedObject();
+  caseCallbackReadsWhileBorrowed();
+  caseCallbackTakesFewer();
+  caseClosureReturnedByClosure();
+  caseClosureReturned();
+  caseClosureReturnsBorrow();
+  caseClosureTakesCallback();
+  caseClosureUsesParameter();
+  caseClosureWithResult();
+  caseConstCheckedOutsideClosure();
+  caseDeclaredFunctionPassed();
+  caseDeclaredFunctionReturned();
+  caseFunctionDeclaredInsideCallsItself();
+  caseFunctionDeclaredInsideFunction();
+  caseFunctionKeptByLetCopiesUnchangedNumber();
+  caseFunctionKeptByLet();
+}

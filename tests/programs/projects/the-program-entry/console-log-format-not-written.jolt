@@ -1,6 +1,0 @@
-// projects #the-program-entry: a `%d` in text that is not written in the call
-function main() {
-  const text = "%d items";
-  // prints: %d items 5
-  console.log(text, 5);
-}

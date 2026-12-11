@@ -1,8 +1,0 @@
-// concurrency #A: a function run by `spawn` inside an `await` changes a number where it is
-async function main() {
-  let done = 0;
-  await spawn(() => {
-    done += 1;
-  });
-  console.log(done);
-}

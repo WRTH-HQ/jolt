@@ -1,0 +1,220 @@
+// ownership #5: consolidated runtime checks
+type Point = { x: number; y: number };
+type Box = { point: Point };
+type Home = { city: string };
+type User = { name: string; home: Home };
+type Inner = { point: Point };
+type Outer = { inner: Inner };
+type Stats = { total: number?; label: string? };
+function repeat(text: string?, times: i32): string {
+  if (text === null) {
+    return "";
+  }
+  let all = "";
+  for (let round: i32 = 0; round < times; round++) {
+    all += text;
+  }
+  return all;
+}
+type Config = { retries: number };
+type App = { name: string; config: Config };
+type Account = { balance: number };
+function richer(a: Account, b: Account): boolean {
+  return a.balance > b.balance;
+}
+type Bank = { checking: Account; savings: Account };
+function transfer(from: Account, to: Account, amount: number): void {
+  from.balance -= amount;
+  to.balance += amount;
+}
+function homeOf(user: User): Home {
+  return user.home;
+}
+function move(home: Home, city: string): void {
+  home.city = city;
+}
+function run(x: string | number): string {
+  let out = "";
+  for (let i = 0; i < 3; i++) {
+    if (typeof x === "number") {
+      x = `${x}${i}`;
+    } else {
+      out += x;
+      x = i;
+    }
+  }
+  return out + ":" + x;
+}
+function count(x: string | number): number {
+  let total = 0;
+  while (typeof x === "number" && x > 0) {
+    total += x;
+    x -= 1;
+  }
+  return total;
+}
+type Circle = { kind: "circle"; radius: number; label: string };
+type Square = { kind: "square"; side: number };
+type Drawing = { shape: Circle | Square; title: string };
+function shapeOf(drawing: Drawing): Circle | Square {
+  return drawing.shape;
+}
+
+function caseBorrowDeclaredInLoop() {
+  const box: Box = { point: { x: 1, y: 2 } };
+  let total = 0;
+  for (let turn = 0; turn < 3; turn++) {
+    const b = box.point;
+    total += b.x;
+    box.point.x += 1;
+  }
+  // prints: 6 4
+  console.log(total, box.point.x);
+}
+
+function caseBorrowOverBeforeChange() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const home = user.home;
+  // prints: london
+  console.log(home.city);
+  user.home = { city: "oslo" };
+  // prints: oslo
+  console.log(user.home.city);
+}
+
+function caseBorrowedWhileRead() {
+  const box: Box = { point: { x: 1, y: 2 } };
+  const b = box.point;
+  // prints: 1
+  console.log(box.point.x);
+  // prints: 2
+  console.log(b.y);
+}
+
+function caseChangedThroughNameDeclaredFromSecondName() {
+  const outer: Outer = { inner: { point: { x: 1, y: 2 } } };
+  const b = outer.inner;
+  const c = b.point;
+  c.x = 5;
+  // prints: 5
+  console.log(b.point.x);
+}
+
+function caseNarrowingKeptByOperatorInLoop() {
+  let count: i32? = null;
+  count = 0;
+  for (let i: i32 = 0; i < 3; i++) {
+    count += i;
+    count *= 2;
+    count--;
+  }
+  // prints: 1
+  console.log(count);
+
+  const stats: Stats = { total: 0, label: "x" };
+  if (stats.total !== null && stats.label !== null) {
+    let i = 0;
+    while (i < 3) {
+      stats.total += i;
+      stats.label += "!";
+      i++;
+    }
+    // prints: 3 x!!!
+    console.log(stats.total, stats.label);
+  }
+
+  let id: string | number = 1;
+  let turns = 0;
+  while (turns < 2) {
+    id += 1;
+    turns++;
+  }
+  // prints: 3
+  console.log(id);
+}
+
+function caseNarrowingKeptInLoop() {
+  // prints: ababab
+  console.log(repeat("ab", 3));
+}
+
+function caseOtherFieldUsedWhileBorrowedToChange() {
+  const app: App = { name: "api", config: { retries: 1 } };
+  const cfg = app.config;
+  cfg.retries += 1;
+  // prints: api
+  console.log(app.name);
+  cfg.retries += 1;
+  // prints: 3
+  console.log(app.config.retries);
+}
+
+function casePassedTwiceRead() {
+  const a: Account = { balance: 10 };
+  const b: Account = { balance: 20 };
+  // prints: false true
+  console.log(richer(a, a), richer(b, a));
+}
+
+function caseSeparateFieldsPassed() {
+  const bank: Bank = { checking: { balance: 10 }, savings: { balance: 20 } };
+  transfer(bank.checking, bank.savings, 5);
+  // prints: 5 25
+  console.log(bank.checking.balance, bank.savings.balance);
+}
+
+function caseSourceChangedAfterResultUsed() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const home = homeOf(user);
+  // prints: london
+  console.log(home.city);
+  user.home = { city: "paris" };
+  // prints: paris
+  console.log(user.home.city);
+}
+
+function caseSourceReadBeforeResultChanges() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  homeOf(user).city = user.name;
+  // prints: ada
+  console.log(user.home.city);
+  move(homeOf(user), user.name + "!");
+  // prints: ada!
+  console.log(user.home.city);
+}
+
+function caseTypeofNarrowingInLoop() {
+  // prints: 50:12 s01:2
+  console.log(run(5), run("s"));
+  // prints: 6 0
+  console.log(count(3), count("x"));
+}
+
+function caseUnionNarrowingKeptAtChangeThroughResultName() {
+  const drawing: Drawing = {
+    shape: { kind: "circle", radius: 2, label: "round" },
+    title: "one",
+  };
+  const shape = shapeOf(drawing);
+  if (shape.kind === "circle") {
+    shape.label = "wide";
+    // prints: 2 wide
+    console.log(shape.radius, shape.label);
+  }
+}
+
+function main() {
+  caseBorrowDeclaredInLoop();
+  caseBorrowOverBeforeChange();
+  caseBorrowedWhileRead();
+  caseChangedThroughNameDeclaredFromSecondName();
+  caseNarrowingKeptByOperatorInLoop();
+  caseNarrowingKeptInLoop();
+  caseOtherFieldUsedWhileBorrowedToChange();
+  casePassedTwiceRead();
+  caseSeparateFieldsPassed();
+  caseSourceChangedAfterResultUsed();
+  caseSourceReadBeforeResultChanges();
+  caseTypeofNarrowingInLoop();
+  caseUnionNarrowingKeptAtChangeThroughResultName();
+}

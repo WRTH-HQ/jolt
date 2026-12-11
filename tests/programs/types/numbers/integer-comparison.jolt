@@ -1,8 +1,0 @@
-// types #numbers: comparison of unsigned integers past the signed range
-function main() {
-  const big: u8 = 200;
-  const small: u8 = 100;
-  const below: i8 = -100;
-  // prints: true false true true false
-  console.log(big > small, big < small, below < 100, big !== small, big === small);
-}

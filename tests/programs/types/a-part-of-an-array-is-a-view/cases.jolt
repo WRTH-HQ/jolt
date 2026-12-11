@@ -1,0 +1,226 @@
+// types #a-part-of-an-array-is-a-view: consolidated runtime checks
+type User = { name: string; age: number };
+function isEven(n: number): boolean {
+  return n % 2 === 0;
+}
+function picked(
+  numbers: number[],
+  keep: (n: number, index: number) => boolean,
+): number {
+  const kept = numbers.filter(keep);
+  return kept.count();
+}
+
+function caseArrayChangedAfterLastUse() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // prints: 2
+  console.log(tail.length);
+  numbers.push(4);
+  // prints: 4
+  console.log(numbers.length);
+}
+
+function caseClone() {
+  const numbers = [1, 2, 3, 4, 5];
+  const copy = numbers.slice(1, 4).clone();
+  copy.push(9);
+  copy[0] = 0;
+  // prints: [0, 3, 4, 9] [1, 2, 3, 4, 5]
+  console.log(copy, numbers);
+}
+
+function caseConstWithViewType() {
+  const numbers = [1, 2, 3];
+  const all: View<number> = numbers;
+  numbers[0] = 10;
+  // prints: 3 10
+  console.log(all.length, all[0]);
+}
+
+function caseElementGivenNewValue() {
+  const numbers = [1, 2, 3, 4];
+  const tail = numbers.slice(2);
+  numbers[2] = 30;
+  numbers.reverse();
+  // prints: [2, 1] [4, 30, 2, 1]
+  console.log(tail, numbers);
+}
+
+function caseFieldChangedByMethod() {
+  const users: User[] = [
+    { name: "ann", age: 30 },
+    { name: "ben", age: 17 },
+    { name: "cy", age: 44 },
+  ];
+  users.slice(1).forEach((user) => {
+    user.age += 1;
+  });
+  // prints: [30, 18, 45] ["ben", "cy"]
+  console.log(
+    users.map((user) => user.age),
+    users.slice(1).map((user) => user.name),
+  );
+}
+
+function caseFilterAndFindOfValues() {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const middle = numbers.slice(1, 5);
+  // prints: [2, 4] 3 null
+  console.log(
+    middle.filter((n) => n % 2 === 0).clone(),
+    middle.find((n) => n > 2),
+    middle.find((n) => n > 5),
+  );
+}
+
+function caseInnerArrayGrowsWhileViewOfOuterInUse() {
+  const grid = [[1, 2], [3]];
+  const rows = grid.slice(0);
+  grid[1].push(4);
+  grid[0] = [9];
+  // prints: [[9], [3, 4]]
+  console.log(rows);
+}
+
+function caseJoin() {
+  const words = ["a", "b", "c", "d"];
+  // prints: b-c bcd []
+  console.log(
+    words.slice(1, 3).join("-"),
+    words.slice(1).join(""),
+    "[" + words.slice(4).join() + "]",
+  );
+}
+
+function caseLazyChain() {
+  // prints: 14
+  console.log(
+    [1, 2, 3, 4]
+      .filter((n) => n > 1)
+      .map((n) => n * n)
+      .reduce((sum, n) => sum + n, -15),
+  );
+  const words = ["pear", "", "fig"];
+  // prints: ["PEAR", "FIG"]
+  console.log(
+    words.filter((word) => word !== "").map((word) => word.toUpperCase()),
+  );
+}
+
+function caseLazyCountAndClone() {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const even = numbers.filter((n) => n % 2 === 0);
+  const copy = even.clone();
+  copy.push(8);
+  // prints: 3 [2, 4, 6, 8] 0 []
+  console.log(
+    even.count(),
+    copy,
+    numbers.filter((n) => n > 9).count(),
+    numbers.filter((n) => n > 9).clone(),
+  );
+}
+
+function caseLazyLoop() {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  let line = "";
+  for (const n of numbers.filter((n) => n % 2 === 0)) {
+    line += `${n} `;
+  }
+  // prints: 2 4 6
+  console.log(line.trim());
+}
+
+function caseLazyMethods() {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const even = numbers.filter((n) => n % 2 === 0);
+  // prints: [20, 41, 62] 12
+  console.log(
+    even.map((n, index) => n * 10 + index),
+    even.reduce((sum, n) => sum + n, 0),
+  );
+  // prints: true false 4 null
+  console.log(
+    even.some((n) => n > 5),
+    even.every((n) => n > 5),
+    even.find((n) => n > 3),
+    even.find((n) => n > 9),
+  );
+  let seen = "";
+  even.forEach((n, index) => {
+    seen += `${index}:${n} `;
+  });
+  // prints: 0:2 1:4 2:6
+  console.log(seen.trim());
+}
+
+function caseLazyOfObjects() {
+  const users: User[] = [
+    { name: "ann", age: 30 },
+    { name: "ben", age: 17 },
+    { name: "cy", age: 44 },
+  ];
+  const adults = users.filter((user) => user.age >= 18);
+  for (const user of adults) {
+    user.age += 1;
+  }
+  const oldest = adults.find((user) => user.age > 40);
+  if (oldest !== null) {
+    oldest.name = "cyrus";
+  }
+  // prints: 2 ["ann", "cyrus"] [31, 17, 45]
+  console.log(
+    adults.count(),
+    adults.map((user) => user.name),
+    users.map((user) => user.age),
+  );
+}
+
+function caseLazyOfView() {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const tail = numbers.slice(2);
+  // prints: [5, 6] 2
+  console.log(
+    tail.filter((n, index) => index > 1).clone(),
+    numbers.slice(0, 4).filter((n) => n % 2 === 0).count(),
+  );
+}
+
+function caseLazyRunsWhenGoneThrough() {
+  const numbers = [1, 2, 3, 4];
+  let limit = 2;
+  const big = numbers.filter((n) => n > limit);
+  // prints: 2
+  console.log(big.count());
+  numbers[0] = 9;
+  limit = 3;
+  // prints: 2 [9, 4]
+  console.log(big.count(), big.clone());
+}
+
+function caseLazyWithDeclaredFunction() {
+  const numbers = [1, 2, 3, 4];
+  const even = numbers.filter(isEven);
+  // prints: 2 3
+  console.log(even.count(), picked(numbers, (n) => n > 1));
+}
+
+function main() {
+  caseArrayChangedAfterLastUse();
+  caseClone();
+  caseConstWithViewType();
+  caseElementGivenNewValue();
+  caseFieldChangedByMethod();
+  caseFilterAndFindOfValues();
+  caseInnerArrayGrowsWhileViewOfOuterInUse();
+  caseJoin();
+  caseLazyChain();
+  caseLazyCountAndClone();
+  caseLazyLoop();
+  caseLazyMethods();
+  caseLazyOfObjects();
+  caseLazyOfView();
+  caseLazyRunsWhenGoneThrough();
+  caseLazyWithDeclaredFunction();
+}

@@ -1,0 +1,111 @@
+// types #strings: consolidated error checks
+
+function caseCharacterByNumber() {
+  const text = "héllo";
+  // error: invalid-operand
+  console.log(text[1]);
+}
+
+function caseEscapeBeforeWideCharacter() {
+  // error: invalid-escape
+  console.log("\x€");
+  // error: invalid-escape
+  console.log("\u123é");
+  // error: invalid-escape
+  console.log(`\xaé`);
+}
+
+function caseEscapeForNoCharacter() {
+  // error: invalid-escape
+  console.log("\u{110000}");
+}
+
+function caseEscapeHalfPair() {
+  // error: invalid-escape
+  console.log("\uD83D");
+  // error: invalid-escape
+  console.log("\uDE00\uD83D");
+  // error: invalid-escape
+  console.log("\uD83DA");
+}
+
+function caseEscapeWithDigit() {
+  // error: invalid-escape
+  console.log("\1");
+  // error: invalid-escape
+  console.log("\101");
+  // error: invalid-escape
+  console.log("\01");
+  // error: invalid-escape
+  console.log(`\8`);
+}
+
+function caseJoinedIntoNumber() {
+  let count = 1;
+  // error: type-mismatch
+  count += " more";
+  console.log(count);
+}
+
+function caseLengthOfString() {
+  const text = "héllo";
+  // error: unknown-member
+  console.log(text.length);
+}
+
+function caseMethodWithTooFew() {
+  const text = "7";
+  // error: wrong-argument-count
+  console.log(text.padStart());
+}
+
+function caseMethodWithTooMany() {
+  const text = "--a--";
+  // error: wrong-argument-count
+  console.log(text.trim("-"));
+}
+
+function caseMethodWithWrongType() {
+  const text = "route 66";
+  // error: type-mismatch
+  console.log(text.includes(66));
+}
+
+function caseOrderedWithNumber() {
+  // error: type-mismatch
+  console.log("10" < 9);
+}
+
+function casePositionArithmetic() {
+  const text = "héllo";
+  // error: invalid-operand
+  const second = text.start + 1;
+  console.log(text.slice(second));
+}
+
+function casePositionComparedWithNumber() {
+  const text = "héllo";
+  // error: type-mismatch
+  console.log(text.end > 3);
+}
+
+function casePositionFromNumber() {
+  const text = "héllo";
+  // error: type-mismatch
+  console.log(text.slice(1));
+}
+
+function casePositionJoined() {
+  const text = "héllo";
+  // error: invalid-operand
+  console.log(`ends at ${text.end}`);
+}
+
+function casePositionPrinted() {
+  const text = "héllo";
+  // error: invalid-operand
+  console.log(text.indexOf("l"));
+}
+
+function main() {
+}

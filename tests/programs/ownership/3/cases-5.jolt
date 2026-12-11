@@ -1,0 +1,35 @@
+// ownership #3: consolidated runtime checks
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+function latest(cache: Cache): User? {
+  return cache.latest;
+}
+function older(a: User, b: User): ref User {
+  return a.age > b.age ? a : b;
+}
+
+function caseOptionalFieldReturned() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user = latest(cache);
+  if (user !== null) {
+    user.age += 1;
+  }
+  // prints: 37
+  console.log(cache.latest?.age ?? 0);
+  const empty: Cache = { latest: null };
+  // prints: none
+  console.log(latest(empty)?.name ?? "none");
+}
+
+function caseRefResult() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  older(ada, bob).age += 1;
+  // prints: 36 42
+  console.log(ada.age, bob.age);
+}
+
+function main() {
+  caseOptionalFieldReturned();
+  caseRefResult();
+}

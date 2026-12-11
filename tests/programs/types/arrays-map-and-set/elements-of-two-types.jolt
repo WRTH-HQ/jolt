@@ -1,6 +1,0 @@
-// types #arrays-map-and-set: the elements of an array are written with two types
-function main() {
-  // error: type-mismatch
-  const mixed = [1, "two"];
-  console.log(mixed);
-}

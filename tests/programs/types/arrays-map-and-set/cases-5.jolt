@@ -1,0 +1,226 @@
+// types #arrays-map-and-set: consolidated runtime checks
+type User = { name: string; visits: number };
+type Point = { x: number; y: number };
+enum Level {
+  Low = "low",
+  High = "high",
+}
+type Seat = { row: number; place: { letter: string; window: boolean } };
+
+function caseMapWithObjectValues() {
+  const users = new Map<string, User>();
+  users.set("a", { name: "ann", visits: 0 });
+  users.set("b", { name: "ben", visits: 5 });
+  users.forEach((user) => {
+    user.visits += 1;
+  });
+  users.forEach((user, key) => {
+    // prints: a ann 1
+    // prints: b ben 6
+    console.log(key, user.name, user.visits);
+  });
+}
+
+function casePushAndPop() {
+  const names: string[] = [];
+  // prints: 1 3
+  console.log(names.push("ann"), names.push("ben", "cat"));
+  // prints: cat ben ann null
+  console.log(names.pop(), names.pop(), names.pop(), names.pop());
+}
+
+function caseReduce() {
+  const numbers = [1, 2, 3];
+  // prints: 16 123 0
+  console.log(
+    numbers.reduce((sum, n) => sum + n, 10),
+    numbers.reduce((text, n) => text + n, ""),
+    numbers.reduce((last, n, index) => index - index, 5),
+  );
+  const points: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+  // prints: { x: 4, y: 6 }
+  console.log(
+    points.reduce(
+      (sum, point) => ({ x: sum.x + point.x, y: sum.y + point.y }),
+      { x: 0, y: 0 },
+    ),
+  );
+}
+
+function caseReverse() {
+  const numbers = [1, 2, 3, 4, 5];
+  numbers.reverse();
+  // prints: [5, 4, 3, 2, 1]
+  console.log(numbers);
+  const users = [{ name: "ann" }, { name: "ben" }];
+  users.reverse();
+  // prints: ben ann
+  console.log(users[0].name, users[1].name);
+}
+
+function caseSetAddAndHas() {
+  const seen = new Set<number>();
+  for (const n of [3, 1, 3, 2, 1]) {
+    seen.add(n);
+  }
+  // prints: 3 true false [3, 1, 2]
+  console.log(seen.size, seen.has(2), seen.has(9), seen.values());
+  let sum = 0;
+  seen.forEach((n) => {
+    sum += n;
+  });
+  // prints: 6
+  console.log(sum);
+}
+
+function caseSetDeleteAmongMany() {
+  const numbers = new Set<number>();
+  let n = 0;
+  while (n < 200) {
+    numbers.add(n);
+    n += 1;
+  }
+  n = 0;
+  while (n < 200) {
+    numbers.delete(n);
+    n += 2;
+  }
+  // prints: 100 false true true
+  console.log(numbers.size, numbers.has(98), numbers.has(99), numbers.has(199));
+  // prints: [1, 3, 5] [197, 199]
+  console.log(numbers.values().slice(0, 3), numbers.values().slice(-2));
+}
+
+function caseSetDeleteAndClear() {
+  const names = new Set<string>();
+  names.add("ann");
+  names.add("ben");
+  names.add("cat");
+  // prints: true false ["ann", "cat"]
+  console.log(names.delete("ben"), names.delete("zed"), names.values());
+  names.clear();
+  // prints: 0
+  console.log(names.size);
+}
+
+function caseSetGoneThrough() {
+  const names = new Set<string>();
+  names.add("ann");
+  names.add("ben");
+  names.add("ann");
+  for (const name of names) {
+    // prints: ann
+    // prints: ben
+    console.log(name);
+  }
+}
+
+function caseSetOfEnumValues() {
+  const seen = new Set<Level>();
+  seen.add(Level.High);
+  seen.add(Level.Low);
+  seen.add(Level.High);
+  // prints: 2 true
+  console.log(seen.size, seen.has(Level.Low));
+}
+
+function caseSetOfObjectsWithParts() {
+  const taken = new Set<Seat>();
+  taken.add({ row: 1, place: { letter: "a", window: true } });
+  taken.add({ row: 1, place: { letter: "a", window: false } });
+  taken.add({ row: 1, place: { letter: "b", window: true } });
+  taken.add({ row: 2, place: { letter: "a", window: true } });
+  taken.add({ row: 1, place: { letter: "a", window: true } });
+  // prints: 4 true false
+  console.log(
+    taken.size,
+    taken.has({ row: 2, place: { letter: "a", window: true } }),
+    taken.has({ row: 2, place: { letter: "b", window: true } }),
+  );
+}
+
+function caseSetOfObjects() {
+  const points = new Set<Point>();
+  points.add({ x: 1, y: 2 });
+  points.add({ x: 1, y: 2 });
+  points.add({ x: 2, y: 1 });
+  // prints: 2 true false
+  console.log(
+    points.size,
+    points.has({ x: 2, y: 1 }),
+    points.has({ x: 0, y: 0 }),
+  );
+}
+
+function caseSetZeroAndMinusZero() {
+  const numbers = new Set<number>();
+  numbers.add(0);
+  numbers.add(-0);
+  // prints: 1 true
+  console.log(numbers.size, numbers.has(-0));
+}
+
+function caseShiftAndUnshift() {
+  const names = ["ben", "cat"];
+  // prints: 4 ["ann", "abe", "ben", "cat"]
+  console.log(names.unshift("ann", "abe"), names);
+  // prints: ann abe 2
+  console.log(names.shift(), names.shift(), names.length);
+  const none: number[] = [];
+  // prints: null 1 [7]
+  console.log(none.shift(), none.unshift(7), none);
+}
+
+function caseSomeAndEvery() {
+  const numbers = [1, 2, 3];
+  // prints: true false true false
+  console.log(
+    numbers.some((n) => n > 2),
+    numbers.some((n) => n > 3),
+    numbers.every((n) => n > 0),
+    numbers.every((n) => n > 1),
+  );
+  const none: number[] = [];
+  // prints: false true
+  console.log(none.some((n) => n > 0), none.every((n) => n > 0));
+}
+
+function caseSortOfMany() {
+  const numbers: number[] = [];
+  for (let index = 0; index < 1000; index += 1) {
+    numbers.push(index * 7919 % 1009);
+  }
+  numbers.sort((a, b) => a - b);
+  let ordered = true;
+  for (let index = 1; index < numbers.length; index += 1) {
+    ordered = ordered && numbers[index - 1] <= numbers[index];
+  }
+  // prints: true 0 1008
+  console.log(ordered, numbers[0], numbers[999]);
+}
+
+function caseSortOfStrings() {
+  const names = ["pear", "apple", "fig", "Banana", "apple", "é"];
+  names.sort();
+  // prints: ["Banana", "apple", "apple", "fig", "pear", "é"]
+  console.log(names);
+}
+
+function main() {
+  caseMapWithObjectValues();
+  casePushAndPop();
+  caseReduce();
+  caseReverse();
+  caseSetAddAndHas();
+  caseSetDeleteAmongMany();
+  caseSetDeleteAndClear();
+  caseSetGoneThrough();
+  caseSetOfEnumValues();
+  caseSetOfObjectsWithParts();
+  caseSetOfObjects();
+  caseSetZeroAndMinusZero();
+  caseShiftAndUnshift();
+  caseSomeAndEvery();
+  caseSortOfMany();
+  caseSortOfStrings();
+}

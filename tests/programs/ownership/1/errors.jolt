@@ -1,0 +1,32 @@
+// ownership #1: consolidated error checks
+type User = { name: string; age: number };
+function copy(user: User?): User {
+  if (user !== null) {
+    return user.clone();
+  }
+  // error: may-be-null
+  return user.clone();
+}
+type Point = { x: number; y: number };
+function reset(p: Point): void {
+  // error: not-assignable
+  p = { x: 0, y: 0 };
+}
+
+function caseCloneMayBeNull() {
+  console.log(copy({ name: "ada", age: 36 }).name);
+}
+
+function caseCloneTakesNoArgument() {
+  const user: User = { name: "ada", age: 36 };
+  // error: wrong-argument-count
+  const copy = user.clone(1);
+}
+
+function caseParameterReassigned() {
+  const p: Point = { x: 1, y: 2 };
+  reset(p);
+}
+
+function main() {
+}

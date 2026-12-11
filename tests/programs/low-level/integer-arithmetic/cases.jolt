@@ -1,0 +1,43 @@
+// low-level #integer-arithmetic: consolidated runtime checks
+
+function caseBitOperators() {
+  const mask: u8 = 0b1111_0000;
+  const low: u8 = ~mask;
+  const signed: i32 = -16;
+  // prints: 48 255 15 15 15
+  console.log(mask & 0x3c, mask | low, mask ^ 0xff, low, ~signed);
+  const wide: u64 = mask | (1 as u64 << 40);
+  // prints: 1099511628016
+  console.log(wide);
+}
+
+function caseBitsInALoop() {
+  let bits: u32 = 0;
+  for (let i = 0; i < 8; i++) if (i % 2 === 0) bits |= 1 << i;
+  // prints: 85
+  console.log(bits);
+  let hash: u32 = 2166136261;
+  hash ^= 97;
+  hash <<= 3;
+  hash >>= 1;
+  hash >>>= 1;
+  hash &= 0xffff;
+  // prints: 15176
+  console.log(hash);
+}
+
+function caseShifts() {
+  const mask: u8 = 0b1111_0000;
+  const signed: i32 = -16;
+  const size: usize = 1;
+  // prints: 192 15 15 -4 61440 4096
+  console.log(mask << 2, mask >> 4, mask >>> 4, signed >> 2, (mask as u32) << 8, size << 12);
+  // prints: 9223372036854775808 -128
+  console.log(1 as u64 << 63, 1 as i8 << 7);
+}
+
+function main() {
+  caseBitOperators();
+  caseBitsInALoop();
+  caseShifts();
+}

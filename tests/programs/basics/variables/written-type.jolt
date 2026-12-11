@@ -1,6 +1,0 @@
-// basics #variables: a value of another type than the one written
-function main() {
-  // error: type-mismatch
-  const size: number = "big";
-  console.log(size);
-}

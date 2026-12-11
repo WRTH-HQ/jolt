@@ -1,0 +1,50 @@
+// objects #classes: consolidated error checks
+class Temp {
+  // error: invalid-cleanup
+  [Symbol.dispose](force: boolean): void {
+    console.log(force);
+  }
+}
+class Pair {
+  first: number;
+  second: number;
+
+  constructor(first: number) {
+    this.first = first;
+    if (first > 0) {
+      this.second = first;
+    }
+    // error: missing-field
+  }
+}
+class Counter {
+  count = 0;
+
+  private reset(): void {
+    this.count = 0;
+  }
+
+  restart(): void {
+    this.reset();
+  }
+}
+
+function caseCleanupThatTakesAValue() {
+  const temp = new Temp();
+  console.log(temp);
+}
+
+function caseConstructorSetsFieldOnOnePath() {
+  const pair = new Pair(1);
+  console.log(pair.first);
+}
+
+function casePrivateMethodCalledOutside() {
+  const counter = new Counter();
+  counter.restart();
+  // error: private-member
+  counter.reset();
+}
+
+function main() {
+}

@@ -1,0 +1,105 @@
+// objects #classes: consolidated runtime checks
+class Counter {
+  state = "open";
+
+  [Symbol.dispose](): void {
+    this.state = "closed";
+    console.log("state", this.state);
+  }
+}
+function remove(path: string): Result<void, string> {
+  if (path === "") {
+    return Err("no path");
+  }
+  return Ok();
+}
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    remove(this.path) catch (e) => console.log("not removed:", e);
+  }
+}
+class Greeter {
+  greeting = "hello";
+
+  greet(name: string): string {
+    const said = () => this.greeting + " " + name;
+    return said();
+  }
+}
+class Pair {
+  first: number;
+  second: number;
+  sum = 0;
+
+  constructor(first: number, second: number) {
+    this.first = first;
+    this.second = second;
+    this.sum = this.total();
+  }
+
+  total(): number {
+    return this.first + this.second;
+  }
+}
+class Point {
+  x = 1;
+  y = 2;
+  name: string?;
+
+  sum(): number {
+    return this.x + this.y;
+  }
+}
+class Circle {
+  area = 1;
+
+  constructor(public radius: number) {}
+}
+
+function caseCleanupChangesThis() {
+  const counter = new Counter();
+  // prints: open
+  console.log(counter.state);
+  // prints: state closed
+}
+
+function caseCleanupHandlesResultInside() {
+  const temp = new Temp("");
+  // prints: made true
+  console.log("made", temp.path === "");
+  // prints: not removed: no path
+}
+
+function caseClosureInMethodUsesThis() {
+  const greeter = new Greeter();
+  // prints: hello ada
+  console.log(greeter.greet("ada"));
+}
+
+function caseConstructorUsesThisOnceFieldsAreSet() {
+  const pair = new Pair(1, 2);
+  // prints: 3
+  console.log(pair.sum);
+}
+
+function caseFieldsWrittenWithValues() {
+  const point = new Point();
+  // prints: 3 true
+  console.log(point.sum(), point.name === null);
+}
+
+function caseParameterFieldsComeFirst() {
+  // prints: Circle { radius: 2, area: 1 }
+  console.log(new Circle(2));
+}
+
+function main() {
+  caseCleanupChangesThis();
+  caseCleanupHandlesResultInside();
+  caseClosureInMethodUsesThis();
+  caseConstructorUsesThisOnceFieldsAreSet();
+  caseFieldsWrittenWithValues();
+  caseParameterFieldsComeFirst();
+}

@@ -1,5 +1,0 @@
-// basics #names: a declaration takes the place of `console`
-function main() {
-  const console = 3;
-  const next: number = console + 1;
-}

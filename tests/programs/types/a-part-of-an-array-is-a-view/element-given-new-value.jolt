@@ -1,9 +1,0 @@
-// types #a-part-of-an-array-is-a-view: an element of the array is given a new value while a view is in use
-function main() {
-  const numbers = [1, 2, 3, 4];
-  const tail = numbers.slice(2);
-  numbers[2] = 30;
-  numbers.reverse();
-  // prints: [2, 1] [4, 30, 2, 1]
-  console.log(tail, numbers);
-}

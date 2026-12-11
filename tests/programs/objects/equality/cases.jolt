@@ -1,0 +1,83 @@
+// objects #equality: consolidated runtime checks
+type User = { name: string };
+type Point = { x: number; y: number };
+type Tagged = { at: Point; tag: string };
+
+function caseArrayOfNan() {
+  const numbers = [Number.NaN];
+  // prints: false
+  console.log(numbers === [Number.NaN]);
+}
+
+function caseArrayWithNoneWritten() {
+  const users: User[] = [];
+  const names = ["ann"];
+  // prints: true false
+  console.log(users === [], names === []);
+}
+
+function caseArraysOfArrays() {
+  const rows = [[1, 2], [3]];
+  // prints: true false false
+  console.log(
+    rows === [[1, 2], [3]],
+    rows === [[1, 2], [4]],
+    rows === [[1], [2, 3]],
+  );
+}
+
+function caseArrays() {
+  const numbers = [1, 2, 3];
+  // prints: true false false false
+  console.log(
+    numbers === [1, 2, 3],
+    numbers === [1, 2],
+    numbers === [3, 2, 1],
+    numbers !== [1, 2, 3],
+  );
+  // prints: true false
+  console.log(["a", "b"] === ["a", "b"], ["a", "b"] === ["a", "c"]);
+}
+
+function caseContents() {
+  const a: Point = { x: 1, y: 2 };
+  const b: Point = { x: 1, y: 2 };
+  const c: Point = { x: 1, y: 3 };
+  // prints: true false false true
+  console.log(a === b, a === c, a !== b, a !== c);
+  const t: Tagged = { at: { x: 1, y: 2 }, tag: "t" + 1 };
+  // prints: true false true
+  console.log(t === { at: { x: 1, y: 2 }, tag: "t1" }, t === { at: { x: 1, y: 3 }, tag: "t1" }, t.at === a);
+}
+
+function caseNumbers() {
+  // prints: true false true true
+  console.log(1.5 === 1.5, 1 === 2, 1 !== 2, true === true);
+}
+
+function caseStrings() {
+  const a = "h\u00e9llo";
+  const b = "héllo";
+  // prints: true false false
+  console.log(a === b, a !== b, a === "hello");
+}
+
+function caseViews() {
+  const numbers = [1, 2, 1, 2];
+  // prints: true false
+  console.log(
+    numbers.slice(0, 2) === numbers.slice(2),
+    numbers.slice(0, 2) === numbers.slice(1, 3),
+  );
+}
+
+function main() {
+  caseArrayOfNan();
+  caseArrayWithNoneWritten();
+  caseArraysOfArrays();
+  caseArrays();
+  caseContents();
+  caseNumbers();
+  caseStrings();
+  caseViews();
+}

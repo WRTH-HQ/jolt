@@ -1,0 +1,231 @@
+// types #union-types: consolidated runtime checks
+type Named = { name: string };
+function show(v: Named | string | number): string {
+  if (typeof v !== "object") {
+    if (typeof v === "string") {
+      return "string " + v;
+    }
+    return "number " + v;
+  }
+  return "named " + v.name;
+}
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number; label: string };
+type Holder = { shape: Shape; other: Shape? };
+
+function size(s: Shape): number {
+  switch (s.kind) {
+    case "circle":
+      return s.radius;
+    case "square":
+      return s.side * 4;
+  }
+}
+function total(h: Holder): number {
+  let sum = size(h.shape);
+  if (h.other !== null) {
+    sum += size(h.other);
+    if (h.other.kind === "circle") {
+      h.other.radius += 100;
+    }
+  }
+  return sum;
+}
+function swap(h: Holder, text: string) {
+  if (h.shape.kind === "circle") {
+    h.shape = { kind: "square", side: h.shape.radius, label: text + "!" };
+  } else {
+    h.shape = { kind: "circle", radius: h.shape.side };
+  }
+}
+type Circle = { kind: "circle"; version: 1; r: number };
+type Square = { kind: "square"; version: 1; side: number };
+function make(kind: "circle" | "square"): Circle | Square {
+  if (kind === "circle") {
+    return { kind, version: 1, r: 2 };
+  }
+  return { kind: kind, version: 1, side: 3 };
+}
+type Data = { kind: "data"; ok: true; value: number };
+type Fail = { kind: "fail"; ok: false; message: string };
+type Reply = Data | Fail;
+type Order = "asc" | "desc";
+type Direction = "desc" | "asc" | 'asc';
+function flip(order: Order): Direction {
+  return order === "asc" ? "desc" : "asc";
+}
+type Size = "auto" | number;
+function same(a: Size, b: Size): boolean {
+  return a === b;
+}
+function pixels(size: Size, whole: number): number {
+  if (size === "auto") {
+    return whole;
+  }
+  return size;
+}
+function text(size: Size): string {
+  if (size !== "auto") {
+    return `${size + 1}px`;
+  }
+  return size + "!";
+}
+type Width = "auto" | "full" | number;
+function name(width: Width): string {
+  switch (width) {
+    case "auto":
+      return "automatic";
+    case "full":
+      return "all of it";
+    default:
+      return "some";
+  }
+}
+type Box = { width: Size; height: Size };
+type Name = "auto" | string;
+function shout(name: Name): string {
+  return name + "!";
+}
+function describe(width: Width?): string {
+  if (width !== "auto") {
+    const left: ("full" | number)? = width;
+    if (left === null) {
+      return "none";
+    }
+    return typeof left === "number" ? "pixels" : left;
+  }
+  return width;
+}
+function kind(value: boolean | string | null): string {
+  switch (typeof value) {
+    case "boolean":
+      return value ? "yes" : "no";
+    case "string":
+      return value;
+    case "object":
+      return "null";
+  }
+}
+function rest(value: boolean | string | null): string {
+  switch (typeof value) {
+    case "object":
+      return "null";
+    default:
+      return "not null: " + value;
+  }
+}
+
+function caseObjectBesideStringNotObject() {
+  // prints: string a
+  console.log(show("a"));
+  // prints: number 2
+  console.log(show(2));
+  // prints: named b
+  console.log(show({ name: "b" }));
+}
+
+function caseObjectsInField() {
+  const text = "la" + "bel";
+  const h: Holder = { shape: { kind: "circle", radius: 2 }, other: null };
+  // prints: 2 true
+  console.log(total(h), h.other === null);
+  h.other = { kind: "circle", radius: 5 };
+  // prints: 7 107
+  console.log(total(h), total(h));
+  swap(h, text);
+  // prints: square 8
+  console.log(h.shape.kind, size(h.shape));
+  if (h.shape.kind === "square") {
+    // prints: label!
+    console.log(h.shape.label);
+  }
+  swap(h, text);
+  // prints: circle 2
+  console.log(h.shape.kind, size(h.shape));
+}
+
+function caseObjectsLiteralTellingFieldFromNameBesideLiteralField() {
+  // prints: { kind: "circle", version: 1, r: 2 } { kind: "square", version: 1, side: 3 }
+  console.log(make("circle"), make("square"));
+}
+
+function caseObjectsLiteralTellingFieldFromName() {
+  const kind: "data" = "data";
+  const reply: Reply = { kind, ok: true, value: 3 };
+  // prints: { kind: "data", ok: true, value: 3 }
+  console.log(reply);
+}
+
+function caseSameStringsSameType() {
+  const direction: Direction = "asc";
+  const order: Order = flip(direction);
+  // prints: desc
+  console.log(order);
+}
+
+function caseStringsBesideNumberCompared() {
+  // prints: true false true false
+  console.log(same("auto", "auto"), same(3, "auto"), same(3, 3), same(3, 4));
+}
+
+function caseStringsBesideNumberEqual() {
+  // prints: 100 40
+  console.log(pixels("auto", 100), pixels(40, 100));
+  // prints: auto! 42px
+  console.log(text("auto"), text(41));
+}
+
+function caseStringsBesideNumberSwitch() {
+  // prints: automatic all of it some
+  console.log(name("auto"), name("full"), name(3));
+}
+
+function caseStringsBesideNumber() {
+  let size: Size = "auto";
+  // prints: auto string
+  console.log(size, typeof size);
+  size = 12;
+  // prints: 12 number
+  console.log(size, typeof size);
+  const box: Box = { width: "auto", height: 3 };
+  // prints: { width: "auto", height: 3 }
+  console.log(box);
+}
+
+function caseStringsBesideString() {
+  const any = "any" + "thing";
+  // prints: auto! anything!
+  console.log(shout("auto"), shout(any));
+}
+
+function caseStringsOrNullChecked() {
+  // prints: auto full pixels none
+  console.log(describe("auto"), describe("full"), describe(3), describe(null));
+}
+
+function caseSwitchOnTypeofOfValueOrNull() {
+  // prints: yes
+  console.log(kind(true));
+  // prints: s
+  console.log(kind("s"));
+  // prints: null
+  console.log(kind(null));
+  // prints: not null: false
+  console.log(rest(false));
+}
+
+function main() {
+  caseObjectBesideStringNotObject();
+  caseObjectsInField();
+  caseObjectsLiteralTellingFieldFromNameBesideLiteralField();
+  caseObjectsLiteralTellingFieldFromName();
+  caseSameStringsSameType();
+  caseStringsBesideNumberCompared();
+  caseStringsBesideNumberEqual();
+  caseStringsBesideNumberSwitch();
+  caseStringsBesideNumber();
+  caseStringsBesideString();
+  caseStringsOrNullChecked();
+  caseSwitchOnTypeofOfValueOrNull();
+}

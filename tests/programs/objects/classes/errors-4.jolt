@@ -1,0 +1,36 @@
+// objects #classes: consolidated error checks
+function remove(path: string): Result<void, string> {
+  if (path === "") {
+    return Err("no path");
+  }
+  return Ok();
+}
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    // error: unused-result
+    remove(this.path);
+  }
+}
+class Counter {
+  private static SECRET = "s";
+
+  static secret(): string {
+    return Counter.SECRET;
+  }
+}
+
+function caseCleanupWithResultNotHandled() {
+  const temp = new Temp("");
+  console.log(temp.path);
+}
+
+function casePrivateStaticUsedOutside() {
+  console.log(Counter.secret());
+  // error: private-member
+  console.log(Counter.SECRET);
+}
+
+function main() {
+}

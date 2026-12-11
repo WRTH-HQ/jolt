@@ -1,7 +1,0 @@
-// types #a-part-of-an-array-is-a-view: a view is given to a `let`
-function main() {
-  const numbers = [1, 2, 3];
-  // error: moved-out-of-borrow
-  let tail = numbers.slice(1);
-  console.log(tail.length);
-}

@@ -1,9 +1,0 @@
-// types #numbers: `toFixed` writes every digit of a large number, and no exponent
-function main() {
-  // prints: 1000000000000000000000.00 -10000000000000000000000
-  console.log(1e21.toFixed(2), (-1e22).toFixed(0));
-  // prints: 99999999999999991611392
-  console.log(1e23.toFixed(0));
-  // prints: 1e+21
-  console.log(1e21);
-}

@@ -1,0 +1,44 @@
+// types #union-types: consolidated runtime checks
+type Shape =
+  | { kind: "circle"; id: number; radius: number }
+  | { kind: "square"; id: number; side: number };
+
+function find(id: number): Shape? {
+  if (id === 0) {
+    return null;
+  }
+  return id === 1
+    ? { kind: "square", id: 1, side: 2 }
+    : { kind: "circle", id: 2, radius: 3 };
+}
+function side(shape: Shape?): number {
+  if (shape?.kind !== "square") {
+    return -1;
+  }
+  return shape.side;
+}
+type Mode = "fast" | "slow" | "off";
+function show(mode: Mode?): string {
+  if (mode === null || mode === "off") {
+    const off: "off"? = mode;
+    return off === null ? "unset" : "off";
+  }
+  return mode;
+}
+
+function caseObjectsTellingFieldOfValueOrNull() {
+  // prints: null square circle
+  console.log(find(0)?.kind, find(1)?.kind, find(2)?.kind);
+  // prints: -1 2 -1
+  console.log(side(find(0)), side(find(1)), side(find(2)));
+}
+
+function caseStringsOneOrNull() {
+  // prints: unset off fast
+  console.log(show(null), show("off"), show("fast"));
+}
+
+function main() {
+  caseObjectsTellingFieldOfValueOrNull();
+  caseStringsOneOrNull();
+}

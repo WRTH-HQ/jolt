@@ -1,0 +1,29 @@
+// concurrency #starting-tasks: consolidated error checks
+function each(run: () => void): void {
+  run();
+}
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+// error: await-outside-async
+const FOUR = await double(2);
+
+function caseAsyncClosurePassedToFunction() {
+  // error: not-built-yet
+  each(async () => {
+    console.log("ran");
+  });
+}
+
+function caseAwaitOutsideAsync() {
+  // error: await-outside-async
+  const four = await double(2);
+  console.log(four);
+}
+
+function caseAwaitOutsideEveryFunction() {
+  console.log(FOUR);
+}
+
+function main() {
+}

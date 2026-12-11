@@ -1,9 +1,0 @@
-// types #strings: a `\` at the end of a line joins it to the next
-function main() {
-  // prints: one two
-  console.log("one \
-two");
-  // prints: three four
-  console.log(`three \
-four`);
-}

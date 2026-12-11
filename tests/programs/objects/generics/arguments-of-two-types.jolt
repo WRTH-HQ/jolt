@@ -1,9 +1,0 @@
-// objects #generics: two arguments for parameters of one type parameter have different types
-function first<T>(a: T, b: T): T {
-  return a;
-}
-
-function main() {
-  // error: type-mismatch
-  console.log(first(1, "two"));
-}

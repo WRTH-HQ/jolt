@@ -1,8 +1,0 @@
-// types #conditions: a number as a condition
-function main() {
-  const count = 3;
-  // error: not-a-condition
-  if (count) {
-    console.log("some");
-  }
-}

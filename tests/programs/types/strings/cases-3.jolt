@@ -1,0 +1,238 @@
+// types #strings: consolidated runtime checks
+type Entry = { id: string | number };
+function pick(flag: boolean, text: string): string | number {
+  if (flag) {
+    return text + "!";
+  }
+  return 1.5;
+}
+type User = { name: string };
+type Level = "low" | "high";
+function shout(level: Level): string {
+  return level.toUpperCase() + "!".repeat(level.byteLength);
+}
+function earlier(a: string, b: string): string {
+  return a < b ? a : b;
+}
+function title(): string {
+  const text = "  The Title  \nand a long body under it";
+  const line = text.split("\n")[0];
+  return line.trim();
+}
+function initial(word: string): string {
+  return word.first(1);
+}
+type Span = { from: StringPos; to: StringPos };
+function rest(text: string, from: StringPos?): string {
+  if (from === null) {
+    return "";
+  }
+  return text.slice(from);
+}
+
+function caseFreedInUnion() {
+  const text = "te" + "xt";
+  let id = pick(true, text);
+  // prints: text!
+  console.log(id);
+  id = pick(false, text);
+  // prints: 1.5
+  console.log(id);
+  id = text + text;
+  const entry: Entry = { id: text + "?" };
+  entry.id = id;
+  entry.id = 3;
+  // prints: texttext 3 true
+  console.log(id, entry.id, pick(true, text) === "text!");
+  pick(true, text);
+}
+
+function caseJoined() {
+  const first = "sea";
+  const second = "side";
+  const joined = first + second;
+  // prints: seaside
+  console.log(joined);
+  // prints: sea side
+  console.log(first, second);
+  // prints: a-b-c
+  console.log("a" + "-" + "b" + ("-" + "c"));
+  // prints: true
+  console.log(first + second === "seaside");
+  // prints: true
+  console.log("" + "" === "");
+}
+
+function caseLastIndexOf() {
+  const path = "src/types/string.rs";
+  const slash = path.lastIndexOf("/");
+  if (slash !== null) {
+    // prints: src/types string.rs
+    console.log(path.slice(path.start, slash), path.slice(path.next(slash)));
+  }
+  // prints: true
+  console.log(path.lastIndexOf("") === path.end);
+}
+
+function caseMethodOfField() {
+  const user: User = { name: "  ada lovelace " };
+  // prints: ADA 15
+  console.log(
+    user.name.trim().split(" ")[0].toUpperCase(),
+    user.name.byteLength,
+  );
+  // prints: [  ada lovelace ]
+  console.log("[" + user.name + "]");
+}
+
+function caseMethodOfFixedString() {
+  // prints: LOW!!! HIGH!!!!
+  console.log(shout("low"), shout("high"));
+}
+
+function caseNextAndPrev() {
+  const text = "hé😀";
+  let at = text.end;
+  let backwards = "";
+  while (at > text.start) {
+    at = text.prev(at);
+    backwards += text.charAt(at);
+  }
+  // prints: 😀éh
+  console.log(backwards);
+  // prints: true true
+  console.log(
+    text.next(text.end) === text.end,
+    text.prev(text.start) === text.start,
+  );
+}
+
+function caseOrdered() {
+  // prints: true true true
+  console.log("Zoo" < "apple", "apple" < "apply", "app" < "apple");
+  // prints: false true false true
+  console.log("b" < "b", "b" <= "b", "b" > "b", "b" >= "b");
+  // prints: true false
+  console.log("" < "a", "a" < "");
+  // prints: true
+  console.log("\u{ffff}" < "\u{1f600}");
+  const name = "ada" + 1;
+  // prints: ada1 ada0
+  console.log(earlier(name, "ada2"), earlier(name, "ada" + 0));
+  // prints: true
+  console.log(name + "x" > name);
+}
+
+function casePadded() {
+  // prints: 007 [7  ]
+  console.log("7".padStart(3, "0"), "[" + "7".padEnd(3) + "]");
+  // prints: ababax éééx
+  console.log("x".padStart(6, "ab"), "x".padStart(4, "é"));
+  // prints: long long
+  console.log("long".padStart(2, "-"), "long".padEnd(9, ""));
+}
+
+function casePartOutlivesItsString() {
+  const kept = title();
+  // prints: [The Title] 9
+  console.log("[" + kept + "]", kept.byteLength);
+  let made = "";
+  for (let round = 0; round < 3; round += 1) {
+    made += "é" + round;
+  }
+  const letter = initial(made);
+  made = "other";
+  // prints: é other
+  console.log(letter, made);
+}
+
+function casePositionKept() {
+  const text = "say héllo now";
+  const span: Span = {
+    from: text.next(text.indexOf(" ") ?? text.start),
+    to: text.lastIndexOf(" ") ?? text.end,
+  };
+  const marks = [span.from, span.to];
+  // prints: héllo héllo
+  console.log(text.slice(span.from, span.to), text.slice(marks[0], marks[1]));
+  // prints: { from: 4, to: 10 }
+  console.log(span);
+}
+
+function casePositionNotFound() {
+  const text = "héllo";
+  // prints: true true false
+  console.log(
+    text.indexOf("z") === null,
+    text.lastIndexOf("lll") === null,
+    text.indexOf("") === null,
+  );
+}
+
+function casePositionOfMatch() {
+  const text = "héllo";
+  const at = text.indexOf("l");
+  if (at !== null) {
+    // prints: hé llo lo l
+    console.log(
+      text.slice(text.start, at),
+      text.slice(at),
+      text.slice(text.next(at)),
+      text.charAt(at),
+    );
+  }
+}
+
+function casePositionTypeWritten() {
+  const text = "key=value";
+  const at: StringPos? = text.indexOf("=");
+  // prints: =value []
+  console.log(rest(text, at), "[" + rest(text, null) + "]");
+}
+
+function casePositionsCompared() {
+  const text = "a-b";
+  const dash = text.indexOf("-");
+  if (dash !== null) {
+    // prints: true true false true
+    console.log(
+      text.start < dash,
+      dash <= text.end,
+      dash > text.end,
+      text.next(dash) !== dash,
+    );
+  }
+}
+
+function caseRepeated() {
+  // prints: ababab [] abab
+  console.log("ab".repeat(3), "[" + "ab".repeat(0) + "]", "ab".repeat(2));
+}
+
+function caseReplaced() {
+  // prints: a+b-c a+b+c
+  console.log("a-b-c".replace("-", "+"), "a-b-c".replaceAll("-", "+"));
+  // prints: abc abc
+  console.log("abc".replace("x", "y"), "abc".replaceAll("x", "y"));
+  // prints: .héy .h.é.y
+  console.log("héy".replace("", "."), "héy".replaceAll("", ".").first(6));
+}
+
+function main() {
+  caseFreedInUnion();
+  caseJoined();
+  caseLastIndexOf();
+  caseMethodOfField();
+  caseMethodOfFixedString();
+  caseNextAndPrev();
+  caseOrdered();
+  casePadded();
+  casePartOutlivesItsString();
+  casePositionKept();
+  casePositionNotFound();
+  casePositionOfMatch();
+  casePositionTypeWritten();
+  casePositionsCompared();
+  caseRepeated();
+  caseReplaced();
+}

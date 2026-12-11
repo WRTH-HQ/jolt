@@ -1,0 +1,155 @@
+// types #union-types: consolidated runtime checks
+type Named = { name: string };
+function show(v: Named | string | null): string {
+  if (typeof v === "object") {
+    if (v !== null) {
+      return "named " + v.name;
+    }
+    return "none";
+  }
+  return v;
+}
+type Shape =
+  | { kind: "circle"; note: string?; radius: number }
+  | { kind: "square"; note: string?; side: number };
+
+function note(s: Shape): string {
+  if (s.note !== null) {
+    return s.note + "!";
+  }
+  return "none";
+}
+type Reply =
+  | { ok: true; kind: "data"; value: number }
+  | { ok: false; kind: "error"; message: string };
+
+function byKind(r: Reply): string {
+  switch (r.kind) {
+    case "data":
+      return "value " + r.value;
+    case "error":
+      return r.message;
+  }
+}
+function byOk(r: Reply): string {
+  if (r.ok) {
+    return "value " + r.value;
+  }
+  return r.message;
+}
+type Order = "asc" | "desc" | "none";
+function describe(order: Order): string {
+  if (order === "asc") {
+    const only: "asc" = order;
+    return "up " + only;
+  }
+  const rest: "desc" | "none" = order;
+  if (rest !== "desc") {
+    const none: "none" = rest;
+    return "nothing " + none;
+  }
+  return "down " + rest;
+}
+function name(x: string | number): string {
+  switch (x) {
+    case 1:
+      return "one";
+    case "two":
+      return "2";
+    default:
+      return "other";
+  }
+}
+function next(n: number): string | number | null {
+  if (n > 2) {
+    return null;
+  }
+  return n > 1 ? "text" : n;
+}
+type Id = string | number;
+function same(a: Id, b: Id): boolean {
+  return a === b;
+}
+
+function caseObjectBesideStringTypeofObjectOrNull() {
+  // prints: none
+  console.log(show(null));
+  // prints: named a
+  console.log(show({ name: "a" }));
+  // prints: b
+  console.log(show("b"));
+}
+
+function caseObjectsSharedFieldNarrows() {
+  // prints: round! none
+  console.log(
+    note({ kind: "circle", note: "round", radius: 1 }),
+    note({ kind: "square", side: 2 }),
+  );
+}
+
+function caseObjectsToldApartByTwoFields() {
+  // prints: value 1 no
+  console.log(
+    byKind({ ok: true, kind: "data", value: 1 }),
+    byKind({ ok: false, kind: "error", message: "no" }),
+  );
+  // prints: value 2 none
+  console.log(
+    byOk({ ok: true, kind: "data", value: 2 }),
+    byOk({ ok: false, kind: "error", message: "none" }),
+  );
+}
+
+function caseStringsChecked() {
+  // prints: up asc
+  console.log(describe("asc"));
+  // prints: down desc
+  console.log(describe("desc"));
+  // prints: nothing none
+  console.log(describe("none"));
+}
+
+function caseSwitchOnUnion() {
+  // prints: one 2 other other
+  console.log(name(1), name("two"), name(2), name("1"));
+}
+
+function caseTypeofFalseOnAssignment() {
+  let total = 0;
+  let n = 0;
+  let got: string | number | null = 0;
+  while ((got = next(n)) !== null) {
+    if (typeof got === "string") {
+      total += 10;
+    } else {
+      total += got;
+    }
+    n += 1;
+  }
+  // prints: 11
+  console.log(total);
+}
+
+function caseValueOfEitherType() {
+  let id: Id = 5;
+  // prints: 5 #5 5!
+  console.log(id, `#${id}`, id + "!");
+  id = "five";
+  // prints: five #five five!
+  console.log(id, `#${id}`, id + "!");
+  // prints: true false false true
+  console.log(same(1, 1), same(1, 2), same(1, "1"), same("a", "a"));
+  // prints: true false
+  console.log(id === "five", id !== "five");
+}
+
+function main() {
+  caseObjectBesideStringTypeofObjectOrNull();
+  caseObjectsSharedFieldNarrows();
+  caseObjectsToldApartByTwoFields();
+  caseStringsChecked();
+  caseSwitchOnUnion();
+  caseTypeofFalseOnAssignment();
+  caseValueOfEitherType();
+}

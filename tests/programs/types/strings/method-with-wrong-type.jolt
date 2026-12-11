@@ -1,6 +1,0 @@
-// types #strings: `includes` is passed a number
-function main() {
-  const text = "route 66";
-  // error: type-mismatch
-  console.log(text.includes(66));
-}

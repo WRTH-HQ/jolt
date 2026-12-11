@@ -1,0 +1,146 @@
+// objects #classes: consolidated error checks
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+class Pair {
+  first: number;
+  second: number;
+
+  constructor(first: number) {
+    this.first = first;
+    // error: missing-field
+  }
+}
+class Counter {
+  private count = 0;
+  readonly label: string;
+
+  constructor(label: string) {
+    this.label = label + "!";
+  }
+
+  value(): number {
+    return this.count;
+  }
+
+  bump(by: number): void {
+    this.count += by;
+  }
+}
+class Point {
+  x = 0;
+  // error: missing-field
+  y: number;
+}
+function make(): number {
+  return 1;
+}
+class Circle {
+  area = 0;
+
+  constructor(public radius: number) {
+    // error: used-after-move
+    this.area = radius * 2;
+  }
+}
+class Meters {
+  value = 0;
+}
+function show(length: Meters): void {
+  console.log(length.value);
+}
+class Renamer {
+  readonly name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  rename(name: string): void {
+    // error: readonly-field
+    this.name = name;
+  }
+}
+class Feet {
+  value = 0;
+}
+
+function caseCleanupCalledByHand() {
+  const temp = new Temp("mine");
+  // error: cleanup-called
+  temp[Symbol.dispose]();
+}
+
+function caseCloneOfObjectWithCleanup() {
+  const temp = new Temp("one");
+  // error: unknown-member
+  const copy = temp.clone();
+  console.log(copy.path);
+}
+
+function caseConstructorEndsWithoutField() {
+  const pair = new Pair(1);
+  console.log(pair.first);
+}
+
+function caseFieldCalledAsMethod() {
+  const clicks = new Counter("clicks");
+  // error: not-a-function
+  clicks.label();
+}
+
+function caseFieldWithoutValueAndNoConstructor() {
+  const point = new Point();
+  console.log(point.x);
+}
+
+function caseNewOfAFunction() {
+  // error: not-a-function
+  const made = new make();
+  console.log(made);
+}
+
+function caseNewWithTooManyArguments() {
+  // error: wrong-argument-count
+  const clicks = new Counter("clicks", 2);
+  console.log(clicks.label);
+}
+
+function caseParameterFieldReadByBareName() {
+  const circle = new Circle(2);
+  console.log(circle.area);
+}
+
+function casePlainObjectIsNoClassInstance() {
+  // error: type-mismatch
+  show({ value: 3 });
+}
+
+function casePrivateFieldUsedOutside() {
+  const clicks = new Counter("clicks");
+  // error: private-member
+  console.log(clicks.count);
+}
+
+function caseReadonlyFieldAssignedByMethod() {
+  const renamer = new Renamer("a");
+  renamer.rename("b");
+}
+
+function caseThisOutsideClass() {
+  // error: unknown-name
+  console.log(this);
+}
+
+function caseTwoClassesWithSameFields() {
+  const feet = new Feet();
+  // error: type-mismatch
+  show(feet);
+}
+
+function main() {
+}

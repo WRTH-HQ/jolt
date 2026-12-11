@@ -1,0 +1,201 @@
+// ownership #1: consolidated runtime checks
+type User = { name: string; age: number };
+type Cache = { latest: User };
+function remember(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+type Order = { id: number; customer: User };
+function nameOf(maybe: User?): string {
+  const spare: User = { name: "Spare", age: 0 };
+  const user = maybe ?? spare;
+  return user.name;
+}
+function pick(first: boolean): number {
+  const ann: User = { name: "Ann", age: 3 };
+  const bea: User = { name: "Bea", age: 4 };
+  const chosen = first ? ann : bea;
+  chosen.age += 10;
+  return chosen.age;
+}
+type Size = "small" | "large";
+type Store = { latest: User };
+function keep(size: Size, store: Store): string {
+  let user: User = { name: "First", age: 0 };
+  store.latest = user;
+  switch (size) {
+    case "small":
+      user = { name: "Small", age: 1 };
+      break;
+    case "large":
+      user = { name: "Large", age: 2 };
+      break;
+  }
+  return user.name;
+}
+type Label = { text: string };
+function label(n: number): Label {
+  return { text: "label " + n };
+}
+type Config = { retries: number; host: string };
+type App = { name: string; config: Config };
+type Circle = { kind: "circle"; radius: number };
+type Square = { kind: "square"; side: number };
+type Shape = Circle | Square;
+type Frame = { shape: Shape };
+function size(shape: Shape): number {
+  if (shape.kind === "circle") {
+    return shape.radius;
+  }
+  return shape.side;
+}
+
+function caseCloneMovedInPlaceOfObject() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  remember(cache, user.clone());
+  user.age += 1;
+  // prints: 45 46
+  console.log(cache.latest.age, user.age);
+}
+
+function caseCloneOfValue() {
+  const count = 3;
+  const name = "ada";
+  // prints: 3 ada true
+  console.log(count.clone(), name.clone(), true.clone());
+}
+
+function caseClone() {
+  const order: Order = { id: 7, customer: { name: "grace", age: 45 } };
+  const copy = order.clone();
+  const customer = order.customer.clone();
+  copy.customer.age += 1;
+  customer.name = "ada";
+  // prints: 45 46 ada
+  console.log(order.customer.age, copy.customer.age, customer.name);
+  // prints: { id: 7, customer: { name: "grace", age: 45 } }
+  console.log(order);
+}
+
+function caseConstNameOwnsObject() {
+  const x = 5;
+  const y = x;
+  // prints: 5 5
+  console.log(x, y);
+
+  const a = [1, 2, 3];
+  const b = a;
+  const c = b.clone();
+  b.push(4);
+  // prints: [1, 2, 3, 4] [1, 2, 3]
+  console.log(b, c);
+}
+
+function caseConstOfNullishPickOwnsObject() {
+  // prints: Spare
+  console.log(nameOf(null));
+  // prints: Given
+  console.log(nameOf({ name: "Given", age: 1 }));
+}
+
+function caseConstOfPickedObjectOwnsIt() {
+  // prints: 13
+  console.log(pick(true));
+  // prints: 14
+  console.log(pick(false));
+}
+
+function caseConstOfWiderTypeOwnsObject() {
+  const ann: User = { name: "Ann", age: 3 };
+  const maybe: User? = ann;
+  if (maybe !== null) {
+    maybe.age += 1;
+    // prints: Ann 4
+    console.log(maybe.name, maybe.age);
+  }
+}
+
+function caseLetNameGivenAnotherObject() {
+  const ann: User = { name: "Ann", age: 3 };
+  const bea: User = { name: "Bea", age: 4 };
+  let current = ann;
+  // prints: Ann
+  console.log(current.name);
+  current = bea;
+  // prints: Bea
+  console.log(current.name);
+}
+
+function caseLetNameOwnsObject() {
+  const ann: User = { name: "Ann", age: 3 };
+  let current = ann;
+  current.age += 1;
+  // prints: Ann 4
+  console.log(current.name, current.age);
+}
+
+function caseNameGivenAnewInEveryCase() {
+  const store: Store = { latest: { name: "None", age: 0 } };
+  // prints: Small
+  console.log(keep("small", store));
+  // prints: Large
+  console.log(keep("large", store));
+}
+
+function caseOwnerReassigned() {
+  let l = label(1);
+  l = label(2);
+  l = { text: l.text + "!" };
+  // prints: label 2!
+  console.log(l.text);
+}
+
+function caseSecondNameOfField() {
+  const app: App = { name: "api", config: { retries: 1, host: "local" } };
+  const cfg = app.config;
+  cfg.retries += 1;
+  cfg.host = cfg.host + "host";
+  // prints: 2 localhost
+  console.log(app.config.retries, app.config.host);
+}
+
+function caseSecondNameOfNarrowedUnion() {
+  const frame: Frame = { shape: { kind: "circle", radius: 2 } };
+  if (frame.shape.kind === "circle") {
+    const circle = frame.shape;
+    circle.radius = circle.radius * 2;
+  }
+  // prints: 4
+  console.log(size(frame.shape));
+}
+
+function caseSecondName() {
+  const a: User = { name: "ada", age: 36 };
+  const b = a;
+  b.age += 1;
+  // prints: 37
+  console.log(b.age);
+  const n = b.age;
+  const s = b.name;
+  b.age = 40;
+  b.name = "grace";
+  // prints: 37 ada
+  console.log(n, s);
+}
+
+function main() {
+  caseCloneMovedInPlaceOfObject();
+  caseCloneOfValue();
+  caseClone();
+  caseConstNameOwnsObject();
+  caseConstOfNullishPickOwnsObject();
+  caseConstOfPickedObjectOwnsIt();
+  caseConstOfWiderTypeOwnsObject();
+  caseLetNameGivenAnotherObject();
+  caseLetNameOwnsObject();
+  caseNameGivenAnewInEveryCase();
+  caseOwnerReassigned();
+  caseSecondNameOfField();
+  caseSecondNameOfNarrowedUnion();
+  caseSecondName();
+}

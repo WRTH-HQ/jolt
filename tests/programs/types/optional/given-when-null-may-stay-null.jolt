@@ -1,8 +1,0 @@
-// types #optional: `??=` with a value that may be `null` does not narrow the target
-function main() {
-  const first: number? = null;
-  let count: number? = null;
-  count ??= first;
-  // error: invalid-operand
-  console.log(count + 1);
-}

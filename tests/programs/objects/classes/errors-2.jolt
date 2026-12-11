@@ -1,0 +1,52 @@
+// objects #classes: consolidated error checks
+class Temp {
+  // error: invalid-cleanup
+  [Symbol.dispose](): number {
+    return 1;
+  }
+}
+class Pair {
+  first: number;
+  second: number;
+
+  constructor(first: number) {
+    this.first = first;
+    // error: used-before-assigned
+    this.second = this.first + 1;
+  }
+}
+class Counter {
+  private count = 0;
+
+  get value(): number {
+    return this.count;
+  }
+}
+class Point {
+  x = 0;
+}
+
+function caseCleanupThatReturnsAValue() {
+  const temp = new Temp();
+  console.log(temp);
+}
+
+function caseConstructorReadsThisTooEarly() {
+  const pair = new Pair(1);
+  console.log(pair.second);
+}
+
+function caseGetterWithoutSetterAssigned() {
+  const counter = new Counter();
+  // error: readonly-field
+  counter.value = 5;
+}
+
+function caseObjectLiteralForUnionWithClass() {
+  // error: type-mismatch
+  const point: Point | number = { x: 1 };
+  console.log(point);
+}
+
+function main() {
+}

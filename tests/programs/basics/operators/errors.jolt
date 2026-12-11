@@ -1,0 +1,41 @@
+// basics #operators: consolidated error checks
+type Tag = { label: string };
+
+function caseBitOperatorOnNumber() {
+  const flags = 6;
+  // error: invalid-operand
+  console.log(flags | 1);
+}
+
+function caseComparisonOfObjects() {
+  const tag: Tag = { label: "a" };
+  // error: invalid-operand
+  // error: invalid-operand
+  console.log(tag < tag);
+  console.log("a" < "b");
+}
+
+function caseEqualAcrossTypes() {
+  // error: type-mismatch
+  console.log(1 === "1");
+}
+
+function caseNotOnNumber() {
+  const count = 0;
+  // error: not-a-condition
+  console.log(!count);
+}
+
+function caseStringTimesNumber() {
+  // error: invalid-operand
+  console.log("5" * 2);
+}
+
+function caseTwoResultTypes() {
+  const big = true;
+  // error: type-mismatch
+  console.log(big ? 1 : "small");
+}
+
+function main() {
+}

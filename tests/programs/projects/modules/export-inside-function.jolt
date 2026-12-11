@@ -1,7 +1,0 @@
-// projects #modules: `export` on a declaration inside a function
-function main() {
-  // error: export-inside-block
-  export type Point = { x: number };
-  const point: Point = { x: 1 };
-  console.log(point);
-}

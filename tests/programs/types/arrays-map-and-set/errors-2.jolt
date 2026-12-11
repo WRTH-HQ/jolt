@@ -1,0 +1,68 @@
+// types #arrays-map-and-set: consolidated error checks
+function one(): number {
+  return 1;
+}
+
+function caseConcatOfValue() {
+  const numbers = [1, 2];
+  // error: type-mismatch
+  console.log(numbers.concat(3));
+}
+
+function caseElementNumberIsString() {
+  const numbers = [1, 2, 3];
+  // error: type-mismatch
+  console.log(numbers["one"]);
+}
+
+function caseElementsOfTwoTypes() {
+  // error: type-mismatch
+  const mixed = [1, "two"];
+  console.log(mixed);
+}
+
+function caseEmptyArrayWithoutType() {
+  // error: variable-needs-type
+  const names = [];
+  console.log(names);
+}
+
+function caseFilterWithNumber() {
+  const numbers = [0, 1, 2];
+  // error: type-mismatch
+  console.log(numbers.filter((n) => n).count());
+}
+
+function caseForEachWithoutFunction() {
+  const numbers = [1, 2, 3];
+  // error: wrong-argument-count
+  numbers.forEach();
+}
+
+function caseForOfNotAnArray() {
+  // error: invalid-operand
+  for (const n of 5) {
+    console.log(n);
+  }
+}
+
+function caseIncludesOfFunctions() {
+  const steps = [() => 1, () => 2];
+  // error: invalid-operand
+  console.log(steps.includes(one));
+}
+
+function caseIncludesOfOtherType() {
+  const numbers = [1, 2, 3];
+  // error: type-mismatch
+  console.log(numbers.includes("2"));
+}
+
+function caseJoinOfObjects() {
+  const points = [{ x: 1 }, { x: 2 }];
+  // error: invalid-operand
+  console.log(points.join(", "));
+}
+
+function main() {
+}

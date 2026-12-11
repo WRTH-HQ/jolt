@@ -1,0 +1,155 @@
+// ownership #6: consolidated error checks
+type User = { name: string; age: number };
+type Team = { lead: User? };
+function each(a: User, b: User, visit: (user: User) => void) {
+  visit(a);
+  visit(b);
+}
+function join(team: Team, user: User) {
+  const hire = () => {
+    team.lead = user;
+  };
+  hire();
+}
+function repeat(times: number, run: (round: number) => void) {
+  for (let i = 0; i < times; i += 1) {
+    run(i);
+  }
+}
+function lead(user: User) {
+  // error: moved-out-of-borrow
+  const team: Team = { lead: user };
+  console.log(team.lead?.name ?? "nobody");
+}
+function hire(team: Team, user: User) {
+  // error: moved-out-of-borrow
+  team.lead = user;
+}
+function hiring(): (team: Team, user: User) => void {
+  return hire;
+}
+function twice(run: () => void) {
+  run();
+  run();
+}
+function once(run: () => void) {
+  run();
+}
+
+function caseCallbackKeepsArgument() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  const team: Team = { lead: null };
+  each(ada, bob, (user) => {
+    // error: moved-out-of-borrow
+    team.lead = user;
+  });
+  console.log(team.lead?.name ?? "nobody");
+}
+
+function caseClosureCalledAfterMove() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  const greet = () => console.log(user.name);
+  team.lead = user;
+  // error: used-after-move
+  greet();
+}
+
+function caseClosureKeepsCalledInLoop() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  const hire = () => {
+    team.lead = user;
+  };
+  for (let i = 0; i < 2; i += 1) {
+    // error: used-after-move
+    hire();
+  }
+}
+
+function caseClosureKeepsCalledTwice() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  const hire = () => {
+    team.lead = user;
+  };
+  hire();
+  // error: used-after-move
+  hire();
+}
+
+function caseClosureKeepsParameter() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  join(team, user);
+  // error: used-after-move
+  console.log(user.name);
+}
+
+function caseClosurePassedAfterMove() {
+  const ada: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  const greet = () => console.log(ada.name);
+  team.lead = ada;
+  // error: used-after-move
+  repeat(2, greet);
+}
+
+function caseKeepingFunctionPassed() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  each(ada, bob, lead);
+}
+
+function caseKeepingFunctionReturned() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  const add = hiring();
+  add(team, ada);
+  console.log(ada.name);
+}
+
+function caseMovingClosureCalledTwiceByFunction() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  // error: used-after-move
+  twice(() => {
+    team.lead = ada;
+  });
+}
+
+function caseMovingClosurePassedTwice() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  const hire = () => {
+    team.lead = ada;
+  };
+  once(hire);
+  // error: used-after-move
+  once(hire);
+}
+
+function caseObjectUsedAfterClosureKeeps() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  const hire = () => {
+    team.lead = user;
+  };
+  hire();
+  // error: used-after-move
+  console.log(user.name);
+}
+
+function caseObjectUsedAfterMovingClosurePassed() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  once(() => {
+    team.lead = ada;
+  });
+  // error: used-after-move
+  console.log(ada.name);
+}
+
+function main() {
+}

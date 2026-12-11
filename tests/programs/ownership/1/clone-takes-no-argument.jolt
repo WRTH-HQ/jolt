@@ -1,8 +1,0 @@
-// ownership #1: `clone` takes no argument
-type User = { name: string; age: number };
-
-function main() {
-  const user: User = { name: "ada", age: 36 };
-  // error: wrong-argument-count
-  const copy = user.clone(1);
-}

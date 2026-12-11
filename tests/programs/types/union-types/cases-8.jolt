@@ -1,0 +1,55 @@
+// types #union-types: consolidated runtime checks
+type Shape = { kind: "circle"; r: number } | { kind: "dot"; label: string };
+function show(v: Shape | string): string {
+  if (typeof v === "string") {
+    return v;
+  }
+  switch (v.kind) {
+    case "circle":
+      return "circle " + v.r;
+    case "dot":
+      return "dot " + v.label;
+  }
+}
+type Order = "asc" | "desc" | "none";
+function describe(order: Order): string {
+  switch (order) {
+    case "asc":
+      return "smallest first";
+    default:
+      return "another way";
+  }
+}
+type Point = { x: number };
+function name(x: string | number | boolean): string {
+  return typeof x;
+}
+
+function caseObjectsBesideString() {
+  // prints: plain
+  console.log(show("plain"));
+  // prints: circle 2
+  console.log(show({ kind: "circle", r: 2 }));
+  // prints: dot d
+  console.log(show({ kind: "dot", label: "d" }));
+}
+
+function caseSwitchWithDefault() {
+  // prints: smallest first another way
+  console.log(describe("asc"), describe("none"));
+}
+
+function caseTypeofGivesName() {
+  // prints: string number boolean
+  console.log(name("a"), name(1), name(true));
+  const small: u8 = 1;
+  const point: Point = { x: 1 };
+  // prints: number number boolean string object
+  console.log(typeof 1.5, typeof small, typeof false, typeof "a", typeof point);
+}
+
+function main() {
+  caseObjectsBesideString();
+  caseSwitchWithDefault();
+  caseTypeofGivesName();
+}

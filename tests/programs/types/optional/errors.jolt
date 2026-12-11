@@ -1,0 +1,174 @@
+// types #optional: consolidated error checks
+type User = { name: string };
+function find(): User? {
+  return null;
+}
+function next(n: number): string? {
+  return n < 2 ? `line ${n}` : null;
+}
+function label(count: number?): number {
+  switch (count) {
+    case null:
+    case 1:
+      // error: invalid-operand
+      return count + 1;
+  }
+  return 0;
+}
+function after(count: number?): number {
+  switch (count) {
+    case null:
+      break;
+    case 1:
+      return 1;
+  }
+  // error: invalid-operand
+  return count + 1;
+}
+function same(left: number?, right: number?): number {
+  if (left === right) {
+    // error: invalid-operand
+    return left + 1;
+  }
+  return 0;
+}
+type Mode = "auto" | "fast" | "slow";
+function mode(w: Mode?): string {
+  if (w === "auto") {
+    return "a";
+  }
+  // error: type-mismatch
+  return w ?? "none";
+}
+function greet(title: string?, name: string): string {
+  return "hello " + name;
+}
+
+function caseAsText() {
+  const name: string? = null;
+  // error: invalid-operand
+  console.log("hello " + name);
+  // error: invalid-operand
+  console.log(`hello ${name}`);
+}
+
+function caseAssignThroughNullTools() {
+  let count: i32? = 1;
+  // error: not-assignable
+  count! = 2;
+  const user = find();
+  // error: not-assignable
+  user?.name = "x";
+  console.log(count, user?.name);
+}
+
+function caseAssignmentInConditionThenChanged() {
+  let line: string? = null;
+  if ((line = next(0)) !== null && (line = next(9)) === null) {
+    // error: type-mismatch
+    const text: string = line;
+  }
+  if (line !== null && (line = next(9)) === null) {
+    // error: type-mismatch
+    const text: string = line;
+  }
+}
+
+function caseAssignmentThatMayNotRun() {
+  let x: string? = null;
+  let done = true;
+  done ||= (x = "set") === "set";
+  // error: type-mismatch
+  const first: string = x;
+  let y: string? = null;
+  let ready = false;
+  ready &&= (y = "set") === "set";
+  // error: type-mismatch
+  const second: string = y;
+}
+
+function caseCaseFallenIntoDoesNotNarrow() {
+  console.log(label(null) + after(null));
+}
+
+function caseCheckEndsWithIf() {
+  const count: number? = null;
+  if (count !== null) {
+    console.log(count + 1);
+  }
+  // error: invalid-operand
+  console.log(count + 1);
+}
+
+function caseDoesNotFitNarrowerOptional() {
+  const wide: i64? = 1;
+  const none: i64? = null;
+  // error: type-mismatch
+  const a: i32? = none;
+  const ratio: number? = null;
+  // error: type-mismatch
+  const b: i64? = ratio;
+  console.log(wide, a, b);
+}
+
+function caseEqualToOptionalDoesNotNarrow() {
+  console.log(same(null, null));
+}
+
+function caseFallbackNotInSet() {
+  console.log(mode(null));
+}
+
+function caseFallbackOfOtherType() {
+  const count: number? = null;
+  // error: type-mismatch
+  console.log(count ?? "none");
+}
+
+function caseGivenWhenNullMayStayNull() {
+  const first: number? = null;
+  let count: number? = null;
+  count ??= first;
+  // error: invalid-operand
+  console.log(count + 1);
+}
+
+function caseGivenWhenNullOnPlainType() {
+  let count = 5;
+  // error: never-null
+  count ??= 1;
+  console.log(count);
+}
+
+function caseGivenWhenNullOtherType() {
+  let name: string? = null;
+  // error: type-mismatch
+  name ??= 5;
+  console.log(name);
+}
+
+function caseIntoPlainType() {
+  const maybe: number? = null;
+  // error: type-mismatch
+  const count: number = maybe;
+  console.log(count);
+}
+
+function caseLeftOutPlainArgument() {
+  // error: wrong-argument-count
+  console.log(greet("dr"));
+}
+
+function caseNarrowedInOneBranch() {
+  let count: number? = null;
+  if (count === null) {
+    count = 3;
+  } else {
+    count = null;
+  }
+  // error: invalid-operand
+  console.log(count + 1);
+}
+
+function main() {
+}

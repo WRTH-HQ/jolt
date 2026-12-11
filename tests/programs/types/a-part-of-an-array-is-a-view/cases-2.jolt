@@ -1,0 +1,233 @@
+// types #a-part-of-an-array-is-a-view: consolidated runtime checks
+type User = { name: string; seen: boolean };
+function clear(mut part: View<number>) {
+  for (let i = 0; i < part.length; i += 1) {
+    part[i] = 0;
+  }
+}
+function total(part: View<number>): number {
+  return part.reduce((sum, n) => sum + n, 0);
+}
+type Point = { x: number };
+function longer(a: View<string>, b: View<string>): View<string> {
+  return a.length >= b.length ? a : b;
+}
+class Stack {
+  private items: number[] = [1, 2, 3];
+
+  top(count: number): View<number> {
+    return this.items.slice(-count);
+  }
+
+  push(n: number) {
+    this.items.push(n);
+  }
+}
+
+function caseFieldThroughView() {
+  const users: User[] = [
+    { name: "ann", seen: false },
+    { name: "ben", seen: false },
+    { name: "cy", seen: false },
+  ];
+  for (const user of users.slice(0, 2)) {
+    user.seen = true;
+  }
+  // prints: true true false
+  console.log(users[0].seen, users[1].seen, users[2].seen);
+}
+
+function caseLengthAndElement() {
+  const numbers = [10, 20, 30, 40, 50];
+  const middle = numbers.slice(1, 4);
+  // prints: 3 20 40
+  console.log(middle.length, middle[0], middle[2]);
+  const none = numbers.slice(2, 2);
+  // prints: 0
+  console.log(none.length);
+}
+
+function caseLoop() {
+  const words = ["a", "b", "c", "d"];
+  const inner = words.slice(1, 3);
+  let joined = "";
+  for (const word of inner) {
+    joined += word;
+  }
+  // prints: bc
+  console.log(joined);
+  let sum = 0;
+  for (const n of [1, 2, 3, 4].slice(2)) {
+    sum += n;
+  }
+  // prints: 7
+  console.log(sum);
+}
+
+function caseMethodsThatSearch() {
+  const numbers = [1, 2, 3, 2, 5];
+  const middle = numbers.slice(1, 4);
+  // prints: true false 0 2
+  console.log(
+    middle.includes(3),
+    middle.includes(5),
+    middle.indexOf(2),
+    middle.lastIndexOf(2),
+  );
+  // prints: 2 2 null
+  console.log(middle.at(0), middle.at(-1), middle.at(3));
+}
+
+function caseMethodsWithFunction() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = numbers.slice(1, 4);
+  // prints: [4, 6, 8] 9
+  console.log(middle.map((n) => n * 2), middle.reduce((sum, n) => sum + n, 0));
+  // prints: true false 2
+  console.log(
+    middle.some((n) => n > 3),
+    middle.every((n) => n > 3),
+    middle.findIndex((n) => n === 4),
+  );
+  let seen = "";
+  middle.forEach((n, index) => {
+    seen += `${index}:${n} `;
+  });
+  // prints: 0:2 1:3 2:4
+  console.log(seen.trim());
+}
+
+function caseMutElement() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = mut numbers.slice(1, 4);
+  middle[0] = 20;
+  middle[2] += 1;
+  // prints: [20, 3, 5] 3
+  console.log(middle, middle.length);
+  // prints: [1, 20, 3, 5, 5]
+  console.log(numbers);
+  const words = ["a", "b"];
+  const first = mut words.slice(0, 1);
+  first[0] = "z" + first[0];
+  // prints: ["za", "b"]
+  console.log(words);
+}
+
+function caseMutIsAName() {
+  const mut = 3;
+  const numbers = [mut, mut + 1];
+  // prints: 4 [3, 4]
+  console.log(mut + 1, numbers);
+}
+
+function caseMutOfArray() {
+  const numbers = [1, 2, 3];
+  const all = mut numbers;
+  all[2] = 30;
+  // prints: 3
+  console.log(all.length);
+  // prints: [1, 2, 30]
+  console.log(numbers);
+}
+
+function caseMutOfMut() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = mut numbers.slice(1, 4);
+  const inner = mut middle.slice(1);
+  inner[0] = 30;
+  // prints: [30, 4]
+  console.log(inner);
+  // prints: [1, 2, 30, 4, 5]
+  console.log(numbers);
+}
+
+function caseMutParameter() {
+  const numbers = [1, 2, 3, 4, 5];
+  clear(mut numbers.slice(0, 2));
+  // prints: [0, 0, 3, 4, 5]
+  console.log(numbers);
+  const tail = mut numbers.slice(3);
+  clear(tail);
+  // prints: [0, 0, 3, 0, 0]
+  console.log(numbers);
+  clear(mut numbers);
+  // prints: [0, 0, 0, 0, 0]
+  console.log(numbers);
+}
+
+function caseMutReadAsView() {
+  const numbers = [1, 2, 3, 4];
+  const middle = mut numbers.slice(1, 3);
+  middle[0] = 20;
+  // prints: 23 [20] 40
+  console.log(total(middle), middle.slice(0, 1), middle.map((n) => n * 2)[0]);
+}
+
+function caseMutReverseAndSort() {
+  const numbers = [1, 5, 3, 4, 2, 9];
+  const middle = mut numbers.slice(1, 5);
+  middle.reverse();
+  // prints: [2, 4, 3, 5]
+  console.log(middle);
+  middle.sort((a, b) => a - b);
+  // prints: [1, 2, 3, 4, 5, 9]
+  console.log(numbers);
+  const words = ["d", "b", "c", "a"];
+  const tail = mut words.slice(1);
+  tail.sort();
+  // prints: ["d", "a", "b", "c"]
+  console.log(words);
+}
+
+function casePassedAsMutViewWhileViewInUse() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  clear(mut numbers.slice(0, 2));
+  // prints: [0, 3]
+  console.log(tail);
+}
+
+function casePrinted() {
+  const points: Point[] = [{ x: 1 }, { x: 2 }, { x: 3 }];
+  const last = points.slice(1);
+  // prints: [{ x: 2 }, { x: 3 }] { part: 1 }
+  console.log(last, { part: last.length - 1 });
+  // prints: []
+  console.log(points.slice(3));
+}
+
+function caseResultOfEither() {
+  const few = ["x", "y"];
+  const many = ["p", "q", "r"];
+  // prints: ["p", "q", "r"] xy
+  console.log(longer(few, many), longer(few, many.slice(2)).join(""));
+}
+
+function caseResultOfMethod() {
+  const stack = new Stack();
+  const top = stack.top(2);
+  // prints: [2, 3]
+  console.log(top);
+  stack.push(4);
+  // prints: [3, 4]
+  console.log(stack.top(2));
+}
+
+function main() {
+  caseFieldThroughView();
+  caseLengthAndElement();
+  caseLoop();
+  caseMethodsThatSearch();
+  caseMethodsWithFunction();
+  caseMutElement();
+  caseMutIsAName();
+  caseMutOfArray();
+  caseMutOfMut();
+  caseMutParameter();
+  caseMutReadAsView();
+  caseMutReverseAndSort();
+  casePassedAsMutViewWhileViewInUse();
+  casePrinted();
+  caseResultOfEither();
+  caseResultOfMethod();
+}

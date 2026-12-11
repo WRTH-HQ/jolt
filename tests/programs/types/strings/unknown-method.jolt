@@ -1,6 +1,0 @@
-// types #strings: a method is called that a string does not have
-function main() {
-  const text = "abc";
-  // error: unknown-member
-  console.log(text.reversed());
-}

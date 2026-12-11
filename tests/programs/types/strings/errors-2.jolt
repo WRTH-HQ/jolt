@@ -1,0 +1,55 @@
+// types #strings: consolidated error checks
+function log(text: string): void {
+  console.log(text);
+}
+
+function casePositionThatMayBeNull() {
+  const text = "key=value";
+  const at = text.indexOf("=");
+  // error: type-mismatch
+  console.log(text.slice(at));
+}
+
+function caseReplacementJoinedIntoPattern() {
+  const text = "a-b";
+  // error: pattern-in-replacement
+  console.log(text.replace("-", "$" + "'"));
+}
+
+function caseReplacementWithPattern() {
+  const text = "a-b";
+  // error: pattern-in-replacement
+  console.log(text.replace("-", "[$&]"));
+}
+
+function caseReplacementWithTwoDollars() {
+  const price = "5 EUR";
+  // error: pattern-in-replacement
+  console.log(price.replaceAll("EUR", "$$"));
+}
+
+function caseSubstring() {
+  const text = "héllo";
+  // error: unknown-member
+  console.log(text.substring(1, 3));
+}
+
+function caseTemplateEscapeForNoCharacter() {
+  const n = 1;
+  // error: invalid-escape
+  console.log(`${n} \xZZ`);
+}
+
+function caseTemplateOfNothing() {
+  // error: no-value
+  console.log(`done: ${log("x")}`);
+}
+
+function caseUnknownMethod() {
+  const text = "abc";
+  // error: unknown-member
+  console.log(text.reversed());
+}
+
+function main() {
+}

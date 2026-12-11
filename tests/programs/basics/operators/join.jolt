@@ -1,9 +1,0 @@
-// basics #operators: `+` with a string on one side joins
-function label(name: string, count: number): string {
-  return name + ": " + count;
-}
-
-function main() {
-  // prints: apples: 3
-  console.log(label("apples", 3));
-}

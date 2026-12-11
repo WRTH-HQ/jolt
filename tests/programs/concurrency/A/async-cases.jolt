@@ -1,0 +1,45 @@
+// concurrency #A: consolidated runtime checks
+type User = { name: string; tags: string[] };
+class Counter {
+  count: number = 0;
+  names: string[] = [];
+
+  async bump(name: string): Promise<number> {
+    await spawn(() => {
+      this.count += 1;
+      this.names.push(name);
+    });
+    return this.count;
+  }
+}
+
+async function caseSpawnAwaitedChangesVariablesInPlace() {
+  const user: User = { name: "ann", tags: [] };
+  let done = 0;
+  await spawn(() => {
+    user.tags.push("in place");
+    done += 1;
+  });
+  const counter = new Counter();
+  await counter.bump("a");
+  // prints: ["in place"] 1 2 ["a", "b"]
+  console.log(user.tags, done, await counter.bump("b"), counter.names);
+}
+
+async function caseSpawnedTaskTakesVariablesAlong() {
+  const user: User = { name: "ann", tags: ["first"] };
+  let count = 1;
+  const tagging = spawn(() => {
+    user.tags.push("moved");
+    count += 1;
+    return user;
+  });
+  const back = await tagging;
+  // prints: { name: "ann", tags: ["first", "moved"] }
+  console.log(back);
+}
+
+async function main() {
+  await caseSpawnAwaitedChangesVariablesInPlace();
+  await caseSpawnedTaskTakesVariablesAlong();
+}

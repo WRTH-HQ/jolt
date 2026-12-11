@@ -1,9 +1,0 @@
-// types #numbers: a variable declared with a search is compared with `-1`
-function main() {
-  const text = "key=value";
-  const at = text.indexOf("=");
-  // error: type-mismatch
-  if (at !== -1) {
-    console.log("found");
-  }
-}

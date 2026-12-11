@@ -1,0 +1,237 @@
+// types #union-types: consolidated runtime checks
+function pick(n: number): string | number | null {
+  return n === 0 ? "zero" : n === 1 ? 1 : null;
+}
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function next(i: number): Shape {
+  return i % 2 === 0
+    ? { kind: "circle", radius: i }
+    : { kind: "square", side: i };
+}
+function maybe(i: number): Shape? {
+  return i === 0 ? null : { kind: "circle", radius: 3 };
+}
+function text(i: number): string | number {
+  return i % 2 === 0 ? "even" : i;
+}
+class Failure {
+  code = 500;
+}
+type Reply = Failure | { kind: "text"; body: string } | { kind: "empty" };
+function describe(reply: Reply): string {
+  if (reply instanceof Failure) {
+    return "failed " + reply.code;
+  }
+  switch (reply.kind) {
+    case "text":
+      return reply.body;
+    case "empty":
+      return "nothing";
+  }
+}
+type Order = "asc" | "desc";
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+function message(error: IoError | ParseError): string {
+  return error.message;
+}
+type Column = { name: string; order: "asc" | "desc" };
+class Circle {
+  radius = 2;
+}
+class Square {
+  side = 3;
+}
+class Dot {
+  at = 0;
+}
+function size(shape: Circle | Square | Dot): number {
+  if (shape instanceof Dot) {
+    return 0;
+  }
+  if (!(shape instanceof Circle)) {
+    return shape.side;
+  }
+  return shape.radius;
+}
+function name(order: Order?): string {
+  switch (order) {
+    case null:
+      return "unsorted";
+    case "asc":
+      return "up";
+    case "desc":
+      return "down";
+  }
+}
+type Named = { name: string };
+function mark(v: Named | string) {
+  if (typeof v === "object") {
+    v.name += "!";
+  }
+}
+function kind(v: Named | string | number): string {
+  return typeof v;
+}
+
+function caseAssignmentInConditionNarrows() {
+  let held: string | number | null = null;
+  for (let i = 0; i < 3; i++) {
+    // prints: string zero
+    // prints: number 1
+    if ((held = pick(i)) !== null) {
+      console.log(typeof held, held);
+    }
+  }
+}
+
+function caseAssignmentInConditionTellingField() {
+  let s: Shape = next(1);
+  let total = 0;
+  let i = 0;
+  while ((s = next(i)).kind === "circle" && i < 6) {
+    total += s.radius;
+    i += 2;
+  }
+  // prints: 6 6
+  console.log(total, i);
+  let o: Shape? = null;
+  if ((o = maybe(1))?.kind === "circle") {
+    // prints: 3
+    console.log(o.radius);
+  }
+}
+
+function caseAssignmentInConditionTypeof() {
+  let x: string | number = 0;
+  for (let i = 0; i < 2; i += 1) {
+    // prints: even
+    // prints: 2
+    if (typeof (x = text(i)) === "string") {
+      const t: string = x;
+      console.log(t);
+    } else {
+      console.log(x + 1);
+    }
+  }
+}
+
+function caseAssignmentNarrows() {
+  let x: string | number = 1;
+  // prints: 2
+  console.log(x + 1);
+  x = "one";
+  // prints: one!
+  console.log(x + "!");
+  x = 10;
+  x += 5;
+  x++;
+  // prints: 16 number
+  console.log(x, typeof x);
+}
+
+function caseClassesBesidePlainObjects() {
+  // prints: failed 500
+  console.log(describe(new Failure()));
+  // prints: hello
+  console.log(describe({ kind: "text", body: "hello" }));
+  // prints: nothing
+  console.log(describe({ kind: "empty" }));
+}
+
+function caseCompared() {
+  const order: Order = "asc";
+  const other: Order = "desc";
+  const text = "asc";
+  // prints: true false true
+  console.log(order === "asc", "desc" === order, order !== other);
+  // prints: true
+  console.log(order === text);
+}
+
+function caseFieldOfEveryClassReadBeforeCheck() {
+  // prints: gone
+  console.log(message(new IoError("gone", 2)));
+}
+
+function caseInObjectField() {
+  let column: Column = { name: "age", order: "asc" };
+  const same: Column = { name: "age", order: "asc" };
+  // prints: age asc true
+  console.log(column.name, column.order, column === same);
+  column.order = "desc";
+  // prints: desc false
+  console.log(column.order, column === same);
+}
+
+function caseInstanceofFalseLeavesTheRest() {
+  // prints: 2 3 0
+  console.log(size(new Circle()), size(new Square()), size(new Dot()));
+}
+
+function caseInstanceofOfSingleClass() {
+  const circle = new Circle();
+  // prints: true
+  console.log(circle instanceof Circle);
+}
+
+function caseMayBeNull() {
+  let order: Order? = null;
+  // prints: null unsorted asc
+  console.log(order, name(order), order ?? "asc");
+  order = "desc";
+  // prints: desc down true
+  console.log(order, name(order), order === "desc");
+}
+
+function caseNumberFitsNumberType() {
+  const small: u8 = 200;
+  const wide: string | number = small;
+  // prints: 200 true
+  console.log(wide, wide === 200);
+  const exact: string | u8 = 255;
+  if (typeof exact === "number") {
+    // prints: 127
+    console.log(exact.div(2));
+  }
+}
+
+function caseObjectBesideStringChanged() {
+  const named: Named | string = { name: "anna" };
+  mark(named);
+  // prints: { name: "anna!" }
+  console.log(named);
+  const text: Named | string = "text";
+  mark(text);
+  // prints: text
+  console.log(text);
+}
+
+function caseObjectBesideStringTypeof() {
+  // prints: object string number
+  console.log(kind({ name: "a" }), kind("a"), kind(1));
+}
+
+function main() {
+  caseAssignmentInConditionNarrows();
+  caseAssignmentInConditionTellingField();
+  caseAssignmentInConditionTypeof();
+  caseAssignmentNarrows();
+  caseClassesBesidePlainObjects();
+  caseCompared();
+  caseFieldOfEveryClassReadBeforeCheck();
+  caseInObjectField();
+  caseInstanceofFalseLeavesTheRest();
+  caseInstanceofOfSingleClass();
+  caseMayBeNull();
+  caseNumberFitsNumberType();
+  caseObjectBesideStringChanged();
+  caseObjectBesideStringTypeof();
+}

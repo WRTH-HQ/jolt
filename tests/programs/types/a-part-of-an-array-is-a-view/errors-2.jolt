@@ -1,0 +1,101 @@
+// types #a-part-of-an-array-is-a-view: consolidated error checks
+type Page = { rows: number[] };
+function load(): number[] {
+  return [1, 2, 3];
+}
+function total(part: View<number>): number {
+  return part.length;
+}
+function big(numbers: number[]): number[] {
+  // error: moved-out-of-borrow
+  return numbers.filter((n) => n > 1);
+}
+
+function caseElementAssigned() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: not-assignable
+  tail[0] = 99;
+  console.log(numbers);
+}
+
+function caseKeptInArray() {
+  const numbers = [1, 2, 3];
+  // error: moved-out-of-borrow
+  const parts = [numbers.slice(1)];
+  console.log(parts.length);
+}
+
+function caseKeptInField() {
+  const numbers = [1, 2, 3];
+  const page: Page = { rows: [] };
+  // error: moved-out-of-borrow
+  page.rows = numbers.slice(1);
+  console.log(page.rows.length);
+}
+
+function caseKeptInLet() {
+  const numbers = [1, 2, 3];
+  // error: moved-out-of-borrow
+  let tail = numbers.slice(1);
+  console.log(tail.length);
+}
+
+function caseLazyElement() {
+  const numbers = [1, 2, 3];
+  const big = numbers.filter((n) => n > 1);
+  // error: unknown-member
+  console.log(big[0]);
+}
+
+function caseLazyFilteredAgain() {
+  const numbers = [1, 2, 3];
+  // error: invalid-operand
+  console.log(numbers.filter((n) => n > 1).filter((n) => n > 2).count());
+}
+
+function caseLazyKeptInLet() {
+  const numbers = [1, 2, 3];
+  // error: moved-out-of-borrow
+  let big = numbers.filter((n) => n > 1);
+  console.log(big.count());
+}
+
+function caseLazyLength() {
+  const numbers = [1, 2, 3];
+  const big = numbers.filter((n) => n > 1);
+  // error: unknown-member
+  console.log(big.length);
+}
+
+function caseLazyOfUnnamedArrayKept() {
+  // error: view-of-unnamed-array
+  const big = load().filter((n) => n > 1);
+  console.log(big.count());
+}
+
+function caseLazyOfUnnamedViewKept() {
+  const numbers = [1, 2, 3];
+  // error: view-of-unnamed-array
+  const big = numbers.slice(1).filter((n) => n > 1);
+  console.log(big.count());
+}
+
+function caseLazyPassed() {
+  const numbers = [1, 2, 3];
+  // error: type-mismatch
+  console.log(total(numbers.filter((n) => n > 1)));
+}
+
+function caseLazyPrinted() {
+  const numbers = [1, 2, 3];
+  // error: invalid-operand
+  console.log(numbers.filter((n) => n > 1));
+}
+
+function caseLazyReturned() {
+  console.log(big([1, 2, 3]));
+}
+
+function main() {
+}

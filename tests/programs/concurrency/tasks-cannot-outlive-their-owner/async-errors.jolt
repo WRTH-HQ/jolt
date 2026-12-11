@@ -1,0 +1,141 @@
+// concurrency #tasks-cannot-outlive-their-owner: consolidated error checks
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+function announce(waiting: Promise<number>, what: string) {
+  console.log(`waiting for ${what}`);
+}
+// error: unused-promise
+async function finished(waiting: Promise<number>, wanted: boolean): Promise<
+  number,
+> {
+  if (wanted) {
+    return await waiting;
+  }
+  return 0;
+}
+async function plusOne(waiting: Promise<number>): Promise<number> {
+  return await waiting + 1;
+}
+
+async function caseArrayOfPromisesNeverAwaited() {
+  // error: unused-promise
+  const tasks = [double(1), double(2)];
+  console.log(tasks.length);
+}
+
+async function caseArrayOfPromisesUsedAfterAwaited() {
+  const tasks = [double(1), double(2)];
+  console.log(await Promise.all(tasks));
+  // error: used-after-move
+  console.log(tasks.length);
+}
+
+async function caseOptionalPromiseAwaitedOnOnePath() {
+  // error: unused-promise
+  const waiting: Promise<number>? = double(1);
+  const wanted = 2;
+  if (waiting !== null) {
+    if (wanted > 1) {
+      console.log(await waiting);
+    }
+  }
+}
+
+async function casePromiseAwaitedInLoop() {
+  const waiting = double(2);
+  let total = 0;
+  do {
+    // error: used-after-move
+    total += await waiting;
+  } while (total < 10);
+  console.log(total);
+}
+
+async function casePromiseAwaitedOnOnePathOnly() {
+  // error: unused-promise
+  const waiting = double(2);
+  let total = 0;
+  if (total === 0) {
+    total += await waiting;
+  }
+  console.log(total);
+}
+
+async function casePromiseAwaitedOnOnePathThenAgain() {
+  const waiting = double(2);
+  let total = 0;
+  if (total === 0) {
+    total += await waiting;
+  }
+  // error: used-after-move
+  total += await waiting;
+  console.log(total);
+}
+
+async function casePromiseAwaitedTwice() {
+  const waiting = double(2);
+  const first = await waiting;
+  // error: used-after-move
+  const second = await waiting;
+  console.log(first + second);
+}
+
+async function casePromiseLeftWhenLoopComesRound() {
+  let total = 0;
+  let turn = 0;
+  while (turn < 3) {
+    // error: unused-promise
+    const waiting = double(turn);
+    turn += 1;
+    if (turn === 2) {
+      continue;
+    }
+    total += await waiting;
+  }
+  console.log(total);
+}
+
+async function casePromiseNamedAndNeverAwaited() {
+  // error: unused-promise
+  const waiting = double(2);
+  console.log("done");
+}
+
+async function casePromiseNotAwaitedBeforeEarlyReturn() {
+  // error: unused-promise
+  const waiting = double(2);
+  let total = 0;
+  if (total === 0) {
+    return;
+  }
+  total += await waiting;
+  console.log(total);
+}
+
+async function casePromiseOnlyLentToCall() {
+  // error: unused-promise
+  announce(double(2), "four");
+}
+
+async function casePromiseParameterAwaitedOnOnePathOnly() {
+  console.log(await finished(double(2), true));
+}
+
+async function casePromiseSecondNameAwaited() {
+  const waiting = double(2);
+  const same = waiting;
+  console.log(await same);
+  // error: used-after-move
+  console.log(await waiting);
+}
+
+async function casePromiseTakenByFunctionThatAwaitsIt() {
+  const waiting = double(2);
+  console.log(await plusOne(waiting));
+  // error: used-after-move
+  console.log(await waiting);
+}
+
+async function main() {
+}

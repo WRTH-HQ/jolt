@@ -1,6 +1,0 @@
-// types #strings: the text `replaceAll` puts in is written with `$$`
-function main() {
-  const price = "5 EUR";
-  // error: pattern-in-replacement
-  console.log(price.replaceAll("EUR", "$$"));
-}

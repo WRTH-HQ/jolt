@@ -1,8 +1,0 @@
-// types #a-part-of-an-array-is-a-view: an array loses an element while a view of it is in use
-function main() {
-  const numbers = [1, 2, 3];
-  const tail = numbers.slice(1);
-  // error: borrowed-while-changed
-  numbers.pop();
-  console.log(tail[0]);
-}

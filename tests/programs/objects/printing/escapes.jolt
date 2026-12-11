@@ -1,9 +1,0 @@
-// objects #printing: what cannot be seen in a string is written as an escape
-function main() {
-  // prints: { lines: "one\ntwo", tab: "a\tb", path: "c:\\dir" }
-  console.log({ lines: "one\ntwo", tab: "a\tb", path: "c:\\dir" });
-  // prints: { bell: "\u{7}", escape: "\u{1b}[0m", letters: "é😀" }
-  console.log({ bell: "\x07", escape: "\x1b[0m", letters: "é😀" });
-  // prints: { back: "a\rb" }
-  console.log({ back: "a\rb" });
-}

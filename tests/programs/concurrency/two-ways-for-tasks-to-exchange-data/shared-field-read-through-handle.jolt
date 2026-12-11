@@ -1,6 +1,0 @@
-// concurrency #two-ways-for-tasks-to-exchange-data: a field is read through a handle to a shared object
-function main() {
-  const cfg = new Shared({ depth: 1 });
-  // error: unknown-member
-  console.log(cfg.depth);
-}

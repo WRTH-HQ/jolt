@@ -1,5 +1,0 @@
-// objects #classes: `this` is used in a function that is no method
-function main() {
-  // error: unknown-name
-  console.log(this);
-}

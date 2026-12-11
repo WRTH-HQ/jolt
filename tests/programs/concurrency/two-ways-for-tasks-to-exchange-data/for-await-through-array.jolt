@@ -1,7 +1,0 @@
-// concurrency #two-ways-for-tasks-to-exchange-data: `for await` goes through something that is no channel
-async function main() {
-  // error: invalid-operand
-  for await (const n of [1, 2]) {
-    console.log(n);
-  }
-}

@@ -1,0 +1,71 @@
+// types #enums: consolidated runtime checks
+enum Level {
+  Low,
+  High = 10,
+}
+enum Step: i8 {
+  Back = -2,
+  On = 3,
+}
+const START = Level.High;
+enum Heat: i8 {
+  Cold = -1,
+  Warm = 5,
+}
+enum Side {
+  Left = "left",
+  Right = "right",
+  Middle = "middle",
+}
+function show(side: Side): string {
+  switch (side) {
+    case Side.Left:
+      return "L";
+    default:
+      return "not L: " + side;
+  }
+}
+function double(n: number): number {
+  return n * 2;
+}
+
+function caseConvertedWithAs() {
+  const level = Level.High;
+  const step = Step.Back;
+  // prints: 10 -2 3 -2
+  console.log(level as u8, step as i64, Step.On as u8, step as number);
+}
+
+function caseModuleConstant() {
+  // prints: 10 true
+  console.log(START, START === Level.High);
+}
+
+function caseStoredAsIntegerDiv() {
+  const heat = Heat.Warm;
+  const ten: i8 = 10;
+  // prints: 2 2 -5
+  console.log(heat.div(2), ten.div(heat), heat.div(Heat.Cold));
+}
+
+function caseSwitchWithDefault() {
+  // prints: L
+  console.log(show(Side.Left));
+  // prints: not L: middle
+  console.log(show(Side.Middle));
+}
+
+function caseUsedAsNumber() {
+  const level = Level.High;
+  const n: number = level;
+  // prints: 10 20 11 -10
+  console.log(n, double(level), level + 1, -level);
+}
+
+function main() {
+  caseConvertedWithAs();
+  caseModuleConstant();
+  caseStoredAsIntegerDiv();
+  caseSwitchWithDefault();
+  caseUsedAsNumber();
+}

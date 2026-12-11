@@ -1,0 +1,85 @@
+// basics #variables: consolidated error checks
+function add(a: number, b: number): number {
+  return a + b;
+}
+
+function caseAssignToConst() {
+  const limit = 10;
+  // error: assign-to-const
+  limit = 20;
+  console.log(limit);
+}
+
+function caseAssignToFunction() {
+  // error: not-assignable
+  add = 3;
+}
+
+function caseConstWithoutValue() {
+  // error: const-without-value
+  const empty;
+}
+
+function caseGivenValueByDoWithContinue() {
+  let value: number;
+  let n = 0;
+  do {
+    n++;
+    if (n > 5) {
+      continue;
+    }
+    value = n;
+  } while (n < 9);
+  // error: used-before-assigned
+  console.log(value);
+  let other: number;
+  do {
+    n++;
+    if (n > 50) {
+      break;
+    }
+    other = n;
+  } while (n < 90);
+  // error: used-before-assigned
+  console.log(other);
+}
+
+function caseGivenValueByWhile() {
+  let last: number;
+  let n = 0;
+  while (n < 3) {
+    last = n;
+    n++;
+  }
+  // error: used-before-assigned
+  console.log(last);
+  let square: number;
+  for (let i = 0; i < 3; i++) {
+    square = i * i;
+  }
+  // error: used-before-assigned
+  console.log(square);
+}
+
+function caseTypeFromValue() {
+  let count = 0;
+  // error: type-mismatch
+  count = "many";
+  console.log(count);
+}
+
+function caseWithoutTypeOrValue() {
+  // error: variable-needs-type
+  let later;
+  let count: number;
+  count = 1;
+}
+
+function caseWrittenType() {
+  // error: type-mismatch
+  const size: number = "big";
+  console.log(size);
+}
+
+function main() {
+}

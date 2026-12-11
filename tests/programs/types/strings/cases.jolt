@@ -1,0 +1,241 @@
+// types #strings: consolidated runtime checks
+function widest(count: number): string {
+  let text = "";
+  for (let round = 0; round < count; round += 1) {
+    text += "aé😀";
+  }
+  let found = "";
+  for (const character of text) {
+    if (character.byteLength > found.byteLength) {
+      found = character;
+    }
+  }
+  return found;
+}
+function second(count: number): string {
+  const text = "é".repeat(count) + "!";
+  return text.charAt(text.next(text.start)) + text.last(1);
+}
+function shout(text: string): string {
+  return text + "!";
+}
+function first(a: string, b: string): string {
+  const both = a + b;
+  if (both === "") {
+    return "nothing";
+  }
+  if (a === "") {
+    const only = "only " + b;
+    return only;
+  }
+  return a;
+}
+function ignore(text: string): void {
+  const copy = text;
+  let other = copy + copy;
+  other = text;
+}
+type Tag = { label: string; note: string? };
+function make(n: i32): Tag {
+  return { label: "tag " + n, note: "note " + n };
+}
+function relabel(tag: Tag): string {
+  tag.label = "new " + tag.label;
+  tag.note = null;
+  return tag.label;
+}
+function count(n: number) {
+  if (n > 0) {
+    count(n - 1);
+  }
+  return "at " + n;
+}
+
+function caseByteLength() {
+  // prints: 5 6 4 0
+  console.log(
+    "hello".byteLength,
+    "héllo".byteLength,
+    "😀".byteLength,
+    "".byteLength,
+  );
+}
+
+function caseCharAt() {
+  const text = "h😀";
+  const second = text.next(text.start);
+  // prints: h 😀 []
+  console.log(
+    text.charAt(text.start),
+    text.charAt(second),
+    "[" + text.charAt(text.end) + "]",
+  );
+}
+
+function caseCharacterOutlivesItsString() {
+  const character = widest(2);
+  // prints: 😀 4
+  console.log(character, character.byteLength);
+  // prints: é!
+  console.log(second(3));
+}
+
+function caseCloneOfPart() {
+  const text = "name: Ada Lovelace";
+  const colon = text.indexOf(":");
+  if (colon !== null) {
+    const name = text.slice(text.next(colon)).trim();
+    const own = name.clone();
+    // prints: Ada Lovelace true 12
+    console.log(own, own === name, own.byteLength);
+  }
+  const whole = text.clone();
+  // prints: true
+  console.log(whole === text);
+}
+
+function caseCopied() {
+  const a = "hello";
+  const b = a;
+  // prints: hello hello
+  console.log(a, b);
+}
+
+function caseEscapePair() {
+  // prints: 😀 é😀!
+  console.log("😀 é😀!");
+}
+
+function caseEscapeZero() {
+  // prints: true
+  console.log("a\0b" === "a\x00b");
+}
+
+function caseEscapes() {
+  // prints: a "b" 'c' \ A é 😀
+  console.log("a \"b\" 'c' \\ \x41 \u00e9 \u{1F600}");
+  // prints: one
+  // prints: two
+  console.log('one\ntwo');
+}
+
+function caseFirstAndLast() {
+  const text = "héllo wörld";
+  // prints: hél örld
+  console.log(text.first(3), text.last(4));
+  // prints: [] [] héllo wörld
+  console.log(
+    "[" + text.first(0) + "]",
+    "[" + text.last(0) + "]",
+    text.first(50),
+  );
+}
+
+function caseForOfCharacters() {
+  let count = 0;
+  for (const ch of "h€😀l") {
+    count += 1;
+    if (ch === "l") {
+      continue;
+    }
+    // prints: h 1
+    // prints: € 3
+    // prints: 😀 4
+    console.log(ch, ch.byteLength);
+  }
+  // prints: 4
+  console.log(count);
+}
+
+function caseForOfStringGivenAnother() {
+  let text = "abc";
+  for (const ch of text) {
+    text += ch.toUpperCase();
+  }
+  // prints: abcABC
+  console.log(text);
+}
+
+function caseFreedAcrossCalls() {
+  const word = "hey" + 1;
+  // prints: hey1! hey1
+  console.log(shout(word), word);
+  // prints: hey1!!!
+  console.log(shout(shout(shout(word))));
+  shout(word);
+  ignore(word);
+  ignore("plain");
+  // prints: nothing
+  console.log(first("", ""));
+  // prints: only hey1
+  console.log(first("", word));
+  // prints: hey1x
+  console.log(first(word + "x", word));
+}
+
+function caseFreedAfterCallChangesTemporary() {
+  // prints: new tag 1
+  console.log(relabel(make(1)));
+  // prints: new made here
+  console.log(relabel({ label: "made " + "here", note: null }));
+}
+
+function caseFreedInLoops() {
+  let all = "";
+  for (let label = "n" + 0; label !== "n0xxxx"; label += "x") {
+    const line = `<${label}>`;
+    if (line === "<n0x>") {
+      continue;
+    }
+    all += line;
+    if (line === "<n0xxx>") {
+      break;
+    }
+    const tail = line + line;
+    all += tail === "" ? "" : ",";
+  }
+  // prints: <n0>,<n0xx>,<n0xxx>
+  console.log(all);
+  let count = 0;
+  let stars = "";
+  while (true) {
+    const next = stars + "*";
+    count++;
+    if (count > 3) {
+      break;
+    }
+    stars = next;
+  }
+  // prints: ***
+  console.log(stars);
+  do {
+    const shorter = "-" + stars;
+    stars = shorter + count;
+    count--;
+  } while (count > 2);
+  // prints: --***43
+  console.log(stars);
+}
+
+function caseFreedWhenCallUnused() {
+  // prints: at 2
+  console.log(count(2));
+}
+
+function main() {
+  caseByteLength();
+  caseCharAt();
+  caseCharacterOutlivesItsString();
+  caseCloneOfPart();
+  caseCopied();
+  caseEscapePair();
+  caseEscapeZero();
+  caseEscapes();
+  caseFirstAndLast();
+  caseForOfCharacters();
+  caseForOfStringGivenAnother();
+  caseFreedAcrossCalls();
+  caseFreedAfterCallChangesTemporary();
+  caseFreedInLoops();
+  caseFreedWhenCallUnused();
+}

@@ -1,6 +1,0 @@
-// concurrency #two-ways-for-tasks-to-exchange-data: a channel is printed
-async function main() {
-  const words = new Channel<string>(1);
-  // error: invalid-operand
-  console.log(words);
-}

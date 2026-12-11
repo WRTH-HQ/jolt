@@ -1,0 +1,26 @@
+// errors #returning-a-result: consolidated error checks
+function parse(text: string): Result<number, string> {
+  // error: type-mismatch
+  return Ok(text);
+}
+function check(): Result<void, string> {
+  // error: wrong-argument-count
+  return Ok(1);
+}
+
+function caseOkOfWrongType() {
+  console.log(parse("a") catch 0);
+}
+
+function caseOkWithNoType() {
+  // error: result-type-needed
+  const made = Ok(1);
+  console.log(made.ok);
+}
+
+function caseOkWithValueForVoid() {
+  check() catch {};
+}
+
+function main() {
+}

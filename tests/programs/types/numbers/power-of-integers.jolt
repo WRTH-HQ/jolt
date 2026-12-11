@@ -1,9 +1,0 @@
-// types #numbers: `**` on two integers gives an integer
-function main() {
-  const base: i32 = 2;
-  const small: u8 = 2;
-  const minus: i8 = -2;
-  const power: i32 = base ** 10;
-  // prints: 1024 128 -128 1 2147483648
-  console.log(power, small ** 7, minus ** 7, base ** 0, (base as i64) ** 31);
-}

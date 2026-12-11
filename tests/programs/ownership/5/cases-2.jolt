@@ -1,0 +1,83 @@
+// ownership #5: consolidated runtime checks
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+function latest(cache: Cache): User? {
+  return cache.latest;
+}
+function birthday(user: User): void {
+  user.age += 1;
+}
+class Team {
+  lead: User;
+  size = 1;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  count(): number {
+    return this.size;
+  }
+
+  leader(): User {
+    return this.lead;
+  }
+
+  replace(lead: User): void {
+    this.lead = lead;
+  }
+}
+type Account = { balance: number };
+type Bank = { checking: Account };
+function total(first: Account, second: Account): number {
+  return first.balance + second.balance;
+}
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function grow(s: Shape) {
+  if (s.kind === "circle") {
+    s.radius += 1;
+  }
+}
+
+function caseNarrowingKeptAtChangeThroughResultName() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user = latest(cache);
+  if (user !== null) {
+    birthday(user);
+    user.name = "grace";
+    // prints: grace 37
+    console.log(user.name, user.age);
+  }
+}
+
+function caseReadingMethodCalledWhileBorrowed() {
+  const team = new Team({ name: "Ann", age: 3 });
+  const lead = team.leader();
+  const size = team.count();
+  // prints: Ann 1
+  console.log(lead.name, size);
+}
+
+function caseTwoNamesPassedRead() {
+  const bank: Bank = { checking: { balance: 10 } };
+  const b = bank.checking;
+  // prints: 20
+  console.log(total(bank.checking, b));
+}
+
+function caseUnionNarrowingKeptWhenLent() {
+  const s: Shape = { kind: "circle", radius: 1 };
+  grow(s);
+  // prints: 2
+  console.log(s.radius);
+}
+
+function main() {
+  caseNarrowingKeptAtChangeThroughResultName();
+  caseReadingMethodCalledWhileBorrowed();
+  caseTwoNamesPassedRead();
+  caseUnionNarrowingKeptWhenLent();
+}

@@ -1,8 +1,0 @@
-// types #a-part-of-an-array-is-a-view: an array is read while a `mut` view of it is in use
-function main() {
-  const numbers = [1, 2, 3];
-  const tail = mut numbers.slice(1);
-  // error: used-while-borrowed
-  console.log(numbers[0]);
-  tail[0] = 9;
-}

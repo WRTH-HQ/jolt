@@ -1,9 +1,0 @@
-// objects #equality: objects that hold an array are equal when the arrays are
-type User = { name: string; tags: string[] };
-
-function main() {
-  const ann: User = { name: "ann", tags: ["new", "paid"] };
-  const same = ann.clone();
-  // prints: true false
-  console.log(ann === same, ann === { name: "ann", tags: ["new"] });
-}

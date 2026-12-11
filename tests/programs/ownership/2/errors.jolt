@@ -1,0 +1,171 @@
+// ownership #2: consolidated error checks
+type User = { name: string; age: number };
+class Team {
+  lead: User;
+  size = 1;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  count(): number {
+    return this.size;
+  }
+
+  leader(): User {
+    return this.lead;
+  }
+
+  replace(lead: User): void {
+    this.lead = lead;
+  }
+}
+type Pair = { first: User; second: User };
+type Cache = { latest: User };
+function store(cache: Cache, ready: boolean): void {
+  const draft: User = { name: "grace", age: 45 };
+  if (ready) {
+    cache.latest = draft;
+  } else {
+    console.log(draft.name);
+  }
+  // error: used-after-move
+  console.log(draft.name);
+}
+function show(own user: User): void {
+  console.log(user.name);
+}
+function forward(mut user: User): void {
+  // error: moved-out-of-borrow
+  show(user);
+}
+function remember(cache: Cache, user: User): void {
+  const kept = user;
+  cache.latest = kept;
+}
+type Order = { id: number; customer: User };
+function adopt(cache: Cache, order: Order): void {
+  cache.latest = order.customer;
+}
+function copyAge(to: User, from: User): void {
+  to.age = from.age;
+}
+
+function caseConstructorKeepsArgument() {
+  const ann: User = { name: "Ann", age: 3 };
+  const team = new Team(ann);
+  // error: used-after-move
+  console.log(ann.name, team.count());
+}
+
+function caseFieldMovedWithinObject() {
+  const pair: Pair = {
+    first: { name: "ada", age: 36 },
+    second: { name: "grace", age: 45 },
+  };
+  // error: used-after-move
+  pair.first = pair.second;
+  pair.first = pair.second.clone();
+}
+
+function caseMethodKeepsArgument() {
+  const team = new Team({ name: "Ann", age: 3 });
+  const bea: User = { name: "Bea", age: 4 };
+  team.replace(bea);
+  // error: used-after-move
+  console.log(bea.name);
+}
+
+function caseMovedInBranch() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  store(cache, true);
+}
+
+function caseMovedInLoop() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  for (let i = 0; i < 2; i += 1) {
+    // error: used-after-move
+    cache.latest = user;
+  }
+}
+
+function caseMutParameterPassedToKeeper() {
+  forward({ name: "ada", age: 36 });
+}
+
+function caseOwnParameterTakesArgument() {
+  const ada: User = { name: "ada", age: 36 };
+  show(ada);
+  // error: used-after-move
+  console.log(ada.name);
+}
+
+function caseParameterKeptThroughSecondName() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  remember(cache, user);
+  // error: used-after-move
+  console.log(user.name);
+}
+
+function casePartKeptKeepsParameter() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const order: Order = { id: 7, customer: { name: "grace", age: 45 } };
+  adopt(cache, order);
+  // error: used-after-move
+  console.log(order.id);
+}
+
+function casePartMovedUsesUpWhole() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const order: Order = { id: 7, customer: { name: "grace", age: 45 } };
+  cache.latest = order.customer;
+  // error: used-after-move
+  console.log(order.id);
+}
+
+function casePickedObjectPassedWithOneSide() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  // error: passed-twice
+  copyAge(ada.age > grace.age ? ada : grace, ada);
+}
+
+function caseSecondNameMovedInLoop() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  for (let turn = 0; turn < 2; turn++) {
+    // error: used-after-move
+    const same = user;
+    cache.latest = same;
+  }
+}
+
+function caseSecondNameOfPartKeptUsesUpWhole() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const order: Order = { id: 7, customer: { name: "grace", age: 45 } };
+  const customer = order.customer;
+  cache.latest = customer;
+  // error: used-after-move
+  console.log(order.id);
+}
+
+function caseUsedAfterMovedIntoField() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  cache.latest = user;
+  // error: used-after-move
+  console.log(user.name);
+}
+
+function caseUsedAfterMovedIntoObject() {
+  const user: User = { name: "grace", age: 45 };
+  const cache: Cache = { latest: user };
+  // error: used-after-move
+  user.age += 1;
+  console.log(cache.latest.age);
+}
+
+function main() {
+}

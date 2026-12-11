@@ -1,0 +1,21 @@
+// concurrency #keeping-a-changing-set-of-tasks: consolidated error checks
+async function count(): Promise<number> {
+  return 1;
+}
+
+async function caseGroupGivenSecondName() {
+  const tasks = new TaskGroup();
+  // error: not-built-yet
+  const other = tasks;
+  await tasks.join();
+}
+
+async function caseTaskThatGivesAValueAdded() {
+  const tasks = new TaskGroup();
+  // error: type-mismatch
+  tasks.add(count());
+  await tasks.join();
+}
+
+async function main() {
+}

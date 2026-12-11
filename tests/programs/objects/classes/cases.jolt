@@ -1,0 +1,176 @@
+// objects #classes: consolidated runtime checks
+class Counter {
+  private count = 0;
+  readonly label: string;
+
+  constructor(label: string) {
+    this.label = label + "!";
+  }
+
+  value(): number {
+    return this.count;
+  }
+
+  bump(by: number): void {
+    this.count += by;
+  }
+}
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+function work(): void {
+  const first = new Temp("first");
+  const second = new Temp("second");
+  console.log(first.path, second.path);
+}
+function make(name: string): Temp {
+  const temp = new Temp(name);
+  console.log("made", temp.path);
+  return temp;
+}
+class Holder {
+  constructor(public temp: Temp) {}
+}
+class Session {
+  log: Temp = new Temp("log");
+  data: Temp;
+
+  constructor(name: string) {
+    this.data = new Temp(name);
+  }
+
+  [Symbol.dispose](): void {
+    console.log("session over");
+  }
+}
+class Shelf {
+  held: Temp? = null;
+}
+function keep(shelf: Shelf, temp: Temp): void {
+  shelf.held = temp;
+}
+function run(kept: boolean): void {
+  const temp = new Temp(kept ? "kept" : "left");
+  const shelf = new Shelf();
+  if (kept) {
+    keep(shelf, temp);
+  }
+  console.log("end", kept);
+}
+
+function caseClassWithConstructorAndMethods() {
+  const clicks = new Counter("clicks");
+  clicks.bump(2);
+  clicks.bump(3);
+  // prints: clicks! 5
+  console.log(clicks.label, clicks.value());
+}
+
+function caseCleanupAtEndOfBlock() {
+  const outer = new Temp("outer");
+  if (outer.path === "outer") {
+    const inner = new Temp("inner");
+    // prints: in the block inner
+    console.log("in the block", inner.path);
+    // prints: removed inner
+  }
+  // prints: after the block
+  console.log("after the block");
+  // prints: removed outer
+}
+
+function caseCleanupInLoop() {
+  for (let i = 0; i < 4; i++) {
+    const temp = new Temp("round " + i);
+    if (i === 1) {
+      continue;
+    }
+    if (i === 2) {
+      break;
+    }
+    console.log("used", temp.path);
+  }
+  // prints: used round 0
+  // prints: removed round 0
+  // prints: removed round 1
+  // prints: removed round 2
+  // prints: done
+  console.log("done");
+}
+
+function caseCleanupLastDeclaredFirst() {
+  // prints: first second
+  // prints: removed second
+  // prints: removed first
+  work();
+}
+
+function caseCleanupNotForReturnedObject() {
+  const temp = make("returned");
+  // prints: made returned
+  // prints: in main returned
+  console.log("in main", temp.path);
+  // prints: removed returned
+}
+
+function caseCleanupOfFieldFromParameter() {
+  const temp = new Temp("held");
+  const holder = new Holder(temp);
+  // prints: held
+  console.log(holder.temp.path);
+  // prints: removed held
+}
+
+function caseCleanupOfField() {
+  const session = new Session("data");
+  // prints: log data
+  console.log(session.log.path, session.data.path);
+  // prints: session over
+  // prints: removed log
+  // prints: removed data
+}
+
+function caseCleanupOfMovedObject() {
+  let first = new Temp("one");
+  let second = first;
+  first = new Temp("two");
+  // prints: one two
+  console.log(second.path, first.path);
+  // prints: removed one
+  // prints: removed two
+}
+
+function caseCleanupOfObjectKeptByFunction() {
+  const temp = new Temp("kept");
+  const shelf = new Shelf();
+  keep(shelf, temp);
+  // prints: on the shelf
+  console.log("on the shelf");
+  // prints: removed kept
+}
+
+function caseCleanupOfObjectMovedOnOnePath() {
+  // prints: end true
+  // prints: removed kept
+  run(true);
+  // prints: end false
+  // prints: removed left
+  run(false);
+}
+
+function main() {
+  caseClassWithConstructorAndMethods();
+  caseCleanupAtEndOfBlock();
+  caseCleanupInLoop();
+  caseCleanupLastDeclaredFirst();
+  caseCleanupNotForReturnedObject();
+  caseCleanupOfFieldFromParameter();
+  caseCleanupOfField();
+  caseCleanupOfMovedObject();
+  caseCleanupOfObjectKeptByFunction();
+  caseCleanupOfObjectMovedOnOnePath();
+}

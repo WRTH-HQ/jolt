@@ -1,0 +1,101 @@
+// projects #modules: consolidated runtime checks
+function sum(upTo: number): number {
+  let total = 0;
+  for (let i = 1; i <= upTo; i++) {
+    total += i;
+  }
+  return total;
+}
+const TOTAL = sum(100);
+const WIDTH = 4;
+const HEIGHT: u8 = 3;
+const AREA = WIDTH * HEIGHT;
+const WIDE = WIDTH > HEIGHT && AREA > 10;
+const MASK: u32 = 1 << 4 | 0x0f;
+const BELOW = -(HEIGHT as i16);
+const SHOWN: number? = WIDE ? AREA : null;
+function fib(n: i32): i32 {
+  if (n < 2) {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+const TWENTIETH: i32 = fib(20);
+function repeat(text: string, times: number): string {
+  let out = "";
+  let left = times;
+  while (left > 0) {
+    out += text;
+    left -= 1;
+  }
+  return out;
+}
+const LINE = repeat("=-", 3) + "=";
+type Order = "asc" | "desc";
+const DEFAULT: Order = "asc";
+const NAME = "jolt";
+const MAJOR = 3;
+const TITLE = NAME + " v" + MAJOR + "." + 1.5;
+const BANNER = `<${TITLE}>`;
+function area(): number {
+  return WIDTH * HEIGHT;
+}
+
+function caseConstantFromCall() {
+  // prints: 5050
+  console.log(TOTAL);
+}
+
+function caseConstantFromConstants() {
+  // prints: 12 true 31 -3 12
+  console.log(AREA, WIDE, MASK, BELOW, SHOWN);
+  if (SHOWN !== null) {
+    // prints: 24
+    console.log(SHOWN * 2);
+  }
+}
+
+function caseConstantFromRecursiveCall() {
+  // prints: 6765
+  console.log(TWENTIETH);
+}
+
+function caseConstantFromStringFunction() {
+  // prints: =-=-=-=
+  console.log(LINE);
+}
+
+function caseConstantInSwitch() {
+  switch (DEFAULT) {
+    case "asc":
+      // prints: up
+      console.log("up");
+      break;
+    case "desc":
+      console.log("down");
+  }
+}
+
+function caseConstantJoinsStrings() {
+  // prints: jolt v3.1.5 <jolt v3.1.5>
+  console.log(TITLE, BANNER);
+}
+
+function caseConstantUsedAbove() {
+  // prints: 12
+  console.log(area());
+  let level: u8 = HEIGHT;
+  level += HEIGHT;
+  // prints: 6
+  console.log(level);
+}
+
+function main() {
+  caseConstantFromCall();
+  caseConstantFromConstants();
+  caseConstantFromRecursiveCall();
+  caseConstantFromStringFunction();
+  caseConstantInSwitch();
+  caseConstantJoinsStrings();
+  caseConstantUsedAbove();
+}

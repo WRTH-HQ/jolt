@@ -1,9 +1,0 @@
-// concurrency #starting-tasks: `spawn` with a function that returns a promise gives no promise of a promise
-async function double(n: number): Promise<number> {
-  return n * 2;
-}
-
-async function main() {
-  const worker: Promise<number> = spawn(() => double(2));
-  console.log(await worker);
-}

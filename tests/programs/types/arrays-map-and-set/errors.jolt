@@ -1,0 +1,57 @@
+// types #arrays-map-and-set: consolidated error checks
+type User = { name: string; home: { city: string } };
+
+function caseAddInLoopOverValues() {
+  const seen = new Set<number>();
+  seen.add(1);
+  for (const n of seen.values()) {
+    // error: borrowed-while-changed
+    seen.add(n + 1);
+  }
+  console.log(seen.size);
+}
+
+function caseArrayMovesToLet() {
+  const numbers = [1, 2];
+  let moved = numbers;
+  moved.push(3);
+  // error: used-after-move
+  console.log(numbers);
+}
+
+function caseArrayWrittenWhileBorrowed() {
+  const ann: User = { name: "ann", home: { city: "oslo" } };
+  const home = ann.home;
+  // error: moved-while-borrowed
+  const users = [ann];
+  console.log(home.city, users.length);
+}
+
+function caseArrayWrittenWithNamedArray() {
+  const words = ["a", "b"];
+  const lists = [words, ["c"]];
+  // error: used-after-move
+  console.log(words.length, lists.length);
+}
+
+function caseDeleteInLoopOverKeys() {
+  const scores = new Map<string, number>();
+  scores.set("ann", 3);
+  for (const name of scores.keys()) {
+    // error: borrowed-while-changed
+    scores.delete(name);
+  }
+  console.log(scores.size);
+}
+
+function caseForEachChangesItsArray() {
+  const numbers = [1, 2, 3];
+  // error: passed-twice
+  numbers.forEach((n) => {
+    numbers.push(n);
+  });
+  console.log(numbers.length);
+}
+
+function main() {
+}

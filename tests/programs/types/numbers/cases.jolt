@@ -1,0 +1,231 @@
+// types #numbers: consolidated runtime checks
+function half(value: f32): f32 {
+  return value * 0.5;
+}
+type Sample = { left: f32; right: f32 };
+function mix(sample: Sample, gain: f32): f32 {
+  return (sample.left + sample.right) / 2 * gain;
+}
+
+function caseAsDecidesNothing() {
+  let a = 100;
+  let b = 200;
+  // prints: 50
+  console.log((a - b + 150) as u8);
+  let total = 0;
+  const shown = total as i32;
+  total = total + 0.5;
+  // prints: 0 0.5
+  console.log(shown, total);
+}
+
+function caseAsText() {
+  // prints: 0.30000000000000004 0.3333333333333333 100 -1.5
+  console.log(0.1 + 0.2, 1 / 3, 100, -1.5);
+  // prints: 100000000000000000000 1e+21 0.000001 1e-7
+  console.log(1e20, 1e21, 0.000001, 0.0000001);
+}
+
+function caseAsThenLess() {
+  const small: u8 = 5;
+  const count: i32 = 6;
+  // prints: true false
+  console.log(small as i32 < count, count as u8 < small);
+}
+
+function caseAs() {
+  const count: i32 = 300;
+  const ratio = 41.0;
+  const big: u64 = 18446744073709551615;
+  const lowest: i64 = -9223372036854775808;
+  // prints: 300 300 41 57 255 -1
+  console.log(count as i64, count as u16, ratio as u8, (count / 6) as i32 + 7, 255 as u8, -1.0 as i8);
+  // prints: 18446744073709552000 -9223372036854775808 9007199254740992
+  console.log(big as number, lowest as number as i64, 9007199254740992.0 as u64);
+}
+
+function caseAskedAboutNumber() {
+  // prints: true false
+  console.log(Number.isNaN(0 / 0), Number.isNaN(1));
+  // prints: false false true
+  console.log(Number.isFinite(1 / 0), Number.isFinite(Number.NaN), Number.isFinite(5));
+  // prints: true false false
+  console.log(
+    Number.isInteger(5),
+    Number.isInteger(5.5),
+    Number.isInteger(Number.POSITIVE_INFINITY),
+  );
+}
+
+function caseDiv() {
+  const lo: isize = 3;
+  const hi: isize = 8;
+  const mid = (lo + hi).div(2);
+  const count: i32 = -7;
+  const small: u8 = 200;
+  // prints: 5 -3 3 66 2 -2
+  console.log(mid, count.div(2), count.div(-2), small.div(3), 5.div(2), (-5).div(2));
+}
+
+function caseDivisionByZero() {
+  // prints: Infinity -Infinity NaN
+  console.log(1 / 0, -1 / 0, 0 / 0);
+}
+
+function caseDivisionOfIntegers() {
+  const done: i32 = 1;
+  const all: i32 = 2;
+  const ratio = done / all;
+  const share: number = done / all;
+  // prints: 0.5 0.5 Infinity 2.5
+  console.log(ratio, share, done / 0, 5 / all);
+}
+
+function caseDivision() {
+  // prints: 2.5
+  console.log(10 / 4);
+}
+
+function caseF32AsText() {
+  const tenth: f32 = 0.1;
+  // prints: 0.1
+  console.log(tenth);
+  // prints: 0.3
+  console.log(tenth + 0.2);
+  // prints: a tenth is 0.1
+  console.log(`a tenth is ${tenth}`);
+  // prints: 0.1!
+  console.log(tenth + "!");
+  const low: f32 = -0.000001;
+  // prints: -0.000001
+  console.log(low);
+  const small: f32 = 1e-7;
+  // prints: 1e-7
+  console.log(small);
+  const large: f32 = 1e21;
+  // prints: 1e+21
+  console.log(large);
+}
+
+function caseF32As() {
+  const count = 16777217;
+  // prints: 16777216
+  console.log(count as f32);
+  const big: i64 = 9007199254740993;
+  // prints: 9007199000000000
+  console.log(big as f32);
+  const large = 1e39;
+  // prints: Infinity
+  console.log(large as f32);
+  const exact = 0.1;
+  const back = (exact * 3) as f32;
+  // prints: 0.3
+  console.log(back);
+  const half: f32 = 2.5;
+  // prints: 5
+  console.log((half * 2) as i32);
+}
+
+function caseF32Literal() {
+  const low: f32 = -1.5;
+  // prints: -1.5
+  console.log(low);
+  // prints: -0.75
+  console.log(half(low));
+  // prints: 0.25
+  console.log(half(0.5));
+  let count = 5;
+  const same: f32 = count;
+  count++;
+  // prints: 6 5
+  console.log(count, same);
+  const maybe: f32? = null;
+  // prints: 0.1
+  console.log(maybe ?? 0.1);
+  const id: f32 | string = 0.1;
+  // prints: 0.1 number
+  console.log(id, typeof id);
+}
+
+function caseF32ToNumber() {
+  const tenth: f32 = 0.1;
+  const wide: number = tenth;
+  // prints: 0.10000000149011612
+  console.log(wide);
+  const half = 0.5;
+  // prints: 0.6000000014901161
+  console.log(tenth + half);
+  // prints: true
+  console.log(tenth < half);
+  const third: f32 = 1;
+  // prints: 0.4333333447575569
+  console.log(third / 3 + wide);
+}
+
+function caseF32() {
+  let x: f32 = 1;
+  x += 0.5;
+  x /= 2;
+  x++;
+  // prints: 1.75
+  console.log(x);
+  // prints: -1.75 3.0625 0.75
+  console.log(-x, x ** 2, x % 1);
+  // prints: true true false
+  console.log(x > 1, x === 1.75, x !== 1.75);
+  const one: f32 = 1;
+  // prints: 0.33333334
+  console.log(one / 3);
+  const sample: Sample = { left: 0.25, right: 0.75 };
+  // prints: 1.5
+  console.log(mix(sample, 3));
+  const zero: f32 = 0;
+  // prints: Infinity -Infinity NaN
+  console.log(one / zero, -one / zero, zero / zero);
+}
+
+function caseIntegerComparison() {
+  const big: u8 = 200;
+  const small: u8 = 100;
+  const below: i8 = -100;
+  // prints: true false true true false
+  console.log(big > small, big < small, below < 100, big !== small, big === small);
+}
+
+function caseIntegerTypes() {
+  const a: i8 = -128;
+  const b: i16 = 32767;
+  const c: i32 = -2147483648;
+  const d: i64 = 9223372036854775807;
+  const e: u8 = 255;
+  const f: u16 = 65535;
+  const g: u32 = 4294967295;
+  const h: u64 = 18446744073709551615;
+  const i: isize = -9223372036854775808;
+  const j: usize = 18446744073709551615;
+  // prints: -128 32767 -2147483648 9223372036854775807
+  console.log(a, b, c, d);
+  // prints: 255 65535 4294967295 18446744073709551615
+  console.log(e, f, g, h);
+  // prints: -9223372036854775808 18446744073709551615
+  console.log(i, j);
+}
+
+function main() {
+  caseAsDecidesNothing();
+  caseAsText();
+  caseAsThenLess();
+  caseAs();
+  caseAskedAboutNumber();
+  caseDiv();
+  caseDivisionByZero();
+  caseDivisionOfIntegers();
+  caseDivision();
+  caseF32AsText();
+  caseF32As();
+  caseF32Literal();
+  caseF32ToNumber();
+  caseF32();
+  caseIntegerComparison();
+  caseIntegerTypes();
+}

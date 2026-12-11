@@ -1,7 +1,0 @@
-// types #strings: `toUpperCase` and `toLowerCase` change the case of every character
-function main() {
-  // prints: HÉLLO héllo
-  console.log("Héllo".toUpperCase(), "HÉllo".toLowerCase());
-  // prints: STRASSE όσος
-  console.log("straße".toUpperCase(), "ΌΣΟΣ".toLowerCase());
-}

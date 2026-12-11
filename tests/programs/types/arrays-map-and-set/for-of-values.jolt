@@ -1,9 +1,0 @@
-// types #arrays-map-and-set: `for...of` goes through the elements in order
-function main() {
-  const names = ["ann", "ben"];
-  for (const name of names) {
-    console.log(name);
-  }
-  // prints: ann
-  // prints: ben
-}

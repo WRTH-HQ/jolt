@@ -1,0 +1,30 @@
+// objects #equality: consolidated error checks
+type User = { name: string; nick: string? };
+type Point = { x: i32; y: i32 };
+type Shape = { kind: "circle"; r: u8 } | { kind: "square"; side: u8 };
+
+function caseArrayOfFunctions() {
+  const steps = [() => 1, () => 2];
+  // error: invalid-operand
+  console.log(steps === steps);
+}
+
+function caseLiteralLeavesOutField() {
+  const u: User = { name: "ada" };
+  // error: type-mismatch
+  console.log(u === { nick: "a" });
+}
+
+function caseLiteralWithOtherFields() {
+  const p: Point = { x: 1, y: 2 };
+  // error: type-mismatch
+  console.log(p === { x: 1, y: "two" });
+  // error: type-mismatch
+  console.log(p === { x: 1, z: 2 });
+  const s: Shape = { kind: "square", side: 2 };
+  // error: type-mismatch
+  console.log(s === { kind: "oval", r: 2 });
+}
+
+function main() {
+}

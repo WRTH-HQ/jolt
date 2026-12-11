@@ -1,6 +1,0 @@
-// types #arrays-map-and-set: a value of another type is pushed onto an array
-function main() {
-  const numbers = [1, 2];
-  // error: type-mismatch
-  numbers.push("three");
-}

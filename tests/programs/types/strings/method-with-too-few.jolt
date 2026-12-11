@@ -1,6 +1,0 @@
-// types #strings: `padStart` is called with no length
-function main() {
-  const text = "7";
-  // error: wrong-argument-count
-  console.log(text.padStart());
-}

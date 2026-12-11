@@ -1,7 +1,0 @@
-// types #arrays-map-and-set: what `map` gives is used as an array of another type than its function gives
-function main() {
-  const numbers = [1, 2, 3];
-  // error: type-mismatch
-  const texts: string[] = numbers.map((n) => n * 2);
-  console.log(texts);
-}

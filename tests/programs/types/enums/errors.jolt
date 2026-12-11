@@ -1,0 +1,60 @@
+// types #enums: consolidated error checks
+enum Level: u8 {
+  Low,
+  High,
+}
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+function caseChangedWithAssignmentOperator() {
+  let level = Level.Low;
+  // error: invalid-operand
+  level += 1;
+}
+
+function caseComparedWithString() {
+  const side = Side.Left;
+  const text = "left";
+  // error: type-mismatch
+  console.log(side === "left");
+  // error: type-mismatch
+  console.log(side !== text);
+}
+
+function caseNumberConvertedToEnum() {
+  const raw: u8 = 1;
+  // error: invalid-conversion
+  const level = raw as Level;
+}
+
+function caseStoredAsIntegerComparedWithInteger() {
+  const raw: u8 = 1;
+  // error: type-mismatch
+  console.log(Level.High === raw);
+}
+
+function caseStoredNotGivenToNarrower() {
+  // error: type-mismatch
+  const level: i8 = Level.High;
+}
+
+function caseStoredNumberIsNoMember() {
+  const raw: u8 = 1;
+  // error: type-mismatch
+  const level: Level = raw;
+}
+
+function caseStringIsNoMember() {
+  // error: type-mismatch
+  const side: Side = "left";
+}
+
+function caseStringMemberConvertedWithAs() {
+  // error: invalid-conversion
+  console.log(Side.Left as number);
+}
+
+function main() {
+}

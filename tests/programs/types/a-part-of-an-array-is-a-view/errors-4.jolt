@@ -1,0 +1,125 @@
+// types #a-part-of-an-array-is-a-view: consolidated error checks
+function copy(mut part: View<number>, from: number[]) {
+  part[0] = from[0];
+}
+function reset(mut rows: View<number[]>) {
+  rows[0] = [];
+}
+function grow(numbers: number[]) {
+  numbers.push(1);
+}
+function both(part: View<number>, numbers: number[]): number {
+  numbers.push(9);
+  return part.length;
+}
+function tail(numbers: number[]): View<number> {
+  return numbers.slice(1);
+}
+
+function caseMutViewPassedWithItsArray() {
+  const numbers = [1, 2, 3];
+  // error: passed-twice
+  copy(mut numbers.slice(1), numbers);
+  console.log(numbers);
+}
+
+function caseNewValueWhileViewInUse() {
+  let numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: borrowed-while-changed
+  numbers = [4];
+  console.log(tail.length);
+}
+
+function casePassedAsMutViewWhileViewOfElementInUse() {
+  const grid = [[1, 2], [3]];
+  const row = grid[0].slice(1);
+  // error: borrowed-while-changed
+  reset(mut grid);
+  console.log(row);
+}
+
+function casePassedToChangeWhileViewInUse() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: borrowed-while-changed
+  grow(numbers);
+  console.log(tail.length);
+}
+
+function casePassedWithItsArray() {
+  const numbers = [1, 2, 3];
+  // error: passed-twice
+  console.log(both(numbers.slice(1), numbers));
+}
+
+function casePopWhileViewInUse() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: borrowed-while-changed
+  numbers.pop();
+  console.log(tail[0]);
+}
+
+function casePushInFunctionOfLazyView() {
+  const numbers = [1, 2, 3];
+  // error: passed-twice
+  const all = numbers.filter((n) => {
+    numbers.push(n);
+    return true;
+  });
+  console.log(all.count());
+}
+
+function casePushInFunctionOverView() {
+  const numbers = [1, 2, 3];
+  // error: passed-twice
+  numbers.slice(1).forEach((n) => {
+    numbers.push(n);
+  });
+  console.log(numbers);
+}
+
+function casePushInLaterArgument() {
+  const numbers = [1, 2, 3];
+  // error: borrowed-while-changed
+  console.log(numbers.slice(1), numbers.push(4));
+}
+
+function casePushInLoopOverLazyView() {
+  const numbers = [1, 2, 3];
+  for (const n of numbers.filter((n) => n > 1)) {
+    // error: borrowed-while-changed
+    numbers.push(n);
+  }
+  console.log(numbers.length);
+}
+
+function casePushInLoopOverResult() {
+  const numbers = [1, 2, 3];
+  for (const n of tail(numbers)) {
+    // error: borrowed-while-changed
+    numbers.push(n);
+  }
+  console.log(numbers);
+}
+
+function casePushInLoopOverView() {
+  const numbers = [1, 2, 3];
+  for (const n of numbers.slice(1)) {
+    // error: borrowed-while-changed
+    numbers.push(n);
+  }
+  console.log(numbers.length);
+}
+
+function casePushWhileLazyViewInUse() {
+  const numbers = [1, 2, 3];
+  const big = numbers.filter((n) => n > 1);
+  // error: borrowed-while-changed
+  numbers.push(4);
+  console.log(big.count());
+}
+
+function main() {
+}

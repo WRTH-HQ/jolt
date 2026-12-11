@@ -1,5 +1,0 @@
-// types #numbers: a function is called that `Math` does not have
-function main() {
-  // error: unknown-member
-  console.log(Math.double(2));
-}

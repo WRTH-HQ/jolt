@@ -1,0 +1,46 @@
+// types #arrays-map-and-set: consolidated error checks
+type User = { name: string };
+
+function caseSortOfNamedArrayUsed() {
+  const numbers = [3, 1, 2];
+  // error: no-value
+  const sorted = numbers.sort((a, b) => a - b);
+  console.log(sorted);
+}
+
+function caseSortOfNumbersWithoutCompare() {
+  const numbers = [10, 9, 1];
+  // error: wrong-argument-count
+  numbers.sort();
+  console.log(numbers);
+}
+
+function caseSpreadOfNumber() {
+  const count = 3;
+  // error: invalid-operand
+  const numbers = [1, ...count];
+  console.log(numbers);
+}
+
+function caseSpreadOfOtherElements() {
+  const names = ["ann"];
+  // error: type-mismatch
+  const numbers = [1, ...names];
+  console.log(numbers);
+}
+
+function caseSpreadOfViewOfObjects() {
+  const users: User[] = [{ name: "ann" }, { name: "ben" }];
+  // error: moved-out-of-borrow
+  const rest = [...users.slice(1)];
+  console.log(rest.length);
+}
+
+function caseUnknownFieldOfArray() {
+  const numbers = [1, 2];
+  // error: unknown-member
+  console.log(numbers.size);
+}
+
+function main() {
+}

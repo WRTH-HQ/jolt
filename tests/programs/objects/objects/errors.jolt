@@ -1,0 +1,91 @@
+// objects #objects: consolidated error checks
+type User = { name: string; age: number };
+type Point = { x: number; y: number };
+type Version = { version: 2; name: string };
+type Switch = { on: true; level: number };
+type Plain = { on: boolean; level: number };
+function dim(plain: Plain) {
+  plain.on = false;
+}
+// error: duplicate-field
+type Pair = { a: number; a: string };
+type Pixel = { alpha: u8 };
+
+function caseDroppedFields() {
+  const u: User = { name: "ada", age: 36 };
+  // error: type-mismatch
+  const small: { name: string } = u;
+}
+
+function caseExtraField() {
+  // error: unknown-member
+  const p: Point = { x: 1, y: 2, z: 3 };
+  console.log(p.x);
+}
+
+function caseFieldAlwaysNumberAssigned() {
+  const made: Version = { version: 2, name: "second" };
+  // error: readonly-field
+  made.version = 2;
+}
+
+function caseFieldAlwaysNumberGivenOther() {
+  // error: type-mismatch
+  const other: Version = { version: 3, name: "third" };
+  const count = 2;
+  // error: type-mismatch
+  const named: Version = { version: count, name: "second" };
+}
+
+function caseFieldAlwaysTrueAssigned() {
+  const lamp: Switch = { on: true, level: 3 };
+  // error: readonly-field
+  lamp.on = true;
+}
+
+function caseFieldAlwaysTrueGivenOther() {
+  // error: type-mismatch
+  const off: Switch = { on: false, level: 0 };
+  const flag = true;
+  // error: type-mismatch
+  const lamp: Switch = { on: flag, level: 1 };
+}
+
+function caseFieldAlwaysTrueIsNotBoolean() {
+  const lamp: Switch = { on: true, level: 3 };
+  // error: type-mismatch
+  dim(lamp);
+}
+
+function caseFieldOfWrongType() {
+  // error: type-mismatch
+  const p: Point = { x: 1, y: "two" };
+  // error: type-mismatch
+  p.x = "one";
+}
+
+function caseFieldWrittenTwice() {
+  // error: duplicate-field
+  const p = { b: 1, b: 2 };
+}
+
+function caseLiteralFieldTooLarge() {
+  // error: literal-out-of-range
+  const p: Pixel = { alpha: 256 };
+  console.log(p.alpha);
+}
+
+function caseMissingField() {
+  // error: missing-field
+  const p: Point = { x: 1 };
+  console.log(p.x);
+}
+
+function caseUnknownField() {
+  const p: Point = { x: 1, y: 2 };
+  // error: unknown-member
+  console.log(p.z);
+}
+
+function main() {
+}

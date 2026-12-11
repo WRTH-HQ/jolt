@@ -1,0 +1,55 @@
+// ownership #3: consolidated error checks
+type User = { name: string; age: number };
+function orGuest(user: User, known: boolean): User {
+  if (known) {
+    return user;
+  }
+  // error: mixed-result
+  return { name: "guest", age: 0 };
+}
+type Cache = { latest: User };
+function older(a: User, b: User): User {
+  if (a.age > b.age) {
+    return a;
+  }
+  return b;
+}
+function either(own a: User, b: User, first: boolean): User {
+  if (first) {
+    // error: mixed-result
+    return a;
+  }
+  return b;
+}
+function copyOf(user: User): ref User {
+  // error: mixed-result
+  return { name: user.name, age: user.age };
+}
+
+function caseBorrowedAndOwnedResult() {
+  const user: User = { name: "ada", age: 36 };
+  console.log(orGuest(user, true).name);
+}
+
+function caseBorrowedResultStored() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  const cache: Cache = { latest: { name: "nobody", age: 0 } };
+  // error: moved-out-of-borrow
+  cache.latest = older(ada, grace);
+  cache.latest = older(ada, grace).clone();
+}
+
+function caseOwnParameterAndBorrowReturned() {
+  const ada: User = { name: "ada", age: 36 };
+  const bob: User = { name: "bob", age: 41 };
+  console.log(either(ada, bob, true).name);
+}
+
+function caseRefResultOfItsOwn() {
+  const ada: User = { name: "ada", age: 36 };
+  console.log(copyOf(ada).name);
+}
+
+function main() {
+}

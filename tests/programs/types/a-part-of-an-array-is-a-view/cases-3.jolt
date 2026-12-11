@@ -1,0 +1,90 @@
+// types #a-part-of-an-array-is-a-view: consolidated runtime checks
+function total(part: View<number>): number {
+  let sum = 0;
+  for (const n of part) {
+    sum += n;
+  }
+  return sum;
+}
+function tail(numbers: number[]): View<number> {
+  return numbers.slice(1);
+}
+function load(): number[] {
+  return [10, 20, 30];
+}
+function last<T>(values: View<T>): T? {
+  return values.at(-1);
+}
+
+function caseParameter() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = numbers.slice(1, 4);
+  // prints: 9 15 9
+  console.log(total(middle), total(numbers), total(numbers.slice(-2)));
+}
+
+function caseResultOfUnnamedArrayUsedInStatement() {
+  // prints: [20, 30] 50
+  console.log(tail(load()), tail(load()).reduce((sum, n) => sum + n, 0));
+}
+
+function caseResult() {
+  const numbers = [1, 2, 3, 4];
+  const rest = tail(numbers);
+  numbers[1] = 20;
+  // prints: [20, 3, 4] 3
+  console.log(rest, rest.length);
+  // prints: [40, 6, 8]
+  console.log(tail(numbers).map((n) => n * 2));
+}
+
+function caseSliceOfView() {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const middle = numbers.slice(1, 5);
+  const inner = middle.slice(1, -1);
+  // prints: [2, 3, 4, 5] [3, 4]
+  console.log(middle, inner);
+  numbers[2] = 30;
+  // prints: 30 30
+  console.log(middle[1], inner[0]);
+}
+
+function caseSlice() {
+  const numbers = [1, 2, 3, 4, 5];
+  const middle = numbers.slice(1, 4);
+  // prints: [2, 3, 4] [1, 2, 3, 4, 5]
+  console.log(middle, numbers);
+  // prints: [4, 5] [1, 2, 3, 4] [] []
+  console.log(
+    numbers.slice(-2),
+    numbers.slice(0, -1),
+    numbers.slice(3, 1),
+    numbers.slice(9),
+  );
+  // prints: ["b"]
+  console.log(["a", "b", "c"].slice(1, 2));
+}
+
+function caseSortWhileViewInUse() {
+  const numbers = [3, 1, 2];
+  const tail = numbers.slice(1);
+  numbers.sort((a, b) => a - b);
+  // prints: [2, 3] [1, 2, 3]
+  console.log(tail, numbers);
+}
+
+function caseViewAsElementTypeParameter() {
+  const numbers = [1, 2, 3];
+  // prints: 2
+  console.log(last(numbers.slice(0, 2)));
+}
+
+function main() {
+  caseParameter();
+  caseResultOfUnnamedArrayUsedInStatement();
+  caseResult();
+  caseSliceOfView();
+  caseSlice();
+  caseSortWhileViewInUse();
+  caseViewAsElementTypeParameter();
+}

@@ -1,0 +1,32 @@
+// projects #modules: consolidated error checks
+function square(n: i8): i8 {
+  // error: constant-fails
+  return n * n;
+}
+const SQUARE: i8 = square(100);
+function forever(n: number): number {
+  let i = n;
+  while (true) {
+    // error: constant-fails
+    i += 1;
+  }
+  return i;
+}
+const NEVER = forever(1);
+// error: constant-fails
+const BIG: u8 = 200 + 100;
+
+function caseConstantCallDoesNotFit() {
+  console.log(SQUARE);
+}
+
+function caseConstantNeverWorkedOut() {
+  console.log(NEVER);
+}
+
+function caseConstantSumDoesNotFit() {
+  console.log(BIG);
+}
+
+function main() {
+}

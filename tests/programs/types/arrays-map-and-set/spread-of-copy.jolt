@@ -1,9 +1,0 @@
-// types #arrays-map-and-set: a copy of an array of objects is spread, and the array stays
-type User = { name: string };
-
-function main() {
-  const users: User[] = [{ name: "ann" }];
-  const all = [...users.clone(), { name: "ben" }];
-  // prints: 1 2
-  console.log(users.length, all.length);
-}

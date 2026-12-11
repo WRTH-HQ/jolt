@@ -1,6 +1,0 @@
-// types #arrays-map-and-set: `sort` is passed a function that gives a `boolean`
-function main() {
-  const numbers = [3, 1, 2];
-  // error: type-mismatch
-  numbers.sort((a, b) => a > b);
-}

@@ -1,0 +1,57 @@
+// ownership #5: consolidated error checks
+type User = { name: string; age: number };
+type Team = { lead: User; size: number };
+function show(user: User, size: number): void {
+  console.log(user.name, size);
+}
+function swapLead(team: Team): number {
+  team.lead = { name: "New", age: 1 };
+  return team.size;
+}
+type Cache = { latest: User?; hits: number };
+function clear(cache: Cache): void {
+  cache.latest = null;
+}
+function next(): string | number {
+  return "next";
+}
+
+function caseLaterArgumentReplacesPassedObject() {
+  const team: Team = { lead: { name: "Lea", age: 9 }, size: 2 };
+  // error: borrowed-while-changed
+  show(team.lead, swapLead(team));
+}
+
+function caseNarrowingEndsAtChangeOfPickedObject() {
+  const first: Cache = { latest: { name: "ada", age: 36 }, hits: 1 };
+  const second: Cache = { latest: null, hits: 0 };
+  if (first.latest !== null) {
+    clear(first.hits > second.hits ? first : second);
+    // error: may-be-null
+    console.log(first.latest.age);
+  }
+}
+
+function caseTypeofNarrowingEnds() {
+  let x: string | number = 1 > 0 ? 5 : "five";
+  if (typeof x === "number") {
+    x = next();
+    // error: invalid-operand
+    const doubled = x * 2;
+  }
+  if (typeof x === "number") {
+    x = "text";
+    // error: invalid-operand
+    const doubled = x * 2;
+  }
+}
+
+function caseValueReplacesObjectOfAssignedField() {
+  const team: Team = { lead: { name: "Lea", age: 9 }, size: 2 };
+  // error: borrowed-while-changed
+  team.lead.age = swapLead(team);
+  console.log(team.lead.age);
+}
+
+function main() {
+}

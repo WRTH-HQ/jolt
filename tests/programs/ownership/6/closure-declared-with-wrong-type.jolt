@@ -1,6 +1,0 @@
-// ownership #6: a closure declared with a type its function does not have
-function main() {
-  // error: type-mismatch
-  const label: (n: number) => string = (n) => n + 1;
-  console.log(label(1));
-}

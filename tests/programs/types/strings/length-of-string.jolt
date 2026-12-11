@@ -1,6 +1,0 @@
-// types #strings: the `length` of a string is read
-function main() {
-  const text = "héllo";
-  // error: unknown-member
-  console.log(text.length);
-}

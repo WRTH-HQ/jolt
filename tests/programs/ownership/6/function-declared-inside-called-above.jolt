@@ -1,8 +1,0 @@
-// ownership #6: a function declared inside a function is called above the line that declares it
-function main() {
-  // error: used-before-declared
-  console.log(later(1));
-  function later(n: number): number {
-    return n + 1;
-  }
-}

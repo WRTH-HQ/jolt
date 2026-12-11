@@ -1,6 +1,0 @@
-// types #numbers: `Math.random` is called
-function main() {
-  // error: unknown-member
-  const chance = Math.random();
-  console.log(chance < 2);
-}

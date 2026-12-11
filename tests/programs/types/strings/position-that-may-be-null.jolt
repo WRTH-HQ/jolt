@@ -1,7 +1,0 @@
-// types #strings: what `indexOf` gives is used as a position before it is checked
-function main() {
-  const text = "key=value";
-  const at = text.indexOf("=");
-  // error: type-mismatch
-  console.log(text.slice(at));
-}

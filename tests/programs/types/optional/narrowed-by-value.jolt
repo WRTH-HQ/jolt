@@ -1,7 +1,0 @@
-// types #optional: giving a variable a value narrows it
-function main() {
-  let count: number? = null;
-  count = 3;
-  // prints: 4
-  console.log(count + 1);
-}

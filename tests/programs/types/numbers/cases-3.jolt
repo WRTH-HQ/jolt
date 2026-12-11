@@ -1,0 +1,149 @@
+// types #numbers: consolidated runtime checks
+const LIMIT = Number.POSITIVE_INFINITY;
+function wide(n: i64): i64 {
+  return n;
+}
+
+function caseNanAndInfinity() {
+  // prints: NaN Infinity -Infinity
+  console.log(Number.NaN, LIMIT, Number.NEGATIVE_INFINITY);
+  // prints: false true true
+  console.log(
+    Number.NaN === Number.NaN,
+    LIMIT > 1e308,
+    1 / 0 === Number.POSITIVE_INFINITY,
+  );
+}
+
+function casePower() {
+  // prints: 1024 1.4142135623730951 NaN
+  console.log(2 ** 10, 2 ** 0.5, 1 ** (0 / 0));
+}
+
+function caseRemainderOfIntegers() {
+  const count: i32 = -7;
+  const lowest: i8 = -128;
+  const minus: i8 = -1;
+  const rest: i32 = count % 3;
+  const small: u8 = 200;
+  // prints: -1 2 0 2
+  console.log(rest, 7 % (count + 2), lowest % minus, small % 9);
+}
+
+function caseRemainder() {
+  // prints: 1 -1 1.5
+  console.log(7 % 3, -7 % 3, 7.5 % 2);
+}
+
+function caseTextOfValue() {
+  const count: i32 = 7;
+  // prints: 12.5 true s 7
+  console.log(String(12.5), String(true), String("s"), String(count));
+  // prints: 0.30000000000000004 255 false 7
+  console.log(
+    (0.1 + 0.2).toString(),
+    255.toString(),
+    false.toString(),
+    count.toString(),
+  );
+}
+
+function caseToFixedOfLargeNumber() {
+  // prints: 1000000000000000000000.00 -10000000000000000000000
+  console.log(1e21.toFixed(2), (-1e22).toFixed(0));
+  // prints: 99999999999999991611392
+  console.log(1e23.toFixed(0));
+  // prints: 1e+21
+  console.log(1e21);
+}
+
+function caseToFixedOfNegativeZero() {
+  // prints: -0.00 -0 0.0
+  console.log((-0).toFixed(2), (-0).toFixed(0), 0.toFixed(1));
+}
+
+function caseToFixed() {
+  const n = 1234.5678;
+  // prints: 1234.57 1235 1234.56780
+  console.log(n.toFixed(2), n.toFixed(0), n.toFixed(5));
+  // prints: 3 -2 1.00 -0.00
+  console.log(
+    2.5.toFixed(0),
+    (-1.5).toFixed(0),
+    1.005.toFixed(2),
+    (-0.001).toFixed(2),
+  );
+  const whole: i32 = 7;
+  // prints: 7.0 NaN
+  console.log(whole.toFixed(1), Number.NaN.toFixed(1));
+}
+
+function caseVariableFromUseRuns() {
+  const limit: u8 = 3;
+  let total: u8 = 0;
+  for (let i = 0; i < limit; i++) total += i;
+  let undecided = 7;
+  // prints: 3 3.5
+  console.log(total, undecided / 2);
+}
+
+function caseWholeNumberParseInBase() {
+  // prints: 255 5 -35 null
+  console.log(
+    u8.parse("ff", 16),
+    u8.parse("101", 2),
+    i32.parse("-z", 36),
+    u8.parse("2", 2),
+  );
+}
+
+function caseWholeNumberParse() {
+  // prints: 42 -42 255 5
+  console.log(
+    i32.parse("42"),
+    i32.parse("-42"),
+    u8.parse("255"),
+    isize.parse("+5"),
+  );
+  // prints: null null null null
+  console.log(
+    u8.parse("256"),
+    u8.parse("-1"),
+    i32.parse("2147483648"),
+    i8.parse("-129"),
+  );
+  // prints: null null null
+  console.log(i32.parse("42px"), i32.parse("4.0"), i32.parse("1e2"));
+  // prints: 18446744073709551615 null
+  console.log(
+    u64.parse("18446744073709551615"),
+    u64.parse("18446744073709551616"),
+  );
+}
+
+function caseWidening() {
+  const small: u8 = 200;
+  const medium: u32 = small;
+  const large: u64 = medium;
+  const signed: i16 = -5;
+  const size: isize = signed;
+  // prints: 200 4294967695 -5 -5 -4
+  console.log(medium, large + 4294967295 + small, wide(signed), size, signed + 1);
+  // prints: true true
+  console.log(small < medium + 1, small === medium);
+}
+
+function main() {
+  caseNanAndInfinity();
+  casePower();
+  caseRemainderOfIntegers();
+  caseRemainder();
+  caseTextOfValue();
+  caseToFixedOfLargeNumber();
+  caseToFixedOfNegativeZero();
+  caseToFixed();
+  caseVariableFromUseRuns();
+  caseWholeNumberParseInBase();
+  caseWholeNumberParse();
+  caseWidening();
+}

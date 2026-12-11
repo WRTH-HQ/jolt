@@ -1,0 +1,214 @@
+// types #union-types: consolidated runtime checks
+type Named = { name: string };
+function show(v: Named | string | boolean): string {
+  switch (typeof v) {
+    case "object":
+      return v.name;
+    case "string":
+      return v;
+    case "boolean":
+      return v ? "yes" : "no";
+  }
+}
+type Shape =
+  | { kind: "circle"; id: number; note: string?; radius: number }
+  | { note: string?; kind: "square"; side: number; id: number };
+
+function mark(s: Shape) {
+  s.id += 10;
+  s.id++;
+  s.note = `was ${s.id - 11}`;
+}
+type Reply =
+  | { code: 200; body: string }
+  | { code: 404 }
+  | { code: 301; to: string };
+
+function describe(reply: Reply): string {
+  if (reply.code === 200) {
+    return reply.body;
+  }
+  if (reply.code !== 404) {
+    return "moved to " + reply.to;
+  }
+  return "not found";
+}
+function next(reply: Reply): number {
+  return reply.code + 1;
+}
+type Order = "asc" | "desc" | "none";
+function place(order: Order): number {
+  if (order === "asc") {
+    return 1;
+  }
+  switch (order) {
+    case "desc":
+      return 2;
+    case "none":
+      return 3;
+  }
+}
+function later(order: Order): string {
+  switch (order) {
+    case "asc":
+      return "first";
+    default:
+      const rest: "desc" | "none" = order;
+      return "after " + rest;
+  }
+}
+function steps(): number {
+  let order: Order = "asc";
+  let count = 0;
+  while (order !== "none") {
+    if (order === "asc") {
+      order = "desc";
+    } else {
+      order = "none";
+    }
+    count += 1;
+  }
+  const last: "none" = order;
+  console.log(last);
+  return count;
+}
+function name(x: string | number | boolean): string {
+  switch (typeof x) {
+    case "string":
+      return "text";
+    case "number":
+      return "digits";
+    case "boolean":
+      return "flag";
+  }
+}
+function size(x: string | number): number {
+  if (typeof x !== "number") {
+    return 0;
+  }
+  return x;
+}
+function half(x: string | number): number {
+  return typeof x === "number" ? x / 2 : -1;
+}
+function positive(x: string | number): boolean {
+  return typeof x === "number" && x > 0;
+}
+function empty(x: string | number): boolean {
+  return typeof x === "number" || x === "";
+}
+function negated(x: string | number): number {
+  if (!(typeof x === "string")) {
+    return x + 1;
+  }
+  return 0;
+}
+function widen(x: string | number): string | number | boolean {
+  return x;
+}
+function find(key: number): string | number | null {
+  if (key === 1) {
+    return "one";
+  }
+  if (key === 2) {
+    return 2;
+  }
+  return null;
+}
+
+function caseObjectBesideStringSwitchTypeof() {
+  // prints: anna text yes
+  console.log(show({ name: "anna" }), show("text"), show(true));
+}
+
+function caseObjectsSharedFieldAssigned() {
+  let s: Shape = { kind: "circle", id: 1, radius: 2 };
+  mark(s);
+  // prints: { kind: "circle", id: 12, note: "was 1", radius: 2 }
+  console.log(s);
+  s = { kind: "square", side: 3, id: 5 };
+  mark(s);
+  // prints: { note: "was 5", kind: "square", side: 3, id: 16 }
+  console.log(s);
+}
+
+function caseObjectsToldApartByNumber() {
+  // prints: hello
+  console.log(describe({ code: 200, body: "hello" }));
+  // prints: not found
+  console.log(describe({ code: 404 }));
+  // prints: moved to /x
+  console.log(describe({ code: 301, to: "/x" }));
+  // prints: 201 405 302
+  console.log(
+    next({ code: 200, body: "" }),
+    next({ code: 404 }),
+    next({ code: 301, to: "" }),
+  );
+}
+
+function caseStringsCheckedSwitch() {
+  // prints: 1 2 3
+  console.log(place("asc"), place("desc"), place("none"));
+  // prints: first after none
+  console.log(later("asc"), later("none"));
+}
+
+function caseStringsCheckedThenAssigned() {
+  // prints: none
+  // prints: 2
+  console.log(steps());
+}
+
+function caseSwitchOnTypeof() {
+  // prints: text digits flag
+  console.log(name("a"), name(1), name(true));
+}
+
+function caseTypeofNotEqual() {
+  // prints: 7 0
+  console.log(size(7), size("seven"));
+  // prints: 4 -1
+  console.log(half(8), half("eight"));
+  // prints: true false false
+  console.log(positive(1), positive(-1), positive("1"));
+  // prints: true true false
+  console.log(empty(0), empty(""), empty("a"));
+  // prints: 3 0
+  console.log(negated(2), negated("two"));
+}
+
+function caseUnionFitsWiderUnion() {
+  const a = widen("w");
+  const b = widen(2);
+  // prints: w 2 string number
+  console.log(a, b, typeof a, typeof b);
+  // prints: false true true
+  console.log(a === b, a === "w", b === 2);
+}
+
+function caseUnionOrNull() {
+  // prints: one 2 null
+  console.log(find(1), find(2), find(3));
+  const found = find(1);
+  // prints: true one none
+  console.log(found === "one", found ?? "none", find(3) ?? "none");
+  if (found !== null) {
+    if (typeof found === "string") {
+      // prints: one!
+      console.log(found + "!");
+    }
+  }
+}
+
+function main() {
+  caseObjectBesideStringSwitchTypeof();
+  caseObjectsSharedFieldAssigned();
+  caseObjectsToldApartByNumber();
+  caseStringsCheckedSwitch();
+  caseStringsCheckedThenAssigned();
+  caseSwitchOnTypeof();
+  caseTypeofNotEqual();
+  caseUnionFitsWiderUnion();
+  caseUnionOrNull();
+}

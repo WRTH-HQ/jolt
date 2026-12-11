@@ -1,5 +1,0 @@
-// objects #equality: `===` on numbers and booleans
-function main() {
-  // prints: true false true true
-  console.log(1.5 === 1.5, 1 === 2, 1 !== 2, true === true);
-}

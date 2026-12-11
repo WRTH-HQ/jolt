@@ -1,0 +1,226 @@
+// types #union-types: consolidated runtime checks
+type Named = { name: string };
+function show(v: Named | string | null): string {
+  if (v === null) {
+    return "none";
+  }
+  if (typeof v === "object") {
+    return "named " + v.name;
+  }
+  return "string " + v;
+}
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number; label: string }
+  | { kind: "dot" };
+
+function label(s: Shape): string {
+  if (s.kind !== "square") {
+    return s.kind === "dot" ? "." : `r${s.radius}`;
+  }
+  return s.label;
+}
+function grow(s: Shape) {
+  if (s.kind === "circle") {
+    s.radius += 1;
+  } else if (s.kind === "square") {
+    s.side *= 2;
+    s.label += "+";
+  }
+}
+type Reply =
+  | { code: 200; body: string }
+  | { code: 404 }
+  | { code: 301; to: string };
+
+function describe(reply: Reply): string {
+  switch (reply.code) {
+    case 200:
+      return reply.body;
+    case 301:
+      return "moved to " + reply.to;
+    case 404:
+      return "not found";
+  }
+}
+function short(reply: Reply): string {
+  switch (reply.code) {
+    case 200:
+      return reply.body;
+    default:
+      return "code " + reply.code;
+  }
+}
+type Order = "asc" | "desc";
+function flip(order: Order): Order {
+  return order === "asc" ? "desc" : "asc";
+}
+type Width = "auto" | "full" | number;
+function pixels(width: Width, whole: number): number {
+  if (width !== "auto") {
+    const left: "full" | number = width;
+    if (typeof left === "number") {
+      return left;
+    }
+    const full: "full" = left;
+    console.log(full);
+    return whole;
+  }
+  const auto: "auto" = width;
+  console.log(auto);
+  return whole / 2;
+}
+type Size = "auto" | number;
+function wider(size: Size): Width {
+  return size;
+}
+function loose(size: Size): string | number {
+  return size;
+}
+function shout(value: string | number): string {
+  return typeof value === "string" ? value + "!" : `${value}`;
+}
+type Level = "low" | "mid" | "high";
+function edge(e: "low" | "high"): string {
+  return e;
+}
+function name(level: Level): string {
+  if (level !== "low" && level !== "high") {
+    return "middle";
+  }
+  return edge(level);
+}
+function size(id: string | number | null): number? {
+  if (typeof id === "string") {
+    return null;
+  }
+  const left: number? = id;
+  return left;
+}
+function text(id: string | number | null): string {
+  if (typeof id !== "number") {
+    const left: string? = id;
+    return left ?? "nothing";
+  }
+  return "number";
+}
+function next(id: string | number | null): number {
+  if (typeof id === "string") {
+    return 0;
+  }
+  return (id ?? 0) + 1;
+}
+type Point = { x: number; y: number };
+function pick(flag: boolean): string | number {
+  return flag ? "a" : 1;
+}
+
+function caseObjectBesideStringOrNull() {
+  // prints: none
+  console.log(show(null));
+  // prints: named a
+  console.log(show({ name: "a" }));
+  // prints: string b
+  console.log(show("b"));
+}
+
+function caseObjectsNarrowedByIf() {
+  const text = "sq" + "uare";
+  const circle: Shape = { kind: "circle", radius: 2 };
+  const square: Shape = { kind: "square", side: 3, label: text };
+  const dot: Shape = { kind: "dot" };
+  grow(circle);
+  grow(square);
+  grow(dot);
+  // prints: r3 square+ .
+  console.log(label(circle), label(square), label(dot));
+}
+
+function caseObjectsToldApartByNumberSwitch() {
+  // prints: hi not found moved to /x
+  console.log(
+    describe({ code: 200, body: "hi" }),
+    describe({ code: 404 }),
+    describe({ code: 301, to: "/x" }),
+  );
+  // prints: hi code 404
+  console.log(short({ code: 200, body: "hi" }), short({ code: 404 }));
+}
+
+function caseSetOfStrings() {
+  const first: Order = "asc";
+  let second: Order = flip(first);
+  // prints: asc desc
+  console.log(first, second);
+  second = "asc";
+  // prints: desc
+  console.log(flip(second));
+}
+
+function caseStringsBesideNumberOneRuledOut() {
+  // prints: auto
+  // prints: 50
+  console.log(pixels("auto", 100));
+  // prints: full
+  // prints: 100
+  console.log(pixels("full", 100));
+  // prints: 7
+  console.log(pixels(7, 100));
+}
+
+function caseStringsFitWiderUnion() {
+  // prints: auto 10
+  console.log(wider("auto"), wider(10));
+  // prints: auto! 8
+  console.log(shout(loose("auto")), shout(loose(8)));
+}
+
+function caseStringsNeitherOfTwoLeavesEarly() {
+  // prints: low middle high
+  console.log(name("low"), name("mid"), name("high"));
+}
+
+function caseTypeofFalseLeavesNull() {
+  // prints: null 2 null
+  console.log(size("a"), size(2), size(null));
+  // prints: a number nothing
+  console.log(text("a"), text(2), text(null));
+  // prints: 0 5 1
+  console.log(next("a"), next(4), next(null));
+}
+
+function caseTypeofOfNull() {
+  // prints: object
+  console.log(typeof null);
+  let count: number? = 3;
+  // prints: number
+  console.log(typeof count);
+  const none: number? = null;
+  count = none;
+  // prints: object
+  console.log(typeof count);
+  const point: Point? = null;
+  // prints: object
+  console.log(typeof point);
+}
+
+function caseUnionFromEitherResult() {
+  // prints: a 1
+  console.log(pick(true), pick(false));
+  const x: string | u8 | null = pick(true) === "a" ? 7 : "seven";
+  // prints: 7
+  console.log(x);
+}
+
+function main() {
+  caseObjectBesideStringOrNull();
+  caseObjectsNarrowedByIf();
+  caseObjectsToldApartByNumberSwitch();
+  caseSetOfStrings();
+  caseStringsBesideNumberOneRuledOut();
+  caseStringsFitWiderUnion();
+  caseStringsNeitherOfTwoLeavesEarly();
+  caseTypeofFalseLeavesNull();
+  caseTypeofOfNull();
+  caseUnionFromEitherResult();
+}

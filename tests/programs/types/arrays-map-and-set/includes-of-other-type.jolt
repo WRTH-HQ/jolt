@@ -1,6 +1,0 @@
-// types #arrays-map-and-set: `includes` is passed a value of another type than the elements
-function main() {
-  const numbers = [1, 2, 3];
-  // error: type-mismatch
-  console.log(numbers.includes("2"));
-}

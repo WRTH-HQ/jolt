@@ -1,8 +1,0 @@
-// concurrency #A: a task started in a `for` loop has that round's value of the loop's variable
-async function main() {
-  let last = spawn(() => 0);
-  for (let i = 0; i < 3; i += 1) {
-    last = spawn(() => i * 2);
-  }
-  console.log(await last);
-}

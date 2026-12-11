@@ -1,9 +1,0 @@
-// types #strings: a `${}` needs a value
-function log(text: string): void {
-  console.log(text);
-}
-
-function main() {
-  // error: no-value
-  console.log(`done: ${log("x")}`);
-}

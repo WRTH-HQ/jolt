@@ -1,0 +1,62 @@
+// types #arrays-map-and-set: consolidated runtime checks
+type User = { name: string };
+function first(users: User[]): User? {
+  return users.shift();
+}
+
+function caseShiftOfObjects() {
+  const users: User[] = [{ name: "ann" }, { name: "ben" }];
+  const taken = first(users);
+  // prints: { name: "ann" } [{ name: "ben" }]
+  console.log(taken, users);
+}
+
+function caseSortOfUnnamedArray() {
+  const numbers = [3, 1, 2];
+  const sorted = numbers.clone().sort((a, b) => a - b);
+  // prints: [1, 2, 3] [3, 1, 2]
+  console.log(sorted, numbers);
+  // prints: ["c", "b", "a"] [2, 1, 3]
+  console.log("b,c,a".split(",").sort().reverse(), numbers.clone().reverse());
+}
+
+function caseSortWithCompare() {
+  const numbers = [10, 9, 1, 100, -3];
+  numbers.sort((a, b) => a - b);
+  // prints: [-3, 1, 9, 10, 100]
+  console.log(numbers);
+  numbers.sort((a, b) => b - a);
+  // prints: [100, 10, 9, 1, -3]
+  console.log(numbers);
+}
+
+function caseSpreadOfCopy() {
+  const users: User[] = [{ name: "ann" }];
+  const all = [...users.clone(), { name: "ben" }];
+  // prints: 1 2
+  console.log(users.length, all.length);
+}
+
+function caseSpreadOfNumbers() {
+  const numbers = [1, 2, 3];
+  const more = [0, ...numbers, ...numbers.slice(1), 9];
+  // prints: [0, 1, 2, 3, 2, 3, 9] [1, 2, 3]
+  console.log(more, numbers);
+}
+
+function caseSpreadOfObjects() {
+  const first: User[] = [{ name: "ann" }];
+  const second: User[] = [{ name: "ben" }, { name: "cat" }];
+  const all = [...first, { name: "dan" }, ...second];
+  // prints: 4 ann dan cat
+  console.log(all.length, all[0].name, all[1].name, all[3].name);
+}
+
+function main() {
+  caseShiftOfObjects();
+  caseSortOfUnnamedArray();
+  caseSortWithCompare();
+  caseSpreadOfCopy();
+  caseSpreadOfNumbers();
+  caseSpreadOfObjects();
+}

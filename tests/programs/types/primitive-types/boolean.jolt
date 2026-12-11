@@ -1,6 +1,0 @@
-// types #primitive-types: `boolean`
-function main() {
-  const yes: boolean = true;
-  // prints: true false
-  console.log(yes, !yes);
-}

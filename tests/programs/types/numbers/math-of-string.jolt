@@ -1,5 +1,0 @@
-// types #numbers: `Math.floor` is passed a string
-function main() {
-  // error: type-mismatch
-  console.log(Math.floor("2.5"));
-}

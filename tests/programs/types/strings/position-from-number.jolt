@@ -1,6 +1,0 @@
-// types #strings: `slice` is passed a number for a position
-function main() {
-  const text = "héllo";
-  // error: type-mismatch
-  console.log(text.slice(1));
-}

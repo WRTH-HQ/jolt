@@ -1,0 +1,90 @@
+// ownership #5: consolidated error checks
+type Home = { city: string };
+type Person = { name: string; home: Home };
+function homeOf(own person: Person): Home {
+  return person.home;
+}
+type Point = { x: number; y: number };
+type Pair = { first: Point };
+type Box = { held: Pair };
+type Account = { balance: number };
+type Bank = { checking: Account; savings: Account };
+function close(like: Account, account: Account, bank: Bank): void {
+  account.balance = like.balance - bank.savings.balance;
+}
+type Vault = { held: Account };
+function stash(vault: Vault, like: Account, account: Account): void {
+  console.log(like.balance);
+  vault.held = account;
+}
+function checking(bank: Bank): Account {
+  return bank.checking;
+}
+function transfer(from: Account, to: Account, amount: number): void {
+  from.balance -= amount;
+  to.balance += amount;
+}
+type User = { name: string; age: number };
+function same(user: User): User {
+  return user;
+}
+type Config = { retries: number };
+type App = { name: string; config: Config };
+
+function caseMovedIntoOwnParameterWhileBorrowed() {
+  const ada: Person = { name: "ada", home: { city: "london" } };
+  const home = ada.home;
+  // error: moved-while-borrowed
+  const taken = homeOf(ada);
+  console.log(home.city, taken);
+}
+
+function caseMovedWhileBorrowed() {
+  const box: Box = { held: { first: { x: 0, y: 0 } } };
+  const pair: Pair = { first: { x: 1, y: 2 } };
+  const b = pair.first;
+  // error: moved-while-borrowed
+  box.held = pair;
+  console.log(b.x);
+}
+
+function casePassedTwiceAfterOtherPart() {
+  const bank: Bank = { checking: { balance: 10 }, savings: { balance: 20 } };
+  // error: passed-twice
+  close(bank.checking, bank.savings, bank);
+}
+
+function casePassedTwiceSecondKept() {
+  const vault: Vault = { held: { balance: 0 } };
+  const a: Account = { balance: 10 };
+  // error: passed-twice
+  stash(vault, a, a);
+}
+
+function caseResultPassedWithItsSource() {
+  const bank: Bank = { checking: { balance: 10 }, savings: { balance: 20 } };
+  const account = checking(bank);
+  // error: passed-twice
+  transfer(account, bank.savings, 5);
+}
+
+function caseSourceUsedWhileResultChanges() {
+  const user: User = { name: "ada", age: 36 };
+  const again = same(user);
+  again.age += 1;
+  // error: used-while-borrowed
+  console.log(user.age);
+  again.age += 1;
+}
+
+function caseUsedWhileBorrowedToChange() {
+  const app: App = { name: "api", config: { retries: 1 } };
+  const cfg = app.config;
+  cfg.retries += 1;
+  // error: used-while-borrowed
+  console.log(app.config.retries);
+  cfg.retries += 1;
+}
+
+function main() {
+}

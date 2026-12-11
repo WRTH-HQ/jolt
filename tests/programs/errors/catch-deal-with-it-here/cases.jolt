@@ -1,0 +1,130 @@
+// errors #catch-deal-with-it-here: consolidated runtime checks
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+function remove(path: string): Result<void, string> {
+  if (path === "") {
+    return Err("no path");
+  }
+  return Ok();
+}
+type User = { name: string };
+class Problem {
+  constructor(public message: string) {}
+}
+function find(name: string): Result<User, Problem> {
+  if (name === "") {
+    return Err(new Problem("no name"));
+  }
+  return Ok({ name: name });
+}
+function show(text: string): void {
+  const n = parse(text) catch (e) => {
+    return 0;
+  };
+  console.log("got", n);
+}
+function latest(text: string): Result<Problem, Problem> {
+  if (text === "") {
+    return Err(new Problem("nothing to read"));
+  }
+  return Ok(new Problem(text));
+}
+
+function caseArrowChangesVariable() {
+  let failures = 0;
+  const n = parse("") catch (e) => {
+    failures += 1;
+    return 0;
+  };
+  // prints: 0 1
+  console.log(n, failures);
+}
+
+function caseArrowForVoidCall() {
+  // prints: not removed: no path
+  remove("") catch (e) => console.log("not removed:", e);
+  remove("a") catch (e) => console.log("not removed:", e);
+  // prints: done
+  console.log("done");
+}
+
+function caseArrowGivesValue() {
+  const port = parse("") catch (e) => {
+    // prints: bad port: empty
+    console.log("bad port:", e);
+    return 8080;
+  };
+  // prints: 8080
+  console.log(port);
+  const two = parse("two") catch (e) => 0;
+  // prints: 2
+  console.log(two);
+}
+
+function caseArrowKeepsTheError() {
+  let last: Problem? = null;
+  const user = find("") catch (e) => {
+    last = e;
+    return { name: "guest" };
+  };
+  // prints: { name: "guest" } Problem { message: "no name" }
+  console.log(user, last);
+}
+
+function caseArrowReturnStaysInFunction() {
+  // prints: got 0
+  show("");
+}
+
+function caseArrowReturnsCopyOfObjectFromAround() {
+  const guest: User = { name: "guest" };
+  const user = find("") catch (e) => guest.clone();
+  // prints: { name: "guest" } { name: "guest" }
+  console.log(user, guest);
+}
+
+function caseArrowReturnsTheError() {
+  const problem = latest("") catch (e) => e;
+  // prints: nothing to read
+  console.log(problem.message);
+}
+
+function caseBlockInLoop() {
+  let sum = 0;
+  for (let i = 0; i < 5; i += 1) {
+    const text = i === 1 ? "" : "two";
+    const n = parse(text) catch (e) {
+      continue;
+    };
+    sum += n;
+    if (i === 3) {
+      parse("") catch {
+        break;
+      };
+    }
+  }
+  // prints: 6
+  console.log(sum);
+}
+
+function caseFallbackValue() {
+  const port = parse("") catch 8080;
+  // prints: 8080
+  console.log(port);
+}
+
+function main() {
+  caseArrowChangesVariable();
+  caseArrowForVoidCall();
+  caseArrowGivesValue();
+  caseArrowKeepsTheError();
+  caseArrowReturnStaysInFunction();
+  caseArrowReturnsCopyOfObjectFromAround();
+  caseArrowReturnsTheError();
+  caseBlockInLoop();
+  caseFallbackValue();
+}

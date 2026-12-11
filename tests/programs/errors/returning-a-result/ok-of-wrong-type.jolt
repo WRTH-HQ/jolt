@@ -1,9 +1,0 @@
-// errors #returning-a-result: `Ok` is passed a value that is not what the result holds
-function parse(text: string): Result<number, string> {
-  // error: type-mismatch
-  return Ok(text);
-}
-
-function main() {
-  console.log(parse("a") catch 0);
-}

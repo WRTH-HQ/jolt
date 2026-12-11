@@ -1,0 +1,61 @@
+// types #union-types: consolidated runtime checks
+type Point = { x: number; y: number };
+function show(v: Point | string): string {
+  if (typeof v === "object") {
+    return v.x + "," + v.y;
+  }
+  return v;
+}
+type Shape =
+  | { kind: "circle"; id: number; radius: number }
+  | { id: number; kind: "square"; label: string; side: number };
+
+function name(s: Shape): string {
+  return `${s.kind} #${s.id}`;
+}
+type Order = "asc" | "desc";
+type Name = Order | string;
+function shout(name: Name): string {
+  return name + "!";
+}
+function describe(x: string | number | boolean): string {
+  switch (typeof x) {
+    case "string":
+      return x + "!";
+    case "number":
+      return `${x + 1}`;
+    default:
+      return x ? "yes" : "no";
+  }
+}
+
+function caseObjectBesideString() {
+  // prints: 1,2
+  console.log(show({ x: 1, y: 2 }));
+  // prints: text
+  console.log(show("text"));
+}
+
+function caseObjectsSharedField() {
+  // prints: circle #1
+  console.log(name({ kind: "circle", id: 1, radius: 2 }));
+  // prints: square #2
+  console.log(name({ kind: "square", id: 2, label: "sq", side: 3 }));
+}
+
+function caseStringsNamedBesideString() {
+  // prints: asc! otherwise!
+  console.log(shout("asc"), shout("other" + "wise"));
+}
+
+function caseSwitchOnTypeofNarrows() {
+  // prints: s! 2 yes no
+  console.log(describe("s"), describe(1), describe(true), describe(false));
+}
+
+function main() {
+  caseObjectBesideString();
+  caseObjectsSharedField();
+  caseStringsNamedBesideString();
+  caseSwitchOnTypeofNarrows();
+}

@@ -1,0 +1,23 @@
+// objects #built-in-interfaces: consolidated error checks
+function same<T extends Equatable>(first: T, second: T): boolean {
+  return first === second;
+}
+function one(): number {
+  return 1;
+}
+function larger<T>(first: T, second: T): boolean {
+  // error: invalid-operand
+  return first > second;
+}
+
+function caseEquatableWithFunction() {
+  // error: type-mismatch
+  console.log(same(one, one));
+}
+
+function caseOrderWithoutComparable() {
+  console.log(larger(1, 2));
+}
+
+function main() {
+}

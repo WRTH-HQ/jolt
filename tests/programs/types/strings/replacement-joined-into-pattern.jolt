@@ -1,6 +1,0 @@
-// types #strings: the text `replace` puts in is joined from a `$` and a `'`
-function main() {
-  const text = "a-b";
-  // error: pattern-in-replacement
-  console.log(text.replace("-", "$" + "'"));
-}

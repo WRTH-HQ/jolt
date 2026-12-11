@@ -1,0 +1,24 @@
+// ownership #5: consolidated error checks
+
+function caseNarrowingEndsAtAssignment() {
+  let name: string? = "ada";
+  if (name !== null) {
+    name = null;
+    // error: invalid-operand
+    console.log(name + "!");
+  }
+}
+
+function caseNarrowingEndsInLoop() {
+  let name: string? = "ada";
+  let round = 0;
+  while (round < 2) {
+    // error: invalid-operand
+    console.log(name + "!");
+    name = null;
+    round++;
+  }
+}
+
+function main() {
+}

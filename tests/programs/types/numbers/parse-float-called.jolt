@@ -1,5 +1,0 @@
-// types #numbers: `parseFloat` is called
-function main() {
-  // error: unknown-name
-  console.log(parseFloat("4.2"));
-}

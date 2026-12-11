@@ -1,6 +1,0 @@
-// objects #printing: an array of many numbers is written on one line, not in columns
-function main() {
-  const numbers = [1, 2, 3, 4, 5, 6, 7, 100, 2000, 30000];
-  // prints: [1, 2, 3, 4, 5, 6, 7, 100, 2000, 30000]
-  console.log(numbers);
-}

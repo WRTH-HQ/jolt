@@ -1,6 +1,0 @@
-// concurrency #two-ways-for-tasks-to-exchange-data: a handle to a shared object is printed
-function main() {
-  const cfg = new Shared({ depth: 1 });
-  // error: invalid-operand
-  console.log(cfg);
-}

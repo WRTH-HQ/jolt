@@ -1,0 +1,111 @@
+// types #enums: consolidated runtime checks
+enum Level {
+  Low,
+  Middle,
+  High,
+}
+function atLeast(level: Level, floor: Level): boolean {
+  return level >= floor;
+}
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+type Seat = { side: Side; row: number };
+function other(side: Side): Side {
+  return side === Side.Left ? Side.Right : Side.Left;
+}
+enum Heat {
+  Cold = -10,
+  Mild = 0.5,
+  Warm,
+}
+function show(side: Side?): string {
+  switch (side) {
+    case null:
+      return "none";
+    case Side.Left:
+      return "L";
+    case Side.Right:
+      return "R";
+  }
+}
+enum Wide: u64 {
+  Zero,
+  Top = 18446744073709551615,
+}
+enum Deep: i64 {
+  Bottom = -9223372036854775808,
+  Next,
+  Top = 9223372036854775807,
+}
+function shout(text: string): string {
+  return text + "!";
+}
+
+function caseCompared() {
+  const level = Level.Middle;
+  // prints: true false
+  console.log(level === Level.Middle, level !== Level.Middle);
+  // prints: true false true
+  console.log(
+    atLeast(level, Level.Low),
+    atLeast(level, Level.High),
+    Level.Low < level,
+  );
+}
+
+function caseMemberIsTheEnum() {
+  const seat: Seat = { side: Side.Left, row: 3 };
+  seat.side = other(seat.side);
+  // prints: { side: "right", row: 3 }
+  console.log(seat);
+  // prints: left
+  console.log(other(seat.side));
+}
+
+function caseMembersNegativeAndFraction() {
+  // prints: -10 0.5 1.5
+  console.log(Heat.Cold, Heat.Mild, Heat.Warm);
+}
+
+function caseMembersOfStrings() {
+  // prints: left right
+  console.log(Side.Left, Side.Right);
+}
+
+function caseOrNull() {
+  let side: Side? = null;
+  // prints: none null
+  console.log(show(side), side);
+  side = Side.Right;
+  // prints: R right
+  console.log(show(side), side);
+  const none: Side? = null;
+  // prints: right left
+  console.log(side ?? Side.Left, none ?? Side.Left);
+}
+
+function caseStoredAsIntegerLargest() {
+  // prints: 0 18446744073709551615
+  console.log(Wide.Zero, Wide.Top);
+  // prints: -9223372036854775808 -9223372036854775807 9223372036854775807
+  console.log(Deep.Bottom, Deep.Next, Deep.Top);
+}
+
+function caseUsedAsString() {
+  const side = Side.Right;
+  const text: string = side;
+  // prints: right right! right? on the left
+  console.log(text, shout(side), side + "?", `on the ${Side.Left}`);
+}
+
+function main() {
+  caseCompared();
+  caseMemberIsTheEnum();
+  caseMembersNegativeAndFraction();
+  caseMembersOfStrings();
+  caseOrNull();
+  caseStoredAsIntegerLargest();
+  caseUsedAsString();
+}

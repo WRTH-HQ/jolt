@@ -1,9 +1,0 @@
-// concurrency #starting-tasks: `spawn` takes a declared function by its name
-function work(): string {
-  return "done";
-}
-
-async function main() {
-  const said: string = await spawn(work);
-  console.log(said);
-}

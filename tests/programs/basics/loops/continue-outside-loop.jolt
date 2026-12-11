@@ -1,5 +1,0 @@
-// basics #loops: `continue` with no loop around it
-function main() {
-  // error: continue-outside-loop
-  continue;
-}

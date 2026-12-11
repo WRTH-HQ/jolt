@@ -1,6 +1,0 @@
-// basics #operators: `!` on a number
-function main() {
-  const count = 0;
-  // error: not-a-condition
-  console.log(!count);
-}

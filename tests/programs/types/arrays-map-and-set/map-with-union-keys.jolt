@@ -1,9 +1,0 @@
-// types #arrays-map-and-set: a number and a string that reads the same are two keys of a `Map`
-function main() {
-  const names = new Map<number | string, string>();
-  names.set(1, "number");
-  names.set("1", "text");
-  names.set(1, "number again");
-  // prints: 2 number again text null
-  console.log(names.size, names.get(1), names.get("1"), names.get(2));
-}

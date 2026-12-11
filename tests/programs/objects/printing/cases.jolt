@@ -1,0 +1,218 @@
+// objects #printing: consolidated runtime checks
+type User = { name: string; visits: number };
+function visit(user: User): string {
+  user.visits += 1;
+  user.name += "!";
+  return "visited";
+}
+class Point {
+  x = 1;
+}
+type Deep = { a: { b: { c: Point } } };
+type Inner = { text: string };
+type Outer = { inner: Inner; maybe: Inner? };
+function mark(inner: Inner): string {
+  inner.text += "!";
+  return inner.text;
+}
+class Label {
+  text = "a text that is just long enough to make the line too wide";
+  size = 1;
+}
+type Tag = { label: string };
+function find(found: boolean): Tag? {
+  if (found) {
+    return { label: "here" };
+  }
+  return null;
+}
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+type Item = {
+  id: u64;
+  ratio: f32;
+  done: boolean;
+  color: "red" | "green";
+  label: string | number;
+  shape: Shape;
+  next: { id: i8 }?;
+};
+function half(n: number): Result<number, string> {
+  if (n % 2 !== 0) {
+    return Err("odd");
+  }
+  return Ok(n / 2);
+}
+function check(n: number): Result<void, string> {
+  if (n < 0) {
+    return Err("negative");
+  }
+  return Ok();
+}
+
+function caseChangedByLaterArgument() {
+  const user: User = { name: "ada", visits: 0 };
+  // prints: { name: "ada!", visits: 1 } visited { name: "ada!", visits: 1 }
+  console.log(user, visit(user), user);
+  // prints: ada! visited 2
+  console.log(user.name, visit(user), user.visits);
+}
+
+function caseClassObjectDeep() {
+  const deep: Deep = { a: { b: { c: new Point() } } };
+  // prints: { a: { b: { c: Point { x: 1 } } } }
+  console.log(deep);
+}
+
+function caseDeepObject() {
+  // prints: { a: { b: { c: 1 } } }
+  console.log({ a: { b: { c: 1 } } });
+  // prints: { a: { b: { c: { d: 1 }, n: 2 } } }
+  console.log({ a: { b: { c: { d: 1 }, n: 2 } } });
+  // prints: { a: { b: { c: {} } } }
+  console.log({ a: { b: { c: {} } } });
+  // prints: { a: { b: { c: { d: { e: { f: [[[1]]] } } } } } }
+  console.log({ a: { b: { c: { d: { e: { f: [[[1]]] } } } } } });
+}
+
+function caseEscapes() {
+  // prints: { lines: "one\ntwo", tab: "a\tb", path: "c:\\dir" }
+  console.log({ lines: "one\ntwo", tab: "a\tb", path: "c:\\dir" });
+  // prints: { bell: "\u{7}", escape: "\u{1b}[0m", letters: "é😀" }
+  console.log({ bell: "\x07", escape: "\x1b[0m", letters: "é😀" });
+  // prints: { back: "a\rb" }
+  console.log({ back: "a\rb" });
+}
+
+function caseFieldChangedByLaterArgument() {
+  const outer: Outer = { inner: { text: "in" }, maybe: { text: "may" } };
+  // prints: { text: "in!" } in!
+  console.log(outer.inner, mark(outer.inner));
+  // prints: { text: "may!" } may!
+  console.log(outer.maybe!, mark(outer.maybe!));
+}
+
+function caseFieldNames() {
+  // prints: { name_1: 1, _: 2, "$cost": 3, "café": 4 }
+  console.log({ name_1: 1, _: 2, $cost: 3, café: 4 });
+}
+
+function caseFieldOrderOfObjects() {
+  // prints: { b: 1, a: 2 }
+  console.log({ b: 1, a: 2 });
+  // prints: { b: 4, a: 3 }
+  console.log({ a: 3, b: 4 });
+}
+
+function caseLongArray() {
+  const numbers = [1, 2, 3, 4, 5, 6, 7, 100, 2000, 30000];
+  // prints: [1, 2, 3, 4, 5, 6, 7, 100, 2000, 30000]
+  console.log(numbers);
+}
+
+function caseLongObject() {
+  // prints: { text: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", n: 123 }
+  console.log({
+    text: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    n: 123,
+  });
+  // prints: { in: { text: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", n: 12 } }
+  console.log({
+    in: { text: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", n: 12 },
+  });
+  // prints: Label { text: "a text that is just long enough to make the line too wide", size: 1 }
+  console.log(new Label());
+}
+
+function caseLongString() {
+  const text = "the first line of a text that is too long for one line\nits second line\nand the last";
+  // prints: { text: "the first line of a text that is too long for one line\nits second line\nand the last", pages: 1 }
+  console.log({ text, pages: 1 });
+}
+
+function caseMap() {
+  const ages = new Map<string, number>();
+  // prints: Map {}
+  console.log(ages);
+  ages.set("b", 2);
+  ages.set("a", 1);
+  // prints: Map { "b" => 2, "a" => 1 }
+  console.log(ages);
+  // prints: { ages: Map { "b" => 2, "a" => 1 } }
+  console.log({ ages });
+}
+
+function caseNullOrObject() {
+  // prints: { label: "here" } null
+  console.log(find(true), find(false));
+}
+
+function caseOtherValues() {
+  const item: Item = {
+    id: 18446744073709551615,
+    ratio: 0.1,
+    done: false,
+    color: "red",
+    label: 5,
+    shape: { kind: "square", side: 3 },
+  };
+  // prints: { id: 18446744073709551615, ratio: 0.1, done: false, color: "red", label: 5, shape: { kind: "square", side: 3 }, next: null }
+  console.log(item);
+  // prints: { zero: -0, big: 1e+21, small: -128 }
+  console.log({ zero: -0, big: 1e21, small: -128 as i8 });
+}
+
+function caseResult() {
+  // prints: Ok(4)
+  console.log(half(8));
+  // prints: Err("odd")
+  console.log(half(3));
+  // prints: Ok()
+  console.log(check(1));
+}
+
+function caseSet() {
+  const seen = new Set<number>();
+  // prints: Set {}
+  console.log(seen);
+  seen.add(2);
+  seen.add(1);
+  seen.add(2);
+  // prints: Set { 2, 1 }
+  console.log(seen);
+  const names = new Set<string>();
+  names.add("ann");
+  // prints: Set { "ann" }
+  console.log(names);
+}
+
+function caseStringsInQuotes() {
+  // prints: plain
+  console.log("plain");
+  // prints: { text: "plain", empty: "" }
+  console.log({ text: "plain", empty: "" });
+  // prints: { one: "it's", two: "say \"hi\"" }
+  console.log({ one: "it's", two: 'say "hi"' });
+  // prints: ["a", "it's \"in\" `them`"]
+  console.log(["a", "it's \"in\" `them`"]);
+}
+
+function main() {
+  caseChangedByLaterArgument();
+  caseClassObjectDeep();
+  caseDeepObject();
+  caseEscapes();
+  caseFieldChangedByLaterArgument();
+  caseFieldNames();
+  caseFieldOrderOfObjects();
+  caseLongArray();
+  caseLongObject();
+  caseLongString();
+  caseMap();
+  caseNullOrObject();
+  caseOtherValues();
+  caseResult();
+  caseSet();
+  caseStringsInQuotes();
+}

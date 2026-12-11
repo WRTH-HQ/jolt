@@ -1,0 +1,48 @@
+// objects #generics: consolidated runtime checks
+interface Named<T> {
+  name: string;
+  value: T;
+}
+type Pair<A, B> = { first: A; second: B };
+function first<A, B>(pair: Pair<A, B>): A {
+  return pair.first;
+}
+function paired<A, B>(a: A, b: B): Pair<A, B> {
+  return { first: a, second: b };
+}
+function checked<T>(value: T, ok: boolean): Result<T, string> {
+  if (ok) {
+    return Ok(value);
+  }
+  return Err("not ok");
+}
+
+function caseInterfaceWithTypeParameter() {
+  const flag: Named<boolean> = { name: "flag", value: true };
+  // prints: flag true
+  console.log(flag.name, flag.value);
+}
+
+function caseTypeParameterFromObjectFields() {
+  const pair: Pair<number, string> = { first: 1, second: "one" };
+  // prints: 1 { first: "p", second: 2 }
+  console.log(first(pair), paired("p", 2));
+}
+
+function caseTypeParameterInResult() {
+  // prints: 7 caught
+  console.log(checked(7, true) catch 0, checked("s", false) catch "caught");
+}
+
+function caseTypeWithTypeParameters() {
+  const pair: Pair<number, string> = { first: 1, second: "one" };
+  // prints: { first: 1, second: "one" }
+  console.log(pair);
+}
+
+function main() {
+  caseInterfaceWithTypeParameter();
+  caseTypeParameterFromObjectFields();
+  caseTypeParameterInResult();
+  caseTypeWithTypeParameters();
+}

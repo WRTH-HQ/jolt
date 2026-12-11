@@ -1,0 +1,70 @@
+// ownership #2: consolidated error checks
+type User = { name: string; age: number };
+type Cache = { latest: User? };
+function keep(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+function ageOf(user: User): number {
+  return user.age;
+}
+function isOld(user: User): boolean {
+  return user.age > 50;
+}
+function adopt(cache: Cache, mut user: User): void {
+  // error: moved-out-of-borrow
+  cache.latest = user;
+}
+class Team {
+  constructor(public lead: User) {}
+}
+
+function caseMovedThenGivenNewObjectInCaseValue() {
+  const cache: Cache = { latest: null };
+  let user: User = { name: "ada", age: 36 };
+  keep(cache, user);
+  switch (0) {
+    case 0:
+      // error: used-after-move
+      user.age = 99;
+      break;
+    case ageOf(user = { name: "grace", age: 45 }):
+      break;
+  }
+}
+
+function caseMovedThenMaybeGivenNewObject() {
+  const cache: Cache = { latest: null };
+  let user: User = { name: "ada", age: 36 };
+  keep(cache, user);
+  let known = true;
+  known ||= isOld(user = { name: "grace", age: 45 });
+  // error: used-after-move
+  user.age = 99;
+}
+
+function caseMutParameterKept() {
+  const cache: Cache = { latest: null };
+  adopt(cache, { name: "ada", age: 36 });
+  console.log(cache);
+}
+
+function caseParameterFieldKeepsArgument() {
+  const ann: User = { name: "Ann", age: 3 };
+  const team = new Team(ann);
+  // error: used-after-move
+  console.log(ann.name, team.lead.age);
+}
+
+function caseUsedAfterMoveFirstUse() {
+  const cache: Cache = { latest: null };
+  const user: User = { name: "ada", age: 36 };
+  keep(cache, user);
+  for (let i = 0; i < 2; i += 1) {
+    // error: used-after-move
+    console.log(user.age);
+  }
+  console.log(user.name);
+}
+
+function main() {
+}

@@ -1,0 +1,150 @@
+// types #numbers: consolidated error checks
+
+function caseAsOtherTypes() {
+  const count: i32 = 1;
+  // error: invalid-conversion
+  const a = "5" as i32;
+  // error: invalid-conversion
+  const b = count as boolean;
+  // error: invalid-conversion
+  const c = true as u8;
+  // error: literal-out-of-range
+  const d = 300 as u8;
+}
+
+function caseDivOnNumber() {
+  const ratio = 2.5;
+  // error: invalid-operand
+  ratio.div(2);
+  const count: i32 = 7;
+  // error: invalid-operand
+  count.div(2.5);
+  // error: wrong-argument-count
+  count.div();
+  // error: wrong-argument-count
+  count.div(1, 2);
+  const size: u32 = 2;
+  // error: type-mismatch
+  count.div(size);
+}
+
+function caseDivisionAssignedToInteger() {
+  let count: i32 = 10;
+  // error: type-mismatch
+  count /= 2;
+  // error: type-mismatch
+  const half: i32 = count / 2;
+  let ratio = 10;
+  ratio /= 4;
+}
+
+function caseF32FromOtherTypes() {
+  const x: f32 = 1.5;
+  const wide = 2.5;
+  const count: i32 = 3;
+  // error: type-mismatch
+  const a: f32 = wide;
+  // error: type-mismatch
+  const b: f32 = x * wide;
+  // error: type-mismatch
+  const c = x + count;
+  // error: type-mismatch
+  const d: f32 = count;
+  // error: type-mismatch
+  const e: i32 = x;
+  // error: type-mismatch
+  const f: f32 = 2.5 * 2;
+  console.log(a, b, c, d, e, f);
+}
+
+function caseF32IsNotWhole() {
+  const x: f32 = 1.5;
+  // error: invalid-operand
+  console.log(x.div(2));
+  // error: invalid-operand
+  console.log(x | 1);
+  // error: invalid-operand
+  console.log(x << 1);
+}
+
+function caseFindIndexComparedWithMinusOne() {
+  const numbers = [1, 2, 3];
+  // error: type-mismatch
+  if (numbers.findIndex((n) => n > 2) === -1) {
+    console.log("none");
+  }
+}
+
+function caseIndexOfComparedWithMinusOne() {
+  const numbers = [5, 3, 8];
+  // error: type-mismatch
+  if (numbers.indexOf(3) === -1) {
+    console.log("none");
+  }
+}
+
+function caseInfinityOnItsOwn() {
+  let lowest = 0;
+  // error: unknown-name
+  lowest = -Infinity;
+  console.log(lowest);
+}
+
+function caseIntegerDefault() {
+  let i = 7;
+  const half = i.div(2);
+  const same: isize = i;
+  // error: type-mismatch
+  const other: i64 = i;
+  console.log(half, same, other);
+}
+
+function caseLiteralPastEveryInteger() {
+  // error: literal-out-of-range
+  const big: u64 = 18446744073709551616;
+  // error: literal-out-of-range
+  const half = 18446744073709551616.div(2);
+  const number = 18446744073709551616;
+}
+
+function caseLiteralTooLarge() {
+  // error: literal-out-of-range
+  const high: i8 = 128;
+  // error: literal-out-of-range
+  const below: u8 = -1;
+  const low: i8 = -128;
+  // error: literal-out-of-range
+  const sum = low + 200;
+}
+
+function caseLiteralWithPoint() {
+  // error: type-mismatch
+  const a: i32 = 5.0;
+  // error: type-mismatch
+  const b: i32 = 1e3;
+  const c: number = 5;
+}
+
+function caseMathMaxOfNothing() {
+  // error: wrong-argument-count
+  console.log(Math.max());
+}
+
+function caseMathOfString() {
+  // error: type-mismatch
+  console.log(Math.floor("2.5"));
+}
+
+function caseMathRandom() {
+  // error: unknown-member
+  const chance = Math.random();
+  console.log(chance < 2);
+}
+
+function caseMathUnknownFunction() {
+  // error: unknown-member
+  console.log(Math.double(2));
+}
+
+function main() {
+}

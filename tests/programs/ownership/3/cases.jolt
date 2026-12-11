@@ -1,0 +1,231 @@
+// ownership #3: consolidated runtime checks
+type User = { name: string; age: number };
+function oldest(users: View<User>): User? {
+  return users.find((user) => user.age > 40) ?? users.at(0);
+}
+type Counter = { count: number };
+function counted(counter: Counter): Counter {
+  console.log("called");
+  return counter;
+}
+function orElse(first: User?, second: User?): User? {
+  if (first !== null) {
+    return first;
+  }
+  return second;
+}
+function pick(first: User?): User? {
+  const found = orElse(first);
+  return found;
+}
+function depth(left: number): number {
+  const user: User = { name: "deep", age: left };
+  if (left > 0) {
+    return depth(left - 1) + user.age;
+  }
+  return user.age;
+}
+class Team {
+  lead: User;
+  size = 1;
+
+  constructor(lead: User) {
+    this.lead = lead;
+  }
+
+  count(): number {
+    return this.size;
+  }
+
+  leader(): User {
+    return this.lead;
+  }
+
+  replace(lead: User): void {
+    this.lead = lead;
+  }
+}
+class Registry {
+  private users: Map<string, User> = new Map();
+
+  add(user: User) {
+    this.users.set(user.name, user);
+  }
+
+  get(name: string): User? {
+    return this.users.get(name);
+  }
+}
+function sure(user: User?, other: User): User {
+  if (user === null) {
+    return other;
+  }
+  return user;
+}
+type Cache = { latest: User?; hits: number };
+function find(cache: Cache, name: string): User? {
+  if (cache.latest === null) {
+    return null;
+  }
+  if (cache.latest.name !== name) {
+    return null;
+  }
+  return cache.latest;
+}
+function older(a: User, b: User): User {
+  if (a.age > b.age) {
+    return a;
+  }
+  return b;
+}
+function same(user: User) {
+  return user;
+}
+function touch(user: User, times: number) {
+  if (times > 0) {
+    touch(user, times - 1);
+  }
+  user.age += 1;
+  return user;
+}
+function nameOf(user: User): string {
+  return user.name;
+}
+type Circle = { kind: "circle"; radius: number };
+type Square = { kind: "square"; side: number };
+type Drawing = { shape: Circle | Square };
+function circleOf(drawing: Drawing, other: Circle): Circle {
+  if (drawing.shape.kind === "circle") {
+    return drawing.shape;
+  }
+  return other;
+}
+
+function caseBorrowOrNullPicked() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "cy", age: 44 }];
+  const top = oldest(users);
+  if (top !== null) {
+    top.age = 0;
+  }
+  // prints: [30, 0] ann true
+  console.log(
+    users.map((user) => user.age),
+    oldest(users.slice(0, 1))?.name,
+    oldest(users.slice(0, 0)) === null,
+  );
+}
+
+function caseCallInChangedResultRunsOnce() {
+  const counter: Counter = { count: 0 };
+  // prints: called
+  counted(counter).count += 5;
+  // prints: 5
+  console.log(counter.count);
+}
+
+function caseLeftOutArgumentResultReturned() {
+  const none: User? = null;
+  const found = pick(none);
+  // prints: 6
+  console.log(depth(3));
+  // prints: null
+  console.log(found);
+}
+
+function caseMethodReturnsBorrowOfField() {
+  const team = new Team({ name: "Ann", age: 3 });
+  const lead = team.leader();
+  lead.age += 1;
+  // prints: 4
+  console.log(team.lead.age);
+}
+
+function caseMethodReturnsBorrowOrNull() {
+  const registry = new Registry();
+  registry.add({ name: "dee", age: 9 });
+  const dee = registry.get("dee");
+  if (dee !== null) {
+    dee.age += 1;
+  }
+  // prints: { name: "dee", age: 10 } null
+  console.log(registry.get("dee"), registry.get("nope"));
+}
+
+function caseNarrowedParameterReturned() {
+  const first: User? = { name: "ada", age: 36 };
+  const none: User? = null;
+  const spare: User = { name: "grace", age: 45 };
+  const one = sure(first, spare);
+  one.age += 1;
+  // prints: 37
+  console.log(first?.age ?? 0);
+  // prints: grace
+  console.log(sure(none, spare).name);
+}
+
+function caseNullOrBorrow() {
+  const cache: Cache = { latest: { name: "grace", age: 45 }, hits: 0 };
+  const found = find(cache, "grace");
+  if (found !== null) {
+    found.age += 1;
+  }
+  // prints: 46
+  console.log(cache.latest?.age ?? 0);
+  // prints: nobody
+  console.log(find(cache, "linus")?.name ?? "nobody");
+}
+
+function caseParameterReturned() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  const oldest = older(ada, grace);
+  oldest.age += 1;
+  // prints: 36 46
+  console.log(ada.age, grace.age);
+}
+
+function caseResultTypeNotWritten() {
+  const user: User = { name: "ada", age: 36 };
+  const again = same(user);
+  again.age += 1;
+  // prints: 37
+  console.log(user.age);
+}
+
+function caseStatementCallOfItself() {
+  const ada: User = { name: "ada", age: 36 };
+  // prints: 39
+  console.log(touch(ada, 2).age);
+}
+
+function caseStringOfParameterReturned() {
+  const user: User = { name: "ada", age: 36 };
+  const name = nameOf(user);
+  user.name = "grace";
+  // prints: ada grace
+  console.log(name, user.name);
+}
+
+function caseUnionMemberReturned() {
+  const drawing: Drawing = { shape: { kind: "circle", radius: 2 } };
+  const spare: Circle = { kind: "circle", radius: 9 };
+  const circle = circleOf(drawing, spare);
+  circle.radius += 1;
+  // prints: { kind: "circle", radius: 3 } 9
+  console.log(drawing.shape, spare.radius);
+}
+
+function main() {
+  caseBorrowOrNullPicked();
+  caseCallInChangedResultRunsOnce();
+  caseLeftOutArgumentResultReturned();
+  caseMethodReturnsBorrowOfField();
+  caseMethodReturnsBorrowOrNull();
+  caseNarrowedParameterReturned();
+  caseNullOrBorrow();
+  caseParameterReturned();
+  caseResultTypeNotWritten();
+  caseStatementCallOfItself();
+  caseStringOfParameterReturned();
+  caseUnionMemberReturned();
+}

@@ -1,0 +1,118 @@
+// types #arrays-map-and-set: consolidated error checks
+type User = { name: string };
+class Shelf {
+  held: User = { name: "" };
+}
+type Point = { x: number; y: number };
+function shift(point: Point): void {
+  point.x += 1;
+}
+
+function caseArrayWrittenWithNamedObject() {
+  const ann: User = { name: "ann" };
+  const users = [ann];
+  // error: used-after-move
+  console.log(ann.name, users.length);
+}
+
+function caseConcatOfObjectsUsesUp() {
+  const first: User[] = [{ name: "ann" }];
+  const second: User[] = [{ name: "ben" }];
+  const all = first.concat(second);
+  // error: used-after-move
+  console.log(second.length, all.length);
+}
+
+function caseElementBorrowedWhileArrayChanges() {
+  const users: User[] = [{ name: "ann" }];
+  const first = users[0];
+  // error: borrowed-while-changed
+  users.push({ name: "ben" });
+  console.log(first.name);
+}
+
+function caseElementMovedOut() {
+  const users: User[] = [{ name: "ann" }];
+  const shelf = new Shelf();
+  shelf.held = users[0];
+  // error: used-after-move
+  console.log(users);
+}
+
+function caseForEachKeepsElement() {
+  const users: User[] = [{ name: "ann" }];
+  const saved: User[] = [];
+  users.forEach((user) => {
+    // error: moved-out-of-borrow
+    saved.push(user);
+  });
+  console.log(saved.length);
+}
+
+function caseForOfArrayChangedInLoop() {
+  const users: User[] = [{ name: "ann" }];
+  for (const user of users) {
+    console.log(user.name);
+    // error: borrowed-while-changed
+    users.push({ name: "more" });
+  }
+}
+
+function caseKeyChangedByFunction() {
+  const seen = new Set<Point>();
+  seen.add({ x: 1, y: 2 });
+  for (const point of seen) {
+    // error: key-changed
+    shift(point);
+  }
+}
+
+function caseKeyChangedInForEach() {
+  const names = new Map<Point, string>();
+  names.set({ x: 1, y: 2 }, "home");
+  // error: key-changed
+  names.forEach((name, point) => {
+    point.x = 9;
+    console.log(name);
+  });
+}
+
+function caseKeyChangedInLoop() {
+  const names = new Map<Point, string>();
+  names.set({ x: 1, y: 2 }, "home");
+  for (const [point, name] of names) {
+    // error: key-changed
+    point.x = 9;
+    console.log(name);
+  }
+}
+
+function caseKeyChangedThroughKeys() {
+  const names = new Map<Point, string>();
+  names.set({ x: 1, y: 2 }, "home");
+  const keys = names.keys();
+  // error: key-changed
+  keys[0].x = 9;
+}
+
+function caseKeyChangedThroughSecondName() {
+  const seen = new Set<Point>();
+  seen.add({ x: 1, y: 2 });
+  const first = seen.values().at(0);
+  if (first !== null) {
+    // error: key-changed
+    first.x = 9;
+  }
+}
+
+function caseMapChangedInLoop() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  for (const [name, age] of ages) {
+    // error: borrowed-while-changed
+    ages.set(name + "!", age);
+  }
+}
+
+function main() {
+}

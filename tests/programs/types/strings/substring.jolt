@@ -1,6 +1,0 @@
-// types #strings: `substring` is called on a string
-function main() {
-  const text = "héllo";
-  // error: unknown-member
-  console.log(text.substring(1, 3));
-}

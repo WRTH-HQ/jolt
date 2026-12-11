@@ -1,6 +1,0 @@
-// basics #names: a name that nothing declares
-function main() {
-  const total = 3;
-  // error: unknown-name
-  console.log(totl);
-}

@@ -1,8 +1,0 @@
-// concurrency #starting-tasks: a task that gives nothing is a `Promise<void>`
-async function greet(name: string): Promise<void> {
-  console.log(`hello ${name}`);
-}
-
-async function main() {
-  await greet("Ann");
-}

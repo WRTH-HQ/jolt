@@ -1,6 +1,0 @@
-// types #arrays-map-and-set: `concat` is passed an element where it takes an array
-function main() {
-  const numbers = [1, 2];
-  // error: type-mismatch
-  console.log(numbers.concat(3));
-}

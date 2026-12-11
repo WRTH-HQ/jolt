@@ -1,0 +1,154 @@
+// ownership #5: consolidated error checks
+type Home = { city: string };
+type User = { name: string; home: Home };
+type Point = { x: number; y: number };
+type Box = { point: Point };
+function nudge(point: Point): void {
+  point.x += 1;
+}
+type Inner = { point: Point };
+type Outer = { inner: Inner };
+function homeOf(user: User): Home {
+  return user.home;
+}
+type Account = { balance: number };
+type Bank = { checking: Account; savings: Account; audits: number };
+function audit(bank: Bank, account: Account): void {
+  bank.audits += account.balance;
+}
+function transfer(from: Account, to: Account, amount: number): void {
+  from.balance -= amount;
+  to.balance += amount;
+}
+function settle(from: Account, to: Account): void {
+  transfer(from, to, from.balance);
+}
+type Vault = { held: Account };
+function stash(vault: Vault, account: Account, like: Account): void {
+  vault.held = account;
+  console.log(like.balance);
+}
+function top(account: Account, like: Account): void {
+  account.balance = like.balance + 1;
+}
+function rehome(user: User): number {
+  user.home = { city: "paris" };
+  return 1;
+}
+function show(home: Home, count: number): void {
+  console.log(`${home.city} ${count}`);
+}
+
+function caseBorrowedFieldGivenNewObject() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const home = user.home;
+  // error: borrowed-while-changed
+  user.home = { city: "oslo" };
+  console.log(home.city);
+}
+
+function caseBorrowedWhileChangedInLoop() {
+  const box: Box = { point: { x: 1, y: 2 } };
+  const b = box.point;
+  for (let turn = 0; turn < 2; turn++) {
+    console.log(b.x);
+    // error: borrowed-while-changed
+    box.point.x += 1;
+  }
+}
+
+function caseBorrowedWhileChanged() {
+  const box: Box = { point: { x: 1, y: 2 } };
+  const b = box.point;
+  // error: borrowed-while-changed
+  box.point.x = 5;
+  console.log(b.x);
+}
+
+function caseBorrowedWhileGivenNewObject() {
+  let box: Box = { point: { x: 1, y: 2 } };
+  const b = box.point;
+  // error: borrowed-while-changed
+  box = { point: { x: 3, y: 4 } };
+  console.log(b.x, box.point.x);
+}
+
+function caseBorrowedWhilePassedToChangingFunction() {
+  const box: Box = { point: { x: 1, y: 2 } };
+  const b = box.point;
+  // error: borrowed-while-changed
+  nudge(box.point);
+  console.log(b.x);
+}
+
+function caseChangedThroughSecondNameWhileNameFromItInUse() {
+  const outer: Outer = { inner: { point: { x: 1, y: 2 } } };
+  const b = outer.inner;
+  const c = b.point;
+  // error: borrowed-while-changed
+  b.point.x = 5;
+  console.log(c.x);
+}
+
+function caseChangedThroughUnnamedResultWhileBorrowed() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const other = user.home;
+  // error: borrowed-while-changed
+  homeOf(user).city = "paris";
+  console.log(other.city);
+}
+
+function casePartPassedWithWhole() {
+  const bank: Bank = {
+    checking: { balance: 10 },
+    savings: { balance: 20 },
+    audits: 0,
+  };
+  // error: passed-twice
+  audit(bank, bank.savings);
+}
+
+function casePassedTwiceChangedByFunctionPassedOnTo() {
+  const a: Account = { balance: 10 };
+  // error: passed-twice
+  settle(a, a);
+}
+
+function casePassedTwiceChanged() {
+  const a: Account = { balance: 10 };
+  const b: Account = { balance: 20 };
+  transfer(a, b, 5);
+  // error: passed-twice
+  transfer(a, a, 5);
+  console.log(a.balance, b.balance);
+}
+
+function casePassedTwiceFirstKept() {
+  const vault: Vault = { held: { balance: 0 } };
+  const a: Account = { balance: 10 };
+  // error: used-after-move
+  stash(vault, a, a);
+}
+
+function casePassedTwiceOneChanged() {
+  const a: Account = { balance: 10 };
+  // error: passed-twice
+  top(a, a);
+}
+
+function caseSourceChangedBeforeResultUsed() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  // error: borrowed-while-changed
+  show(homeOf(user), rehome(user));
+}
+
+function caseSourceChangedWhileResultInUse() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const home = homeOf(user);
+  // error: borrowed-while-changed
+  user.home = { city: "paris" };
+  console.log(home.city);
+}
+
+function main() {
+}

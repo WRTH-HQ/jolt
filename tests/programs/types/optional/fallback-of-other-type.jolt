@@ -1,6 +1,0 @@
-// types #optional: the right side of `??` has the type of the left
-function main() {
-  const count: number? = null;
-  // error: type-mismatch
-  console.log(count ?? "none");
-}

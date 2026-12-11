@@ -1,7 +1,0 @@
-// ownership #1: `clone` on a number or a string gives the value itself
-function main() {
-  const count = 3;
-  const name = "ada";
-  // prints: 3 ada true
-  console.log(count.clone(), name.clone(), true.clone());
-}

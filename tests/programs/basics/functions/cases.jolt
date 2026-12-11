@@ -1,0 +1,196 @@
+// basics #functions: consolidated runtime checks
+function walk(n: number) {
+  for (let left = n; left > 0; walk(left)) {
+    left -= 1;
+  }
+  return "walked " + n;
+}
+function fib(n: number): number {
+  if (n < 2) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+function square(n: number) {
+  return n * n;
+}
+function size(n: number) {
+  if (n > 100) return "big";
+  return "small";
+}
+function twice(n: number = 2, text: string = "a"): string {
+  n *= 2;
+  text += "b";
+  return text + n;
+}
+function show(count = 3, unit = "px", loud = false): string {
+  const text = count * 2 + unit;
+  return loud ? text + "!" : text;
+}
+type Named = { name: string };
+function label(
+  named: Named = { name: "no" + "ne" },
+  suffix: string = "!",
+): string {
+  named.name += suffix;
+  return named.name;
+}
+type Point = { x: number; y: number };
+function moved(p: Point = { x: 0, y: 0 }, by: number = 1): number {
+  p.x += by;
+  return p.x;
+}
+function add(a: number, b: number = 2, c: number = 3): number {
+  return a + b + c;
+}
+function greet(name: string = "world"): string {
+  return "hello " + name;
+}
+function span(from: number, to: number = from + 1): number {
+  return to - from;
+}
+function next(): number {
+  console.log("worked out");
+  return 10;
+}
+function plusOne(n: number = next()): number {
+  return n + 1;
+}
+function report(n: number) {
+  if (n < 0) {
+    console.log("negative");
+    return;
+  }
+  console.log("not negative");
+}
+function sign(n: number): number {
+  switch (n) {
+    case 0:
+      return 0;
+    default:
+      if (n > 0) {
+        return 1;
+      }
+      return -1;
+  }
+}
+
+function caseCallsItselfInLoopStep() {
+  // prints: walked 2
+  console.log(walk(2));
+}
+
+function caseCalls() {
+  // prints: 6765
+  console.log(fib(20));
+}
+
+function caseDeclaredBelow() {
+  // prints: 49 small
+  console.log(square(7), size(3));
+}
+
+function caseDefaultAssignedInside() {
+  // prints: ab4
+  console.log(twice());
+  // prints: xb6
+  console.log(twice(3, "x"));
+}
+
+function caseDefaultGivesType() {
+  // prints: 6px
+  console.log(show());
+  // prints: 4em!
+  console.log(show(2, "em", true));
+}
+
+function caseDefaultObjectWithString() {
+  const anna: Named = { name: "an" + "na" };
+  const nobody: Named? = null;
+  // prints: none!
+  console.log(label());
+  // prints: anna?
+  console.log(label(anna, "?"));
+  // prints: none!
+  console.log(label(nobody));
+  // prints: null
+  console.log(nobody);
+}
+
+function caseDefaultObject() {
+  const p: Point = { x: 5, y: 5 };
+  // prints: 1
+  console.log(moved());
+  // prints: 1
+  console.log(moved());
+  // prints: 6
+  console.log(moved(p));
+  // prints: { x: 6, y: 5 }
+  console.log(p);
+  // prints: 3
+  console.log(moved(null, 3));
+}
+
+function caseDefaultUsedForNull() {
+  const none: number? = null;
+  const four: number? = 4;
+  // prints: 6
+  console.log(add(1, null));
+  // prints: 11
+  console.log(add(1, null, 8));
+  // prints: 6
+  console.log(add(1, none));
+  // prints: 8
+  console.log(add(1, four));
+}
+
+function caseDefaultUsedWhenLeftOut() {
+  // prints: hello world
+  console.log(greet());
+  // prints: hello ada
+  console.log(greet("ada"));
+}
+
+function caseDefaultUsesEarlierParameter() {
+  // prints: 1
+  console.log(span(2));
+  // prints: 8
+  console.log(span(2, 10));
+}
+
+function caseDefaultWorkedOutAtEachCall() {
+  // prints: 2
+  console.log(plusOne(1));
+  // prints: worked out
+  // prints: 11
+  console.log(plusOne());
+  // prints: worked out
+  // prints: 11
+  console.log(plusOne(null));
+}
+
+function caseReturnsNothing() {
+  // prints: negative
+  report(-1);
+  // prints: not negative
+  report(1);
+}
+
+function caseSwitchReturnsInEveryCase() {
+  // prints: 0 1 -1
+  console.log(sign(0), sign(5), sign(-5));
+}
+
+function main() {
+  caseCallsItselfInLoopStep();
+  caseCalls();
+  caseDeclaredBelow();
+  caseDefaultAssignedInside();
+  caseDefaultGivesType();
+  caseDefaultObjectWithString();
+  caseDefaultObject();
+  caseDefaultUsedForNull();
+  caseDefaultUsedWhenLeftOut();
+  caseDefaultUsesEarlierParameter();
+  caseDefaultWorkedOutAtEachCall();
+  caseReturnsNothing();
+  caseSwitchReturnsInEveryCase();
+}

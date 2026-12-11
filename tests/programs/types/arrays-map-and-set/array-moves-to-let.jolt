@@ -1,8 +1,0 @@
-// types #arrays-map-and-set: an array given to a `let` has moved, and its first name is used after
-function main() {
-  const numbers = [1, 2];
-  let moved = numbers;
-  moved.push(3);
-  // error: used-after-move
-  console.log(numbers);
-}

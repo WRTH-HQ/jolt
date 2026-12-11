@@ -1,0 +1,51 @@
+// types #union-types: consolidated error checks
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+function check(error: IoError | ParseError, n: number): boolean {
+  // error: type-mismatch
+  return error instanceof n;
+}
+class Failure {
+  code = 500;
+}
+type Reply = Failure | { kind: "text"; body: string } | { kind: "empty" };
+function kind(reply: Reply): string {
+  // error: unknown-member
+  return reply.kind;
+}
+// error: ambiguous-union
+type Size = i32 | number;
+// error: ambiguous-union
+type Wide = u8 | string | i64;
+type Same = number | string | number;
+function show(v: string | number, loud: boolean): string {
+  if (typeof v === "string" || loud) {
+    // error: type-mismatch
+    const text: string = v;
+    return text;
+  }
+  return "";
+}
+
+function caseInstanceofOfNoClass() {
+  console.log(check(new IoError("gone", 2), 1));
+}
+
+function caseTellingFieldReadBeforeClassRuledOut() {
+  console.log(kind({ kind: "empty" }));
+}
+
+function caseTwoNumberTypes() {
+  const size: Same = 1;
+}
+
+function caseTypeofOrAnotherCheck() {
+  console.log(show(1, true));
+}
+
+function main() {
+}

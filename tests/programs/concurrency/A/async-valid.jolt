@@ -1,0 +1,170 @@
+// concurrency #A: consolidated valid checks
+type User = { name: string; age: number };
+async function grown(user: User): Promise<User> {
+  user.age += 1;
+  return user;
+}
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+async function rename(user: User, name: string): Promise<void> {
+  user.name = name;
+}
+async function run(job: () => number): Promise<number> {
+  return await spawn(job);
+}
+function counter(): () => number {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+async function greet(name: string, times: number): Promise<void> {
+  console.log(`hello ${name}, ${times} times`);
+}
+type Store = { latest: User };
+
+async function caseAsyncFunctionReturnsParameter() {
+  const ann: User = { name: "Ann", age: 3 };
+  const back = await grown(ann);
+  console.log(back.age);
+}
+
+async function caseAwaitedAsyncClosureBorrows() {
+  const user: User = { name: "Ann", age: 3 };
+  const grow = async () => {
+    user.age += 1;
+  };
+  await grow();
+  await grow();
+  console.log(user.age);
+}
+
+async function caseAwaitedCallBorrows() {
+  const user: User = { name: "Ann", age: 3 };
+  await save(user);
+  await save(user);
+  console.log(user.name);
+}
+
+async function caseAwaitedCallChangesLentObject() {
+  const user: User = { name: "Ann", age: 3 };
+  await rename(user, "Bea");
+  console.log(user.name);
+}
+
+async function caseAwaitedCallInLoop() {
+  const user: User = { name: "Ann", age: 3 };
+  let turn = 0;
+  while (turn < 2) {
+    await save(user);
+    turn += 1;
+  }
+  console.log(user.name);
+}
+
+async function caseAwaitedSpawnBorrows() {
+  const user: User = { name: "Ann", age: 3 };
+  await spawn(() => {
+    user.age += 1;
+  });
+  console.log(user.age);
+}
+
+async function caseAwaitedSpawnCallsCallback() {
+  console.log(await run(() => 2));
+}
+
+async function caseAwaitedSpawnCallsHeldFunction() {
+  const next = counter();
+  console.log(await spawn(next));
+  console.log(next());
+}
+
+async function caseAwaitedSpawnChangesNumber() {
+  let done = 0;
+  await spawn(() => {
+    done += 1;
+  });
+  console.log(done);
+}
+
+async function caseNamedPromiseCopiesStringAndNumber() {
+  const name = "Ann";
+  const times = 2;
+  const greeting = greet(name, times);
+  console.log(name, times);
+  await greeting;
+}
+
+async function caseNamedPromiseTakesCopy() {
+  const user: User = { name: "Ann", age: 3 };
+  const saving = save(user.clone());
+  console.log(user.name);
+  await saving;
+}
+
+async function caseNamedPromiseTakesNewObject() {
+  const saving = save({ name: "Ann", age: 3 });
+  await saving;
+}
+
+async function caseNamedSpawnCopiesUnchangedValues() {
+  const limit = 10;
+  const label = "jobs";
+  const worker = spawn(() => {
+    console.log(label);
+    return limit * 2;
+  });
+  console.log(label);
+  console.log(limit);
+  console.log(await worker);
+}
+
+async function caseNamedSpawnFunctionGivesAwayObject() {
+  const user: User = { name: "Ann", age: 3 };
+  const store: Store = { latest: { name: "Bea", age: 4 } };
+  const worker = spawn(() => {
+    store.latest = user;
+    console.log(store.latest.name);
+  });
+  await worker;
+}
+
+async function caseNamedSpawnReturnsObjectItTook() {
+  const user: User = { name: "Ann", age: 3 };
+  const worker = spawn(() => {
+    user.age += 1;
+    return user;
+  });
+  const back: User = await worker;
+  console.log(back.age);
+}
+
+async function caseSpawnInForLoopTakesRoundValue() {
+  let last = spawn(() => 0);
+  for (let i = 0; i < 3; i += 1) {
+    last = spawn(() => i * 2);
+  }
+  console.log(await last);
+}
+
+async function main() {
+  await caseAsyncFunctionReturnsParameter();
+  await caseAwaitedAsyncClosureBorrows();
+  await caseAwaitedCallBorrows();
+  await caseAwaitedCallChangesLentObject();
+  await caseAwaitedCallInLoop();
+  await caseAwaitedSpawnBorrows();
+  await caseAwaitedSpawnCallsCallback();
+  await caseAwaitedSpawnCallsHeldFunction();
+  await caseAwaitedSpawnChangesNumber();
+  await caseNamedPromiseCopiesStringAndNumber();
+  await caseNamedPromiseTakesCopy();
+  await caseNamedPromiseTakesNewObject();
+  await caseNamedSpawnCopiesUnchangedValues();
+  await caseNamedSpawnFunctionGivesAwayObject();
+  await caseNamedSpawnReturnsObjectItTook();
+  await caseSpawnInForLoopTakesRoundValue();
+}

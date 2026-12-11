@@ -1,0 +1,29 @@
+// ownership #5: consolidated error checks
+type User = { name: string; nickname: string? };
+function rename(user: User) {
+  user.nickname = null;
+}
+function reset(user: User) {
+  rename(user);
+}
+
+function caseNarrowingEndsAtCallPassedOn() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null) {
+    reset(user);
+    // error: invalid-operand
+    console.log(user.nickname + "!");
+  }
+}
+
+function caseNarrowingEndsAtCall() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null) {
+    rename(user);
+    // error: invalid-operand
+    console.log(user.nickname + "!");
+  }
+}
+
+function main() {
+}

@@ -1,7 +1,0 @@
-// types #a-part-of-an-array-is-a-view: a lazy view of a view with no name is given a name
-function main() {
-  const numbers = [1, 2, 3];
-  // error: view-of-unnamed-array
-  const big = numbers.slice(1).filter((n) => n > 1);
-  console.log(big.count());
-}

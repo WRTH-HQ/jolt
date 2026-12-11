@@ -1,7 +1,0 @@
-// basics #names: a type declared in a function's block is used in that block
-function main() {
-  const p: Point = { x: 1, y: 2 };
-  type Point = { x: number; y: number };
-  // prints: { x: 1, y: 2 } 3
-  console.log(p, p.x + p.y);
-}

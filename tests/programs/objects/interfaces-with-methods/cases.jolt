@@ -1,0 +1,109 @@
+// objects #interfaces-with-methods: consolidated runtime checks
+interface Shape {
+  area(): number;
+}
+interface Solid extends Shape {
+  volume(): number;
+}
+class Cube implements Solid {
+  constructor(public side: number) {}
+
+  area(): number {
+    return 6 * this.side * this.side;
+  }
+
+  volume(): number {
+    return this.side * this.side * this.side;
+  }
+}
+function area(shape: Shape): number {
+  return shape.area();
+}
+interface Named {
+  name(): string;
+}
+class Temp {
+  name(): string {
+    return "temp";
+  }
+
+  [Symbol.dispose](): void {
+    console.log("removed");
+  }
+}
+function show(named: Named): void {
+  console.log("shown", named.name());
+}
+type Entry = { text: string };
+interface Sink {
+  write(mut this, own entry: Entry): void;
+}
+class Latest implements Sink {
+  entry: Entry = { text: "" };
+
+  write(entry: Entry): void {
+    this.entry = entry;
+  }
+}
+interface Source {
+  latest(): ref Entry;
+}
+class Kept implements Source {
+  entry: Entry = { text: "kept" };
+
+  latest(): Entry {
+    return this.entry;
+  }
+}
+interface Counter {
+  reset(mut this);
+}
+class Clicks implements Counter {
+  count = 5;
+
+  reset(): void {
+    this.count = 0;
+  }
+}
+
+function caseClassFitsExtendedInterface() {
+  // prints: 24
+  console.log(area(new Cube(2)));
+}
+
+function caseCleanupOfPassedObject() {
+  const temp = new Temp();
+  // prints: shown temp
+  show(temp);
+  // prints: end
+  console.log("end");
+  // prints: removed
+}
+
+function caseMethodKeepsArgumentSaid() {
+  const latest = new Latest();
+  latest.write({ text: "one" });
+  // prints: { text: "one" }
+  console.log(latest.entry);
+}
+
+function caseMethodReturnsBorrowSaid() {
+  const kept = new Kept();
+  // prints: kept
+  console.log(kept.latest().text);
+}
+
+function caseMethodWithNoResultType() {
+  const clicks = new Clicks();
+  clicks.reset();
+  // prints: 0
+  console.log(clicks.count);
+}
+
+function main() {
+  caseClassFitsExtendedInterface();
+  caseCleanupOfPassedObject();
+  caseMethodKeepsArgumentSaid();
+  caseMethodReturnsBorrowSaid();
+  caseMethodWithNoResultType();
+}

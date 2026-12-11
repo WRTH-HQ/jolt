@@ -1,8 +1,0 @@
-// objects #objects: a field written twice
-// error: duplicate-field
-type Pair = { a: number; a: string };
-
-function main() {
-  // error: duplicate-field
-  const p = { b: 1, b: 2 };
-}

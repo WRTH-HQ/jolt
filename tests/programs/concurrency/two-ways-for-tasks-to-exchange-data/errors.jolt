@@ -1,0 +1,30 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: consolidated error checks
+type Config = { name: string; tags: string[] };
+
+function caseSharedBorrowLeavesLock() {
+  const cfg = new Shared({ name: "c", tags: ["t"] });
+  // error: moved-out-of-borrow
+  const tags = cfg.read((c) => c.tags);
+  console.log(tags);
+}
+
+function caseSharedFieldReadThroughHandle() {
+  const cfg = new Shared({ depth: 1 });
+  // error: unknown-member
+  console.log(cfg.depth);
+}
+
+function caseSharedOfNumber() {
+  // error: type-arguments
+  const count = new Shared(5);
+  console.log(count.read((n) => n));
+}
+
+function caseSharedPrinted() {
+  const cfg = new Shared({ depth: 1 });
+  // error: invalid-operand
+  console.log(cfg);
+}
+
+function main() {
+}

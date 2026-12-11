@@ -1,6 +1,0 @@
-// objects #printing: a long string with line breaks in it does not break the line
-function main() {
-  const text = "the first line of a text that is too long for one line\nits second line\nand the last";
-  // prints: { text: "the first line of a text that is too long for one line\nits second line\nand the last", pages: 1 }
-  console.log({ text, pages: 1 });
-}

@@ -1,0 +1,54 @@
+// ownership #3: consolidated runtime checks
+type User = { name: string };
+type Box = { user: User?; on: boolean };
+function userOf(box: Box): User? {
+  if (box.on) {
+    return box.user;
+  }
+  return null;
+}
+function show(value: User | string | null): void {
+  console.log(value);
+}
+function parse(text: string): User | string {
+  if (text === "") {
+    return text;
+  }
+  return { name: text + "!" };
+}
+function load(text: string): User | string {
+  const user = parse(text);
+  return user;
+}
+type Team = { lead: User? };
+function orSelf(user: User?): User? {
+  return user;
+}
+
+function caseNullResultLentAsWiderType() {
+  const box: Box = { user: { name: "ada" }, on: false };
+  const user = userOf(box);
+  // prints: null
+  show(user);
+  // prints: done
+  console.log("done");
+}
+
+function caseOwnedResultNamedAndReturned() {
+  // prints: { name: "ada!" }
+  console.log(load("ada"));
+}
+
+function caseResultOfNoArgumentKept() {
+  const team: Team = { lead: { name: "ada" } };
+  const nobody = orSelf();
+  team.lead = nobody;
+  // prints: { lead: null }
+  console.log(team);
+}
+
+function main() {
+  caseNullResultLentAsWiderType();
+  caseOwnedResultNamedAndReturned();
+  caseResultOfNoArgumentKept();
+}

@@ -1,9 +1,0 @@
-// objects #equality: two views are equal when the elements they have are
-function main() {
-  const numbers = [1, 2, 1, 2];
-  // prints: true false
-  console.log(
-    numbers.slice(0, 2) === numbers.slice(2),
-    numbers.slice(0, 2) === numbers.slice(1, 3),
-  );
-}

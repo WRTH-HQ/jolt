@@ -1,9 +1,0 @@
-// ownership #5: narrowing ends when the variable is given `null`
-function main() {
-  let name: string? = "ada";
-  if (name !== null) {
-    name = null;
-    // error: invalid-operand
-    console.log(name + "!");
-  }
-}

@@ -1,9 +1,0 @@
-// objects #built-in-interfaces: `===` is used on a type parameter that extends nothing
-function same<T>(first: T, second: T): boolean {
-  // error: invalid-operand
-  return first === second;
-}
-
-function main() {
-  console.log(same(1, 1));
-}

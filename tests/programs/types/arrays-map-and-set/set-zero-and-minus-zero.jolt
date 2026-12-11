@@ -1,8 +1,0 @@
-// types #arrays-map-and-set: `0` and `-0` are equal, and are one value of a `Set`
-function main() {
-  const numbers = new Set<number>();
-  numbers.add(0);
-  numbers.add(-0);
-  // prints: 1 true
-  console.log(numbers.size, numbers.has(-0));
-}

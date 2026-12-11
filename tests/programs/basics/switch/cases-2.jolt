@@ -1,0 +1,62 @@
+// basics #switch: consolidated runtime checks
+type Point = { x: number; y: number };
+function show(p: Point?): string {
+  switch (p) {
+    case null:
+      return "none";
+    case { x: 1, y: 1 }:
+      return "one";
+    default:
+      return "some " + p.x;
+  }
+}
+type Shape = { kind: "circle"; r: number } | { kind: "dot" };
+function name(s: Shape): string {
+  switch (s) {
+    case { kind: "dot" }:
+      return "a dot";
+    case { kind: "circle", r: 1 }:
+      return "unit circle";
+    default:
+      return "other";
+  }
+}
+
+function caseOnObjectOrNull() {
+  // prints: none
+  console.log(show(null));
+  // prints: one
+  console.log(show({ x: 1, y: 1 }));
+  // prints: some 3
+  console.log(show({ x: 3, y: 1 }));
+}
+
+function caseOnUnionOfObjects() {
+  // prints: a dot
+  console.log(name({ kind: "dot" }));
+  // prints: unit circle
+  console.log(name({ kind: "circle", r: 1 }));
+  // prints: other
+  console.log(name({ kind: "circle", r: 2 }));
+}
+
+function caseRunsIntoNextCase() {
+  const status = 301;
+  switch (status) {
+    case 301:
+      // prints: moved
+      console.log("moved");
+    case 302:
+      // prints: found
+      console.log("found");
+      break;
+    case 303:
+      console.log("other");
+  }
+}
+
+function main() {
+  caseOnObjectOrNull();
+  caseOnUnionOfObjects();
+  caseRunsIntoNextCase();
+}

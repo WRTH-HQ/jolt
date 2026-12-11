@@ -1,0 +1,71 @@
+// types #union-types: consolidated runtime checks
+type Shape =
+  | { kind: "circle"; r: number }
+  | { kind: "square"; side: number }
+  | { kind: "dot" };
+type Reply =
+  | { code: 200; body: string }
+  | { code: 404 }
+  | { code: 301; to: string };
+
+function area(s: Shape): number {
+  if (s.kind === "dot") {
+    return 0;
+  }
+  switch (s.kind) {
+    case "circle":
+      return s.r * s.r * 3;
+    case "square":
+      return s.side * s.side;
+  }
+}
+function describe(reply: Reply): string {
+  if (reply.code === 404) {
+    return "not found";
+  }
+  switch (reply.code) {
+    case 200:
+      return reply.body;
+    case 301:
+      return "moved to " + reply.to;
+  }
+}
+type Loaded = { ok: true; text: string } | { ok: false; reason: string };
+function show(result: Loaded): string {
+  if (result.ok) {
+    return result.text;
+  }
+  return result.reason;
+}
+
+function caseObjectsSwitchAfterCheck() {
+  // prints: 0 3 4
+  console.log(
+    area({ kind: "dot" }),
+    area({ kind: "circle", r: 1 }),
+    area({ kind: "square", side: 2 }),
+  );
+  // prints: not found
+  console.log(describe({ code: 404 }));
+  // prints: b moved to /
+  console.log(
+    describe({ code: 200, body: "b" }),
+    describe({ code: 301, to: "/" }),
+  );
+}
+
+function caseObjectsToldApartByBoolean() {
+  const loaded: Loaded = { ok: true, text: "contents" };
+  // prints: true contents
+  console.log(loaded.ok, show(loaded));
+  // prints: no file
+  console.log(show({ ok: false, reason: "no file" }));
+  const failed: Loaded = { ok: false, reason: "no file" };
+  // prints: { ok: false, reason: "no file" } false
+  console.log(failed, failed.ok);
+}
+
+function main() {
+  caseObjectsSwitchAfterCheck();
+  caseObjectsToldApartByBoolean();
+}

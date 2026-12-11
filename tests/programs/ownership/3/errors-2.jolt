@@ -1,0 +1,52 @@
+// ownership #3: consolidated error checks
+type User = { name: string; age: number };
+function first(): User? {
+  const own: User[] = [{ name: "ann", age: 30 }];
+  // error: moved-out-of-borrow
+  return own.at(0);
+}
+type Store = { latest: User };
+function keepOrGive(user: User, store: Store, keep: boolean): User {
+  if (keep) {
+    // error: moved-out-of-borrow
+    store.latest = user;
+    return store.latest;
+  }
+  return user;
+}
+type Team = { lead: User };
+function same(user: User): User {
+  return user;
+}
+function lead(team: Team, user: User): void {
+  team.lead = user;
+}
+function make(): User {
+  const user: User = { name: "ada", age: 36 };
+  // error: moved-out-of-borrow
+  return same(user);
+}
+
+function caseElementOfOwnArrayReturned() {
+  console.log(first());
+}
+
+function caseParameterKeptAndReturned() {
+  const store: Store = { latest: { name: "Old", age: 0 } };
+  const ann: User = { name: "Ann", age: 3 };
+  console.log(keepOrGive(ann, store, false).name);
+}
+
+function caseUnnamedResultKeptByFunction() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: { name: "nobody", age: 0 } };
+  // error: moved-out-of-borrow
+  lead(team, same(user));
+}
+
+function caseUnnamedResultReturnedByOwner() {
+  console.log(make().age);
+}
+
+function main() {
+}

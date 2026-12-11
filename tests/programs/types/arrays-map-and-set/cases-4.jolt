@@ -1,0 +1,237 @@
+// types #arrays-map-and-set: consolidated runtime checks
+type User = { name: string; age: number };
+type Team = { lead: User? };
+type Count = { times: number };
+function double(n: number): number {
+  return n * 2;
+}
+type Point = { x: number; y: number };
+class Basket {
+  items: string[] = [];
+
+  add(item: string): void {
+    this.items.push(item);
+  }
+
+  long(): string[] {
+    return this.items.filter((item) => item.byteLength > 3).clone();
+  }
+}
+function evens(limit: number): number[]? {
+  if (limit < 2) {
+    return null;
+  }
+  const found: number[] = [];
+  for (let n = 2; n <= limit; n += 2) {
+    found.push(n);
+  }
+  return found;
+}
+
+function caseForEachChangesObjects() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 17 }];
+  users.forEach((user) => {
+    user.age += 1;
+  });
+  // prints: 31 18
+  console.log(users[0].age, users[1].age);
+}
+
+function caseForOfChangesObjects() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 40 }];
+  for (const user of users) {
+    user.age += 1;
+  }
+  // prints: 31 41
+  console.log(users[0].age, users[1].age);
+}
+
+function caseFoundCopiedIntoField() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const team: Team = { lead: null };
+  team.lead = users.find((user) => user.age > 0)?.clone();
+  users[0].age = 31;
+  // prints: { lead: { name: "ann", age: 30 } } 31
+  console.log(team, users[0].age);
+}
+
+function caseFoundObjectInLoop() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 17 }];
+  let total = 0;
+  for (let i = 0; i < 3; i += 1) {
+    const user = users.at(i);
+    if (user !== null) {
+      total += user.age;
+      user.age += 1;
+    }
+  }
+  // prints: 47 [31, 18]
+  console.log(total, users.map((user) => user.age));
+}
+
+function caseMapLoopChangesValue() {
+  const counts = new Map<string, Count>();
+  counts.set("the", { times: 1 });
+  counts.set("cat", { times: 2 });
+  for (const [word, count] of counts) {
+    if (word === "skip") {
+      continue;
+    }
+    count.times *= 10;
+  }
+  // prints: 10 20
+  console.log(counts.get("the")?.times, counts.get("cat")?.times);
+}
+
+function caseMapValuesOfObjects() {
+  const users = new Map<string, User>();
+  users.set("a", { name: "ann", age: 30 });
+  users.set("b", { name: "ben", age: 17 });
+  for (const user of users.values()) {
+    user.age += 1;
+  }
+  // prints: [31, 18]
+  console.log(users.values().map((user) => user.age));
+}
+
+function caseMapWithDeclaredFunction() {
+  const numbers = [1, 2, 3];
+  const addOne = (n: number): number => n + 1;
+  // prints: [2, 4, 6] [2, 3, 4]
+  console.log(numbers.map(double), numbers.map(addOne));
+}
+
+function caseMapWithObjectKeys() {
+  const names = new Map<Point, string>();
+  names.set({ x: 1, y: 2 }, "first");
+  names.set({ x: 1, y: 2 }, "second");
+  names.set({ x: 0, y: 0 }, "origin");
+  // prints: 2 second false
+  console.log(names.size, names.get({ x: 1, y: 2 }), names.has({ x: 2, y: 1 }));
+}
+
+function caseMapWithOptionalKeys() {
+  const counts = new Map<string?, number>();
+  counts.set(null, 1);
+  counts.set("ann", 2);
+  counts.set(null, 3);
+  // prints: 2 3 2 null
+  console.log(
+    counts.size,
+    counts.get(null),
+    counts.get("ann"),
+    counts.get("ben"),
+  );
+}
+
+function caseMapWithUnionKeys() {
+  const names = new Map<number | string, string>();
+  names.set(1, "number");
+  names.set("1", "text");
+  names.set(1, "number again");
+  // prints: 2 number again text null
+  console.log(names.size, names.get(1), names.get("1"), names.get(2));
+}
+
+function caseMap() {
+  const numbers = [1, 2, 3];
+  // prints: [2, 4, 6] ["0:1", "1:2", "2:3"] [1, 2, 3]
+  console.log(
+    numbers.map((n) => n * 2),
+    numbers.map((n, index) => `${index}:${n}`),
+    numbers,
+  );
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 17 }];
+  // prints: ["ann", "ben"] [{ adult: true }, { adult: false }]
+  console.log(
+    users.map((user) => user.name),
+    users.map((user) => ({ adult: user.age >= 18 })),
+  );
+}
+
+function caseMethodInClass() {
+  const basket = new Basket();
+  basket.add("fig");
+  basket.add("pear");
+  basket.add("apple");
+  // prints: ["pear", "apple"] 3
+  console.log(basket.long(), basket.items.length);
+}
+
+function caseMethodsChained() {
+  const line = "delta, alpha ,charlie,  bravo";
+  const words = line
+    .split(",")
+    .map((word) => word.trim())
+    .filter((word) => word.includes("a"))
+    .clone();
+  // prints: DELTA ALPHA CHARLIE BRAVO 4
+  console.log(words.map((word) => word.toUpperCase()).join(" "), words.length);
+  // prints: 14
+  console.log(
+    [1, 2, 3, 4]
+      .filter((n) => n > 1)
+      .map((n) => n * n)
+      .reduce((sum, n) => sum + n, -15),
+  );
+}
+
+function caseNanAsKey() {
+  const names = new Map<number, string>();
+  names.set(Number.NaN, "first");
+  names.set(Number.NaN, "second");
+  const seen = new Set<number>();
+  seen.add(Number.NaN);
+  seen.add(0 / 0);
+  // prints: 1 second 1 true
+  console.log(
+    names.size,
+    names.get(Number.NaN),
+    seen.size,
+    seen.has(Number.NaN),
+  );
+  // prints: true 0
+  console.log(seen.delete(Number.NaN), seen.size);
+}
+
+function caseNestedForEach() {
+  const grid = [[1, 2], [3], []];
+  let sum = 0;
+  grid.forEach((row) => {
+    row.forEach((cell) => {
+      sum += cell;
+    });
+  });
+  // prints: 6 [2, 1, 0]
+  console.log(sum, grid.map((row) => row.length));
+}
+
+function caseOptionalArrayComparedWithNull() {
+  const some = evens(5);
+  const none = evens(1);
+  // prints: false true
+  console.log(some === null, none === null);
+  if (some !== null) {
+    // prints: [2, 4]
+    console.log(some);
+  }
+}
+
+function main() {
+  caseForEachChangesObjects();
+  caseForOfChangesObjects();
+  caseFoundCopiedIntoField();
+  caseFoundObjectInLoop();
+  caseMapLoopChangesValue();
+  caseMapValuesOfObjects();
+  caseMapWithDeclaredFunction();
+  caseMapWithObjectKeys();
+  caseMapWithOptionalKeys();
+  caseMapWithUnionKeys();
+  caseMap();
+  caseMethodInClass();
+  caseMethodsChained();
+  caseNanAsKey();
+  caseNestedForEach();
+  caseOptionalArrayComparedWithNull();
+}

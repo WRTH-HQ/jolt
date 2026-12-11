@@ -1,0 +1,45 @@
+// ownership #2: consolidated error checks
+type User = { name: string; age: number };
+type Cache = { latest: User };
+function remember(cache: Cache, user: User): void {
+  cache.latest = user;
+}
+function relay(cache: Cache, user: User, times: number): void {
+  if (times > 0) {
+    relay(cache, user, times - 1);
+  } else {
+    remember(cache, user);
+  }
+}
+function greet(user: User): void {
+  console.log(user.name);
+}
+
+function caseUsedAfterKeptByFunctionPassedOnTo() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  relay(cache, user, 2);
+  // error: used-after-move
+  console.log(user.name);
+}
+
+function caseUsedAfterKeptByFunction() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  greet(user);
+  remember(cache, user);
+  // error: used-after-move
+  greet(user);
+}
+
+function caseUsedAfterSecondNameKeptByFunction() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  const user: User = { name: "grace", age: 45 };
+  const same = user;
+  remember(cache, same);
+  // error: used-after-move
+  console.log(user.name);
+}
+
+function main() {
+}

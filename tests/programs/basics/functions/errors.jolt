@@ -1,0 +1,55 @@
+// basics #functions: consolidated error checks
+function add(a: number, b: number): number {
+  return a + b;
+}
+function size(n: number = 3): number {
+  return n;
+}
+// error: parameter-needs-type
+function greet(name = `you`): string {
+  return name;
+}
+function log(text: string): void {
+  console.log(text);
+}
+function double(n: number) {
+  return n * 2;
+}
+
+function caseArgumentOfWrongType() {
+  // error: type-mismatch
+  console.log(add(1, "2"));
+}
+
+function caseDefaultArgumentOfWrongType() {
+  // error: type-mismatch
+  console.log(size("three"));
+}
+
+function caseDefaultGivesNoTypeLeftOut() {
+  console.log(greet());
+}
+
+function caseNothingStored() {
+  // error: no-value
+  const nothing = log("x");
+}
+
+function caseResultLeftOutUsedWrongly() {
+  // error: type-mismatch
+  const text: string = double(2);
+  console.log(text);
+}
+
+function caseTooFewArguments() {
+  // error: wrong-argument-count
+  console.log(add(1));
+}
+
+function caseTooManyArguments() {
+  // error: wrong-argument-count
+  console.log(add(1, 2, 3));
+}
+
+function main() {
+}

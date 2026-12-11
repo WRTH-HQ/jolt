@@ -1,0 +1,73 @@
+// errors #try-pass-the-error-up: consolidated runtime checks
+type Small = "low" | "high";
+type Any = "low" | "high" | "odd";
+function range(n: number): Result<number, Small> {
+  if (n < 0) {
+    return Err("low");
+  }
+  return Ok(n);
+}
+function even(n: number): Result<number, Any | number> {
+  const m = try range(n);
+  if (m % 2 === 1) {
+    return Err(m);
+  }
+  return Ok(m);
+}
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+function read(path: string): Result<string, IoError> {
+  if (path === "") {
+    return Err(new IoError("no path", 2));
+  }
+  return Ok("text of " + path);
+}
+function parse(text: string): Result<number, ParseError> {
+  if (text === "text of bad") {
+    return Err(new ParseError("bad text", 7));
+  }
+  return Ok(1);
+}
+function load(path: string): Result<number, IoError | ParseError> {
+  const text = try read(path);
+  const value = try parse(text);
+  return Ok(value);
+}
+function show(path: string): void {
+  const value = load(path) catch (e) {
+    if (e instanceof ParseError) {
+      console.log("line", e.line, e.message);
+    } else {
+      console.log("code", e.code, e.message);
+    }
+    return;
+  };
+  console.log(value);
+}
+
+function caseErrorFitsUnion() {
+  const low = even(-1);
+  const odd = even(3);
+  if (!low.ok && !odd.ok) {
+    // prints: low 3
+    console.log(low.error, odd.error);
+  }
+}
+
+function caseErrorsCombineAsUnion() {
+  // prints: 1
+  show("one");
+  // prints: code 2 no path
+  show("");
+  // prints: line 7 bad text
+  show("bad");
+}
+
+function main() {
+  caseErrorFitsUnion();
+  caseErrorsCombineAsUnion();
+}

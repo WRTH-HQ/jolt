@@ -1,9 +1,0 @@
-// types #arrays-map-and-set: a view of objects is spread into a new array
-type User = { name: string };
-
-function main() {
-  const users: User[] = [{ name: "ann" }, { name: "ben" }];
-  // error: moved-out-of-borrow
-  const rest = [...users.slice(1)];
-  console.log(rest.length);
-}

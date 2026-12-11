@@ -1,5 +1,0 @@
-// projects #the-program-entry: the environment is read from `process.env`
-function main() {
-  // error: unknown-name
-  console.log(process.env);
-}

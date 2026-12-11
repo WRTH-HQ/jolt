@@ -1,0 +1,67 @@
+// types #arrays-map-and-set: consolidated error checks
+type User = { name: string; age: number };
+type Team = { lead: User? };
+
+function caseFoundKeptInField() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const team: Team = { lead: null };
+  // error: moved-out-of-borrow
+  team.lead = users.find((user) => user.age > 0);
+  console.log(team);
+}
+
+function caseGotKeptInArray() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const kept: User[] = [];
+  // error: moved-out-of-borrow
+  kept.push(users.at(0)!);
+  console.log(kept);
+}
+
+function caseMapToOtherType() {
+  const numbers = [1, 2, 3];
+  // error: type-mismatch
+  const texts: string[] = numbers.map((n) => n * 2);
+  console.log(texts);
+}
+
+function caseMapWithoutTypes() {
+  // error: type-arguments
+  const counts = new Map();
+  console.log(counts.size);
+}
+
+function casePushOfOtherType() {
+  const numbers = [1, 2];
+  // error: type-mismatch
+  numbers.push("three");
+}
+
+function caseReverseOfNamedArrayUsed() {
+  const numbers = [3, 1, 2];
+  // error: no-value
+  console.log(numbers.reverse());
+}
+
+function caseSetGoneThroughWithTwoNames() {
+  const names = new Set<string>();
+  // error: invalid-operand
+  for (const [name, other] of names) {
+    console.log(name, other);
+  }
+}
+
+function caseSetValueOfOtherType() {
+  const names = new Set<string>();
+  // error: type-mismatch
+  names.add(1);
+}
+
+function caseSortCompareGivesBoolean() {
+  const numbers = [3, 1, 2];
+  // error: type-mismatch
+  numbers.sort((a, b) => a > b);
+}
+
+function main() {
+}

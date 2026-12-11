@@ -1,0 +1,56 @@
+// basics #names: consolidated error checks
+// error: built-in-type-name
+enum number {
+  One,
+}
+// error: built-in-type-name
+interface string {
+  length: u32;
+}
+function first(): number {
+  type Id = number;
+  const a: Id = 1;
+  return a;
+}
+
+function caseDeclaredTwice() {
+  const total = 1;
+  // error: duplicate-name
+  const total = 2;
+  console.log(total);
+}
+
+function caseEndOfBlock() {
+  {
+    const total = 3;
+    console.log(total);
+  }
+  // error: unknown-name
+  console.log(total);
+}
+
+function caseNotDeclared() {
+  const total = 3;
+  // error: unknown-name
+  console.log(totl);
+}
+
+function caseTypeNamedAsBuiltIn() {
+  // error: built-in-type-name
+  type u8 = { byte: number };
+}
+
+function caseTypeOfAnotherFunction() {
+  // error: unknown-type
+  const b: Id = 2;
+  console.log(first(), b);
+}
+
+function caseUsedAboveDeclaration() {
+  // error: used-before-declared
+  console.log(total);
+  const total = 3;
+}
+
+function main() {
+}

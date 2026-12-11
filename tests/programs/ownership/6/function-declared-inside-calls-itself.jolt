@@ -1,8 +1,0 @@
-// ownership #6: a function declared inside a function calls itself
-function main() {
-  function factorial(n: number): number {
-    return n <= 1 ? 1 : n * factorial(n - 1);
-  }
-  // prints: 120
-  console.log(factorial(5));
-}

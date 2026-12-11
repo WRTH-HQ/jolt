@@ -1,0 +1,33 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: consolidated error checks
+type Job = { name: string };
+type Config = { depth: number };
+
+async function caseChannelOfValueThatMayBeNull() {
+  // error: type-arguments
+  const jobs = new Channel<Job?>(2);
+  jobs.close();
+}
+
+async function caseChannelPrinted() {
+  const words = new Channel<string>(1);
+  // error: invalid-operand
+  console.log(words);
+}
+
+async function caseForAwaitThroughArray() {
+  // error: invalid-operand
+  for await (const n of [1, 2]) {
+    console.log(n);
+  }
+}
+
+async function caseSharedFunctionThatWaits() {
+  const cfg = new Shared({ depth: 1 });
+  // error: invalid-operand
+  cfg.update(async (c) => {
+    c.depth += 1;
+  });
+}
+
+async function main() {
+}

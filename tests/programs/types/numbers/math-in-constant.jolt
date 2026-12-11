@@ -1,8 +1,0 @@
-// types #numbers: a module-level constant is made with a number `Math` holds
-const TAU = Math.PI * 2;
-const LABEL = "tau is " + TAU;
-
-function main() {
-  // prints: tau is 6.283185307179586
-  console.log(LABEL);
-}

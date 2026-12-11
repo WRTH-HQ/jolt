@@ -1,9 +1,0 @@
-// types #union-types: `===` between a union and a type it does not hold
-function main() {
-  const x: string | number = 1 > 0 ? "a" : 1;
-  const y: string | boolean = 1 > 0 ? "a" : true;
-  // error: type-mismatch
-  if (x === true) {}
-  // error: type-mismatch
-  if (x === y) {}
-}

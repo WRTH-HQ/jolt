@@ -1,8 +1,0 @@
-// concurrency #A: `spawn` inside an `await` calls a function that was passed to the function around it
-async function run(job: () => number): Promise<number> {
-  return await spawn(job);
-}
-
-async function main() {
-  console.log(await run(() => 2));
-}

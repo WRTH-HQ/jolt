@@ -1,9 +1,0 @@
-// objects #generics: a type parameter extends a type that is no interface and no object type
-// error: type-mismatch
-function same<T extends number>(value: T): T {
-  return value;
-}
-
-function main() {
-  console.log(same(1));
-}

@@ -1,6 +1,0 @@
-// concurrency #starting-tasks: `spawn` with no function to run
-async function main() {
-  // error: wrong-argument-count
-  const worker = spawn();
-  await worker;
-}

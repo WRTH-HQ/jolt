@@ -1,0 +1,51 @@
+// types #a-part-of-an-array-is-a-view: consolidated error checks
+function tail(numbers: number[]): View<number> {
+  return numbers.slice(1);
+}
+function make(): () => number {
+  const numbers = [1, 2, 3];
+  const part = numbers.slice(1);
+  // error: moved-out-of-borrow
+  return () => part[0] + part.length;
+}
+
+function casePushWhileResultInUse() {
+  const numbers = [1, 2, 3];
+  const rest = tail(numbers);
+  // error: borrowed-while-changed
+  numbers.push(4);
+  console.log(rest);
+}
+
+function casePushWhileViewInUse() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: borrowed-while-changed
+  numbers.push(4);
+  console.log(tail.length);
+}
+
+function caseTwoMutViews() {
+  const numbers = [1, 2, 3];
+  const head = mut numbers.slice(0, 1);
+  // error: used-while-borrowed
+  const tail = mut numbers.slice(1);
+  // error: used-while-borrowed
+  head[0] = tail.length;
+}
+
+function caseUsedByKeptFunction() {
+  const sum = make();
+  console.log(sum());
+}
+
+function caseViewedElementReplaced() {
+  const grid = [[1, 2], [3]];
+  const row = grid[0].slice(1);
+  // error: borrowed-while-changed
+  grid[0] = [9];
+  console.log(row);
+}
+
+function main() {
+}

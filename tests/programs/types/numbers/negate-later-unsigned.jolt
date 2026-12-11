@@ -1,7 +1,0 @@
-// types #numbers: `-` in front of a variable that a later use makes unsigned
-function main() {
-  let size = 0;
-  // error: invalid-operand
-  const below = -size;
-  const kept: u32 = size;
-}

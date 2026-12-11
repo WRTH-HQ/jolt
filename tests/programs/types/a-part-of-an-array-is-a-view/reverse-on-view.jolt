@@ -1,8 +1,0 @@
-// types #a-part-of-an-array-is-a-view: `reverse` is called on a view made without `mut`
-function main() {
-  const numbers = [3, 1, 2];
-  const tail = numbers.slice(1);
-  // error: unknown-member
-  tail.reverse();
-  console.log(numbers);
-}

@@ -1,0 +1,38 @@
+// types #enums: consolidated error checks
+enum Level {
+  Low,
+  High,
+}
+enum Heat {
+  Cold,
+  Warm,
+}
+
+function caseComparedWithNumber() {
+  const level = Level.Low;
+  // error: type-mismatch
+  console.log(level === 0);
+}
+
+function caseComparedWithOtherEnum() {
+  // error: type-mismatch
+  console.log(Level.Low === Heat.Cold);
+}
+
+function caseMemberAssigned() {
+  // error: not-assignable
+  Level.Low = 5;
+}
+
+function caseNoSuchMember() {
+  // error: unknown-member
+  const level = Level.Middle;
+}
+
+function caseNumberIsNoMember() {
+  // error: type-mismatch
+  const level: Level = 1;
+}
+
+function main() {
+}

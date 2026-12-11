@@ -1,0 +1,95 @@
+// objects #built-in-interfaces: consolidated runtime checks
+class Pile<T extends Comparable> {
+  items: T[] = [];
+
+  add(item: T): void {
+    this.items.push(item);
+  }
+
+  top(): T? {
+    let best = 0;
+    let at = 0;
+    while (at < this.items.length) {
+      if (this.items[at] >= this.items[best]) {
+        best = at;
+      }
+      at += 1;
+    }
+    return this.items.at(best);
+  }
+}
+type User = { name: string; tags: string[] };
+function twice<T extends Clone>(item: T): T[] {
+  return [item.clone(), item.clone()];
+}
+function largest<T extends Comparable>(items: View<T>): T? {
+  let best = 0;
+  let at = 0;
+  while (at < items.length) {
+    if (items[at] > items[best]) {
+      best = at;
+    }
+    at += 1;
+  }
+  return items.at(best);
+}
+function isSorted<T extends Comparable>(items: View<T>): boolean {
+  let at = 1;
+  while (at < items.length) {
+    if (items[at] < items[at - 1] && items[at] !== items[at - 1]) {
+      return false;
+    }
+    at += 1;
+  }
+  return true;
+}
+function counted<T extends Hashable>(counts: Map<T, number>, key: T): number {
+  return counts.get(key) ?? 0;
+}
+
+function caseClassWithComparable() {
+  const pile = new Pile<number>();
+  pile.add(4);
+  pile.add(9);
+  pile.add(2);
+  // prints: 9
+  console.log(pile.top());
+}
+
+function caseClone() {
+  const ann: User = { name: "ann", tags: ["new"] };
+  const both = twice(ann);
+  both[0].tags.push("first");
+  // prints: ["new"] ["new", "first"] ["new"] [7, 7]
+  console.log(ann.tags, both[0].tags, both[1].tags, twice(7));
+}
+
+function caseComparable() {
+  // prints: 5 pear true false
+  console.log(
+    largest([1, 5, 2]),
+    largest(["fig", "pear", "kiwi"]),
+    isSorted([1, 1, 2]),
+    isSorted(["b", "a"]),
+  );
+}
+
+function caseHashable() {
+  const words = new Map<string, number>();
+  words.set("the", 2);
+  const rows = new Map<number[], number>();
+  rows.set([1, 2], 7);
+  // prints: 2 0 7
+  console.log(
+    counted(words, "the"),
+    counted(words, "cat"),
+    counted(rows, [1, 2]),
+  );
+}
+
+function main() {
+  caseClassWithComparable();
+  caseClone();
+  caseComparable();
+  caseHashable();
+}

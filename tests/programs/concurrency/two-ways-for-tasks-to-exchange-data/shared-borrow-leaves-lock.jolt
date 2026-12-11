@@ -1,9 +1,0 @@
-// concurrency #two-ways-for-tasks-to-exchange-data: a function passed to `read` returns what it borrows of the shared object
-type Config = { name: string; tags: string[] };
-
-function main() {
-  const cfg = new Shared({ name: "c", tags: ["t"] });
-  // error: moved-out-of-borrow
-  const tags = cfg.read((c) => c.tags);
-  console.log(tags);
-}

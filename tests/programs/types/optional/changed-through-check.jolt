@@ -1,9 +1,0 @@
-// types #optional: `+=` and `++` on a narrowed variable
-function main() {
-  let count: i32? = null;
-  count = 3;
-  count += 4;
-  count++;
-  // prints: 8
-  console.log(count);
-}

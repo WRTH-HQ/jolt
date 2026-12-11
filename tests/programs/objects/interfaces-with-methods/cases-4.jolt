@@ -1,0 +1,64 @@
+// objects #interfaces-with-methods: consolidated runtime checks
+interface Shape {
+  name: string;
+  area(): number;
+}
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+class Square {
+  name = "square";
+
+  constructor(public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+}
+function area(shape: Shape): number {
+  return shape.area();
+}
+function doubled(shape: Shape): number {
+  return area(shape) * 2;
+}
+function describe(shape: Shape): string {
+  return shape.name + " of area " + shape.area();
+}
+function larger(first: Shape, second: Shape): string {
+  return first.area() > second.area() ? first.name : second.name;
+}
+
+function caseParameterPassedOn() {
+  // prints: 24 18
+  console.log(doubled(new Circle(2)), doubled(new Square(3)));
+}
+
+function caseParameterTakesEachClass() {
+  // prints: circle of area 12
+  console.log(describe(new Circle(2)));
+  // prints: square of area 9
+  console.log(describe(new Square(3)));
+}
+
+function caseTwoParametersOfInterface() {
+  const circle = new Circle(2);
+  const square = new Square(3);
+  // prints: circle circle square
+  console.log(
+    larger(circle, square),
+    larger(square, circle),
+    larger(square, square),
+  );
+}
+
+function main() {
+  caseParameterPassedOn();
+  caseParameterTakesEachClass();
+  caseTwoParametersOfInterface();
+}

@@ -1,0 +1,38 @@
+// ownership #3: consolidated error checks
+type User = { name: string; age: number };
+type Cache = { best: User };
+type Team = { lead: User };
+function best(cache: Cache): User {
+  return cache.best;
+}
+function lead(team: Team, user: User): void {
+  team.lead = user;
+}
+function either(a: User, b: User, first: boolean): User {
+  if (first) {
+    return a;
+  }
+  return b;
+}
+function pick(user: User, first: boolean): User {
+  const guest: User = { name: "guest of " + user.name, age: 0 };
+  const picked = either(user, guest, first);
+  // error: moved-out-of-borrow
+  return picked;
+}
+
+function caseNamedBorrowedResultKeptByFunction() {
+  const cache: Cache = { best: { name: "ada", age: 36 } };
+  const team: Team = { lead: { name: "grace", age: 45 } };
+  const user = best(cache);
+  // error: moved-out-of-borrow
+  lead(team, user);
+}
+
+function caseResultOfParameterAndLocalReturned() {
+  const ada: User = { name: "ada", age: 36 };
+  console.log(pick(ada, false).name);
+}
+
+function main() {
+}

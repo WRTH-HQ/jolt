@@ -1,8 +1,0 @@
-// ownership #6: a variable that a kept function took is given a new value
-function main() {
-  let total = 0;
-  let read = () => total;
-  // error: used-after-move
-  total = 5;
-  console.log(read());
-}

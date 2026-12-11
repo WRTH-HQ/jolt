@@ -1,8 +1,0 @@
-// objects #equality: an object written after `===` that leaves out a field that is never `null`
-type User = { name: string; nick: string? };
-
-function main() {
-  const u: User = { name: "ada" };
-  // error: type-mismatch
-  console.log(u === { nick: "a" });
-}

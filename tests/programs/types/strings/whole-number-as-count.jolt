@@ -1,7 +1,0 @@
-// types #strings: a whole number of a sized type is passed as a count
-function main() {
-  const times: i32 = 2;
-  const width: u8 = 4;
-  // prints: abab --ab
-  console.log("ab".repeat(times), "ab".padStart(width, "-"));
-}

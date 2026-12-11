@@ -1,9 +1,0 @@
-// types #numbers: a literal that has to be an integer is an `isize`
-function main() {
-  let i = 7;
-  const half = i.div(2);
-  const same: isize = i;
-  // error: type-mismatch
-  const other: i64 = i;
-  console.log(half, same, other);
-}

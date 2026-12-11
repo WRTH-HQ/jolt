@@ -1,0 +1,41 @@
+// ownership #6: consolidated runtime checks
+type User = { name: string; age: number };
+type Team = { lead: User? };
+function repeat(times: number, run: () => void) {
+  for (let i = 0; i < times; i += 1) {
+    run();
+  }
+}
+function both(first: () => void, second: () => void) {
+  first();
+  second();
+}
+
+function caseMovingClosureKeepsCopyInLoop() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  repeat(2, () => {
+    team.lead = ada.clone();
+  });
+  // prints: ada ada
+  console.log(team.lead?.name ?? "nobody", ada.name);
+}
+
+function caseTwoCallbacksChangeOneObject() {
+  const ada: User = { name: "ada", age: 36 };
+  both(
+    () => {
+      ada.age += 1;
+    },
+    () => {
+      ada.age *= 2;
+    },
+  );
+  // prints: 74
+  console.log(ada.age);
+}
+
+function main() {
+  caseMovingClosureKeepsCopyInLoop();
+  caseTwoCallbacksChangeOneObject();
+}

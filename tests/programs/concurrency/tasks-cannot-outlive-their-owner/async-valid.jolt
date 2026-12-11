@@ -1,0 +1,123 @@
+// concurrency #tasks-cannot-outlive-their-owner: consolidated valid checks
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+async function settle(waiting: Promise<number>?): Promise<number> {
+  if (waiting === null) {
+    return 0;
+  }
+  return await waiting;
+}
+function announce(waiting: Promise<number>, what: string) {
+  console.log(`waiting for ${what}`);
+}
+async function plusOne(waiting: Promise<number>): Promise<number> {
+  return await waiting + 1;
+}
+function started(n: number): Promise<number> {
+  const waiting = double(n);
+  console.log("started");
+  return waiting;
+}
+
+async function caseOptionalPromiseAwaitedAfterNullReturn() {
+  console.log(await settle(double(1)));
+  console.log(await settle(null));
+}
+
+async function caseOptionalPromiseAwaitedWhereNotNull() {
+  let waiting: Promise<number>? = null;
+  const wanted = 2;
+  if (wanted > 1) {
+    waiting = double(wanted);
+  }
+  if (waiting !== null) {
+    console.log(await waiting);
+  }
+}
+
+async function casePromiseAssignedIsKept() {
+  let waiting = double(2);
+  waiting = double(3);
+  console.log(await waiting);
+}
+
+async function casePromiseAwaitedBeforeEachReturn() {
+  const waiting = double(2);
+  let total = 1;
+  if (total === 0) {
+    total += await waiting;
+    return;
+  }
+  total += await waiting;
+  console.log(total);
+}
+
+async function casePromiseAwaitedOnEachPath() {
+  const waiting = double(2);
+  let total = 1;
+  if (total === 0) {
+    total += await waiting;
+  } else {
+    total -= await waiting;
+  }
+  console.log(total);
+}
+
+async function casePromiseAwaitedOnEveryTurn() {
+  let total = 0;
+  let turn = 0;
+  while (turn < 3) {
+    const waiting = double(turn);
+    turn += 1;
+    total += await waiting;
+  }
+  console.log(total);
+}
+
+async function casePromiseGivenAnewThenAwaited() {
+  let waiting = double(2);
+  let total = 0;
+  while (total < 10) {
+    total += await waiting;
+    waiting = double(total);
+  }
+  await waiting;
+  console.log(total);
+}
+
+async function casePromiseLentToFunctionThatDoesNotAwaitIt() {
+  const waiting = double(2);
+  announce(waiting, "four");
+  console.log(await waiting);
+}
+
+async function casePromisePassedOnIsKept() {
+  const waiting = double(2);
+  console.log(await plusOne(waiting));
+}
+
+async function casePromiseReturnedIsKept() {
+  console.log(await started(2));
+}
+
+async function casePromiseSecondNameIsNotAsked() {
+  const waiting = double(2);
+  const same = waiting;
+  console.log("started");
+  console.log(await same);
+}
+
+async function main() {
+  await caseOptionalPromiseAwaitedAfterNullReturn();
+  await caseOptionalPromiseAwaitedWhereNotNull();
+  await casePromiseAssignedIsKept();
+  await casePromiseAwaitedBeforeEachReturn();
+  await casePromiseAwaitedOnEachPath();
+  await casePromiseAwaitedOnEveryTurn();
+  await casePromiseGivenAnewThenAwaited();
+  await casePromiseLentToFunctionThatDoesNotAwaitIt();
+  await casePromisePassedOnIsKept();
+  await casePromiseReturnedIsKept();
+  await casePromiseSecondNameIsNotAsked();
+}

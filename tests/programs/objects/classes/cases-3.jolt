@@ -1,0 +1,142 @@
+// objects #classes: consolidated runtime checks
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+class Holder {
+  temp: Temp = new Temp("first");
+
+  swap(mut this, temp: Temp): void {
+    this.temp = temp;
+  }
+}
+function show(temp: Temp): void {
+  console.log("shown", temp.path);
+}
+function check(early: boolean): string {
+  const temp = new Temp("checked");
+  if (early) {
+    return "early";
+  }
+  return "late " + temp.path;
+}
+class Counter {
+  private count = 0;
+  private changes = 0;
+
+  get value(): number {
+    return this.count;
+  }
+
+  set value(next: number) {
+    this.changes += 1;
+    this.count = next;
+  }
+
+  get changed(): number {
+    return this.changes;
+  }
+}
+class Point {
+  x = 0;
+
+  moved(by: number): Point {
+    const next = new Point();
+    next.x = this.x + by;
+    return next;
+  }
+}
+class Circle {
+  area = 0;
+
+  constructor(public radius: number, private name: string) {
+    this.area = this.radius * 2;
+  }
+
+  describe(): string {
+    return this.name + " " + this.area;
+  }
+}
+
+function caseCleanupOfFieldGivenAgain() {
+  const holder = new Holder();
+  // prints: removed first
+  holder.swap(new Temp("second"));
+  // prints: swapped
+  console.log("swapped");
+  // prints: removed second
+}
+
+function caseCleanupOfObjectWithNoName() {
+  // prints: shown passed
+  // prints: removed passed
+  show(new Temp("passed"));
+  // prints: Temp { path: "printed" }
+  // prints: removed printed
+  console.log(new Temp("printed"));
+  // prints: removed dropped
+  new Temp("dropped");
+  // prints: done
+  console.log("done");
+}
+
+function caseCleanupOfOptional() {
+  let temp: Temp? = new Temp("held");
+  // prints: removed held
+  temp = null;
+  // prints: true
+  console.log(temp === null);
+}
+
+function caseCleanupOfReplacedObject() {
+  let temp = new Temp("first");
+  // prints: removed first
+  temp = new Temp("second");
+  // prints: now second
+  console.log("now", temp.path);
+  // prints: removed second
+}
+
+function caseCleanupOnReturn() {
+  // prints: removed checked
+  // prints: early
+  console.log(check(true));
+  // prints: removed checked
+  // prints: late checked
+  console.log(check(false));
+}
+
+function caseGetterAndSetter() {
+  const counter = new Counter();
+  counter.value = 5;
+  counter.value = counter.value * 2;
+  // prints: 10 2
+  console.log(counter.value, counter.changed);
+}
+
+function caseMethodReturnsNewObjectOfClass() {
+  const start = new Point();
+  const end = start.moved(3).moved(4);
+  // prints: 0 7
+  console.log(start.x, end.x);
+}
+
+function caseParameterThatIsAField() {
+  const circle = new Circle(2, "round");
+  // prints: 2 round 4
+  console.log(circle.radius, circle.describe());
+}
+
+function main() {
+  caseCleanupOfFieldGivenAgain();
+  caseCleanupOfObjectWithNoName();
+  caseCleanupOfOptional();
+  caseCleanupOfReplacedObject();
+  caseCleanupOnReturn();
+  caseGetterAndSetter();
+  caseMethodReturnsNewObjectOfClass();
+  caseParameterThatIsAField();
+}

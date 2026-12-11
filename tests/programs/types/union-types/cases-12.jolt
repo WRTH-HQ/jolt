@@ -1,0 +1,42 @@
+// types #union-types: consolidated runtime checks
+type Shape =
+  | { kind: "circle"; r: number }
+  | { kind: "square"; side: number }
+  | { kind: "dot" };
+
+function name(s: Shape): string {
+  if (s.kind !== "dot") {
+    const kind: "circle" | "square" = s.kind;
+    return kind;
+  }
+  const dot: "dot" = s.kind;
+  return dot + "!";
+}
+type Order = "asc" | "desc";
+type Key = Order | number;
+function show(key: Key): string {
+  if (typeof key === "number") {
+    return "column " + key;
+  }
+  return key;
+}
+
+function caseObjectsTellingFieldAfterCheck() {
+  // prints: dot! square circle
+  console.log(
+    name({ kind: "dot" }),
+    name({ kind: "square", side: 2 }),
+    name({ kind: "circle", r: 1 }),
+  );
+}
+
+function caseStringsNamedBesideNumber() {
+  const key: Key = 5;
+  // prints: column 5 asc desc
+  console.log(show(key), show("asc"), show("desc"));
+}
+
+function main() {
+  caseObjectsTellingFieldAfterCheck();
+  caseStringsNamedBesideNumber();
+}

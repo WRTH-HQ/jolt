@@ -1,9 +1,0 @@
-// types #optional: only a `T?` parameter may be left out
-function greet(title: string?, name: string): string {
-  return "hello " + name;
-}
-
-function main() {
-  // error: wrong-argument-count
-  console.log(greet("dr"));
-}

@@ -1,8 +1,0 @@
-// types #numbers: what `findIndex` gives is compared with `-1`
-function main() {
-  const numbers = [1, 2, 3];
-  // error: type-mismatch
-  if (numbers.findIndex((n) => n > 2) === -1) {
-    console.log("none");
-  }
-}

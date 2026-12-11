@@ -1,0 +1,28 @@
+// ownership #5: consolidated error checks
+type Home = { city: string; n: number };
+type User = { name: string; home: Home };
+function homeOf(user: User): Home {
+  return user.home;
+}
+function move(user: User, n: number): void {
+  user.home = { city: "paris", n: n + 1 };
+}
+
+function caseSourceChangedByCallPassedPartOfResult() {
+  const user: User = { name: "ada", home: { city: "london", n: 1 } };
+  const home = homeOf(user);
+  // error: borrowed-while-changed
+  move(user, home.n);
+  console.log(home.city);
+}
+
+function caseSourceChangedByCallPassedPartOfSecondName() {
+  const user: User = { name: "ada", home: { city: "london", n: 1 } };
+  const home = user.home;
+  // error: borrowed-while-changed
+  move(user, home.n);
+  console.log(home.city);
+}
+
+function main() {
+}

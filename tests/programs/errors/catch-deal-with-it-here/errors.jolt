@@ -1,0 +1,62 @@
+// errors #catch-deal-with-it-here: consolidated error checks
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+type User = { name: string };
+class Problem {
+  constructor(public message: string) {}
+}
+function find(name: string): Result<User, Problem> {
+  if (name === "") {
+    return Err(new Problem("no name"));
+  }
+  return Ok({ name: name });
+}
+
+function caseArrowOfWrongType() {
+  // error: type-mismatch
+  const n = parse("") catch (e) => "none";
+  console.log(n);
+}
+
+function caseArrowReturnsObjectFromAround() {
+  const guest: User = { name: "guest" };
+  // error: moved-out-of-borrow
+  const user = find("") catch (e) => guest;
+  console.log(user, guest);
+}
+
+function caseArrowWithoutValue() {
+  const n = parse("") catch (e) => {
+    console.log(e);
+    // error: missing-return
+  };
+  console.log(n);
+}
+
+function caseBlockThatDoesNotLeave() {
+  const n = parse("") catch (e) {
+    console.log(e);
+    // error: missing-return
+  };
+  console.log(n);
+}
+
+function caseCatchAfterANumber() {
+  const n = 1;
+  // error: invalid-operand
+  const m = n catch 0;
+  console.log(m);
+}
+
+function caseFallbackOfWrongType() {
+  // error: type-mismatch
+  const port = parse("") catch "none";
+  console.log(port);
+}
+
+function main() {
+}

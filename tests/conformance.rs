@@ -14,6 +14,9 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use jolt::compile::{self, BuildError};
 use jolt::diagnostic::Diagnostic;
@@ -36,19 +39,40 @@ fn jolt_programs() {
     );
 
     let disputed = fs::read_to_string(root.join("DISPUTED.md")).unwrap_or_default();
-    let mut failures = Vec::new();
-    for file in &files {
-        let relative = file.strip_prefix(&root).expect("collected under the root");
-        let name = relative.to_string_lossy().replace('\\', "/");
-        let Err(problem) = run_program(file, &name) else {
-            continue;
-        };
-        if disputed.contains(&name) {
-            println!("disputed: {name}\n{problem}");
-        } else {
-            failures.push(format!("{name}\n{problem}"));
+    let workers = thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .min(files.len());
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(file) = files.get(index) else {
+                        break;
+                    };
+                    let relative = file.strip_prefix(&root).expect("collected under the root");
+                    let name = relative.to_string_lossy().replace('\\', "/");
+                    let Err(problem) = run_program(file, &name) else {
+                        continue;
+                    };
+                    if disputed.contains(&name) {
+                        println!("disputed: {name}\n{problem}");
+                    } else {
+                        failures
+                            .lock()
+                            .expect("failures lock not poisoned")
+                            .push((index, format!("{name}\n{problem}")));
+                    }
+                }
+            });
         }
-    }
+    });
+    let mut failures = failures.into_inner().expect("failures lock not poisoned");
+    failures.sort_by_key(|(index, _)| *index);
+    let failures: Vec<String> = failures.into_iter().map(|(_, text)| text).collect();
     assert!(
         failures.is_empty(),
         "{} of {} programs failed:\n\n{}",

@@ -1,0 +1,70 @@
+// basics #loops: consolidated runtime checks
+
+function caseDoWhile() {
+  let rounds = 0;
+  do {
+    rounds++;
+  } while (rounds < 0);
+  // prints: 1
+  console.log(rounds);
+}
+
+function caseEndlessFor() {
+  let n = 27;
+  let steps = 0;
+  for (;;) {
+    if (n === 1) break;
+    n = n % 2 === 0 ? n / 2 : 3 * n + 1;
+    steps++;
+  }
+  // prints: 111
+  console.log(steps);
+}
+
+function caseFor() {
+  let seen = 0;
+  for (let i = 1; i <= 10; i++) {
+    if (i === 3) continue;
+    if (i > 5) break;
+    // prints: 1
+    // prints: 2
+    // prints: 4
+    // prints: 5
+    console.log(i);
+    seen++;
+  }
+  // prints: 4
+  console.log(seen);
+}
+
+function caseNested() {
+  let pairs = 0;
+  for (let a = 0; a < 3; a++) {
+    for (let b = 0; b < 3; b++) {
+      if (b > a) break;
+      pairs++;
+    }
+  }
+  // prints: 6
+  console.log(pairs);
+}
+
+function caseWhile() {
+  let a = 48;
+  let b = 18;
+  while (b !== 0) {
+    const rest = a % b;
+    a = b;
+    b = rest;
+  }
+  // prints: 6
+  console.log(a);
+}
+
+function main() {
+  caseDoWhile();
+  caseEndlessFor();
+  caseFor();
+  caseNested();
+  caseWhile();
+}

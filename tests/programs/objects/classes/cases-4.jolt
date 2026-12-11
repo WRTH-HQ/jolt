@@ -1,0 +1,44 @@
+// objects #classes: consolidated runtime checks
+class Temp {
+  constructor(public path: string) {}
+
+  [Symbol.dispose](): void {
+    console.log("removed", this.path);
+  }
+}
+type Holder = { temp: Temp };
+function read(temp: Temp): string {
+  return temp.path;
+}
+class Counter {
+  count = 0;
+
+  bump(): void {
+    this.count += 1;
+  }
+
+  bumpTwice(): number {
+    this.bump();
+    this.bump();
+    return this.count;
+  }
+}
+
+function caseCleanupOfLentObject() {
+  const holder: Holder = { temp: new Temp("lent") };
+  const second = holder.temp;
+  // prints: lent lent
+  console.log(read(holder.temp), read(second));
+  // prints: removed lent
+}
+
+function caseMethodCallsMethod() {
+  const counter = new Counter();
+  // prints: 2
+  console.log(counter.bumpTwice());
+}
+
+function main() {
+  caseCleanupOfLentObject();
+  caseMethodCallsMethod();
+}

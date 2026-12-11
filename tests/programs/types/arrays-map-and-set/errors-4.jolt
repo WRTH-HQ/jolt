@@ -1,0 +1,30 @@
+// types #arrays-map-and-set: consolidated error checks
+
+function caseKeysOfUnnamedMap() {
+  // error: view-of-unnamed-array
+  const names = new Map<string, number>().keys();
+  console.log(names.length);
+}
+
+function caseMapEntries() {
+  const ages = new Map<string, number>();
+  // error: unknown-member
+  console.log(ages.entries());
+}
+
+function caseMapGoneThroughWithOneName() {
+  const ages = new Map<string, number>();
+  // error: invalid-operand
+  for (const entry of ages) {
+    console.log(entry);
+  }
+}
+
+function caseMapKeyOfOtherType() {
+  const ages = new Map<string, number>();
+  // error: type-mismatch
+  ages.set(1, 30);
+}
+
+function main() {
+}

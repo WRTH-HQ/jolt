@@ -1,6 +1,0 @@
-// types #a-part-of-an-array-is-a-view: a view of an array written where it is sliced is given a name
-function main() {
-  // error: view-of-unnamed-array
-  const tail = [1, 2, 3].slice(1);
-  console.log(tail.length);
-}

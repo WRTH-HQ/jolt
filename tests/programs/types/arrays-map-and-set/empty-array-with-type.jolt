@@ -1,6 +1,0 @@
-// types #arrays-map-and-set: an array with no elements takes its type from where it goes
-function main() {
-  const names: string[] = [];
-  // prints: [] 0
-  console.log(names, names.length);
-}

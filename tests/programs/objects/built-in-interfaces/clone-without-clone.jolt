@@ -1,9 +1,0 @@
-// objects #built-in-interfaces: `clone()` is called on a type parameter that extends nothing
-function copy<T>(item: T): T {
-  // error: invalid-operand
-  return item.clone();
-}
-
-function main() {
-  console.log(copy(1));
-}

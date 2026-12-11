@@ -1,0 +1,38 @@
+// basics #names: consolidated runtime checks
+
+function caseInnerBlockRuns() {
+  const total = 3;
+  {
+    const total = "inner";
+    // prints: inner
+    console.log(total);
+  }
+  // prints: 3
+  console.log(total);
+}
+
+function caseInterfaceAndEnumInFunction() {
+  interface Named {
+    name: string;
+  }
+  enum Level {
+    Low,
+    High,
+  }
+  const n: Named = { name: "a" };
+  // prints: a 1
+  console.log(n.name, Level.High);
+}
+
+function caseTypeInFunction() {
+  const p: Point = { x: 1, y: 2 };
+  type Point = { x: number; y: number };
+  // prints: { x: 1, y: 2 } 3
+  console.log(p, p.x + p.y);
+}
+
+function main() {
+  caseInnerBlockRuns();
+  caseInterfaceAndEnumInFunction();
+  caseTypeInFunction();
+}

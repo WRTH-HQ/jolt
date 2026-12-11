@@ -1,0 +1,127 @@
+// ownership #2: consolidated runtime checks
+type User = { name: string };
+type Cache = { latest: User? };
+function peek(cache: Cache, user: User): number {
+  return 1;
+  cache.latest = user;
+}
+type Circle = { kind: "circle"; radius: number };
+type Square = { kind: "square"; side: number };
+type Shape = Circle | Square;
+function grow(shape: Shape) {
+  if (shape.kind === "circle") {
+    shape.radius *= 2;
+  } else {
+    shape.side += 1;
+  }
+}
+function area(shape: Shape?): number {
+  if (!shape) {
+    return 0;
+  }
+  switch (shape.kind) {
+    case "circle":
+      return shape.radius * shape.radius * 3;
+    case "square":
+      return shape.side * shape.side;
+  }
+}
+type Counter = { count: number; label: string };
+function read(c: Counter): string {
+  return c.label + ": " + c.count;
+}
+function bump(c: Counter): void {
+  c.count += 1;
+  c.label += "+";
+}
+function twice(c: Counter): void {
+  bump(c);
+  bump(c);
+}
+function label(mut count: number, own name: string): string {
+  return `${name}: ${count}`;
+}
+type Customer = { name: string };
+type Order = { id: number; customer: Customer };
+type Shop = { best: Customer };
+function unwrap(own order: Order): Customer {
+  return order.customer;
+}
+type Point = { x: number };
+type Job = { id: number; title: string };
+type Queue = { waiting: Job };
+
+function caseKeptAfterReturn() {
+  const cache: Cache = { latest: null };
+  const user: User = { name: "ada" };
+  peek(cache, user);
+  // prints: ada
+  console.log(user.name);
+}
+
+function caseLentAsUnion() {
+  const circle: Circle = { kind: "circle", radius: 2 };
+  grow(circle);
+  // prints: 4
+  console.log(circle.radius);
+  // prints: 48 0 9
+  console.log(area(circle), area(null), area({ kind: "square", side: 3 }));
+  const shape: Shape = { kind: "square", side: 1 };
+  grow(shape);
+  // prints: 4
+  console.log(area(shape));
+}
+
+function caseLentToFunction() {
+  const c: Counter = { count: 0, label: "n" };
+  bump(c);
+  twice(c);
+  // prints: n+++: 3
+  console.log(read(c));
+  // prints: made: 9
+  console.log(read({ count: 9, label: "made" }));
+}
+
+function caseModeOnCopiedValue() {
+  const name = "ada";
+  const count = 3;
+  // prints: ada: 3
+  console.log(label(count, name));
+  // prints: ada 3
+  console.log(name, count);
+}
+
+function caseOwnParameterPartReturned() {
+  const order: Order = { id: 1, customer: { name: "ada" } };
+  const shop: Shop = { best: unwrap(order) };
+  // prints: { best: { name: "ada" } }
+  console.log(shop);
+}
+
+function casePickedObjectAssigned() {
+  const a: Point = { x: 1 };
+  const b: Point = { x: 2 };
+  let chosen: Point = { x: 0 };
+  chosen = a.x > 0 ? a : b;
+  // prints: 1
+  console.log(chosen.x);
+}
+
+function caseSecondNameKept() {
+  const queue: Queue = { waiting: { id: 1, title: "first" } };
+  const job: Job = { id: 2, title: "second" };
+  const next = job;
+  queue.waiting = next;
+  // prints: 2 second
+  console.log(queue.waiting.id, queue.waiting.title);
+}
+
+function main() {
+  caseKeptAfterReturn();
+  caseLentAsUnion();
+  caseLentToFunction();
+  caseModeOnCopiedValue();
+  caseOwnParameterPartReturned();
+  casePickedObjectAssigned();
+  caseSecondNameKept();
+}

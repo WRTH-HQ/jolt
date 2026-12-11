@@ -1,0 +1,56 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: consolidated runtime checks
+type Job = { name: string; tags: string[] };
+type Desk = { jobs: Channel<Job>; label: string };
+
+async function caseChannelHandleIsCopied() {
+  const desk: Desk = { jobs: new Channel<Job>(1), label: "d" };
+  const copy = desk.clone();
+  const other = desk.jobs;
+  await other.send({ name: "x", tags: ["t"] });
+  const got = await copy.jobs.receive();
+  const sender = spawn(async () => {
+    await other.send({ name: "y", tags: [] });
+  });
+  const next = await desk.jobs.receive();
+  await sender;
+  // prints: { name: "x", tags: ["t"] } { name: "y", tags: [] } d
+  console.log(got, next, copy.label);
+  const left = new Channel<Job>(4);
+  await left.send({ name: "never received", tags: ["a"] });
+}
+
+async function caseClosedChannelGivesNull() {
+  const words = new Channel<string>(2);
+  await words.send("a" + "b");
+  await words.send("c");
+  words.close();
+  const first = await words.receive();
+  const second = await words.receive();
+  // prints: ab c null null
+  console.log(first, second, await words.receive(), await words.receive());
+}
+
+async function caseForAwaitLeftEarly() {
+  const numbers = new Channel<number>(8);
+  for (const n of [1, 2, 3, 4, 5]) {
+    await numbers.send(n);
+  }
+  let sum = 0;
+  for await (const n of numbers) {
+    if (n === 2) {
+      continue;
+    }
+    if (n === 4) {
+      break;
+    }
+    sum += n;
+  }
+  // prints: 4 5
+  console.log(sum, await numbers.receive());
+}
+
+async function main() {
+  await caseChannelHandleIsCopied();
+  await caseClosedChannelGivesNull();
+  await caseForAwaitLeftEarly();
+}

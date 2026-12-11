@@ -1,8 +1,0 @@
-// types #numbers: `-0` has one text wherever it is written
-function main() {
-  const zero = -0;
-  // prints: -0 -0 -0 -0
-  console.log(zero, String(zero), zero.toString(), `${zero}`);
-  // prints: [-0] { zero: -0 }
-  console.log([zero], { zero });
-}

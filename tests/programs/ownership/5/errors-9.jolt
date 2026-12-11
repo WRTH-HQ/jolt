@@ -1,0 +1,28 @@
+// ownership #5: consolidated error checks
+type Home = { city: string };
+type User = { name: string; home: Home };
+type Team = { lead: User };
+function homeOf(user: User): Home {
+  return user.home;
+}
+function moveTo(user: User, home: Home): void {
+  home.city = user.name;
+}
+
+function caseSourceMovedWhileResultInUse() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const team: Team = { lead: { name: "grace", home: { city: "nyc" } } };
+  const home = homeOf(user);
+  // error: moved-while-borrowed
+  team.lead = user;
+  console.log(home.city);
+}
+
+function caseUnnamedResultPassedWithItsSource() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  // error: passed-twice
+  moveTo(user, homeOf(user));
+}
+
+function main() {
+}

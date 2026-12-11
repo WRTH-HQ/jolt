@@ -1,6 +1,0 @@
-// concurrency #tasks-cannot-outlive-their-owner: the promise of a `spawn` that is named and never awaited
-function main() {
-  // error: unused-promise
-  const worker = spawn(() => 1);
-  console.log("started");
-}

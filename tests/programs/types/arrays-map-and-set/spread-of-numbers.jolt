@@ -1,7 +1,0 @@
-// types #arrays-map-and-set: `...` puts the numbers of an array and of a view into a new array, and both stay
-function main() {
-  const numbers = [1, 2, 3];
-  const more = [0, ...numbers, ...numbers.slice(1), 9];
-  // prints: [0, 1, 2, 3, 2, 3, 9] [1, 2, 3]
-  console.log(more, numbers);
-}

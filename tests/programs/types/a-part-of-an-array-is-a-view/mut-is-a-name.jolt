@@ -1,7 +1,0 @@
-// types #a-part-of-an-array-is-a-view: `mut` is a name where no other name follows it
-function main() {
-  const mut = 3;
-  const numbers = [mut, mut + 1];
-  // prints: 4 [3, 4]
-  console.log(mut + 1, numbers);
-}

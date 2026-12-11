@@ -1,0 +1,127 @@
+// types #numbers: consolidated error checks
+const LIMIT = 10;
+const SMALL: u8 = 10;
+function next(n: u8): u8 {
+  return n + 1;
+}
+function small(n: i32): i32 {
+  return n;
+}
+
+function caseModuleConstantIsNumber() {
+  next(SMALL);
+  // error: type-mismatch
+  next(LIMIT);
+  // error: type-mismatch
+  const level: u8 = LIMIT;
+  const ratio: number = LIMIT;
+}
+
+function caseNanOnItsOwn() {
+  // error: unknown-name
+  const missing = NaN;
+  console.log(missing);
+}
+
+function caseNegateLaterUnsigned() {
+  let size = 0;
+  // error: invalid-operand
+  const below = -size;
+  const kept: u32 = size;
+}
+
+function caseNegateUnsigned() {
+  const size: u32 = 5;
+  // error: invalid-operand
+  const below = -size;
+  const count: i32 = 5;
+  const fine = -count;
+}
+
+function caseNoNarrowing() {
+  const big: i64 = 5;
+  // error: type-mismatch
+  const a: i32 = big;
+  // error: type-mismatch
+  small(big);
+  const size: isize = 5;
+  // error: type-mismatch
+  const b: i64 = size;
+  const ratio = 2.5;
+  // error: type-mismatch
+  const c: i32 = ratio;
+}
+
+function caseNumberCalledWithNumber() {
+  // error: not-a-function
+  console.log(Number(5));
+}
+
+function caseNumberCalledWithText() {
+  // error: not-a-function
+  console.log(Number("12.5"));
+}
+
+function caseNumberTypeAsValue() {
+  // error: invalid-operand
+  console.log(i32);
+}
+
+function caseParseFloatCalled() {
+  // error: unknown-name
+  console.log(parseFloat("4.2"));
+}
+
+function caseParseIntCalled() {
+  // error: unknown-name
+  console.log(parseInt("42"));
+}
+
+function caseParseOfNumber() {
+  // error: type-mismatch
+  console.log(number.parse(5));
+}
+
+function caseParseUsedUnchecked() {
+  // error: type-mismatch
+  const count: number = number.parse("5");
+  console.log(count);
+}
+
+function caseSearchKeptThenComparedWithMinusOne() {
+  const text = "key=value";
+  const at = text.indexOf("=");
+  // error: type-mismatch
+  if (at !== -1) {
+    console.log("found");
+  }
+}
+
+function caseSignedWithUnsigned() {
+  const a: i32 = 5;
+  const b: u32 = 6;
+  // error: type-mismatch
+  const sum = a + b;
+  // error: type-mismatch
+  const less = a < b;
+  // error: type-mismatch
+  const same = a === b;
+  // error: type-mismatch
+  const c: i64 = b;
+  const fine = a as u32 + b;
+}
+
+function caseTextOfObject() {
+  const point = { x: 1 };
+  // error: invalid-operand
+  console.log(String(point));
+}
+
+function caseToFixedOfBoolean() {
+  const done = true;
+  // error: unknown-member
+  console.log(done.toFixed(2));
+}
+
+function main() {
+}

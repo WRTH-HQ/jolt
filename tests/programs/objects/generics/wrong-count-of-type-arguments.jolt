@@ -1,9 +1,0 @@
-// objects #generics: a call writes more type arguments than the function has type parameters
-function identity<T>(value: T): T {
-  return value;
-}
-
-function main() {
-  // error: type-arguments
-  console.log(identity<number, string>(1));
-}

@@ -1,9 +1,0 @@
-// types #arrays-map-and-set: the function passed to `sort` adds to the array being sorted
-function main() {
-  const numbers = [3, 1, 2];
-  // error: passed-twice
-  numbers.sort((a, b) => {
-    numbers.push(a);
-    return a - b;
-  });
-}

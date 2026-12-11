@@ -1,7 +1,0 @@
-// errors #catch-deal-with-it-here: `catch` after a value that is no `Result`
-function main() {
-  const n = 1;
-  // error: invalid-operand
-  const m = n catch 0;
-  console.log(m);
-}

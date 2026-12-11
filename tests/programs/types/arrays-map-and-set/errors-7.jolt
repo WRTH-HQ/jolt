@@ -1,0 +1,28 @@
+// types #arrays-map-and-set: consolidated error checks
+type User = { name: string };
+
+function caseReverseWhileElementBorrowed() {
+  const users: User[] = [{ name: "ann" }, { name: "ben" }];
+  const first = users[0];
+  // error: borrowed-while-changed
+  users.reverse();
+  console.log(first.name);
+}
+
+function caseSpreadOfObjectsUsesUp() {
+  const users: User[] = [{ name: "ann" }];
+  const all = [...users, { name: "ben" }];
+  // error: used-after-move
+  console.log(users.length, all.length);
+}
+
+function caseUnshiftMovesObject() {
+  const users: User[] = [];
+  const ann = { name: "ann" };
+  users.unshift(ann);
+  // error: used-after-move
+  console.log(ann.name);
+}
+
+function main() {
+}

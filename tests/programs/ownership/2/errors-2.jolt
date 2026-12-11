@@ -1,0 +1,64 @@
+// ownership #2: consolidated error checks
+type User = { name: string; age: number };
+type Team = { lead: User };
+function show(user: User, team: Team): void {
+  console.log(user.name, team.lead.age);
+}
+type Cache = { latest: User };
+function store(cache: Cache, how: "keep" | "show"): void {
+  const user: User = { name: "grace", age: 45 };
+  switch (how) {
+    case "keep":
+      cache.latest = user;
+      break;
+    case "show":
+      console.log(user.name);
+      break;
+  }
+  // error: used-after-move
+  console.log(user.age);
+}
+function remember(cache: Cache, user: User): void {
+  cache.latest = user;
+  // error: used-after-move
+  user.age += 1;
+}
+type Job = { id: number; title: string };
+type Queue = { waiting: Job };
+
+function caseMovedByLaterArgument() {
+  const user: User = { name: "ada", age: 36 };
+  // error: used-after-move
+  show(user, { lead: user });
+}
+
+function caseMovedInCase() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  store(cache, "show");
+}
+
+function caseParameterUsedAfterKept() {
+  const cache: Cache = { latest: { name: "ada", age: 36 } };
+  remember(cache, { name: "grace", age: 45 });
+}
+
+function casePickedObjectUsedAfterMove() {
+  const ada: User = { name: "ada", age: 36 };
+  const grace: User = { name: "grace", age: 45 };
+  const team: Team = { lead: { name: "nobody", age: 0 } };
+  team.lead = ada.age > grace.age ? ada : grace;
+  // error: used-after-move
+  console.log(ada.name);
+}
+
+function caseUsedAfterMovedToSecondName() {
+  const queue: Queue = { waiting: { id: 1, title: "first" } };
+  const job: Job = { id: 2, title: "second" };
+  const next = job;
+  queue.waiting = next;
+  // error: used-after-move
+  console.log(job.id);
+}
+
+function main() {
+}

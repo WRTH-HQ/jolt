@@ -1,8 +1,0 @@
-// objects #objects: a field whose type is `true` or `false` is never assigned
-type Switch = { on: true; level: number };
-
-function main() {
-  const lamp: Switch = { on: true, level: 3 };
-  // error: readonly-field
-  lamp.on = true;
-}

@@ -1,8 +1,0 @@
-// types #strings: escapes in a string literal
-function main() {
-  // prints: a "b" 'c' \ A é 😀
-  console.log("a \"b\" 'c' \\ \x41 \u00e9 \u{1F600}");
-  // prints: one
-  // prints: two
-  console.log('one\ntwo');
-}

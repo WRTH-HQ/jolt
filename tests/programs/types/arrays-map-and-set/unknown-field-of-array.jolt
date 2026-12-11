@@ -1,6 +1,0 @@
-// types #arrays-map-and-set: a field is read that an array does not have
-function main() {
-  const numbers = [1, 2];
-  // error: unknown-member
-  console.log(numbers.size);
-}

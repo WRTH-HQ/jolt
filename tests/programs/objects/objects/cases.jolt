@@ -1,0 +1,142 @@
+// objects #objects: consolidated runtime checks
+type Version = { version: 2; name: string };
+type Switch = { on: true; level: number };
+type Point = { x: number; y: number };
+function point(x: number, y: number): Point {
+  return { x, y };
+}
+type Flipped = { y: number; x: number };
+function sum(p: Point): number {
+  return p.x + p.y;
+}
+type User = { name: string, tag: string };
+function make(n: number) {
+  if (n > 0) {
+    make(n - 1);
+  }
+  return { name: "user " + n, tag: "t" + n };
+}
+type Pixel = { x: i32; y: i32; alpha: u8 };
+type Line = { from: Point; to: Point; label: string };
+function length(line: Line): number {
+  return (line.to.x - line.from.x) + (line.to.y - line.from.y);
+}
+type Name = { first: string; last: string };
+type Person = { name: Name; nick: string };
+function person(first: string, count: i32): Person {
+  const made: Person = { name: { first: first, last: "of " + first }, nick: "" };
+  for (let i: i32 = 0; i < count; i++) {
+    made.nick += first;
+    if (i === 1) {
+      return made;
+    }
+  }
+  return made;
+}
+
+function caseFieldAlwaysNumber() {
+  const made: Version = { version: 2, name: "second" };
+  // prints: { version: 2, name: "second" }
+  console.log(made);
+  // prints: 3 number
+  console.log(made.version + 1, typeof made.version);
+}
+
+function caseFieldAlwaysTrue() {
+  const lamp: Switch = { on: true, level: 3 };
+  // prints: true 3
+  console.log(lamp.on, lamp.level);
+  // prints: { on: true, level: 3 }
+  console.log(lamp);
+}
+
+function caseFieldFromName() {
+  const name = "ada" + 1;
+  const age: u8 = 36;
+  const user = { name, age, at: point(1, 2) };
+  // prints: ada1 36 1 2 ada1
+  console.log(user.name, user.age, user.at.x, user.at.y, name);
+}
+
+function caseFieldOrder() {
+  const a: Flipped = { x: 1, y: 2 };
+  const b: Point = { y: 20, x: 10 };
+  // prints: 3 30 300
+  console.log(sum(a), sum(b), sum({ y: 200, x: 100 }));
+  // prints: true
+  console.log(a === { x: 1, y: 2 });
+}
+
+function caseFields() {
+  const p: Point = { x: 1, y: 2 };
+  // prints: 1 2
+  console.log(p.x, p.y);
+  p.x = 10;
+  p.y += 0.5;
+  p.x++;
+  // prints: 11 2.5 13.5
+  console.log(p.x, p.y, p.x + p.y);
+}
+
+function caseFreedWhenCallUnused() {
+  make(1);
+  const user: User = make(2);
+  // prints: user 2 t2
+  console.log(user.name, user.tag);
+}
+
+function caseLiteralTakesFieldTypes() {
+  const p: Pixel = { x: 7, y: -2, alpha: 255 };
+  // prints: 3 -1 255
+  console.log(p.x.div(2), p.y.div(2), p.alpha);
+  const plain = { count: 7 };
+  // prints: 3.5
+  console.log(plain.count / 2);
+}
+
+function caseNested() {
+  const line: Line = { from: { x: 0, y: 0 }, to: { x: 3, y: 4 }, label: "a" + 1 };
+  line.to.x += 1;
+  line.from = { x: 1, y: 1 };
+  line.label += "!";
+  // prints: 6 a1!
+  console.log(length(line), line.label);
+}
+
+function caseStringsInFields() {
+  let p = person("al" + 1, 5);
+  // prints: al1 of al1 al1al1
+  console.log(p.name.first, p.name.last, p.nick);
+  p = person("bo", 1);
+  p.name = { first: "Bo", last: p.name.last + "!" };
+  // prints: Bo of bo! bo
+  console.log(p.name.first, p.name.last, p.nick);
+  person("unused", 0);
+  // prints: of x
+  console.log(person("x", 0).name.last);
+  let n = 0;
+  while (true) {
+    const each = person("p" + n, n);
+    n++;
+    if (each.nick === "") {
+      continue;
+    }
+    if (n > 2) {
+      break;
+    }
+    // prints: p1
+    console.log(each.nick);
+  }
+}
+
+function main() {
+  caseFieldAlwaysNumber();
+  caseFieldAlwaysTrue();
+  caseFieldFromName();
+  caseFieldOrder();
+  caseFields();
+  caseFreedWhenCallUnused();
+  caseLiteralTakesFieldTypes();
+  caseNested();
+  caseStringsInFields();
+}

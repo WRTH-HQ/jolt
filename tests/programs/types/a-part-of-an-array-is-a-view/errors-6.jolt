@@ -1,0 +1,88 @@
+// types #a-part-of-an-array-is-a-view: consolidated error checks
+function tail(numbers: number[]): View<number> {
+  return numbers.slice(1);
+}
+function either(flag: boolean, given: number[]): View<number> {
+  const own = [9];
+  // error: view-outlives-array
+  return flag ? given.slice(1) : own.slice(0);
+}
+function made(): View<number> {
+  const own = [1, 2, 3];
+  // error: view-outlives-array
+  return own.slice(1);
+}
+function load(): number[] {
+  return [1, 2, 3];
+}
+// error: moved-out-of-borrow
+type Page = { rows: View<number> };
+function same<T>(value: T): T {
+  return value;
+}
+function clear(mut part: View<number>) {
+  part[0] = 0;
+}
+
+function caseResultKeptInLet() {
+  const numbers = [1, 2, 3];
+  // error: moved-out-of-borrow
+  let rest = tail(numbers);
+  console.log(rest.length);
+}
+
+function caseResultOfOwnArrayOnOnePath() {
+  console.log(either(true, [1, 2]));
+}
+
+function caseResultOfOwnArray() {
+  console.log(made());
+}
+
+function caseResultOfUnnamedArrayKept() {
+  // error: view-of-unnamed-array
+  const rest = tail(load());
+  console.log(rest);
+}
+
+function caseReverseOnView() {
+  const numbers = [3, 1, 2];
+  const tail = numbers.slice(1);
+  // error: unknown-member
+  tail.reverse();
+  console.log(numbers);
+}
+
+function caseTypeOfField() {
+  console.log(1);
+}
+
+function caseUnnamedArrayKept() {
+  // error: view-of-unnamed-array
+  const top = load().slice(0, 2);
+  console.log(top.length);
+}
+
+function caseUnnamedArrayWrittenKept() {
+  // error: view-of-unnamed-array
+  const tail = [1, 2, 3].slice(1);
+  console.log(tail.length);
+}
+
+function caseViewAsTypeParameter() {
+  const numbers = [1, 2, 3];
+  // error: type-arguments
+  console.log(same(numbers.slice(1)).length);
+}
+
+function caseViewGivenToMutParameter() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: type-mismatch
+  clear(tail);
+  // error: type-mismatch
+  clear(numbers);
+}
+
+function main() {
+}

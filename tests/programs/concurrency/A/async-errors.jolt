@@ -1,0 +1,175 @@
+// concurrency #A: consolidated error checks
+type User = { name: string; age: number };
+async function grown(user: User): Promise<User> {
+  user.age += 1;
+  return user;
+}
+function older(a: User, b: User): User {
+  return a.age > b.age ? a : b;
+}
+type Store = { latest: User };
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+function counter(): () => number {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+
+async function caseArgumentUsedAfterAsyncFunctionReturnedIt() {
+  const ann: User = { name: "Ann", age: 3 };
+  const back = await grown(ann);
+  // error: used-after-move
+  console.log(ann.age);
+  console.log(back.age);
+}
+
+async function caseAsyncClosureCallTakesBorrowedResult() {
+  const ann: User = { name: "Ann", age: 3 };
+  const bea: User = { name: "Bea", age: 4 };
+  const oldest = older(ann, bea);
+  const show = async () => {
+    console.log(oldest.name);
+  };
+  // error: moved-out-of-borrow
+  const showing = show();
+  await showing;
+}
+
+async function caseAsyncClosureStartsOneNamedTask() {
+  const user: User = { name: "Ann", age: 3 };
+  const grow = async () => {
+    user.age += 1;
+  };
+  const first = grow();
+  // error: used-after-move
+  const second = grow();
+  await first;
+  await second;
+}
+
+async function caseAwaitedSpawnGivesAwayObject() {
+  const user: User = { name: "Ann", age: 3 };
+  const store: Store = { latest: { name: "Bea", age: 4 } };
+  await spawn(() => {
+    store.latest = user;
+  });
+  // error: used-after-move
+  console.log(user.name);
+}
+
+async function caseForVariableChangedInBodyAfterSpawn() {
+  let last = spawn(() => 0);
+  for (let i = 0; i < 6; i += 1) {
+    last = spawn(() => i * 2);
+    // error: used-after-move
+    i += 1;
+  }
+  console.log(await last);
+}
+
+async function caseNamedAsyncClosureCallTakesArgument() {
+  const user: User = { name: "Ann", age: 3 };
+  const show = async (shown: User) => {
+    console.log(shown.name);
+  };
+  const showing = show(user);
+  // error: used-after-move
+  console.log(user.name);
+  await showing;
+}
+
+async function caseNamedAsyncClosureCallTakesNumberItChanges() {
+  let done = 0;
+  const count = async () => {
+    done += 1;
+  };
+  await count();
+  console.log(done);
+  const counting = count();
+  // error: used-after-move
+  console.log(done);
+  await counting;
+}
+
+async function caseNamedAsyncClosureCallTakesObject() {
+  const user: User = { name: "Ann", age: 3 };
+  const grow = async () => {
+    user.age += 1;
+  };
+  const growing = grow();
+  // error: used-after-move
+  console.log(user.age);
+  await growing;
+}
+
+async function caseNamedPromiseTakesObject() {
+  const user: User = { name: "Ann", age: 3 };
+  const saving = save(user);
+  // error: used-after-move
+  console.log(user.name);
+  await saving;
+}
+
+async function caseNamedSpawnOfAsyncFunctionTakesObject() {
+  const user: User = { name: "Ann", age: 3 };
+  const worker = spawn(async () => {
+    await save(user);
+  });
+  // error: used-after-move
+  console.log(user.name);
+  await worker;
+}
+
+async function caseNamedSpawnTakesHeldFunction() {
+  const next = counter();
+  const running = spawn(next);
+  // error: used-after-move
+  console.log(next());
+  console.log(await running);
+}
+
+async function caseNamedSpawnTakesNumberChangedAroundIt() {
+  let total = 0;
+  total += 1;
+  const worker = spawn(() => total * 2);
+  // error: used-after-move
+  console.log(total);
+  console.log(await worker);
+}
+
+async function caseNamedSpawnTakesNumberItChanges() {
+  let done = 0;
+  const worker = spawn(() => {
+    done += 1;
+  });
+  // error: used-after-move
+  console.log(done);
+  await worker;
+}
+
+async function caseNamedSpawnTakesObject() {
+  const user: User = { name: "Ann", age: 3 };
+  const worker = spawn(() => {
+    user.age += 1;
+  });
+  // error: used-after-move
+  console.log(user.age);
+  await worker;
+}
+
+async function caseObjectVariableGivenAnewAfterSpawnTookIt() {
+  let user: User = { name: "Ann", age: 3 };
+  const worker = spawn(() => {
+    console.log(user.name);
+  });
+  // error: used-after-move
+  user = { name: "Bea", age: 4 };
+  await worker;
+}
+
+async function main() {
+}

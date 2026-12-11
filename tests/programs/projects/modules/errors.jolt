@@ -1,0 +1,21 @@
+// projects #modules: consolidated error checks
+const COUNT = 10;
+
+function caseConstantAssigned() {
+  // error: assign-to-const
+  COUNT = 11;
+  // error: assign-to-const
+  COUNT += 1;
+  // error: assign-to-const
+  COUNT++;
+}
+
+function caseExportInsideFunction() {
+  // error: export-inside-block
+  export type Point = { x: number };
+  const point: Point = { x: 1 };
+  console.log(point);
+}
+
+function main() {
+}

@@ -1,0 +1,49 @@
+// objects #interfaces-with-methods: consolidated error checks
+interface Shape {
+  name: string;
+  area(): number;
+}
+class Circle {
+  name = "circle";
+
+  constructor(public radius: number) {}
+
+  area(): number {
+    return 3 * this.radius * this.radius;
+  }
+}
+class Square {
+  name = "square";
+
+  constructor(public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+}
+class Dot {
+  name = "dot";
+}
+function describe(shape: Shape): string {
+  return shape.name + " of area " + shape.area();
+}
+interface Named {
+  name: string;
+  greet(): string;
+}
+function greet(named: Named): string {
+  return named.greet();
+}
+
+function caseClassLacksMethodOfParameter() {
+  // error: type-mismatch
+  console.log(describe(new Dot()));
+}
+
+function caseObjectLiteralForInterface() {
+  // error: type-mismatch
+  console.log(greet({ name: "none" }));
+}
+
+function main() {
+}

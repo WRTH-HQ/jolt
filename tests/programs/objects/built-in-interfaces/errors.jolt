@@ -1,0 +1,48 @@
+// objects #built-in-interfaces: consolidated error checks
+type User = { name: string };
+class Pile<T extends Comparable> {
+  items: T[] = [];
+}
+function copy<T>(item: T): T {
+  // error: invalid-operand
+  return item.clone();
+}
+function larger<T extends Comparable>(first: T, second: T): boolean {
+  return first > second;
+}
+function same<T>(first: T, second: T): boolean {
+  // error: invalid-operand
+  return first === second;
+}
+function index<T>(items: View<T>): number {
+  // error: type-mismatch
+  const places = new Map<T, number>();
+  return places.size + items.length;
+}
+
+function caseClassComparableWithObject() {
+  // error: type-mismatch
+  const pile = new Pile<User>();
+  console.log(pile.items.length);
+}
+
+function caseCloneWithoutClone() {
+  console.log(copy(1));
+}
+
+function caseComparableWithObject() {
+  const ann: User = { name: "ann" };
+  // error: type-mismatch
+  console.log(larger(ann, ann));
+}
+
+function caseEqualWithoutEquatable() {
+  console.log(same(1, 1));
+}
+
+function caseMapKeyHoldsFunction() {
+  console.log(index([1]));
+}
+
+function main() {
+}

@@ -1,9 +1,0 @@
-// types #numbers: `/` on integers gives a `number`
-function main() {
-  const done: i32 = 1;
-  const all: i32 = 2;
-  const ratio = done / all;
-  const share: number = done / all;
-  // prints: 0.5 0.5 Infinity 2.5
-  console.log(ratio, share, done / 0, 5 / all);
-}

@@ -1,0 +1,94 @@
+// ownership #3: consolidated runtime checks
+type Home = { city: string };
+type User = { name: string; home: Home };
+type Cache = { best: User };
+function best(cache: Cache): User {
+  return cache.best;
+}
+function bestHome(cache: Cache): Home {
+  const user = best(cache);
+  return user.home;
+}
+function homeOf(user: User): Home {
+  return user.home;
+}
+function same(user: User): User {
+  return user;
+}
+function move(home: Home, city: string): void {
+  home.city = city;
+}
+function show(home: Home): void {
+  console.log(home.city);
+}
+function homeAgain(user: User): Home {
+  return homeOf(user);
+}
+
+function caseBorrowReturnedOn() {
+  const cache: Cache = { best: { name: "ada", home: { city: "london" } } };
+  const home = bestHome(cache);
+  home.city = "paris";
+  // prints: paris
+  console.log(cache.best.home.city);
+}
+
+function casePartOfParameterReturned() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const home = homeOf(user);
+  home.city = "paris";
+  // prints: paris
+  console.log(user.home.city);
+}
+
+function casePartOfResultNamed() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const home = same(user).home;
+  home.city = "paris";
+  // prints: paris
+  console.log(user.home.city);
+}
+
+function caseResultOfResult() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  homeOf(same(user)).city = "paris";
+  // prints: paris
+  console.log(homeOf(same(same(user))).city);
+}
+
+function caseResultPassedOn() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  // prints: london
+  show(homeOf(user));
+  move(homeOf(user), "paris");
+  // prints: paris
+  console.log(user.home.city);
+}
+
+function caseResultReadWhereCalled() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  // prints: london
+  console.log(homeOf(user).city);
+  // prints: { city: "london" }
+  console.log(homeOf(user));
+  // prints: true
+  console.log(homeOf(user) === user.home);
+}
+
+function caseResultReturned() {
+  const user: User = { name: "ada", home: { city: "london" } };
+  const home = homeAgain(user);
+  home.city = "paris";
+  // prints: paris
+  console.log(user.home.city);
+}
+
+function main() {
+  caseBorrowReturnedOn();
+  casePartOfParameterReturned();
+  casePartOfResultNamed();
+  caseResultOfResult();
+  caseResultPassedOn();
+  caseResultReadWhereCalled();
+  caseResultReturned();
+}

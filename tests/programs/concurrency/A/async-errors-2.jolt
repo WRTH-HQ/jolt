@@ -1,0 +1,144 @@
+// concurrency #A: consolidated error checks
+type User = { name: string; age: number };
+async function save(user: User): Promise<void> {
+  console.log(user.name);
+}
+async function finished(saving: Promise<void>): Promise<void> {
+  await saving;
+}
+function started(user: User): Promise<void> {
+  return save(user);
+}
+function start(user: User): Promise<number> {
+  return spawn(() => user.age);
+}
+function older(a: User, b: User): User {
+  return a.age > b.age ? a : b;
+}
+type Team = { lead: User };
+function leadOf(team: Team): User {
+  return team.lead;
+}
+async function count(team: Team): Promise<void> {
+  console.log(team.lead.age);
+}
+
+async function casePassedPromiseTakesObject() {
+  const user: User = { name: "Ann", age: 3 };
+  await finished(save(user));
+  // error: used-after-move
+  console.log(user.name);
+}
+
+async function caseReturnedPromiseTakesParameter() {
+  const user: User = { name: "Ann", age: 3 };
+  await started(user);
+  // error: used-after-move
+  console.log(user.name);
+}
+
+async function caseReturnedSpawnTakesParameter() {
+  const user: User = { name: "Ann", age: 3 };
+  const waiting = start(user);
+  // error: used-after-move
+  console.log(user.name);
+  console.log(await waiting);
+}
+
+async function caseSpawnTakesBorrowedResult() {
+  const ann: User = { name: "Ann", age: 3 };
+  const bea: User = { name: "Bea", age: 4 };
+  const oldest = older(ann, bea);
+  // error: moved-out-of-borrow
+  const worker = spawn(() => oldest.age);
+  console.log(await worker);
+}
+
+async function caseSpawnedClosureCalledAfter() {
+  const user: User = { name: "Ann", age: 3 };
+  const grow = () => {
+    user.age += 1;
+  };
+  const worker = spawn(grow);
+  // error: used-after-move
+  grow();
+  await worker;
+}
+
+async function caseTaskTakesBorrowedResult() {
+  const team: Team = { lead: { name: "Ann", age: 3 } };
+  const lead = leadOf(team);
+  // error: moved-out-of-borrow
+  const saving = save(lead);
+  await saving;
+}
+
+async function caseTaskTakesField() {
+  const team: Team = { lead: { name: "Ann", age: 3 } };
+  const saving = save(team.lead);
+  // error: used-after-move
+  console.log(team.lead.name);
+  await saving;
+}
+
+async function caseTaskTakesObjectInLoop() {
+  const user: User = { name: "Ann", age: 3 };
+  let turn = 0;
+  while (turn < 2) {
+    // error: used-after-move
+    const saving = save(user);
+    await saving;
+    turn += 1;
+  }
+}
+
+async function caseTaskTakesObjectWhileBorrowed() {
+  const team: Team = { lead: { name: "Ann", age: 3 } };
+  const lead = leadOf(team);
+  // error: moved-while-borrowed
+  const counting = count(team);
+  console.log(lead.name);
+  await counting;
+}
+
+async function caseTaskTakesOneOfTwo() {
+  const ann: User = { name: "Ann", age: 3 };
+  const bob: User = { name: "Bob", age: 5 };
+  const saving = save(ann.age > bob.age ? ann : bob);
+  // error: used-after-move
+  console.log(ann.name);
+  await saving;
+}
+
+async function caseTwoSpawnsTakeOneObject() {
+  const user: User = { name: "Ann", age: 3 };
+  const first = spawn(() => user.age);
+  // error: used-after-move
+  const second = spawn(() => user.age);
+  console.log(await first);
+  console.log(await second);
+}
+
+async function caseVariableGivenAnewAfterSpawnTookIt() {
+  let label = "first";
+  const worker = spawn(() => {
+    console.log(label);
+  });
+  // error: used-after-move
+  label = "second";
+  await worker;
+}
+
+async function caseWhileVariableChangedAfterSpawn() {
+  let turn = 0;
+  let last = spawn(() => 0);
+  while (turn < 3) {
+    last = spawn(() => turn);
+    // error: used-after-move
+    turn += 1;
+  }
+  console.log(await last);
+}
+
+async function main() {
+}

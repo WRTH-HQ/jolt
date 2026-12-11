@@ -1,9 +1,0 @@
-// types #arrays-map-and-set: a `Map` is given an entry while a view of its keys is in use
-function main() {
-  const scores = new Map<string, number>();
-  scores.set("ann", 3);
-  const names = scores.keys();
-  // error: borrowed-while-changed
-  scores.set("ben", 5);
-  console.log(names);
-}

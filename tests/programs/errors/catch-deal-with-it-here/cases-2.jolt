@@ -1,0 +1,35 @@
+// errors #catch-deal-with-it-here: consolidated runtime checks
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+function show(text: string): void {
+  const n = parse(text) catch (e) {
+    console.log("cannot parse:", e);
+    return;
+  };
+  console.log(n);
+}
+function remove(path: string): Result<void, string> {
+  return Err("no file " + path);
+}
+
+function caseBlockThatLeaves() {
+  // prints: 1
+  show("one");
+  // prints: cannot parse: empty
+  show("");
+}
+
+function caseEmptyBlockForVoid() {
+  remove("a") catch {};
+  // prints: carried on
+  console.log("carried on");
+}
+
+function main() {
+  caseBlockThatLeaves();
+  caseEmptyBlockForVoid();
+}

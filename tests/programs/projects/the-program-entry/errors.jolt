@@ -1,0 +1,78 @@
+// projects #the-program-entry: consolidated error checks
+
+function caseConsoleErrorFormat() {
+  const count = 5;
+  // error: format-in-log
+  console.error("%d failed", count);
+  // error: format-in-log
+  console.warn("%s", count);
+  console.info("100%", count);
+}
+
+function caseConsoleLogFormatChosenInJoin() {
+  const count = 5;
+  const many = count > 1;
+  // error: format-in-log
+  console.log("%" + (many ? "d" : "x"), count);
+  // error: format-in-log
+  console.log((many ? "%" : "x") + "d", count);
+  // error: format-in-log
+  console.log(`${many ? "%" : "x"}d items`, count);
+  // error: format-in-log
+  console.log("100%" + (many ? "" : " x") + "done", count);
+  console.log("%" + (many ? " d" : "x"), count);
+}
+
+function caseConsoleLogFormatJoined() {
+  const count = 5;
+  // error: format-in-log
+  console.log("items: %" + "d", count);
+  // error: format-in-log
+  console.log(`%${"s"}`, count);
+  // error: format-in-log
+  console.log(count > 1 ? "many" : "one %i", count);
+  console.log("100%" + count + "d", count);
+}
+
+function caseConsoleLogFormat() {
+  const count = 5;
+  // error: format-in-log
+  console.log("%d items", count);
+  // error: format-in-log
+  console.log("a %% b", count);
+  // error: format-in-log
+  console.log(`${count} of %s`, count);
+  // error: format-in-log
+  console.log("\x25o", count);
+}
+
+function caseConsoleTraceFormat() {
+  const count = 5;
+  // error: format-in-log
+  console.trace("%d steps", count);
+  // error: format-in-log
+  console.debug("%s", count);
+}
+
+function caseExitNotImported() {
+  // error: unknown-name
+  exit(1);
+}
+
+function caseProcessArgv() {
+  // error: unknown-name
+  console.log(process.argv.length);
+}
+
+function caseProcessEnv() {
+  // error: unknown-name
+  console.log(process.env);
+}
+
+function caseProcessExit() {
+  // error: unknown-name
+  process.exit(1);
+}
+
+function main() {
+}

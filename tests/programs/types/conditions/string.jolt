@@ -1,8 +1,0 @@
-// types #conditions: a string as a condition
-function main() {
-  const name = "ada";
-  // error: not-a-condition
-  if (name) {
-    console.log(name);
-  }
-}

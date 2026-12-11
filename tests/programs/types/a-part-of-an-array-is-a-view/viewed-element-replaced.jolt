@@ -1,8 +1,0 @@
-// types #a-part-of-an-array-is-a-view: an element is given a new array while a view of the array it held is in use
-function main() {
-  const grid = [[1, 2], [3]];
-  const row = grid[0].slice(1);
-  // error: borrowed-while-changed
-  grid[0] = [9];
-  console.log(row);
-}

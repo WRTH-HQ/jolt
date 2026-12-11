@@ -1,0 +1,14 @@
+// basics #loops: consolidated error checks
+
+function caseBreakOutsideLoop() {
+  // error: break-outside-loop
+  break;
+}
+
+function caseContinueOutsideLoop() {
+  // error: continue-outside-loop
+  continue;
+}
+
+function main() {
+}

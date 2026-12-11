@@ -1,0 +1,203 @@
+// types #union-types: consolidated runtime checks
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+function describe(error: IoError | ParseError): string {
+  if (error instanceof ParseError) {
+    return "line " + error.line;
+  }
+  return "code " + error.code;
+}
+type Named = { name: string };
+function same(a: Named | string, b: Named | string): boolean {
+  return a === b;
+}
+function pick(flag: boolean): Named | string {
+  const v: Named | string = flag ? { name: "picked" } : "text";
+  return v;
+}
+type Box = { value: Named | string; count: number };
+function show(box: Box): string {
+  if (typeof box.value === "string") {
+    return box.value + box.count;
+  }
+  return box.value.name + box.count;
+}
+function mark(v: Named | string | number) {
+  if (typeof v === "object") {
+    v.name += "!";
+  }
+}
+function print(v: Named | string | number) {
+  console.log(v);
+}
+function make(n: number): Named | string {
+  if (n > 0) {
+    return { name: "made" + n };
+  }
+  return "text" + n;
+}
+type Data = { ok: true; kind: "data"; value: number };
+type Fail = { ok: false; kind: "fail"; message: string };
+type Reply = Data | Fail;
+type Event = Data | Fail | { kind: "done" };
+function text(reply: Reply): string {
+  if (reply.ok) {
+    return "value " + reply.value;
+  }
+  return "failed: " + reply.message;
+}
+function handle(event: Event): string {
+  if (event.kind === "done") {
+    return "done";
+  }
+  return text(event);
+}
+type Loaded = { ok: true; text: string } | { ok: false; code: number };
+function code(result: Loaded): number {
+  if (!result.ok) {
+    return result.code;
+  }
+  return result.text === "" ? 1 : 0;
+}
+function failed(result: Loaded): boolean {
+  return result.ok === false && result.code > 0;
+}
+function word(result: Loaded): string {
+  switch (result.ok) {
+    case true:
+      return result.text;
+    case false:
+      return `error ${result.code}`;
+  }
+}
+type Circle = { kind: "circle"; radius: number };
+type Order = "asc" | "desc";
+type Sorting = "none" | Order;
+function name(sorting: Sorting): string {
+  return sorting;
+}
+
+function caseClassesToldApartByInstanceof() {
+  // prints: line 7
+  console.log(describe(new ParseError("bad", 7)));
+  // prints: code 2
+  console.log(describe(new IoError("gone", 2)));
+}
+
+function caseObjectBesideStringCompared() {
+  // prints: true
+  console.log(same("a", "a"));
+  // prints: true
+  console.log(same({ name: "a" }, { name: "a" }));
+  // prints: false
+  console.log(same("a", { name: "a" }));
+  // prints: false
+  console.log(same({ name: "a" }, { name: "b" }));
+}
+
+function caseObjectBesideStringConditional() {
+  // prints: { name: "picked" } text
+  console.log(pick(true), pick(false));
+}
+
+function caseObjectBesideStringGivenNewValue() {
+  let v: Named | string = "first";
+  // prints: first
+  console.log(v);
+  v = { name: "second" };
+  // prints: second
+  console.log(v.name);
+  v = "third";
+  // prints: third
+  console.log(v);
+}
+
+function caseObjectBesideStringInField() {
+  const box: Box = { value: "text", count: 1 };
+  // prints: text1
+  console.log(show(box));
+  box.value = { name: "anna" };
+  // prints: anna1
+  console.log(show(box));
+  // prints: { value: { name: "anna" }, count: 1 }
+  console.log(box);
+}
+
+function caseObjectBesideStringLentAsWider() {
+  const named: Named = { name: "anna" };
+  mark(named);
+  // prints: anna!
+  console.log(named.name);
+  const either: Named | string = { name: "ben" };
+  mark(either);
+  // prints: { name: "ben!" }
+  console.log(either);
+}
+
+function caseObjectBesideStringPrinted() {
+  // prints: text
+  print("text");
+  // prints: { name: "anna" }
+  print({ name: "anna" });
+  // prints: 3
+  print(3);
+}
+
+function caseObjectBesideStringReturned() {
+  const a = make(1);
+  const b = make(0);
+  // prints: { name: "made1" } text0
+  console.log(a, b);
+  // prints: object string
+  console.log(typeof a, typeof b);
+}
+
+function caseObjectsInTwoUnions() {
+  // prints: value 7
+  console.log(handle({ ok: true, kind: "data", value: 7 }));
+  // prints: failed: no
+  console.log(handle({ ok: false, kind: "fail", message: "no" }));
+  // prints: done
+  console.log(handle({ kind: "done" }));
+}
+
+function caseObjectsToldApartByBooleanChecks() {
+  // prints: 0 7
+  console.log(code({ ok: true, text: "x" }), code({ ok: false, code: 7 }));
+  // prints: false true
+  console.log(failed({ ok: true, text: "x" }), failed({ ok: false, code: 7 }));
+  // prints: x error 7
+  console.log(word({ ok: true, text: "x" }), word({ ok: false, code: 7 }));
+}
+
+function caseOneString() {
+  const circle: Circle = { kind: "circle", radius: 2 };
+  // prints: circle 2
+  console.log(circle.kind, circle.radius);
+}
+
+function casePartOfLargerSet() {
+  const order: Order = "desc";
+  const sorting: Sorting = order;
+  // prints: desc desc none true
+  console.log(sorting, name(order), name("none"), sorting === order);
+}
+
+function main() {
+  caseClassesToldApartByInstanceof();
+  caseObjectBesideStringCompared();
+  caseObjectBesideStringConditional();
+  caseObjectBesideStringGivenNewValue();
+  caseObjectBesideStringInField();
+  caseObjectBesideStringLentAsWider();
+  caseObjectBesideStringPrinted();
+  caseObjectBesideStringReturned();
+  caseObjectsInTwoUnions();
+  caseObjectsToldApartByBooleanChecks();
+  caseOneString();
+  casePartOfLargerSet();
+}

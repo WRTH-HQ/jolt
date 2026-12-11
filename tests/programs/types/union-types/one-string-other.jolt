@@ -1,7 +1,0 @@
-// types #union-types: another string where a type is one string
-type Circle = { kind: "circle"; radius: number };
-
-function main() {
-  // error: type-mismatch
-  const square: Circle = { kind: "square", radius: 2 };
-}

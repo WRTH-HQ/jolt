@@ -1,0 +1,126 @@
+// concurrency #starting-tasks: consolidated error checks
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+async function name(): Promise<string> {
+  return "ann";
+}
+async function later(waiting: Promise<number>?): Promise<number> {
+  // error: invalid-operand
+  return await waiting;
+}
+async function quadruple(n: number) {
+  // error: type-mismatch
+  return double(n * 2);
+}
+function work(): number {
+  return 1;
+}
+function adder(): (n: number) => number {
+  return (n: number) => n + 1;
+}
+
+async function caseAllOfPromisesOfTwoTypes() {
+  // error: type-mismatch
+  console.log(await Promise.all([double(1), name()]));
+}
+
+async function caseAwaitInClosureThatIsNotAsync() {
+  const show = () => {
+    // error: await-outside-async
+    console.log(await double(2));
+  };
+  show();
+}
+
+async function caseAwaitOfANumber() {
+  // error: invalid-operand
+  const five = await 5;
+  console.log(five);
+}
+
+async function caseAwaitOfAPromiseThatMayBeNull() {
+  console.log(await later(double(2)));
+}
+
+async function casePromiseCompared() {
+  const first = double(2);
+  const second = double(2);
+  // error: invalid-operand
+  if (first === second) {
+    console.log("same");
+  }
+  await first;
+  await second;
+}
+
+async function casePromiseJoinedIntoString() {
+  const waiting = double(2);
+  // error: invalid-operand
+  console.log(`four: ${waiting}`);
+  await waiting;
+}
+
+async function casePromisePrinted() {
+  const waiting = double(2);
+  // error: invalid-operand
+  console.log(waiting);
+  await waiting;
+}
+
+async function casePromiseReadOutOfArray() {
+  const tasks = [double(1), double(2)];
+  // error: not-built-yet
+  const first = await tasks[0];
+  console.log(first, await Promise.all(tasks));
+}
+
+async function casePromiseUsedAsItsValue() {
+  // error: type-mismatch
+  const four: number = double(2);
+  console.log(four);
+}
+
+async function caseReturnOfPromiseInAsyncWithNoResultType() {
+  console.log(await quadruple(1));
+}
+
+async function caseSpawnOfACall() {
+  // error: type-mismatch
+  const worker = spawn(work());
+  await worker;
+}
+
+async function caseSpawnOfANumber() {
+  // error: type-mismatch
+  const worker = spawn(3);
+  await worker;
+}
+
+async function caseSpawnOfHeldFunctionWithParameter() {
+  const add = adder();
+  // error: type-mismatch
+  const adding = spawn(add);
+  await adding;
+}
+
+async function caseSpawnResultUsedAsAnotherType() {
+  // error: type-mismatch
+  const said: string = await spawn(() => 1);
+  console.log(said);
+}
+
+async function caseSpawnWithNoArgument() {
+  // error: wrong-argument-count
+  const worker = spawn();
+  await worker;
+}
+
+async function caseSpawnWithTwoArguments() {
+  // error: wrong-argument-count
+  const worker = spawn(work, work);
+  await worker;
+}
+
+async function main() {
+}

@@ -1,7 +1,0 @@
-// types #strings: `...` before a string in an array puts its characters in
-function main() {
-  const word = "héllo";
-  const characters = [...word];
-  // prints: 5 ["h", "é", "l", "l", "o"]
-  console.log(characters.length, characters);
-}

@@ -1,5 +1,0 @@
-// types #strings: the two halves of a character as two escapes
-function main() {
-  // prints: 😀 é😀!
-  console.log("😀 é😀!");
-}

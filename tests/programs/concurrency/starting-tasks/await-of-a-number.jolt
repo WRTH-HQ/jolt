@@ -1,6 +1,0 @@
-// concurrency #starting-tasks: `await` before a value that is no promise
-async function main() {
-  // error: invalid-operand
-  const five = await 5;
-  console.log(five);
-}

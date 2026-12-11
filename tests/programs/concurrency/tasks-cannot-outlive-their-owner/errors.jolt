@@ -1,0 +1,46 @@
+// concurrency #tasks-cannot-outlive-their-owner: consolidated error checks
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+function peek(waiting: Promise<number>): void {
+  console.log("peeked");
+}
+function start(n: number): Promise<number>? {
+  if (n > 0) {
+    return double(n);
+  }
+  return null;
+}
+
+function caseClosurePromiseOnlyLent() {
+  const start = () => double(1);
+  // error: unused-promise
+  peek(start());
+}
+
+function caseOptionalPromiseNeverAwaited() {
+  // error: unused-promise
+  let waiting: Promise<number>? = null;
+  waiting = double(1);
+  console.log("started");
+}
+
+function caseOptionalPromiseResultNeverAwaited() {
+  // error: unused-promise
+  const waiting = start(1);
+  console.log("started");
+}
+
+function caseSpawnNamedNeverAwaited() {
+  // error: unused-promise
+  const worker = spawn(() => 1);
+  console.log("started");
+}
+
+function caseSpawnOnlyLent() {
+  // error: unused-promise
+  peek(spawn(() => 1));
+}
+
+function main() {
+}

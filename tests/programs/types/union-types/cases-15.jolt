@@ -1,0 +1,38 @@
+// types #union-types: consolidated runtime checks
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function area(s: Shape): number {
+  switch (s.kind) {
+    case "circle":
+      return 3 * s.radius ** 2;
+    case "square":
+      return s.side ** 2;
+  }
+}
+function show(value: string | number | null): string {
+  if (typeof value !== "string" && value !== null) {
+    return `n${value * 2}`;
+  }
+  const text: string? = value;
+  return text ?? "none";
+}
+
+function caseObjectsToldApart() {
+  const circle: Shape = { kind: "circle", radius: 2 };
+  // prints: circle 12
+  console.log(circle.kind, area(circle));
+  // prints: 9
+  console.log(area({ kind: "square", side: 3 }));
+}
+
+function caseTypeofAndNullCheckLeavesEarly() {
+  // prints: s none n4
+  console.log(show("s"), show(null), show(2));
+}
+
+function main() {
+  caseObjectsToldApart();
+  caseTypeofAndNullCheckLeavesEarly();
+}

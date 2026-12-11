@@ -1,6 +1,0 @@
-// objects #equality: an array that holds `NaN` equals no array, as `NaN` equals nothing
-function main() {
-  const numbers = [Number.NaN];
-  // prints: false
-  console.log(numbers === [Number.NaN]);
-}

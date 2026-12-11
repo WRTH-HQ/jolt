@@ -1,6 +1,0 @@
-// concurrency #starting-tasks: `spawn` returns a `Promise` of what its function returns
-async function main() {
-  const worker: Promise<number> = spawn(() => 1 + 2);
-  const three: number = await worker;
-  console.log(three);
-}

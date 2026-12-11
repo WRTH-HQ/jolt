@@ -1,8 +1,0 @@
-// ownership #1: the first name is used after a `const` took its array
-function main() {
-  const a = [1, 2, 3];
-  const b = a;
-  console.log(b[0]);
-  // error: used-after-move
-  console.log(a[0]);
-}

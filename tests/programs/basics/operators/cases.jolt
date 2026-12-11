@@ -1,0 +1,90 @@
+// basics #operators: consolidated runtime checks
+function describe(n: number): string {
+  return n < 0 ? "negative" : n === 0 ? "zero" : "positive";
+}
+function label(name: string, count: number): string {
+  return name + ": " + count;
+}
+function ran(label: string, value: boolean): boolean {
+  console.log(label);
+  return value;
+}
+
+function caseAssignWithOperator() {
+  let x = 10;
+  x += 5;
+  x -= 3;
+  x *= 2;
+  x /= 4;
+  // prints: 6
+  console.log(x);
+  x **= 2;
+  x %= 7;
+  // prints: 1
+  console.log(x);
+  let ready = false;
+  ready ||= x === 1;
+  // prints: true
+  console.log(ready);
+  ready &&= x > 1;
+  // prints: false
+  console.log(ready);
+}
+
+function caseAssignmentGivesValue() {
+  let a = 0;
+  let b = 0;
+  a = b = 3;
+  // prints: 3 3 4
+  console.log(a, b, (a += 1));
+}
+
+function caseChoice() {
+  // prints: negative zero positive
+  console.log(describe(-5), describe(0), describe(5));
+}
+
+function caseComparison() {
+  // prints: true true false false
+  console.log(1 < 2, 2 <= 2, 3 > 4, 3 >= 4);
+  // prints: false false
+  console.log(0 / 0 < 1, 0 / 0 === 0 / 0);
+}
+
+function caseIncrement() {
+  let count = 5;
+  // prints: 5 6
+  console.log(count++, count);
+  // prints: 7 7
+  console.log(++count, count);
+  // prints: 7 6 5
+  console.log(count--, count, --count);
+}
+
+function caseJoin() {
+  // prints: apples: 3
+  console.log(label("apples", 3));
+}
+
+function caseRightSideNotRun() {
+  // prints: a
+  // prints: false
+  console.log(ran("a", false) && ran("b", true));
+  // prints: c
+  // prints: true
+  console.log(ran("c", true) || ran("d", false));
+  // prints: e
+  // prints: f
+  // prints: true
+  console.log(ran("e", true) && ran("f", true));
+}
+
+function main() {
+  caseAssignWithOperator();
+  caseAssignmentGivesValue();
+  caseChoice();
+  caseComparison();
+  caseIncrement();
+  caseJoin();
+  caseRightSideNotRun();
+}

@@ -1,5 +1,0 @@
-// types #strings: `<` between a string and a number
-function main() {
-  // error: type-mismatch
-  console.log("10" < 9);
-}

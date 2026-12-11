@@ -1,0 +1,77 @@
+// types #optional: consolidated error checks
+type City = { name: string };
+type Address = { city: City; second: City? };
+type User = { address: Address; work: Address? };
+function find(): User? {
+  return null;
+}
+type Point = { x: number; y: number };
+type Maybe = number?;
+
+function caseChainThroughOptionalField() {
+  const user = find();
+  // error: may-be-null
+  console.log(user?.work.city.name);
+  // error: may-be-null
+  console.log(user?.address.second.name);
+  // error: type-mismatch
+  const name: string = user?.address.city.name;
+  console.log(name);
+}
+
+function caseNeverNull() {
+  const count = 5;
+  const point: Point = { x: 1, y: 2 };
+  // error: never-null
+  console.log(count!);
+  // error: never-null
+  console.log(count ?? 0);
+  // error: never-null
+  console.log(count === null);
+  // error: never-null
+  console.log(point?.x);
+}
+
+function caseNotNarrowedAfterLoop() {
+  let held: string? = "x";
+  let n = 0;
+  while (true) {
+    if (n > 2) {
+      held = null;
+      break;
+    }
+    if (held !== null) {
+      break;
+    }
+    n++;
+  }
+  // error: type-mismatch
+  const text: string = held;
+}
+
+function caseNullAlone() {
+  // error: null-needs-type
+  let best = null;
+}
+
+function caseNullIntoPlainType() {
+  // error: type-mismatch
+  const name: string = null;
+  console.log(name);
+}
+
+function caseNumberBeforeCheck() {
+  const count: number? = null;
+  // error: invalid-operand
+  console.log(count + 1);
+}
+
+function caseOptionalTwice() {
+  // error: optional-twice
+  const count: number?? = null;
+  // error: optional-twice
+  const other: Maybe? = null;
+}
+
+function main() {
+}

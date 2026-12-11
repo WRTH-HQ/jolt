@@ -1,0 +1,91 @@
+// basics #switch: consolidated error checks
+type Point = { x: number; y: number };
+
+function caseCaseOfOtherType() {
+  const level: u8 = 3;
+  const wide: i64 = 3;
+  switch (level) {
+    // error: type-mismatch
+    case "three":
+      break;
+    // error: literal-out-of-range
+    case 300:
+      break;
+    // error: type-mismatch
+    case wide:
+      break;
+  }
+}
+
+function caseCaseTwice() {
+  const status = 200;
+  const word = "a";
+  switch (status) {
+    case 200:
+      break;
+    // error: duplicate-case
+    case 200.0:
+      break;
+  }
+  switch (word) {
+    case "a":
+      break;
+    // error: duplicate-case
+    case 'a':
+      break;
+  }
+}
+
+function caseContinueWithoutLoop() {
+  const status = 1;
+  switch (status) {
+    case 1:
+      // error: continue-outside-loop
+      continue;
+  }
+}
+
+function caseDefaultTwice() {
+  const status = 200;
+  switch (status) {
+    default:
+      break;
+    case 200:
+      break;
+    // error: duplicate-case
+    default:
+      break;
+  }
+}
+
+function caseOnObjectCaseMissesField() {
+  const p: Point = { x: 1, y: 2 };
+  switch (p) {
+    // error: missing-field
+    case { x: 1 }:
+      console.log("one");
+  }
+}
+
+function caseOnObjectCaseOfOtherType() {
+  const p: Point = { x: 1, y: 2 };
+  switch (p) {
+    // error: type-mismatch
+    case 3:
+      console.log("three");
+  }
+}
+
+function caseVariableOfEarlierCase() {
+  const status = 1;
+  switch (status) {
+    case 1:
+      const text = "one";
+    case 2:
+      // error: unknown-name
+      console.log(text);
+  }
+}
+
+function main() {
+}

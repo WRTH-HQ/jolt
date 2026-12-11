@@ -1,7 +1,0 @@
-// concurrency #starting-tasks: a call of an `async` closure gives a promise of what it returns
-async function main() {
-  const double = async (n: number) => n * 2;
-  const waiting: Promise<number> = double(2);
-  const four: number = await waiting;
-  console.log(four);
-}

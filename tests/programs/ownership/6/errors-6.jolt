@@ -1,0 +1,47 @@
+// ownership #6: consolidated error checks
+type User = { name: string; age: number };
+type Team = { lead: User? };
+function repeat(times: number, run: () => void) {
+  for (let i = 0; i < times; i += 1) {
+    run();
+  }
+}
+function onward(run: () => void) {
+  repeat(1, run);
+}
+function hiring(team: Team): (user: User) => void {
+  return (user) => {
+    // error: moved-out-of-borrow
+    team.lead = user;
+  };
+}
+
+function caseMovingClosureCalledInLoopByFunction() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  // error: used-after-move
+  repeat(1, () => {
+    team.lead = ada;
+  });
+}
+
+function caseMovingClosurePassedOnToLoop() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  const hire = () => {
+    team.lead = ada;
+  };
+  // error: used-after-move
+  onward(hire);
+}
+
+function caseReturnedClosureKeepsArgument() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  const hire = hiring(team);
+  hire(ada);
+  console.log(ada.name);
+}
+
+function main() {
+}

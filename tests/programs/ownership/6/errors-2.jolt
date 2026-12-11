@@ -1,0 +1,90 @@
+// ownership #6: consolidated error checks
+function repeat(times: number, run: (round: number) => void) {
+  for (let i = 0; i < times; i += 1) {
+    // error: wrong-argument-count
+    run();
+  }
+}
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+function label(): () => string {
+  // error: type-mismatch
+  return () => 1;
+}
+function count(): () => number {
+  // error: type-mismatch
+  return (step: number) => step;
+}
+
+function caseCallbackCalledWithWrongCount() {
+  repeat(2, (round) => console.log(round));
+}
+
+function caseCheckEndedByClosureCall() {
+  let count: number? = 1;
+  const clear = () => {
+    count = null;
+  };
+  if (count !== null) {
+    clear();
+    // error: invalid-operand
+    console.log(count + 1);
+  }
+}
+
+function caseClosureDeclaredWithWrongType() {
+  // error: type-mismatch
+  const label: (n: number) => string = (n) => n + 1;
+  console.log(label(1));
+}
+
+function caseClosureUsesVariableDeclaredBelow() {
+  // error: used-before-declared
+  const read = () => count;
+  const count = 3;
+  console.log(read());
+}
+
+function caseFunctionDeclaredInsideCalledAbove() {
+  // error: used-before-declared
+  console.log(later(1));
+  function later(n: number): number {
+    return n + 1;
+  }
+}
+
+function caseFunctionHasNoText() {
+  const next = counter();
+  const other = counter();
+  // error: invalid-operand
+  console.log(next);
+  // error: invalid-operand
+  console.log(`next is ${next}`);
+  // error: invalid-operand
+  console.log(next === other);
+}
+
+function caseLetCheckedOutsideClosure() {
+  let count: number? = 1;
+  if (count !== null) {
+    const next = (): number => {
+      // error: invalid-operand
+      return count + 1;
+    };
+    console.log(next());
+  }
+}
+
+function caseReturnedFunctionOfWrongType() {
+  const make = label();
+  const next = count();
+  console.log(make(), next());
+}
+
+function main() {
+}

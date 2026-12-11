@@ -1,0 +1,146 @@
+// concurrency #starting-tasks: consolidated valid checks
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+async function greet(name: string): Promise<void> {
+  console.log(`hello ${name}`);
+}
+async function later(waiting: Promise<number>?): Promise<number> {
+  if (waiting === null) {
+    return 0;
+  }
+  return await waiting;
+}
+function started(n: number): Promise<number> {
+  return double(n);
+}
+async function finished(waiting: Promise<number>): Promise<number> {
+  return await waiting;
+}
+async function quadruple(n: number): Promise<number> {
+  return await double(await double(n));
+}
+function count(text: string): number {
+  return text === "" ? 0 : 1;
+}
+function start(): Promise<number> {
+  return spawn(() => 1);
+}
+function work(): string {
+  return "done";
+}
+function counter(): () => number {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+
+async function caseAsyncClosureAwaited() {
+  const double = async (n: number) => n * 2;
+  const waiting: Promise<number> = double(2);
+  const four: number = await waiting;
+  console.log(four);
+}
+
+async function caseAsyncFunctionAwaited() {
+  const four: number = await double(2);
+  console.log(four + 1);
+}
+
+async function caseAsyncFunctionThatGivesNothing() {
+  await greet("Ann");
+}
+
+async function caseAwaitBetweenOtherCode() {
+  let total = 0;
+  let i = 0;
+  while (i < 3) {
+    total += await double(i);
+    i += 1;
+  }
+  if (await double(total) > 10) {
+    console.log(await double(await double(1)));
+  }
+}
+
+async function caseOptionalPromiseCheckedThenAwaited() {
+  console.log(await later(double(2)));
+  console.log(await later(null));
+}
+
+async function casePromiseTypesOnPlaces() {
+  let waiting: Promise<number> = started(2);
+  console.log(await finished(waiting));
+  waiting = started(3);
+  console.log(await waiting);
+}
+
+async function caseReturnOfAwaitedPromiseInAsync() {
+  console.log(await quadruple(1));
+}
+
+async function caseSpawnAwaitedGivesResult() {
+  const text = "one";
+  const total: number = await spawn(() => count(text));
+  console.log(total);
+}
+
+async function caseSpawnGivesPromise() {
+  const worker: Promise<number> = spawn(() => 1 + 2);
+  const three: number = await worker;
+  console.log(three);
+}
+
+async function caseSpawnInFunctionThatIsNotAsync() {
+  console.log(await start());
+}
+
+async function caseSpawnOfAsyncFunction() {
+  const four: number = await spawn(async () => {
+    const two = await double(1);
+    return two * 2;
+  });
+  console.log(four);
+}
+
+async function caseSpawnOfDeclaredFunction() {
+  const said: string = await spawn(work);
+  console.log(said);
+}
+
+async function caseSpawnOfFunctionThatReturnsPromise() {
+  const worker: Promise<number> = spawn(() => double(2));
+  console.log(await worker);
+}
+
+async function caseSpawnOfHeldFunction() {
+  const next = counter();
+  const one: number = await spawn(next);
+  console.log(one);
+}
+
+async function caseSpawnOfReturnedFunction() {
+  const one: number = await spawn(counter());
+  const running = spawn(counter());
+  console.log(one + await running);
+}
+
+async function main() {
+  await caseAsyncClosureAwaited();
+  await caseAsyncFunctionAwaited();
+  await caseAsyncFunctionThatGivesNothing();
+  await caseAwaitBetweenOtherCode();
+  await caseOptionalPromiseCheckedThenAwaited();
+  await casePromiseTypesOnPlaces();
+  await caseReturnOfAwaitedPromiseInAsync();
+  await caseSpawnAwaitedGivesResult();
+  await caseSpawnGivesPromise();
+  await caseSpawnInFunctionThatIsNotAsync();
+  await caseSpawnOfAsyncFunction();
+  await caseSpawnOfDeclaredFunction();
+  await caseSpawnOfFunctionThatReturnsPromise();
+  await caseSpawnOfHeldFunction();
+  await caseSpawnOfReturnedFunction();
+}

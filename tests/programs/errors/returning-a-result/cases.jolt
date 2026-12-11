@@ -1,0 +1,29 @@
+// errors #returning-a-result: consolidated runtime checks
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+function check(n: number): Result<void, string> {
+  if (n < 0) {
+    return Err("negative");
+  }
+  return Ok();
+}
+
+function caseOkAndErr() {
+  // prints: 1 0
+  console.log(parse("one") catch 0, parse("") catch 0);
+}
+
+function caseOkWithNoValue() {
+  check(1) catch {};
+  // prints: checked
+  console.log("checked");
+}
+
+function main() {
+  caseOkAndErr();
+  caseOkWithNoValue();
+}

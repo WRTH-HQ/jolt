@@ -1,0 +1,68 @@
+// ownership #5: consolidated runtime checks
+type User = { name: string; nickname: string? };
+function shout(text: string): void {
+  console.log(text + "!");
+}
+function show(user: User): void {
+  console.log(user.name);
+}
+function showTwice(user: User): void {
+  show(user);
+  show(user);
+}
+function isNamed(user: User, name: string): boolean {
+  return user.name === name;
+}
+
+function caseNarrowingKeptAtClone() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null && user.clone().name === "ada") {
+    // prints: countess!
+    shout(user.nickname);
+  }
+}
+
+function caseNarrowingKeptAtReadingCall() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null) {
+    // prints: ada
+    show(user);
+    // prints: ada
+    // prints: ada
+    showTwice(user);
+    // prints: countess!
+    console.log(user.nickname + "!");
+  }
+}
+
+function caseNarrowingKeptInLoopWithConsoleLog() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null) {
+    for (let i = 0; i < 1; i += 1) {
+      // prints: { name: "ada", nickname: "countess" }
+      console.log(user);
+      // prints: countess!
+      shout(user.nickname);
+    }
+  }
+}
+
+function caseNarrowingKeptInLoopWithReadingCall() {
+  const user: User = { name: "ada", nickname: "countess" };
+  if (user.nickname !== null) {
+    for (let i = 0; i < 2; i += 1) {
+      if (isNamed(user, "ada")) {
+        // prints: countess0
+        // prints: countess1
+        console.log(user.nickname + i);
+      }
+    }
+  }
+}
+
+function main() {
+  caseNarrowingKeptAtClone();
+  caseNarrowingKeptAtReadingCall();
+  caseNarrowingKeptInLoopWithConsoleLog();
+  caseNarrowingKeptInLoopWithReadingCall();
+}

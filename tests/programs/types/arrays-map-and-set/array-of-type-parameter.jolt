@@ -1,9 +1,0 @@
-// types #arrays-map-and-set: a generic function takes an array of its type parameter
-function count<T>(items: T[]): number {
-  return items.length;
-}
-
-function main() {
-  // prints: 2 1
-  console.log(count([1, 2]), count(["a"]));
-}

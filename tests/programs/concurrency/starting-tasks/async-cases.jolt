@@ -1,0 +1,104 @@
+// concurrency #starting-tasks: consolidated runtime checks
+function count(text: string): number {
+  return text.byteLength;
+}
+type User = { name: string; tags: string[] };
+function tagged(user: User): Promise<number> {
+  return spawn(() => {
+    user.tags.push("started");
+    return user.tags.length;
+  });
+}
+function work(): string {
+  return "done";
+}
+function counter(): () => number {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+async function fib(n: number): Promise<number> {
+  if (n < 2) {
+    return n;
+  }
+  return await fib(n - 1) + await fib(n - 2);
+}
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+async function quadruple(n: number): Promise<number> {
+  return await double(await double(n));
+}
+
+async function caseAllOfSpawnedFunctions() {
+  const text = "abc" + "def";
+  const other = "xy" + "z";
+  // prints: [6, 3, 6]
+  console.log(
+    await Promise.all([
+      spawn(() => count(text)),
+      spawn(() => count(other)),
+      spawn(() => count(text)),
+    ]),
+  );
+}
+
+async function caseSpawnReturnedByFunction() {
+  const ann: User = { name: "ann", tags: [] };
+  // prints: 1 2
+  console.log(await tagged(ann), await tagged({ name: "b", tags: ["t"] }));
+}
+
+async function caseSpawnRunsFunction() {
+  const text = "one" + "two";
+  const total = await spawn(() => count(text));
+  const three = spawn(() => 1 + 2);
+  // prints: 6 3 done onetwo
+  console.log(total, await three, await spawn(work), text);
+}
+
+async function caseSpawnRunsHeldFunction() {
+  const next = counter();
+  const one = await spawn(next);
+  const two = await spawn(next);
+  const other = spawn(counter());
+  const three = spawn(next);
+  // prints: 1 2 1 3
+  console.log(one, two, await other, await three);
+}
+
+async function caseSpawnStartsAsItsOwnTask() {
+  // prints: before spawn
+  console.log("before spawn");
+  const worker = spawn(() => {
+    console.log("in the task");
+    return 1;
+  });
+  // prints: after spawn
+  // prints: in the task
+  console.log("after spawn");
+  // prints: 1
+  console.log(await worker);
+}
+
+async function caseTaskCallsItself() {
+  // prints: 610
+  console.log(await fib(15));
+}
+
+async function caseTaskGivesItsValue() {
+  // prints: 4 20
+  console.log(await double(2), await quadruple(5));
+}
+
+async function main() {
+  await caseAllOfSpawnedFunctions();
+  await caseSpawnReturnedByFunction();
+  await caseSpawnRunsFunction();
+  await caseSpawnRunsHeldFunction();
+  await caseSpawnStartsAsItsOwnTask();
+  await caseTaskCallsItself();
+  await caseTaskGivesItsValue();
+}

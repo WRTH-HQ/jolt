@@ -1,9 +1,0 @@
-// ownership #6: a number that is never given a new value is copied into a kept function
-function main() {
-  const limit = 3;
-  let under = (n: number) => n < limit;
-  // prints: 3
-  console.log(limit);
-  // prints: true
-  console.log(under(2));
-}

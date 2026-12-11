@@ -1,0 +1,27 @@
+// types #a-part-of-an-array-is-a-view: consolidated error checks
+
+function caseMutOfView() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: invalid-operand
+  const writer = mut tail;
+  console.log(writer.length);
+}
+
+function casePushOnMutView() {
+  const numbers = [1, 2, 3];
+  const tail = mut numbers.slice(1);
+  // error: unknown-member
+  tail.push(4);
+}
+
+function casePushOnView() {
+  const numbers = [1, 2, 3];
+  const tail = numbers.slice(1);
+  // error: unknown-member
+  tail.push(4);
+  console.log(numbers);
+}
+
+function main() {
+}

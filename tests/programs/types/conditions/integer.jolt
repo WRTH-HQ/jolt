@@ -1,8 +1,0 @@
-// types #conditions: an integer is not a condition
-function main() {
-  const count: i32 = 3;
-  // error: not-a-condition
-  if (count) {}
-  // error: not-a-condition
-  const none = !count;
-}

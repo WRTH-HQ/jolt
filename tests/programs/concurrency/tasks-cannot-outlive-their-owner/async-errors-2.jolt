@@ -1,0 +1,18 @@
+// concurrency #tasks-cannot-outlive-their-owner: consolidated error checks
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function casePromiseNamedAsStatement() {
+  const waiting = double(2);
+  // error: unused-promise
+  waiting;
+}
+
+async function casePromiseNotUsed() {
+  // error: unused-promise
+  double(2);
+}
+
+async function main() {
+}

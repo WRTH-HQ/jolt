@@ -1,0 +1,28 @@
+// types #enums: consolidated runtime checks
+enum Level {
+  Low,
+  High,
+}
+function number(level: Level | null): number {
+  return level === null ? -1 : level + 0;
+}
+enum Side {
+  Left = "left",
+  Right = "right",
+}
+
+function caseOrNullWrittenWithBar() {
+  const level: Level? = Level.High;
+  // prints: 1 -1
+  console.log(number(level), number(null));
+}
+
+function caseTypeof() {
+  // prints: number string
+  console.log(typeof Level.High, typeof Side.Left);
+}
+
+function main() {
+  caseOrNullWrittenWithBar();
+  caseTypeof();
+}

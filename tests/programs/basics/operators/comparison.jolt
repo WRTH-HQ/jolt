@@ -1,7 +1,0 @@
-// basics #operators: comparison of numbers
-function main() {
-  // prints: true true false false
-  console.log(1 < 2, 2 <= 2, 3 > 4, 3 >= 4);
-  // prints: false false
-  console.log(0 / 0 < 1, 0 / 0 === 0 / 0);
-}

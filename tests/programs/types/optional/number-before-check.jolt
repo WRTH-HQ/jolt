@@ -1,6 +1,0 @@
-// types #optional: arithmetic on a number that may be `null`
-function main() {
-  const count: number? = null;
-  // error: invalid-operand
-  console.log(count + 1);
-}

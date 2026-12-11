@@ -1,0 +1,241 @@
+// types #arrays-map-and-set: consolidated runtime checks
+type User = { name: string };
+type Count = { word: string; count: number };
+function bump(counts: Map<string, Count>, word: string) {
+  const found = counts.get(word);
+  if (found === null) {
+    counts.set(word, { word, count: 1 });
+    return;
+  }
+  found.count += 1;
+}
+function total(counts: Map<string, number>): number {
+  let sum = 0;
+  counts.forEach((count) => {
+    sum += count;
+  });
+  return sum;
+}
+class Index {
+  counts: Map<string, number> = new Map();
+  seen: Set<string> = new Set();
+}
+function fresh(): Set<number> {
+  return new Set();
+}
+type Point = { x: number; y: number };
+type Tally = { hits: number };
+
+function caseConcatOfObjects() {
+  const first: User[] = [{ name: "ann" }];
+  const second: User[] = [{ name: "ben" }];
+  const all = first.concat(second, [{ name: "cat" }]);
+  // prints: 3 ben cat
+  console.log(all.length, all[1].name, all[2].name);
+}
+
+function caseFindIndex() {
+  const users: User[] = [{ name: "ann" }, { name: "ben" }];
+  const at = users.findIndex((user) => user.name === "ben");
+  // prints: true true
+  console.log(
+    at === 1,
+    users.findIndex((user) => user.name === "zed") === null,
+  );
+  if (at !== null) {
+    // prints: ben
+    console.log(users[at].name);
+  }
+}
+
+function caseLoopOverKeys() {
+  const scores = new Map<string, number>();
+  scores.set("ann", 3);
+  scores.set("ben", 5);
+  let line = "";
+  for (const name of scores.keys()) {
+    line += `${name}=${scores.get(name) ?? 0} `;
+  }
+  // prints: ann=3 ben=5
+  console.log(line.trim());
+}
+
+function caseMapClearedAndFilledAgain() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  ages.set("ben", 17);
+  ages.clear();
+  ages.set("ben", 18);
+  // prints: 1 18 null
+  console.log(ages.size, ages.get("ben"), ages.get("ann"));
+}
+
+function caseMapDeleteAndClear() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  ages.set("ben", 17);
+  ages.set("cat", 41);
+  // prints: true false ["ann", "cat"] 2
+  console.log(ages.delete("ben"), ages.delete("ben"), ages.keys(), ages.size);
+  ages.clear();
+  // prints: 0 false
+  console.log(ages.size, ages.has("ann"));
+}
+
+function caseMapGetOfObjects() {
+  const counts = new Map<string, Count>();
+  for (const word of ["a", "b", "a"]) {
+    bump(counts, word);
+  }
+  counts.get("b")!.count += 10;
+  // prints: [{ word: "a", count: 2 }, { word: "b", count: 11 }]
+  console.log(counts.values());
+  // prints: 2 0 null
+  console.log(
+    counts.get("a")?.count ?? 0,
+    counts.get("z")?.count ?? 0,
+    counts.get("z"),
+  );
+}
+
+function caseMapGoneThrough() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  ages.set("ben", 17);
+  for (const [name, age] of ages) {
+    // prints: ann 30
+    // prints: ben 17
+    console.log(name, age);
+  }
+}
+
+function caseMapKeepsOrder() {
+  const counts = new Map<string, number>();
+  for (const word of "the cat and the hat".split(" ")) {
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  // prints: ["the", "cat", "and", "hat"] [2, 1, 1, 1]
+  console.log(counts.keys(), counts.values());
+  counts.forEach((count, word) => {
+    // prints: the 2
+    // prints: cat 1
+    // prints: and 1
+    // prints: hat 1
+    console.log(word, count);
+  });
+}
+
+function caseMapKeySetAgainAfterDelete() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  ages.set("ben", 17);
+  ages.set("cat", 41);
+  ages.delete("ann");
+  ages.set("ann", 31);
+  // prints: ["ben", "cat", "ann"] [17, 41, 31] 31
+  console.log(ages.keys(), ages.values(), ages.get("ann"));
+}
+
+function caseMapOfArrays() {
+  const groups = new Map<string, string[]>();
+  groups.set("fruit", ["apple", "pear"]);
+  groups.set("tree", ["oak"]);
+  // prints: 2 true
+  console.log(groups.size, groups.has("tree"));
+  // prints: true 1
+  console.log(groups.delete("fruit"), groups.size);
+  // prints: Map { "tree" => ["oak"] }
+  console.log(groups);
+}
+
+function caseMapOfManyKeys() {
+  const squares = new Map<string, number>();
+  let n = 0;
+  while (n < 1000) {
+    squares.set(`key ${n}`, n * n);
+    n += 1;
+  }
+  // prints: 1000 0 998001 null
+  console.log(
+    squares.size,
+    squares.get("key 0"),
+    squares.get("key 999"),
+    squares.get("key 1000"),
+  );
+  // prints: ["key 0", "key 1", "key 2"]
+  console.log(squares.keys().slice(0, 3));
+}
+
+function caseMapPassedToFunction() {
+  const counts = new Map<string, number>();
+  counts.set("a", 2);
+  counts.set("b", 3);
+  // prints: 5 2
+  console.log(total(counts), counts.size);
+}
+
+function caseMapSetAndGet() {
+  const ages = new Map<string, number>();
+  ages.set("ann", 30);
+  ages.set("ben", 17);
+  ages.set("ann", 31);
+  // prints: 2 31 17 null
+  console.log(ages.size, ages.get("ann"), ages.get("ben"), ages.get("cat"));
+  // prints: true false 0
+  console.log(ages.has("ben"), ages.has("cat"), ages.get("cat") ?? 0);
+}
+
+function caseMapTypesFromPlace() {
+  const index = new Index();
+  index.counts.set("x", 2);
+  index.seen.add("x");
+  const numbers = fresh();
+  numbers.add(4);
+  const flags: Map<string, boolean> = new Map();
+  flags.set("on", true);
+  // prints: 2 true [4] true
+  console.log(
+    index.counts.get("x"),
+    index.seen.has("x"),
+    numbers.values(),
+    flags.get("on"),
+  );
+}
+
+function caseMapValueChangedInForEach() {
+  const tallies = new Map<Point, Tally>();
+  tallies.set({ x: 1, y: 2 }, { hits: 0 });
+  tallies.forEach((tally, point) => {
+    tally.hits += point.x + point.y;
+  });
+  // prints: 3
+  console.log(tallies.get({ x: 1, y: 2 })?.hits);
+}
+
+function caseMapWithArrayKeys() {
+  const names = new Map<number[], string>();
+  names.set([1, 2], "first");
+  names.set([1, 2], "second");
+  names.set([2, 1], "other");
+  // prints: 2 second other null
+  console.log(names.size, names.get([1, 2]), names.get([2, 1]), names.get([]));
+}
+
+function main() {
+  caseConcatOfObjects();
+  caseFindIndex();
+  caseLoopOverKeys();
+  caseMapClearedAndFilledAgain();
+  caseMapDeleteAndClear();
+  caseMapGetOfObjects();
+  caseMapGoneThrough();
+  caseMapKeepsOrder();
+  caseMapKeySetAgainAfterDelete();
+  caseMapOfArrays();
+  caseMapOfManyKeys();
+  caseMapPassedToFunction();
+  caseMapSetAndGet();
+  caseMapTypesFromPlace();
+  caseMapValueChangedInForEach();
+  caseMapWithArrayKeys();
+}

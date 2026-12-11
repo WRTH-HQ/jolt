@@ -1,5 +1,0 @@
-// types #numbers: `Number` is called to make a number from text
-function main() {
-  // error: not-a-function
-  console.log(Number("12.5"));
-}

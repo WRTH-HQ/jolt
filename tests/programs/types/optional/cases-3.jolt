@@ -1,0 +1,69 @@
+// types #optional: consolidated runtime checks
+type User = { name: string; age: number };
+function fallback(): string {
+  console.log("asked");
+  return "guest";
+}
+function pick(on: boolean): number? {
+  const count: i32 = 7;
+  const picked = on ? count : null;
+  if (picked === null) {
+    return null;
+  }
+  return picked;
+}
+function next(round: i32): string? {
+  if (round % 2 === 0) {
+    return "round " + round;
+  }
+  return null;
+}
+
+function caseCloneWherePresent() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const copy = users.at(0)?.clone();
+  const none = users.at(5)?.clone();
+  users[0].age = 31;
+  // prints: { name: "ann", age: 30 } null 31
+  console.log(copy, none, users[0].age);
+}
+
+function caseGivenWhenNull() {
+  let name: string? = null;
+  // prints: asked
+  name ??= fallback();
+  // prints: guest
+  console.log(name);
+  name ??= fallback();
+  // prints: guest
+  console.log(name);
+
+  let count: number? = 3;
+  // prints: 3
+  console.log(count ??= 4);
+}
+
+function caseInAChoice() {
+  // prints: 7 null
+  console.log(pick(true), pick(false));
+}
+
+function caseStringsFreed() {
+  let last: string? = null;
+  let seen = "";
+  for (let round: i32 = 0; round < 4; round++) {
+    last = next(round);
+    seen += (last ?? "none") + ";";
+  }
+  // prints: round 0;none;round 2;none;
+  console.log(seen);
+  // prints: null
+  console.log(last);
+}
+
+function main() {
+  caseCloneWherePresent();
+  caseGivenWhenNull();
+  caseInAChoice();
+  caseStringsFreed();
+}

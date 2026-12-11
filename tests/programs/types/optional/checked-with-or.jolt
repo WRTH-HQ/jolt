@@ -1,9 +1,0 @@
-// types #optional: the right side of `||` runs when the left is not `null`
-function isMissing(name: string?): boolean {
-  return name === null || name === "";
-}
-
-function main() {
-  // prints: true true false
-  console.log(isMissing(null), isMissing(""), isMissing("ada"));
-}

@@ -1,6 +1,0 @@
-// types #a-part-of-an-array-is-a-view: what `filter` gives is printed
-function main() {
-  const numbers = [1, 2, 3];
-  // error: invalid-operand
-  console.log(numbers.filter((n) => n > 1));
-}

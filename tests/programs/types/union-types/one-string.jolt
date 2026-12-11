@@ -1,8 +1,0 @@
-// types #union-types: a value of a type that is one string
-type Circle = { kind: "circle"; radius: number };
-
-function main() {
-  const circle: Circle = { kind: "circle", radius: 2 };
-  // prints: circle 2
-  console.log(circle.kind, circle.radius);
-}

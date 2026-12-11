@@ -1,7 +1,0 @@
-// ownership #6: a closure uses a variable that is declared below it
-function main() {
-  // error: used-before-declared
-  const read = () => count;
-  const count = 3;
-  console.log(read());
-}

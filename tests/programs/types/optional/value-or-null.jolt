@@ -1,9 +1,0 @@
-// types #optional: a `T?` holds a value or `null`
-function main() {
-  let count: number? = null;
-  // prints: null
-  console.log(count);
-  count = 3;
-  // prints: 3
-  console.log(count);
-}

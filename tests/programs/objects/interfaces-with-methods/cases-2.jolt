@@ -1,0 +1,45 @@
+// objects #interfaces-with-methods: consolidated runtime checks
+interface Shape {
+  name: string;
+  area(): number;
+  scale(mut this, by: number): void;
+}
+class Square implements Shape {
+  name = "square";
+
+  constructor(public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+
+  scale(by: number): void {
+    this.side *= by;
+  }
+}
+class Counter {
+  count = 0;
+
+  bump(mut this, by: number): void {
+    this.count += by;
+  }
+}
+
+function caseClassImplementsInterface() {
+  const square = new Square(2);
+  square.scale(3);
+  // prints: square 36
+  console.log(square.name, square.area());
+}
+
+function caseMutThisPromiseKept() {
+  const counter = new Counter();
+  counter.bump(2);
+  // prints: 2
+  console.log(counter.count);
+}
+
+function main() {
+  caseClassImplementsInterface();
+  caseMutThisPromiseKept();
+}

@@ -1,0 +1,67 @@
+// types #arrays-map-and-set: consolidated error checks
+type User = { name: string; age: number };
+
+function caseElementReplacedWhileFoundInUse() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const first = users.at(0);
+  // error: borrowed-while-changed
+  users[0] = { name: "new", age: 1 };
+  console.log(first);
+}
+
+function caseForEachWhileElementBorrowed() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const first = users[0];
+  // error: borrowed-while-changed
+  users.forEach((user) => {
+    user.age += 1;
+  });
+  console.log(first.age);
+}
+
+function casePushWhileFoundInUse() {
+  const users: User[] = [{ name: "ann", age: 30 }];
+  const ann = users.find((user) => user.name === "ann");
+  // error: borrowed-while-changed
+  users.push({ name: "ben", age: 17 });
+  console.log(ann);
+}
+
+function caseSetChangedInLoop() {
+  const names = new Set<string>();
+  names.add("ann");
+  for (const name of names) {
+    // error: borrowed-while-changed
+    names.delete(name);
+  }
+}
+
+function caseSetWhileGotInUse() {
+  const users = new Map<string, User>();
+  users.set("ann", { name: "ann", age: 30 });
+  const ann = users.get("ann");
+  // error: borrowed-while-changed
+  users.set("ben", { name: "ben", age: 17 });
+  console.log(ann);
+}
+
+function caseSetWhileKeysInUse() {
+  const scores = new Map<string, number>();
+  scores.set("ann", 3);
+  const names = scores.keys();
+  // error: borrowed-while-changed
+  scores.set("ben", 5);
+  console.log(names);
+}
+
+function caseSortChangesItsArrayInCompare() {
+  const numbers = [3, 1, 2];
+  // error: passed-twice
+  numbers.sort((a, b) => {
+    numbers.push(a);
+    return a - b;
+  });
+}
+
+function main() {
+}

@@ -1,5 +1,0 @@
-// objects #printing: a name with more than letters, digits and `_` is in quotes
-function main() {
-  // prints: { name_1: 1, _: 2, "$cost": 3, "café": 4 }
-  console.log({ name_1: 1, _: 2, $cost: 3, café: 4 });
-}

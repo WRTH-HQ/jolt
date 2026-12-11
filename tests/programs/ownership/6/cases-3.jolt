@@ -1,0 +1,214 @@
+// ownership #6: consolidated runtime checks
+type User = { name: string; age: number };
+type Team = { lead: User? };
+function repeat(times: number, run: (round: number) => void) {
+  for (let i = 0; i < times; i += 1) {
+    run(i);
+  }
+}
+function adder(by: number): (x: number) => number {
+  return (x) => x + by;
+}
+function birthday(): (user: User) => void {
+  let seen = 0;
+  return (user) => {
+    seen += 1;
+    user.age += seen;
+  };
+}
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+function started(): () => number {
+  const next = counter();
+  next();
+  return next;
+}
+function twice(make: () => number): number {
+  return make() + make();
+}
+function tens(): () => number {
+  const next = counter();
+  return () => next() * 10;
+}
+function once(run: () => void) {
+  run();
+}
+function last(left: number, run: () => void) {
+  if (left > 0) {
+    last(left - 1, run);
+  } else {
+    once(run);
+  }
+}
+function tagger(tag: string) {
+  let used = 0;
+  return (text: string) => {
+    used += 1;
+    return tag + text + used;
+  };
+}
+function greeter(user: User, greeting: string): () => string {
+  return () => greeting + ", " + user.name;
+}
+function double(n: number): number {
+  return n * 2;
+}
+
+function caseClosureKeepsObject() {
+  const user: User = { name: "ada", age: 36 };
+  const team: Team = { lead: null };
+  const hire = () => {
+    team.lead = user;
+  };
+  hire();
+  // prints: ada
+  console.log(team.lead?.name);
+}
+
+function caseClosurePassedByName() {
+  let total = 0;
+  const add = (amount: number) => {
+    total += amount;
+  };
+  repeat(4, add);
+  // prints: 6
+  console.log(total);
+  total = 100;
+  repeat(2, add);
+  // prints: 101
+  console.log(total);
+}
+
+function caseFunctionPassedToFunction() {
+  repeat(2, (round) => {
+    // prints: round 0
+    // prints: round 1
+    console.log("round", round);
+  });
+}
+
+function caseHeldFunctionCalledWithArguments() {
+  const add = adder(2);
+  // prints: 3 42
+  console.log(add(1), add(40));
+  const ada: User = { name: "ada", age: 36 };
+  const older = birthday();
+  older(ada);
+  older(ada);
+  // prints: 39
+  console.log(ada.age);
+}
+
+function caseHeldFunctionMoves() {
+  let held = started();
+  // prints: 2
+  console.log(held());
+  for (let i = 0; i < 2; i += 1) {
+    const fresh = counter();
+    held = fresh;
+  }
+  // prints: 1
+  console.log(held());
+  const last = held;
+  // prints: 2
+  console.log(last());
+}
+
+function caseHeldFunctionPassed() {
+  const next = counter();
+  // prints: 3
+  console.log(twice(next));
+  // prints: 7
+  console.log(twice(next));
+  // prints: 3
+  console.log(twice(counter()));
+}
+
+function caseHeldFunctionUsedByClosure() {
+  const next = counter();
+  const show = () => console.log(next());
+  // prints: 1
+  show();
+  // prints: 2
+  show();
+  const ten = tens();
+  // prints: 10 20
+  console.log(ten(), ten());
+}
+
+function caseMovingClosurePassedOnEachWayOnce() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  last(3, () => {
+    team.lead = ada;
+  });
+  // prints: ada
+  console.log(team.lead?.name ?? "nobody");
+}
+
+function caseMovingClosurePassedOnce() {
+  const team: Team = { lead: null };
+  const ada: User = { name: "ada", age: 36 };
+  once(() => {
+    team.lead = ada;
+  });
+  // prints: ada
+  console.log(team.lead?.name ?? "nobody");
+}
+
+function caseReturnedClosureDecidesResultType() {
+  const tag = tagger("#");
+  // prints: #a1 #b2
+  console.log(tag("a"), tag("b"));
+}
+
+function caseReturnedClosureTakesObject() {
+  const ada: User = { name: "ada", age: 36 };
+  const hello = greeter(ada, "hello");
+  // prints: hello, ada
+  console.log(hello());
+  // prints: hello, ada
+  console.log(hello());
+}
+
+function caseSecondNameForFunction() {
+  const twice = double;
+  // prints: 6
+  console.log(twice(3));
+  const base = 1;
+  const next = (n: number) => n + base;
+  const same = next;
+  // prints: 5
+  console.log(same(4));
+}
+
+function caseVariableChangedBetweenCalls() {
+  let count = 0;
+  const show = () => console.log(count);
+  // prints: 0
+  show();
+  count += 1;
+  // prints: 1
+  show();
+}
+
+function main() {
+  caseClosureKeepsObject();
+  caseClosurePassedByName();
+  caseFunctionPassedToFunction();
+  caseHeldFunctionCalledWithArguments();
+  caseHeldFunctionMoves();
+  caseHeldFunctionPassed();
+  caseHeldFunctionUsedByClosure();
+  caseMovingClosurePassedOnEachWayOnce();
+  caseMovingClosurePassedOnce();
+  caseReturnedClosureDecidesResultType();
+  caseReturnedClosureTakesObject();
+  caseSecondNameForFunction();
+  caseVariableChangedBetweenCalls();
+}

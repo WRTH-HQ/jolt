@@ -1,9 +1,0 @@
-// basics #functions: an argument for a parameter with a default has the parameter's type
-function size(n: number = 3): number {
-  return n;
-}
-
-function main() {
-  // error: type-mismatch
-  console.log(size("three"));
-}

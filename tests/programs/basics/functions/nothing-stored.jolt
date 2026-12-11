@@ -1,9 +1,0 @@
-// basics #functions: the call of a function that returns nothing is stored
-function log(text: string): void {
-  console.log(text);
-}
-
-function main() {
-  // error: no-value
-  const nothing = log("x");
-}

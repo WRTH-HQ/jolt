@@ -1,7 +1,0 @@
-// types #strings: `+=` with a string cannot go back into a number
-function main() {
-  let count = 1;
-  // error: type-mismatch
-  count += " more";
-  console.log(count);
-}

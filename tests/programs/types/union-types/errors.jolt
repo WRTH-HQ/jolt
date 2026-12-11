@@ -1,0 +1,180 @@
+// types #union-types: consolidated error checks
+function text(i: number): string | number {
+  return i % 2 === 0 ? "even" : i;
+}
+type Order = "asc" | "desc";
+class IoError {
+  constructor(public message: string, public code: number) {}
+}
+class ParseError {
+  constructor(public message: string, public line: number) {}
+}
+function line(error: IoError | ParseError): number {
+  // error: unknown-member
+  return error.line;
+}
+class Other {
+  n = 0;
+}
+function check(error: IoError | ParseError): boolean {
+  // error: type-mismatch
+  return error instanceof Other;
+}
+// error: ambiguous-union
+type Point = { x: number } | { y: number };
+// error: ambiguous-union
+type Same = { kind: "a"; x: number } | { kind: "a"; y: number };
+// error: ambiguous-union
+type Loose = { kind: string; x: number } | { kind: "b"; y: number };
+type Told = { x: number; tag: "x" } | { tag: "y"; y: number };
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function change(s: Shape) {
+  // error: readonly-field
+  s.kind = "square";
+  if (s.kind === "circle") {
+    // error: readonly-field
+    s.kind = "circle";
+  }
+}
+type Reply = { code: 200; body: string } | { code: 404 };
+type Circle = { kind: "circle"; radius: number };
+type Size = "auto" | number;
+function kind(value: boolean | string | null): string {
+  // error: missing-case
+  switch (typeof value) {
+    case "boolean":
+      return "boolean";
+    case "string":
+      return value;
+  }
+}
+function half(v: string | number | boolean): number {
+  if (typeof v === "string" || typeof v === "boolean") {
+    // error: type-mismatch
+    const n: number = v;
+    return n;
+  }
+  return v / 2;
+}
+function show(id: string | number | null): number {
+  if (typeof id === "string") {
+    return 0;
+  }
+  // error: invalid-operand
+  return id + 1;
+}
+
+function caseAssignmentInConditionAssignedAgain() {
+  let x: string | number = 0;
+  if (typeof (x = text(0)) === "string" || typeof (x = text(1)) === "number") {
+    // error: type-mismatch
+    const t: string = x;
+    console.log(t);
+  }
+}
+
+function caseComparedWithOtherString() {
+  const order: Order = "asc";
+  // error: type-mismatch
+  if (order === "up") {}
+  // error: type-mismatch
+  if ("none" !== order) {}
+}
+
+function caseFieldOfOneClassReadBeforeCheck() {
+  console.log(line(new ParseError("bad", 7)));
+}
+
+function caseInstanceofClassNotInUnion() {
+  console.log(check(new IoError("gone", 2)));
+}
+
+function caseNotANumber() {
+  const order: Order = "asc";
+  // error: type-mismatch
+  const count: number = order;
+  // error: not-a-condition
+  if (order) {}
+  // error: invalid-operand
+  console.log(order * 2);
+}
+
+function caseObjectsNotToldApart() {
+  const told: Told = { x: 1, tag: "x" };
+}
+
+function caseObjectsTellingFieldAssigned() {
+  let s: Shape = { kind: "circle", radius: 1 };
+  s = { kind: "square", side: 2 };
+}
+
+function caseObjectsToldApartByNumberNoneHas() {
+  // error: type-mismatch
+  const reply: Reply = { code: 201, body: "made" };
+}
+
+function caseOneStringOther() {
+  // error: type-mismatch
+  const square: Circle = { kind: "square", radius: 2 };
+}
+
+function caseStringsBesideNumberOtherString() {
+  // error: type-mismatch
+  const size: Size = "full";
+  const text = "auto";
+  // error: type-mismatch
+  const other: Size = text;
+}
+
+function caseSwitchOnTypeofMissesNull() {
+  console.log(kind(null));
+}
+
+function caseTypeofEitherOfTwoRulesOutTheThird() {
+  console.log(half(4));
+}
+
+function caseTypeofFalseKeepsNull() {
+  console.log(show(null));
+}
+
+function caseTypeofNameNotHeld() {
+  const x: string | number = 1 > 0 ? "a" : 1;
+  // error: type-mismatch
+  if (typeof x === "boolean") {}
+  // error: type-mismatch
+  if (typeof x === "nunber") {}
+  // error: type-mismatch
+  if (typeof 5 !== "string") {}
+}
+
+function caseUnionComparedWithOtherType() {
+  const x: string | number = 1 > 0 ? "a" : 1;
+  const y: string | boolean = 1 > 0 ? "a" : true;
+  // error: type-mismatch
+  if (x === true) {}
+  // error: type-mismatch
+  if (x === y) {}
+}
+
+function caseUnionNeedsCheck() {
+  const x: string | number = 1 > 0 ? "a" : 1;
+  // error: invalid-operand
+  const sum = x + 1;
+  // error: invalid-operand
+  const less = x < 2;
+  // error: invalid-operand
+  const negative = -x;
+  // error: type-mismatch
+  const n: number = x;
+  // error: type-mismatch
+  const s: string = x;
+  // error: not-a-condition
+  if (x) {}
+}
+
+function main() {
+}

@@ -1,9 +1,0 @@
-// types #numbers: a counter compared with an integer is that integer
-function main() {
-  const limit: u8 = 3;
-  let total: u8 = 0;
-  for (let i = 0; i < limit; i++) total += i;
-  let undecided = 7;
-  // prints: 3 3.5
-  console.log(total, undecided / 2);
-}

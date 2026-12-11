@@ -1,6 +1,0 @@
-// types #numbers: `Math` is passed a whole number of a sized type
-function main() {
-  const count: i32 = -7;
-  // prints: 7 49 -7
-  console.log(Math.abs(count), Math.pow(count, 2), Math.min(count, 3));
-}

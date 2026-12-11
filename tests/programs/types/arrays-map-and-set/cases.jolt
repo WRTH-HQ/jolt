@@ -1,0 +1,191 @@
+// types #arrays-map-and-set: consolidated runtime checks
+class Team {
+  members: string[] = [];
+
+  add(mut this, name: string): void {
+    this.members.push(name);
+  }
+}
+function fill(values: number[], count: number): void {
+  for (let i = 0; i < count; i++) {
+    values.push(i * i);
+  }
+}
+type User = { name: string; age: number };
+function count<T>(items: T[]): number {
+  return items.length;
+}
+
+function caseArrayInArray() {
+  const grid = [[1, 2], [3]];
+  grid[1].push(4);
+  // prints: [[1, 2], [3, 4]] 4
+  console.log(grid, grid[1][1]);
+}
+
+function caseArrayInField() {
+  const team = new Team();
+  team.add("ann");
+  team.add("ben");
+  // prints: Team { members: ["ann", "ben"] }
+  console.log(team);
+}
+
+function caseArrayLentToFunction() {
+  const squares: number[] = [];
+  fill(squares, 4);
+  // prints: [0, 1, 4, 9]
+  console.log(squares);
+}
+
+function caseArrayOfNumbers() {
+  const numbers = [1, 2, 3];
+  // prints: [1, 2, 3] 3
+  console.log(numbers, numbers.length);
+}
+
+function caseArrayOfObjects() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 40 }];
+  users[0].age += 1;
+  // prints: [{ name: "ann", age: 31 }, { name: "ben", age: 40 }]
+  console.log(users);
+}
+
+function caseArrayOfTypeParameter() {
+  // prints: 2 1
+  console.log(count([1, 2]), count(["a"]));
+}
+
+function caseArrayWrittenWithNumbersAndStrings() {
+  const count = 3;
+  const word = "three";
+  const counts = [count, count + 1];
+  const words = [word];
+  // prints: 3 three [3, 4] ["three"]
+  console.log(count, word, counts, words);
+}
+
+function caseAtOfObjects() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 17 }];
+  users.at(-1)!.age = 18;
+  const first = users.at(0);
+  if (first !== null) {
+    first.name = "anna";
+  }
+  // prints: [{ name: "anna", age: 30 }, { name: "ben", age: 18 }]
+  console.log(users);
+  // prints: null ben nobody
+  console.log(users.at(2), users.at(1)?.name, users.at(5)?.name ?? "nobody");
+}
+
+function caseAtOnViewOfObjects() {
+  const users: User[] = [
+    { name: "ann", age: 30 },
+    { name: "ben", age: 17 },
+    { name: "cy", age: 44 },
+  ];
+  users.slice(1).at(0)!.age += 1;
+  const found = users.slice(1).find((user) => user.age > 40);
+  if (found !== null) {
+    found.name = "cyrus";
+  }
+  // prints: [{ name: "ann", age: 30 }, { name: "ben", age: 18 }, { name: "cyrus", age: 44 }]
+  console.log(users);
+}
+
+function caseAt() {
+  const letters = ["a", "b", "c"];
+  // prints: a c b b
+  console.log(letters.at(0), letters.at(-1), letters.at(-2), letters.at(1.9));
+  // prints: null null fallback
+  console.log(letters.at(3), letters.at(-4), letters.at(9) ?? "fallback");
+}
+
+function caseConcatOfValues() {
+  const low = [1, 2];
+  const high = [8, 9];
+  const all = low.concat(high, [], [10]);
+  // prints: [1, 2, 8, 9, 10] [1, 2] [8, 9]
+  console.log(all, low, high);
+  // prints: ["a", "b"]
+  console.log(["a"].concat(["b"]));
+}
+
+function caseElementReadAndWritten() {
+  const numbers = [10, 20, 30];
+  numbers[1] = 21;
+  numbers[2] += 5;
+  // prints: 10 21 35
+  console.log(numbers[0], numbers[1], numbers[2]);
+}
+
+function caseEmptyArrayWithType() {
+  const names: string[] = [];
+  // prints: [] 0
+  console.log(names, names.length);
+}
+
+function caseFilterOfValues() {
+  const numbers = [1, 2, 3, 4, 5];
+  const even = numbers.filter((n) => n % 2 === 0).clone();
+  even.push(6);
+  // prints: [2, 4, 6] [1, 2, 3, 4, 5]
+  console.log(even, numbers);
+  const names = ["ann", "ben", "abe"];
+  // prints: ["ann", "abe"] ["ben", "abe"] []
+  console.log(
+    names.filter((name) => name.startsWith("a")).clone(),
+    names.filter((name, index) => index > 0).clone(),
+    names.filter((name) => name === "").clone(),
+  );
+}
+
+function caseFindOfObjects() {
+  const users: User[] = [{ name: "ann", age: 30 }, { name: "ben", age: 17 }];
+  const ben = users.find((user) => user.name === "ben");
+  // prints: { name: "ben", age: 17 } false
+  console.log(ben, ben === null);
+  if (ben !== null) {
+    ben.age += 1;
+  }
+  // prints: [30, 18]
+  console.log(users.map((user) => user.age));
+  // prints: null null
+  console.log(
+    users.find((user) => user.age > 90),
+    users.find((user) => user.age > 90)?.name,
+  );
+}
+
+function caseFindOfValues() {
+  const numbers = [5, 12, 8];
+  // prints: 12 null 0
+  console.log(
+    numbers.find((n) => n > 6),
+    numbers.find((n) => n > 20),
+    numbers.find((n) => n > 20) ?? 0,
+  );
+  // prints: ben
+  console.log(
+    ["ann", "ben"].find((name) => name.endsWith("n") && name !== "ann"),
+  );
+}
+
+function main() {
+  caseArrayInArray();
+  caseArrayInField();
+  caseArrayLentToFunction();
+  caseArrayOfNumbers();
+  caseArrayOfObjects();
+  caseArrayOfTypeParameter();
+  caseArrayWrittenWithNumbersAndStrings();
+  caseAtOfObjects();
+  caseAtOnViewOfObjects();
+  caseAt();
+  caseConcatOfValues();
+  caseElementReadAndWritten();
+  caseEmptyArrayWithType();
+  caseFilterOfValues();
+  caseFindOfObjects();
+  caseFindOfValues();
+}

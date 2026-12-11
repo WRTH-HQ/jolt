@@ -1,0 +1,56 @@
+// objects #printing: consolidated runtime checks
+class Point {
+  x = 1;
+  y = 2;
+  private tag = "p";
+}
+type User = { name: string; age: number; nickname: string? };
+type Inner = { text: string };
+function mark(inner: Inner): string {
+  inner.text += "!";
+  return inner.text;
+}
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+
+function show(shape: Shape) {
+  console.log(shape);
+}
+
+function caseClassObject() {
+  // prints: Point { x: 1, y: 2, tag: "p" }
+  console.log(new Point());
+}
+
+function caseOneLine() {
+  const user: User = { name: "ada", age: 36 };
+  // prints: { name: "ada", age: 36, nickname: null }
+  console.log(user);
+  // prints: user { name: "ada", age: 36, nickname: null } 1
+  console.log("user", user, 1);
+  // prints: { at: { x: 1, y: 2 }, visible: true }
+  console.log({ at: { x: 1, y: 2 }, visible: true });
+  // prints: {}
+  console.log({});
+}
+
+function caseUnionChangedByLaterArgument() {
+  const either: Inner | string = { text: "un" };
+  // prints: { text: "un!" } un! { text: "un!" }
+  console.log(either, mark(either), either);
+}
+
+function caseUnion() {
+  // prints: { kind: "circle", radius: 2 }
+  show({ kind: "circle", radius: 2 });
+  // prints: { kind: "square", side: 4 }
+  show({ kind: "square", side: 4 });
+}
+
+function main() {
+  caseClassObject();
+  caseOneLine();
+  caseUnionChangedByLaterArgument();
+  caseUnion();
+}

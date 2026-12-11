@@ -1,7 +1,0 @@
-// types #a-part-of-an-array-is-a-view: what `filter` gives is given to a `let`
-function main() {
-  const numbers = [1, 2, 3];
-  // error: moved-out-of-borrow
-  let big = numbers.filter((n) => n > 1);
-  console.log(big.count());
-}

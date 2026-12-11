@@ -1,0 +1,66 @@
+// ownership #5: consolidated error checks
+type User = { name: string; nickname: string? };
+type Cache = { best: User };
+function best(cache: Cache): User {
+  return cache.best;
+}
+function forget(cache: Cache): void {
+  const user = best(cache);
+  user.nickname = null;
+}
+type Team = { lead: User };
+function rename(team: Team): void {
+  const same = team.lead;
+  same.nickname = null;
+}
+
+function caseNarrowingEndsAtCallChangingThroughResult() {
+  const cache: Cache = { best: { name: "ada", nickname: "countess" } };
+  if (cache.best.nickname !== null) {
+    forget(cache);
+    // error: may-be-null
+    console.log(cache.best.nickname.length);
+  }
+}
+
+function caseNarrowingEndsAtCallChangingThroughSecondName() {
+  const team: Team = { lead: { name: "ada", nickname: "countess" } };
+  if (team.lead.nickname !== null) {
+    rename(team);
+    // error: invalid-operand
+    console.log(team.lead.nickname + "!");
+  }
+}
+
+function caseNarrowingEndsAtChangeOfSource() {
+  const team: Team = { lead: { name: "ada", nickname: "countess" } };
+  const same = team.lead;
+  if (same.nickname !== null) {
+    team.lead.nickname = null;
+    // error: invalid-operand
+    console.log(same.nickname + "!");
+  }
+}
+
+function caseNarrowingEndsAtChangeThroughSecondName() {
+  const team: Team = { lead: { name: "ada", nickname: "countess" } };
+  const same = team.lead;
+  if (team.lead.nickname !== null) {
+    same.nickname = null;
+    // error: invalid-operand
+    console.log(team.lead.nickname + "!");
+  }
+}
+
+function caseNarrowingOfOneNameOnly() {
+  const user: User = { name: "ada", nickname: "countess" };
+  const same = user;
+  if (user.nickname !== null) {
+    console.log(user.nickname + "!");
+    // error: invalid-operand
+    console.log(same.nickname + "!");
+  }
+}
+
+function main() {
+}

@@ -1,8 +1,0 @@
-// basics #names: a function is called above its declaration
-function main() {
-  console.log(add(1, 2));
-}
-
-function add(a: number, b: number): number {
-  return a + b;
-}

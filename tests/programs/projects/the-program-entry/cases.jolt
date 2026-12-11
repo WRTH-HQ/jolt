@@ -1,0 +1,47 @@
+// projects #the-program-entry: consolidated runtime checks
+
+function caseConsoleLevels() {
+  console.error("failed", 1);
+  console.warn("careful");
+  console.info("started", 2);
+  console.debug("step");
+  console.trace("inside");
+  // prints: shown
+  console.log("shown");
+}
+
+function caseConsoleLogFormatNotWritten() {
+  const text = "%d items";
+  // prints: %d items 5
+  console.log(text, 5);
+}
+
+function caseConsoleLogPercent() {
+  const count = 5;
+  // prints: 100% 5
+  console.log("100%", count);
+  // prints: %s
+  console.log("%s");
+  // prints: a %% b
+  console.log("a %% b");
+  // prints: %x 5
+  console.log("%x", count);
+  // prints: 5 %d 5
+  console.log(count, "%d", count);
+  // prints: 5% 5
+  console.log(`${count}%`, count);
+}
+
+function caseConsoleLog() {
+  // prints: text 1.5 true
+  console.log("text", 1.5, true);
+  // prints:
+  console.log();
+}
+
+function main() {
+  caseConsoleLevels();
+  caseConsoleLogFormatNotWritten();
+  caseConsoleLogPercent();
+  caseConsoleLog();
+}

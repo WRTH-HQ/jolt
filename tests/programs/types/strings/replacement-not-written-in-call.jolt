@@ -1,9 +1,0 @@
-// types #strings: a `$&` in text that is not written in the call is put in as it is
-function mark(): string {
-  return "[$&]";
-}
-
-function main() {
-  // prints: a[$&]b
-  console.log("a-b".replace("-", mark()));
-}

@@ -1,0 +1,221 @@
+// types #optional: consolidated runtime checks
+type User = { name: string; nickname: string? };
+function find(id: i32): User? {
+  if (id === 1) {
+    return { name: "ada", nickname: "countess" };
+  }
+  return null;
+}
+function fallback(): number {
+  console.log("asked");
+  return 0;
+}
+type Level = "low" | "high";
+type Row = { count: i64?; ratio: number?; label: string? };
+function half(value: number?): number? {
+  return value === null ? null : value / 2;
+}
+function pick(flag: boolean): i32? {
+  return flag ? 7 : null;
+}
+function level(flag: boolean): Level? {
+  return flag ? "high" : null;
+}
+function greet(name: string, title: string?): string {
+  if (title === null) {
+    return "hello " + name;
+  }
+  return "hello " + title + " " + name;
+}
+function next(n: number): string? {
+  return n >= 2 ? `line ${n}` : null;
+}
+type Circle = { kind: "circle"; r: number };
+type Square = { kind: "square"; side: number };
+type Dot = { kind: "dot" };
+type Round = Circle | Dot;
+type Shape = Circle | Square | Dot;
+function circle(r: number): Circle? {
+  return r === 0 ? null : { kind: "circle", r };
+}
+function round(r: number): Round? {
+  return r === 0 ? null : { kind: "circle", r };
+}
+function grow(s: Shape?): string {
+  if (s === null) {
+    return "none";
+  }
+  if (s.kind === "circle") {
+    s.r += 1;
+  }
+  return s.kind;
+}
+type Tag = { label: string; note: string? };
+function tag(round: i32): Tag? {
+  if (round === 1) {
+    return null;
+  }
+  return { label: "tag " + round, note: round > 1 ? "note " + round : null };
+}
+function length(text: string | null): number? {
+  if (text === null) {
+    return null;
+  }
+  return 1;
+}
+
+function caseCheckedAgainstNull() {
+  const user = find(1);
+  if (user !== null) {
+    // prints: ada
+    console.log(user.name);
+  }
+}
+
+function caseFallbackRunsWhenNeeded() {
+  const some: number? = 3;
+  const none: number? = null;
+  // prints: 3
+  console.log(some ?? fallback());
+  // prints: asked
+  // prints: 0
+  console.log(none ?? fallback());
+}
+
+function caseFallback() {
+  // prints: countess anonymous
+  console.log(find(1)?.nickname ?? "anonymous", find(2)?.nickname ?? "anonymous");
+}
+
+function caseFitsWiderOptional() {
+  const a = pick(true);
+  const none = pick(false);
+  const b: number? = a;
+  const c: i64? = none;
+  // prints: 7 null
+  console.log(b, c);
+  // prints: false true true
+  console.log(a === c, none === c, a === b);
+  // prints: 3.5 null
+  console.log(half(a), half(none));
+  const text: string? = level(true);
+  const empty: string? = level(false);
+  // prints: high null
+  console.log(text, empty);
+  const row: Row = { count: a, ratio: none, label: level(true) };
+  // prints: 7 null high
+  console.log(row.count, row.ratio, row.label);
+  let id: string | number | null = null;
+  id = pick(true);
+  // prints: 7
+  console.log(id);
+}
+
+function caseLeftOutArgument() {
+  // prints: hello ada
+  console.log(greet("ada"));
+  // prints: hello dr ada
+  console.log(greet("ada", "dr"));
+}
+
+function caseNarrowedAfterLoop() {
+  let found: string? = null;
+  let n = 0;
+  while (true) {
+    found = next(n);
+    if (found !== null) {
+      break;
+    }
+    n++;
+  }
+  // prints: line 2!
+  console.log(found + "!");
+  let last: string? = null;
+  do {
+    last = next(n);
+    n++;
+  } while (last === null);
+  const text: string = last;
+  // prints: line 2
+  console.log(text);
+}
+
+function caseNonNull() {
+  // prints: ada
+  console.log(find(1)!.name);
+}
+
+function caseObjectFitsWiderOptional() {
+  const a: Shape? = circle(1);
+  const b: Shape? = round(0);
+  // prints: { kind: "circle", r: 1 } null
+  console.log(a, b);
+  const c = circle(2);
+  const d = round(3);
+  // prints: circle circle none
+  console.log(grow(c), grow(d), grow(round(0)));
+  // prints: { kind: "circle", r: 3 } { kind: "circle", r: 4 }
+  console.log(c, d);
+  // prints: true false
+  console.log(a === circle(1), b === d);
+}
+
+function caseObjectsFreed() {
+  let last: Tag? = null;
+  for (let round: i32 = 0; round < 4; round++) {
+    last = tag(round);
+    // prints: tag 0 null
+    // prints: null null
+    // prints: tag 2 note 2
+    // prints: tag 3 note 3
+    console.log(last?.label, last?.note);
+  }
+}
+
+function caseOptionalFieldAccess() {
+  // prints: ada null
+  console.log(find(1)?.name, find(2)?.name);
+  // prints: countess null
+  console.log(find(1)?.nickname, find(2)?.nickname);
+}
+
+function caseTakesSmallerNumber() {
+  const small: i8 = 3;
+  const wide: i32? = small;
+  const real: number? = small;
+  const literal: u8? = 200;
+  // prints: 3 3 200
+  console.log(wide, real, literal);
+}
+
+function caseValueOrNull() {
+  let count: number? = null;
+  // prints: null
+  console.log(count);
+  count = 3;
+  // prints: 3
+  console.log(count);
+}
+
+function caseWrittenWithNull() {
+  const name: string? = "a";
+  const other: null | string = name;
+  // prints: 1 null a
+  console.log(length(other), length(null), other);
+}
+
+function main() {
+  caseCheckedAgainstNull();
+  caseFallbackRunsWhenNeeded();
+  caseFallback();
+  caseFitsWiderOptional();
+  caseLeftOutArgument();
+  caseNarrowedAfterLoop();
+  caseNonNull();
+  caseObjectFitsWiderOptional();
+  caseObjectsFreed();
+  caseOptionalFieldAccess();
+  caseTakesSmallerNumber();
+  caseValueOrNull();
+  caseWrittenWithNull();
+}

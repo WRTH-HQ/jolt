@@ -1,0 +1,33 @@
+// errors #try-pass-the-error-up: consolidated runtime checks
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(text === "one" ? 1 : 2);
+}
+function labelled(text: string): Result<string, string> {
+  const label = "value of " + text;
+  const n = try parse(text);
+  return Ok(label + " is " + n);
+}
+function twice(text: string): Result<number, string> {
+  const n = try parse(text);
+  return Ok(n * 2);
+}
+
+function caseTryFreesWhatTheFunctionHolds() {
+  // prints: value of one is 1
+  console.log(labelled("one") catch "none");
+  // prints: none
+  console.log(labelled("") catch "none");
+}
+
+function caseTryGivesValue() {
+  // prints: 4
+  console.log(twice("two") catch 0);
+}
+
+function main() {
+  caseTryFreesWhatTheFunctionHolds();
+  caseTryGivesValue();
+}
