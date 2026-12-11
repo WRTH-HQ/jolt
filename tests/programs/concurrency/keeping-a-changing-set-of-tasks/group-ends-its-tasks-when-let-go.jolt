@@ -1,0 +1,33 @@
+// concurrency #keeping-a-changing-set-of-tasks: leaving the code that owns a group ends every task still in it, with its cleanups
+import { sleep } from "std/time";
+
+class Conn {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  [Symbol.dispose](): void {
+    // prints: close slow
+    console.log("close", this.name);
+  }
+}
+
+async function handle(name: string, wait: number): Promise<void> {
+  const conn = new Conn(name);
+  await sleep(wait);
+  console.log("served", conn.name);
+}
+
+async function serve(): Promise<void> {
+  const tasks = new TaskGroup();
+  tasks.add(handle("slow", 60000));
+  await sleep(5);
+}
+
+async function main() {
+  await serve();
+  // prints: left serve
+  console.log("left serve");
+}

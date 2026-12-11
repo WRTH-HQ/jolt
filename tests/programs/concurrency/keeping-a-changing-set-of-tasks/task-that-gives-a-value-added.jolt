@@ -1,0 +1,11 @@
+// concurrency #keeping-a-changing-set-of-tasks: a task that gives a value is added to a group
+async function count(): Promise<number> {
+  return 1;
+}
+
+async function main() {
+  const tasks = new TaskGroup();
+  // error: type-mismatch
+  tasks.add(count());
+  await tasks.join();
+}

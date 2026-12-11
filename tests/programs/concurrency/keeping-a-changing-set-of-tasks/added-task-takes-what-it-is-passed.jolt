@@ -1,0 +1,15 @@
+// concurrency #keeping-a-changing-set-of-tasks: a task added to a group keeps what it is passed
+type User = { name: string; tags: string[] };
+
+async function tag(user: User): Promise<void> {
+  user.tags.push("x");
+}
+
+async function main() {
+  const tasks = new TaskGroup();
+  const ann: User = { name: "ann", tags: [] };
+  tasks.add(tag(ann));
+  // error: used-after-move
+  console.log(ann.name);
+  await tasks.join();
+}

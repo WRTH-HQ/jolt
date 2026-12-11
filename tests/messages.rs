@@ -8001,3 +8001,31 @@ help: copy what is needed out of the object, and `await` after the call
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #keeping-a-changing-set-of-tasks
+#[test]
+fn a_task_that_gives_a_value_added_to_a_group() {
+    let found = messages(
+        "\
+async function count(): Promise<number> {
+  return 1;
+}
+
+async function main() {
+  const tasks = new TaskGroup();
+  tasks.add(count());
+  await tasks.join();
+}
+",
+    );
+    let expected = "\
+error[type-mismatch]: a `TaskGroup` keeps tasks that give nothing, and this is a `Promise<number>`
+ --> main.jolt:7:13
+  |
+7 |   tasks.add(count());
+  |             ^^^^^^^ this is a `Promise<number>`
+  |
+help: what the task gives is never taken: have it deal with its value, or its error, itself, and give nothing
+";
+    assert_eq!(found, expected);
+}

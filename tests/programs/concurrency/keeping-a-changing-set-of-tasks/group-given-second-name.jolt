@@ -1,0 +1,7 @@
+// concurrency #keeping-a-changing-set-of-tasks: a group is given a second name
+async function main() {
+  const tasks = new TaskGroup();
+  // error: not-built-yet
+  const other = tasks;
+  await tasks.join();
+}

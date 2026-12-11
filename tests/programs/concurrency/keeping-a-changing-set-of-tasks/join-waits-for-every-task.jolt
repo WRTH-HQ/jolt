@@ -1,0 +1,28 @@
+// concurrency #keeping-a-changing-set-of-tasks: `await tasks.join()` waits for every task still in the group, and a group with none is joined at once
+import { sleep } from "std/time";
+
+type Stats = { served: number };
+
+async function handle(stats: Shared<Stats>, wait: number): Promise<void> {
+  await sleep(wait);
+  stats.update((s) => {
+    s.served += 1;
+  });
+}
+
+async function main() {
+  const stats = new Shared({ served: 0 });
+  const tasks = new TaskGroup();
+  let n = 0;
+  while (n < 20) {
+    tasks.add(handle(stats, n % 3));
+    n += 1;
+  }
+  await tasks.join();
+  // prints: 20
+  console.log(stats.read((s) => s.served));
+  const empty = new TaskGroup();
+  await empty.join();
+  // prints: joined
+  console.log("joined");
+}
