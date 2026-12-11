@@ -81,10 +81,12 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
         .map_err(|error| format!("the code generator made wrong code:\n{error}"))?;
     // concurrency #starting-tasks
     // A coroutine is split into the code that starts it, goes on with it
-    // and ends it early, which LLVM does in passes of its own.
+    // and ends it early, which LLVM does in passes of its own. Those
+    // pass over the functions that something calls, so one that nothing
+    // calls is dropped first.
     let passes = match (optimize, has_tasks) {
         (true, _) => Some("default<O2>"),
-        (false, true) => Some("coro-early,cgscc(coro-split),coro-cleanup"),
+        (false, true) => Some("coro-early,globaldce,cgscc(coro-split),coro-cleanup"),
         (false, false) => None,
     };
     if let Some(passes) = passes {

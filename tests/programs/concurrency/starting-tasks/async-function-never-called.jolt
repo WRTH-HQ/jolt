@@ -1,0 +1,12 @@
+// concurrency #starting-tasks: a program with an `async` function that nothing calls is built
+import { sleep } from "std/time";
+
+async function unused(n: number): Promise<number> {
+  await sleep(1);
+  return n;
+}
+
+function main() {
+  // prints: no task is started
+  console.log("no task is started");
+}
