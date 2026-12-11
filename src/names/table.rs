@@ -187,6 +187,7 @@ const GLOBAL_TYPES: &[(&str, GlobalType)] = &[
     ("usize", GlobalType::SizedNumber),
     ("void", GlobalType::Void),
     ("Box", GlobalType::Library),
+    ("Bytes", GlobalType::Library),
     ("Channel", GlobalType::Library),
     ("Clone", GlobalType::Library),
     ("Comparable", GlobalType::Library),

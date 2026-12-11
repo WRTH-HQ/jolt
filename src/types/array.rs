@@ -735,7 +735,7 @@ impl Checker<'_> {
                     self.optional(Type::Integer(isize))
                 }
             }
-            "slice" => {
+            "slice" | "view" => {
                 self.library_arguments(body, id, name, &[number, number], 2, args);
                 self.view_of(array, ViewKind::Reads)
             }

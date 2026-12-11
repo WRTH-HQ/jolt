@@ -181,6 +181,12 @@ impl Checker<'_> {
                 self.fit(object, found, Type::Number);
                 self.library_arguments(body, id, name, &[Type::Number], 0, args);
             }
+            "wrappingAdd" | "wrappingSub" | "wrappingMul" | "saturatingAdd" | "saturatingSub"
+            | "checkedAdd" | "checkedSub" | "checkedMul"
+                if is_number =>
+            {
+                return Some(self.integer_method_call(body, id, (object, found, name), args));
+            }
             _ => {
                 for argument in args {
                     self.value(body, argument.value);
@@ -196,5 +202,39 @@ impl Checker<'_> {
             }
         }
         Some(Type::String)
+    }
+
+    // low-level #integer-arithmetic
+    fn integer_method_call(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        (object, found, name): (ExprId, Type, Name),
+        args: &[Argument],
+    ) -> Type {
+        let text = self.tree.text(name.symbol);
+        let receiver = self.resolve(found);
+        let Type::Integer(integer) = receiver else {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            let described = self.described(receiver);
+            let diagnostic = Diagnostic::new(
+                ErrorName::InvalidOperand,
+                format!("`{text}` works on sized integers such as `u32`, and this is {described}"),
+                self.tree.expr_span(object),
+                format!("this is {described}"),
+            )
+            .with_help("name the size the number is in, as in `value as u32`".to_owned());
+            self.diagnostics.push(diagnostic);
+            return Type::Error;
+        };
+        let target = Type::Integer(integer);
+        self.library_arguments(body, id, name, &[target], 0, args);
+        if text.starts_with("checked") {
+            self.optional(target)
+        } else {
+            target
+        }
     }
 }

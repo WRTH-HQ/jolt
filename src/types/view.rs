@@ -88,7 +88,7 @@ impl Checker<'_> {
         args: &[Argument],
     ) -> Type {
         let text = self.tree.text(name.symbol);
-        if text == "slice" {
+        if matches!(text, "slice" | "view") {
             let number = Type::Number;
             self.library_arguments(body, id, name, &[number, number], 2, args);
             self.view_given(id, callee, view);
@@ -248,7 +248,7 @@ impl Checker<'_> {
             return false;
         };
         let on = self.exprs.get(object).map(|&on| self.resolve(on));
-        self.tree.text(name.symbol) == "slice"
+        matches!(self.tree.text(name.symbol), "slice" | "view")
             && matches!(on, Some(Type::Array(_) | Type::View(_, ViewKind::Writes)))
     }
 

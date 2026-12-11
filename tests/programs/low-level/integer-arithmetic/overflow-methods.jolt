@@ -1,0 +1,61 @@
+// low-level #integer-arithmetic: wrapping, saturating, and checked methods
+
+function fnv1a(data: Bytes): u32 {
+  let h: u32 = 2166136261;
+  for (const byte of data) {
+    h = (h ^ byte).wrappingMul(16777619);
+  }
+  return h;
+}
+
+function main() {
+  const u: u8 = 250;
+  // prints: 4 240 244
+  console.log(u.wrappingAdd(10), (0 as u8).wrappingSub(16), u.wrappingMul(2));
+  const s: i8 = 100;
+  // prints: -106 106 -56
+  console.log(
+    s.wrappingAdd(50),
+    (-100 as i8).wrappingSub(50),
+    s.wrappingMul(2),
+  );
+
+  // prints: 255 0 127 -128
+  console.log(
+    u.saturatingAdd(10),
+    (5 as u8).saturatingSub(20),
+    s.saturatingAdd(50),
+    (-100 as i8).saturatingSub(50),
+  );
+
+  // prints: null 255 null 2 null 200
+  console.log(
+    u.checkedAdd(10),
+    u.checkedAdd(5),
+    (5 as u8).checkedSub(10),
+    (5 as u8).checkedSub(3),
+    u.checkedMul(2),
+    (100 as u8).checkedMul(2),
+  );
+
+  // prints: null -128 null
+  console.log(
+    s.checkedAdd(50),
+    (-100 as i8).checkedSub(28),
+    (-100 as i8).checkedSub(29),
+  );
+
+  const bytes: Bytes = [104, 105];
+  // prints: 1748694682
+  console.log(fnv1a(bytes));
+
+  const maybe: u8? = 250;
+  const empty: u8? = null;
+  // prints: 4 null null null
+  console.log(
+    maybe?.wrappingAdd(10),
+    empty?.wrappingAdd(10),
+    maybe?.checkedAdd(10),
+    empty?.checkedAdd(10),
+  );
+}

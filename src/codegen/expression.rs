@@ -898,6 +898,22 @@ impl<'ctx> Generator<'ctx, '_> {
             {
                 Ok(Some(self.text_method(id, *object, *name, args)?))
             }
+            Expr::Member { object, name, .. }
+                if matches!(self.types.used_as(*object), Type::Integer(_))
+                    && matches!(
+                        self.tree.text(name.symbol),
+                        "wrappingAdd"
+                            | "wrappingSub"
+                            | "wrappingMul"
+                            | "saturatingAdd"
+                            | "saturatingSub"
+                            | "checkedAdd"
+                            | "checkedSub"
+                            | "checkedMul"
+                    ) =>
+            {
+                Ok(Some(self.integer_method(id, *object, *name, args)?))
+            }
             Expr::Member { .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];
                 let (receiver, args) = self.called_with(callee, args);

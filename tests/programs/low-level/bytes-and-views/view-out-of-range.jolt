@@ -1,0 +1,8 @@
+// low-level #bytes-and-views: view stops on out-of-range positions
+
+function main() {
+  const buffer: Bytes = [1, 2, 3];
+  // stops: index-out-of-range
+  const bad = buffer.view(2, 1);
+  console.log(bad.length);
+}

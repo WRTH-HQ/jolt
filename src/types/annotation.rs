@@ -63,6 +63,10 @@ impl Checker<'_> {
                         Some(integer) => Type::Integer(integer),
                         None => Type::F32,
                     },
+                    // low-level #bytes-and-views
+                    GlobalType::Library if text == "Bytes" => {
+                        self.array_of(Type::Integer(Integer::U8))
+                    }
                     // types #strings
                     GlobalType::Library if text == "StringPos" => Type::StringPos,
                     // errors #returning-a-result

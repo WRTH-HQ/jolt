@@ -4,14 +4,15 @@
 //! use.
 // types #a-part-of-an-array-is-a-view
 
-use inkwell::IntPredicate;
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerValue, StructValue,
 };
+use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::syntax::{Argument, ExprId, Name, PatternId, StmtId};
 use crate::types::{Callable, Type};
 
+use super::bug::Bug;
 use super::generator::{Breakable, Built, Generator};
 
 impl<'ctx> Generator<'ctx, '_> {
@@ -121,6 +122,93 @@ impl<'ctx> Generator<'ctx, '_> {
         self.view_made(from, count)
     }
 
+    pub(super) fn viewed(
+        &mut self,
+        id: ExprId,
+        object: ExprId,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let (_, element) = self.element(self.types.of(object));
+        let (elements, length) = self.elements_of(object)?;
+        self.viewed_of(id, (elements, length), element, args)
+    }
+
+    // low-level #bytes-and-views
+    pub(super) fn viewed_of(
+        &mut self,
+        id: ExprId,
+        (elements, length): (PointerValue<'ctx>, IntValue<'ctx>),
+        element: Type,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let span = self.tree.expr_span(id);
+        let length_f = self.builder.build_unsigned_int_to_float(
+            length,
+            self.context.f64_type(),
+            "length_f",
+        )?;
+        let start = match args.first() {
+            Some(arg) => {
+                let bound = self.value(arg.value)?.into_float_value();
+                let is_count = self.is_count(bound)?;
+                let in_range = self.builder.build_float_compare(
+                    FloatPredicate::OLE,
+                    bound,
+                    length_f,
+                    "in_range",
+                )?;
+                let fine = self.builder.build_and(is_count, in_range, "fine")?;
+                self.guard(
+                    fine,
+                    Bug::IndexOutOfRange,
+                    span,
+                    "`view` was given a start position outside the array",
+                )?;
+                self.builder
+                    .build_float_to_unsigned_int(bound, self.size_type, "start")?
+            }
+            None => self.size_type.const_zero(),
+        };
+        let end = match args.get(1) {
+            Some(arg) => {
+                let bound = self.value(arg.value)?.into_float_value();
+                let is_count = self.is_count(bound)?;
+                let in_range = self.builder.build_float_compare(
+                    FloatPredicate::OLE,
+                    bound,
+                    length_f,
+                    "in_range",
+                )?;
+                let fine = self.builder.build_and(is_count, in_range, "fine")?;
+                self.guard(
+                    fine,
+                    Bug::IndexOutOfRange,
+                    span,
+                    "`view` was given an end position outside the array",
+                )?;
+                let end = self
+                    .builder
+                    .build_float_to_unsigned_int(bound, self.size_type, "end")?;
+                let ordered =
+                    self.builder
+                        .build_int_compare(IntPredicate::ULE, start, end, "ordered")?;
+                self.guard(
+                    ordered,
+                    Bug::IndexOutOfRange,
+                    span,
+                    "`view` was given a start position after its end position",
+                )?;
+                end
+            }
+            None => length,
+        };
+        let count = self.builder.build_int_sub(end, start, "count")?;
+        let llvm = self.llvm_type(element);
+        // SAFETY: `start <= end <= length`, so `elements + start` is in bounds.
+        let from = unsafe { self.builder.build_gep(llvm, elements, &[start], "from")? };
+        self.view_made(from, count)
+    }
+
     pub(super) fn view_method(
         &mut self,
         id: ExprId,
@@ -132,6 +220,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let value = match self.tree.text(name.symbol) {
             "clone" => self.view_cloned(object)?,
             "slice" => self.sliced(object, args)?,
+            "view" => self.viewed(id, object, args)?,
             "filter" => self.view_of_all(object)?,
             method @ ("reverse" | "sort" | "reorder") => {
                 let elements = self.elements_of(object)?;
@@ -158,6 +247,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let elements = self.view_parts(view)?;
         let value = match self.tree.text(name.symbol) {
             "slice" => self.sliced_of(elements, element, args)?,
+            "view" => self.viewed_of(id, elements, element, args)?,
             "filter" => view,
             method @ ("reverse" | "sort" | "reorder") => {
                 self.elements_moved(elements, ty, method, args)?;

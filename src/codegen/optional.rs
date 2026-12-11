@@ -612,6 +612,29 @@ impl<'ctx> Generator<'ctx, '_> {
                 _ => self.inner(ty),
             };
             (Some(called), result_ty)
+        } else if matches!(inner, Type::Integer(_))
+            && matches!(
+                self.tree.text(name.symbol),
+                "wrappingAdd"
+                    | "wrappingSub"
+                    | "wrappingMul"
+                    | "saturatingAdd"
+                    | "saturatingSub"
+                    | "checkedAdd"
+                    | "checkedSub"
+                    | "checkedMul"
+            )
+        {
+            let val = self
+                .builder
+                .build_load(self.llvm_type(inner), inside, "value")?;
+            let called = self.integer_method_on(id, val, inner, name, args)?;
+            let result_ty = if self.tree.text(name.symbol).starts_with("checked") {
+                ty
+            } else {
+                inner
+            };
+            (Some(called), result_ty)
         } else {
             let val = self
                 .builder
