@@ -2,9 +2,9 @@
 //! whether it failed, and the count at the end.
 // projects #tests
 
-use std::cell::RefCell;
 use std::io::{self, Write};
 use std::process;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::string::text;
@@ -15,9 +15,12 @@ static FAILED: AtomicUsize = AtomicUsize::new(0);
 /// Whether the test that is running has failed already.
 static FAILING: AtomicBool = AtomicBool::new(false);
 
-thread_local! {
-    /// The name of the test that is running.
-    static NAME: RefCell<String> = const { RefCell::new(String::new()) };
+/// The name of the test that is running. A test that waits goes on on
+/// any thread.
+static NAME: Mutex<String> = Mutex::new(String::new());
+
+fn name() -> std::sync::MutexGuard<'static, String> {
+    NAME.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn write_line(line: &str) {
@@ -35,7 +38,7 @@ fn write_line(line: &str) {
 pub unsafe extern "C" fn jolt_test_start(name: *const u8, length: usize) {
     // SAFETY: the caller promises a live string of that length.
     let name = unsafe { text(name, length) };
-    NAME.with(|running| name.clone_into(&mut running.borrow_mut()));
+    name.clone_into(&mut self::name());
     FAILING.store(false, Ordering::Relaxed);
 }
 
@@ -45,7 +48,7 @@ pub unsafe extern "C" fn jolt_test_start(name: *const u8, length: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_test_fail() {
     if !FAILING.swap(true, Ordering::Relaxed) {
-        NAME.with(|running| write_line(&format!("FAIL {}", running.borrow())));
+        write_line(&format!("FAIL {}", self::name()));
     }
 }
 
@@ -57,7 +60,7 @@ pub extern "C" fn jolt_test_end() {
     if FAILING.load(Ordering::Relaxed) {
         FAILED.fetch_add(1, Ordering::Relaxed);
     } else {
-        NAME.with(|running| write_line(&format!("ok   {}", running.borrow())));
+        write_line(&format!("ok   {}", self::name()));
     }
 }
 
@@ -71,7 +74,7 @@ pub(crate) fn finish() {
     let tests = if ran == 1 { "test" } else { "tests" };
     write_line(&format!("{ran} {tests}, {failed} failed"));
     if failed > 0 {
-        let _ = io::stdout().flush();
+        crate::console::stopping();
         process::exit(1);
     }
 }

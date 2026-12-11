@@ -9,9 +9,13 @@
 //!
 //! A log line has a level. One below the level that `JOLT_LOG` asks for
 //! is not written: the calls that would write it do nothing.
+//!
+//! A line is put together on the thread that writes it, and written at
+//! once at its end: lines of tasks on other cores are never mixed into
+//! it. Nothing waits between the start of a line and its end.
 // projects #the-program-entry
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::env;
 use std::io::{self, Write};
 use std::sync::OnceLock;
@@ -38,6 +42,9 @@ thread_local! {
     /// Whether the line being written is a log line below the level that
     /// is asked for, so that nothing of it is written.
     static MUTED: Cell<bool> = const { Cell::new(false) };
+    /// The line being put together, until it ends, and the stream it
+    /// goes to.
+    static LINE: RefCell<(u32, Vec<u8>)> = const { RefCell::new((0, Vec::new())) };
 }
 
 /// The lowest level that is written: what `JOLT_LOG` names, read once.
@@ -76,10 +83,26 @@ fn write(stream: u32, bytes: &[u8]) {
     if MUTED.with(Cell::get) {
         return;
     }
+    LINE.with_borrow_mut(|(to, line)| {
+        *to = stream;
+        line.extend_from_slice(bytes);
+    });
+}
+
+/// Writes what was put together of the line on this thread, whole.
+fn line_ended() {
+    let (stream, line) = LINE.with_borrow_mut(std::mem::take);
     let _ = match stream {
-        ERRORS => io::stderr().lock().write_all(bytes),
-        _ => io::stdout().lock().write_all(bytes),
+        ERRORS => io::stderr().lock().write_all(&line),
+        _ => io::stdout().lock().write_all(&line),
     };
+}
+
+/// Writes what was put together of a line that the program stops in the
+/// middle of, and everything written before it.
+pub(crate) fn stopping() {
+    line_ended();
+    let _ = io::stdout().flush();
 }
 
 #[unsafe(no_mangle)]
@@ -140,5 +163,6 @@ pub extern "C" fn jolt_console_log_space(stream: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_console_log_end(stream: u32) {
     write(stream, b"\n");
+    line_ended();
     MUTED.with(|muted| muted.set(false));
 }

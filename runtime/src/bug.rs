@@ -17,7 +17,7 @@ const EXIT_CODE: i32 = 70;
 pub unsafe extern "C" fn jolt_bug(message: *const u8, length: usize) -> ! {
     // SAFETY: the caller promises the range is readable.
     let message = unsafe { slice::from_raw_parts(message, length) };
-    let _ = io::stdout().flush();
+    crate::console::stopping();
     let _ = io::stderr().write_all(message);
     process::exit(EXIT_CODE)
 }
@@ -44,7 +44,7 @@ pub unsafe extern "C" fn jolt_panic(
             slice::from_raw_parts(place, place_length),
         )
     };
-    let _ = io::stdout().flush();
+    crate::console::stopping();
     let mut error = io::stderr();
     let _ = error.write_all(b"bug[panic]: ");
     let _ = error.write_all(message);
@@ -59,6 +59,6 @@ pub unsafe extern "C" fn jolt_panic(
 // errors #main
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_failed() -> ! {
-    let _ = io::stdout().flush();
+    crate::console::stopping();
     process::exit(1)
 }

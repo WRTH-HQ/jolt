@@ -33,7 +33,7 @@ pub(crate) fn freed() {
 }
 
 fn fail(message: &str) -> ! {
-    let _ = io::stdout().flush();
+    crate::console::stopping();
     let _ = writeln!(io::stderr(), "memory check: {message}");
     process::exit(EXIT_CODE)
 }

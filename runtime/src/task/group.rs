@@ -6,18 +6,18 @@
 //! After the header and the value it gives, the block holds what the
 //! group keeps, and then the addresses of its tasks, which it owns. A
 //! task that is done puts its group in the line of tasks that can go on.
-//! When the group has its turn, no task of the program is running, so it
-//! can take what its tasks gave and let go of them: the compiled code
-//! writes the group's value, and the tasks that were still going are
-//! ended.
+//! When the group has its turn, it looks under the scheduler's lock at
+//! what its tasks gave. Once that is what it waits for, the compiled code
+//! writes the group's value from the tasks that are done, which nothing
+//! else touches, and the tasks that are still going are ended.
 // concurrency #starting-tasks
 
 use std::ptr;
 use std::slice;
 
 use super::{
-    CODE, Header, Kind, State, TASKS, header, jolt_task_finished, jolt_task_free,
-    jolt_task_release, jolt_task_room,
+    CODE, Header, Kind, Run, State, Task, Tasks, finished_in, header, jolt_task_free,
+    jolt_task_release, jolt_task_room, lock, queue, runtime_task, when_stopped,
 };
 
 /// What a group waits for before it gives its value.
@@ -49,8 +49,6 @@ type LetGo = unsafe extern "C" fn(*mut u8);
 struct Group {
     waits: Waits,
     count: usize,
-    /// Whether the group is in the line of tasks that can go on.
-    in_line: usize,
     failed: Option<Failed>,
     finish: Finish,
     let_go: Option<LetGo>,
@@ -120,23 +118,20 @@ pub unsafe extern "C" fn jolt_tasks_group(
     // SAFETY: the room holds the code's two addresses, a header, the
     // value, what the group keeps and the addresses of its tasks.
     unsafe {
-        group.cast::<[usize; 2]>().write([0, 0]);
-        group.add(CODE).cast::<Header>().write(Header {
-            state: State::Going,
-            waiter: ptr::null_mut(),
-            kind: Kind::Group,
-            due: kept_at as u64,
-        });
+        runtime_task(group, Kind::Group, kept_at as u64);
         group.add(kept_at).cast::<Group>().write(Group {
             waits,
             count,
-            in_line: 0,
             failed,
             finish,
             let_go,
         });
         let members = members(group);
         members.copy_from_slice(slice::from_raw_parts(tasks, count));
+        // A task that `spawn` started may be running on another thread:
+        // whether it is done is looked at under the same lock that its
+        // end is noted under.
+        let mut scheduler = lock();
         let mut is_ready = count == 0;
         for &member in members.iter() {
             let member = header(member);
@@ -144,24 +139,26 @@ pub unsafe extern "C" fn jolt_tasks_group(
             is_ready |= member.state != State::Going;
         }
         if is_ready {
-            member_done(group);
+            member_done(&mut scheduler, group);
         }
     }
     group
 }
 
-/// Puts the group at `task` in the line of tasks that can go on, once:
-/// one of its tasks is done.
+/// Puts the group at `task` in the line of tasks that can go on: one of
+/// its tasks is done. A group that is in the line, or running, already
+/// looks at what its tasks gave.
 ///
 /// # Safety
 ///
-/// `task` must be a group that has not been freed.
-pub(super) unsafe fn member_done(task: *mut u8) {
+/// `task` must be a group that has not been freed, and `tasks` the
+/// locked scheduler.
+pub(super) unsafe fn member_done(tasks: &mut Tasks, task: *mut u8) {
     // SAFETY: the caller promises a live group.
-    let group = unsafe { kept(task) };
-    if group.in_line == 0 {
-        group.in_line = 1;
-        TASKS.with_borrow_mut(|tasks| tasks.ready.push_back(task));
+    unsafe {
+        if header(task).run == Run::Waiting && header(task).state == State::Going {
+            queue(tasks, task);
+        }
     }
 }
 
@@ -171,17 +168,14 @@ pub(super) unsafe fn member_done(task: *mut u8) {
 ///
 /// # Safety
 ///
-/// `task` must be a group that has not been freed, and no task of the
-/// program may be running.
+/// `task` must be a group that has not been freed, which this thread was
+/// given to run.
 pub(super) unsafe fn run(task: *mut u8) {
-    // SAFETY: the caller promises a live group. A task in the line is
-    // not freed, and the tasks of a group are freed by the group alone.
+    // SAFETY: the caller promises a live group. Its tasks are freed by
+    // the group alone, and one that is done is touched by nothing else.
     unsafe {
+        let mut scheduler = lock();
         let group = kept(task);
-        group.in_line = 0;
-        if header(task).state != State::Going {
-            return;
-        }
         let members = members(task);
         let is_done = |member: *mut u8| header(member).state != State::Going;
         let every = || members.iter().all(|&member| is_done(member));
@@ -202,18 +196,24 @@ pub(super) unsafe fn run(task: *mut u8) {
             }
         };
         let Some(decided_by) = decided_by else {
+            // A task that is done from here puts the group in the line
+            // again.
+            header(task).run = Run::Waiting;
             return;
         };
+        drop(scheduler);
         (group.finish)(members.as_ptr(), group.count, value(task), decided_by);
         // What went into the value of the group is no longer its task's
         // to let go of.
+        scheduler = lock();
         for (at, &member) in members.iter().enumerate() {
             if decided_by < 0 || decided_by as usize == at {
                 header(member).state = State::Taken;
             }
         }
+        drop(scheduler);
         let_go_of_members(task);
-        jolt_task_finished(task);
+        finished_in(&mut lock(), task);
     }
 }
 
@@ -242,9 +242,15 @@ unsafe fn let_go_of_members(task: *mut u8) {
 /// `task` must be a group that has not been freed, and its owner must
 /// not use it again.
 pub(super) unsafe fn release(task: *mut u8) {
-    // SAFETY: the caller promises a live group.
+    // SAFETY: the caller promises a live group, which it owns. Once it is
+    // not running, nothing else touches it.
     unsafe {
-        match header(task).state {
+        let mut scheduler = when_stopped(task);
+        let state = header(task).state;
+        header(task).run = Run::Ended;
+        scheduler.ready.retain(|&ready| ready != Task(task));
+        drop(scheduler);
+        match state {
             State::Going => let_go_of_members(task),
             State::Done => {
                 if let Some(let_go) = kept(task).let_go {
@@ -253,7 +259,6 @@ pub(super) unsafe fn release(task: *mut u8) {
             }
             State::Taken => {}
         }
-        TASKS.with_borrow_mut(|tasks| tasks.ready.retain(|&ready| ready != task));
         jolt_task_free(task);
     }
 }

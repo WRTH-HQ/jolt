@@ -7,10 +7,18 @@
 //! weak handle is gone as well. `read` and `update` reach the object
 //! while they hold its lock, which says whether it is being read, and by
 //! how many, or changed.
+//!
+//! A task holds a lock only while a function that cannot wait runs, so
+//! a thread that finds the lock held by another thread waits for it to
+//! be given back. One that finds it held by itself never would: that is
+//! a bug in the program.
 // concurrency #two-ways-for-tasks-to-exchange-data
 
 use std::alloc::{self, Layout};
+use std::cell::RefCell;
 use std::ptr;
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering, fence};
+use std::thread;
 
 use crate::memory;
 
@@ -24,23 +32,31 @@ type LetGo = unsafe extern "C" fn(*mut u8);
 #[repr(C)]
 struct Header {
     /// How many handles keep the object.
-    handles: usize,
-    /// How many weak handles keep the block.
-    weak: usize,
+    handles: AtomicUsize,
+    /// How many weak handles keep the block, and one more for all the
+    /// handles together, until the last of them is gone.
+    weak: AtomicUsize,
     /// How the object is in use: by this many readers, or by one that
     /// changes it, which is -1.
-    lock: isize,
+    lock: AtomicIsize,
     /// How many bytes the object takes.
     size: usize,
     let_go: Option<LetGo>,
 }
 
+const _: () = assert!(size_of::<Header>() <= INSIDE);
+
+thread_local! {
+    /// The blocks whose lock this thread holds.
+    static HELD: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
 /// # Safety
 ///
 /// `block` must be a block made here that has not been freed.
-unsafe fn header<'a>(block: *mut u8) -> &'a mut Header {
+unsafe fn header<'a>(block: *mut u8) -> &'a Header {
     // SAFETY: the caller promises a live block, which starts with this.
-    unsafe { &mut *block.cast::<Header>() }
+    unsafe { &*block.cast::<Header>() }
 }
 
 fn layout(size: usize) -> Layout {
@@ -62,9 +78,9 @@ pub extern "C" fn jolt_shared_new(size: usize, let_go: Option<LetGo>) -> *mut u8
     // SAFETY: the block has room for the header.
     unsafe {
         block.cast::<Header>().write(Header {
-            handles: 1,
-            weak: 0,
-            lock: 0,
+            handles: AtomicUsize::new(1),
+            weak: AtomicUsize::new(1),
+            lock: AtomicIsize::new(0),
             size,
             let_go,
         });
@@ -92,24 +108,9 @@ pub unsafe extern "C" fn jolt_shared_inside(block: *mut u8) -> *mut u8 {
 pub unsafe extern "C" fn jolt_shared_retain(block: *mut u8) {
     if !block.is_null() {
         // SAFETY: the caller promises a live block.
-        unsafe { header(block) }.handles += 1;
-    }
-}
-
-/// Frees the block where nothing holds it any more.
-///
-/// # Safety
-///
-/// `block` must be a block made here that has not been freed.
-unsafe fn freed_if_unheld(block: *mut u8) {
-    // SAFETY: the caller promises a live block.
-    unsafe {
-        let held = header(block);
-        if held.handles == 0 && held.weak == 0 {
-            let layout = layout(held.size);
-            memory::freed();
-            alloc::dealloc(block, layout);
-        }
+        unsafe { header(block) }
+            .handles
+            .fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -128,19 +129,14 @@ pub unsafe extern "C" fn jolt_shared_release(block: *mut u8) {
     }
     // SAFETY: the caller promises a live block with a handle.
     unsafe {
-        let held = header(block);
-        held.handles -= 1;
-        if held.handles > 0 {
+        if header(block).handles.fetch_sub(1, Ordering::Release) != 1 {
             return;
         }
-        // The object is let go of while a weak handle count keeps the
-        // block: what the object holds may hold one to this block.
-        held.weak += 1;
-        if let Some(let_go) = held.let_go {
+        fence(Ordering::Acquire);
+        if let Some(let_go) = header(block).let_go {
             let_go(jolt_shared_inside(block));
         }
-        header(block).weak -= 1;
-        freed_if_unheld(block);
+        jolt_weak_release(block);
     }
 }
 
@@ -152,7 +148,9 @@ pub unsafe extern "C" fn jolt_shared_release(block: *mut u8) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shared_weak(block: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises a live block.
-    unsafe { header(block) }.weak += 1;
+    unsafe { header(block) }
+        .weak
+        .fetch_add(1, Ordering::Relaxed);
     block
 }
 
@@ -165,7 +163,9 @@ pub unsafe extern "C" fn jolt_shared_weak(block: *mut u8) -> *mut u8 {
 pub unsafe extern "C" fn jolt_weak_retain(block: *mut u8) {
     if !block.is_null() {
         // SAFETY: the caller promises a live block.
-        unsafe { header(block) }.weak += 1;
+        unsafe { header(block) }
+            .weak
+            .fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -183,8 +183,14 @@ pub unsafe extern "C" fn jolt_weak_release(block: *mut u8) {
     }
     // SAFETY: the caller promises a live block with a weak handle.
     unsafe {
-        header(block).weak -= 1;
-        freed_if_unheld(block);
+        let held = header(block);
+        if held.weak.fetch_sub(1, Ordering::Release) != 1 {
+            return;
+        }
+        fence(Ordering::Acquire);
+        let layout = layout(held.size);
+        memory::freed();
+        alloc::dealloc(block, layout);
     }
 }
 
@@ -197,17 +203,24 @@ pub unsafe extern "C" fn jolt_weak_release(block: *mut u8) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_weak_deref(block: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises a live block.
-    let held = unsafe { header(block) };
-    if held.handles == 0 {
-        return ptr::null_mut();
+    let handles = &unsafe { header(block) }.handles;
+    let mut known = handles.load(Ordering::Relaxed);
+    loop {
+        if known == 0 {
+            return ptr::null_mut();
+        }
+        match handles.compare_exchange_weak(known, known + 1, Ordering::Acquire, Ordering::Relaxed)
+        {
+            Ok(_) => return block,
+            Err(now) => known = now,
+        }
     }
-    held.handles += 1;
-    block
 }
 
 /// Takes the lock of the object, to change it where `changes` is not 0
-/// and to read it otherwise: 1 when it is taken. It is not where the
-/// object is being changed, or is being read and is to be changed.
+/// and to read it otherwise: 1 once it is taken. A lock that another
+/// thread holds is waited for. One that this thread holds in a way that
+/// cannot be shared is not taken: 0.
 ///
 /// # Safety
 ///
@@ -215,13 +228,27 @@ pub unsafe extern "C" fn jolt_weak_deref(block: *mut u8) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shared_lock(block: *mut u8, changes: u8) -> u8 {
     // SAFETY: the caller promises a live block.
-    let held = unsafe { header(block) };
-    match (changes != 0, held.lock) {
-        (true, 0) => held.lock = -1,
-        (false, readers) if readers >= 0 => held.lock = readers + 1,
-        _ => return 0,
+    let lock = &unsafe { header(block) }.lock;
+    let mine = HELD.with_borrow(|held| held.contains(&(block as usize)));
+    loop {
+        let known = lock.load(Ordering::Relaxed);
+        let wanted = match (changes != 0, known) {
+            (true, 0) => -1,
+            (false, readers) if readers >= 0 => readers + 1,
+            _ if mine => return 0,
+            _ => {
+                thread::yield_now();
+                continue;
+            }
+        };
+        if lock
+            .compare_exchange_weak(known, wanted, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+        {
+            HELD.with_borrow_mut(|held| held.push(block as usize));
+            return 1;
+        }
     }
-    1
 }
 
 /// Gives back the lock that [`jolt_shared_lock`] took with the same
@@ -230,12 +257,21 @@ pub unsafe extern "C" fn jolt_shared_lock(block: *mut u8, changes: u8) -> u8 {
 /// # Safety
 ///
 /// `block` must be a block whose object has a handle and whose lock was
-/// taken that way.
+/// taken that way by this thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_shared_unlock(block: *mut u8, changes: u8) {
     // SAFETY: the caller promises a live block.
-    let held = unsafe { header(block) };
-    held.lock = if changes != 0 { 0 } else { held.lock - 1 };
+    let lock = &unsafe { header(block) }.lock;
+    if changes != 0 {
+        lock.store(0, Ordering::Release);
+    } else {
+        lock.fetch_sub(1, Ordering::Release);
+    }
+    HELD.with_borrow_mut(|held| {
+        if let Some(at) = held.iter().rposition(|&taken| taken == block as usize) {
+            held.remove(at);
+        }
+    });
 }
 
 #[cfg(test)]

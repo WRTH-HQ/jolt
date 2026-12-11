@@ -18,9 +18,11 @@ use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::process;
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering, fence};
 
 use super::{
-    BUG, CODE, Header, Kind, State, header, jolt_task_finished, jolt_task_free, jolt_task_room,
+    BUG, CODE, Header, Kind, State, Tasks, finished_in, header, jolt_task_free, jolt_task_room,
+    lock, runtime_task,
 };
 use crate::memory;
 
@@ -34,9 +36,11 @@ type Unreceived = unsafe extern "C" fn(*const u8, *mut u8) -> u8;
 /// Lets go of the value at the address.
 type LetGo = unsafe extern "C" fn(*mut u8);
 
+/// A channel. What it holds is changed under the scheduler's lock, and
+/// how many hold it is counted without: a handle is let go of anywhere.
 struct Channel {
-    /// How many handles and waiting tasks hold the channel.
-    count: usize,
+    /// How many handles and tasks hold the channel.
+    count: AtomicUsize,
     capacity: usize,
     /// How many bytes one value takes.
     element: usize,
@@ -90,15 +94,9 @@ unsafe fn task_of(kind: Kind, channel: *mut Channel, value_size: usize) -> *mut 
     // SAFETY: the room holds the code's two addresses, a header, the
     // value and what the task keeps.
     unsafe {
-        task.cast::<[usize; 2]>().write([0, 0]);
-        task.add(CODE).cast::<Header>().write(Header {
-            state: State::Going,
-            waiter: ptr::null_mut(),
-            kind,
-            due: kept_at as u64,
-        });
+        runtime_task(task, kind, kept_at as u64);
         task.add(kept_at).cast::<Waits>().write(Waits { channel });
-        (*channel).count += 1;
+        (*channel).count.fetch_add(1, Ordering::Relaxed);
     }
     task
 }
@@ -119,7 +117,7 @@ pub extern "C" fn jolt_channel_new(
 ) -> *mut u8 {
     memory::made();
     let channel = Channel {
-        count: 1,
+        count: AtomicUsize::new(1),
         capacity: capacity.max(1),
         element,
         is_closed: false,
@@ -142,8 +140,8 @@ pub extern "C" fn jolt_channel_new(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_channel_retain(channel: *mut u8) {
     // SAFETY: the caller promises a live channel or none.
-    if let Some(channel) = unsafe { channel.cast::<Channel>().as_mut() } {
-        channel.count += 1;
+    if let Some(channel) = unsafe { channel.cast::<Channel>().as_ref() } {
+        channel.count.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -158,13 +156,13 @@ pub unsafe extern "C" fn jolt_channel_retain(channel: *mut u8) {
 pub unsafe extern "C" fn jolt_channel_release(channel: *mut u8) {
     let channel = channel.cast::<Channel>();
     // SAFETY: the caller promises a live channel or none.
-    let Some(held) = (unsafe { channel.as_mut() }) else {
+    let Some(held) = (unsafe { channel.as_ref() }) else {
         return;
     };
-    held.count -= 1;
-    if held.count > 0 {
+    if held.count.fetch_sub(1, Ordering::Release) != 1 {
         return;
     }
+    fence(Ordering::Acquire);
     // SAFETY: nothing holds the channel any more, and it came from a box.
     let mut freed = unsafe { Box::from_raw(channel) };
     if let Some(let_go) = freed.let_go {
@@ -183,6 +181,7 @@ pub unsafe extern "C" fn jolt_channel_release(channel: *mut u8) {
 /// `channel` must be a channel that has not been freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_channel_closed(channel: *mut u8) -> u8 {
+    let _tasks = lock();
     // SAFETY: the caller promises a live channel.
     u8::from(unsafe { &*channel.cast::<Channel>() }.is_closed)
 }
@@ -200,11 +199,12 @@ pub unsafe extern "C" fn jolt_channel_send(channel: *mut u8, sent: *const u8) ->
     let channel = channel.cast::<Channel>();
     // SAFETY: the caller promises a live channel and a value for it.
     unsafe {
+        let mut tasks = lock();
         let held = &mut *channel;
         let task = task_of(Kind::Send, channel, held.element);
         if let Some(receiver) = held.receivers.pop_front() {
             (held.received)(sent, value(receiver));
-            jolt_task_finished(receiver);
+            finished_in(&mut tasks, receiver);
             header(task).state = State::Done;
         } else if held.queue.len() < held.capacity {
             let bytes = std::slice::from_raw_parts(sent, held.element);
@@ -230,12 +230,13 @@ pub unsafe extern "C" fn jolt_channel_receive(channel: *mut u8, value_size: usiz
     let channel = channel.cast::<Channel>();
     // SAFETY: the caller promises a live channel.
     unsafe {
+        let mut tasks = lock();
         let held = &mut *channel;
         let task = task_of(Kind::Receive, channel, value_size);
         if let Some(sent) = held.queue.pop_front() {
             (held.received)(sent.as_ptr(), value(task));
             header(task).state = State::Done;
-            room_made(held);
+            room_made(&mut tasks, held);
         } else if held.is_closed {
             (held.ended)(value(task));
             header(task).state = State::Done;
@@ -251,8 +252,9 @@ pub unsafe extern "C" fn jolt_channel_receive(channel: *mut u8, value_size: usiz
 ///
 /// # Safety
 ///
-/// Every task in the line of `channel` must be live.
-unsafe fn room_made(channel: &mut Channel) {
+/// Every task in the line of `channel` must be live, and `tasks` the
+/// locked scheduler.
+unsafe fn room_made(tasks: &mut Tasks, channel: &mut Channel) {
     if channel.queue.len() >= channel.capacity {
         return;
     }
@@ -263,7 +265,7 @@ unsafe fn room_made(channel: &mut Channel) {
     unsafe {
         let bytes = std::slice::from_raw_parts(value(sender), channel.element);
         channel.queue.push_back(bytes.into());
-        jolt_task_finished(sender);
+        finished_in(tasks, sender);
     }
 }
 
@@ -272,8 +274,9 @@ unsafe fn room_made(channel: &mut Channel) {
 ///
 /// # Safety
 ///
-/// Every task in the line of `channel` must be live.
-unsafe fn value_ready(channel: &mut Channel) {
+/// Every task in the line of `channel` must be live, and `tasks` the
+/// locked scheduler.
+unsafe fn value_ready(tasks: &mut Tasks, channel: &mut Channel) {
     if channel.queue.is_empty() {
         return;
     }
@@ -284,8 +287,8 @@ unsafe fn value_ready(channel: &mut Channel) {
     // SAFETY: a task in the line has not been freed.
     unsafe {
         (channel.received)(sent.as_ptr(), value(receiver));
-        jolt_task_finished(receiver);
-        room_made(channel);
+        finished_in(tasks, receiver);
+        room_made(tasks, channel);
     }
 }
 
@@ -300,10 +303,11 @@ unsafe fn value_ready(channel: &mut Channel) {
 pub unsafe extern "C" fn jolt_channel_close(channel: *mut u8) {
     // SAFETY: the caller promises a live channel.
     unsafe {
+        let mut tasks = lock();
         let held = &mut *channel.cast::<Channel>();
         held.is_closed = true;
         if !held.senders.is_empty() {
-            let _ = io::stdout().flush();
+            crate::console::stopping();
             let message = "bug[closed-channel]: a task was waiting to send on a channel that \
                            was closed\n";
             let _ = io::stderr().write_all(message.as_bytes());
@@ -311,7 +315,7 @@ pub unsafe extern "C" fn jolt_channel_close(channel: *mut u8) {
         }
         while let Some(receiver) = held.receivers.pop_front() {
             (held.ended)(value(receiver));
-            jolt_task_finished(receiver);
+            finished_in(&mut tasks, receiver);
         }
     }
 }
@@ -327,25 +331,32 @@ pub unsafe extern "C" fn jolt_channel_close(channel: *mut u8) {
 /// it again.
 pub(super) unsafe fn release(task: *mut u8) {
     // SAFETY: the caller promises a live task, which holds its channel.
+    // A task of a channel is never run, so it is not waited for.
     unsafe {
+        let mut tasks = lock();
         let channel = waits(task).channel;
         let held = &mut *channel;
+        let mut unsent = None;
         match (header(task).state, header(task).kind) {
             (State::Going, kind) => {
                 held.senders.retain(|&waiting| waiting != task);
                 held.receivers.retain(|&waiting| waiting != task);
-                if let (Kind::Send, Some(let_go)) = (kind, held.let_go) {
-                    let_go(value(task));
+                if kind == Kind::Send {
+                    unsent = held.let_go;
                 }
             }
             (State::Done, Kind::Receive) => {
                 let mut back = vec![0_u8; held.element].into_boxed_slice();
                 if (held.unreceived)(value(task), back.as_mut_ptr()) != 0 {
                     held.queue.push_front(back);
-                    value_ready(held);
+                    value_ready(&mut tasks, held);
                 }
             }
             _ => {}
+        }
+        drop(tasks);
+        if let Some(let_go) = unsent {
+            let_go(value(task));
         }
         jolt_channel_release(channel.cast());
         jolt_task_free(task);

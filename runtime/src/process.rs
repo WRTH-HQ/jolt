@@ -3,7 +3,6 @@
 // projects #the-program-entry
 
 use std::env;
-use std::io::{self, Write};
 use std::process;
 
 use crate::string::{self, JoltString, text};
@@ -45,7 +44,7 @@ pub unsafe extern "C" fn jolt_os_variable(name: *const u8, length: usize, result
 /// Ends the program at once with `code` as its exit code.
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_os_exit(code: f64) -> ! {
-    let _ = io::stdout().flush();
+    crate::console::stopping();
     let code = if code.is_nan() { 0 } else { code as i32 };
     process::exit(code)
 }
