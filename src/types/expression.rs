@@ -331,6 +331,11 @@ impl Checker<'_> {
         {
             return self.shared_made(body, id, type_args, args, expected);
         }
+        if self.names.definition(*callee) == Some(Definition::Global(Global::Library))
+            && matches!(self.tree.expr(*callee), Expr::Name(name) if self.tree.text(*name) == "TaskGroup")
+        {
+            return self.task_group_made(body, id, args);
+        }
 
         // objects #generics
         let generic = match self.names.definition(*callee) {
@@ -765,6 +770,7 @@ impl Checker<'_> {
             | Type::Channel(_)
             | Type::Shared(_)
             | Type::Weak(_)
+            | Type::TaskGroup
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -1415,6 +1421,9 @@ impl Checker<'_> {
                 None if self.is_channel(*object) => {
                     let method = self.channel_method_call(body, id, (*object, *name), callee, args);
                     method.unwrap_or(Type::Error)
+                }
+                None if self.is_task_group(*object) => {
+                    self.task_group_method_call(body, id, (*object, *name), callee, args)
                 }
                 None if self.is_shared(*object) => {
                     let method = self.shared_method_call(body, id, (*object, *name), callee, args);

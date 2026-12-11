@@ -32,12 +32,14 @@ use crate::memory;
 
 mod channel;
 mod group;
+mod set;
 
 pub use channel::{
     jolt_channel_close, jolt_channel_closed, jolt_channel_new, jolt_channel_receive,
     jolt_channel_release, jolt_channel_retain, jolt_channel_send,
 };
 pub use group::jolt_tasks_group;
+pub use set::{jolt_taskset_add, jolt_taskset_join, jolt_taskset_new, jolt_taskset_release};
 
 /// What the compiled code keeps at the start of a coroutine's block.
 const CODE: usize = 2 * size_of::<usize>();
@@ -113,6 +115,10 @@ enum Kind {
     Send = 3,
     /// A value on its way out of a channel.
     Receive = 4,
+    /// A changing set of tasks, which is never done.
+    Set = 5,
+    /// What waits for a set of tasks to have no task left.
+    Join = 6,
 }
 
 /// What goes on with a coroutine, and what ends it early: the compiled
@@ -225,6 +231,7 @@ unsafe fn finished_in(tasks: &mut Tasks, task: *mut u8) {
         }
         match header(waiter).kind {
             Kind::Group => group::member_done(tasks, waiter),
+            Kind::Set => set::member_done(tasks, waiter),
             _ => queue(tasks, waiter),
         }
     }
@@ -436,6 +443,8 @@ pub unsafe extern "C" fn jolt_task_release(task: *mut u8) {
         match kind {
             Kind::Group => return group::release(task),
             Kind::Send | Kind::Receive => return channel::release(task),
+            Kind::Set => return set::jolt_taskset_release(task),
+            Kind::Join => return set::release_join(task),
             Kind::Timer | Kind::Coroutine => {}
         }
         let mut tasks = when_stopped(task);
@@ -508,6 +517,7 @@ fn work(until: *mut u8) {
             unsafe {
                 match kind {
                     Kind::Group => group::run(next),
+                    Kind::Set => set::run(next),
                     _ => {
                         let code = code.expect("the program gives its code before a task");
                         (code.resume)(next);

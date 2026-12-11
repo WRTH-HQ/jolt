@@ -90,6 +90,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         shareds: Shareds::default(),
         shared_calls: Vec::new(),
         promise_arrays_used: HashSet::new(),
+        task_groups_used: HashSet::new(),
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
         wanted_by: HashMap::new(),
@@ -171,6 +172,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
     checker.borrows_passed_for_result();
     checker.promise_arrays_kept_whole();
     checker.shared_results_owned();
+    checker.task_groups_kept_by_owner();
     checker.implements_checked();
     checker.cleanup_limits();
     for (call, function) in mem::take(&mut checker.calls_before_result) {
@@ -880,6 +882,11 @@ pub(super) struct Checker<'t> {
     /// used: where it is declared, grown or handed on to be waited for.
     // concurrency #tasks-cannot-outlive-their-owner
     pub promise_arrays_used: HashSet<ExprId>,
+    /// The expressions that give a task group where one may be used:
+    /// where its `const` is declared, and its owner's name in a call of
+    /// `add` or `join`.
+    // concurrency #keeping-a-changing-set-of-tasks
+    pub task_groups_used: HashSet<ExprId>,
     /// The calls that an `await` stands before.
     // concurrency #A
     pub awaited_calls: HashSet<ExprId>,

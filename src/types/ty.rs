@@ -61,6 +61,9 @@ pub enum Type {
     Shared(Shared),
     /// A handle to a shared object that does not keep it, `Weak<T>`.
     Weak(Shared),
+    /// A changing set of tasks that one owner keeps, `TaskGroup`.
+    // concurrency #keeping-a-changing-set-of-tasks
+    TaskGroup,
     /// The type of `null` where nothing says what else the place holds.
     Null,
     /// What a call gives when the function returns nothing.
@@ -100,6 +103,7 @@ impl Type {
             Self::Channel(_) => "a channel",
             Self::Shared(_) => "a shared object",
             Self::Weak(_) => "a weak handle",
+            Self::TaskGroup => "a `TaskGroup`",
             Self::Null => "`null`",
             Self::Void => "nothing",
             Self::Error => "unknown",

@@ -587,6 +587,13 @@ impl Checker<'_> {
         {
             self.promise_arrays_used.insert(init);
         }
+        // concurrency #keeping-a-changing-set-of-tasks
+        // A task group is owned by the `const` it is made for.
+        if let (Some(init), VariableKind::Const) = (declarator.init, kind)
+            && matches!(tree.expr(init), Expr::New { .. })
+        {
+            self.task_groups_used.insert(init);
+        }
         let ty = match (written, declarator.init) {
             (Some((expected, type_span)), Some(init)) => {
                 let fits = self.expect(body, init, expected, |described| {

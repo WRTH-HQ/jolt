@@ -33,6 +33,9 @@ impl<'ctx> Generator<'ctx, '_> {
             // concurrency #two-ways-for-tasks-to-exchange-data
             // A channel is counted by every handle to it.
             Type::Channel(_) | Type::Shared(_) | Type::Weak(_) => true,
+            // concurrency #keeping-a-changing-set-of-tasks
+            // A group is let go of by the one place that holds it.
+            Type::TaskGroup => true,
             Type::Object(object) => {
                 let mut fields = self.types.fields(object).iter();
                 fields.any(|field| self.holds_counted(field.ty))
@@ -94,6 +97,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Channel(_)
             | Type::Shared(_)
             | Type::Weak(_)
+            | Type::TaskGroup
             | Type::Array(_) => Some(self.llvm_type(ty).const_zero()),
             Type::String => Some(self.string_constant("")?),
             Type::Optional(_) => Some(self.null(ty)),
@@ -210,6 +214,13 @@ impl<'ctx> Generator<'ctx, '_> {
                     Count::OneFewer | Count::Ended => self.runtime.channel_release,
                 };
                 self.builder.build_call(change, &[value.into()], "")?;
+                Ok(())
+            }
+            Type::TaskGroup => {
+                if count != Count::OneMore {
+                    self.builder
+                        .build_call(self.runtime.taskset_release, &[value.into()], "")?;
+                }
                 Ok(())
             }
             Type::Shared(_) | Type::Weak(_) => {

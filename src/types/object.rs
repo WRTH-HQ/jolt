@@ -1448,6 +1448,7 @@ impl Checker<'_> {
             Type::Weak(shared) => {
                 format!("Weak<{}>", self.type_text(self.shareds.held(shared)))
             }
+            Type::TaskGroup => "TaskGroup".to_owned(),
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 inner if self.outcomes.of(inner).is_some() => format!("{}?", self.type_text(inner)),
                 Type::Union(union) => self.union_or_null_text(union),

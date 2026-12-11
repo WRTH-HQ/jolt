@@ -26,6 +26,7 @@ mod spawn;
 mod statement;
 mod string;
 mod task;
+mod task_group;
 mod together;
 mod union;
 mod view;

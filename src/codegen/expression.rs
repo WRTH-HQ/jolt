@@ -68,6 +68,7 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::New { args, .. } if matches!(self.types.of(id), Type::Shared(_)) => {
                 self.shared_made(id, args)?
             }
+            Expr::New { .. } if self.types.of(id) == Type::TaskGroup => self.task_group_made()?,
             Expr::New { args, .. } => self.new_object(id, args)?,
             Expr::Member { .. } if self.types.static_value(id).is_some() => {
                 let constant = self.types.static_value(id);
@@ -630,6 +631,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Channel(_)
             | Type::Shared(_)
             | Type::Weak(_)
+            | Type::TaskGroup
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {
@@ -830,6 +832,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 if matches!(self.types.of(*object), Type::Channel(_)) =>
             {
                 self.channel_method(id, *object, *name, args)
+            }
+            Expr::Member { object, name, .. } if self.types.of(*object) == Type::TaskGroup => {
+                self.task_group_method(*object, *name, args)
             }
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::Shared(_) | Type::Weak(_)) =>

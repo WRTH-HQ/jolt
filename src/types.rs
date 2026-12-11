@@ -29,6 +29,7 @@ mod shared;
 mod statement;
 mod string;
 mod string_set;
+mod task_group;
 mod ty;
 mod undecided;
 mod union;

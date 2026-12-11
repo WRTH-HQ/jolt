@@ -73,6 +73,8 @@ impl Checker<'_> {
                         return self.shared_type(id, false);
                     }
                     GlobalType::Library if text == "Weak" => return self.shared_type(id, true),
+                    // concurrency #keeping-a-changing-set-of-tasks
+                    GlobalType::Library if text == "TaskGroup" => Type::TaskGroup,
                     GlobalType::Never | GlobalType::Library => {
                         return self.unbuilt(span, &format!("`{text}`"));
                     }

@@ -157,6 +157,10 @@ pub(super) struct Runtime<'ctx> {
     pub weak_retain: FunctionValue<'ctx>,
     pub weak_release: FunctionValue<'ctx>,
     pub weak_deref: FunctionValue<'ctx>,
+    pub taskset_new: FunctionValue<'ctx>,
+    pub taskset_add: FunctionValue<'ctx>,
+    pub taskset_join: FunctionValue<'ctx>,
+    pub taskset_release: FunctionValue<'ctx>,
     pub tasks_run: FunctionValue<'ctx>,
     pub hash_integer: FunctionValue<'ctx>,
     pub hash_number: FunctionValue<'ctx>,
@@ -671,6 +675,19 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 nothing.fn_type(&[pointer.into()], false),
             ),
             weak_deref: declare("jolt_weak_deref", pointer.fn_type(&[pointer.into()], false)),
+            taskset_new: declare("jolt_taskset_new", pointer.fn_type(&[], false)),
+            taskset_add: declare(
+                "jolt_taskset_add",
+                nothing.fn_type(&[pointer.into(), pointer.into()], false),
+            ),
+            taskset_join: declare(
+                "jolt_taskset_join",
+                pointer.fn_type(&[pointer.into()], false),
+            ),
+            taskset_release: declare(
+                "jolt_taskset_release",
+                nothing.fn_type(&[pointer.into()], false),
+            ),
             tasks_group: declare(
                 "jolt_tasks_group",
                 pointer.fn_type(
@@ -966,9 +983,11 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::Null => self.context.bool_type().into(),
             // concurrency #starting-tasks
             // A promise is the address of the block of its task.
-            Type::Promise(_) | Type::Channel(_) | Type::Shared(_) | Type::Weak(_) => {
-                self.context.ptr_type(AddressSpace::default()).into()
-            }
+            Type::Promise(_)
+            | Type::Channel(_)
+            | Type::Shared(_)
+            | Type::Weak(_)
+            | Type::TaskGroup => self.context.ptr_type(AddressSpace::default()).into(),
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }
