@@ -369,7 +369,8 @@ FAIL rejects text
 | `std/mem`      | `Ptr`, allocators (`unsafe` packages only)                 |
 
 `std/fs` reads and writes a file whole, as text, and waits for the system
-while it does: its functions are called with no `await`.
+while it does: its functions are called with no `await`. Of `std/time`,
+`sleep` is built.
 
 ```ts
 import { readText, writeText, exists, IoError } from "std/fs";

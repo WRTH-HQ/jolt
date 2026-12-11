@@ -1,8 +1,12 @@
 # Concurrency in Jolt
 
-Status: design sketch. The compiler checks `async` functions, `spawn`,
-`Promise<T>` and `await` against the rules below, and nothing runs a task
-yet: see
+Status: partly built. A program with `async` functions is built and
+run: a call starts a task, `await` waits for it, a promise is named,
+passed and returned, and letting go of one ends its task. Tasks run on
+the thread the program started on for now, one at a time. `spawn`, the
+functions of `Promise`, `Channel`, `Shared`, `TaskGroup` and tasks on
+every core are not built: the compiler checks the first against the rules
+below and does not run it. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -61,6 +65,38 @@ async function quadruple(n: number): Promise<number> {
 
 A closure can be `async` as well: `const job = async () => { ... }`. A call
 of it by its name starts a task as a call of an `async` function does.
+
+- **A task is one block of memory, and has no stack of its own.** The
+  block holds the variables of the `async` function between the places
+  it waits at. Starting a task makes that block, and that is all
+  starting one allocates; the block is freed when the promise is waited
+  for or let go of. So a task costs what its variables take, and a
+  program starts them by the thousand.
+- **A call runs the function up to the first place it waits at**, on the
+  task that called it, and returns the promise there. An `async`
+  function that never waits has run to its end when the call returns.
+- **`await` on a promise whose task is done takes the value at once.**
+  Otherwise the task that waits stops, other tasks go on, and it goes on
+  once the value is there, after the tasks that were ready before it.
+- **`sleep(milliseconds)` from `std/time` gives a promise that is done
+  once that time has passed.** `await sleep(0)` lets every task that is
+  ready have its turn first.
+
+```ts
+import { sleep } from "std/time";
+
+async function report(name: string, wait: number): Promise<string> {
+  console.log(name, "starts");          // runs as soon as `report` is called
+  await sleep(wait);
+  return `${name} is done`;
+}
+
+async function main() {
+  const slow = report("slow", 20);      // prints "slow starts", then goes on here
+  console.log(await report("quick", 1));
+  console.log(await slow);
+}
+```
 
 What a task gives is delivered after its call has ended, so it is never a
 borrow. A parameter that an `async` function returns moves into the
@@ -265,7 +301,11 @@ promise has one owner, as an object has: `const b = a` is a second name for
 it, and a function that awaits a promise it is passed takes it over.
 
 - **Dropping a promise cancels its task.** Everything the task owned is
-  freed and disposed: sockets closed, files closed, memory returned.
+  freed and disposed: sockets closed, files closed, memory returned. The
+  task ends at the `await` it is waiting at, as if it returned there: the
+  promise it waits for is let go of first, which ends that task the same
+  way, then what the expression around the `await` had worked out, then
+  its variables, the last one declared first.
 - **A promise must be used.** Calling an async function and doing nothing
   with the promise is a compile error. So is giving it a name and then
   neither awaiting it, returning it nor storing it on every path. The same
@@ -403,7 +443,9 @@ What the compiler and runtime guarantee here:
 
 Neither of these is a memory bug, and Go and Rust do not prevent them either.
 
-- **Deadlock.** Two tasks each waiting on the other will hang. Because
+- **Deadlock.** Two tasks each waiting on the other never go on. When
+  every task of the program waits and no timer is left to wake one, the
+  program stops with the bug `stuck`. Because
   cancelling waits, dropping a promise inside `update` hangs if that task is
   itself waiting for the same lock. Calling `update` or `read` on a handle
   from inside its own `update` is detected and stops the program.

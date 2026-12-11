@@ -1037,7 +1037,10 @@ total(numbers);                              // 15: an array is given as a view 
   element is the compile error `moved-out-of-borrow`, whose help offers
   `.clone()`. So is a view given where a `T[]` is asked for: returned
   from a function whose result is a `T[]`, or passed to a parameter that
-  is one. `View<T>` is written as the type of a parameter, of a `const`
+  is one, and a view passed to a
+  [task that goes on without its caller](concurrency.md#starting-tasks):
+  with `await` before the call the task borrows the view. `View<T>` is
+  written as the type of a parameter, of a `const`
   or of a result, and anywhere else is the same error.
 - **A function gives back a view of what it was passed.** Its result
   type is written `View<T>`, and each `return` gives a view of a
