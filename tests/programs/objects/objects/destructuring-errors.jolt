@@ -1,0 +1,81 @@
+// objects #objects: destructuring type errors
+
+class Handle {
+  public id: number;
+
+  constructor(id: number) {
+    this.id = id;
+  }
+
+  [Symbol.dispose](): void {
+    console.log(this.id);
+  }
+}
+
+class Secret {
+  private pin: number;
+  public name: string;
+
+  constructor(pin: number, name: string) {
+    this.pin = pin;
+    this.name = name;
+  }
+}
+
+function caseObjectDestructureNonObject() {
+  const n = 1;
+  // error: invalid-operand
+  const { x } = n;
+  console.log(x);
+}
+
+function caseArrayDestructureNonArray() {
+  const n = 1;
+  // error: invalid-operand
+  const [x] = n;
+  console.log(x);
+}
+
+function caseUnknownField() {
+  const p = { x: 1, y: 2 };
+  // error: unknown-member
+  const { z } = p;
+  console.log(z);
+}
+
+function caseDuplicateField() {
+  const p = { x: 1, y: 2 };
+  // error: duplicate-field
+  const { x: a, x: b } = p;
+  console.log(a, b);
+}
+
+function caseDefaultOnNonOptional() {
+  const p = { x: 1, y: 2 };
+  // error: never-null
+  const { x = 0 } = p;
+  console.log(x);
+}
+
+function casePrivateField() {
+  const s = new Secret(1234, "ada");
+  // error: private-member
+  const { pin } = s;
+  console.log(pin);
+}
+
+function caseCleanupRest() {
+  const h = new Handle(1);
+  // error: invalid-operand
+  const { ...rest } = h;
+  console.log(rest);
+}
+
+function casePrivateRest() {
+  const s = new Secret(1234, "ada");
+  // error: private-member
+  const { name, ...rest } = s;
+  console.log(name, rest);
+}
+
+function main() {}

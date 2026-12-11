@@ -1,0 +1,8 @@
+// objects #objects: array destructuring past the end stops the program
+
+function main() {
+  const nums = [1];
+  // stops: index-out-of-range
+  const [a, b] = nums;
+  console.log(a, b);
+}

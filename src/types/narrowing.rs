@@ -931,8 +931,11 @@ impl Checker<'_> {
             }
             Stmt::Item(item) => {
                 if let ItemKind::Variable { declarators, .. } = &item.kind {
-                    for init in declarators.iter().filter_map(|declarator| declarator.init) {
-                        self.changes_in_expr(init, changes);
+                    for declarator in declarators {
+                        if let Some(init) = declarator.init {
+                            self.changes_in_expr(init, changes);
+                        }
+                        self.changes_in_pattern(declarator.pattern, changes);
                     }
                 }
             }
@@ -983,6 +986,35 @@ impl Checker<'_> {
             Stmt::Return(value) => {
                 if let Some(value) = value {
                     self.changes_in_expr(*value, changes);
+                }
+            }
+        }
+    }
+
+    fn changes_in_pattern(&self, pattern: crate::syntax::PatternId, changes: &mut Changes) {
+        match self.tree.pattern(pattern) {
+            crate::syntax::Pattern::Error
+            | crate::syntax::Pattern::This
+            | crate::syntax::Pattern::Name(_) => {}
+            crate::syntax::Pattern::Object { fields, .. } => {
+                for field in fields {
+                    if let Some(default) = field.default {
+                        self.changes_in_expr(default, changes);
+                    }
+                    if let Some(sub) = field.value {
+                        self.changes_in_pattern(sub, changes);
+                    }
+                }
+            }
+            crate::syntax::Pattern::Array { elements, rest } => {
+                for elem in elements.iter().flatten() {
+                    if let Some(default) = elem.default {
+                        self.changes_in_expr(default, changes);
+                    }
+                    self.changes_in_pattern(elem.pattern, changes);
+                }
+                if let Some(rest) = rest {
+                    self.changes_in_pattern(*rest, changes);
                 }
             }
         }

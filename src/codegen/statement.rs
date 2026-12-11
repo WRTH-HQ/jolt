@@ -200,6 +200,15 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     fn declarator(&mut self, declarator: &Declarator) -> Built<()> {
+        if !matches!(
+            self.tree.pattern(declarator.pattern),
+            crate::syntax::Pattern::Name(_)
+        ) {
+            let init = declarator
+                .init
+                .expect("the checker requires an initializer for destructuring");
+            return self.destructured_declarator(declarator.pattern, init);
+        }
         let variable = self.names.binding(declarator.pattern);
         let variable = variable.expect("the checker accepts only named variables");
         // A closure is a function of its own, and its name holds nothing.

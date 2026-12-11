@@ -225,6 +225,7 @@ pub struct Names {
     uses: HashMap<ExprId, Definition>,
     type_uses: HashMap<TypeId, TypeDefinition>,
     bindings: HashMap<PatternId, VariableId>,
+    name_bindings: HashMap<(PatternId, Span), VariableId>,
     results: HashMap<ExprId, VariableId>,
     closures: HashMap<VariableId, FunctionId>,
     local: Vec<FunctionId>,
@@ -274,6 +275,11 @@ impl Names {
     /// The variable a name pattern declares.
     pub fn binding(&self, pattern: PatternId) -> Option<VariableId> {
         self.bindings.get(&pattern).copied()
+    }
+
+    /// The variable a shorthand field or rest name in an object pattern declares.
+    pub fn name_binding(&self, pattern: PatternId, name: Name) -> Option<VariableId> {
+        self.name_bindings.get(&(pattern, name.span)).copied()
     }
 
     /// The variable that stands for the result of the call `call`, when
@@ -857,6 +863,10 @@ impl Names {
 
     pub(super) fn bind(&mut self, pattern: PatternId, variable: VariableId) {
         self.bindings.insert(pattern, variable);
+    }
+
+    pub(super) fn bind_name(&mut self, pattern: PatternId, name: Name, variable: VariableId) {
+        self.name_bindings.insert((pattern, name.span), variable);
     }
 
     pub(super) fn record(&mut self, expr: ExprId, definition: Definition) {

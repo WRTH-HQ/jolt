@@ -484,8 +484,6 @@ impl<'ctx> Generator<'ctx, '_> {
         let (_, element) = self.element(self.types.of(iterable));
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let size = self.size_type;
-        let variable = self.names.binding(pattern);
-        let variable = variable.expect("the checker accepts only a named loop variable");
         let (place, temporary) = self.object_place(iterable)?;
         // The loop holds an array that has no other place, and a `return`
         // in the body lets go of it as the end of the loop does.
@@ -527,7 +525,7 @@ impl<'ctx> Generator<'ctx, '_> {
             self.builder
                 .build_gep(llvm, elements.into_pointer_value(), &[index], "element")?
         };
-        self.element_named(variable, current, element)?;
+        self.bind_pattern_from_place(pattern, current, element)?;
         self.stmt(body)?;
         self.leave()?;
         self.breakables.pop();

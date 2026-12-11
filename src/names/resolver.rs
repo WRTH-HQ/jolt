@@ -370,6 +370,22 @@ impl Resolver<'_> {
         self.declare(name, Definition::Variable(variable), declared);
     }
 
+    fn declare_pattern_name(
+        &mut self,
+        pattern: PatternId,
+        name: Name,
+        is_const: bool,
+        declared: bool,
+    ) {
+        let variable = self.names.add_variable(Variable {
+            name,
+            is_const,
+            is_result: false,
+        });
+        self.names.bind_name(pattern, name, variable);
+        self.declare(name, Definition::Variable(variable), declared);
+    }
+
     fn declare_pattern(&mut self, pattern: PatternId, is_const: bool, declared: bool) {
         match self.tree.pattern(pattern) {
             Pattern::Error | Pattern::This => {}
@@ -386,11 +402,11 @@ impl Resolver<'_> {
                 for field in fields {
                     match field.value {
                         Some(value) => self.declare_pattern(value, is_const, declared),
-                        None => self.declare_variable(field.key, is_const, declared),
+                        None => self.declare_pattern_name(pattern, field.key, is_const, declared),
                     }
                 }
                 if let Some(rest) = rest {
-                    self.declare_variable(*rest, is_const, declared);
+                    self.declare_pattern_name(pattern, *rest, is_const, declared);
                 }
             }
             Pattern::Array { elements, rest } => {

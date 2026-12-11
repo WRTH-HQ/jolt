@@ -722,8 +722,7 @@ impl Checker<'_> {
                 }
             }
             _ => {
-                let span = self.tree.pattern_span(pattern);
-                self.unbuilt(span, "a loop variable that takes an element apart");
+                self.check_pattern(body, pattern, element, false);
             }
         }
     }

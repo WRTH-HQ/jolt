@@ -20,6 +20,7 @@ mod math;
 mod number;
 mod object;
 mod optional;
+mod pattern;
 mod scope;
 mod shared;
 mod spawn;

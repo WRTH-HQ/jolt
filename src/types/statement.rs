@@ -523,7 +523,7 @@ impl Checker<'_> {
         let tree = self.tree;
         let span = tree.pattern_span(declarator.pattern);
         let Pattern::Name(name) = tree.pattern(declarator.pattern) else {
-            self.unbuilt(span, "declarations that take a value apart");
+            self.destructured_declaration(body, kind, declarator);
             return;
         };
         let name = tree.text(name.symbol);

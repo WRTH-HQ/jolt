@@ -225,8 +225,6 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<()> {
         let (_, element) = self.element(self.types.of(iterable));
         let size = self.size_type;
-        let variable = self.names.binding(pattern);
-        let variable = variable.expect("the checker accepts only a named loop variable");
         self.enter();
         let picked = self.types.effects().get(&iterable);
         let picked = picked.and_then(|effect| effect.picked);
@@ -268,16 +266,7 @@ impl<'ctx> Generator<'ctx, '_> {
             self.builder.build_conditional_branch(picked, taken, step)?;
             self.builder.position_at_end(taken);
         }
-        if self.ownership.borrows(variable) {
-            self.variables.insert(variable, current);
-        } else {
-            let value = self.builder.build_load(llvm, current, "value")?;
-            self.retain(value, element)?;
-            let own = self.room(element)?;
-            self.builder.build_store(own, value)?;
-            self.variables.insert(variable, own);
-            self.own(own, element);
-        }
+        self.bind_pattern_from_place(pattern, current, element)?;
         self.stmt(body)?;
         self.leave()?;
         self.breakables.pop();

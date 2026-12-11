@@ -88,13 +88,13 @@ struct Shape {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Listed {
+pub(super) enum Listed {
     Type(u32),
     Object(u32),
 }
 
 impl Objects {
-    fn intern(&mut self, fields: Vec<Field>, listed: Listed) -> Object {
+    pub(super) fn intern(&mut self, fields: Vec<Field>, listed: Listed) -> Object {
         let mut sorted = fields.clone();
         sorted.sort_by_key(|field| field.name);
         if let Some(&object) = self.by_fields.get(&sorted) {
@@ -337,7 +337,7 @@ impl Checker<'_> {
         known.then_some((fields, start))
     }
 
-    fn duplicate_field(&mut self, name: Name, first: Span) {
+    pub(super) fn duplicate_field(&mut self, name: Name, first: Span) {
         let text = self.tree.text(name.symbol);
         self.diagnostics.push(
             Diagnostic::new(
@@ -972,7 +972,7 @@ impl Checker<'_> {
         field
     }
 
-    fn no_such_field(&mut self, object: Object, name: Name) {
+    pub(super) fn no_such_field(&mut self, object: Object, name: Name) {
         let text = self.tree.text(name.symbol);
         let described = self.described(Type::Object(object));
         let mut diagnostic = Diagnostic::new(

@@ -23,6 +23,7 @@ mod narrowing;
 mod number;
 mod object;
 mod optional;
+mod pattern;
 mod promise;
 mod result;
 mod shared;

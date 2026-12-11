@@ -1,0 +1,52 @@
+// ownership #2: destructuring ownership and borrow checks
+
+type User = { name: string; age: number };
+type Order = { id: number; tags: string[] };
+
+function caseObjectRestUsedAfterMove() {
+  const order: Order = { id: 1, tags: ["a"] };
+  const { id, ...rest } = order;
+  console.log(id, rest);
+  // error: used-after-move
+  console.log(order.id);
+}
+
+function caseArrayRestUsedAfterMove() {
+  const users: User[] = [{ name: "ada", age: 36 }, { name: "bob", age: 41 }];
+  const [first, ...rest] = users;
+  console.log(first.name, rest.length);
+  // error: used-after-move
+  console.log(users.length);
+}
+
+function caseLetMovesObject() {
+  const order: Order = { id: 1, tags: ["a"] };
+  let { tags } = order;
+  console.log(tags);
+  // error: used-after-move
+  console.log(order.id);
+}
+
+function caseBorrowConflictObject() {
+  const order: Order = { id: 1, tags: ["a"] };
+  const { tags } = order;
+  // error: borrowed-while-changed
+  order.tags.push("b");
+  console.log(tags);
+}
+
+function caseBorrowConflictArray() {
+  const users: User[] = [{ name: "ada", age: 36 }];
+  const [first] = users;
+  // error: borrowed-while-changed
+  users.push({ name: "bob", age: 41 });
+  console.log(first.name);
+}
+
+function caseMovedOutOfBorrow(mut order: Order) {
+  // error: moved-out-of-borrow
+  const { id, ...rest } = order;
+  console.log(id, rest);
+}
+
+function main() {}

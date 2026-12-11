@@ -1,0 +1,131 @@
+// objects #objects: object and array destructuring
+
+type Point = { x: number; y: number };
+type User = { name: string; age: number; nick: string? };
+type Address = { city: string; zip: number };
+type Profile = { id: number; user: User; address: Address };
+type Order = { id: number; tags: string[]; note: string };
+
+function makeUser(n: number): User {
+  return { name: "user-" + n, age: 20 + n, nick: null };
+}
+
+function makeOrder(id: number): Order {
+  return { id, tags: ["a-" + id, "b-" + id], note: "note-" + id };
+}
+
+function fallback(label: string): string {
+  console.log("fallback", label);
+  return "anon-" + label;
+}
+
+function main() {
+  const user: User = { name: "ada", age: 36, nick: null };
+  const { name, age } = user;
+  // prints: ada 36 ada
+  console.log(name, age, user.name);
+
+  const { name: fullName, nick = fallback("1") } = user;
+  // prints: fallback 1
+  // prints: ada anon-1
+  console.log(fullName, nick);
+
+  const withNick: User = { name: "bob", age: 41, nick: "bobby" };
+  const { nick: presentNick = fallback("2") } = withNick;
+  // prints: bobby
+  console.log(presentNick);
+
+  const profile: Profile = {
+    id: 7,
+    user: { name: "cora", age: 29, nick: "c" },
+    address: { city: "Accra", zip: 233 },
+  };
+  const { user: { name: pname }, address: { city, zip } } = profile;
+  // prints: cora Accra 233
+  console.log(pname, city, zip);
+
+  const config = { host: "localhost", port: 8080, debug: true };
+  const { host, ...restConfig } = config;
+  // prints: localhost { port: 8080, debug: true } localhost
+  console.log(host, restConfig, config.host);
+
+  const order = makeOrder(1);
+  const { id, ...orderRest } = order;
+  // prints: 1 { tags: ["a-1", "b-1"], note: "note-1" }
+  console.log(id, orderRest);
+
+  const { name: onlyName } = makeUser(5);
+  // prints: user-5
+  console.log(onlyName);
+
+  const { x, y }: Point = { x: 3, y: 4 };
+  // prints: 3 4
+  console.log(x, y);
+
+  let { x: mx, y: my } = { x: 10, y: 20 };
+  mx += 5;
+  my += 5;
+  // prints: 15 25
+  console.log(mx, my);
+
+  const borrowedOrder = makeOrder(2);
+  const { tags } = borrowedOrder;
+  // prints: ["a-2", "b-2"]
+  console.log(tags);
+  // prints: 2
+  console.log(borrowedOrder.id);
+
+  const nums = [10, 20, 30, 40];
+  const [first, second] = nums;
+  // prints: 10 20 4
+  console.log(first, second, nums.length);
+
+  const [, skippedSecond, , fourth] = nums;
+  // prints: 20 40
+  console.log(skippedSecond, fourth);
+
+  const [head, ...tail] = nums;
+  // prints: 10 [20, 30, 40] 4
+  console.log(head, tail, nums.length);
+
+  const short = [7];
+  const [sa = 1, sb = 2, sc = 3] = short;
+  // prints: 7 2 3
+  console.log(sa, sb, sc);
+
+  const maybeNums: number?[] = [null, 99];
+  const [ma = 11, mb = 22, mc = 33] = maybeNums;
+  // prints: 11 99 33
+  console.log(ma, mb, mc);
+
+  const users: User[] = [makeUser(1), makeUser(2)];
+  const [u1, u2] = users;
+  // prints: user-1 user-2 2
+  console.log(u1.name, u2.name, users.length);
+
+  const [firstUser, ...otherUsers] = [makeUser(3), makeUser(4), makeUser(5)];
+  // prints: user-3 2
+  console.log(firstUser.name, otherUsers.length);
+
+  const matrix = [[1, 2], [3, 4]];
+  const [[m00, m01], row1] = matrix;
+  // prints: 1 2 [3, 4]
+  console.log(m00, m01, row1);
+
+  for (const { name: uname, age: uage } of users) {
+    console.log(uname, uage);
+  }
+  // prints: user-1 21
+  // prints: user-2 22
+
+  for (const { name: sname } of users.slice(0, 1)) {
+    // prints: slice user-1
+    console.log("slice", sname);
+  }
+
+  for (const [rx, ry] of matrix) {
+    console.log(rx + ry);
+  }
+  // prints: 3
+  // prints: 7
+}

@@ -4,7 +4,7 @@ use crate::names::{Definition, Names, Together, VariableId};
 use crate::path::Path;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, CatchHandler, Expr, ExprId, FunctionBody, FunctionId, ItemKind,
-    Pattern, PostfixOp, Property, Stmt, StmtId, Tree, Type, UnaryOp, VariableKind,
+    Pattern, PatternId, PostfixOp, Property, Stmt, StmtId, Tree, Type, UnaryOp, VariableKind,
 };
 
 use std::collections::HashSet;
@@ -167,10 +167,14 @@ impl Lowering<'_> {
                     return;
                 };
                 for declarator in declarators {
-                    let variable = self.names.binding(declarator.pattern);
                     let Some(init) = declarator.init else {
                         continue;
                     };
+                    if !matches!(self.tree.pattern(declarator.pattern), Pattern::Name(_)) {
+                        self.destructured(*kind, declarator.pattern, init);
+                        continue;
+                    }
+                    let variable = self.names.binding(declarator.pattern);
                     // A closure is where it is declared, and its name
                     // holds nothing.
                     if variable.is_some_and(|variable| self.names.closure(variable).is_some()) {
@@ -385,15 +389,14 @@ impl Lowering<'_> {
             } => {
                 // A `Map` is gone through with a name for the key and
                 // one for the value.
-                let variables: Vec<VariableId> = match self.tree.pattern(*pattern) {
-                    Pattern::Array { elements, .. } => {
-                        let named = elements.iter().flatten();
-                        named
-                            .filter_map(|element| self.names.binding(element.pattern))
-                            .collect()
-                    }
-                    _ => self.names.binding(*pattern).into_iter().collect(),
-                };
+                let is_simple_pair = matches!(
+                    self.tree.pattern(*pattern),
+                    Pattern::Array { elements, rest: None }
+                    if elements.len() == 2 && elements.iter().all(|elem| {
+                        matches!(elem, Some(e) if e.default.is_none() && matches!(self.tree.pattern(e.pattern), Pattern::Name(_)))
+                    })
+                );
+                let is_plain_name = matches!(self.tree.pattern(*pattern), Pattern::Name(_));
                 // concurrency #two-ways-for-tasks-to-exchange-data
                 // What a channel gives each round is the round's own, and
                 // no second name for anything.
@@ -420,23 +423,39 @@ impl Lowering<'_> {
                 if let Some((_, test)) = picked {
                     self.picks(test, *iterable, element.clone());
                 }
-                let parts = self.tree.entry_parts();
-                for (number, &name) in variables.iter().enumerate() {
-                    // The key and the value of an entry of a `Map` are
-                    // kept apart.
-                    let named = match (&borrowed, variables.len()) {
-                        (Some(collection), 2) => {
-                            let mut path = collection.clone();
-                            path.fields.push(parts[number]);
-                            Some(path)
+                let mut variables: Vec<VariableId> = Vec::new();
+                if is_plain_name || is_simple_pair {
+                    match self.tree.pattern(*pattern) {
+                        Pattern::Array { elements, .. } => {
+                            for elem in elements.iter().flatten() {
+                                variables.extend(self.names.binding(elem.pattern));
+                            }
                         }
-                        _ => element.clone(),
-                    };
-                    if let (VariableKind::Const, Some(path)) = (kind, named) {
-                        let at = *iterable;
-                        self.step(Step::Named { name, path, at });
+                        _ => variables.extend(self.names.binding(*pattern)),
                     }
-                    self.declared(name);
+                    let parts = self.tree.entry_parts();
+                    for (number, &name) in variables.iter().enumerate() {
+                        // The key and the value of an entry of a `Map` are
+                        // kept apart.
+                        let named = match (&borrowed, variables.len()) {
+                            (Some(collection), 2) => {
+                                let mut path = collection.clone();
+                                path.fields.push(parts[number]);
+                                Some(path)
+                            }
+                            _ => element.clone(),
+                        };
+                        if let (VariableKind::Const, Some(path)) = (kind, named) {
+                            let at = *iterable;
+                            self.step(Step::Named { name, path, at });
+                        }
+                        self.declared(name);
+                    }
+                } else {
+                    let base = (*kind == VariableKind::Const && !self.pattern_has_rest(*pattern))
+                        .then(|| element.clone())
+                        .flatten();
+                    self.bind_pattern_flow(*pattern, base, *iterable, &mut variables);
                 }
                 self.breakable(Some(turn_end), after, |lowering| lowering.stmt(*body));
                 self.goes_to(turn_end);
@@ -453,6 +472,114 @@ impl Lowering<'_> {
                 self.current = after;
             }
             Stmt::Error | Stmt::Empty | Stmt::Import(_) | Stmt::ExportList { .. } => {}
+        }
+    }
+
+    fn destructured(&mut self, kind: VariableKind, pattern: PatternId, init: ExprId) {
+        let takes = self.effects.get(&init).is_some_and(|effect| effect.takes);
+        let mut bound = Vec::new();
+        if takes {
+            self.taken(init, Taker::Object);
+            self.bind_pattern_flow(pattern, None, init, &mut bound);
+            return;
+        }
+        if kind == VariableKind::Const
+            && !self.pattern_has_rest(pattern)
+            && let Some(base) = self.path(init)
+        {
+            self.place(init);
+            self.bind_pattern_flow(pattern, Some(base), init, &mut bound);
+            return;
+        }
+        self.value(init);
+        self.bind_pattern_flow(pattern, None, init, &mut bound);
+    }
+
+    fn pattern_has_rest(&self, pattern: PatternId) -> bool {
+        match self.tree.pattern(pattern) {
+            Pattern::Error | Pattern::This | Pattern::Name(_) => false,
+            Pattern::Object { fields, rest } => {
+                rest.is_some()
+                    || fields
+                        .iter()
+                        .any(|field| field.value.is_some_and(|sub| self.pattern_has_rest(sub)))
+            }
+            Pattern::Array { elements, rest } => {
+                rest.is_some()
+                    || elements
+                        .iter()
+                        .flatten()
+                        .any(|elem| self.pattern_has_rest(elem.pattern))
+            }
+        }
+    }
+
+    fn bind_pattern_flow(
+        &mut self,
+        pattern: PatternId,
+        base: Option<Path>,
+        at: ExprId,
+        bound: &mut Vec<VariableId>,
+    ) {
+        match self.tree.pattern(pattern) {
+            Pattern::Error | Pattern::This => {}
+            Pattern::Name(_) => {
+                if let Some(name) = self.names.binding(pattern) {
+                    if let Some(path) = base {
+                        self.step(Step::Named { name, path, at });
+                    }
+                    self.declared(name);
+                    bound.push(name);
+                }
+            }
+            Pattern::Object { fields, rest } => {
+                for field in fields {
+                    let next_base = if let Some(default_expr) = field.default {
+                        self.taken(default_expr, Taker::Object);
+                        None
+                    } else {
+                        base.clone().map(|mut path| {
+                            path.fields.push(field.key.symbol);
+                            path
+                        })
+                    };
+                    match field.value {
+                        Some(sub) => self.bind_pattern_flow(sub, next_base, at, bound),
+                        None => {
+                            if let Some(name) = self.names.name_binding(pattern, field.key) {
+                                if let Some(path) = next_base {
+                                    self.step(Step::Named { name, path, at });
+                                }
+                                self.declared(name);
+                                bound.push(name);
+                            }
+                        }
+                    }
+                }
+                if let Some(rest_name) = rest
+                    && let Some(name) = self.names.name_binding(pattern, *rest_name)
+                {
+                    self.declared(name);
+                    bound.push(name);
+                }
+            }
+            Pattern::Array { elements, rest } => {
+                for elem in elements.iter().flatten() {
+                    let next_base = if let Some(default_expr) = elem.default {
+                        self.taken(default_expr, Taker::Object);
+                        None
+                    } else {
+                        base.clone().map(|mut path| {
+                            path.fields.push(self.tree.element());
+                            path
+                        })
+                    };
+                    self.bind_pattern_flow(elem.pattern, next_base, at, bound);
+                }
+                if let Some(rest_pattern) = rest {
+                    self.bind_pattern_flow(*rest_pattern, None, at, bound);
+                }
+            }
         }
     }
 
