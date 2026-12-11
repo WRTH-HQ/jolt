@@ -3,6 +3,17 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.13
+
+Comment noise across the compiler and runtime is trimmed to match the
+repository's comment rules: duplicate `// doc #rule` pointers within a
+file and trivial internal `///` restatements on private helpers and
+fields are removed, while all `pub` API docs, `# Safety` and `// SAFETY:`
+blocks, and non-obvious why/invariant comments stay.
+
+chore:
+- trim redundant internal and duplicate rule comments (69a0289)
+
 ## v0.5.12
 
 The test suite is parallelized and debloated: `tests/conformance.rs` runs
