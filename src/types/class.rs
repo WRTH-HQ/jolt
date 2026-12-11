@@ -1030,6 +1030,9 @@ impl Checker<'_> {
         let Some(Definition::Item(stmt)) = self.names.definition(object) else {
             return;
         };
+        if self.names.namespace(stmt).is_some() {
+            return;
+        }
         self.declared_type(stmt, self.tree.expr_span(object));
         let is_private = self
             .classes

@@ -13,8 +13,11 @@ impl Checker<'_> {
         let what = match self.tree.ty(id) {
             syntax::Type::Error => return Type::Error,
             syntax::Type::Name { path, args } => {
-                let [name] = path[..] else {
-                    return self.unbuilt(span, "types from an imported module");
+                let name = match path.as_slice() {
+                    [name] => *name,
+                    [_, member] if self.names.type_definition(id).is_some() => *member,
+                    [_, _] => return Type::Error,
+                    _ => return self.unbuilt(span, "types from an imported module"),
                 };
                 let text = self.tree.text(name.symbol);
                 let global = match self.names.type_definition(id) {

@@ -262,6 +262,37 @@ impl Tree {
         self.libraries.iter().map(|&(name, _)| name)
     }
 
+    /// Top-level statements in dependency order: library modules first,
+    /// then imported files in dependency order, then the entry file.
+    pub fn root_in_order(&self) -> Vec<StmtId> {
+        let mut ordered = Vec::with_capacity(self.root.len());
+        let module_of = |stmt: StmtId| self.library_at(self.stmt_span(stmt).start);
+        let file_of = |stmt: StmtId| self.file_at(self.stmt_span(stmt).start);
+        for library in self.libraries() {
+            ordered.extend(
+                self.root
+                    .iter()
+                    .copied()
+                    .filter(|&stmt| module_of(stmt) == Some(library)),
+            );
+        }
+        for file in self.files() {
+            ordered.extend(
+                self.root
+                    .iter()
+                    .copied()
+                    .filter(|&stmt| file_of(stmt) == Some(file)),
+            );
+        }
+        ordered.extend(
+            self.root
+                .iter()
+                .copied()
+                .filter(|&stmt| module_of(stmt).is_none() && file_of(stmt).is_none()),
+        );
+        ordered
+    }
+
     /// Whether `function` is a function of the library, or a copy of one.
     pub fn is_library(&self, function: FunctionId) -> bool {
         let name = self.function(function).name;

@@ -153,3 +153,200 @@ ok   doubles
     assert_eq!(printed, expected);
     assert_eq!(code, Some(0));
 }
+
+#[test]
+fn export_lists_and_reexports_expose_values_and_types() {
+    let folder = project(
+        "export_lists_and_reexports",
+        &[
+            (
+                "math.jolt",
+                "\
+export { add, SCALE as FACTOR, Point, Counter, Color };
+
+const SCALE = 10;
+
+function add(a: number, b: number): number {
+  return a + b;
+}
+
+type Point = {
+  x: number;
+  y: number;
+};
+
+class Counter {
+  value: number;
+  constructor(value: number) {
+    this.value = value;
+  }
+  static zero(): Counter {
+    return new Counter(0);
+  }
+}
+
+enum Color {
+  Red,
+  Green,
+}
+",
+            ),
+            (
+                "barrel.jolt",
+                "export { add as sum, FACTOR, Point, Counter, Color } from \"./math\";\n",
+            ),
+            (
+                "main.jolt",
+                "\
+import { sum, FACTOR, Point, Counter, Color } from \"./barrel\";
+
+const BIG = FACTOR * 3;
+
+function main() {
+  const p: Point = { x: sum(1, 2), y: BIG };
+  const c = new Counter(p.x + p.y);
+  const z = Counter.zero();
+  console.log(c.value, z.value, Color.Green === Color.Green);
+}
+",
+            ),
+        ],
+    );
+    let (printed, errors, code) = jolt(&folder, &["run", "main.jolt"]);
+    assert_eq!((printed.as_str(), errors.as_str()), ("33 0 true\n", ""));
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn namespace_imports_reach_values_types_classes_enums_and_stdlib() {
+    let folder = project(
+        "namespace_imports",
+        &[
+            (
+                "math.jolt",
+                "\
+export const SCALE = 5;
+
+export function add(a: number, b: number): number {
+  return a + b;
+}
+
+export function double(n: number): number {
+  return n * 2;
+}
+
+export type Point = {
+  x: number;
+  y: number;
+};
+
+export class Counter {
+  value: number;
+  constructor(value: number) {
+    this.value = value;
+  }
+  static zero(): Counter {
+    return new Counter(0);
+  }
+}
+
+export enum Color {
+  Red,
+  Blue,
+}
+",
+            ),
+            (
+                "main.jolt",
+                "\
+import * as math from \"./math\";
+import * as os from \"std/os\";
+
+const TEN = math.SCALE * 2;
+
+function main() {
+  const p: math.Point = { x: math.add(2, 3), y: TEN };
+  const c = new math.Counter(p.x + p.y);
+  const z = math.Counter.zero();
+  const doubled = [1, 2, 3].map(math.double);
+  const missing = os.env(\"JOLT_DEFINITELY_UNSET_VAR_999\") ?? \"unset\";
+  console.log(c.value, z.value, math.Color.Blue === math.Color.Blue, doubled, missing);
+}
+",
+            ),
+        ],
+    );
+    let (printed, errors, code) = jolt(&folder, &["run", "main.jolt"]);
+    assert_eq!(
+        (printed.as_str(), errors.as_str()),
+        ("15 0 true [2, 4, 6] unset\n", "")
+    );
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn namespace_and_export_list_errors_are_reported() {
+    let folder = project(
+        "namespace_and_export_errors",
+        &[
+            (
+                "math.jolt",
+                "\
+export const SCALE = 5;
+export type Point = {
+  x: number;
+};
+",
+            ),
+            (
+                "bad.jolt",
+                "\
+import * as math from \"./math\";
+export { nope } from \"./math\";
+
+function main() {
+  const a: math.Missing = 1;
+  console.log(a);
+  console.log(math.unknown);
+  console.log(math.Point);
+}
+",
+            ),
+            (
+                "assign.jolt",
+                "\
+import * as math from \"./math\";
+
+function main() {
+  math.SCALE = 2;
+}
+",
+            ),
+        ],
+    );
+    let (_, errors, code) = jolt(&folder, &["check", "bad.jolt"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        errors.contains("error[unknown-name]: `./math` has no `nope`"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("error[unknown-type]: `./math` has no type named `Missing`"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("error[unknown-member]: `./math` has no `unknown`"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("error[unknown-member]: `Point` in `./math` is a type, not a value"),
+        "{errors}"
+    );
+
+    let (_, errors, code) = jolt(&folder, &["check", "assign.jolt"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        errors.contains("error[not-assignable]: an exported constant cannot be assigned"),
+        "{errors}"
+    );
+}

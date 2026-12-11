@@ -242,6 +242,7 @@ pub struct Names {
     array_methods: HashMap<Symbol, FunctionId>,
     // projects #the-standard-library, projects #modules
     exports: HashMap<(String, Symbol), Exported>,
+    namespaces: HashMap<StmtId, (String, String)>,
     imported: HashSet<&'static str>,
     exit: Option<FunctionId>,
     lent_through_map: HashSet<ExprId>,
@@ -266,8 +267,8 @@ impl Names {
     }
 
     /// What the name written as `ty` refers to, under the same terms as
-    /// [`Names::definition`]. A name with a path, such as `fs.File`, has no
-    /// answer yet.
+    /// [`Names::definition`], including namespace-qualified types such as
+    /// `fs.File`.
     pub fn type_definition(&self, ty: TypeId) -> Option<TypeDefinition> {
         self.type_uses.get(&ty).copied()
     }
@@ -787,6 +788,24 @@ impl Names {
 
     pub(super) fn exported(&self, module: &str, name: Symbol) -> Option<Exported> {
         self.exports.get(&(module.to_owned(), name)).copied()
+    }
+
+    pub(super) fn add_namespace(&mut self, stmt: StmtId, module: String, shown: String) {
+        self.namespaces.insert(stmt, (module, shown));
+    }
+
+    pub fn namespace(&self, stmt: StmtId) -> Option<&str> {
+        self.namespaces
+            .get(&stmt)
+            .map(|(module, _)| module.as_str())
+    }
+
+    pub fn namespace_shown(&self, stmt: StmtId) -> Option<&str> {
+        self.namespaces.get(&stmt).map(|(_, shown)| shown.as_str())
+    }
+
+    pub fn is_namespace_expr(&self, expr: ExprId) -> bool {
+        matches!(self.definition(expr), Some(Definition::Item(stmt)) if self.namespaces.contains_key(&stmt))
     }
 
     pub(super) fn import(&mut self, library: &'static str) {

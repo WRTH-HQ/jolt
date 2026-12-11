@@ -398,6 +398,9 @@ impl Checker<'_> {
             Some(Definition::Item(_)) if self.is_enum(id) => {
                 self.unbuilt(span, "an `enum` used as a value")
             }
+            Some(Definition::Item(stmt)) if self.names.namespace(stmt).is_some() => {
+                self.unbuilt(span, "a module namespace used as a value")
+            }
             // The declaration behind the name, or the name itself, has the
             // error.
             Some(Definition::Item(_)) | None => Type::Error,
@@ -958,6 +961,9 @@ impl Checker<'_> {
             }
             Expr::Member { object, .. } if self.is_enum(*object) => {
                 not_assignable("a member of an `enum`".to_owned())
+            }
+            Expr::Member { object, .. } if self.names.is_namespace_expr(*object) => {
+                not_assignable("an exported constant".to_owned())
             }
             Expr::Member { object, .. } if self.is_class(*object) => {
                 not_assignable("a `static` field, which is a constant,".to_owned())

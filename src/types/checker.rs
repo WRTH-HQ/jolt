@@ -908,9 +908,13 @@ impl Checker<'_> {
                 Stmt::Import(_) => {
                     self.unbuilt(self.tree.stmt_span(stmt), "imports");
                 }
-                Stmt::ExportList { .. } => {
-                    self.unbuilt(self.tree.stmt_span(stmt), "export lists");
+                Stmt::ExportList {
+                    source: Some(source),
+                    ..
+                } if !self.is_module_source(stmt, *source) => {
+                    self.unbuilt(self.tree.stmt_span(stmt), "imports");
                 }
+                Stmt::ExportList { .. } => {}
                 // A statement at the top of a module is reported with the
                 // names.
                 _ => {}
@@ -950,14 +954,21 @@ impl Checker<'_> {
     }
 
     // projects #the-standard-library, projects #modules
-    fn is_from_module(&self, stmt: StmtId, import: &Import) -> bool {
-        let source = self.tree.text(import.source);
+    fn is_module_source(&self, stmt: StmtId, source: Symbol) -> bool {
+        let source = self.tree.text(source);
         let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
         let importer = self.tree.file_at(self.tree.stmt_span(stmt).start);
         let file = modules::named_by(importer.unwrap_or(modules::ENTRY), source);
         let is_file = file.is_some_and(|name| self.tree.files().any(|file| file == name));
-        let is_named = matches!(import.names, ImportNames::Named(_));
-        is_named && (is_file || self.tree.libraries().any(|library| library == source))
+        is_file || self.tree.libraries().any(|library| library == source)
+    }
+
+    fn is_from_module(&self, stmt: StmtId, import: &Import) -> bool {
+        let supported = matches!(
+            import.names,
+            ImportNames::Named(_) | ImportNames::Namespace(_)
+        );
+        supported && self.is_module_source(stmt, import.source)
     }
 
     pub(super) fn unbuilt_item(&mut self, item: &Item) {

@@ -91,7 +91,61 @@ impl Resolver<'_> {
         self.scopes.pop();
     }
 
+    fn module_source(
+        &self,
+        stmt: StmtId,
+        source_sym: Symbol,
+    ) -> (Option<&'static str>, Option<String>, String) {
+        let source = self.tree.text(source_sym);
+        let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
+        let library = self.tree.libraries().find(|&library| library == source);
+        let importer = self.tree.file_at(self.tree.stmt_span(stmt).start);
+        let file = modules::named_by(importer.unwrap_or(modules::ENTRY), source);
+        let file = file.filter(|name| self.tree.files().any(|file| file == name));
+        let module = library.map(str::to_owned).or(file);
+        (library, module, source.to_owned())
+    }
+
     fn export(&mut self, library: &str, stmt: StmtId) {
+        if let Stmt::ExportList { names, source } = self.tree.stmt(stmt) {
+            if let Some(source_sym) = source {
+                let (std_lib, module, source_text) = self.module_source(stmt, *source_sym);
+                let Some(module) = module else {
+                    return;
+                };
+                if let Some(std_lib) = std_lib {
+                    self.names.import(std_lib);
+                }
+                let shown = std_lib.unwrap_or(&source_text).to_owned();
+                for exported in names {
+                    let export_name = exported.alias.unwrap_or(exported.name);
+                    match self.names.exported(&module, exported.name.symbol) {
+                        Some(found) => {
+                            self.names.export(library, export_name.symbol, found);
+                        }
+                        None => {
+                            let text = self.tree.text(exported.name.symbol);
+                            self.names.diagnostics.push(Diagnostic::new(
+                                ErrorName::UnknownName,
+                                format!("`{shown}` has no `{text}`"),
+                                exported.name.span,
+                                format!("not exported by `{shown}`"),
+                            ));
+                        }
+                    }
+                }
+            } else {
+                for exported in names {
+                    let value = self.scopes.declared_value(exported.name.symbol);
+                    let ty = self.scopes.ty(exported.name.symbol);
+                    if value.is_some() || ty.is_some() {
+                        let export_name = exported.alias.unwrap_or(exported.name);
+                        self.names.export(library, export_name.symbol, (value, ty));
+                    }
+                }
+            }
+            return;
+        }
         let Stmt::Item(item) = self.tree.stmt(stmt) else {
             return;
         };
@@ -254,19 +308,22 @@ impl Resolver<'_> {
     fn declare_import(&mut self, stmt: StmtId, import: &Import) {
         // A name imported from a module of the library is a name for
         // what that module declares.
-        let source = self.tree.text(import.source);
-        let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
-        let library = self.tree.libraries().find(|&library| library == source);
-        // So is a name imported from another file of the program.
-        let importer = self.tree.file_at(self.tree.stmt_span(stmt).start);
-        let file = modules::named_by(importer.unwrap_or(modules::ENTRY), source);
-        let file = file.filter(|name| self.tree.files().any(|file| file == name));
-        let module = library.map(str::to_owned).or(file);
+        let (library, module, source) = self.module_source(stmt, import.source);
+        if let (Some(module), ImportNames::Namespace(name)) = (&module, &import.names) {
+            if let Some(library) = library {
+                self.names.import(library);
+            }
+            let shown = library.unwrap_or(&source).to_owned();
+            self.names.add_namespace(stmt, module.clone(), shown);
+            self.declare(*name, Definition::Item(stmt), true);
+            self.declare_type(*name, TypeDefinition::Item(stmt));
+            return;
+        }
         if let (Some(module), ImportNames::Named(names)) = (module, &import.names) {
             if let Some(library) = library {
                 self.names.import(library);
             }
-            let library = library.unwrap_or(source);
+            let library = library.unwrap_or(&source);
             for imported in names {
                 let named = imported.alias.unwrap_or(imported.name);
                 match self.names.exported(&module, imported.name.symbol) {
@@ -579,12 +636,47 @@ impl Resolver<'_> {
                 }
             }
             Stmt::ExportList { names, source } => {
-                if source.is_some() {
+                if !at_top_level {
+                    self.export_inside_block(id);
+                    return;
+                }
+                if let Some(source_sym) = source {
+                    // Imported files already validated re-exports in `export`;
+                    // validate entry-file re-exports here.
+                    let in_imported = self.tree.file_at(self.tree.stmt_span(id).start).is_some()
+                        || self
+                            .tree
+                            .library_at(self.tree.stmt_span(id).start)
+                            .is_some();
+                    if in_imported {
+                        return;
+                    }
+                    let (std_lib, module, source_text) = self.module_source(id, *source_sym);
+                    let Some(module) = module else {
+                        return;
+                    };
+                    if let Some(std_lib) = std_lib {
+                        self.names.import(std_lib);
+                    }
+                    let shown = std_lib.unwrap_or(&source_text).to_owned();
+                    for exported in names {
+                        if self.names.exported(&module, exported.name.symbol).is_none() {
+                            let text = self.tree.text(exported.name.symbol);
+                            self.names.diagnostics.push(Diagnostic::new(
+                                ErrorName::UnknownName,
+                                format!("`{shown}` has no `{text}`"),
+                                exported.name.span,
+                                format!("not exported by `{shown}`"),
+                            ));
+                        }
+                    }
                     return;
                 }
                 for exported in names {
                     let name = exported.name;
-                    if self.scopes.ty(name.symbol).is_none() {
+                    if self.scopes.ty(name.symbol).is_none()
+                        && self.scopes.declared_value(name.symbol).is_none()
+                    {
                         self.value(name);
                     }
                 }
@@ -907,6 +999,28 @@ impl Resolver<'_> {
             return;
         };
         if !rest.is_empty() {
+            if let [member] = rest
+                && let Some(Definition::Item(import_stmt)) = self.value(*first)
+                && let Some(module) = self.names.namespace(import_stmt).map(str::to_owned)
+            {
+                if let Some((_, Some(ty_def))) = self.names.exported(&module, member.symbol) {
+                    self.names.record_type(id, ty_def);
+                } else {
+                    let shown = self
+                        .names
+                        .namespace_shown(import_stmt)
+                        .unwrap_or(&module)
+                        .to_owned();
+                    let text = self.tree.text(member.symbol);
+                    self.names.diagnostics.push(Diagnostic::new(
+                        ErrorName::UnknownType,
+                        format!("`{shown}` has no type named `{text}`"),
+                        member.span,
+                        format!("not a type exported by `{shown}`"),
+                    ));
+                }
+                return;
+            }
             // `fs.File`: the first name is an imported module.
             self.value(*first);
             return;
@@ -1088,8 +1202,55 @@ impl Resolver<'_> {
                 self.expr(*call);
                 self.catch_handler(id, handler);
             }
-            Expr::Member { object, name, .. } => {
+            Expr::Member {
+                object,
+                name,
+                optional,
+            } => {
                 self.expr(*object);
+                if let Some(Definition::Item(import_stmt)) = self.names.definition(*object)
+                    && let Some(module) = self.names.namespace(import_stmt).map(str::to_owned)
+                {
+                    if *optional {
+                        self.names.diagnostics.push(Diagnostic::new(
+                            ErrorName::NeverNull,
+                            "`?.` reads a field unless the object is `null`, and an imported \
+                             module is never `null`"
+                                .to_owned(),
+                            self.tree.expr_span(*object),
+                            "this is never `null`".to_owned(),
+                        ));
+                    } else if let Some((Some(def), _)) = self.names.exported(&module, name.symbol) {
+                        self.names.record(id, def);
+                    } else if self.names.exported(&module, name.symbol).is_some() {
+                        let shown = self
+                            .names
+                            .namespace_shown(import_stmt)
+                            .unwrap_or(&module)
+                            .to_owned();
+                        let text = self.tree.text(name.symbol);
+                        self.names.diagnostics.push(Diagnostic::new(
+                            ErrorName::UnknownMember,
+                            format!("`{text}` in `{shown}` is a type, not a value"),
+                            name.span,
+                            "types cannot be used as values".to_owned(),
+                        ));
+                    } else {
+                        let shown = self
+                            .names
+                            .namespace_shown(import_stmt)
+                            .unwrap_or(&module)
+                            .to_owned();
+                        let text = self.tree.text(name.symbol);
+                        self.names.diagnostics.push(Diagnostic::new(
+                            ErrorName::UnknownMember,
+                            format!("`{shown}` has no `{text}`"),
+                            name.span,
+                            format!("not exported by `{shown}`"),
+                        ));
+                    }
+                    return;
+                }
                 if let Some(Definition::Item(class)) = self.names.definition(*object)
                     && let Some(method) = self.names.static_method(class, name.symbol)
                 {

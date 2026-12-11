@@ -67,6 +67,14 @@ fn imports_of(tree: &Tree) -> Vec<(String, Span)> {
                 let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
                 Some((source.to_owned(), tree.stmt_span(stmt)))
             }
+            Stmt::ExportList {
+                source: Some(source),
+                ..
+            } => {
+                let source = tree.text(*source);
+                let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
+                Some((source.to_owned(), tree.stmt_span(stmt)))
+            }
             _ => None,
         });
     imports.collect()

@@ -208,7 +208,7 @@ impl Checker<'_> {
             } => self.for_await(body, id, (*pattern, *iterable), *inner),
             Stmt::Switch { subject, cases } => self.switch(body, *subject, cases),
             Stmt::Import(_) => self.unbuilt_statement(span, "import", "imports"),
-            Stmt::ExportList { .. } => self.unbuilt_statement(span, "export", "export lists"),
+            Stmt::ExportList { .. } => true,
         }
     }
 

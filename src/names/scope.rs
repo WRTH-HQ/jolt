@@ -87,6 +87,13 @@ impl Scopes {
         }
     }
 
+    pub fn declared_value(&self, symbol: Symbol) -> Option<Definition> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.values.get(&symbol).map(|value| value.definition))
+    }
+
     pub fn value(&self, symbol: Symbol) -> Found {
         let mut left_function = false;
         for (depth, scope) in self.scopes.iter().enumerate().rev() {

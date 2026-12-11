@@ -7,7 +7,7 @@ use std::fmt;
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::flow::Effect;
 use crate::literal;
-use crate::names::VariableId;
+use crate::names::{Definition, VariableId};
 use crate::source::Span;
 use crate::syntax::{
     self, Argument, BinaryOp, Expr, ExprId, FunctionId, ItemKind, Name, Placed, PostfixOp,
@@ -859,6 +859,19 @@ impl Checker<'_> {
         object: ExprId,
         name: Name,
     ) -> Type {
+        if self.names.is_namespace_expr(object) {
+            let span = self.tree.expr_span(id);
+            return match self.names.definition(id) {
+                Some(Definition::Variable(variable)) => {
+                    self.narrowed(body, id, self.variable_type(variable))
+                }
+                Some(Definition::Function(_)) => self.unbuilt(span, "functions used as values"),
+                Some(Definition::Item(_)) if self.is_enum(id) => {
+                    self.unbuilt(span, "an `enum` used as a value")
+                }
+                _ => Type::Error,
+            };
+        }
         if let Some(ty) = self.static_member(body, id, object, name) {
             return ty;
         }
@@ -1584,13 +1597,16 @@ impl Checker<'_> {
     }
 
     fn is_of_new_object(&self, id: ExprId) -> bool {
+        if self.is_new_object(id) {
+            return true;
+        }
         match self.tree.expr(id) {
             Expr::Member { object, .. } => self.is_of_new_object(*object),
             Expr::Postfix {
                 op: PostfixOp::NonNull,
                 operand,
             } => self.is_of_new_object(*operand),
-            _ => self.is_new_object(id),
+            _ => false,
         }
     }
 

@@ -15,7 +15,7 @@ impl Checker<'_> {
     // projects #modules
     pub(super) fn module_constants(&mut self) {
         let tree = self.tree;
-        for &stmt in tree.root() {
+        for stmt in tree.root_in_order() {
             let Stmt::Item(item) = tree.stmt(stmt) else {
                 continue;
             };
@@ -68,6 +68,11 @@ impl Checker<'_> {
             // types #enums
             Expr::Member { .. } if self.enum_members.contains_key(&id) => return true,
             Expr::Member { .. } if self.names.library_member(self.tree, id).is_some() => {
+                return true;
+            }
+            Expr::Member { .. }
+                if matches!(self.names.definition(id), Some(Definition::Variable(_))) =>
+            {
                 return true;
             }
             Expr::Unary { operand, .. }

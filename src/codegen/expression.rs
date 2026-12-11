@@ -75,6 +75,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = self.value(constant)?;
                 self.narrowed(value, self.types.used_as(constant), ty)?
             }
+            Expr::Member { .. } if self.constant_value(id).is_some() => {
+                let constant = self.constant_value(id).expect("the arm is for a constant");
+                let value = match self.worked_out(id, constant)? {
+                    Some(value) => value,
+                    None => self.value(constant)?,
+                };
+                self.narrowed(value, self.types.used_as(constant), ty)?
+            }
             Expr::Name(_) | Expr::This => match self.constant_value(id) {
                 // projects #modules
                 Some(constant) => {

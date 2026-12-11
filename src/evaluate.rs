@@ -81,7 +81,7 @@ pub fn constants(tree: &Tree, names: &Names, types: &Types) -> Result<Constants,
         depth: 0,
     };
     let mut diagnostics = Vec::new();
-    for &stmt in tree.root() {
+    for stmt in tree.root_in_order() {
         let Stmt::Item(item) = tree.stmt(stmt) else {
             continue;
         };
@@ -207,7 +207,9 @@ impl Evaluator<'_> {
                     .map(Value::Number)
                     .ok_or(Stopped::NotBuilt(span, "this name"))
             }
-            Expr::Name(_) => {
+            Expr::Name(_) | Expr::Member { .. }
+                if matches!(self.names.definition(id), Some(Definition::Variable(_))) =>
+            {
                 let Some(Definition::Variable(variable)) = self.names.definition(id) else {
                     return Err(Stopped::NotBuilt(span, "this name"));
                 };
