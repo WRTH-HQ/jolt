@@ -911,7 +911,7 @@ impl Checker<'_> {
         if let Some(&reached) = self.chains.get(&object)
             && !matches!(self.resolve(reached), Type::Optional(_))
         {
-            return self.optional_member_of(id, object, reached, name);
+            return self.optional_member_of(body, id, object, reached, name);
         }
         // types #union-types
         if self.is_told_by(ty, name.symbol) {

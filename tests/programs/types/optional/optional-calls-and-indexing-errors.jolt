@@ -1,0 +1,39 @@
+// types #optional: errors for optional calls, optional methods, and optional indexing
+class Box {
+  value: number;
+  constructor(value: number) {
+    this.value = value;
+  }
+  get(): number {
+    return this.value;
+  }
+}
+
+function main() {
+  const nums = [1, 2];
+  // error: never-null
+  const a = nums?.[0];
+  console.log(a);
+
+  let maybeNums: number[]? = [1, 2];
+  // error: not-assignable
+  maybeNums?.[0] = 3;
+
+  const b = new Box(1);
+  // error: never-null
+  const c = b?.get();
+  console.log(c);
+
+  const f: (x: number) => number = (x: number) => x + 1;
+  // error: never-null
+  const d = f?.(1);
+  console.log(d);
+
+  const n: number? = 5;
+  // error: not-a-function
+  n?.(1);
+
+  const cb: ((x: number) => number)? = null;
+  // error: type-mismatch
+  cb?.("bad");
+}

@@ -275,14 +275,17 @@ impl<'ctx> Generator<'ctx, '_> {
         let Some(Definition::Variable(variable)) = self.names.definition(callee) else {
             unreachable!("the checker accepts only a call of a function");
         };
-        let ty = self.types.variable(variable);
+        let declared = self.types.variable(variable);
+        let ty = self.types.of(callee);
         let Type::Function(callable) = ty else {
             unreachable!("the checker accepts only a call of a function");
         };
-        let held = self
-            .builder
-            .build_load(self.llvm_type(ty), self.variables[&variable], "function")?
-            .into_struct_value();
+        let held = self.builder.build_load(
+            self.llvm_type(declared),
+            self.variables[&variable],
+            "function",
+        )?;
+        let held = self.narrowed(held, declared, ty)?.into_struct_value();
         self.call_held(held, callable, args)
     }
 
@@ -320,7 +323,7 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(call.try_as_basic_value().basic())
     }
 
-    fn call_held(
+    pub(super) fn call_held(
         &mut self,
         held: StructValue<'ctx>,
         callable: Callable,

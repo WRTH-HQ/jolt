@@ -284,7 +284,11 @@ impl Checker<'_> {
                 index,
                 optional: false,
             } => self.indexed(body, id, *object, *index),
-            Expr::Index { .. } => self.unbuilt(span, "an element read with `?.`"),
+            Expr::Index {
+                object,
+                index,
+                optional: true,
+            } => self.optional_indexed(body, id, *object, *index),
             Expr::New { .. } => self.made_with_new(body, id, None),
         }
     }
@@ -1014,7 +1018,8 @@ impl Checker<'_> {
                 return (element.unwrap_or(Type::Error), None);
             }
             Expr::Index { .. } => {
-                return (self.unbuilt(span, "an element read with `?.`"), None);
+                let help = "check the value against `null` first, and assign with `[...]`";
+                not_assignable("an element read with `?.[`".to_owned()).with_help(help.to_owned())
             }
             Expr::Error => return (Type::Error, None),
             _ => not_assignable("this".to_owned()),
@@ -1124,10 +1129,10 @@ impl Checker<'_> {
         else {
             return Type::Error;
         };
-        if *optional {
-            return self.unbuilt(span, "`?.`");
-        }
         let callee = *callee;
+        if *optional {
+            return self.optional_call(body, id, callee, args);
+        }
         let callee_span = self.tree.expr_span(callee);
         // A function the file declares with type parameters takes them.
         let generic = match self.names.definition(callee) {
@@ -1185,8 +1190,11 @@ impl Checker<'_> {
                             };
                             return self.call_function(body, call, args);
                         }
-                        let ty = self.resolve(self.variable_type(variable));
+                        let declared = self.resolve(self.variable_type(variable));
+                        let narrowed = self.narrowed(body, callee, declared);
+                        let ty = self.resolve(narrowed);
                         if let Type::Function(callable) = ty {
+                            self.exprs.insert(callee, ty);
                             return self.call_callback(body, span, variable, callable, args);
                         }
                         if ty != Type::Error {
@@ -1350,6 +1358,13 @@ impl Checker<'_> {
                 optional: false,
             } => match self.method_call(body, id, (*object, *name), args, used) {
                 Some(ty) => ty,
+                None if self.chains.get(object).is_some_and(|&reached| {
+                    !matches!(self.resolve(reached), Type::Optional(_))
+                }) =>
+                {
+                    let reached = self.chains[object];
+                    self.optional_method_on(body, id, callee, (*object, *name), reached, args, used)
+                }
                 None if self.is_channel(*object) => {
                     let method = self.channel_method_call(body, id, (*object, *name), callee, args);
                     method.unwrap_or(Type::Error)
@@ -1381,7 +1396,11 @@ impl Checker<'_> {
                     },
                 },
             },
-            Expr::Member { name, .. } => self.unbuilt(name.span, "fields and methods"),
+            Expr::Member {
+                object,
+                name,
+                optional: true,
+            } => self.optional_method_chain(body, id, callee, (*object, *name), args, used),
             // A call of the function that another call returns.
             Expr::Call { .. } => {
                 let held = self.value(body, callee);
@@ -1636,6 +1655,16 @@ impl Checker<'_> {
                         .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
                     let taker = Passing { name: &name, at };
                     self.callback_argument(body, argument.value, callable, taker);
+                } else if let Type::Optional(optional) = self.resolve(expected)
+                    && let Type::Function(callable) = self.resolve(self.optionals.inner(optional))
+                    && self.names.function_passed(tree, argument.value).is_some()
+                {
+                    let at = param
+                        .ty
+                        .map_or(tree.pattern_span(param.pattern), |ty| tree.type_span(ty));
+                    let taker = Passing { name: &name, at };
+                    self.callback_argument(body, argument.value, callable, taker);
+                    self.fit(argument.value, Type::Function(callable), expected);
                 } else if self.holds_object(expected) && !matches!(expected, Type::Object(_)) {
                     let found = self.lent_value(body, argument.value, expected);
                     self.expect_found(argument.value, found, expected, because);

@@ -260,6 +260,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.string_member(*object, *name)?
             }
             Expr::Array(elements) => self.array_written(id, elements)?,
+            Expr::Index {
+                object,
+                index,
+                optional: true,
+            } => self.optional_index(id, *object, *index)?,
+            Expr::Index { object, index, .. } if self.stops_at_null(*object) => {
+                self.optional_index(id, *object, *index)?
+            }
             Expr::Index { .. } => {
                 let kept = self.declared_place(id)?;
                 let (place, element, temporary) = kept.expect("an element has a place");
@@ -277,7 +285,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 then,
                 otherwise,
             } => self.conditional(id, *condition, *then, *otherwise)?,
-            Expr::Call { callee, args, .. } => return self.call(id, *callee, args),
+            Expr::Call {
+                callee,
+                args,
+                optional,
+                ..
+            } => return self.call(id, *callee, args, *optional),
             Expr::As { value, .. } => {
                 let from = self.types.used_as(*value);
                 let value = self.value(*value)?;
@@ -343,7 +356,8 @@ impl<'ctx> Generator<'ctx, '_> {
         // A function that a place takes is kept from there.
         let function = self.names.function_passed(self.tree, id);
         if let (Some(function), Type::Function(callable)) = (function, self.types.of(id)) {
-            return self.kept_function(function, callable);
+            let kept = self.kept_function(function, callable)?;
+            return self.widen(kept, self.types.of(id), self.types.used_as(id));
         }
         let value = self.expr(id)?;
         Ok(value.expect("the checker accepts only a value here"))
@@ -735,7 +749,11 @@ impl<'ctx> Generator<'ctx, '_> {
         id: ExprId,
         callee: ExprId,
         args: &[Argument],
+        optional: bool,
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        if optional {
+            return self.optional_call(id, callee, args);
+        }
         let console = Some(Definition::Global(Global::Console));
         // errors
         if self.names.is_spawn(self.tree, callee) {
@@ -826,6 +844,25 @@ impl<'ctx> Generator<'ctx, '_> {
             {
                 Ok(Some(self.optional_taken(*object)?))
             }
+            Expr::Member {
+                object,
+                name,
+                optional: true,
+            } if self.tree.text(name.symbol) == "clone" => {
+                Ok(Some(self.cloned_where_present(id, *object)?))
+            }
+            Expr::Member {
+                object,
+                name,
+                optional: true,
+            } => self.optional_method(id, callee, *object, *name, args),
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if self.stops_at_null(*object) && self.tree.text(name.symbol) != "clone" => {
+                self.optional_method(id, callee, *object, *name, args)
+            }
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::Array(_))
                     && !self.types.methods_called().contains_key(&callee) =>
@@ -843,13 +880,6 @@ impl<'ctx> Generator<'ctx, '_> {
                     && self.tree.text(name.symbol) != "clone" =>
             {
                 Ok(Some(self.string_method(id, *object, *name, args)?))
-            }
-            Expr::Member {
-                object,
-                name,
-                optional: true,
-            } if self.tree.text(name.symbol) == "clone" => {
-                Ok(Some(self.cloned_where_present(id, *object)?))
             }
             Expr::Member { object, name, .. }
                 if matches!(self.tree.text(name.symbol), "toString" | "toFixed")
@@ -978,30 +1008,71 @@ impl<'ctx> Generator<'ctx, '_> {
         (Some(from), args.collect())
     }
 
+    pub(super) fn value_called_on_place(
+        &mut self,
+        function: FunctionId,
+        args: &[Argument],
+        place: PointerValue<'ctx>,
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let so_far = self.held_so_far();
+        let result = self.called_on_receiver(
+            function,
+            args,
+            Some((place, Lent::borrowed(), None)),
+            so_far,
+        )?;
+        let result_ty = self.types.result(function);
+        if self.types.lends_or_null(function) {
+            let address = result.expect("a borrowed result is an address");
+            let value = self.lent_value(address.into_pointer_value(), result_ty)?;
+            return Ok(Some(value));
+        }
+        if self.types.returns_place(function) {
+            let place = result.expect("a borrowed result is a place");
+            let held = self.builder.build_load(
+                self.llvm_type(result_ty),
+                place.into_pointer_value(),
+                "value",
+            )?;
+            self.retain(held, result_ty)?;
+            return Ok(Some(held));
+        }
+        Ok(result)
+    }
+
     pub(super) fn called_on(
         &mut self,
         function: FunctionId,
         args: &[Argument],
         receiver: Option<ExprId>,
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
-        // A task that is not waited for where it starts goes on without
-        // its caller, and holds what it is passed itself.
-        let lends_to_task = std::mem::take(&mut self.lends_to_task);
-        let through_map = std::mem::take(&mut self.lends_through_map);
-        let owns = self.tree.function(function).is_async && !lends_to_task;
-        let on = receiver;
         // What is worked out for the call is held until the call is made.
         let so_far = self.held_so_far();
         // The object a method is called on is found first, and passed
         // after what is written between the brackets.
         let receiver = match receiver {
             Some(receiver) => {
-                let lent = self.lend(receiver)?;
-                self.hold_lent(&lent.1);
-                Some(lent)
+                let (place, lent) = self.lend(receiver)?;
+                self.hold_lent(&lent);
+                Some((place, lent, Some(receiver)))
             }
             None => None,
         };
+        self.called_on_receiver(function, args, receiver, so_far)
+    }
+
+    fn called_on_receiver(
+        &mut self,
+        function: FunctionId,
+        args: &[Argument],
+        receiver: Option<(PointerValue<'ctx>, Lent<'ctx>, Option<ExprId>)>,
+        so_far: usize,
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        // A task that is not waited for where it starts goes on without
+        // its caller, and holds what it is passed itself.
+        let lends_to_task = std::mem::take(&mut self.lends_to_task);
+        let through_map = std::mem::take(&mut self.lends_through_map);
+        let owns = self.tree.function(function).is_async && !lends_to_task;
         let params = self.param_types(function);
         let params: Vec<Type> = params.into_iter().map(|(_, ty)| ty).collect();
         let has_rest = self
@@ -1011,7 +1082,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .last()
             .is_some_and(|param| param.rest);
         let (mut values, mut lent) = self.arguments_for(&params, args, has_rest)?;
-        if let Some((place, receiver)) = receiver {
+        if let Some((place, receiver, on)) = receiver {
             values.push(place.into());
             lent.push((params.len(), receiver, on));
         }
@@ -1256,6 +1327,14 @@ impl<'ctx> Generator<'ctx, '_> {
             let function = self.lent_function(passed, callable)?;
             let place = self.room(ty)?;
             self.builder.build_store(place, function)?;
+            values.push(place.into());
+        } else if let (Type::Optional(optional), Some(passed)) = (ty, passed)
+            && let Type::Function(callable) = self.types.inner(optional)
+        {
+            let function = self.lent_function(passed, callable)?;
+            let wrapped = self.some(function, ty)?;
+            let place = self.room(ty)?;
+            self.builder.build_store(place, wrapped)?;
             values.push(place.into());
         } else if self.is_lent(ty) {
             let (place, argument) = self.lend(value_id)?;

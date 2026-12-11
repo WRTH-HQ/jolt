@@ -730,6 +730,18 @@ impl Checker<'_> {
         used: bool,
     ) -> Option<Type> {
         let receiver = self.expr(body, object);
+        self.method_call_on(body, id, receiver, (object, name), args, used)
+    }
+
+    pub(super) fn method_call_on(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        receiver: Type,
+        (object, name): (ExprId, Name),
+        args: &[Argument],
+        used: bool,
+    ) -> Option<Type> {
         let class = match self.resolve(receiver) {
             Type::Object(of) if self.interfaces.methods(of).is_some() => {
                 let on = (receiver, of);

@@ -183,9 +183,18 @@ impl<'ctx> Generator<'ctx, '_> {
         name: Name,
     ) -> Built<BasicValueEnum<'ctx>> {
         let string = self.value(object)?;
+        let result = self.string_member_of(string, name)?;
+        self.release(string, Type::String)?;
+        Ok(result)
+    }
+
+    pub(super) fn string_member_of(
+        &mut self,
+        string: BasicValueEnum<'ctx>,
+        name: Name,
+    ) -> Built<BasicValueEnum<'ctx>> {
         let [_, length] = self.string_parts(string)?;
         let length = length.into_int_value();
-        self.release(string, Type::String)?;
         match self.tree.text(name.symbol) {
             "start" => Ok(self.size_type.const_zero().into()),
             "end" => Ok(length.into()),
@@ -245,8 +254,18 @@ impl<'ctx> Generator<'ctx, '_> {
         name: Name,
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
-        let span = self.tree.expr_span(id);
         let string = self.value(object)?;
+        self.string_method_on(id, string, name, args)
+    }
+
+    pub(super) fn string_method_on(
+        &mut self,
+        id: ExprId,
+        string: BasicValueEnum<'ctx>,
+        name: Name,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let span = self.tree.expr_span(id);
         let so_far = self.held_so_far();
         self.hold(string, Type::String);
         let mut given = Vec::new();
@@ -341,7 +360,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.string_given(replace, &args)?
             }
             ("split", &[separator]) => {
-                let ty = self.types.of(id);
+                let ty = match self.types.of(id) {
+                    Type::Optional(optional) => self.types.inner(optional),
+                    ty => ty,
+                };
                 let pointer = self.context.ptr_type(AddressSpace::default());
                 let made = self.room_of(pointer)?;
                 self.builder.build_store(made, pointer.const_null())?;

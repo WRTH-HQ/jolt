@@ -83,8 +83,17 @@ impl<'ctx> Generator<'ctx, '_> {
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
         let (_, element) = self.element(self.types.of(object));
-        let number = self.context.f64_type();
         let (elements, length) = self.elements_of(object)?;
+        self.sliced_of((elements, length), element, args)
+    }
+
+    pub(super) fn sliced_of(
+        &mut self,
+        (elements, length): (PointerValue<'ctx>, IntValue<'ctx>),
+        element: Type,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let number = self.context.f64_type();
         let mut bounds = Vec::new();
         for argument in args {
             bounds.push(self.value(argument.value)?);
@@ -133,6 +142,28 @@ impl<'ctx> Generator<'ctx, '_> {
                 let elements = self.elements_of(object)?;
                 self.elements_read(id, elements, ty, method, args)?
             }
+        };
+        Ok(Some(value))
+    }
+
+    pub(super) fn view_method_on(
+        &mut self,
+        id: ExprId,
+        view: BasicValueEnum<'ctx>,
+        ty: Type,
+        name: Name,
+        args: &[Argument],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let (_, element) = self.element(ty);
+        let elements = self.view_parts(view)?;
+        let value = match self.tree.text(name.symbol) {
+            "slice" => self.sliced_of(elements, element, args)?,
+            "filter" => view,
+            method @ ("reverse" | "sort" | "reorder") => {
+                self.elements_moved(elements, ty, method, args)?;
+                return Ok(None);
+            }
+            method => self.elements_read(id, elements, ty, method, args)?,
         };
         Ok(Some(value))
     }

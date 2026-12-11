@@ -283,16 +283,65 @@ impl Checker<'_> {
         object: ExprId,
         index: ExprId,
     ) -> Type {
-        let span = self.tree.expr_span(id);
         let found = self.expr(body, object);
+        if let Some(&reached) = self.chains.get(&object)
+            && !matches!(self.resolve(reached), Type::Optional(_))
+        {
+            let before = body.known.clone();
+            let elem = self.indexed_on(body, id, reached, index);
+            body.known.retain(|fact| before.contains(fact));
+            if elem == Type::Error {
+                return Type::Error;
+            }
+            self.chains.insert(id, elem);
+            return self.optional(elem);
+        }
+        let elem = self.indexed_on(body, id, found, index);
+        if elem == Type::Error {
+            return Type::Error;
+        }
+        self.narrowed(body, id, elem)
+    }
+
+    pub(super) fn optional_indexed(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        object: ExprId,
+        index: ExprId,
+    ) -> Type {
+        let ty = self.value_before_null_check(body, object);
+        let inner = match self.resolve(ty) {
+            Type::Optional(optional) => self.optionals.inner(optional),
+            Type::Error => {
+                self.value(body, index);
+                return Type::Error;
+            }
+            ty => {
+                self.value(body, index);
+                let rule = "`?.[` reads an element unless the value is `null`";
+                return self.never_null(object, ty, rule, "write `[` in place of `?.[`");
+            }
+        };
+        let before = body.known.clone();
+        let elem = self.indexed_on(body, id, inner, index);
+        body.known.retain(|fact| before.contains(fact));
+        if elem == Type::Error {
+            return Type::Error;
+        }
+        self.chains.insert(id, elem);
+        self.optional(elem)
+    }
+
+    fn indexed_on(&mut self, body: &mut Body, id: ExprId, found: Type, index: ExprId) -> Type {
+        let span = self.tree.expr_span(id);
         if let Type::Object(tuple) = self.resolve(found)
             && self.objects.is_tuple(tuple)
         {
             let Some(slot) = self.tuple_index(body, tuple, index) else {
                 return Type::Error;
             };
-            let ty = self.objects.fields(tuple)[slot].ty;
-            return self.narrowed(body, id, ty);
+            return self.objects.fields(tuple)[slot].ty;
         }
         let element = self.elements_of(found);
         self.array_index(body, index);
@@ -301,7 +350,7 @@ impl Checker<'_> {
             return self.not_of_lazy_view(span, "element to read by its number");
         }
         match (element, self.resolve(found)) {
-            (Some(element), _) => self.narrowed(body, id, element),
+            (Some(element), _) => element,
             (None, Type::Error) => Type::Error,
             (None, Type::String) => {
                 self.diagnostics.push(

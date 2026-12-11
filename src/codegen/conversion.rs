@@ -271,12 +271,29 @@ impl<'ctx> Generator<'ctx, '_> {
         name: Name,
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
+        let ty = self.types.used_as(object);
+        let value = self.value(object)?;
+        self.text_method_on(id, value, ty, name, args)
+    }
+
+    pub(super) fn text_method_on(
+        &mut self,
+        id: ExprId,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        name: Name,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
         let Some(digits) = args.first() else {
-            return self.text_of(object);
+            if ty == Type::String {
+                return Ok(value);
+            }
+            let text = self.new_text()?;
+            self.write(self.runtime.text_add, &[text.into()], value, ty)?;
+            return self.finish(text);
         };
         let span = self.tree.expr_span(id);
         let number = self.context.f64_type();
-        let value = self.value(object)?;
         let digits = self.value(digits.value)?.into_float_value();
         let is_count = self.is_count(digits)?;
         let not_above = self.builder.build_float_compare(

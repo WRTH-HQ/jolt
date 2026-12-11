@@ -70,6 +70,12 @@ impl Checker<'_> {
             let promise = self.promise_type(*inner);
             return self.optional(promise);
         }
+        if let syntax::Type::Optional(inner) = self.tree.ty(id)
+            && matches!(self.tree.ty(*inner), syntax::Type::Function { .. })
+        {
+            let func = self.place_type(*inner);
+            return self.optional(func);
+        }
         // An array of promises is held by a variable.
         if let syntax::Type::Array(element) = self.tree.ty(id)
             && self.is_written_promise(*element)
@@ -305,7 +311,7 @@ impl Checker<'_> {
         expected: Option<Type>,
     ) -> Option<Type> {
         let function = self.names.function_passed(self.tree, value)?;
-        let expected = expected.map(|expected| self.resolve(expected));
+        let expected = expected.map(|expected| self.without_null(expected));
         let expected = match expected {
             Some(Type::Function(expected)) => Some(expected),
             _ => None,
@@ -566,13 +572,24 @@ impl Checker<'_> {
         callable: Callable,
         args: &[Argument],
     ) -> Type {
-        let tree = self.tree;
         let declared = self.names.variable(variable).name;
-        let name = &format!("`{}`", tree.text(declared.symbol));
-        let FunctionType { params, result } = self.callables.get(callable).clone();
+        let name = format!("`{}`", self.tree.text(declared.symbol));
         if self.is_from_around(body, variable) {
             return self.unbuilt(span, FROM_AROUND);
         }
+        self.call_callable_args(body, span, (&name, declared.span), callable, args)
+    }
+
+    pub(super) fn call_callable_args(
+        &mut self,
+        body: &mut Body,
+        span: Span,
+        (name, declared): (&str, Span),
+        callable: Callable,
+        args: &[Argument],
+    ) -> Type {
+        let tree = self.tree;
+        let FunctionType { params, result } = self.callables.get(callable).clone();
         if let Some(spread) = args.iter().find(|argument| argument.spread) {
             let span = tree.expr_span(spread.value);
             return self.unbuilt(span, "arguments spread from an array");
@@ -582,8 +599,7 @@ impl Checker<'_> {
                 self.value(body, argument.value);
                 continue;
             };
-            let because =
-                |described: &str| (declared.span, format!("{name} takes {described} here"));
+            let because = |described: &str| (declared, format!("{name} takes {described} here"));
             // ownership #2
             if self.holds_object(expected) && !matches!(expected, Type::Object(_)) {
                 let found = self.lent_value(body, argument.value, expected);
@@ -600,7 +616,7 @@ impl Checker<'_> {
             }
         }
         self.lent_to_callback(body, args);
-        self.argument_count(span, (name, declared.span), &params, args);
+        self.argument_count(span, (name, declared), &params, args);
         result
     }
 }

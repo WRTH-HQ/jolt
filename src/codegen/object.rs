@@ -29,6 +29,13 @@ pub(super) struct Lent<'ctx> {
 }
 
 impl<'ctx> Lent<'ctx> {
+    pub(super) fn borrowed() -> Self {
+        Self {
+            temporary: None,
+            moved: None,
+        }
+    }
+
     pub(super) fn temporary(place: PointerValue<'ctx>, ty: Type) -> Self {
         Self {
             temporary: Some((place, ty)),
@@ -328,7 +335,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 object, optional, ..
             } => !optional && !self.stops_at_null(*object),
             Expr::Postfix { op, .. } => *op == PostfixOp::NonNull,
-            Expr::Assign { .. } | Expr::Index { .. } => true,
+            Expr::Assign { .. } => true,
+            Expr::Index {
+                object, optional, ..
+            } => !optional && !self.stops_at_null(*object),
             Expr::Call { callee, .. } => self.lender(*callee).is_some(),
             Expr::Conditional { .. } | Expr::Binary { .. } => self.picked_in_place(id).is_some(),
             _ => false,
@@ -562,7 +572,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 object,
                 index,
                 optional: false,
-            } => Ok(Some(self.element_place(id, *object, *index)?)),
+            } if !self.stops_at_null(*object) => Ok(Some(self.element_place(id, *object, *index)?)),
             Expr::Call { callee, args, .. } => {
                 let Some(function) = self.lender(*callee) else {
                     return Ok(None);

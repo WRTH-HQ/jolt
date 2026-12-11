@@ -280,23 +280,205 @@ impl Checker<'_> {
                 return self.never_null(object, ty, rule, "write `.` in place of `?.`");
             }
         };
-        self.optional_member_of(id, object, inner, name)
+        self.optional_member_of(body, id, object, inner, name)
     }
 
     pub(super) fn optional_member_of(
         &mut self,
+        body: &mut Body,
         id: ExprId,
         object: ExprId,
         reached: Type,
         name: Name,
     ) -> Type {
-        // types #union-types
-        let told = self.type_told_by(reached, name.symbol);
-        let Some(ty) = told.or_else(|| Some(self.field(object, reached, name)?.ty)) else {
-            return Type::Error;
+        let ty = if self.elements_of(reached).is_some() {
+            self.array_member(reached, name)
+        } else if let Type::Object(tuple) = self.resolve(reached)
+            && self.objects.is_tuple(tuple)
+        {
+            if self.tree.text(name.symbol) == "length" {
+                Type::Number
+            } else {
+                let text = self.tree.text(name.symbol);
+                let described = self.described(reached);
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::UnknownMember,
+                        format!("{described} has no field `{text}`"),
+                        name.span,
+                        format!("not a field of {described}"),
+                    )
+                    .with_help(
+                        "read a tuple element by its number, as in `pair[0]`, or take it apart \
+                         with `const [a, b] = pair`"
+                            .to_owned(),
+                    ),
+                );
+                Type::Error
+            }
+        } else if self.resolve(reached) == Type::String {
+            self.string_member(name)
+        } else if let Some(read) = self.getter_read(body, id, reached, name) {
+            read
+        } else {
+            // types #union-types
+            let told = self.type_told_by(reached, name.symbol);
+            match told.or_else(|| Some(self.field(object, reached, name)?.ty)) {
+                Some(ty) => ty,
+                None => return Type::Error,
+            }
         };
+        if ty == Type::Error {
+            return Type::Error;
+        }
         self.chains.insert(id, ty);
         self.optional(ty)
+    }
+
+    pub(super) fn optional_call(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        callee: ExprId,
+        args: &[Argument],
+    ) -> Type {
+        let span = self.tree.expr_span(id);
+        let callee_span = self.tree.expr_span(callee);
+        let ty = self.value_before_null_check(body, callee);
+        let inner = match self.resolve(ty) {
+            Type::Optional(optional) => self.optionals.inner(optional),
+            Type::Error => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                return Type::Error;
+            }
+            ty => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                let rule = "`?.(` calls a function unless it is `null`";
+                return self.never_null(callee, ty, rule, "write `(` in place of `?.(`");
+            }
+        };
+        let Type::Function(callable) = self.resolve(inner) else {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            if inner != Type::Error {
+                let described = self.described(inner);
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::NotAFunction,
+                    format!("this value is {described}, not a function"),
+                    callee_span,
+                    "called here".to_owned(),
+                ));
+            }
+            return Type::Error;
+        };
+        let (name, declared) = match self.names.definition(callee) {
+            Some(Definition::Variable(variable)) => {
+                let declared = self.names.variable(variable).name;
+                (
+                    format!("`{}`", self.tree.text(declared.symbol)),
+                    declared.span,
+                )
+            }
+            _ => ("this function".to_owned(), callee_span),
+        };
+        let before = body.known.clone();
+        let result = self.call_callable_args(body, span, (&name, declared), callable, args);
+        body.known.retain(|fact| before.contains(fact));
+        match self.resolve(result) {
+            Type::Error => Type::Error,
+            Type::Void => Type::Void,
+            result => {
+                self.chains.insert(id, result);
+                self.optional(result)
+            }
+        }
+    }
+
+    pub(super) fn optional_method_chain(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        callee: ExprId,
+        (object, name): (ExprId, Name),
+        args: &[Argument],
+        used: bool,
+    ) -> Type {
+        let ty = self.value_before_null_check(body, object);
+        let inner = match self.resolve(ty) {
+            Type::Optional(optional) => self.optionals.inner(optional),
+            Type::Error => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                return Type::Error;
+            }
+            ty => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                let rule = "`?.` calls a method unless the value is `null`";
+                return self.never_null(object, ty, rule, "write `.` in place of `?.`");
+            }
+        };
+        self.optional_method_on(body, id, callee, (object, name), inner, args, used)
+    }
+
+    pub(super) fn optional_method_on(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        callee: ExprId,
+        (object, name): (ExprId, Name),
+        inner: Type,
+        args: &[Argument],
+        used: bool,
+    ) -> Type {
+        let orig_ty = self.exprs.insert(object, inner);
+        let orig_conv = self.conversions.remove(&object);
+        let before = body.known.clone();
+        let result = if self.tree.text(name.symbol) == "clone" {
+            self.clone_of(body, self.tree.expr_span(id), object, name, args)
+        } else if let Some(ty) = self.method_call_on(body, id, inner, (object, name), args, used) {
+            ty
+        } else if let Some(ty) =
+            self.array_method_call(body, id, (object, name), (callee, used), args)
+        {
+            ty
+        } else if let Some(ty) = self.string_method_call(body, id, (object, name), args) {
+            ty
+        } else if let Some(ty) = self.text_method_call(body, id, (object, name), args) {
+            ty
+        } else {
+            self.unbuilt(name.span, "fields and methods")
+        };
+        body.known.retain(|fact| before.contains(fact));
+        match orig_ty {
+            Some(ty) => {
+                self.exprs.insert(object, ty);
+            }
+            None => {
+                self.exprs.remove(&object);
+            }
+        }
+        if let Some(ty) = orig_conv {
+            self.conversions.insert(object, ty);
+        } else {
+            self.conversions.remove(&object);
+        }
+        self.borrowed_calls.remove(&id);
+        match self.resolve(result) {
+            Type::Error => Type::Error,
+            Type::Void => Type::Void,
+            result => {
+                self.chains.insert(id, result);
+                self.optional(result)
+            }
+        }
     }
 
     /// Reports `===` or `!==` between `null` and a value that is never
@@ -317,7 +499,7 @@ impl Checker<'_> {
         true
     }
 
-    fn never_null(&mut self, id: ExprId, ty: Type, rule: &str, help: &str) -> Type {
+    pub(super) fn never_null(&mut self, id: ExprId, ty: Type, rule: &str, help: &str) -> Type {
         let (found, label) = match ty {
             Type::Null => ("`null` itself".to_owned(), "this is always `null`"),
             ty => (self.described(ty), "this is never `null`"),

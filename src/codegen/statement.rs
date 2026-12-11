@@ -118,7 +118,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 let Type::Function(callable) = self.types.of(value) else {
                     unreachable!("the checker gives a returned function its type");
                 };
-                Some(self.kept_function(function, callable)?)
+                let kept = self.kept_function(function, callable)?;
+                Some(self.widen(kept, self.types.of(value), self.types.used_as(value))?)
             }
             (Some(value), None) if self.returns_a_variable(value) => {
                 let (place, declared) = self.variable_place(value);

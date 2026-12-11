@@ -1,0 +1,168 @@
+// types #optional: optional calls, optional methods, and optional indexing
+class Greeter {
+  name: string;
+  tags: string[];
+
+  constructor(name: string, tags: string[]) {
+    this.name = name;
+    this.tags = tags;
+  }
+
+  greet(prefix: string): string {
+    return prefix + " " + this.name;
+  }
+
+  rename(next: string) {
+    this.name = next;
+  }
+
+  get label(): string {
+    return "[" + this.name + "]";
+  }
+}
+
+function traceIndex(log: string[], idx: number): number {
+  log.push("idx");
+  return idx;
+}
+
+function traceArg(log: string[], msg: string): string {
+  log.push("arg");
+  return msg;
+}
+
+function maybeGreeter(present: boolean): Greeter? {
+  if (present) {
+    return new Greeter("Ada", ["dev", "ops"]);
+  }
+  return null;
+}
+
+function apply(x: number, fn: ((n: number) => number)? = null): number? {
+  return fn?.(x);
+}
+
+function runIf(fn: (() => void)? = null) {
+  fn?.();
+}
+
+function main() {
+  let log: string[] = [];
+
+  let nums: number[]? = [10, 20, 30];
+  let noNums: number[]? = null;
+  // prints: 20
+  console.log(nums?.[traceIndex(log, 1)] ?? -1);
+  // prints: -1
+  console.log(noNums?.[traceIndex(log, 1)] ?? -1);
+  // prints: 1
+  console.log(log.length);
+
+  // prints: 3
+  console.log(nums?.length ?? -1);
+  // prints: -1
+  console.log(noNums?.length ?? -1);
+
+  nums?.push(40);
+  noNums?.push(40);
+  // prints: 4
+  console.log(nums?.length ?? -1);
+  // prints: 40
+  console.log(nums?.pop() ?? -1);
+  // prints: 10-20-30
+  console.log(nums?.join("-") ?? "none");
+  // prints: none
+  console.log(noNums?.join("-") ?? "none");
+
+  const pair: [string, number]? = ["ok", 7];
+  const noPair: [string, number]? = null;
+  // prints: ok
+  console.log(pair?.[0] ?? "none");
+  // prints: 7
+  console.log(pair?.[1] ?? -1);
+  // prints: 2
+  console.log(pair?.length ?? -1);
+  // prints: none
+  console.log(noPair?.[0] ?? "none");
+
+  let g: Greeter? = new Greeter("Ada", ["core", "net"]);
+  let noneG: Greeter? = null;
+  // prints: hi Ada
+  console.log(g?.greet(traceArg(log, "hi")) ?? "skip");
+  // prints: skip
+  console.log(noneG?.greet(traceArg(log, "hi")) ?? "skip");
+  // prints: 2
+  console.log(log.length);
+
+  g?.rename("Lin");
+  noneG?.rename("Nobody");
+  // prints: [Lin]
+  console.log(g?.label ?? "none");
+  // prints: none
+  console.log(noneG?.label ?? "none");
+
+  // prints: core
+  console.log(g?.tags?.[0] ?? "none");
+  // prints: net
+  console.log(g?.tags[1] ?? "none");
+  // prints: none
+  console.log(noneG?.tags[0] ?? "none");
+  // prints: core,net
+  console.log(g?.tags.join(",") ?? "none");
+  // prints: none
+  console.log(noneG?.tags.join(",") ?? "none");
+
+  // prints: hi Ada
+  console.log(maybeGreeter(true)?.greet("hi") ?? "none");
+  // prints: none
+  console.log(maybeGreeter(false)?.greet("hi") ?? "none");
+
+  const list: Greeter[]? = [new Greeter("Max", ["a"])];
+  // prints: yo Max
+  console.log(list?.[0]?.greet("yo") ?? "none");
+  // prints: hi Max
+  console.log(list?.[0].greet("hi") ?? "none");
+
+  const text: string? = "  hello  ";
+  const noText: string? = null;
+  // prints: hello
+  console.log(text?.trim() ?? "empty");
+  // prints: empty
+  console.log(noText?.trim() ?? "empty");
+  // prints: 9
+  console.log(text?.byteLength ?? -1);
+  // prints: 3
+  console.log(text?.trim().split("l").length ?? -1);
+
+  const n: number? = 3.14159;
+  const noN: number? = null;
+  // prints: 3.14
+  console.log(n?.toFixed(2) ?? "none");
+  // prints: none
+  console.log(noN?.toFixed(2) ?? "none");
+
+  // prints: 14
+  console.log(apply(7, (x: number) => x * 2) ?? -1);
+  // prints: -1
+  console.log(apply(7, null) ?? -1);
+  // prints: -1
+  console.log(apply(7) ?? -1);
+
+  let cb: ((x: number) => number)? = (x: number) => x + 10;
+  // prints: 15
+  console.log(cb?.(5) ?? -1);
+  cb = null;
+  // prints: -1
+  console.log(cb?.(traceIndex(log, 5)) ?? -1);
+  // prints: 2
+  console.log(log.length);
+
+  let ran = 0;
+  runIf(() => {
+    ran += 1;
+  });
+  runIf(null);
+  runIf();
+  // prints: 1
+  console.log(ran);
+}

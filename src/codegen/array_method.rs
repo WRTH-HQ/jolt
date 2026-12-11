@@ -18,7 +18,6 @@ impl<'ctx> Generator<'ctx, '_> {
         args: &[Argument],
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
         let ty = self.types.of(object);
-        let pointer = self.context.ptr_type(AddressSpace::default());
         let text = self.tree.text(name.symbol);
         // types #a-part-of-an-array-is-a-view
         if text == "slice" {
@@ -30,7 +29,28 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok(Some(self.view_of_all(object)?));
         }
         let (place, temporary) = self.object_place(object)?;
+        let result = self.array_method_on(id, place, ty, name, args)?;
+        self.release_temporary(temporary)?;
+        Ok(result)
+    }
+
+    pub(super) fn array_method_on(
+        &mut self,
+        id: ExprId,
+        place: PointerValue<'ctx>,
+        ty: Type,
+        name: Name,
+        args: &[Argument],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let text = self.tree.text(name.symbol);
         let result = match text {
+            "slice" => {
+                let (_, element) = self.element(ty);
+                let block = self.builder.build_load(pointer, place, "array")?;
+                let elements = self.run_of(block, ty)?;
+                Some(self.sliced_of(elements, element, args)?)
+            }
             "push" | "unshift" => Some(self.elements_added(place, ty, text == "push", args)?),
             "pop" | "shift" => Some(self.element_taken(id, place, ty, text == "pop")?),
             "drain" => {
@@ -79,7 +99,6 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             _ => unreachable!("the checker accepts only the methods that are built"),
         };
-        self.release_temporary(temporary)?;
         Ok(result)
     }
 

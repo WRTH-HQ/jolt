@@ -367,7 +367,7 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(length.into())
     }
 
-    fn checked_index(
+    pub(super) fn checked_index(
         &mut self,
         index: ExprId,
         length: IntValue<'ctx>,

@@ -780,12 +780,42 @@ impl Lowering<'_> {
             }
             Expr::As { value, .. } => self.value(*value),
             Expr::Member { object, .. } => self.value(*object),
-            Expr::Index { object, index, .. } => {
+            Expr::Index {
+                object,
+                index,
+                optional,
+            } => {
                 self.value(*object);
-                self.value(*index);
+                if *optional {
+                    self.maybe(|lowering| lowering.value(*index));
+                } else {
+                    self.value(*index);
+                }
             }
-            Expr::Call { callee, args, .. } => {
-                self.call(*callee, args);
+            Expr::Call {
+                callee,
+                args,
+                optional,
+                ..
+            } => {
+                if *optional {
+                    self.value(*callee);
+                    self.maybe(|lowering| {
+                        lowering.call(*callee, args);
+                    });
+                } else if let Expr::Member {
+                    object,
+                    optional: true,
+                    ..
+                } = self.tree.expr(*callee)
+                {
+                    self.value(*object);
+                    self.maybe(|lowering| {
+                        lowering.call(*callee, args);
+                    });
+                } else {
+                    self.call(*callee, args);
+                }
             }
             Expr::New { callee, args, .. } => {
                 let constructor = match self.names.definition(*callee) {
