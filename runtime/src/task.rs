@@ -188,6 +188,18 @@ pub unsafe extern "C" fn jolt_task_await(waiter: *mut u8, task: *mut u8) {
     }
 }
 
+/// Puts `task`, which is about to stop before its first line, in the
+/// line of those that can go on: it starts as a task of its own, after
+/// the ones that were ready before it.
+///
+/// # Safety
+///
+/// `task` must be a task that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_task_later(task: *mut u8) {
+    TASKS.with_borrow_mut(|tasks| tasks.ready.push_back(task));
+}
+
 /// Notes that `task` has written its value, and lets the task that waits
 /// for it go on.
 ///

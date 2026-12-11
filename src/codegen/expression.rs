@@ -5,7 +5,7 @@ use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::evaluate::Value;
 use crate::literal;
-use crate::names::{Definition, Global};
+use crate::names::{Definition, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, PostfixOp, UnaryOp,
@@ -743,6 +743,10 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
         let console = Some(Definition::Global(Global::Console));
         // errors
+        // concurrency #starting-tasks
+        if self.names.is_spawn(self.tree, callee) {
+            return Ok(Some(self.spawned(id, args)?));
+        }
         match self.names.library_called(self.tree, callee) {
             Some("Ok") => return Ok(Some(self.outcome_made(id, true, args)?)),
             Some("Err") => return Ok(Some(self.outcome_made(id, false, args)?)),
@@ -900,8 +904,16 @@ impl<'ctx> Generator<'ctx, '_> {
             return self.runtime_called(id, function, args);
         }
         // concurrency #A
-        self.lends_to_task = self.awaited_call == Some(id);
+        let lends = self.awaited_call == Some(id);
+        self.lends_to_task = lends;
         let result = self.called_on(function, args, receiver)?;
+        // The task of a closure that goes on without its caller took
+        // along the variables the closure uses.
+        if let (false, Expr::Call { callee, .. }) = (lends, self.tree.expr(id))
+            && self.tree.function(function).is_async
+        {
+            self.given_to_task(*callee, self.names.captures(function))?;
+        }
         // ownership #3
         // The value of a borrowed result is a copy that holds its own
         // strings, as the value of any place is.
@@ -998,8 +1010,10 @@ impl<'ctx> Generator<'ctx, '_> {
             values.push(self.variables[&variable].into());
         }
         if self.tree.function(function).is_async {
-            let owns = self.context.bool_type().const_int(u64::from(owns), false);
-            values.push(owns.into());
+            let flag = self.context.bool_type();
+            values.push(flag.const_int(u64::from(owns), false).into());
+            // A call runs the function up to its first wait.
+            values.push(flag.const_zero().into());
         }
         self.used(so_far);
         let call = self
@@ -1036,11 +1050,30 @@ impl<'ctx> Generator<'ctx, '_> {
     /// was passed to a function that keeps it: the function holds it
     /// now, and the variable holds nothing from here.
     // ownership #1
-    fn emptied_after(&mut self, id: ExprId) -> Built<()> {
+    pub(super) fn emptied_after(&mut self, id: ExprId) -> Built<()> {
         if !self.ownership.empties(id) {
             return Ok(());
         }
         let (place, declared) = self.variable_place(id);
+        self.emptied(place, declared)
+    }
+
+    /// Lets go of each of the variables `used` that the task started at
+    /// `at` took along with its function: the task holds what they held.
+    // concurrency #A
+    pub(super) fn given_to_task(&mut self, at: ExprId, used: &[VariableId]) -> Built<()> {
+        for &variable in used {
+            if self.ownership.gives_up(at, variable) {
+                let declared = self.types.variable(variable);
+                self.emptied(self.variables[&variable], declared)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets go of what the variable at `place`, a `declared`, holds, and
+    /// leaves it holding nothing.
+    fn emptied(&mut self, place: PointerValue<'ctx>, declared: Type) -> Built<()> {
         let Some(nothing) = self.nothing_held(declared)? else {
             return Ok(());
         };

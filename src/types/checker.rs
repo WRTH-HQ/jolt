@@ -82,7 +82,6 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         widened: HashSet::new(),
         callables: Callables::default(),
         promises: Promises::default(),
-        first_spawn: None,
         awaited_calls: HashSet::new(),
         contextual: HashMap::new(),
         wanted_by: HashMap::new(),
@@ -217,7 +216,6 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         string_sets: checker.string_sets,
         unions: checker.unions,
         callables: checker.callables,
-        first_spawn: checker.first_spawn,
         constants: checker.constants,
         worked_out: checker.worked_out,
         first_given: checker.first_given,
@@ -267,7 +265,6 @@ pub struct Types {
     string_sets: StringSets,
     unions: Unions,
     callables: Callables,
-    first_spawn: Option<Span>,
     constants: HashMap<VariableId, Option<ExprId>>,
     worked_out: HashSet<VariableId>,
     first_given: HashSet<ExprId>,
@@ -378,12 +375,6 @@ impl Types {
     // ownership #6
     pub fn callable(&self, callable: Callable) -> &FunctionType {
         self.callables.get(callable)
-    }
-
-    /// Where the file first starts a task with `spawn`, when it does.
-    // concurrency #starting-tasks
-    pub fn first_spawn(&self) -> Option<Span> {
-        self.first_spawn
     }
 
     /// Every string that a type made of a fixed set of strings holds. A
@@ -836,8 +827,6 @@ pub(super) struct Checker<'t> {
     pub widened: HashSet<ExprId>,
     pub callables: Callables,
     pub promises: Promises,
-    /// The first call of `spawn` in the file.
-    pub first_spawn: Option<Span>,
     /// The calls that an `await` stands before.
     // concurrency #A
     pub awaited_calls: HashSet<ExprId>,

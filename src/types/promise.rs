@@ -92,13 +92,6 @@ impl Checker<'_> {
         self.promise(awaited)
     }
 
-    /// Notes that the file starts a task with `spawn`, at `at`.
-    fn has_spawn(&mut self, at: Span) {
-        if self.first_spawn.is_none_or(|first| at.start < first.start) {
-            self.first_spawn = Some(at);
-        }
-    }
-
     /// What a `return` in the body of `function` gives, where a call of
     /// the function gives a `result`: for an `async` function, what its
     /// promise is waited for.
@@ -356,10 +349,6 @@ impl Checker<'_> {
     /// it uses of the code around it is what the task works with.
     pub(super) fn spawned(&mut self, body: &mut Body, id: ExprId, args: &[Argument]) -> Type {
         let span = self.tree.expr_span(id);
-        let Expr::Call { callee, .. } = self.tree.expr(id) else {
-            unreachable!("`spawn` is checked where it is called");
-        };
-        self.has_spawn(self.tree.expr_span(*callee));
         let [argument] = args else {
             self.spawn_takes_one(span, args);
             return Type::Error;

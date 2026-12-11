@@ -25,6 +25,7 @@ use crate::types::{Array, Callable, Type, Types};
 
 use super::callback::Holds;
 use super::object::Lent;
+use super::spawn::Spawned;
 use super::task::{Held, Task};
 
 /// A checked program and the function it starts in.
@@ -129,6 +130,7 @@ pub(super) struct Runtime<'ctx> {
     pub task_done: FunctionValue<'ctx>,
     pub task_await: FunctionValue<'ctx>,
     pub task_finished: FunctionValue<'ctx>,
+    pub task_later: FunctionValue<'ctx>,
     pub task_take: FunctionValue<'ctx>,
     pub task_holds_value: FunctionValue<'ctx>,
     pub task_release: FunctionValue<'ctx>,
@@ -307,6 +309,11 @@ pub(super) struct Generator<'ctx, 'p> {
     /// Whether the call being written starts a task that borrows what
     /// it is passed: the call of [`Self::awaited_call`].
     pub lends_to_task: bool,
+    /// The task written for each function that `spawn` runs and that is
+    /// no task itself, and those of them whose code is still to write.
+    // concurrency #starting-tasks
+    pub spawned: HashMap<Spawned, FunctionValue<'ctx>>,
+    pub spawned_unwritten: Vec<Spawned>,
     /// What the call of [`Self::awaited_call`] lent its task, for the
     /// `await` to end the loans once the task is done.
     pub lent_to_task: Vec<Lent<'ctx>>,
@@ -539,6 +546,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 "jolt_task_finished",
                 nothing.fn_type(&[pointer.into()], false),
             ),
+            task_later: declare("jolt_task_later", nothing.fn_type(&[pointer.into()], false)),
             task_take: declare("jolt_task_take", nothing.fn_type(&[pointer.into()], false)),
             task_holds_value: declare(
                 "jolt_task_holds_value",
@@ -703,6 +711,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             awaited_call: None,
             lends_to_task: false,
             lent_to_task: Vec::new(),
+            spawned: HashMap::new(),
+            spawned_unwritten: Vec::new(),
             held_arrays: HashMap::new(),
             equal_code: HashMap::new(),
             hash_code: HashMap::new(),
@@ -787,6 +797,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         for &function in &functions {
             self.define(function)?;
         }
+        self.write_spawned()?;
         self.entry()
     }
 
@@ -877,12 +888,15 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         let receiver = self.names.receiver_parameter(self.tree, id);
         let receiver = receiver.map(|_| pointer.into());
         // concurrency #A
-        // An `async` function is passed last whether its task goes on
-        // without its caller, and so holds what it is passed itself.
+        // An `async` function is passed last how its task starts:
+        // whether it goes on without its caller, and so holds what it is
+        // passed itself, and whether it is a task of its own from its
+        // first line, as `spawn` starts one.
         let is_async = self.tree.function(id).is_async;
-        let owns = is_async.then(|| self.context.bool_type().into());
+        let how = self.context.bool_type().into();
+        let how = is_async.then_some([how, how]).into_iter().flatten();
         let params: Vec<BasicMetadataTypeEnum> =
-            written.chain(receiver).chain(used).chain(owns).collect();
+            written.chain(receiver).chain(used).chain(how).collect();
         let made = self.made_by(id);
         let ty = match self.types.result(id) {
             // A constructor returns the object it makes.
@@ -939,7 +953,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         // concurrency #starting-tasks
         let is_async = self.tree.function(id).is_async;
         if is_async {
-            self.task_begin(id)?;
+            self.task_begin(self.returned_by(id))?;
         }
         self.enter();
         for (index, (variable, ty)) in self.param_types(id).into_iter().enumerate() {
@@ -988,7 +1002,24 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         for (param, variable) in self.names.captured_parameters(self.tree, id) {
             let place = function.get_nth_param(param as u32);
             let place = place.expect("declared with this parameter");
-            self.variables.insert(variable, place.into_pointer_value());
+            let place = place.into_pointer_value();
+            // concurrency #A
+            // A task that goes on without its caller takes the variables
+            // its closure uses with it.
+            let place = match is_async {
+                true => {
+                    let ty = self.types.variable(variable);
+                    self.task_parameter(place, ty, self.task_goes_on())?
+                }
+                false => place,
+            };
+            self.variables.insert(variable, place);
+        }
+        // concurrency #starting-tasks
+        if is_async {
+            let later = function.get_last_param();
+            let later = later.expect("an `async` function is passed how its task starts");
+            self.task_waits_to_start(Some(later.into_int_value()))?;
         }
         match body {
             FunctionBody::Block(body) => self.stmt(*body)?,
@@ -1099,11 +1130,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         self.main
     }
 
-    /// Whether the program has an `async` function, and so a task.
+    /// Whether the program has an `async` function or a `spawn`, and so
+    /// a task.
     // concurrency #starting-tasks
     fn has_tasks(&self) -> bool {
         let mut functions = self.functions.keys();
-        functions.any(|&function| self.tree.function(function).is_async)
+        !self.spawned.is_empty() || functions.any(|&function| self.tree.function(function).is_async)
     }
 
     /// The C `main` the system starts the program in.

@@ -94,11 +94,10 @@ impl<'ctx> Generator<'ctx, '_> {
     /// Starts the coroutine of the `async` function `id`, at the start
     /// of its code: the block of the task is made, and the runtime notes
     /// the task.
-    pub(super) fn task_begin(&mut self, id: FunctionId) -> Built<()> {
+    pub(super) fn task_begin(&mut self, gives: Type) -> Built<()> {
         let function = self.function();
         self.mark_coroutine(function);
         let pointer = self.context.ptr_type(AddressSpace::default());
-        let gives = self.returned_by(id);
         let kept = self.builder.build_alloca(self.task_layout(gives), "task")?;
         let kept_instruction = kept.as_instruction();
         let kept_instruction = kept_instruction.expect("room is made by an instruction");
@@ -183,18 +182,66 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     /// Whether the task of `function`, which is being written, holds
-    /// what it is passed for its parameter number `param` itself. A task that goes on without its
-    /// caller does, which the last thing an `async` function is passed
-    /// says. So does every task for a parameter its function keeps: the
-    /// caller lets go of that when the call returns, which is at the
-    /// task's first stop and not at its end.
+    /// what it is passed for its parameter number `param` itself. A task
+    /// that goes on without its caller does. So does every task for a
+    /// parameter its function keeps: the caller lets go of that when the
+    /// call returns, which is at the task's first stop and not at its
+    /// end.
     pub(super) fn task_owns(&self, function: FunctionId, param: usize) -> IntValue<'ctx> {
         if self.ownership.keeps(function, param) {
             return self.context.bool_type().const_all_ones();
         }
-        let owns = self.function().get_last_param();
-        owns.expect("an `async` function is passed whether it owns")
+        self.task_goes_on()
+    }
+
+    /// Whether the task of the `async` function being written goes on
+    /// without its caller: the first of the two things such a function
+    /// is passed last.
+    pub(super) fn task_goes_on(&self) -> IntValue<'ctx> {
+        let function = self.function();
+        let goes_on = function.get_nth_param(function.count_params() - 2);
+        goes_on
+            .expect("an `async` function is passed how its task starts")
             .into_int_value()
+    }
+
+    /// Stops the task being written before its first line where `later`
+    /// says so, and always where it is `None`: the task is put in the
+    /// line of those that can go on, and starts from there as a task of
+    /// its own. One that is let go of before its turn never starts.
+    pub(super) fn task_waits_to_start(&mut self, later: Option<IntValue<'ctx>>) -> Built<()> {
+        let task = self.task.as_ref().expect("inside a task");
+        let (handle, freed, left) = (task.handle, task.freed, task.left);
+        let function = self.function();
+        let byte = self.context.i8_type();
+        let wait = self.context.append_basic_block(function, "start_later");
+        let never = self.context.append_basic_block(function, "never_started");
+        let start = self.context.append_basic_block(function, "start");
+        match later {
+            Some(later) => self.builder.build_conditional_branch(later, wait, start)?,
+            None => self.builder.build_unconditional_branch(wait)?,
+        };
+
+        self.builder.position_at_end(wait);
+        let save = self.coroutine_save(handle);
+        self.builder
+            .build_call(self.runtime.task_later, &[handle.into()], "")?;
+        let how = self.coroutine_suspend(save, false);
+        self.builder.build_switch(
+            how,
+            left,
+            &[
+                (byte.const_zero(), start),
+                (byte.const_int(1, false), never),
+            ],
+        )?;
+
+        self.builder.position_at_end(never);
+        self.release_scopes(0, None)?;
+        self.builder.build_unconditional_branch(freed)?;
+
+        self.builder.position_at_end(start);
+        Ok(())
     }
 
     /// Ends the function being written with `value`: a `return` of it,
@@ -303,6 +350,23 @@ impl<'ctx> Generator<'ctx, '_> {
         let so_far = self.held_so_far();
         let lent = std::mem::take(&mut self.lent_to_task);
         self.held.extend(lent.iter().map(|&lent| Held::Lent(lent)));
+        let value = self.waited_for(promise, self.types.of(id))?;
+        self.used(so_far);
+        for lent in lent {
+            self.take_back(lent)?;
+        }
+        Ok(value)
+    }
+
+    /// Writes the wait for the task of `promise`, which gives a `gives`:
+    /// the value, once the task being written has stopped until it is
+    /// there. A task that is ended at this stop lets go of the promise,
+    /// of what the expression being written holds and of its variables.
+    pub(super) fn waited_for(
+        &mut self,
+        promise: PointerValue<'ctx>,
+        gives: Type,
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
         let task = self.task.as_ref();
         let task = task.expect("the checker accepts `await` only in an `async` function");
         let (handle, freed, left) = (task.handle, task.freed, task.left);
@@ -348,7 +412,6 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_unconditional_branch(freed)?;
 
         self.builder.position_at_end(got);
-        let gives = self.types.of(id);
         let value = match gives {
             Type::Void => None,
             gives => {
@@ -363,10 +426,6 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_call(self.runtime.task_take, &[promise.into()], "")?;
         self.builder
             .build_call(self.runtime.task_release, &[promise.into()], "")?;
-        self.used(so_far);
-        for lent in lent {
-            self.take_back(lent)?;
-        }
         Ok(value)
     }
 
@@ -431,10 +490,10 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn main_task(&mut self) -> Built<Option<BasicValueEnum<'ctx>>> {
         let main = self.main_function();
         // The program waits for the task where it starts it.
-        let borrows = self.context.bool_type().const_zero();
-        let task = self
-            .builder
-            .build_call(self.functions[&main], &[borrows.into()], "main")?;
+        let no = self.context.bool_type().const_zero();
+        let task =
+            self.builder
+                .build_call(self.functions[&main], &[no.into(), no.into()], "main")?;
         let task = task
             .try_as_basic_value()
             .expect_basic("an `async` function returns its task")

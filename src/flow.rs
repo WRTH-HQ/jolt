@@ -499,15 +499,6 @@ impl Flows {
         }
     }
 
-    /// Where a task is started that goes on without the code that
-    /// starts it, by a call of a closure that uses variables of the code
-    /// around it: the first such call.
-    // concurrency #A
-    pub(crate) fn first_task_of_closure(&self) -> Option<ExprId> {
-        let mut started = self.functions.iter().flat_map(|(_, flow)| &flow.started);
-        started.next().map(|&(at, _)| at)
-    }
-
     pub(crate) fn steps(&self) -> impl Iterator<Item = &Step> + Clone {
         self.steps_by_function().map(|(_, step)| step)
     }

@@ -20,6 +20,7 @@ mod number;
 mod object;
 mod optional;
 mod scope;
+mod spawn;
 mod statement;
 mod string;
 mod task;
