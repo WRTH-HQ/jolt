@@ -19,6 +19,7 @@ use crate::types::Type;
 
 use super::coroutine::Token;
 use super::generator::{Built, Generator};
+use super::object::Lent;
 
 /// The coroutine of the `async` function being written.
 pub(super) struct Task<'ctx> {
@@ -47,6 +48,8 @@ pub(super) enum Held<'ctx> {
     Kept(PointerValue<'ctx>, Type),
     /// A text that is being put together.
     Text(PointerValue<'ctx>),
+    /// What a call lent the task that the expression waits for.
+    Lent(Lent<'ctx>),
 }
 
 /// How far into the block of a task what it keeps for its owner starts:
@@ -296,6 +299,10 @@ impl<'ctx> Generator<'ctx, '_> {
             self.awaited_call = Some(operand);
         }
         let promise = self.value(operand)?.into_pointer_value();
+        // The task borrows what its call lent until it is done or ended.
+        let so_far = self.held_so_far();
+        let lent = std::mem::take(&mut self.lent_to_task);
+        self.held.extend(lent.iter().map(|&lent| Held::Lent(lent)));
         let task = self.task.as_ref();
         let task = task.expect("the checker accepts `await` only in an `async` function");
         let (handle, freed, left) = (task.handle, task.freed, task.left);
@@ -356,6 +363,10 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_call(self.runtime.task_take, &[promise.into()], "")?;
         self.builder
             .build_call(self.runtime.task_release, &[promise.into()], "")?;
+        self.used(so_far);
+        for lent in lent {
+            self.take_back(lent)?;
+        }
         Ok(value)
     }
 
@@ -407,6 +418,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.builder
                         .build_call(self.runtime.text_drop, &[text.into()], "")?;
                 }
+                Held::Lent(lent) => self.take_back(lent)?,
             }
         }
         Ok(())

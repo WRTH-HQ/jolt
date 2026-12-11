@@ -22,6 +22,7 @@ pub(super) type Temporary<'ctx> = Option<(PointerValue<'ctx>, Type)>;
 pub(super) type Kept<'ctx> = (PointerValue<'ctx>, Type, Temporary<'ctx>);
 
 /// What a call does, once it is over, with an argument it lent.
+#[derive(Clone, Copy)]
 pub(super) struct Lent<'ctx> {
     temporary: Temporary<'ctx>,
     moved: Option<Moved<'ctx>>,
@@ -29,6 +30,7 @@ pub(super) struct Lent<'ctx> {
 
 /// An object moved to `place`, of the type `wider`, for the time of a call,
 /// from where it is `kept` as a `ty`.
+#[derive(Clone, Copy)]
 struct Moved<'ctx> {
     place: PointerValue<'ctx>,
     wider: Type,

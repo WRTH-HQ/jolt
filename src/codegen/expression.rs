@@ -1017,11 +1017,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 if let Some(passed) = passed.or(on.filter(|_| param == params.len())) {
                     self.emptied_after(passed)?;
                 }
-            } else if borrows || lends_to_task {
+            } else if lends_to_task {
                 // concurrency #A
                 // A task that is waited for where it starts borrows what
                 // it is passed until it is done, which is later than its
-                // first stop.
+                // first stop: the `await` ends the loan.
+                self.lent_to_task.push(argument);
+            } else if borrows {
                 self.take_back_later(argument)?;
             } else {
                 self.take_back(argument)?;

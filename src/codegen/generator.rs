@@ -24,6 +24,7 @@ use crate::syntax::{ExprId, FunctionBody, FunctionId, FunctionKind, ItemKind, St
 use crate::types::{Array, Callable, Type, Types};
 
 use super::callback::Holds;
+use super::object::Lent;
 use super::task::{Held, Task};
 
 /// A checked program and the function it starts in.
@@ -306,6 +307,9 @@ pub(super) struct Generator<'ctx, 'p> {
     /// Whether the call being written starts a task that borrows what
     /// it is passed: the call of [`Self::awaited_call`].
     pub lends_to_task: bool,
+    /// What the call of [`Self::awaited_call`] lent its task, for the
+    /// `await` to end the loans once the task is done.
+    pub lent_to_task: Vec<Lent<'ctx>>,
     /// The code that compares two runs of elements of each array type.
     // objects #equality
     pub equal_code: HashMap<Array, FunctionValue<'ctx>>,
@@ -698,6 +702,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             task: None,
             awaited_call: None,
             lends_to_task: false,
+            lent_to_task: Vec::new(),
             held_arrays: HashMap::new(),
             equal_code: HashMap::new(),
             hash_code: HashMap::new(),
