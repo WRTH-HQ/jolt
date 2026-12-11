@@ -7775,3 +7775,68 @@ error[type-mismatch]: `Promise.all` waits for promises of one type, and this is 
 ";
     assert_eq!(found, expected);
 }
+
+// concurrency #tasks-cannot-outlive-their-owner
+#[test]
+fn an_array_of_promises_never_awaited() {
+    let found = messages(
+        "\
+async function double(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const tasks = [double(1), double(2)];
+  console.log(tasks.length);
+}
+",
+    );
+    let expected = "\
+error[unused-promise]: `tasks` is never awaited or kept, so its tasks would be cancelled
+ --> main.jolt:6:9
+  |
+6 |   const tasks = [double(1), double(2)];
+  |         ^^^^^ `tasks` holds promises from here
+  |
+help: wait for them with a function of `Promise`, as in `await Promise.all(...)`, on every way through the code
+";
+    assert_eq!(found, expected);
+}
+
+// concurrency #B
+#[test]
+fn an_object_changed_by_the_tasks_of_a_map() {
+    let found = messages(
+        "\
+import { sleep } from \"std/time\";
+
+type User = { name: string; visits: number };
+type Client = { host: string; sent: number };
+
+async function upload(client: Client, user: User): Promise<string> {
+  await sleep(1);
+  client.sent += 1;
+  return client.host + \"/\" + user.name;
+}
+
+async function main() {
+  const client: Client = { host: \"h\", sent: 0 };
+  const users: User[] = [{ name: \"a\", visits: 3 }];
+  console.log(await Promise.all(users.map((user) => upload(client, user))));
+}
+",
+    );
+    let expected = "\
+error[changed-by-tasks]: `client` is changed by a task while another task that runs at the same time uses it
+  --> main.jolt:15:60
+   |
+ 8 |   client.sent += 1;
+   |   ----------- `upload` changes it here
+  ...
+15 |   console.log(await Promise.all(users.map((user) => upload(client, user))));
+   |                                                            ^^^^^^ the task of `upload` changes `client`
+   |
+help: tasks that are waited for together may read the same thing, and none of them may change or keep it: wait for the task that changes `client` on its own, with an `await` of its own
+";
+    assert_eq!(found, expected);
+}

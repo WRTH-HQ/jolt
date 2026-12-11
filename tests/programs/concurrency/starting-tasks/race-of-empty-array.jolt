@@ -1,0 +1,8 @@
+// concurrency #starting-tasks: `Promise.race` of an array with no promise in it stops the program
+async function main() {
+  const tasks: Promise<number>[] = [];
+  // prints: before
+  console.log("before");
+  // stops: empty-race
+  console.log(await Promise.race(tasks));
+}

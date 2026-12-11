@@ -1,0 +1,17 @@
+// concurrency #A: the tasks that the `map` of an array starts and no `await` waits for there would keep its elements
+import { sleep } from "std/time";
+
+type User = { name: string; visits: number };
+
+async function visit(user: User): Promise<number> {
+  await sleep(1);
+  user.visits += 1;
+  return user.visits;
+}
+
+async function main() {
+  const users: User[] = [{ name: "a", visits: 3 }];
+  // error: moved-out-of-borrow
+  const waiting = Promise.all(users.map((user) => visit(user)));
+  console.log(await waiting);
+}

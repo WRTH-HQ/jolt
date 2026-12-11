@@ -1,0 +1,34 @@
+// concurrency #A: the tasks that the `map` of an array starts, awaited there, borrow the element and what the function uses from around it
+import { sleep } from "std/time";
+
+type User = { name: string; visits: number };
+type Client = { host: string; sent: number };
+
+async function upload(client: Client, user: User): Promise<string> {
+  await sleep(user.visits);
+  return client.host + "/" + user.name;
+}
+
+async function visit(user: User): Promise<number> {
+  await sleep(1);
+  user.visits += 1;
+  return user.visits;
+}
+
+async function main() {
+  const client: Client = { host: "h", sent: 0 };
+  const users: User[] = [
+    { name: "a", visits: 3 },
+    { name: "b", visits: 1 },
+    { name: "c", visits: 2 },
+  ];
+  // prints: ["h/a", "h/b", "h/c"]
+  console.log(await Promise.all(users.map((user) => upload(client, user))));
+  // prints: [4, 2, 3] ["h/b", "h/c"]
+  console.log(
+    await Promise.all(users.map((user) => visit(user))),
+    await Promise.all(users.slice(1).map((user) => upload(client, user))),
+  );
+  // prints: 4 { host: "h", sent: 0 }
+  console.log(users[0].visits, client);
+}

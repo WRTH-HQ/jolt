@@ -1,0 +1,31 @@
+// concurrency #starting-tasks: `Promise.all` waits for the tasks in the array of promises that the `map` of an array gives
+import { sleep } from "std/time";
+
+async function double(n: number): Promise<number> {
+  await sleep(1);
+  return n * 2;
+}
+
+async function parsed(text: string): Promise<Result<number, string>> {
+  await sleep(1);
+  const n = number.parse(text);
+  if (n === null) {
+    return Err(`no number in ${text}`);
+  }
+  return Ok(n);
+}
+
+async function main() {
+  // prints: [2, 4, 6] 10
+  console.log(
+    await Promise.all([1, 2, 3].map((n) => double(n))),
+    await Promise.race([5, 6].map((n) => double(n))),
+  );
+  // prints: Ok([1, 2]) Err("no number in x")
+  console.log(
+    await Promise.all(["1", "2"].map((text) => parsed(text))),
+    await Promise.all(["1", "x", "3"].map((text) => parsed(text))),
+  );
+  // prints: [Ok(1), Err("no number in x")]
+  console.log(await Promise.allSettled(["1", "x"].map((text) => parsed(text))));
+}

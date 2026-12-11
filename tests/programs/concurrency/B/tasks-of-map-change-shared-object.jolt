@@ -1,0 +1,18 @@
+// concurrency #B: the tasks that the `map` of an array starts are all lent one object of the code around, and change it
+import { sleep } from "std/time";
+
+type User = { name: string; visits: number };
+type Client = { host: string; sent: number };
+
+async function upload(client: Client, user: User): Promise<string> {
+  await sleep(1);
+  client.sent += 1;
+  return client.host + "/" + user.name;
+}
+
+async function main() {
+  const client: Client = { host: "h", sent: 0 };
+  const users: User[] = [{ name: "a", visits: 3 }];
+  // error: changed-by-tasks
+  console.log(await Promise.all(users.map((user) => upload(client, user))));
+}
