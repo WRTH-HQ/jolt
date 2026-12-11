@@ -3,6 +3,29 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.7
+
+`Shared<T>` and `Weak<T>` are built: tasks that must see and change the
+same data share one object, reached with `read` and `update` while its
+lock is held. Nothing borrowed leaves the lock, `read` changes nothing,
+and a lock taken again from inside its own function stops the program with
+`shared-in-use`. A `Weak<T>` from `weak()` is a back link that does not
+keep the object alive. A method called on a value that already has an
+error no longer adds a second error for the function it is passed.
+
+feat:
+- share one object between tasks with Shared<T> and Weak<T> (00f2d56)
+
+fix:
+- report one error for a method called on a value that has one (ada92fe)
+
+test:
+- cover read, update, weak handles and the lock (3323dfd)
+
+docs:
+- say what a shared object costs and how its lock is held (ca40d42)
+- Shared and Weak are built (2cda428)
+
 ## v0.5.6
 
 `Channel<T>` is built: tasks pass values to each other through a bounded
