@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.1
+
+A fix for tasks that are waited for where they start. What such a call is
+passed stays lent until its task is done, and no longer only until the
+call returns: an array passed where the parameter also takes `null` is
+safe to grow after a wait, where 0.5.0 left the caller with freed memory,
+and an object with no name made for the call is cleaned up when the task
+is done, where 0.5.0 cleaned it up at the end of the scope.
+
+fix:
+- end the loan of an awaited call at the await (4c688d1)
+
+test:
+- cover the loan of an awaited call (01c18bb)
+
+docs:
+- an awaited call lends until its task is done (433458f)
+
 ## v0.5.0
 
 Step 5, concurrency, starts here: a program with `async` functions is
