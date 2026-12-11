@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.17
+
+Tuple types (`[A, B]`) and mixed-type `Promise.all` are now built. Programs can
+declare and construct inline fixed-size tuples, read and assign elements by
+literal index (`pair[0]`, `pair[1] = v`), inspect `pair.length`, destructure
+tuples with defaults and `...rest`, use tuples as `Map` keys, and await
+heterogeneous tasks with `const [user, count] = await Promise.all([...])`.
+
+feat:
+- implement tuples and mixed-type Promise.all (ac26373)
+
+test:
+- check Promise.race for mixed promise types (272872a)
+
 ## v0.5.16
 
 Object and array destructuring are now built for `const`, `let`, and `for...of`
