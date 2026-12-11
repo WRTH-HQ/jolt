@@ -3,6 +3,30 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.2
+
+`spawn` runs: any function, `async` or not, is started as a task of its
+own, and the task of an `async` closure runs whether it is waited for
+where it is called or later. A task that no `await` waits for where it
+starts takes along the variables its function uses, and gives back what
+the function returns of them. The release also closes a hole from 0.4: a
+function that used a view could be kept, or go with a task, past the array
+the view was a part of, and is now the compile error
+`moved-out-of-borrow`.
+
+feat:
+- run the tasks that spawn starts and those of async closures (efb37c9)
+
+fix:
+- refuse a view in a function that outlasts its array (3504e5e)
+
+test:
+- cover spawn, async closures and views in kept functions (2277f6f)
+
+docs:
+- say how spawn starts a task and what it takes along (92c6755)
+- spawn and async closures run (f711dcc)
+
 ## v0.5.1
 
 A fix for tasks that are waited for where they start. What such a call is
