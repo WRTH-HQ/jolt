@@ -47,20 +47,24 @@ Two words are used throughout:
 
 ## Rule 1: every object has one owner
 
-An object is created with one owner. Giving it a second name does not copy
-it and does not create a second owner.
+An object is created with one owner. Declaring a new variable from it
+(`const b = a` or `let b = a`) moves ownership to the new variable, and the
+old name is no longer usable. Copied types copy instead, and `.clone()`
+makes a separate object.
 
 ```ts
+let x = 5;
+let y = x;                // numbers are copied: `x` still works
+
 type User = { name: string; age: number };
 
 const a: User = { name: "ada", age: 36 };
-const b = a;              // `b` is another name for the same object
+const b = a;              // moved: `b` owns the object, `a` is no longer usable
 b.age += 1;
-console.log(a.age);       // 37, as in TypeScript
+const c = b.clone();      // a separate object: `b` and `c` both work
 
-const n = a.age;          // numbers are copied
-const s = a.name;         // strings are copied
-const c = a.clone();      // a separate object
+const n = b.age;          // numbers are copied
+const s = b.name;         // strings are copied
 ```
 
 - **Copied**: `number`, sized numbers, `boolean`, `string`, `null`, and the
@@ -132,26 +136,23 @@ archive(store, kept);             // error: `users[0]` is inside `users` and
 All of this is valid TypeScript, and as in TypeScript every name for an
 object sees the same object.
 
-A second name that keeps the object owns it from the line that declares
-it. The object moves there, and the first name is used up from that line
-on.
+A variable declared from another whole variable (`const next = job` or
+`let current = job`) always moves the object into the new name, and the
+first name is used up from that line on. To keep both, write `.clone()`.
 
 ```ts
-const next = job;                 // `next` is kept below, so `job` moves here
-queue.waiting = next;
+const next = job;                 // moves `job` into `next`
 console.log(job.id);              // error: `job` moved into `next`
+
+const copy = next.clone();        // explicit copy: `next` and `copy` both work
 ```
 
-A name declared with `let` can be given another object later, so it owns
-the object it is declared with. `let current = job` moves the object into
-`current`, as `current = job` does on a later line, and `job` is used up
-from there.
-
-Two kinds of `const` own their object for the same reason: there is no one
-place for the name to borrow. One has a wider type than the object, as in
-`const maybe: User? = user`, where the place `user` is kept in has no room
-for `null`. The other is declared with a choice between objects, as in
-`const chosen = first ? a : b`. The object moves to the name in both.
+A `const` declared from a field (`app.config`), an element (`users[0]`), a
+view (`View<T>`, `mut arr`), or a borrowed call result (`registry.get(42)`)
+borrows that place instead of moving it, unless the name is kept (which
+moves out of an owned source), has a wider type (`const maybe: User? =
+order.customer`), or is declared with a choice between objects
+(`const chosen = first ? a : b`). A `let` always owns its value.
 
 **Moving out of what you own.** One principle covers every way of taking a
 value out of another: you may move out of what you own, and that uses it up.
@@ -451,9 +452,10 @@ console.log(app.config.retries);  // error: `app.config` is used while `cfg`
 cfg.retries += 1;                 //        borrows it to change it
 ```
 
-A name declared from a second name works with its leave. After
-`const b = a` and `const c = b`, a change through `c` is allowed while `b`
-is in use. A change through `b` is not allowed while `c` is.
+A name declared from a borrowed field or result works with its leave. After
+`const lead = team.lead` and `const home = lead.home`, a change through
+`home` is allowed while `lead` is in use. A change through `lead` is not
+allowed while `home` is.
 
 **Narrowing ends when the value might have changed.** After
 `if (typeof s.v === "string")` or `if (s.nick !== null)`, the compiler
@@ -497,8 +499,8 @@ A function that only reads two parameters can be passed one object for
 both: `same(a, a)` is fine when `same` changes neither. A function that
 keeps one of them cannot, because the object would be moved and lent in
 one call. Two names for one object are one object here: after
-`const b = a`, `transfer(a, b, 50)` is the same error as
-`transfer(a, a, 50)`.
+`const savings = bank.savings`, `audit(bank, savings)` is the same error as
+`audit(bank, bank.savings)`.
 
 The arguments of a call are worked out from left to right, and the call
 starts after the last of them. A function uses what it is lent from the
@@ -613,11 +615,11 @@ objects:
   reads them, changes them and moves them as if the closure were not
   there, and each call is checked against what was done before it.
 - **A kept closure is held like any other object.** The variable it is
-  stored in owns it. It moves when it is returned or stored, a `const`
-  declared with it is a second name for it, and a function that takes it
-  as a callback borrows it for the call. A call of a `mut` closure changes
-  it, so the call is refused while a second name for the closure is in
-  use, as a change to any borrowed object is (rule 5).
+  stored in owns it. It moves when it is returned, stored or assigned to
+  another variable (`const same = next`), and a function that takes it as a
+  callback borrows it for the call. A call of a `mut` closure changes it,
+  so the call is refused while a borrow of the closure is in use, as a
+  change to any borrowed object is (rule 5).
 - **A function has no text and nothing to compare.** Printing one, joining
   it into a string and `===` between two are errors.
 - **A closure that uses two names for one object is passed both.** A call
@@ -658,9 +660,9 @@ const greet = () => console.log(user.name);
 team.lead = user;            // `user` moves
 greet();                     // error: `greet` uses `user`, which has moved
 
-const same = user;
-const older = () => { same.age = user.age + 1; };
-older();                     // error: `same` and `user` name one object,
+const lead = team.lead;
+const older = () => { lead.age = team.lead.age + 1; };
+older();                     // error: `lead` and `team.lead` name one object,
                              //        and `older` changes it through one
 ```
 
@@ -673,9 +675,9 @@ const next = counter();
 console.log(next(), next());   // 1 2
 console.log(twice(next));      // 7: `next` is lent to `twice` for the call
 
-const same = next;             // a second name for the closure
-next();                        // error: `next` is called, which can change
-console.log(same());           //        what it holds, while `same` borrows it
+const moved = next;            // moves the closure to `moved`
+next();                        // error: `next` moved into `moved`
+console.log(moved());
 ```
 
 ```ts
@@ -683,14 +685,14 @@ function each(user: User, visit: (u: User) => void) {
   visit(user);
 }
 
-const user = loadUser();
-const same = user;
-each(user, (u) => console.log(u.name));   // fine: this call only reads `user`
-each(user, (u) => { u.age += 1; });       // error: this call changes `user`
-console.log(same.age);                    //        while `same` borrows it
+const team = loadTeam();
+const lead = team.lead;
+each(team.lead, (u) => console.log(u.name));   // fine: this call only reads `team.lead`
+each(team.lead, (u) => { u.age += 1; });       // error: this call changes `team.lead`
+console.log(lead.age);                         //        while `lead` borrows it
 
-each(user, () => { user.age += 1; });     // error: `each` is passed `user` with
-                                          //        a closure that changes `user`
+each(team.lead, () => { team.lead.age += 1; }); // error: `each` is passed `team.lead` with
+                                                //        a closure that changes it
 ```
 
 A closure runs later than the line that declares it, so what that line knew

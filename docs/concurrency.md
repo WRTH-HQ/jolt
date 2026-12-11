@@ -483,8 +483,8 @@ write the same memory, or read it while another writes.
 ## Tasks cannot outlive their owner
 
 A `Promise` owns its task. This is what keeps resources from leaking. A
-promise has one owner, as an object has: `const b = a` is a second name for
-it, and a function that awaits a promise it is passed takes it over.
+promise has one owner, as an object has: `const b = a` moves it to `b`,
+and a function that awaits a promise it is passed takes it over.
 
 - **Dropping a promise cancels its task.** Everything the task owned is
   freed and disposed: sockets closed, files closed, memory returned. The
