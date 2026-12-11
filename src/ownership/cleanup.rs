@@ -49,6 +49,11 @@ pub(super) struct Moved {
     /// variable holds nothing from there.
     // ownership #1
     pub emptied: Vec<ExprId>,
+    /// Each variable of the function that a task takes along with the
+    /// function it runs, and the expression that starts that task: the
+    /// variable holds nothing from there.
+    // concurrency #A
+    pub given_up: Vec<(ExprId, VariableId)>,
 }
 
 /// Every move, in one function, of an object with a cleanup out of the
@@ -88,6 +93,34 @@ pub(super) fn moved_with_cleanup(
             // What a call gives has no place of its own to move out of.
             Step::Take { path, .. } | Step::Pass { path, .. }
                 if names.variable(path.root).is_result => {}
+            // A variable that a kept function or a task uses goes with
+            // it, and is no value of the expression that takes it.
+            Step::Take {
+                path,
+                at,
+                into: Taker::Closure(_) | Taker::Task { .. },
+            } if names.definition(*at) != Some(Definition::Variable(path.root))
+                && path.fields.is_empty()
+                && types.has_cleanup(types.variable(path.root)) =>
+            {
+                moved
+                    .diagnostics
+                    .push(Diagnostic::not_built(tree.expr_span(*at), into_closure));
+            }
+            // concurrency #A
+            // An object that goes with a task is the task's from there.
+            Step::Take {
+                path,
+                at,
+                into: Taker::Task { .. },
+            } if names.definition(*at) != Some(Definition::Variable(path.root))
+                && path.fields.is_empty()
+                && types.can_be_object(types.variable(path.root)) =>
+            {
+                if let Held::Variable = held(path) {
+                    moved.given_up.push((*at, path.root));
+                }
+            }
             // A parameter that is returned stays where the caller keeps
             // it.
             Step::Take {
@@ -101,7 +134,10 @@ pub(super) fn moved_with_cleanup(
             Step::Take { path, at, into }
                 if !types.has_cleanup(types.of(*at))
                     && types.can_be_object(types.of(*at))
-                    && matches!(into, Taker::Place(_) | Taker::Object | Taker::Array)
+                    && matches!(
+                        into,
+                        Taker::Place(_) | Taker::Object | Taker::Array | Taker::Task { .. }
+                    )
                     && names.definition(*at) == Some(Definition::Variable(path.root)) =>
             {
                 if let Held::Variable = held(path) {

@@ -71,6 +71,7 @@ pub struct Ownership {
     // objects #classes
     handed_on: HashSet<ExprId>,
     emptied: HashSet<ExprId>,
+    given_up: HashSet<(ExprId, VariableId)>,
     /// The parameters that their functions keep.
     kept: HashSet<(FunctionId, usize)>,
     /// The second names declared with what a call lends where that may
@@ -111,6 +112,13 @@ impl Ownership {
         self.emptied.contains(&expr)
     }
 
+    /// Whether the task that `expr` starts takes `variable` along with
+    /// the function it runs: the variable holds nothing afterwards.
+    // concurrency #A
+    pub fn gives_up(&self, expr: ExprId, variable: VariableId) -> bool {
+        self.given_up.contains(&(expr, variable))
+    }
+
     /// Whether `function` keeps what it is passed for its parameter
     /// number `param`.
     pub fn keeps(&self, function: FunctionId, param: usize) -> bool {
@@ -125,6 +133,8 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     let mut diagnostics = modes.kept_though_lent(tree, names);
     diagnostics.extend(modes.kept_by_passed(names));
     diagnostics.extend(modes.kept_closures_not_built(names));
+    // types #a-part-of-an-array-is-a-view
+    diagnostics.extend(modes.views_kept(names));
     // types #arrays-map-and-set
     diagnostics.extend(modes.keys_changed());
     // objects #classes
@@ -135,6 +145,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     let mut in_copies = Vec::new();
     let mut handed_on = HashSet::new();
     let mut emptied = HashSet::new();
+    let mut given_up = HashSet::new();
     let mut kept = HashSet::new();
     for (function, _) in &flows.functions {
         let params = tree.function(*function).params.len() + 1;
@@ -157,6 +168,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         found.extend(moved.diagnostics);
         handed_on.extend(moved.handed_on);
         emptied.extend(moved.emptied);
+        given_up.extend(moved.given_up);
         found.extend(moves::wrong_moves(tree, names, &modes, (*function, flow)));
         found.extend(calls::passed_twice(tree, names, &modes, (*function, flow)));
         found.extend(borrows::protected(tree, names, &modes, flow));
@@ -179,6 +191,7 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
         borrowing,
         handed_on,
         emptied,
+        given_up,
         kept,
         lent_or_null,
     }

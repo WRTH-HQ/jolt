@@ -408,6 +408,97 @@ impl<'a> Modes<'a> {
         diagnostics
     }
 
+    /// Whether the variable `name` holds a view.
+    pub(super) fn is_view(&self, name: VariableId) -> bool {
+        matches!(self.types.variable(name), Type::View(..))
+    }
+
+    /// Whether the argument `at` passes a view.
+    pub(super) fn passes_view(&self, at: ExprId) -> bool {
+        matches!(self.types.of(at), Type::View(..))
+    }
+
+    /// Reports each view that a function uses from around it, where the
+    /// function is kept or goes with a task that no `await` waits for:
+    /// the function would outlast the array the view is a part of, and a
+    /// view holds no count of that array.
+    // types #a-part-of-an-array-is-a-view
+    pub(super) fn views_kept(&self, names: &Names) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        for flow in self.flows.functions.iter().map(|(_, flow)| flow) {
+            let kept = flow.kept.iter().map(|kept| (kept, false));
+            let started = flow.started.iter().map(|started| (started, true));
+            for (&(at, closure), is_task) in kept.chain(started) {
+                for &variable in names.captures(closure) {
+                    if !self.is_view(variable) {
+                        continue;
+                    }
+                    let Some(used) = names.captured_at(closure, variable) else {
+                        continue;
+                    };
+                    let declared = flow.blocks.iter().flat_map(|block| &block.steps);
+                    let declared = declared.clone().find_map(|step| match step {
+                        Step::Named { name, at, .. } | Step::NamedResult { name, at, .. }
+                            if *name == variable =>
+                        {
+                            Some(*at)
+                        }
+                        _ => None,
+                    });
+                    diagnostics.push(self.view_kept(names, variable, used, at, is_task, declared));
+                }
+            }
+        }
+        diagnostics
+    }
+
+    /// The report of the view `variable`, used at `used` by a function
+    /// that is kept at `at`, or goes with a task started there.
+    /// `declared` is what the view is declared with, in the function
+    /// that keeps the closure.
+    fn view_kept(
+        &self,
+        names: &Names,
+        variable: VariableId,
+        used: ExprId,
+        at: ExprId,
+        is_task: bool,
+        declared: Option<ExprId>,
+    ) -> Diagnostic {
+        let name = self.tree.text(names.variable(variable).name.symbol);
+        let (message, label, keeps) = match is_task {
+            true => (
+                "a view borrows the array it is a part of, and cannot move into a task",
+                format!("`{name}` is a view, and the task would keep it"),
+                "no `await` stands before this call, so its task keeps what the function uses",
+            ),
+            false => (
+                "a view borrows the array it is a part of, and cannot be kept by a function",
+                format!("`{name}` is a view, and the function would keep it"),
+                "the function is kept here, past the array",
+            ),
+        };
+        let diagnostic = Diagnostic::new(
+            ErrorName::MovedOutOfBorrow,
+            message.to_owned(),
+            self.tree.expr_span(used),
+            label,
+        )
+        .with_secondary(self.tree.expr_span(at), keeps.to_owned());
+        let help = "`.clone()` gives an array of the same elements, which the function keeps";
+        match declared {
+            Some(declared) => {
+                let end = self.tree.expr_span(declared).end;
+                let copy = Edit {
+                    span: Span::new(end, end),
+                    replacement: ".clone()".to_owned(),
+                };
+                diagnostic.with_fix(format!("{help}: declare `{name}` with it"), vec![copy])
+            }
+            None => diagnostic.with_help(format!("{help}: use `{name}.clone()` in a `const`")),
+        }
+    }
+
     /// The edits that make the expression `value` a copy of what it is.
     /// `None` where no `clone` can be written.
     pub(super) fn copied(&self, value: ExprId) -> Option<Vec<Edit>> {

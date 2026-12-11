@@ -294,6 +294,12 @@ impl<'a> Tracker<'a> {
                         if modes.second_name(*name) != SecondName::Owner {
                             continue;
                         }
+                        // types #a-part-of-an-array-is-a-view
+                        // A view never takes its array over: keeping one
+                        // is reported as that.
+                        if modes.is_view(*name) {
+                            continue;
+                        }
                         let Some(moved_on) = modes.moved_on(*name) else {
                             continue;
                         };
@@ -316,6 +322,10 @@ impl<'a> Tracker<'a> {
                         else {
                             continue;
                         };
+                        // types #a-part-of-an-array-is-a-view
+                        if modes.passes_view(*at) {
+                            continue;
+                        }
                         // ownership #6
                         // A function that moves a variable away runs once.
                         let taker = modes.flows.passed_for(*at);
