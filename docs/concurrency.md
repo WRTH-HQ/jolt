@@ -5,10 +5,9 @@ an `async` function or closure starts a task, `spawn` starts one from any
 function, `await` waits for it, `Promise.all`, `Promise.allSettled`,
 `Promise.race` and `timeout` wait for several at once, a promise is
 named, passed and returned, and letting go of one ends its task. Tasks
-run on the thread the program started on for now, one at a time.
-A `Channel<T>` passes values between tasks, and a `Shared<T>` is one
-object that many handles reach. `TaskGroup` and tasks on every core are
-not built, and nor is an object with a cleanup that a task takes along. See
+run on every core. A `Channel<T>` passes values between tasks, and a
+`Shared<T>` is one object that many handles reach. `TaskGroup` is not
+built, and nor is an object with a cleanup that a task takes along. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -79,10 +78,15 @@ of it by its name starts a task as a call of an `async` function does.
   function that never waits has run to its end when the call returns.
 - **`await` on a promise whose task is done takes the value at once.**
   Otherwise the task that waits stops, other tasks go on, and it goes on
-  once the value is there, after the tasks that were ready before it.
+  once the value is there, on the first core that is free.
 - **`sleep(milliseconds)` from `std/time` gives a promise that is done
-  once that time has passed.** `await sleep(0)` lets every task that is
-  ready have its turn first.
+  once that time has passed.** `await sleep(0)` gives the core to the
+  tasks that were ready before it, and goes on after them.
+- **Tasks run on every core.** The thread the program started on and one
+  thread for each other core take the task that has waited longest from
+  one line, and run it until it waits or ends. Two tasks that run at the
+  same time print their lines in any order; a line is never mixed with
+  another. The threads for the other cores start when `main` first waits.
 
 ```ts
 import { sleep } from "std/time";
@@ -122,10 +126,8 @@ const worker = spawn(async () => {                        // a block of code as 
 
 - **A task that `spawn` starts is a task of its own from its first
   line.** The function does not run on the task that called `spawn`, as
-  an `async` function does up to its first wait: it waits for its turn.
-  While tasks run on one thread, that turn comes when the task that
-  called `spawn` next waits, so `await spawn(work)` runs `work` there and
-  then.
+  an `async` function does up to its first wait: it waits in the line
+  for a core, and runs beside the task that started it.
 - **A function that is not `async` is run by a task made for it.** That
   task is one block, as every task is: it holds the variables the
   function uses from around it, or the function where a variable held
@@ -134,10 +136,10 @@ const worker = spawn(async () => {                        // a block of code as 
 
 ```ts
 const worker = spawn(() => {
-  console.log("in the task");           // printed second
+  console.log("in the task");           // on another core, before or after the next line
   return 1;
 });
-console.log("after spawn");             // printed first
+console.log("after spawn");
 console.log(await worker);              // 1
 ```
 
@@ -326,11 +328,12 @@ const tags = cfg.read((c) => c.tags.clone());   // ok
 - **A handle is one block.** It holds the object, how many handles and
   weak handles there are, and the lock. Making a `Shared` is that one
   allocation, and `read` and `update` allocate nothing.
-- **A lock that is already held stops the program** with the bug
-  `shared-in-use`: an `update` inside a `read` or an `update` of the same
-  object, or a `read` inside its `update`. Tasks run on one thread for
-  now, and a function passed to `read` or `update` cannot wait, so no
-  other task can be holding the lock.
+- **A lock that another task holds is waited for.** The function that
+  holds it cannot wait, so the lock is given back soon.
+- **A lock that the same task already holds stops the program** with the
+  bug `shared-in-use`: an `update` inside a `read` or an `update` of the
+  same object, or a `read` inside its `update`. Waiting for it would never
+  end.
 
 A `Weak<T>` is a handle that does not keep the object. `shared.weak()`
 gives one, and `weak.deref()` gives a `Shared<T>`, or `null` once the
