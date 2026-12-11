@@ -5,9 +5,10 @@ an `async` function or closure starts a task, `spawn` starts one from any
 function, `await` waits for it, `Promise.all`, `Promise.allSettled`,
 `Promise.race` and `timeout` wait for several at once, a promise is
 named, passed and returned, and letting go of one ends its task. Tasks
-run on every core. A `Channel<T>` passes values between tasks, and a
-`Shared<T>` is one object that many handles reach. `TaskGroup` is not
-built, and nor is an object with a cleanup that a task takes along. See
+run on every core. A `Channel<T>` passes values between tasks, a
+`Shared<T>` is one object that many handles reach, and a `TaskGroup` keeps
+a changing set of tasks. An object with a cleanup that a task takes along
+is not built. See
 [where the work stands](roadmap.md#where-the-work-stands).
 
 Jolt's concurrency takes one thing from each of three languages:
@@ -578,6 +579,12 @@ async function serve(listener: Listener): Promise<void> {
 - `add` accepts tasks that return nothing, so a task that can fail has to
   deal with its own error. A `Result` cannot be dropped here either.
 - `await tasks.join()` waits for every task still in the group.
+- **A group has one owner**, the `const` it is declared with, and is used
+  through that name only: `add` and `join`. Passing it, returning it,
+  storing it or giving it a second name is not built.
+- **A group is one block.** It owns the tasks added to it, and frees each
+  one as soon as it is done, so a server that runs for days holds only the
+  tasks that are still going.
 
 ## Waiting on several things
 
