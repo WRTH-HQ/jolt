@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.5.3
+
+A fix. A program could put promises in an array and read one out again, as
+in `await tasks[0]`, which left the promise in the array and freed its
+task twice when the program ran. An array of promises, and a type
+parameter that stands for a promise, are now refused as `not-built-yet`,
+until arrays of promises are built with `Promise.all`.
+
+fix:
+- refuse an array of promises until one is built (176534a)
+
+docs:
+- an array of promises is not built yet (a8f7d0d)
+
 ## v0.5.2
 
 `spawn` runs: any function, `async` or not, is started as a task of its
