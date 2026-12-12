@@ -103,7 +103,8 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Shared(_)
             | Type::Weak(_)
             | Type::TaskGroup
-            | Type::Array(_) => Some(self.llvm_type(ty).const_zero()),
+            | Type::Array(_)
+            | Type::Atomic(_) => Some(self.llvm_type(ty).const_zero()),
             Type::String => Some(self.string_constant("")?),
             Type::Optional(_) => Some(self.null(ty)),
             Type::Object(object) if self.types.is_interface(object) => {

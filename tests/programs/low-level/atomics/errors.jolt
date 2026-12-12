@@ -1,0 +1,17 @@
+// low-level #atomics: errors for volatile and Atomic<T>
+import { Pointer, volatile, Atomic } from "std/mem";
+
+function main() {
+  let reg: u32 = 1;
+  const p = Pointer.of(reg);
+  // error: unsafe-required
+  const _a = volatile.read(p);
+  // error: unsafe-required
+  volatile.write(p, 2);
+
+  // error: invalid-operand
+  const _bad = new Atomic<string>("no");
+  const flag = new Atomic<boolean>(false);
+  // error: invalid-operand
+  flag.add(true);
+}

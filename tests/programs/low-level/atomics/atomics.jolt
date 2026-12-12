@@ -1,0 +1,58 @@
+// low-level #atomics: inline lock-free Atomic<T> operations and concurrent sharing
+import { Atomic, sizeOf, alignOf } from "std/mem";
+
+function bump(counter: Atomic<u64>) {
+  counter.add(10);
+}
+
+async function worker(counter: Atomic<u64>, count: u64) {
+  let i: u64 = 0;
+  while (i < count) {
+    counter.add(1);
+    i += 1;
+  }
+}
+
+async function main() {
+  // prints: 8 8 1
+  console.log(sizeOf<Atomic<u64>>(), alignOf<Atomic<u64>>(), sizeOf<Atomic<boolean>>());
+
+  const hits = new Atomic<u64>(0);
+  // prints: 0
+  console.log(hits.add(5));
+  // prints: 5
+  console.log(hits.load());
+  bump(hits);
+  // prints: 15
+  console.log(hits.load());
+  // prints: 15
+  console.log(hits.sub(3));
+  // prints: 12
+  console.log(hits.load());
+
+  const bits: Atomic<u32> = new Atomic(0b1010);
+  bits.or(0b0101);
+  // prints: 15
+  console.log(bits.load());
+  bits.and(0b0011);
+  // prints: 3
+  console.log(bits.load());
+  bits.xor(0b0110);
+  // prints: 5
+  console.log(bits.load());
+  // prints: 5
+  console.log(bits.exchange(99));
+  // prints: false true 100
+  console.log(bits.compareExchange(1, 2), bits.compareExchange(99, 100), bits.load());
+
+  const ready = new Atomic<boolean>(false);
+  // prints: false true true
+  console.log(ready.exchange(true), ready.load(), ready.compareExchange(true, false));
+  // prints: false
+  console.log(ready.load());
+
+  const shared = new Atomic<u64>(0);
+  await Promise.all([worker(shared, 200), worker(shared, 200)]);
+  // prints: 400
+  console.log(shared.load());
+}

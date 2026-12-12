@@ -58,6 +58,7 @@ pub(super) fn can_be_object(optionals: &Optionals, unions: &Unions, ty: Type) ->
         | Type::Promise(_)
         | Type::Array(_)
         | Type::FixedArray(_)
+        | Type::Atomic(_)
         | Type::View(..) => true,
         Type::Union(union) => unions.holds_object(union),
         _ => false,

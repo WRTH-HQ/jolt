@@ -32,8 +32,8 @@ use super::result::Returns;
 use super::shared::{SharedCall, Shareds};
 use super::string_set::StringSets;
 use super::ty::{
-    Array, Callable, Channel, Enum, FixedArray, Object, Optional, Pointer, Promise, Shared, Type,
-    Union, ViewKind,
+    Array, Atomic, Callable, Channel, Enum, FixedArray, Object, Optional, Pointer, Promise, Shared,
+    Type, Union, ViewKind,
 };
 use super::undecided::Decisions;
 use super::union::Unions;
@@ -127,6 +127,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         checked_classes: HashSet::new(),
         bound: HashMap::new(),
         pointers: Vec::new(),
+        atomics: Vec::new(),
         extern_functions: HashSet::new(),
         layout_queries: HashMap::new(),
         indirection_depth: 0,
@@ -271,6 +272,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         borrows_made: checker.borrows_made,
         moved_param_patterns: checker.moved_param_patterns,
         pointers: checker.pointers,
+        atomics: checker.atomics,
         extern_functions: checker.extern_functions,
         layout_queries: checker.layout_queries,
         boxed_interfaces: checker.boxed_interfaces,
@@ -340,6 +342,7 @@ pub struct Types {
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
     pointers: Vec<Type>,
+    atomics: Vec<Type>,
     extern_functions: HashSet<FunctionId>,
     layout_queries: HashMap<ExprId, (bool, Type)>,
     boxed_interfaces: HashSet<(Object, Object)>,
@@ -392,6 +395,11 @@ impl Types {
     /// The target type of a `Pointer<T>`.
     pub fn pointee(&self, pointer: Pointer) -> Type {
         self.pointers[pointer.index()]
+    }
+
+    /// The inner element type of an `Atomic<T>`.
+    pub fn atomic_inner(&self, atomic: Atomic) -> Type {
+        self.atomics[atomic.index()]
     }
 
     /// Whether `function` is an `@extern("C") declare function`.
@@ -939,6 +947,7 @@ pub(super) struct Checker<'t> {
     /// parameter whose type is an interface with methods.
     pub bound: HashMap<FunctionId, Vec<Type>>,
     pub pointers: Vec<Type>,
+    pub atomics: Vec<Type>,
     pub extern_functions: HashSet<FunctionId>,
     pub layout_queries: HashMap<ExprId, (bool, Type)>,
     pub indirection_depth: usize,

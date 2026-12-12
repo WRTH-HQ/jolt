@@ -72,6 +72,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.shared_made(id, args)?
             }
             Expr::New { .. } if self.types.of(id) == Type::TaskGroup => self.task_group_made()?,
+            Expr::New { args, .. } if matches!(self.types.of(id), Type::Atomic(_)) => {
+                self.atomic_made(id, args)?
+            }
             Expr::New { args, .. } => self.new_object(id, args)?,
             Expr::Member { .. } if self.types.static_value(id).is_some() => {
                 let constant = self.types.static_value(id);
@@ -173,7 +176,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 UnaryOp::Try => return self.tried(id, *operand),
                 // concurrency #starting-tasks
                 UnaryOp::Await => return self.awaited(id, *operand),
-                UnaryOp::Unsafe => self.value(*operand)?,
+                UnaryOp::Unsafe => {
+                    let Some(value) = self.expr(*operand)? else {
+                        return Ok(None);
+                    };
+                    value
+                }
             },
             Expr::Postfix { op, operand } => match op {
                 PostfixOp::Increment => self.step(*operand, "++", span)?.0,
@@ -667,6 +675,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Shared(_)
             | Type::Weak(_)
             | Type::TaskGroup
+            | Type::Atomic(_)
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {
@@ -979,9 +988,20 @@ impl<'ctx> Generator<'ctx, '_> {
                 Ok(Some(self.pointer_of(args[0].value)?))
             }
             Expr::Member { object, name, .. }
+                if self.names.definition(*object)
+                    == Some(Definition::Builtin(Builtin::Volatile)) =>
+            {
+                self.volatile_call(*name, args)
+            }
+            Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::Pointer(_)) =>
             {
                 self.pointer_method(*object, *name, args)
+            }
+            Expr::Member { object, name, .. }
+                if matches!(self.types.of(*object), Type::Atomic(_)) =>
+            {
+                self.atomic_method(*object, *name, args)
             }
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::Object(interface) if self.types.is_interface(interface))

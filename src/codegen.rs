@@ -5,6 +5,7 @@
 
 mod array;
 mod array_method;
+mod atomic;
 mod boxed;
 mod bug;
 mod callback;

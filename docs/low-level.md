@@ -269,9 +269,45 @@ this mode:
   OS standard library modules (`std/fs`, `std/os`, `std/random`, `std/test`,
   `std/time`) are unavailable in this mode.
 
+## Volatile
+
+Memory-mapped hardware registers must be read and written without the compiler
+eliding or reordering accesses. Import `volatile` from `"std/mem"` and use it
+inside `unsafe`:
+
+```ts
+import { Pointer, volatile } from "std/mem";
+
+const status = unsafe volatile.read(reg);
+unsafe volatile.write(reg, status | 1);
+```
+
+## Atomics
+
+`Atomic<T>` (imported from `"std/mem"`) stores an integer (`i8`–`i64`,
+`u8`–`u64`, `isize`, `usize`) or `boolean` inline with zero heap allocation and
+provides lock-free sequentially consistent operations. It works in both the
+default runtime and `"runtime": "none"`.
+
+```ts
+import { Atomic } from "std/mem";
+
+const hits = new Atomic<u64>(0);
+const prev = hits.add(1);
+const current = hits.load();
+hits.store(0);
+const swapped = hits.compareExchange(0, 1);
+```
+
+| Operation | Meaning |
+| --- | --- |
+| `load()` | Atomic read |
+| `store(v)` | Atomic write |
+| `exchange(v)` | Replace and return the previous value |
+| `compareExchange(expected, replacement)` | Swap if equal, returning `boolean` |
+| `add(v)`, `sub(v)`, `and(v)`, `or(v)`, `xor(v)` | Integer atomic read-modify-write, returning the previous value |
+
 ## Later
 
 - Inline assembly.
-- Volatile reads and writes for memory-mapped hardware.
 - Custom allocators chosen per collection.
-- Atomics and lock-free building blocks beneath `Shared<T>`.

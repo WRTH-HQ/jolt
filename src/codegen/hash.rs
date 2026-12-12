@@ -121,6 +121,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Shared(_)
             | Type::Weak(_)
             | Type::TaskGroup
+            | Type::Atomic(_)
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {

@@ -968,6 +968,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             | Type::Weak(_)
             | Type::TaskGroup
             | Type::Pointer(_) => self.context.ptr_type(AddressSpace::default()).into(),
+            Type::Atomic(atomic) => self.atomic_storage_type(atomic).into(),
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }
@@ -997,7 +998,11 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
 
     pub(super) fn is_lent(&self, ty: Type) -> bool {
         match ty {
-            Type::Object(_) | Type::Function(_) | Type::Array(_) | Type::FixedArray(_) => true,
+            Type::Object(_)
+            | Type::Function(_)
+            | Type::Array(_)
+            | Type::FixedArray(_)
+            | Type::Atomic(_) => true,
             Type::Union(union) => self.types.holds_object(union),
             Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
             _ => false,

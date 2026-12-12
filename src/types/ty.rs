@@ -58,6 +58,10 @@ pub enum Type {
     /// [`Types::pointee`](super::Types::pointee) gives the target type.
     // low-level #raw-pointers
     Pointer(Pointer),
+    /// A lock-free atomic value stored inline, `Atomic<T>`.
+    /// [`Types::atomic_inner`](super::Types::atomic_inner) gives its inner type.
+    // low-level #atomics
+    Atomic(Atomic),
     Null,
     Void,
     Error,
@@ -93,6 +97,7 @@ impl Type {
             Self::Weak(_) => "a weak handle",
             Self::TaskGroup => "a `TaskGroup`",
             Self::Pointer(_) => "a pointer",
+            Self::Atomic(_) => "an `Atomic`",
             Self::Null => "`null`",
             Self::Void => "nothing",
             Self::Error => "unknown",
@@ -391,5 +396,19 @@ impl Integer {
     // types #numbers
     pub(super) fn widens_to(self, wider: Integer) -> bool {
         self.is_signed() == wider.is_signed() && self.bits() < wider.bits()
+    }
+}
+
+/// An inline atomic type, as the checker's table of them knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Atomic(u32);
+
+impl Atomic {
+    pub(super) fn new(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
     }
 }

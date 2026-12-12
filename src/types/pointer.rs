@@ -475,6 +475,118 @@ impl Checker<'_> {
         self.layout_queries.insert(id, (is_align, target_ty));
         Type::Integer(Integer::Usize)
     }
+
+    // low-level #volatile
+    pub(super) fn volatile_namespace_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        name: Name,
+        type_args: &[TypeId],
+        args: &[Argument],
+    ) -> Type {
+        let text = self.tree.text(name.symbol);
+        let span = self.tree.expr_span(id);
+        if let Some(&first) = type_args.first() {
+            self.takes_no_type_arguments(text, &[first]);
+        }
+        match text {
+            "read" => {
+                self.require_unsafe(body, span, "volatile read through a `Pointer`");
+                if args.len() != 1 || args[0].spread {
+                    for argument in args {
+                        self.value(body, argument.value);
+                    }
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::WrongArgumentCount,
+                        format!("`volatile.read` takes 1 argument, and {} given", args.len()),
+                        span,
+                        "pass a `Pointer<T>`".to_owned(),
+                    ));
+                    return Type::Error;
+                }
+                let ptr_expr = args[0].value;
+                let found = self.value(body, ptr_expr);
+                match self.resolve(found) {
+                    Type::Pointer(pointer) => self.pointee(pointer),
+                    Type::Error => Type::Error,
+                    other => {
+                        let described = self.described(other);
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::TypeMismatch,
+                            format!("expected a `Pointer`, found {described}"),
+                            self.tree.expr_span(ptr_expr),
+                            format!("this is {described}"),
+                        ));
+                        Type::Error
+                    }
+                }
+            }
+            "write" => {
+                self.require_unsafe(body, span, "volatile write through a `Pointer`");
+                if args.len() != 2 || args.iter().any(|arg| arg.spread) {
+                    for argument in args {
+                        self.value(body, argument.value);
+                    }
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::WrongArgumentCount,
+                        format!(
+                            "`volatile.write` takes 2 arguments, and {} given",
+                            args.len()
+                        ),
+                        span,
+                        "pass a `Pointer<T>` and a value".to_owned(),
+                    ));
+                    return Type::Error;
+                }
+                let ptr_expr = args[0].value;
+                let val_expr = args[1].value;
+                let found = self.value(body, ptr_expr);
+                let inner = match self.resolve(found) {
+                    Type::Pointer(pointer) => self.pointee(pointer),
+                    Type::Error => {
+                        self.value(body, val_expr);
+                        return Type::Error;
+                    }
+                    other => {
+                        self.value(body, val_expr);
+                        let described = self.described(other);
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::TypeMismatch,
+                            format!("expected a `Pointer`, found {described}"),
+                            self.tree.expr_span(ptr_expr),
+                            format!("this is {described}"),
+                        ));
+                        return Type::Error;
+                    }
+                };
+                let val_ty = self.value_for(body, val_expr, Some(inner));
+                if val_ty != Type::Error && !self.fit(val_expr, val_ty, inner) {
+                    let expected_text = self.described(inner);
+                    let found_text = self.described(val_ty);
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::TypeMismatch,
+                        format!("expected {expected_text}, found {found_text}"),
+                        self.tree.expr_span(val_expr),
+                        format!("this is {found_text}"),
+                    ));
+                }
+                Type::Void
+            }
+            _ => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::UnknownMember,
+                    format!("`volatile` has no `{text}`"),
+                    name.span,
+                    "use `volatile.read(ptr)` or `volatile.write(ptr, value)`".to_owned(),
+                ));
+                Type::Error
+            }
+        }
+    }
 }
 
 fn align_up(offset: u64, align: u64) -> u64 {
@@ -505,6 +617,7 @@ impl Types {
             | Type::Weak(_)
             | Type::TaskGroup
             | Type::Pointer(_) => (8, 8),
+            Type::Atomic(atomic) => self.type_layout(self.atomic_inner(atomic)),
             Type::Integer(integer) => {
                 let bytes = u64::from(integer.bits()) / 8;
                 (bytes, bytes)

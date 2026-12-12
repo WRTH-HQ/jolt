@@ -407,6 +407,9 @@ impl Checker<'_> {
             Type::Pointer(pointer) => {
                 self.mentions_type_parameter_seen(self.pointee(pointer), seen)
             }
+            Type::Atomic(atomic) => {
+                self.mentions_type_parameter_seen(self.atomic_inner(atomic), seen)
+            }
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
                 members.any(|&member| self.mentions_type_parameter_seen(member, seen))
@@ -462,6 +465,10 @@ impl Checker<'_> {
             Type::Pointer(pointer) => {
                 let inner = self.with_bound(self.pointee(pointer), bound)?;
                 Some(self.pointer_of(inner))
+            }
+            Type::Atomic(atomic) => {
+                let inner = self.with_bound(self.atomic_inner(atomic), bound)?;
+                Some(self.atomic_of(inner))
             }
             Type::Function(callable) => {
                 let function = self.callables.get(callable).clone();
@@ -654,6 +661,26 @@ impl Checker<'_> {
                 };
                 if let Type::Pointer(given) = self.resolve(found) {
                     bound.push((wanted, self.pointee(given)));
+                }
+                continue;
+            }
+            if let Type::Atomic(atomic) = asked {
+                let Type::Object(wanted) = self.resolve(self.atomic_inner(atomic)) else {
+                    continue;
+                };
+                let is_bound = bound.iter().any(|(of, _)| *of == wanted);
+                if !self.is_type_parameter(wanted) || is_bound {
+                    continue;
+                }
+                let reported = self.diagnostics.len();
+                let found = self.value(body, argument.value);
+                self.diagnostics.truncate(reported);
+                let found = match self.resolve(found) {
+                    Type::Optional(optional) if takes_null => self.optionals.inner(optional),
+                    found => found,
+                };
+                if let Type::Atomic(given) = self.resolve(found) {
+                    bound.push((wanted, self.atomic_inner(given)));
                 }
                 continue;
             }

@@ -25,6 +25,9 @@ impl Checker<'_> {
                     Some(TypeDefinition::Builtin(BuiltinType::Pointer)) => {
                         return self.pointer_type(id);
                     }
+                    Some(TypeDefinition::Builtin(BuiltinType::Atomic)) => {
+                        return self.atomic_type(id);
+                    }
                     Some(TypeDefinition::Item(stmt)) => {
                         // objects #generics
                         if let Stmt::Item(item) = self.tree.stmt(stmt)

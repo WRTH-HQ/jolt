@@ -1,0 +1,16 @@
+// low-level #volatile: volatile reads and writes through raw pointers
+import { Pointer, volatile } from "std/mem";
+
+function main() {
+  let reg: u32 = 10;
+  const p = Pointer.of(reg);
+  const before = unsafe volatile.read(p);
+  // prints: 10
+  console.log(before);
+  unsafe volatile.write(p, before | 5);
+  const after = unsafe volatile.read(p);
+  // prints: 15
+  console.log(after);
+  // prints: 15
+  console.log(reg);
+}

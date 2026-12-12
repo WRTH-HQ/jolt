@@ -43,6 +43,8 @@ pub enum Builtin {
     Clamp,
     Safe,
     Pointer,
+    Volatile,
+    Atomic,
     SizeOf,
     AlignOf,
 }
@@ -54,6 +56,8 @@ impl Builtin {
             Self::Clamp => "clamp",
             Self::Safe => "safe",
             Self::Pointer => "Pointer",
+            Self::Volatile => "volatile",
+            Self::Atomic => "Atomic",
             Self::SizeOf => "sizeOf",
             Self::AlignOf => "alignOf",
         }
@@ -64,6 +68,7 @@ impl Builtin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltinType {
     Pointer,
+    Atomic,
 }
 
 /// How a call waits for several tasks at once.
@@ -952,6 +957,11 @@ fn builtin_export(module: &str, name: &str) -> Option<Exported> {
         ("std/mem", "Pointer") => Some((
             Some(Definition::Builtin(Builtin::Pointer)),
             Some(TypeDefinition::Builtin(BuiltinType::Pointer)),
+        )),
+        ("std/mem", "volatile") => Some((Some(Definition::Builtin(Builtin::Volatile)), None)),
+        ("std/mem", "Atomic") => Some((
+            Some(Definition::Builtin(Builtin::Atomic)),
+            Some(TypeDefinition::Builtin(BuiltinType::Atomic)),
         )),
         ("std/mem", "sizeOf") => Some((Some(Definition::Builtin(Builtin::SizeOf)), None)),
         ("std/mem", "alignOf") => Some((Some(Definition::Builtin(Builtin::AlignOf)), None)),

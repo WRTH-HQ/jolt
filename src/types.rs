@@ -3,6 +3,7 @@
 
 mod annotation;
 mod array;
+mod atomic;
 mod bits;
 mod callback;
 mod channel;
@@ -45,6 +46,6 @@ pub use enums::EnumValue;
 pub use failure::Outcome;
 pub use interface::Implemented;
 pub use ty::{
-    Array, Callable, Channel, FixedArray, Integer, Object, Optional, Type, Union, ViewKind,
+    Array, Atomic, Callable, Channel, FixedArray, Integer, Object, Optional, Type, Union, ViewKind,
 };
 pub use union::Kind;

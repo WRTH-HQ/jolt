@@ -319,6 +319,9 @@ impl Checker<'_> {
         {
             return self.task_group_made(body, id, args);
         }
+        if self.names.definition(*callee) == Some(Definition::Builtin(Builtin::Atomic)) {
+            return self.atomic_made(body, id, type_args, args, expected);
+        }
 
         let generic = match self.names.definition(*callee) {
             Some(Definition::Item(class)) => match self.tree.stmt(class) {
@@ -737,6 +740,7 @@ impl Checker<'_> {
             | Type::Weak(_)
             | Type::TaskGroup
             | Type::Pointer(_)
+            | Type::Atomic(_)
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -1366,6 +1370,13 @@ impl Checker<'_> {
                 self.pointer_namespace_called(body, id, *name, args)
             }
             Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if self.names.definition(*object) == Some(Definition::Builtin(Builtin::Volatile)) => {
+                self.volatile_namespace_called(body, id, *name, type_args, args)
+            }
+            Expr::Member {
                 name,
                 optional: false,
                 ..
@@ -1456,8 +1467,11 @@ impl Checker<'_> {
                 None => match self.optional_method_call(body, id, callee, (*object, *name), args) {
                     Some(ty) => ty,
                     None => {
-                        match self.pointer_method_call(body, id, (*object, *name), type_args, args)
-                        {
+                        match self
+                            .pointer_method_call(body, id, (*object, *name), type_args, args)
+                            .or_else(|| {
+                                self.atomic_method_call(body, id, (*object, *name), type_args, args)
+                            }) {
                             Some(ty) => ty,
                             None => match self.fixed_array_method_call(
                                 body,

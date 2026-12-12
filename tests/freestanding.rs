@@ -42,7 +42,7 @@ fn freestanding_project_builds_and_runs_without_runtime() {
     fs::write(
         dir.join("src/main.jolt"),
         r#"import { wrap, clamp, safe } from "std/math";
-import { Pointer, sizeOf, alignOf } from "std/mem";
+import { Pointer, volatile, Atomic, sizeOf, alignOf } from "std/mem";
 
 @extern("C")
 declare function write(fd: i32, buf: Pointer<u8>, count: usize): isize;
@@ -66,6 +66,17 @@ function checkHeader(h: Header): Result<u8, i32> {
   const s = safe.add(200 as u8, 100);
   if (w !== 4 || c !== 255 || s !== null) {
     return Err(2);
+  }
+  let reg: u32 = 1;
+  const ptr = Pointer.of(reg);
+  unsafe volatile.write(ptr, 7);
+  if (unsafe volatile.read(ptr) !== 7) {
+    return Err(3);
+  }
+  const counter = new Atomic<u64>(10);
+  counter.add(5);
+  if (counter.load() !== 15 || !counter.compareExchange(15, 20)) {
+    return Err(4);
   }
   return Ok(addOne(h.kind));
 }

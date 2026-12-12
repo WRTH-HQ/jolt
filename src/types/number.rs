@@ -29,7 +29,8 @@ impl Checker<'_> {
             | Type::Promise(_)
             | Type::Channel(_)
             | Type::Shared(_)
-            | Type::Weak(_)) => Self::with_article(&self.type_text(ty)),
+            | Type::Weak(_)
+            | Type::Atomic(_)) => Self::with_article(&self.type_text(ty)),
             ty => ty.described().to_owned(),
         }
     }

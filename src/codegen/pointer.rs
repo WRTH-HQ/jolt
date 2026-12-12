@@ -2,7 +2,7 @@
 // low-level #calling-c, low-level #raw-pointers
 
 use inkwell::types::BasicMetadataTypeEnum;
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use crate::syntax::{Argument, ExprId, FunctionId, Name};
@@ -105,6 +105,38 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             "cast" => Ok(Some(base.into())),
             _ => unreachable!("the checker allows only known Pointer methods"),
+        }
+    }
+
+    pub(super) fn volatile_call(
+        &mut self,
+        name: Name,
+        args: &[Argument],
+    ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        let ptr_expr = args[0].value;
+        let Type::Pointer(pointer) = self.types.of(ptr_expr) else {
+            unreachable!("the checker requires a Pointer<T> for volatile operations");
+        };
+        let inner = self.types.pointee(pointer);
+        let base = self.value(ptr_expr)?.into_pointer_value();
+        match self.tree.text(name.symbol) {
+            "read" => {
+                let value =
+                    self.builder
+                        .build_load(self.llvm_type(inner), base, "volatile_read")?;
+                if let Some(inst) = value.as_instruction_value() {
+                    let _ = inst.set_volatile(true);
+                }
+                self.retain(value, inner)?;
+                Ok(Some(value))
+            }
+            "write" => {
+                let value = self.value(args[1].value)?;
+                let store = self.builder.build_store(base, value)?;
+                let _ = store.set_volatile(true);
+                Ok(None)
+            }
+            _ => unreachable!("the checker allows only volatile.read and volatile.write"),
         }
     }
 

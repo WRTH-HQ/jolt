@@ -1975,6 +1975,9 @@ impl Checker<'_> {
             Type::Pointer(pointer) => {
                 format!("Pointer<{}>", self.type_text(self.pointee(pointer)))
             }
+            Type::Atomic(atomic) => {
+                format!("Atomic<{}>", self.type_text(self.atomic_inner(atomic)))
+            }
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 inner if self.outcomes.of(inner).is_some() => format!("{}?", self.type_text(inner)),
                 Type::Union(union) => self.union_or_null_text(union),
