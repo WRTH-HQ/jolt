@@ -32,8 +32,15 @@ Before writing a commit message, a tag message or release notes, read
 and follow its message rules. In this repository:
 
 - You make the commit yourself, with a message written to those rules.
-- Every finished piece of progress is a release. Do not let work pile up
-  for a later one. A release is four steps:
+  A single feature or milestone may span multiple focused commits, pushed
+  to `main` without cutting a release each time.
+- Do **not** cut a release or tag for a single small fix, doc tweak,
+  chore, or partial step. Cut a release only when:
+  - A major feature or milestone stage is complete, tested, and documented.
+  - Multiple small fixes have accumulated and should be grouped together
+    (for example, before starting a large change).
+  - The project owner explicitly asks for a release.
+- When cutting a release, follow four steps:
   1. Raise the version in `Cargo.toml` to the next `0.M.R` (see
      `docs/roadmap.md`).
   2. Add the release notes at the top of `CHANGELOG.md`, in two parts:
