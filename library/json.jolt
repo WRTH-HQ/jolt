@@ -1,0 +1,281 @@
+// `std/json`: typed JSON parsing, serialization, and dynamic JSON values.
+
+declare function jolt_json_reader_new(text: string): usize;
+declare function jolt_json_reader_free(reader: usize): void;
+declare function jolt_json_reader_eof(reader: usize): boolean;
+declare function jolt_json_reader_error(reader: usize): string;
+declare function jolt_json_reader_error_offset(reader: usize): number;
+declare function jolt_json_peek_kind(reader: usize): number;
+declare function jolt_json_read_null(reader: usize): boolean;
+declare function jolt_json_read_bool_val(reader: usize): number;
+declare function jolt_json_read_number_val(reader: usize): number;
+declare function jolt_json_read_string_opt(reader: usize): string?;
+declare function jolt_json_begin_array(reader: usize): boolean;
+declare function jolt_json_next_element(reader: usize, first: boolean): number;
+declare function jolt_json_begin_object(reader: usize): boolean;
+declare function jolt_json_next_key_opt(reader: usize, first: boolean): string?;
+declare function jolt_json_has_error(reader: usize): boolean;
+declare function jolt_json_writer_new(): usize;
+declare function jolt_json_write_null(writer: usize): void;
+declare function jolt_json_write_bool(writer: usize, value: boolean): void;
+declare function jolt_json_write_number(writer: usize, value: number): void;
+declare function jolt_json_write_string(writer: usize, text: string): void;
+declare function jolt_json_write_raw(writer: usize, text: string): void;
+declare function jolt_json_writer_finish(writer: usize): string;
+
+export class JsonError {
+  constructor(
+    public message: string,
+    public offset: number,
+  ) {}
+}
+
+export class JsonValue {
+  kind: "null" | "bool" | "number" | "string" | "array" | "object";
+  boolValue: boolean;
+  numberValue: number;
+  stringValue: string;
+  items: JsonValue[];
+  objectKeys: string[];
+  objectValues: JsonValue[];
+
+  constructor(
+    kind: "null" | "bool" | "number" | "string" | "array" | "object",
+    boolValue: boolean,
+    numberValue: number,
+    stringValue: string,
+    items: JsonValue[],
+    objectKeys: string[],
+    objectValues: JsonValue[],
+  ) {
+    this.kind = kind;
+    this.boolValue = boolValue;
+    this.numberValue = numberValue;
+    this.stringValue = stringValue;
+    this.items = items;
+    this.objectKeys = objectKeys;
+    this.objectValues = objectValues;
+  }
+
+  asBool(): boolean? {
+    if (this.kind === "bool") {
+      return this.boolValue;
+    }
+    return null;
+  }
+
+  asNumber(): number? {
+    if (this.kind === "number") {
+      return this.numberValue;
+    }
+    return null;
+  }
+
+  asString(): string? {
+    if (this.kind === "string") {
+      return this.stringValue;
+    }
+    return null;
+  }
+
+  length(): number {
+    if (this.kind === "array") {
+      return this.items.length;
+    }
+    if (this.kind === "object") {
+      return this.objectKeys.length;
+    }
+    return 0;
+  }
+
+  at(index: number): JsonValue? {
+    if (this.kind !== "array" || index < 0 || index >= this.items.length) {
+      return null;
+    }
+    return this.items[index].clone();
+  }
+
+  has(key: string): boolean {
+    if (this.kind !== "object") {
+      return false;
+    }
+    for (let i = 0; i < this.objectKeys.length; i += 1) {
+      if (this.objectKeys[i] === key) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  get(key: string): JsonValue? {
+    if (this.kind !== "object") {
+      return null;
+    }
+    for (let i = 0; i < this.objectKeys.length; i += 1) {
+      if (this.objectKeys[i] === key) {
+        return this.objectValues[i].clone();
+      }
+    }
+    return null;
+  }
+
+  keys(): string[] {
+    if (this.kind !== "object") {
+      return [];
+    }
+    return this.objectKeys.clone();
+  }
+
+  toJson(): string {
+    const writer = jolt_json_writer_new();
+    writeJsonValue(writer, this);
+    return jolt_json_writer_finish(writer);
+  }
+}
+
+function writeJsonValue(writer: usize, value: JsonValue): void {
+  if (value.kind === "null") {
+    jolt_json_write_null(writer);
+    return;
+  }
+  if (value.kind === "bool") {
+    jolt_json_write_bool(writer, value.boolValue);
+    return;
+  }
+  if (value.kind === "number") {
+    jolt_json_write_number(writer, value.numberValue);
+    return;
+  }
+  if (value.kind === "string") {
+    jolt_json_write_string(writer, value.stringValue);
+    return;
+  }
+  if (value.kind === "array") {
+    jolt_json_write_raw(writer, "[");
+    for (let i = 0; i < value.items.length; i += 1) {
+      if (i > 0) {
+        jolt_json_write_raw(writer, ",");
+      }
+      writeJsonValue(writer, value.items[i]);
+    }
+    jolt_json_write_raw(writer, "]");
+    return;
+  }
+  jolt_json_write_raw(writer, "{");
+  for (let i = 0; i < value.objectKeys.length; i += 1) {
+    if (i > 0) {
+      jolt_json_write_raw(writer, ",");
+    }
+    jolt_json_write_string(writer, value.objectKeys[i]);
+    jolt_json_write_raw(writer, ":");
+    writeJsonValue(writer, value.objectValues[i]);
+  }
+  jolt_json_write_raw(writer, "}");
+}
+
+function readJsonValue(reader: usize): JsonValue? {
+  const kind = jolt_json_peek_kind(reader);
+  if (kind === 0) {
+    if (!jolt_json_read_null(reader)) {
+      return null;
+    }
+    return new JsonValue("null", false, 0, "", [], [], []);
+  }
+  if (kind === 1) {
+    const b = jolt_json_read_bool_val(reader);
+    if (b < 0) {
+      return null;
+    }
+    return new JsonValue("bool", b !== 0, 0, "", [], [], []);
+  }
+  if (kind === 2) {
+    const n = jolt_json_read_number_val(reader);
+    if (jolt_json_has_error(reader)) {
+      return null;
+    }
+    return new JsonValue("number", false, n, "", [], [], []);
+  }
+  if (kind === 3) {
+    const s = jolt_json_read_string_opt(reader);
+    if (s === null) {
+      return null;
+    }
+    return new JsonValue("string", false, 0, s, [], [], []);
+  }
+  if (kind === 4) {
+    if (!jolt_json_begin_array(reader)) {
+      return null;
+    }
+    const items: JsonValue[] = [];
+    let first = true;
+    while (true) {
+      const next = jolt_json_next_element(reader, first);
+      first = false;
+      if (next < 0) {
+        return null;
+      }
+      if (next === 0) {
+        break;
+      }
+      const item = readJsonValue(reader);
+      if (item === null) {
+        return null;
+      }
+      items.push(item);
+    }
+    return new JsonValue("array", false, 0, "", items, [], []);
+  }
+  if (kind === 5) {
+    if (!jolt_json_begin_object(reader)) {
+      return null;
+    }
+    const keys: string[] = [];
+    const values: JsonValue[] = [];
+    let first = true;
+    while (true) {
+      const key = jolt_json_next_key_opt(reader, first);
+      first = false;
+      if (key === null) {
+        if (jolt_json_has_error(reader)) {
+          return null;
+        }
+        break;
+      }
+      const val = readJsonValue(reader);
+      if (val === null) {
+        return null;
+      }
+      let found = -1;
+      for (let i = 0; i < keys.length; i += 1) {
+        if (keys[i] === key) {
+          found = i;
+          break;
+        }
+      }
+      if (found >= 0) {
+        values[found] = val;
+      } else {
+        keys.push(key);
+        values.push(val);
+      }
+    }
+    return new JsonValue("object", false, 0, "", [], keys, values);
+  }
+  return null;
+}
+
+export function parseValue(raw: string): Result<JsonValue, JsonError> {
+  const reader = jolt_json_reader_new(raw);
+  const value = readJsonValue(reader);
+  if (value === null || !jolt_json_reader_eof(reader)) {
+    const message = jolt_json_reader_error(reader);
+    const offset = jolt_json_reader_error_offset(reader);
+    jolt_json_reader_free(reader);
+    return Err(new JsonError(message, offset));
+  }
+  jolt_json_reader_free(reader);
+  return Ok(value);
+}
+
+export declare function parse<T>(raw: string): Result<T, JsonError>;
+export declare function stringify<T>(value: T): string;

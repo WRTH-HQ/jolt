@@ -132,6 +132,10 @@ impl<'ctx> Generator<'ctx, '_> {
                     };
                     match nothing {
                         Some(nothing) => {
+                            if self.is_boxed_optional(declared) && declared != ty {
+                                self.retain(value, ty)?;
+                                self.release(held, declared)?;
+                            }
                             self.builder.build_store(place, nothing)?;
                         }
                         None => self.retain(value, ty)?,
@@ -926,6 +930,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.integer_constant(Integer::Usize, i128::from(bytes))
                     .into(),
             ));
+        }
+        if let Some(json_call) = self.types.json_call(id) {
+            return Ok(Some(self.json_called(id, json_call, args)?));
         }
         let console = Some(Definition::Global(Global::Console));
         // errors

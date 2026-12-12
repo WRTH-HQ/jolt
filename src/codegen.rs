@@ -19,6 +19,7 @@ mod fixed_array;
 mod generator;
 mod hash;
 mod isolate;
+mod json;
 mod lent;
 mod math;
 mod number;

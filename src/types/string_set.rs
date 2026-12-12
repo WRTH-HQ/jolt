@@ -67,7 +67,7 @@ impl StringSets {
         set
     }
 
-    fn members(&self, set: StringSet) -> &[u32] {
+    pub(super) fn members(&self, set: StringSet) -> &[u32] {
         &self.sets[set.index()].members
     }
 

@@ -1246,6 +1246,12 @@ impl Checker<'_> {
         {
             return self.layout_query_called(body, id, builtin, type_args, args);
         }
+        if self.names.is_json_parse(callee) {
+            return self.json_parse_called(body, id, type_args, args);
+        }
+        if self.names.is_json_stringify(callee) {
+            return self.json_stringify_called(body, id, type_args, args);
+        }
         // A `static` method is called by its name on its class.
         if let (Expr::Member { object, name, .. }, Some(function)) =
             (self.tree.expr(callee), self.names.function_called(callee))

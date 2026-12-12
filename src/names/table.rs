@@ -290,6 +290,12 @@ pub struct Names {
     exit: Option<FunctionId>,
     lent_through_map: HashSet<ExprId>,
     timeout: Option<FunctionId>,
+    json_parse: Option<FunctionId>,
+    json_stringify: Option<FunctionId>,
+    json_write_value: Option<FunctionId>,
+    json_read_value: Option<FunctionId>,
+    json_error: Option<StmtId>,
+    json_value: Option<StmtId>,
     // errors #catch-deal-with-it-here
     caught: HashMap<ExprId, VariableId>,
     cleanups: HashSet<FunctionId>,
@@ -728,6 +734,30 @@ impl Names {
         self.timeout.is_some() && self.function_called(callee) == self.timeout
     }
 
+    pub fn is_json_parse(&self, callee: ExprId) -> bool {
+        self.json_parse.is_some() && self.function_called(callee) == self.json_parse
+    }
+
+    pub fn is_json_stringify(&self, callee: ExprId) -> bool {
+        self.json_stringify.is_some() && self.function_called(callee) == self.json_stringify
+    }
+
+    pub fn json_write_value(&self) -> Option<FunctionId> {
+        self.json_write_value
+    }
+
+    pub fn json_read_value(&self) -> Option<FunctionId> {
+        self.json_read_value
+    }
+
+    pub fn json_error(&self) -> Option<StmtId> {
+        self.json_error
+    }
+
+    pub fn json_value(&self) -> Option<StmtId> {
+        self.json_value
+    }
+
     /// The function of the file that a call of `callee` with `args`
     /// starts as a task of its own: the call names `spawn`, and is passed
     /// that function.
@@ -835,6 +865,30 @@ impl Names {
 
     pub(super) fn time_out_with(&mut self, timeout: FunctionId) {
         self.timeout = Some(timeout);
+    }
+
+    pub(super) fn set_json_parse(&mut self, function: FunctionId) {
+        self.json_parse = Some(function);
+    }
+
+    pub(super) fn set_json_stringify(&mut self, function: FunctionId) {
+        self.json_stringify = Some(function);
+    }
+
+    pub(super) fn set_json_write_value(&mut self, function: FunctionId) {
+        self.json_write_value = Some(function);
+    }
+
+    pub(super) fn set_json_read_value(&mut self, function: FunctionId) {
+        self.json_read_value = Some(function);
+    }
+
+    pub(super) fn set_json_error(&mut self, stmt: StmtId) {
+        self.json_error = Some(stmt);
+    }
+
+    pub(super) fn set_json_value(&mut self, stmt: StmtId) {
+        self.json_value = Some(stmt);
     }
 
     pub(super) fn exported(&self, tree: &Tree, module: &str, name: Symbol) -> Option<Exported> {

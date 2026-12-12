@@ -152,6 +152,16 @@ impl Resolver<'_> {
         let Stmt::Item(item) = self.tree.stmt(stmt) else {
             return;
         };
+        if library == "std/json"
+            && let ItemKind::Function { function, .. } = &item.kind
+            && let Some(name) = self.tree.function(*function).name
+        {
+            match self.tree.text(name.symbol) {
+                "writeJsonValue" => self.names.set_json_write_value(*function),
+                "readJsonValue" => self.names.set_json_read_value(*function),
+                _ => {}
+            }
+        }
         if !item.exported {
             return;
         }
@@ -167,9 +177,23 @@ impl Resolver<'_> {
                 if library == "std/time" && self.tree.text(name.symbol) == "timeout" {
                     self.names.time_out_with(*function);
                 }
+                if library == "std/json" {
+                    match self.tree.text(name.symbol) {
+                        "parse" => self.names.set_json_parse(*function),
+                        "stringify" => self.names.set_json_stringify(*function),
+                        _ => {}
+                    }
+                }
                 (name, Some(Definition::Function(*function)), None)
             }
             ItemKind::Class(Class { name, .. }) | ItemKind::Enum { name, .. } => {
+                if library == "std/json" {
+                    match self.tree.text(name.symbol) {
+                        "JsonError" => self.names.set_json_error(stmt),
+                        "JsonValue" => self.names.set_json_value(stmt),
+                        _ => {}
+                    }
+                }
                 let ty = TypeDefinition::Item(stmt);
                 (*name, Some(Definition::Item(stmt)), Some(ty))
             }

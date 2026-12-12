@@ -349,6 +349,8 @@ pub(super) struct Generator<'ctx, 'p> {
     pub isolated_tasks: HashMap<IsolatedTask, FunctionValue<'ctx>>,
     pub isolated_unwritten: Vec<IsolatedTask>,
     pub isolated_crash_handlers: HashMap<Type, FunctionValue<'ctx>>,
+    pub json_writers: HashMap<Type, FunctionValue<'ctx>>,
+    pub json_readers: HashMap<Type, FunctionValue<'ctx>>,
     pub returning: Type,
     pub making: Option<(PointerValue<'ctx>, Type)>,
 }
@@ -882,6 +884,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             isolated_tasks: HashMap::new(),
             isolated_unwritten: Vec::new(),
             isolated_crash_handlers: HashMap::new(),
+            json_writers: HashMap::new(),
+            json_readers: HashMap::new(),
             returning: Type::Void,
             making: None,
             module,

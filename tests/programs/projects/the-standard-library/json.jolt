@@ -1,0 +1,162 @@
+// projects #the-standard-library: `std/json` parses and stringifies typed values and dynamic `JsonValue` trees
+import { JsonError, JsonValue, parse, parseValue, stringify } from "std/json";
+
+type Role = "admin" | "member";
+
+class Address {
+  city: string;
+  zip: u32;
+
+  constructor(city: string, zip: u32) {
+    this.city = city;
+    this.zip = zip;
+  }
+}
+
+class User {
+  name: string;
+  age: number;
+  active: boolean;
+  role: Role;
+  nickname: string?;
+  tags: string[];
+  bytes: Array<u8, 4>;
+  coords: [number, number];
+  address: Address;
+
+  constructor(
+    name: string,
+    age: number,
+    active: boolean,
+    role: Role,
+    nickname: string?,
+    tags: string[],
+    bytes: Array<u8, 4>,
+    coords: [number, number],
+    address: Address,
+  ) {
+    this.name = name;
+    this.age = age;
+    this.active = active;
+    this.role = role;
+    this.nickname = nickname;
+    this.tags = tags;
+    this.bytes = bytes;
+    this.coords = coords;
+    this.address = address;
+  }
+}
+
+class Node {
+  label: string;
+  next: Node?;
+
+  constructor(label: string, next: Node?) {
+    this.label = label;
+    this.next = next;
+  }
+}
+
+function main() {
+  const user = new User(
+    "Ada \"Lovelace\"\nLine2",
+    36,
+    true,
+    "admin",
+    null,
+    ["math", "code"],
+    [1, 2, 3, 255],
+    [51.5, -0.1],
+    new Address("London", 10001),
+  );
+  const encoded = stringify(user);
+  // prints: {"name":"Ada \"Lovelace\"\nLine2","age":36,"active":true,"role":"admin","nickname":null,"tags":["math","code"],"bytes":[1,2,3,255],"coords":[51.5,-0.1],"address":{"city":"London","zip":10001}}
+  console.log(encoded);
+
+  const decoded = parse<User>(encoded);
+  if (decoded.ok) {
+    // prints: Ada "Lovelace"
+    // prints: Line2
+    console.log(decoded.value.name);
+    // prints: 36 true admin London 10001
+    console.log(
+      decoded.value.age,
+      decoded.value.active,
+      decoded.value.role,
+      decoded.value.address.city,
+      decoded.value.address.zip,
+    );
+    // prints: 2 255 51.5
+    console.log(decoded.value.tags.length, decoded.value.bytes[3], decoded.value.coords[0]);
+    // prints: true
+    console.log(decoded.value.nickname === null);
+  }
+
+  // Omitted optional field, extra unknown fields, reordered fields, and unicode escapes.
+  const partial =
+    "{\"extra\":[1,{\"nested\":true}],\"address\":{\"zip\":42,\"city\":\"Accra\"},\"coords\":[5.6,-0.2],\"bytes\":[9,8,7,6],\"tags\":[],\"role\":\"member\",\"active\":false,\"age\":29,\"name\":\"\\u0041da\"}";
+  const fromPartial = parse<User>(partial);
+  if (fromPartial.ok) {
+    // prints: Ada Accra 42 false member true
+    console.log(
+      fromPartial.value.name,
+      fromPartial.value.address.city,
+      fromPartial.value.address.zip,
+      fromPartial.value.active,
+      fromPartial.value.role,
+      fromPartial.value.nickname === null,
+    );
+  }
+
+  // Recursive type roundtrip.
+  const list = new Node("a", new Node("b", null));
+  const listJson = stringify(list);
+  // prints: {"label":"a","next":{"label":"b","next":null}}
+  console.log(listJson);
+  const listBack = parse<Node>(listJson);
+  if (listBack.ok) {
+    const second = listBack.value.next;
+    // prints: a b
+    console.log(listBack.value.label, second?.label ?? "");
+  }
+
+  // Dynamic JsonValue parsing and serialization.
+  const dyn = parseValue("{\"ok\":true,\"nums\":[10,20],\"meta\":{\"tag\":\"v1\"}}");
+  if (dyn.ok) {
+    const root = dyn.value;
+    // prints: object 3 true
+    console.log(root.kind, root.length(), root.has("nums"));
+    const okVal = root.get("ok");
+    const nums = root.get("nums");
+    const second = nums?.at(1) ?? null;
+    // prints: true 20
+    console.log(okVal?.asBool() ?? false, second?.asNumber() ?? 0);
+    // prints: {"ok":true,"nums":[10,20],"meta":{"tag":"v1"}}
+    console.log(root.toJson());
+    // prints: {"ok":true,"nums":[10,20],"meta":{"tag":"v1"}}
+    console.log(stringify(root));
+  }
+
+  // Error cases: invalid syntax, missing field, out-of-range integer, trailing characters.
+  const badSyntax = parse<Address>("{bad}");
+  // prints: false true
+  console.log(badSyntax.ok, !badSyntax.ok && badSyntax.error.offset > 0);
+
+  const missingField = parse<Address>("{\"city\":\"Paris\"}");
+  // prints: false
+  console.log(missingField.ok);
+
+  const overflow = parse<Array<u8, 2>>("[1, 300]");
+  // prints: false
+  console.log(overflow.ok);
+
+  const trailing = parse<Address>("{\"city\":\"Paris\",\"zip\":75001} extra");
+  // prints: false
+  console.log(trailing.ok);
+
+  const directVal = parse<JsonValue>("[1, \"two\", null]");
+  if (directVal.ok) {
+    // prints: array 3 [1,"two",null]
+    console.log(directVal.value.kind, directVal.value.length(), directVal.value.toJson());
+  }
+}

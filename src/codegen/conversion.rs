@@ -178,6 +178,8 @@ impl<'ctx> Generator<'ctx, '_> {
         };
         let signature = match result {
             Type::Number => self.context.f64_type().fn_type(&taken, false),
+            Type::F32 => self.context.f32_type().fn_type(&taken, false),
+            Type::Integer(integer) => self.integer_type(integer).fn_type(&taken, false),
             Type::Boolean => byte.fn_type(&taken, false),
             Type::Array(_) | Type::Promise(_) => pointer.fn_type(&taken, false),
             _ => self.context.void_type().fn_type(&taken, false),

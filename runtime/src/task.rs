@@ -644,6 +644,24 @@ pub extern "C" fn jolt_time_sleep(milliseconds: f64) -> *mut u8 {
     task
 }
 
+/// Milliseconds since the Unix epoch (wall clock).
+// projects #the-standard-library
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_time_now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+        * 1000.0
+}
+
+/// Milliseconds elapsed since process start (monotonic clock).
+// projects #the-standard-library
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_time_monotonic_ms() -> f64 {
+    started().elapsed().as_secs_f64() * 1000.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

@@ -24,6 +24,7 @@ use super::failure::{Outcome, Outcomes};
 use super::fixed_array::FixedArrays;
 use super::generic::BuiltIn;
 use super::interface::{Implemented, Interfaces};
+use super::json::JsonCall;
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Layout, Objects, Taker};
 use super::optional::{self, Optionals};
@@ -33,7 +34,7 @@ use super::shared::{SharedCall, Shareds};
 use super::string_set::StringSets;
 use super::ty::{
     Array, Atomic, Callable, Channel, Enum, FixedArray, Object, Optional, Pointer, Promise, Shared,
-    Type, Union, ViewKind,
+    StringSet, Type, Union, ViewKind,
 };
 use super::undecided::Decisions;
 use super::union::Unions;
@@ -132,6 +133,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         copy_parameters: HashSet::new(),
         extern_functions: HashSet::new(),
         layout_queries: HashMap::new(),
+        json_calls: HashMap::new(),
         indirection_depth: 0,
         in_progress_objects: HashMap::new(),
         boxed_interfaces: HashSet::new(),
@@ -278,6 +280,22 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         copy_parameters: checker.copy_parameters,
         extern_functions: checker.extern_functions,
         layout_queries: checker.layout_queries,
+        json_calls: checker
+            .json_calls
+            .into_iter()
+            .map(|(id, call)| {
+                let resolved = match call {
+                    JsonCall::Parse { target, error } => JsonCall::Parse {
+                        target: decisions.resolve(target),
+                        error: decisions.resolve(error),
+                    },
+                    JsonCall::Stringify { value } => JsonCall::Stringify {
+                        value: decisions.resolve(value),
+                    },
+                };
+                (id, resolved)
+            })
+            .collect(),
         boxed_interfaces: checker.boxed_interfaces,
         dynamic_interface_functions: checker.dynamic_interface_functions,
         main: checker.main,
@@ -349,6 +367,7 @@ pub struct Types {
     copy_parameters: HashSet<Object>,
     extern_functions: HashSet<FunctionId>,
     layout_queries: HashMap<ExprId, (bool, Type)>,
+    json_calls: HashMap<ExprId, JsonCall>,
     boxed_interfaces: HashSet<(Object, Object)>,
     dynamic_interface_functions: HashSet<FunctionId>,
     main: Option<FunctionId>,
@@ -428,6 +447,10 @@ impl Types {
     /// For a `sizeOf<T>()` or `alignOf<T>()` call, `(is_align, target_type)`.
     pub fn layout_query(&self, expr: ExprId) -> Option<(bool, Type)> {
         self.layout_queries.get(&expr).copied()
+    }
+
+    pub fn json_call(&self, expr: ExprId) -> Option<JsonCall> {
+        self.json_calls.get(&expr).copied()
     }
     /// The type of an expression's own value.
     pub fn of(&self, expr: ExprId) -> Type {
@@ -533,6 +556,14 @@ impl Types {
     /// The types a union holds, ordered by kind.
     pub fn members(&self, union: Union) -> &[Type] {
         self.unions.members(union)
+    }
+
+    pub fn string_set_members(&self, set: StringSet) -> &[u32] {
+        self.string_sets.members(set)
+    }
+
+    pub fn class_of(&self, object: Object) -> Option<StmtId> {
+        self.classes.of(object)
     }
 
     /// The number that says, in a running program, that a union holds
@@ -965,6 +996,7 @@ pub(super) struct Checker<'t> {
     pub copy_parameters: HashSet<Object>,
     pub extern_functions: HashSet<FunctionId>,
     pub layout_queries: HashMap<ExprId, (bool, Type)>,
+    pub json_calls: HashMap<ExprId, JsonCall>,
     pub indirection_depth: usize,
     pub in_progress_objects: HashMap<StmtId, (Object, usize)>,
     pub boxed_interfaces: HashSet<(Object, Object)>,

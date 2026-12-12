@@ -128,6 +128,10 @@ impl<'ctx> Generator<'ctx, '_> {
                 let held = self.builder.build_load(llvm, place, "returned")?;
                 let ty = self.types.of(value);
                 let own = self.narrowed(held, declared, ty)?;
+                if self.is_boxed_optional(declared) && declared != ty {
+                    self.retain(own, ty)?;
+                    self.release(held, declared)?;
+                }
                 Some(self.widen(own, ty, self.types.used_as(value))?)
             }
             // errors #returning-a-result
@@ -138,9 +142,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 let (place, declared) = self.variable_place(held);
                 moved = Some(place);
                 let llvm = self.llvm_type(declared);
-                let own = self.builder.build_load(llvm, place, "returned")?;
+                let loaded = self.builder.build_load(llvm, place, "returned")?;
                 let ty = self.types.of(held);
-                let own = self.narrowed(own, declared, ty)?;
+                let own = self.narrowed(loaded, declared, ty)?;
+                if self.is_boxed_optional(declared) && declared != ty {
+                    self.retain(own, ty)?;
+                    self.release(loaded, declared)?;
+                }
                 let own = self.widen(own, ty, self.types.used_as(held))?;
                 let made = self.outcome_object(self.types.of(value), holds_value, Some(own))?;
                 Some(self.widen(made, self.types.of(value), self.types.used_as(value))?)

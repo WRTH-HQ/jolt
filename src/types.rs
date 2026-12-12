@@ -19,6 +19,7 @@ mod failure;
 mod fixed_array;
 mod generic;
 mod interface;
+mod json;
 mod lazy;
 mod math;
 mod narrowing;
@@ -45,6 +46,8 @@ pub use conversion::number_type_named;
 pub use enums::EnumValue;
 pub use failure::Outcome;
 pub use interface::Implemented;
+pub use json::JsonCall;
+pub use object::Field;
 pub use ty::{
     Array, Atomic, Callable, Channel, FixedArray, Integer, Object, Optional, Type, Union, ViewKind,
 };

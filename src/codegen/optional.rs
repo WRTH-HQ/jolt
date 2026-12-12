@@ -231,7 +231,12 @@ impl<'ctx> Generator<'ctx, '_> {
         let value = self.value(operand)?;
         let present = self.is_present(value, ty)?;
         self.guard_present(present, self.tree.expr_span(id))?;
-        self.unwrapped(value, ty)
+        let inner = self.unwrapped(value, ty)?;
+        if self.is_boxed_optional(ty) {
+            self.retain(inner, self.inner(ty))?;
+            self.release(value, ty)?;
+        }
+        Ok(inner)
     }
 
     pub(super) fn non_null_place(
@@ -270,6 +275,11 @@ impl<'ctx> Generator<'ctx, '_> {
 
         self.builder.position_at_end(there);
         let kept = self.narrowed(value, left_ty, ty)?;
+        if self.is_boxed_optional(left_ty) && left_ty != ty {
+            self.retain(kept, ty)?;
+            self.release(value, left_ty)?;
+        }
+        let there_end = self.builder.get_insert_block().expect("inside a function");
         self.builder.build_unconditional_branch(after)?;
 
         self.builder.position_at_end(absent);
@@ -279,7 +289,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
         self.builder.position_at_end(after);
         let result = self.builder.build_phi(self.llvm_type(ty), "result")?;
-        result.add_incoming(&[(&kept, there), (&other, absent_end)]);
+        result.add_incoming(&[(&kept, there_end), (&other, absent_end)]);
         Ok(result.as_basic_value())
     }
 
