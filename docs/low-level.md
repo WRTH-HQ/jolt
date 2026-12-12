@@ -70,21 +70,24 @@ const a: u8 = 250;
 const b = a + 10;                 // stops: 260 does not fit in u8
 ```
 
-Where wrapping is the intended behaviour, as in hashes and checksums, say so:
+Where wrapping, clamping, or checked overflow is the intended behaviour, as in
+hashes and checksums, import `wrap`, `clamp`, or `safe` from `"std/math"`:
 
 ```ts
+import { wrap, clamp, safe } from "std/math";
+
 let h: u32 = 2166136261;
 for (const byte of data) {
-  h = (h ^ byte).wrappingMul(16777619);
+  h = wrap.mul(h ^ byte, 16777619);
 }
 ```
 
-| Method                                  | On overflow            |
-| --------------------------------------- | ---------------------- |
-| `+` `-` `*`                             | Stops the program      |
-| `wrappingAdd` `wrappingSub` `wrappingMul` | Wraps around         |
-| `saturatingAdd` `saturatingSub`         | Stays at the limit     |
-| `checkedAdd` `checkedSub` `checkedMul`  | Returns `null`         |
+| Operation                                  | On overflow            |
+| ------------------------------------------ | ---------------------- |
+| `+` `-` `*`                                | Stops the program      |
+| `wrap.add` `wrap.sub` `wrap.mul`           | Wraps around           |
+| `clamp.add` `clamp.sub`                    | Stays at the limit     |
+| `safe.add` `safe.sub` `safe.mul`           | Returns `null`         |
 
 The bit operators `&`, `|`, `^`, `~`, `<<` and `>>` work at the width of the
 type, so they need a type whose width you chose: `u8` to `u64`, `i8` to

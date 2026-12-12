@@ -869,8 +869,14 @@ impl Checker<'_> {
                 Some(Definition::Item(_)) if self.is_enum(id) => {
                     self.unbuilt(span, "an `enum` used as a value")
                 }
+                Some(Definition::Builtin(builtin)) => {
+                    self.unbuilt(span, &format!("`{}` used as a value", builtin.name()))
+                }
                 _ => Type::Error,
             };
+        }
+        if let Some(Definition::Builtin(builtin)) = self.names.definition(object) {
+            return self.library_number(builtin.name(), name);
         }
         if let Some(ty) = self.static_member(body, id, object, name) {
             return ty;

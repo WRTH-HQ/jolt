@@ -6,6 +6,7 @@ use inkwell::types::IntType;
 use inkwell::values::{BasicValueEnum, FloatValue, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
+use crate::names::Builtin;
 use crate::source::Span;
 use crate::syntax::{Argument, BinaryOp, ExprId, Name};
 use crate::types::{Integer, Type};
@@ -401,43 +402,32 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     // low-level #integer-arithmetic
-    pub(super) fn integer_method(
+    pub(super) fn integer_math(
         &mut self,
         id: ExprId,
-        object: ExprId,
+        builtin: Builtin,
         name: Name,
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
-        let ty = self.types.used_as(object);
-        let value = self.value(object)?;
-        self.integer_method_on(id, value, ty, name, args)
-    }
-
-    pub(super) fn integer_method_on(
-        &mut self,
-        id: ExprId,
-        left: BasicValueEnum<'ctx>,
-        ty: Type,
-        name: Name,
-        args: &[Argument],
-    ) -> Built<BasicValueEnum<'ctx>> {
-        let Type::Integer(integer) = ty else {
-            unreachable!("the checker allows integer methods only on sized integers");
+        let Type::Integer(integer) = self.types.used_as(args[0].value) else {
+            unreachable!("the checker allows std/math integer ops only on sized integers");
         };
-        let left = left.into_int_value();
-        let right = self.value(args[0].value)?.into_int_value();
+        let left = self.value(args[0].value)?.into_int_value();
+        let right = self.value(args[1].value)?.into_int_value();
         let sign = if integer.is_signed() { 's' } else { 'u' };
         let llvm_ty = self.integer_type(integer);
-        match self.tree.text(name.symbol) {
-            "wrappingAdd" => Ok(self.builder.build_int_add(left, right, "wrapped")?.into()),
-            "wrappingSub" => Ok(self.builder.build_int_sub(left, right, "wrapped")?.into()),
-            "wrappingMul" => Ok(self.builder.build_int_mul(left, right, "wrapped")?.into()),
-            method @ ("saturatingAdd" | "saturatingSub") => {
-                let op = if method == "saturatingAdd" {
-                    "add"
-                } else {
-                    "sub"
-                };
+        let op = self.tree.text(name.symbol);
+        match (builtin, op) {
+            (Builtin::Wrap, "add") => {
+                Ok(self.builder.build_int_add(left, right, "wrapped")?.into())
+            }
+            (Builtin::Wrap, "sub") => {
+                Ok(self.builder.build_int_sub(left, right, "wrapped")?.into())
+            }
+            (Builtin::Wrap, "mul") => {
+                Ok(self.builder.build_int_mul(left, right, "wrapped")?.into())
+            }
+            (Builtin::Clamp, "add" | "sub") => {
                 let intrinsic_name = format!("llvm.{sign}{op}.sat");
                 let intrinsic =
                     Intrinsic::find(&intrinsic_name).expect("LLVM has saturating intrinsics");
@@ -446,17 +436,12 @@ impl<'ctx> Generator<'ctx, '_> {
                     .expect("saturating intrinsics take any integer");
                 let call =
                     self.builder
-                        .build_call(function, &[left.into(), right.into()], "saturated")?;
+                        .build_call(function, &[left.into(), right.into()], "clamped")?;
                 Ok(call
                     .try_as_basic_value()
                     .expect_basic("a saturating intrinsic returns an integer"))
             }
-            method @ ("checkedAdd" | "checkedSub" | "checkedMul") => {
-                let op = match method {
-                    "checkedAdd" => "add",
-                    "checkedSub" => "sub",
-                    _ => "mul",
-                };
+            (Builtin::Safe, "add" | "sub" | "mul") => {
                 let intrinsic_name = format!("llvm.{sign}{op}.with.overflow");
                 let intrinsic =
                     Intrinsic::find(&intrinsic_name).expect("LLVM has overflow intrinsics");
@@ -465,7 +450,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     .expect("overflow intrinsics take any integer");
                 let call =
                     self.builder
-                        .build_call(function, &[left.into(), right.into()], "checked")?;
+                        .build_call(function, &[left.into(), right.into()], "safe")?;
                 let both = call
                     .try_as_basic_value()
                     .expect_basic("an overflow intrinsic returns two values")
@@ -479,9 +464,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 let some = self.some(value, result_ty)?;
                 let null = self.null(result_ty);
                 self.builder
-                    .build_select(overflowed, null, some, "checked_opt")
+                    .build_select(overflowed, null, some, "safe_opt")
             }
-            _ => unreachable!("the checker accepts only known integer methods"),
+            _ => unreachable!("the checker accepts only known std/math operations"),
         }
     }
 

@@ -119,7 +119,10 @@ impl Resolver<'_> {
                 let shown = std_lib.unwrap_or(&source_text).to_owned();
                 for exported in names {
                     let export_name = exported.alias.unwrap_or(exported.name);
-                    match self.names.exported(&module, exported.name.symbol) {
+                    match self
+                        .names
+                        .exported(self.tree, &module, exported.name.symbol)
+                    {
                         Some(found) => {
                             self.names.export(library, export_name.symbol, found);
                         }
@@ -326,7 +329,10 @@ impl Resolver<'_> {
             let library = library.unwrap_or(&source);
             for imported in names {
                 let named = imported.alias.unwrap_or(imported.name);
-                match self.names.exported(&module, imported.name.symbol) {
+                match self
+                    .names
+                    .exported(self.tree, &module, imported.name.symbol)
+                {
                     Some((value, ty)) => {
                         if let Some(value) = value {
                             self.declare(named, value, true);
@@ -660,7 +666,11 @@ impl Resolver<'_> {
                     }
                     let shown = std_lib.unwrap_or(&source_text).to_owned();
                     for exported in names {
-                        if self.names.exported(&module, exported.name.symbol).is_none() {
+                        if self
+                            .names
+                            .exported(self.tree, &module, exported.name.symbol)
+                            .is_none()
+                        {
                             let text = self.tree.text(exported.name.symbol);
                             self.names.diagnostics.push(Diagnostic::new(
                                 ErrorName::UnknownName,
@@ -1003,7 +1013,9 @@ impl Resolver<'_> {
                 && let Some(Definition::Item(import_stmt)) = self.value(*first)
                 && let Some(module) = self.names.namespace(import_stmt).map(str::to_owned)
             {
-                if let Some((_, Some(ty_def))) = self.names.exported(&module, member.symbol) {
+                if let Some((_, Some(ty_def))) =
+                    self.names.exported(self.tree, &module, member.symbol)
+                {
                     self.names.record_type(id, ty_def);
                 } else {
                     let shown = self
@@ -1029,7 +1041,7 @@ impl Resolver<'_> {
         let text = tree.text(first.symbol);
         let definition = self.scopes.ty(first.symbol);
         // A type the library declares for every program, such as `Map`.
-        let built_in = self.names.exported("", first.symbol);
+        let built_in = self.names.exported(self.tree, "", first.symbol);
         let definition = definition.or_else(|| built_in.and_then(|(_, ty)| ty));
         let definition =
             definition.or_else(|| GlobalType::from_text(text).map(TypeDefinition::Global));
@@ -1091,7 +1103,7 @@ impl Resolver<'_> {
             Found::Nothing => {
                 // A class the library declares for every program, such
                 // as `Map`.
-                if let Some((Some(built_in), _)) = self.names.exported("", name.symbol) {
+                if let Some((Some(built_in), _)) = self.names.exported(self.tree, "", name.symbol) {
                     return Some(built_in);
                 }
                 if let Some(global) = Global::from_text(text) {
@@ -1220,9 +1232,15 @@ impl Resolver<'_> {
                             self.tree.expr_span(*object),
                             "this is never `null`".to_owned(),
                         ));
-                    } else if let Some((Some(def), _)) = self.names.exported(&module, name.symbol) {
+                    } else if let Some((Some(def), _)) =
+                        self.names.exported(self.tree, &module, name.symbol)
+                    {
                         self.names.record(id, def);
-                    } else if self.names.exported(&module, name.symbol).is_some() {
+                    } else if self
+                        .names
+                        .exported(self.tree, &module, name.symbol)
+                        .is_some()
+                    {
                         let shown = self
                             .names
                             .namespace_shown(import_stmt)

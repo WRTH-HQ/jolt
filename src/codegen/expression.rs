@@ -5,7 +5,7 @@ use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::evaluate::Value;
 use crate::literal;
-use crate::names::{Definition, Global, VariableId};
+use crate::names::{Builtin, Definition, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, PostfixOp, UnaryOp,
@@ -899,20 +899,17 @@ impl<'ctx> Generator<'ctx, '_> {
                 Ok(Some(self.text_method(id, *object, *name, args)?))
             }
             Expr::Member { object, name, .. }
-                if matches!(self.types.used_as(*object), Type::Integer(_))
-                    && matches!(
-                        self.tree.text(name.symbol),
-                        "wrappingAdd"
-                            | "wrappingSub"
-                            | "wrappingMul"
-                            | "saturatingAdd"
-                            | "saturatingSub"
-                            | "checkedAdd"
-                            | "checkedSub"
-                            | "checkedMul"
-                    ) =>
+                if matches!(
+                    self.names.definition(*object),
+                    Some(Definition::Builtin(
+                        Builtin::Wrap | Builtin::Clamp | Builtin::Safe
+                    ))
+                ) =>
             {
-                Ok(Some(self.integer_method(id, *object, *name, args)?))
+                let Some(Definition::Builtin(builtin)) = self.names.definition(*object) else {
+                    unreachable!("checked by match guard");
+                };
+                Ok(Some(self.integer_math(id, builtin, *name, args)?))
             }
             Expr::Member { .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];

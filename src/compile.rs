@@ -43,6 +43,7 @@ const LIBRARY: &[(&str, &str)] = &[
         ),
     ),
     ("std/fs", include_str!("../library/fs.jolt")),
+    ("std/math", include_str!("../library/math.jolt")),
     ("std/os", include_str!("../library/os.jolt")),
     ("std/random", include_str!("../library/random.jolt")),
     ("std/test", include_str!("../library/test.jolt")),

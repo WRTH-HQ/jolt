@@ -33,6 +33,25 @@ pub enum Definition {
     Function(FunctionId),
     Item(StmtId),
     Global(Global),
+    Builtin(Builtin),
+}
+
+/// A compiler-provided value exported by a standard library module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Builtin {
+    Wrap,
+    Clamp,
+    Safe,
+}
+
+impl Builtin {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Wrap => "wrap",
+            Self::Clamp => "clamp",
+            Self::Safe => "safe",
+        }
+    }
 }
 
 /// How a call waits for several tasks at once.
@@ -787,8 +806,11 @@ impl Names {
         self.timeout = Some(timeout);
     }
 
-    pub(super) fn exported(&self, module: &str, name: Symbol) -> Option<Exported> {
-        self.exports.get(&(module.to_owned(), name)).copied()
+    pub(super) fn exported(&self, tree: &Tree, module: &str, name: Symbol) -> Option<Exported> {
+        self.exports
+            .get(&(module.to_owned(), name))
+            .copied()
+            .or_else(|| builtin_export(module, tree.text(name)))
     }
 
     pub(super) fn add_namespace(&mut self, stmt: StmtId, module: String, shown: String) {
@@ -895,5 +917,14 @@ impl Names {
 
     pub(super) fn record_type(&mut self, ty: TypeId, definition: TypeDefinition) {
         self.type_uses.insert(ty, definition);
+    }
+}
+
+fn builtin_export(module: &str, name: &str) -> Option<Exported> {
+    match (module, name) {
+        ("std/math", "wrap") => Some((Some(Definition::Builtin(Builtin::Wrap)), None)),
+        ("std/math", "clamp") => Some((Some(Definition::Builtin(Builtin::Clamp)), None)),
+        ("std/math", "safe") => Some((Some(Definition::Builtin(Builtin::Safe)), None)),
+        _ => None,
     }
 }

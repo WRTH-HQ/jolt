@@ -1,0 +1,21 @@
+// low-level #integer-arithmetic: errors on std/math wrap, clamp, and safe
+
+import { clamp, safe, wrap } from "std/math";
+
+function main() {
+  const n = 2.5;
+  // error: invalid-operand
+  const a = wrap.add(n, 1);
+  const inferred = 10;
+  // error: invalid-operand
+  const b = clamp.sub(inferred, 1);
+  const u: u8 = 10;
+  // error: literal-out-of-range
+  const c = safe.add(u, 300);
+  // error: type-mismatch
+  const d = safe.add(u, 1 as i32);
+  // error: wrong-argument-count
+  const e = wrap.mul(u);
+  // error: unknown-member
+  const f = clamp.mul(u, 2);
+}

@@ -4,6 +4,7 @@
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::library;
+use crate::names::Builtin;
 use crate::syntax::{Argument, ExprId, Name};
 
 use super::checker::{Body, Checker};
@@ -69,5 +70,59 @@ impl Checker<'_> {
         };
         self.library_arguments(body, id, name, takes, 0, args);
         number
+    }
+
+    // low-level #integer-arithmetic
+    pub(super) fn integer_math_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        builtin: Builtin,
+        name: Name,
+        args: &[Argument],
+    ) -> Type {
+        let text = self.tree.text(name.symbol);
+        let allowed = match builtin {
+            Builtin::Wrap | Builtin::Safe => matches!(text, "add" | "sub" | "mul"),
+            Builtin::Clamp => matches!(text, "add" | "sub"),
+        };
+        if !allowed {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            let group = builtin.name();
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::UnknownMember,
+                format!("`{group}` has no `{text}`"),
+                name.span,
+                format!("not a part of `{group}`"),
+            ));
+            return Type::Error;
+        }
+        let label = format!("{}.{text}", builtin.name());
+        if args.len() != 2 || args.iter().any(|arg| arg.spread) {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!("`{label}` takes 2 arguments, and {} given", args.len()),
+                self.tree.expr_span(id),
+                "expected 2 integers".to_owned(),
+            ));
+            return Type::Error;
+        }
+        let left_id = args[0].value;
+        let right_id = args[1].value;
+        let left_ty = self.value(body, left_id);
+        let right_ty = self.value(body, right_id);
+        let ty = self.bit_operator(&label, (left_id, left_ty), (right_id, right_ty));
+        if ty == Type::Error {
+            return Type::Error;
+        }
+        match builtin {
+            Builtin::Safe => self.optional(ty),
+            Builtin::Wrap | Builtin::Clamp => ty,
+        }
     }
 }

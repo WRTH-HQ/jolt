@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
 use crate::flow::Effect;
-use crate::names::{Definition, Generic, Global, VariableId};
+use crate::names::{Builtin, Definition, Generic, Global, VariableId};
 use crate::source::Span;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionId, ItemKind, Name, PostfixOp, Stmt,
@@ -400,6 +400,9 @@ impl Checker<'_> {
             }
             Some(Definition::Item(stmt)) if self.names.namespace(stmt).is_some() => {
                 self.unbuilt(span, "a module namespace used as a value")
+            }
+            Some(Definition::Builtin(builtin)) => {
+                self.unbuilt(span, &format!("`{}` used as a value", builtin.name()))
             }
             // The declaration behind the name, or the name itself, has the
             // error.
@@ -955,14 +958,19 @@ impl Checker<'_> {
                     Some(Definition::Function(_)) => {
                         not_assignable(format!("the function `{text}`"))
                     }
-                    Some(Definition::Global(_)) => not_assignable(format!("`{text}`")),
+                    Some(Definition::Global(_) | Definition::Builtin(_)) => {
+                        not_assignable(format!("`{text}`"))
+                    }
                     Some(Definition::Item(_)) | None => return (Type::Error, None),
                 }
             }
             Expr::Member { object, .. } if self.is_enum(*object) => {
                 not_assignable("a member of an `enum`".to_owned())
             }
-            Expr::Member { object, .. } if self.names.is_namespace_expr(*object) => {
+            Expr::Member { object, .. }
+                if self.names.is_namespace_expr(*object)
+                    || matches!(self.names.definition(*object), Some(Definition::Builtin(_))) =>
+            {
                 not_assignable("an exported constant".to_owned())
             }
             Expr::Member { object, .. } if self.is_class(*object) => {
@@ -1240,6 +1248,18 @@ impl Checker<'_> {
                             None => self.unbuilt(callee_span, "the standard library"),
                         }
                     }
+                    Some(Definition::Builtin(builtin)) => {
+                        for argument in args {
+                            self.value(body, argument.value);
+                        }
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::NotAFunction,
+                            format!("`{}` is not a function", builtin.name()),
+                            callee_span,
+                            "called here".to_owned(),
+                        ));
+                        Type::Error
+                    }
                     Some(Definition::Item(_)) | None => Type::Error,
                 }
             }
@@ -1293,6 +1313,22 @@ impl Checker<'_> {
             ) =>
             {
                 self.math_called(body, id, *name, args)
+            }
+            Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if matches!(
+                self.names.definition(*object),
+                Some(Definition::Builtin(
+                    Builtin::Wrap | Builtin::Clamp | Builtin::Safe
+                ))
+            ) =>
+            {
+                let Some(Definition::Builtin(builtin)) = self.names.definition(*object) else {
+                    unreachable!("checked by match guard");
+                };
+                self.integer_math_called(body, id, builtin, *name, args)
             }
             Expr::Member {
                 name,

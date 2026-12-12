@@ -1,0 +1,49 @@
+// low-level #integer-arithmetic: std/math wrap, clamp, and safe operations
+
+import { clamp, safe, wrap } from "std/math";
+
+function fnv1a(data: Bytes): u32 {
+  let h: u32 = 2166136261;
+  for (const byte of data) {
+    h = wrap.mul(h ^ byte, 16777619);
+  }
+  return h;
+}
+
+function main() {
+  const u: u8 = 250;
+  // prints: 4 240 244
+  console.log(wrap.add(u, 10), wrap.sub(0 as u8, 16), wrap.mul(u, 2));
+  const s: i8 = 100;
+  // prints: -106 106 -56
+  console.log(wrap.add(s, 50), wrap.sub(-100 as i8, 50), wrap.mul(s, 2));
+
+  // prints: 255 0 127 -128
+  console.log(
+    clamp.add(u, 10),
+    clamp.sub(5 as u8, 20),
+    clamp.add(s, 50),
+    clamp.sub(-100 as i8, 50),
+  );
+
+  // prints: null 255 null 2 null 200
+  console.log(
+    safe.add(u, 10),
+    safe.add(u, 5),
+    safe.sub(5 as u8, 10),
+    safe.sub(5 as u8, 3),
+    safe.mul(u, 2),
+    safe.mul(100 as u8, 2),
+  );
+
+  // prints: null -128 null
+  console.log(
+    safe.add(s, 50),
+    safe.sub(-100 as i8, 28),
+    safe.sub(-100 as i8, 29),
+  );
+
+  const bytes: Bytes = [104, 105];
+  // prints: 1748694682
+  console.log(fnv1a(bytes));
+}
