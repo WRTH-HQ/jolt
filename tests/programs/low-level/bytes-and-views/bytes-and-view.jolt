@@ -1,9 +1,11 @@
 // low-level #bytes-and-views: Bytes alias and view / mut view
 
+import { wrap } from "std/math";
+
 function checksum(bytes: View<u8>): u32 {
   let sum: u32 = 0;
   for (const b of bytes) {
-    sum = sum.wrappingAdd(b);
+    sum = wrap.add(sum, b);
   }
   return sum;
 }
