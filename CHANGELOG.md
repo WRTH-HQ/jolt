@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.19
+
+Debug builds now emit DWARF debug information covering compile units, source
+files (entry `.jt`, imported local modules, and `std/*`), functions, statement
+and expression line/column mappings, and primitive/pointer parameters and local
+variables. Debuggers such as `gdb` and `lldb` and tools such as `addr2line` and
+`llvm-dwarfdump` can now set breakpoints, unwind stack frames, and inspect
+locals on executables produced by `jolt build`, while `jolt build --release`
+keeps stripping debug sections for lean release binaries.
+
+feat:
+- emit DWARF debug info for source files, functions, and lines (f289c02)
+
 ## v0.6.18
 
 The standard library now includes `std/path`, `std/process`, binary `Bytes`
