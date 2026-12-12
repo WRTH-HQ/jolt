@@ -42,6 +42,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     pub(super) fn own_value(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
         let span = self.tree.expr_span(id);
+        self.set_debug_location(span.start);
         let ty = self.types.of(id);
         let value: BasicValueEnum = match self.tree.expr(id) {
             Expr::Number(symbol) => match (ty, self.types.literal(id)) {

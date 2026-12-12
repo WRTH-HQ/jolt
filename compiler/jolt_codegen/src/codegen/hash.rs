@@ -141,7 +141,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .module
             .add_function("jolt.elements.hash", ty, Some(Linkage::Internal));
         self.hash_code.insert(array, code);
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(code, "entry");
         self.builder.position_at_end(entry);
         let param = |index| {
@@ -167,9 +167,7 @@ impl<'ctx> Generator<'ctx, '_> {
         })?;
         let hash = self.builder.build_load(word, hash, "hash")?;
         self.builder.build_return(Some(&hash))?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(code)
     }
 

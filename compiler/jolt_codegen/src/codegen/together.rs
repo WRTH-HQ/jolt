@@ -203,7 +203,7 @@ impl<'ctx> Generator<'ctx, '_> {
         if let Some(&code) = self.groups.get(&key) {
             return Ok(code);
         }
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let pointer = self.context.ptr_type(AddressSpace::default());
         let nothing = self.context.void_type();
         let size = self.size_type;
@@ -279,9 +279,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 Some(let_go)
             }
         };
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         let code = GroupCode {
             failed,
             finish,

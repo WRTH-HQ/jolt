@@ -17,6 +17,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 .append_basic_block(self.function(), "unreachable");
             self.builder.position_at_end(unreachable);
         }
+        self.set_debug_location(self.tree.stmt_span(id).start);
         match self.tree.stmt(id) {
             Stmt::Error | Stmt::Empty => {}
             Stmt::Expr(expr) => self.discard(*expr)?,
@@ -260,6 +261,7 @@ impl<'ctx> Generator<'ctx, '_> {
         };
         let place = self.room(ty)?;
         self.builder.build_store(place, value)?;
+        self.declare_local_debug(variable, place, ty, None);
         self.variables.insert(variable, place);
         self.own(place, ty);
         self.arm(place, ty)

@@ -79,6 +79,7 @@ fn write_program(source: &SourceFile, output: &Path, options: Options) -> Result
     let source = &whole;
     let program = Program {
         source,
+        parts: &parts,
         tree: &tree,
         names: &names,
         types: &types,
@@ -92,9 +93,9 @@ fn write_program(source: &SourceFile, output: &Path, options: Options) -> Result
     let object = directory.join("program.o");
     let built = codegen::write_object(&program, &object, options.optimize).and_then(|()| {
         if no_runtime {
-            link::link_freestanding(&object, output)
+            link::link_freestanding(&object, output, options.optimize)
         } else {
-            link::link(&object, &directory, output)
+            link::link(&object, &directory, output, options.optimize)
         }
     });
     let _ = fs::remove_dir_all(&directory);

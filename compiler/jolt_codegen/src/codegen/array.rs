@@ -65,7 +65,7 @@ impl<'ctx> Generator<'ctx, '_> {
         };
         let code = self.module.add_function(name, ty, Some(Linkage::Internal));
         self.element_code.insert((array, retains), code);
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(code, "entry");
         self.builder.position_at_end(entry);
         let elements = code.get_nth_param(0).expect("declared with this parameter");
@@ -85,9 +85,7 @@ impl<'ctx> Generator<'ctx, '_> {
             },
         )?;
         self.builder.build_return(None)?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(code.as_global_value().as_pointer_value())
     }
 
@@ -141,7 +139,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .module
             .add_function("jolt.elements.equal", ty, Some(Linkage::Internal));
         self.equal_code.insert(array, code);
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(code, "entry");
         let compare = self.context.append_basic_block(code, "compare");
         let differ = self.context.append_basic_block(code, "differ");
@@ -191,9 +189,7 @@ impl<'ctx> Generator<'ctx, '_> {
             Ok(())
         })?;
         self.builder.build_return(Some(&answer.const_all_ones()))?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(code)
     }
 

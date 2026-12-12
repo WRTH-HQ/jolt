@@ -164,7 +164,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let trampoline = self
             .module
             .add_function("jolt.isolate.body", ty, Some(Linkage::Internal));
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(trampoline, "entry");
         self.builder.position_at_end(entry);
 
@@ -210,9 +210,7 @@ impl<'ctx> Generator<'ctx, '_> {
             self.builder.build_store(out, val)?;
         }
         self.builder.build_return(None)?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(trampoline)
     }
 
@@ -229,7 +227,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let trampoline = self
             .module
             .add_function("jolt.isolate.held", ty, Some(Linkage::Internal));
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(trampoline, "entry");
         self.builder.position_at_end(entry);
 
@@ -249,9 +247,7 @@ impl<'ctx> Generator<'ctx, '_> {
             self.builder.build_store(out, val)?;
         }
         self.builder.build_return(None)?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(trampoline)
     }
 
@@ -442,7 +438,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .module
             .add_function("jolt.isolate.crash", ty, Some(Linkage::Internal));
         self.isolated_crash_handlers.insert(result_ty, handler);
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(handler, "entry");
         self.builder.position_at_end(entry);
 
@@ -460,9 +456,7 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_store(dst, err_union)?;
         self.builder.build_return(None)?;
 
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(handler)
     }
 

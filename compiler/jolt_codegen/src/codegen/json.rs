@@ -153,7 +153,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .add_function("jolt.json.write", sig, Some(Linkage::Internal));
         self.json_writers.insert(ty, func);
 
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(func, "entry");
         self.builder.position_at_end(entry);
         let writer = func
@@ -167,9 +167,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let value = self.builder.build_load(self.llvm_type(ty), place, "val")?;
         self.write_json_body(writer, place, value, ty)?;
         self.builder.build_return(None)?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(func)
     }
 
@@ -609,7 +607,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .add_function("jolt.json.read", sig, Some(Linkage::Internal));
         self.json_readers.insert(ty, func);
 
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(func, "entry");
         self.builder.position_at_end(entry);
         let reader = func
@@ -621,9 +619,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .expect("declared with out pointer")
             .into_pointer_value();
         self.read_json_body(reader, out, ty)?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(func)
     }
 

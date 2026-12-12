@@ -61,7 +61,7 @@ impl<'ctx> Generator<'ctx, '_> {
         if let Some(code) = self.shared_dropped.get(&held) {
             return Ok(code.as_global_value().as_pointer_value());
         }
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let ty = self.context.void_type().fn_type(&[pointer.into()], false);
         let code = self
             .module
@@ -75,9 +75,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 .build_load(self.llvm_type(held), inside.into_pointer_value(), "object")?;
         self.end(object, held)?;
         self.builder.build_return(None)?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(code.as_global_value().as_pointer_value())
     }
 

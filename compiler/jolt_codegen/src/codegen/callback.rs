@@ -150,7 +150,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .module
             .add_function("jolt.dropped", ty, Some(Linkage::Internal));
         self.dropped.insert(kept, Some(code));
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(code, "entry");
         self.builder.position_at_end(entry);
 
@@ -171,9 +171,7 @@ impl<'ctx> Generator<'ctx, '_> {
             self.release(held, ty)?;
         }
         self.builder.build_return(None)?;
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(code.as_global_value().as_pointer_value())
     }
 
@@ -202,7 +200,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .module
             .add_function("jolt.passed", ty, Some(Linkage::Internal));
         self.passed.insert((function, callable, holds), code);
-        let outside = self.builder.get_insert_block();
+        let outside = self.enter_internal_function();
         let entry = self.context.append_basic_block(code, "entry");
         self.builder.position_at_end(entry);
 
@@ -261,9 +259,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder.build_return(Some(&given))?;
             }
         }
-        if let Some(outside) = outside {
-            self.builder.position_at_end(outside);
-        }
+        self.leave_internal_function(outside);
         Ok(code.as_global_value().as_pointer_value())
     }
 

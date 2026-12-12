@@ -6,8 +6,10 @@ use std::path::Path;
 
 use inkwell::AddressSpace;
 use inkwell::OptimizationLevel;
+use inkwell::basic_block::BasicBlock;
 use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
+use inkwell::debug_info::DILocation;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
@@ -19,6 +21,7 @@ use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use jolt_sema::evaluate::Constants;
 use jolt_sema::names::{Names, Together, VariableId};
 use jolt_sema::ownership::Ownership;
+use jolt_sema::pipeline::Parts;
 use jolt_sema::types::{Array, Callable, Channel, Type, Types};
 use jolt_syntax::source::SourceFile;
 use jolt_syntax::syntax::{
@@ -27,6 +30,7 @@ use jolt_syntax::syntax::{
 
 use super::callback::Holds;
 use super::channel::ChannelCode;
+use super::debug::{ActiveScope, DebugInfo, FunctionInfo, LocalInfo};
 use super::isolate::IsolatedTask;
 use super::object::Lent;
 use super::spawn::Spawned;
@@ -36,6 +40,7 @@ use super::together::GroupCode;
 /// A checked program and the function it starts in.
 pub struct Program<'p> {
     pub source: &'p SourceFile,
+    pub parts: &'p Parts,
     pub tree: &'p Tree,
     pub names: &'p Names,
     pub types: &'p Types,
@@ -79,10 +84,11 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
     module.set_data_layout(&machine.get_target_data().get_data_layout());
 
     let target = machine.get_target_data();
-    let mut generator = Generator::new(&context, module, target, program);
+    let mut generator = Generator::new(&context, module, target, program, optimize);
     generator
         .program()
         .map_err(|error| format!("the code generator made a wrong instruction: {error}"))?;
+    generator.debug.finalize();
     let has_tasks = generator.has_tasks();
     let module = generator.module;
     let uwtable_kind = inkwell::attributes::Attribute::get_named_enum_kind_id("uwtable");
@@ -275,10 +281,18 @@ pub(super) struct Breakable<'ctx> {
     pub depth: usize,
 }
 
+/// Builder insertion point and debug scope saved while writing an internal helper function.
+pub(super) struct SavedBuilder<'ctx> {
+    block: Option<BasicBlock<'ctx>>,
+    location: Option<DILocation<'ctx>>,
+    scope: Option<ActiveScope<'ctx>>,
+}
+
 pub(super) struct Generator<'ctx, 'p> {
     pub context: &'ctx Context,
     pub module: Module<'ctx>,
     pub builder: Builder<'ctx>,
+    pub debug: DebugInfo<'ctx>,
     pub source: &'p SourceFile,
     pub tree: &'p Tree,
     pub names: &'p Names,
@@ -361,8 +375,17 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         module: Module<'ctx>,
         target: TargetData,
         program: &Program<'p>,
+        optimize: bool,
     ) -> Self {
         let size_type = context.ptr_sized_int_type(&target, None);
+        let debug = DebugInfo::new(
+            context,
+            &module,
+            program.source,
+            program.parts,
+            u64::from(size_type.get_bit_width()),
+            optimize,
+        );
         let pointer = context.ptr_type(AddressSpace::default());
         let number = context.f64_type();
         let byte = context.i8_type();
@@ -835,6 +858,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         Self {
             context,
             builder: context.create_builder(),
+            debug,
             source: program.source,
             tree: program.tree,
             names: program.names,
@@ -1105,11 +1129,18 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     }
 
     fn define(&mut self, id: FunctionId) -> Built<()> {
+        let result = self.define_body(id);
+        self.debug.leave_function(&self.builder);
+        result
+    }
+
+    fn define_body(&mut self, id: FunctionId) -> Built<()> {
         let tree = self.tree;
         let body = &tree.function(id).body;
         let function = self.functions[&id];
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
+        self.enter_function_debug(id, function);
         self.variables.clear();
         self.scopes.clear();
         self.made.clear();
@@ -1141,6 +1172,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             } else {
                 let place = self.room(ty)?;
                 self.builder.build_store(place, value)?;
+                self.declare_local_debug(variable, place, ty, Some(index as u32 + 1));
                 self.variables.insert(variable, place);
                 self.own(place, ty);
             }
@@ -1220,6 +1252,81 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             };
         }
         Ok(())
+    }
+
+    fn enter_function_debug(&mut self, id: FunctionId, function: FunctionValue<'ctx>) {
+        let decl = self.tree.function(id);
+        let (name, offset) = match decl.name {
+            Some(name) => (self.tree.text(name.symbol), name.span.start),
+            None => {
+                let offset = match decl.body {
+                    FunctionBody::Block(body) => self.tree.stmt_span(body).start,
+                    FunctionBody::Expr(body) => self.tree.expr_span(body).start,
+                    FunctionBody::None => 0,
+                };
+                ("<closure>", offset)
+            }
+        };
+        let return_ty = self.types.result(id);
+        let param_tys = self.types.params(id);
+        self.debug.enter_function(
+            &self.builder,
+            self.source,
+            function,
+            FunctionInfo {
+                name,
+                offset,
+                return_ty,
+                param_tys,
+            },
+        );
+    }
+
+    pub(super) fn set_debug_location(&self, offset: u32) {
+        self.debug.set_location(&self.builder, self.source, offset);
+    }
+
+    pub(super) fn declare_local_debug(
+        &self,
+        variable: VariableId,
+        place: PointerValue<'ctx>,
+        ty: Type,
+        arg_no: Option<u32>,
+    ) {
+        let info = self.names.variable(variable);
+        let name = self.tree.text(info.name.symbol);
+        self.debug.declare_local(
+            &self.builder,
+            self.source,
+            LocalInfo {
+                name,
+                offset: info.name.span.start,
+                place,
+                ty,
+                arg_no,
+            },
+        );
+    }
+
+    pub(super) fn enter_internal_function(&mut self) -> SavedBuilder<'ctx> {
+        let saved = SavedBuilder {
+            block: self.builder.get_insert_block(),
+            location: self.builder.get_current_debug_location(),
+            scope: self.debug.take_scope(),
+        };
+        self.builder.unset_current_debug_location();
+        saved
+    }
+
+    pub(super) fn leave_internal_function(&mut self, saved: SavedBuilder<'ctx>) {
+        self.debug.restore_scope(saved.scope);
+        if let Some(block) = saved.block {
+            self.builder.position_at_end(block);
+        }
+        match saved.location {
+            Some(location) => self.builder.set_current_debug_location(location),
+            None => self.builder.unset_current_debug_location(),
+        }
     }
 
     // types #optional

@@ -505,7 +505,7 @@ impl<'ctx> Generator<'ctx, '_> {
         ] {
             let function = self.module.add_function(name, ty, None);
             let entry = self.context.append_basic_block(function, "entry");
-            let outside = self.builder.get_insert_block();
+            let outside = self.enter_internal_function();
             self.builder.position_at_end(entry);
             let found = inkwell::intrinsics::Intrinsic::find(instruction);
             let declared = found.and_then(|found| found.get_declaration(&self.module, &[]));
@@ -513,9 +513,7 @@ impl<'ctx> Generator<'ctx, '_> {
             let task = function.get_first_param().expect("declared with one");
             self.builder.build_call(declared, &[task.into()], "")?;
             self.builder.build_return(None)?;
-            if let Some(outside) = outside {
-                self.builder.position_at_end(outside);
-            }
+            self.leave_internal_function(outside);
             written.push(function.as_global_value().as_pointer_value());
         }
         self.builder.build_call(

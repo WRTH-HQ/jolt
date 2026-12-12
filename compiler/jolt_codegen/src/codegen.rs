@@ -13,6 +13,7 @@ mod channel;
 mod conversion;
 mod coroutine;
 mod count;
+mod debug;
 mod expression;
 mod failure;
 mod fixed_array;
