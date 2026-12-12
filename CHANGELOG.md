@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.17
+
+A Language Server (`jolt lsp`, crate `compiler/jolt_lsp`) and a zero-dependency
+VS Code extension client (`editors/vscode/extension.js`) are now built. Opening
+`.jt` files in VS Code provides live syntax, type, ownership, and freestanding
+diagnostics, hover types and function signatures, go-to-definition across local
+modules, document formatting (`jolt fmt`), and completions (`std/*` imports,
+object/class members, locals, and keywords). `jolt_lsp` depends only on
+`jolt_syntax`, `jolt_sema`, and `jolt_fmt` with zero LLVM dependency.
+
+feat:
+- add jolt lsp server and VS Code extension client (a28f6f8)
+
 ## v0.6.16
 
 Jolt source files now use the `.jt` extension (and `.test.jt` for test files)
