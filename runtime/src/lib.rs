@@ -64,7 +64,12 @@ pub use number::jolt_number_power;
 pub fn number_text(value: f64) -> String {
     number::text(value)
 }
-pub use fs::{jolt_fs_error, jolt_fs_error_kind, jolt_fs_exists, jolt_fs_read, jolt_fs_write};
+pub use fs::{
+    jolt_fs_create_dir, jolt_fs_error, jolt_fs_error_kind, jolt_fs_exists, jolt_fs_is_dir,
+    jolt_fs_is_file, jolt_fs_read, jolt_fs_read_bytes, jolt_fs_readdir_close, jolt_fs_readdir_next,
+    jolt_fs_readdir_open, jolt_fs_remove_dir, jolt_fs_remove_file, jolt_fs_write,
+    jolt_fs_write_bytes,
+};
 pub use math::{
     jolt_math_acos, jolt_math_asin, jolt_math_atan, jolt_math_atan2, jolt_math_cbrt,
     jolt_math_hypot, jolt_math_round, jolt_math_sign, jolt_math_tan,
@@ -72,13 +77,19 @@ pub use math::{
 pub use net::{
     jolt_net_accept, jolt_net_connect, jolt_net_error, jolt_net_error_kind, jolt_net_listen,
     jolt_net_listener_close, jolt_net_listener_port, jolt_net_peer_addr, jolt_net_read,
-    jolt_net_set_read_timeout, jolt_net_set_write_timeout, jolt_net_stream_close, jolt_net_write,
+    jolt_net_read_bytes, jolt_net_set_read_timeout, jolt_net_set_write_timeout,
+    jolt_net_stream_close, jolt_net_write, jolt_net_write_bytes,
 };
 pub use number_text::{
     jolt_f32_parse, jolt_integer_parse, jolt_number_fixed, jolt_number_is_integer,
     jolt_number_parse,
 };
-pub use process::{jolt_os_argument, jolt_os_exit, jolt_os_variable};
+pub use process::{
+    jolt_os_argument, jolt_os_exit, jolt_os_variable, jolt_proc_arg, jolt_proc_current_dir,
+    jolt_proc_cwd, jolt_proc_env, jolt_proc_error, jolt_proc_error_kind, jolt_proc_free,
+    jolt_proc_new, jolt_proc_pid, jolt_proc_run, jolt_proc_status, jolt_proc_stderr,
+    jolt_proc_stdout,
+};
 pub use random::jolt_random_next;
 pub use shared::{
     jolt_shared_inside, jolt_shared_lock, jolt_shared_new, jolt_shared_release, jolt_shared_retain,

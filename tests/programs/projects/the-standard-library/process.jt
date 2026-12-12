@@ -1,0 +1,27 @@
+// projects #the-standard-library: `std/process` runs child processes and queries pid and cwd
+import { Command, ProcessError, cwd, pid, run } from "std/process";
+
+function main(): Result<void, ProcessError> {
+  // prints: true
+  console.log(pid() > 0);
+  const here = try cwd();
+  // prints: true
+  console.log(here.startsWith("/"));
+
+  const out = try run("echo", ["hello", "jolt"]);
+  // prints: true hello jolt
+  console.log(out.ok(), out.stdout.trim());
+
+  const cmd = new Command("sh");
+  cmd.arg("-c");
+  cmd.arg("printf '%s' \"$JOLT_PROC_TEST\"");
+  cmd.env("JOLT_PROC_TEST", "ok-env");
+  const envOut = try cmd.output();
+  // prints: 0 ok-env
+  console.log(envOut.status, envOut.stdout);
+
+  const missing = run("jolt-definitely-missing-binary-xyz", []);
+  // prints: false not-found
+  console.log(missing.ok, !missing.ok ? missing.error.kind : "");
+  return Ok();
+}

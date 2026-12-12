@@ -1,0 +1,107 @@
+// `std/path`: pure-Jolt path manipulation utilities.
+
+export function isAbsolute(path: string): boolean {
+  return path.startsWith("/");
+}
+
+export function normalize(path: string): string {
+  if (path === "") {
+    return ".";
+  }
+  const absolute = path.startsWith("/");
+  const parts = path.split("/");
+  const stack: string[] = [];
+  for (const part of parts) {
+    if (part === "" || part === ".") {
+      continue;
+    }
+    if (part === "..") {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") {
+        stack.pop();
+      } else if (!absolute) {
+        stack.push("..");
+      }
+    } else {
+      stack.push(part);
+    }
+  }
+  let joined = "";
+  for (let i = 0; i < stack.length; i += 1) {
+    if (i > 0) {
+      joined += "/";
+    }
+    joined += stack[i];
+  }
+  if (absolute) {
+    return "/" + joined;
+  }
+  if (joined === "") {
+    return ".";
+  }
+  return joined;
+}
+
+export function join(base: string, part: string): string {
+  if (part === "") {
+    return normalize(base);
+  }
+  if (part.startsWith("/") || base === "") {
+    return normalize(part);
+  }
+  return normalize(base + "/" + part);
+}
+
+export function basename(path: string): string {
+  const clean = normalize(path);
+  if (clean === "/" || clean === ".") {
+    return clean;
+  }
+  const parts = clean.split("/");
+  return parts[parts.length - 1].clone();
+}
+
+export function dirname(path: string): string {
+  const clean = normalize(path);
+  if (clean === "/") {
+    return "/";
+  }
+  const parts = clean.split("/");
+  if (parts.length <= 1) {
+    return ".";
+  }
+  const absolute = clean.startsWith("/");
+  let out = "";
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const seg = parts[i];
+    if (seg === "") {
+      continue;
+    }
+    if (out !== "") {
+      out += "/";
+    }
+    out += seg;
+  }
+  if (absolute) {
+    return "/" + out;
+  }
+  if (out === "") {
+    return ".";
+  }
+  return out;
+}
+
+export function ext(path: string): string {
+  const name = basename(path);
+  if (name === "." || name === ".." || name === "/") {
+    return "";
+  }
+  const dot = name.lastIndexOf(".");
+  if (dot === null) {
+    return "";
+  }
+  const suffix = name.slice(dot);
+  if (suffix === name) {
+    return "";
+  }
+  return suffix;
+}

@@ -35,6 +35,8 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("std/mem", include_str!("../../../std/mem.jt")),
     ("std/net", include_str!("../../../std/net.jt")),
     ("std/os", include_str!("../../../std/os.jt")),
+    ("std/path", include_str!("../../../std/path.jt")),
+    ("std/process", include_str!("../../../std/process.jt")),
     ("std/random", include_str!("../../../std/random.jt")),
     ("std/test", include_str!("../../../std/test.jt")),
     ("std/time", include_str!("../../../std/time.jt")),

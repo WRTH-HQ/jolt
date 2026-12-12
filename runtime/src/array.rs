@@ -84,6 +84,36 @@ unsafe fn header<'a>(block: *mut u8) -> Option<&'a mut Header> {
     Some(header)
 }
 
+/// Allocates a `Bytes` (`u8[]`) block copied from `bytes`.
+pub(crate) fn from_bytes(bytes: &[u8]) -> *mut u8 {
+    if bytes.is_empty() {
+        return ptr::null_mut();
+    }
+    let block = allocate(1, bytes.len(), None);
+    // SAFETY: `allocate` reserved `ELEMENTS + bytes.len()` bytes.
+    unsafe {
+        (*block.cast::<Header>()).length = bytes.len();
+        ptr::copy_nonoverlapping(bytes.as_ptr(), block.add(ELEMENTS), bytes.len());
+    }
+    block
+}
+
+/// Borrows the raw byte slice of a `Bytes` (`u8[]`) block.
+///
+/// # Safety
+/// `block` must be null or a live `Bytes` array block.
+pub(crate) unsafe fn as_bytes<'a>(block: *mut u8) -> &'a [u8] {
+    // SAFETY: caller promises `block` is null or live.
+    let Some(header) = (unsafe { header(block) }) else {
+        return &[];
+    };
+    if header.length == 0 {
+        return &[];
+    }
+    // SAFETY: `header` confirmed `block` has `header.length` initialized bytes at `ELEMENTS`.
+    unsafe { slice::from_raw_parts(block.add(ELEMENTS), header.length) }
+}
+
 /// How many elements the array has.
 ///
 /// # Safety

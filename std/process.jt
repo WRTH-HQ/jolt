@@ -1,0 +1,108 @@
+// `std/process`: running child processes and querying process metadata.
+
+declare function jolt_proc_new(program: string): usize;
+declare function jolt_proc_arg(handle: usize, arg: string): void;
+declare function jolt_proc_env(handle: usize, key: string, value: string): void;
+declare function jolt_proc_cwd(handle: usize, dir: string): void;
+declare function jolt_proc_run(handle: usize): boolean;
+declare function jolt_proc_status(handle: usize): number;
+declare function jolt_proc_stdout(handle: usize): string;
+declare function jolt_proc_stderr(handle: usize): string;
+declare function jolt_proc_free(handle: usize): void;
+declare function jolt_proc_current_dir(): string?;
+declare function jolt_proc_pid(): number;
+declare function jolt_proc_error(): string;
+declare function jolt_proc_error_kind(): number;
+
+export class ProcessError {
+  constructor(
+    public kind: "not-found" | "denied" | "other",
+    public message: string,
+  ) {}
+}
+
+function lastError(): ProcessError {
+  const kind = jolt_proc_error_kind();
+  const message = jolt_proc_error();
+  if (kind === 1) {
+    return new ProcessError("not-found", message);
+  }
+  if (kind === 2) {
+    return new ProcessError("denied", message);
+  }
+  return new ProcessError("other", message);
+}
+
+export class Output {
+  constructor(
+    public status: number,
+    public stdout: string,
+    public stderr: string,
+  ) {}
+
+  ok(): boolean {
+    return this.status === 0;
+  }
+}
+
+export class Command {
+  private handle: usize;
+
+  constructor(program: string) {
+    this.handle = jolt_proc_new(program);
+  }
+
+  arg(value: string): void {
+    jolt_proc_arg(this.handle, value);
+  }
+
+  args(values: string[]): void {
+    for (const value of values) {
+      jolt_proc_arg(this.handle, value);
+    }
+  }
+
+  env(key: string, value: string): void {
+    jolt_proc_env(this.handle, key, value);
+  }
+
+  cwd(dir: string): void {
+    jolt_proc_cwd(this.handle, dir);
+  }
+
+  output(): Result<Output, ProcessError> {
+    if (!jolt_proc_run(this.handle)) {
+      return Err(lastError());
+    }
+    const status = jolt_proc_status(this.handle);
+    const stdout = jolt_proc_stdout(this.handle);
+    const stderr = jolt_proc_stderr(this.handle);
+    return Ok(new Output(status, stdout, stderr));
+  }
+
+  [Symbol.dispose](): void {
+    if (this.handle !== 0) {
+      const h = this.handle;
+      this.handle = 0;
+      jolt_proc_free(h);
+    }
+  }
+}
+
+export function run(program: string, args: string[]): Result<Output, ProcessError> {
+  const cmd = new Command(program);
+  cmd.args(args);
+  return cmd.output();
+}
+
+export function cwd(): Result<string, ProcessError> {
+  const dir = jolt_proc_current_dir();
+  if (dir === null) {
+    return Err(lastError());
+  }
+  return Ok(dir);
+}
+
+export function pid(): number {
+  return jolt_proc_pid();
+}

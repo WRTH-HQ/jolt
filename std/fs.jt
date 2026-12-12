@@ -1,13 +1,21 @@
-// `std/fs`: files, read and written whole.
+// `std/fs`: files and directories, text and binary.
 
 declare function jolt_fs_read(path: string): string?;
 declare function jolt_fs_write(path: string, text: string): boolean;
+declare function jolt_fs_read_bytes(path: string): Bytes;
+declare function jolt_fs_write_bytes(path: string, data: Bytes): boolean;
+declare function jolt_fs_readdir_open(path: string): usize;
+declare function jolt_fs_readdir_next(handle: usize): string?;
+declare function jolt_fs_readdir_close(handle: usize): void;
+declare function jolt_fs_create_dir(path: string): boolean;
+declare function jolt_fs_remove_file(path: string): boolean;
+declare function jolt_fs_remove_dir(path: string): boolean;
 declare function jolt_fs_exists(path: string): boolean;
+declare function jolt_fs_is_file(path: string): boolean;
+declare function jolt_fs_is_dir(path: string): boolean;
 declare function jolt_fs_error(): string;
 declare function jolt_fs_error_kind(): number;
 
-// What went wrong with a file: the path that was asked for, which kind of
-// failure it was, and what the system said about it.
 export class IoError {
   constructor(
     public path: string,
@@ -16,7 +24,6 @@ export class IoError {
   ) {}
 }
 
-// The error for what went wrong last with the file at `path`.
 function failed(path: string): IoError {
   const kind = jolt_fs_error_kind();
   const message = jolt_fs_error();
@@ -32,8 +39,6 @@ function failed(path: string): IoError {
   return new IoError(path, "other", message);
 }
 
-// The whole of a file as a string. An error for a file that cannot be
-// read, or that holds something other than text.
 export function readText(path: string): Result<string, IoError> {
   const text = jolt_fs_read(path);
   if (text === null) {
@@ -42,7 +47,6 @@ export function readText(path: string): Result<string, IoError> {
   return Ok(text);
 }
 
-// Makes the file at `path` hold `text` and nothing else.
 export function writeText(path: string, text: string): Result<void, IoError> {
   if (!jolt_fs_write(path, text)) {
     return Err(failed(path));
@@ -50,7 +54,67 @@ export function writeText(path: string, text: string): Result<void, IoError> {
   return Ok();
 }
 
-// Whether there is a file or a folder at `path`.
+export function readBytes(path: string): Result<Bytes, IoError> {
+  const data = jolt_fs_read_bytes(path);
+  if (jolt_fs_error_kind() !== 0) {
+    return Err(failed(path));
+  }
+  return Ok(data);
+}
+
+export function writeBytes(path: string, data: Bytes): Result<void, IoError> {
+  if (!jolt_fs_write_bytes(path, data)) {
+    return Err(failed(path));
+  }
+  return Ok();
+}
+
+export function readDir(path: string): Result<string[], IoError> {
+  const handle = jolt_fs_readdir_open(path);
+  if (handle === 0) {
+    return Err(failed(path));
+  }
+  const entries: string[] = [];
+  while (true) {
+    const name = jolt_fs_readdir_next(handle);
+    if (name === null) {
+      break;
+    }
+    entries.push(name);
+  }
+  jolt_fs_readdir_close(handle);
+  return Ok(entries);
+}
+
+export function createDir(path: string): Result<void, IoError> {
+  if (!jolt_fs_create_dir(path)) {
+    return Err(failed(path));
+  }
+  return Ok();
+}
+
+export function removeFile(path: string): Result<void, IoError> {
+  if (!jolt_fs_remove_file(path)) {
+    return Err(failed(path));
+  }
+  return Ok();
+}
+
+export function removeDir(path: string): Result<void, IoError> {
+  if (!jolt_fs_remove_dir(path)) {
+    return Err(failed(path));
+  }
+  return Ok();
+}
+
 export function exists(path: string): boolean {
   return jolt_fs_exists(path);
+}
+
+export function isFile(path: string): boolean {
+  return jolt_fs_is_file(path);
+}
+
+export function isDir(path: string): boolean {
+  return jolt_fs_is_dir(path);
 }

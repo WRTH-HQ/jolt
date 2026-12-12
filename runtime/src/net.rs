@@ -4,12 +4,15 @@
 use std::cell::{Cell, RefCell};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::ptr;
 use std::slice;
 use std::time::Duration;
 
+use crate::array;
 use crate::memory;
 use crate::string::{self, JoltString, text};
 
+const OK: u8 = 0;
 const REFUSED: u8 = 1;
 const ADDR_IN_USE: u8 = 2;
 const RESET: u8 = 3;
@@ -18,7 +21,11 @@ const OTHER: u8 = 5;
 
 thread_local! {
     static ERROR: RefCell<String> = const { RefCell::new(String::new()) };
-    static KIND: Cell<u8> = const { Cell::new(OTHER) };
+    static KIND: Cell<u8> = const { Cell::new(OK) };
+}
+
+fn succeed() {
+    KIND.set(OK);
 }
 
 fn fail(kind: u8, message: &str) {
@@ -300,4 +307,64 @@ pub unsafe extern "C" fn jolt_net_error(out: *mut JoltString) {
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_net_error_kind() -> f64 {
     f64::from(KIND.get())
+}
+
+/// Reads up to `max_bytes` raw bytes from `handle` into a `Bytes` array block.
+/// Check `jolt_net_error_kind() !== 0` to detect failure.
+///
+/// # Safety
+/// `handle` must be 0 or a live stream handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_net_read_bytes(handle: usize, max_bytes: f64) -> *mut u8 {
+    if handle == 0 {
+        fail(OTHER, "stream is closed");
+        return ptr::null_mut();
+    }
+    let cap = if !max_bytes.is_finite() || max_bytes <= 0.0 {
+        0
+    } else {
+        (max_bytes as usize).min(16 * 1024 * 1024)
+    };
+    if cap == 0 {
+        succeed();
+        return ptr::null_mut();
+    }
+    // SAFETY: caller guarantees live stream handle.
+    let stream = unsafe { &mut *(handle as *mut TcpStream) };
+    let mut buf = vec![0u8; cap];
+    match stream.read(&mut buf) {
+        Ok(n) => {
+            succeed();
+            array::from_bytes(&buf[..n])
+        }
+        Err(error) => {
+            fail_with(&error);
+            ptr::null_mut()
+        }
+    }
+}
+
+/// Writes `bytes` (`Bytes` array block) to `handle`, returning bytes written or -1 on error.
+///
+/// # Safety
+/// `handle` must be 0 or a live stream handle, and `bytes` null or a live `Bytes` block.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_net_write_bytes(handle: usize, bytes: *mut u8) -> f64 {
+    if handle == 0 {
+        fail(OTHER, "stream is closed");
+        return -1.0;
+    }
+    // SAFETY: caller promises live `Bytes` block and stream handle.
+    let data = unsafe { array::as_bytes(bytes) };
+    let stream = unsafe { &mut *(handle as *mut TcpStream) };
+    match stream.write(data) {
+        Ok(n) => {
+            succeed();
+            n as f64
+        }
+        Err(error) => {
+            fail_with(&error);
+            -1.0
+        }
+    }
 }
