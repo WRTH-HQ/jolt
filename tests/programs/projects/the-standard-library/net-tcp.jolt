@@ -1,0 +1,43 @@
+// projects #the-standard-library: `std/net` provides `TcpListener`, `TcpStream`, and `NetError` with cleanup on drop
+import { NetError, TcpListener, TcpStream } from "std/net";
+
+function handleClient(listener: TcpListener): Result<string, NetError> {
+  const conn = try listener.accept();
+  const received = try conn.read(1024);
+  try conn.write("echo:" + received);
+  return Ok(received);
+}
+
+function runClient(port: number): Result<[number, string, boolean], NetError> {
+  const client = try TcpStream.connect("127.0.0.1", port);
+  try client.setReadTimeout(5000);
+  const sent = try client.write("hello jolt");
+  const reply = try client.read(1024);
+  const hasPeer = client.peerAddr().startsWith("127.0.0.1:");
+  return Ok([sent, reply, hasPeer]);
+}
+
+async function main(): Promise<Result<void, NetError>> {
+  const listener = try TcpListener.bind("127.0.0.1", 0);
+  const port = listener.localPort();
+  // prints: true
+  console.log(port > 0);
+
+  const server = spawn(() => handleClient(listener));
+  const clientRes = runClient(port);
+  const serverRes = await server;
+
+  const clientOut = try clientRes;
+  // prints: 10 echo:hello jolt true
+  console.log(clientOut[0], clientOut[1], clientOut[2]);
+
+  const serverGot = try serverRes;
+  // prints: hello jolt
+  console.log(serverGot);
+
+  // Connecting to a closed port yields a `NetError` with kind `"refused"`.
+  const closed = TcpStream.connect("127.0.0.1", port);
+  // prints: false refused
+  console.log(closed.ok, !closed.ok ? closed.error.kind : "");
+  return Ok();
+}

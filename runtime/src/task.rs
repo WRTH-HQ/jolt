@@ -372,6 +372,7 @@ pub unsafe extern "C" fn jolt_task_await(waiter: *mut u8, task: *mut u8) {
 /// `task` must be a task that has not been freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_task_later(task: *mut u8) {
+    start_threads();
     // SAFETY: the caller promises a live task.
     unsafe { queue(&mut lock(), task) };
 }
@@ -505,7 +506,9 @@ fn find_isolated(tasks: &Tasks, start: *mut u8) -> Option<(*mut u8, CrashHandler
 fn start_threads() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        let cores = thread::available_parallelism().map_or(1, usize::from);
+        let cores = thread::available_parallelism()
+            .map_or(2, usize::from)
+            .max(2);
         for _ in 1..cores {
             let builder = thread::Builder::new().stack_size(STACK);
             let started = builder.spawn(|| work(std::ptr::null_mut()));

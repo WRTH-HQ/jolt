@@ -1,0 +1,142 @@
+// `std/net`: TCP listeners and streams with deterministic cleanup.
+
+declare function jolt_net_listen(host: string, port: number): usize;
+declare function jolt_net_listener_port(handle: usize): number;
+declare function jolt_net_accept(handle: usize): usize;
+declare function jolt_net_listener_close(handle: usize): void;
+declare function jolt_net_connect(host: string, port: number): usize;
+declare function jolt_net_read(handle: usize, maxBytes: number): string?;
+declare function jolt_net_write(handle: usize, data: string): number;
+declare function jolt_net_set_read_timeout(handle: usize, ms: number): boolean;
+declare function jolt_net_set_write_timeout(handle: usize, ms: number): boolean;
+declare function jolt_net_peer_addr(handle: usize): string;
+declare function jolt_net_stream_close(handle: usize): void;
+declare function jolt_net_error(): string;
+declare function jolt_net_error_kind(): number;
+
+export class NetError {
+  constructor(
+    public kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other",
+    public message: string,
+  ) {}
+}
+
+function lastError(): NetError {
+  const kind = jolt_net_error_kind();
+  const message = jolt_net_error();
+  if (kind === 1) {
+    return new NetError("refused", message);
+  }
+  if (kind === 2) {
+    return new NetError("addr-in-use", message);
+  }
+  if (kind === 3) {
+    return new NetError("reset", message);
+  }
+  if (kind === 4) {
+    return new NetError("timed-out", message);
+  }
+  return new NetError("other", message);
+}
+
+export class TcpStream {
+  private handle: usize;
+
+  constructor(handle: usize) {
+    this.handle = handle;
+  }
+
+  static connect(host: string, port: number): Result<TcpStream, NetError> {
+    const handle = jolt_net_connect(host, port);
+    if (handle === 0) {
+      return Err(lastError());
+    }
+    return Ok(new TcpStream(handle));
+  }
+
+  read(maxBytes: number): Result<string, NetError> {
+    const chunk = jolt_net_read(this.handle, maxBytes);
+    if (chunk === null) {
+      return Err(lastError());
+    }
+    return Ok(chunk);
+  }
+
+  write(data: string): Result<number, NetError> {
+    const written = jolt_net_write(this.handle, data);
+    if (written < 0) {
+      return Err(lastError());
+    }
+    return Ok(written);
+  }
+
+  setReadTimeout(ms: number): Result<void, NetError> {
+    if (!jolt_net_set_read_timeout(this.handle, ms)) {
+      return Err(lastError());
+    }
+    return Ok();
+  }
+
+  setWriteTimeout(ms: number): Result<void, NetError> {
+    if (!jolt_net_set_write_timeout(this.handle, ms)) {
+      return Err(lastError());
+    }
+    return Ok();
+  }
+
+  peerAddr(): string {
+    return jolt_net_peer_addr(this.handle);
+  }
+
+  close(): void {
+    if (this.handle !== 0) {
+      const h = this.handle;
+      this.handle = 0;
+      jolt_net_stream_close(h);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}
+
+export class TcpListener {
+  private handle: usize;
+
+  constructor(handle: usize) {
+    this.handle = handle;
+  }
+
+  static bind(host: string, port: number): Result<TcpListener, NetError> {
+    const handle = jolt_net_listen(host, port);
+    if (handle === 0) {
+      return Err(lastError());
+    }
+    return Ok(new TcpListener(handle));
+  }
+
+  localPort(): number {
+    return jolt_net_listener_port(this.handle);
+  }
+
+  accept(): Result<TcpStream, NetError> {
+    const stream = jolt_net_accept(this.handle);
+    if (stream === 0) {
+      return Err(lastError());
+    }
+    return Ok(new TcpStream(stream));
+  }
+
+  close(): void {
+    if (this.handle !== 0) {
+      const h = this.handle;
+      this.handle = 0;
+      jolt_net_listener_close(h);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}

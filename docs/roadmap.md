@@ -237,12 +237,19 @@ bug `stuck`. What step 5 leaves, and which step builds it, is listed under
 Step 6, low level, is built. `Bytes` and checked `view(start?, end?)` slices,
 wrapping/clamping/safe integer math (`import { wrap, clamp, safe } from "std/math"`),
 `unsafe` blocks and expressions, `@extern("C") declare function`, raw pointers
-(`import { Pointer } from "std/mem"`), layout attributes (`@layout("C")`,
-`@packed`, `@align(N)`) with compile-time `sizeOf<T>()` and `alignOf<T>()`,
-inline fixed-size arrays (`Array<T, N>` and `Array.fill`), automatic heap
-boxing for recursive types and dynamic interface values, and `"runtime": "none"`
-freestanding builds via `jolt.json` or `--runtime none` are all implemented.
-The next milestone is step 7, self-hosting.
+(`Pointer`), volatile I/O (`volatile`), lock-free atomics (`Atomic<T>`) in
+`std/mem`, layout attributes (`@layout("C")`, `@packed`, `@align(N)`) with
+compile-time `sizeOf<T>()` and `alignOf<T>()`, inline fixed-size arrays
+(`Array<T, N>` and `Array.fill`), automatic heap boxing for recursive types and
+dynamic interface values, `"runtime": "none"` freestanding builds via
+`jolt.json` or `--runtime none`, `T extends Copy`, default type parameters,
+generic class methods, generic arrow functions, generic interfaces with
+methods, compile-time `const` objects/tuples/fixed-size arrays in `.rodata`,
+functions and `Promise<T>` in fields and arrays, `[Symbol.dispose]()` cleanups
+in containers, `isolate` crash containment with `CrashError`, `std/time` clocks
+(`nowMs`, `monotonicMs`), `std/json` (`parse<T>`, `stringify`, `parseValue`,
+`JsonValue`, `JsonError`), and `std/net` (`TcpListener`, `TcpStream`,
+`NetError`) are all implemented. The next milestone is step 7, self-hosting.
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is

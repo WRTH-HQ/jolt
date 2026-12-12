@@ -16,6 +16,7 @@ mod isolate;
 mod json;
 mod math;
 mod memory;
+mod net;
 mod number;
 mod number_text;
 mod process;
@@ -67,6 +68,11 @@ pub use fs::{jolt_fs_error, jolt_fs_error_kind, jolt_fs_exists, jolt_fs_read, jo
 pub use math::{
     jolt_math_acos, jolt_math_asin, jolt_math_atan, jolt_math_atan2, jolt_math_cbrt,
     jolt_math_hypot, jolt_math_round, jolt_math_sign, jolt_math_tan,
+};
+pub use net::{
+    jolt_net_accept, jolt_net_connect, jolt_net_error, jolt_net_error_kind, jolt_net_listen,
+    jolt_net_listener_close, jolt_net_listener_port, jolt_net_peer_addr, jolt_net_read,
+    jolt_net_set_read_timeout, jolt_net_set_write_timeout, jolt_net_stream_close, jolt_net_write,
 };
 pub use number_text::{
     jolt_f32_parse, jolt_integer_parse, jolt_number_fixed, jolt_number_is_integer,
