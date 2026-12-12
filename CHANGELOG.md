@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.8
+
+The `Copy` built-in generic constraint (`T extends Copy`), default type
+parameters (`<T = number>`, `<A, B = A>`), generic class methods, generic arrow
+functions (`<T>(x: T) => ...`), and generic interfaces with methods
+(`interface Mapper<In, Out>`) are now built. Generic code can copy `Copy`
+values without moving or cloning, omit trailing defaulted type arguments, and
+use generic interfaces both statically and as dynamically boxed values.
+
+feat:
+- add Copy, defaults, generic methods and interfaces (4c46859)
+
 ## v0.6.7
 
 Volatile pointer operations (`volatile.read`, `volatile.write`) and inline
