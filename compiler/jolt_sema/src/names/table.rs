@@ -298,6 +298,7 @@ pub struct Names {
     exports: HashMap<(String, Symbol), Exported>,
     namespaces: HashMap<StmtId, (String, String)>,
     imported: HashSet<&'static str>,
+    library_deps: HashMap<&'static str, Vec<&'static str>>,
     exit: Option<FunctionId>,
     lent_through_map: HashSet<ExprId>,
     timeout: Option<FunctionId>,
@@ -943,7 +944,21 @@ impl Names {
     }
 
     pub(super) fn import(&mut self, library: &'static str) {
-        self.imported.insert(library);
+        if !self.imported.insert(library) {
+            return;
+        }
+        if let Some(deps) = self.library_deps.get(library).cloned() {
+            for dep in deps {
+                self.import(dep);
+            }
+        }
+    }
+
+    pub(super) fn import_from_library(&mut self, owner: &'static str, dep: &'static str) {
+        self.library_deps.entry(owner).or_default().push(dep);
+        if self.imported.contains(owner) {
+            self.import(dep);
+        }
     }
 
     pub(super) fn add_array_method(&mut self, name: Symbol, function: FunctionId) {

@@ -1,0 +1,480 @@
+// `std/http`: non-blocking async HTTP/1.1 client (`fetch`) and server (`serve`).
+
+import { NetError, TcpListener, TcpStream } from "std/net";
+import { AbortController, AbortSignal } from "std/time";
+
+export class HttpError {
+  constructor(
+    public kind: "invalid-url" | "network" | "protocol" | "other",
+    public message: string,
+  ) {}
+}
+
+export class Request {
+  constructor(
+    public method: string,
+    public url: string,
+    public path: string,
+    public query: string,
+    public headers: Map<string, string>,
+    public body: string,
+  ) {}
+
+  header(name: string): string? {
+    return this.headers.get(name.toLowerCase());
+  }
+}
+
+export class Response {
+  constructor(
+    public status: number,
+    public headers: Map<string, string>,
+    public body: string,
+  ) {}
+
+  header(name: string): string? {
+    return this.headers.get(name.toLowerCase());
+  }
+
+  static text(body: string, status: number = 200): Response {
+    const headers = new Map<string, string>();
+    headers.set("content-type", "text/plain; charset=utf-8");
+    return new Response(status, headers, body);
+  }
+
+  static json(body: string, status: number = 200): Response {
+    const headers = new Map<string, string>();
+    headers.set("content-type", "application/json; charset=utf-8");
+    return new Response(status, headers, body);
+  }
+
+  static html(body: string, status: number = 200): Response {
+    const headers = new Map<string, string>();
+    headers.set("content-type", "text/html; charset=utf-8");
+    return new Response(status, headers, body);
+  }
+}
+
+export type FetchOptions = {
+  method: string?;
+  headers: Map<string, string>?;
+  body: string?;
+};
+
+export type ServeOptions = {
+  host: string?;
+  port: number;
+};
+
+type ParsedUrl = {
+  host: string;
+  port: number;
+  hostHeader: string;
+  target: string;
+};
+
+function parseHttpUrl(url: string): Result<ParsedUrl, HttpError> {
+  if (!url.startsWith("http://")) {
+    return Err(new HttpError("invalid-url", "URL must start with `http://`"));
+  }
+  let pos = url.start;
+  for (let i = 0; i < 7; i += 1) {
+    pos = url.next(pos);
+  }
+  const rest = url.slice(pos);
+  if (rest.byteLength === 0) {
+    return Err(new HttpError("invalid-url", "URL is missing a host"));
+  }
+  const slash = rest.indexOf("/");
+  let authority = rest;
+  let target = "/";
+  if (slash !== null) {
+    authority = rest.slice(rest.start, slash);
+    target = rest.slice(slash);
+  }
+  if (authority.byteLength === 0) {
+    return Err(new HttpError("invalid-url", "URL is missing a host"));
+  }
+  const colon = authority.indexOf(":");
+  let host = authority;
+  let port = 80;
+  if (colon !== null) {
+    host = authority.slice(authority.start, colon);
+    const portStr = authority.slice(authority.next(colon));
+    const parsedPort = u32.parse(portStr, 10);
+    if (parsedPort === null || parsedPort > 65535) {
+      return Err(new HttpError("invalid-url", "URL has an invalid port"));
+    }
+    port = parsedPort as number;
+  }
+  if (host.byteLength === 0) {
+    return Err(new HttpError("invalid-url", "URL is missing a host"));
+  }
+  return Ok({ host, port, hostHeader: authority, target });
+}
+
+function statusReason(status: number): string {
+  if (status === 200) {
+    return "OK";
+  }
+  if (status === 201) {
+    return "Created";
+  }
+  if (status === 204) {
+    return "No Content";
+  }
+  if (status === 301) {
+    return "Moved Permanently";
+  }
+  if (status === 302) {
+    return "Found";
+  }
+  if (status === 400) {
+    return "Bad Request";
+  }
+  if (status === 401) {
+    return "Unauthorized";
+  }
+  if (status === 403) {
+    return "Forbidden";
+  }
+  if (status === 404) {
+    return "Not Found";
+  }
+  if (status === 405) {
+    return "Method Not Allowed";
+  }
+  if (status === 500) {
+    return "Internal Server Error";
+  }
+  return "OK";
+}
+
+function parseHeaders(lines: View<string>, startIndex: number): Map<string, string> {
+  const headers = new Map<string, string>();
+  for (let i = startIndex; i < lines.length; i += 1) {
+    const line = lines[i];
+    const colon = line.indexOf(":");
+    if (colon !== null) {
+      const key = line.slice(line.start, colon).trim().toLowerCase();
+      const val = line.slice(line.next(colon)).trim();
+      if (key.byteLength > 0) {
+        headers.set(key, val);
+      }
+    }
+  }
+  return headers;
+}
+
+function decodeChunked(raw: string): string {
+  let out = "";
+  let rest = raw;
+  while (rest.byteLength > 0) {
+    const crlf = rest.indexOf("\r\n");
+    if (crlf === null) {
+      break;
+    }
+    const sizeText = rest.slice(rest.start, crlf).trim();
+    const semi = sizeText.indexOf(";");
+    const hexPart = semi !== null ? sizeText.slice(sizeText.start, semi).trim() : sizeText;
+    const chunkLen = u32.parse(hexPart, 16);
+    if (chunkLen === null || chunkLen === 0) {
+      break;
+    }
+    const afterSize = rest.next(rest.next(crlf));
+    const afterHeader = rest.slice(afterSize);
+    let endPos = afterHeader.start;
+    let counted = 0;
+    while (counted < (chunkLen as number) && endPos !== afterHeader.end) {
+      const next = afterHeader.next(endPos);
+      counted += afterHeader.slice(endPos, next).byteLength;
+      endPos = next;
+    }
+    out = out + afterHeader.slice(afterHeader.start, endPos);
+    const tail = afterHeader.slice(endPos);
+    if (tail.startsWith("\r\n")) {
+      rest = tail.slice(tail.next(tail.next(tail.start)));
+    } else {
+      rest = tail;
+    }
+  }
+  return out;
+}
+
+async function writeAll(stream: TcpStream, data: string): Promise<Result<void, NetError>> {
+  let remaining = data;
+  while (remaining.byteLength > 0) {
+    const n = try await stream.write(remaining);
+    if (n <= 0) {
+      break;
+    }
+    if (n >= remaining.byteLength) {
+      break;
+    }
+    let pos = remaining.start;
+    let advanced = 0;
+    while (advanced < n && pos !== remaining.end) {
+      const next = remaining.next(pos);
+      advanced += remaining.slice(pos, next).byteLength;
+      pos = next;
+    }
+    remaining = remaining.slice(pos);
+  }
+  return Ok();
+}
+
+type RawHttpMessage = {
+  head: string;
+  body: string;
+};
+
+async function readHttpMessage(
+  stream: TcpStream,
+  readToEofIfNoLength: boolean,
+): Promise<Result<RawHttpMessage, HttpError>> {
+  let buf = "";
+  let sep = buf.indexOf("\r\n\r\n");
+  while (sep === null) {
+    const chunkRes = await stream.read(8192);
+    if (!chunkRes.ok) {
+      return Err(new HttpError("network", chunkRes.error.message));
+    }
+    const chunk = chunkRes.value;
+    if (chunk.byteLength === 0) {
+      return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
+    }
+    buf = buf + chunk;
+    sep = buf.indexOf("\r\n\r\n");
+  }
+  const head = buf.slice(buf.start, sep);
+  const bodyPos = buf.next(buf.next(buf.next(buf.next(sep))));
+  let body = buf.slice(bodyPos);
+
+  const lines = head.split("\r\n");
+  const headers = parseHeaders(lines, 1);
+  const contentLenStr = headers.get("content-length");
+  const transferEnc = headers.get("transfer-encoding");
+
+  if (contentLenStr !== null) {
+    const expected = u32.parse(contentLenStr.trim(), 10);
+    if (expected !== null) {
+      while (body.byteLength < (expected as number)) {
+        const chunkRes = await stream.read(8192);
+        if (!chunkRes.ok) {
+          return Err(new HttpError("network", chunkRes.error.message));
+        }
+        const chunk = chunkRes.value;
+        if (chunk.byteLength === 0) {
+          break;
+        }
+        body = body + chunk;
+      }
+    }
+  } else if (transferEnc !== null && transferEnc.toLowerCase().includes("chunked")) {
+    while (!body.includes("0\r\n\r\n")) {
+      const chunkRes = await stream.read(8192);
+      if (!chunkRes.ok) {
+        return Err(new HttpError("network", chunkRes.error.message));
+      }
+      const chunk = chunkRes.value;
+      if (chunk.byteLength === 0) {
+        break;
+      }
+      body = body + chunk;
+    }
+    body = decodeChunked(body);
+  } else if (readToEofIfNoLength) {
+    while (true) {
+      const chunkRes = await stream.read(8192);
+      if (!chunkRes.ok) {
+        break;
+      }
+      const chunk = chunkRes.value;
+      if (chunk.byteLength === 0) {
+        break;
+      }
+      body = body + chunk;
+    }
+  }
+
+  return Ok({ head, body });
+}
+
+export async function fetch(
+  url: string,
+  options: FetchOptions? = null,
+): Promise<Result<Response, HttpError>> {
+  const parsed = try parseHttpUrl(url);
+  const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
+  const body = options !== null && options.body !== null ? options.body : "";
+
+  const stream = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+    return Err(new HttpError("network", err.message));
+  };
+
+  let raw = method + " " + parsed.target + " HTTP/1.1\r\n";
+  raw = raw + "Host: " + parsed.hostHeader + "\r\n";
+  raw = raw + "Connection: close\r\n";
+  if (body.byteLength > 0) {
+    raw = raw + "Content-Length: " + `${body.byteLength}` + "\r\n";
+  }
+  if (options !== null && options.headers !== null) {
+    for (const [k, v] of options.headers) {
+      raw = raw + k + ": " + v + "\r\n";
+    }
+  }
+  raw = raw + "\r\n" + body;
+
+  const sent = await writeAll(stream, raw);
+  if (!sent.ok) {
+    return Err(new HttpError("network", sent.error.message));
+  }
+
+  const msg = try await readHttpMessage(stream, true);
+  const lines = msg.head.split("\r\n");
+  if (lines.length === 0) {
+    return Err(new HttpError("protocol", "empty HTTP response"));
+  }
+  const statusParts = lines[0].split(" ");
+  if (statusParts.length < 2) {
+    return Err(new HttpError("protocol", "malformed HTTP status line"));
+  }
+  const parsedStatus = u32.parse(statusParts[1], 10);
+  if (parsedStatus === null) {
+    return Err(new HttpError("protocol", "invalid HTTP status code"));
+  }
+  const headers = parseHeaders(lines, 1);
+  return Ok(new Response(parsedStatus as number, headers, msg.body));
+}
+
+function parseRequest(head: string, body: string): Request? {
+  const lines = head.split("\r\n");
+  if (lines.length === 0) {
+    return null;
+  }
+  const reqParts = lines[0].split(" ");
+  if (reqParts.length < 2) {
+    return null;
+  }
+  const method = reqParts[0].toUpperCase();
+  const fullUrl = reqParts[1];
+  const qMark = fullUrl.indexOf("?");
+  let path = fullUrl;
+  let query = "";
+  if (qMark !== null) {
+    path = fullUrl.slice(fullUrl.start, qMark);
+    query = fullUrl.slice(fullUrl.next(qMark));
+  }
+  const headers = parseHeaders(lines, 1);
+  return new Request(method, fullUrl, path, query, headers, body);
+}
+
+function formatResponse(res: Response): string {
+  let out = "HTTP/1.1 " + `${res.status}` + " " + statusReason(res.status) + "\r\n";
+  let hasContentLength = false;
+  let hasConnection = false;
+  for (const [k, v] of res.headers) {
+    const lower = k.toLowerCase();
+    if (lower === "content-length") {
+      hasContentLength = true;
+    }
+    if (lower === "connection") {
+      hasConnection = true;
+    }
+    out = out + k + ": " + v + "\r\n";
+  }
+  if (!hasContentLength) {
+    out = out + "Content-Length: " + `${res.body.byteLength}` + "\r\n";
+  }
+  if (!hasConnection) {
+    out = out + "Connection: close\r\n";
+  }
+  out = out + "\r\n" + res.body;
+  return out;
+}
+
+class HttpHandler {
+  constructor(public handle: (req: Request) => Response) {}
+}
+
+async function handleConnection(conn: TcpStream, handler: HttpHandler): Promise<void> {
+  const msgRes = await readHttpMessage(conn, false);
+  if (!msgRes.ok) {
+    return;
+  }
+  const req = parseRequest(msgRes.value.head, msgRes.value.body);
+  if (req === null) {
+    const _ = await writeAll(conn, formatResponse(Response.text("Bad Request", 400)));
+    return;
+  }
+  const res = handler.handle(req);
+  const _ = await writeAll(conn, formatResponse(res));
+}
+
+async function waitAccept(task: Promise<Result<TcpStream, NetError>>): Promise<TcpStream?> {
+  const conn = await task catch (_) {
+    return null;
+  };
+  return conn;
+}
+
+async function waitStop(signal: AbortSignal): Promise<TcpStream?> {
+  await signal.untilAborted();
+  return null;
+}
+
+async function runServer(
+  listener: TcpListener,
+  signal: AbortSignal,
+  handler: HttpHandler,
+): Promise<void> {
+  const group = new TaskGroup();
+  while (!signal.aborted) {
+    const conn = await Promise.race([waitAccept(listener.accept()), waitStop(signal)]);
+    if (conn === null || signal.aborted) {
+      break;
+    }
+    group.add(handleConnection(conn, handler.clone()));
+  }
+  await group.join();
+  listener.close();
+}
+
+export class HttpServer {
+  public port: number;
+  private stopper: AbortController;
+  private loopTask: Promise<void>?;
+
+  constructor(port: number, stopper: AbortController, loopTask: Promise<void>) {
+    this.port = port;
+    this.stopper = stopper;
+    this.loopTask = loopTask;
+  }
+
+  async close(): Promise<void> {
+    this.stopper.abort("closed");
+    const task = this.loopTask.take();
+    if (task !== null) {
+      await task;
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.stopper.abort("disposed");
+  }
+}
+
+export async function serve(
+  options: ServeOptions,
+  handler: (req: Request) => Response,
+): Promise<Result<HttpServer, HttpError>> {
+  const host = options.host ?? "127.0.0.1";
+  const listener = await TcpListener.bind(host, options.port) catch (err) {
+    return Err(new HttpError("network", err.message));
+  };
+  const boundPort = listener.localPort();
+  const stopper = new AbortController();
+  const signal = stopper.signal;
+  const loopTask = runServer(listener, signal, new HttpHandler(handler));
+  return Ok(new HttpServer(boundPort, stopper, loopTask));
+}

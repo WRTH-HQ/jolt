@@ -1,0 +1,22 @@
+// projects #the-standard-library: `std/io` provides `TextEncoder`, `TextDecoder`, and stdout writing
+import { TextDecoder, TextEncoder, writeStdout } from "std/io";
+
+function main() {
+  const bytes = TextEncoder.encode("hello jolt");
+  // prints: 10 104 116
+  console.log(bytes.length, bytes[0], bytes[9]);
+
+  const decoded = TextDecoder.decode(bytes);
+  // prints: true hello jolt
+  console.log(decoded.ok, decoded.ok ? decoded.value : "");
+
+  const bad: Bytes = [0xff, 0xfe];
+  const invalid = TextDecoder.decode(bad);
+  // prints: false true
+  console.log(invalid.ok, !invalid.ok ? invalid.error.message.byteLength > 0 : false);
+
+  // prints: direct-io
+  const wrote = writeStdout("direct-io\n");
+  // prints: true
+  console.log(wrote.ok);
+}

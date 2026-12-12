@@ -9,9 +9,11 @@ mod box_mem;
 mod bug;
 mod closure;
 mod console;
+mod crypto;
 mod fs;
 mod hash;
 mod integer;
+mod io;
 mod isolate;
 mod json;
 mod math;
@@ -22,6 +24,7 @@ mod number;
 mod number_text;
 mod process;
 mod random;
+mod regex;
 mod shared;
 mod show;
 mod string;
@@ -66,11 +69,20 @@ pub use number::jolt_number_power;
 pub fn number_text(value: f64) -> String {
     number::text(value)
 }
+pub use crypto::{
+    jolt_crypto_error, jolt_crypto_from_base64, jolt_crypto_from_hex, jolt_crypto_has_error,
+    jolt_crypto_hmac_sha256_bytes, jolt_crypto_hmac_sha256_hex, jolt_crypto_random_bytes,
+    jolt_crypto_sha256_bytes, jolt_crypto_sha256_hex, jolt_crypto_to_base64, jolt_crypto_to_hex,
+};
 pub use fs::{
     jolt_fs_create_dir, jolt_fs_error, jolt_fs_error_kind, jolt_fs_exists, jolt_fs_is_dir,
     jolt_fs_is_file, jolt_fs_read, jolt_fs_read_bytes, jolt_fs_readdir_close, jolt_fs_readdir_next,
     jolt_fs_readdir_open, jolt_fs_remove_dir, jolt_fs_remove_file, jolt_fs_write,
     jolt_fs_write_bytes,
+};
+pub use io::{
+    jolt_io_decode_utf8, jolt_io_encode_utf8, jolt_io_error, jolt_io_error_kind, jolt_io_read_all,
+    jolt_io_read_all_bytes, jolt_io_read_line, jolt_io_write_stderr, jolt_io_write_stdout,
 };
 pub use math::{
     jolt_math_acos, jolt_math_asin, jolt_math_atan, jolt_math_atan2, jolt_math_cbrt,
@@ -95,6 +107,13 @@ pub use process::{
     jolt_proc_stdout,
 };
 pub use random::jolt_random_next;
+pub use regex::{
+    jolt_regex_compile, jolt_regex_error, jolt_regex_find_all_free, jolt_regex_find_all_get,
+    jolt_regex_find_all_len, jolt_regex_find_all_open, jolt_regex_free, jolt_regex_match,
+    jolt_regex_match_end, jolt_regex_match_free, jolt_regex_match_group,
+    jolt_regex_match_group_count, jolt_regex_match_start, jolt_regex_match_text,
+    jolt_regex_replace, jolt_regex_test,
+};
 pub use shared::{
     jolt_shared_inside, jolt_shared_lock, jolt_shared_new, jolt_shared_release, jolt_shared_retain,
     jolt_shared_unlock, jolt_shared_weak, jolt_weak_deref, jolt_weak_release, jolt_weak_retain,

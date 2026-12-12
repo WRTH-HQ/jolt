@@ -356,24 +356,33 @@ FAIL rejects text
 
 ## The standard library
 
-| Module         | Contains                                                   |
-| -------------- | ---------------------------------------------------------- |
-| built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `Pool`, `Handle`, `isolate`, `StringPos`, `View` |
-| `std/fs`       | Files and directories                                      |
-| `std/net`      | Non-blocking async TCP listeners and streams               |
-| `std/time`     | Clocks, `sleep`, `timeout`, `AbortController`, `AbortSignal` |
-| `std/os`       | Arguments, environment, exit, signals, child processes     |
-| `std/random`   | [`random`](types.md#numbers)                               |
-| `std/json`     | Parse into and print from typed values                     |
-| `std/test`     | `test`, `expect`                                           |
-| `std/mem`      | `Pointer`, `Arena`, allocators, `asm` (`unsafe` packages only) |
+| Module            | Contains                                                           |
+| ----------------- | ------------------------------------------------------------------ |
+| built in          | `string`, arrays, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `isolate`, `StringPos`, `View` |
+| `std/collections` | `Deque<T>`, `PriorityQueue<T>`, `Pool<T>`, `Handle`                |
+| `std/crypto`      | `sha256`, `hmacSha256`, `randomBytes`, hex and base64              |
+| `std/fs`          | Files and directories                                              |
+| `std/http`        | Async HTTP/1.1 `fetch`, `serve`, `Request`, `Response`             |
+| `std/io`          | `readLine`, `readAll`, `writeStdout`, `writeStderr`, `TextEncoder`, `TextDecoder` |
+| `std/json`        | Parse into and print from typed values                             |
+| `std/math`        | `wrap`, `clamp`, `safe` arithmetic helpers                         |
+| `std/mem`         | `Pointer`, `Arena`, `Atomic`, `volatile`, allocators, `asm` (`unsafe` packages only) |
+| `std/net`         | Non-blocking async TCP listeners and streams                       |
+| `std/os`          | Arguments, environment, exit                                       |
+| `std/path`        | Path manipulation helpers                                          |
+| `std/process`     | Child process spawning and capture                                 |
+| `std/random`      | [`random`](types.md#numbers)                                       |
+| `std/regex`       | Linear-time `RegExp` matching, capture groups, and replacement     |
+| `std/test`        | `test`, `expect`                                                   |
+| `std/time`        | Clocks, `sleep`, `timeout`, `AbortController`, `AbortSignal`       |
 
 `std/fs` reads and writes a file whole, as text, and waits for the system
-while it does: its functions are called with no `await`. `std/net` is
-non-blocking and async: `TcpListener.bind`, `accept`, `TcpStream.connect`,
-`read`, `write`, `readBytes`, and `writeBytes` return promises and are
-called with `await`. Of `std/time`, `sleep`, `timeout`, `TimeoutError`,
-`nowMs`, `monotonicMs`, `AbortController`, and `AbortSignal` are built.
+while it does: its functions are called with no `await`. `std/net` and
+`std/http` are non-blocking and async: `TcpListener.bind`, `accept`,
+`TcpStream.connect`, `read`, `write`, `readBytes`, `writeBytes`, `fetch`,
+and `serve` return promises and are called with `await`. Of `std/time`,
+`sleep`, `timeout`, `TimeoutError`, `nowMs`, `monotonicMs`,
+`AbortController`, and `AbortSignal` are built.
 
 ```ts
 import { readText, writeText, exists, IoError } from "std/fs";
@@ -409,8 +418,6 @@ function copy(from: string, to: string): Result<void, IoError> {
 
 Method names follow JavaScript where a JavaScript equivalent exists: `push`,
 `map`, `filter`, `includes`, `startsWith`, `padStart`, `Map.get`, `Set.has`.
-HTTP, regular expressions, compression and cryptography are packages, not
-part of the standard library.
 
 ## Embedding files
 

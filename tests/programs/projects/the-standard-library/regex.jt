@@ -1,0 +1,31 @@
+// projects #the-standard-library: `std/regex` compiles and runs regular expressions with capture groups and replacement
+import { RegExp, RegexError } from "std/regex";
+
+function main(): Result<void, RegexError> {
+  const num = try RegExp.compile("[0-9]+");
+  // prints: true false
+  console.log(num.test("abc123"), num.test("abcdef"));
+
+  const all = num.findAll("a1 b22 c333");
+  // prints: 3 1 22 333
+  console.log(all.length, all[0], all[1], all[2]);
+
+  // prints: id=99 id=42
+  console.log(num.replace("id=42 id=42", "99"));
+  // prints: id=99 id=99
+  console.log(num.replaceAll("id=42 id=42", "99"));
+
+  const kv = try RegExp.compile("([a-z]+)=([0-9]{1,3})");
+  const m = kv.match("prefix id=42 suffix");
+  if (m !== null) {
+    // prints: id=42 7 12 2 id 42
+    console.log(m.text, m.start, m.end, m.groups.length, m.groups[0], m.groups[1]);
+  }
+  // prints: prefix 42:id suffix
+  console.log(kv.replace("prefix id=42 suffix", "$2:$1"));
+
+  const bad = RegExp.compile("(unclosed");
+  // prints: false true
+  console.log(bad.ok, !bad.ok ? bad.error.message.byteLength > 0 : false);
+  return Ok();
+}

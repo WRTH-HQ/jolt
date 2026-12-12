@@ -1,0 +1,34 @@
+// projects #the-standard-library: `std/collections` provides `Deque`, `PriorityQueue`, `Pool`, and `Handle`
+import { Deque, Pool, PriorityQueue } from "std/collections";
+
+function main() {
+  const dq = new Deque<number>();
+  dq.pushBack(2);
+  dq.pushFront(1);
+  dq.pushBack(3);
+  // prints: 3 1 3
+  console.log(dq.length, dq.peekFront(), dq.peekBack());
+  // prints: 1 3 2 null
+  console.log(dq.popFront(), dq.popBack(), dq.popFront(), dq.popFront());
+
+  const pq = new PriorityQueue<number>((a, b) => a - b);
+  pq.push(30);
+  pq.push(10);
+  pq.push(20);
+  pq.push(5);
+  // prints: 4 5
+  console.log(pq.length, pq.peek());
+  // prints: 5 10 20 30 null
+  console.log(pq.pop(), pq.pop(), pq.pop(), pq.pop(), pq.pop());
+
+  const pool = new Pool<string>();
+  const h1 = pool.insert("alpha");
+  const h2 = pool.insert("beta");
+  // prints: 2 alpha beta
+  console.log(pool.length, pool.get(h1), pool.get(h2));
+
+  const removed = pool.remove(h1);
+  const h3 = pool.insert("gamma");
+  // prints: alpha false null true gamma
+  console.log(removed, pool.has(h1), pool.get(h1), pool.has(h3), pool.get(h3));
+}

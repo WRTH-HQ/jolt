@@ -106,6 +106,14 @@ impl Resolver<'_> {
         (library, module, source.to_owned())
     }
 
+    fn record_import(&mut self, stmt: StmtId, library: &'static str) {
+        if let Some(owner) = self.tree.library_at(self.tree.stmt_span(stmt).start) {
+            self.names.import_from_library(owner, library);
+        } else {
+            self.names.import(library);
+        }
+    }
+
     fn export(&mut self, library: &str, stmt: StmtId) {
         if let Stmt::ExportList { names, source } = self.tree.stmt(stmt) {
             if let Some(source_sym) = source {
@@ -114,7 +122,7 @@ impl Resolver<'_> {
                     return;
                 };
                 if let Some(std_lib) = std_lib {
-                    self.names.import(std_lib);
+                    self.record_import(stmt, std_lib);
                 }
                 let shown = std_lib.unwrap_or(&source_text).to_owned();
                 for exported in names {
@@ -338,7 +346,7 @@ impl Resolver<'_> {
         let (library, module, source) = self.module_source(stmt, import.source);
         if let (Some(module), ImportNames::Namespace(name)) = (&module, &import.names) {
             if let Some(library) = library {
-                self.names.import(library);
+                self.record_import(stmt, library);
             }
             let shown = library.unwrap_or(&source).to_owned();
             self.names.add_namespace(stmt, module.clone(), shown);
@@ -348,7 +356,7 @@ impl Resolver<'_> {
         }
         if let (Some(module), ImportNames::Named(names)) = (module, &import.names) {
             if let Some(library) = library {
-                self.names.import(library);
+                self.record_import(stmt, library);
             }
             let library = library.unwrap_or(&source);
             for imported in names {
@@ -686,7 +694,7 @@ impl Resolver<'_> {
                         return;
                     };
                     if let Some(std_lib) = std_lib {
-                        self.names.import(std_lib);
+                        self.record_import(id, std_lib);
                     }
                     let shown = std_lib.unwrap_or(&source_text).to_owned();
                     for exported in names {

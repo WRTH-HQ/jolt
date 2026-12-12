@@ -29,7 +29,13 @@ pub const LIBRARY: &[(&str, &str)] = &[
             include_str!("../../../std/core/collection.jt")
         ),
     ),
+    (
+        "std/collections",
+        include_str!("../../../std/collections.jt"),
+    ),
+    ("std/crypto", include_str!("../../../std/crypto.jt")),
     ("std/fs", include_str!("../../../std/fs.jt")),
+    ("std/io", include_str!("../../../std/io.jt")),
     ("std/json", include_str!("../../../std/json.jt")),
     ("std/math", include_str!("../../../std/math.jt")),
     ("std/mem", include_str!("../../../std/mem.jt")),
@@ -38,8 +44,10 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("std/path", include_str!("../../../std/path.jt")),
     ("std/process", include_str!("../../../std/process.jt")),
     ("std/random", include_str!("../../../std/random.jt")),
+    ("std/regex", include_str!("../../../std/regex.jt")),
     ("std/test", include_str!("../../../std/test.jt")),
     ("std/time", include_str!("../../../std/time.jt")),
+    ("std/http", include_str!("../../../std/http.jt")),
 ];
 
 /// Standard library module names available to user imports.
