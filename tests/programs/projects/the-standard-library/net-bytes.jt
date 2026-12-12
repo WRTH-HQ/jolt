@@ -1,27 +1,27 @@
-// projects #the-standard-library: `TcpStream` in `std/net` reads and writes binary `Bytes`
+// projects #the-standard-library: async `TcpStream` in `std/net` reads and writes binary `Bytes`
 import { NetError, TcpListener, TcpStream } from "std/net";
 
-function serveBytes(listener: TcpListener): Result<number, NetError> {
-  const conn = try listener.accept();
-  const data = try conn.readBytes(64);
-  try conn.writeBytes(data);
+async function serveBytes(listener: TcpListener): Promise<Result<number, NetError>> {
+  const conn = try await listener.accept();
+  const data = try await conn.readBytes(64);
+  try await conn.writeBytes(data);
   return Ok(data.length);
 }
 
-function sendBytes(port: number): Result<Bytes, NetError> {
-  const client = try TcpStream.connect("127.0.0.1", port);
+async function sendBytes(port: number): Promise<Result<Bytes, NetError>> {
+  const client = try await TcpStream.connect("127.0.0.1", port);
   try client.setReadTimeout(5000);
   const payload: Bytes = [0x00, 0x7f, 0x80, 0xff];
-  try client.writeBytes(payload);
-  return client.readBytes(64);
+  try await client.writeBytes(payload);
+  return await client.readBytes(64);
 }
 
 async function main(): Promise<Result<void, NetError>> {
-  const listener = try TcpListener.bind("127.0.0.1", 0);
+  const listener = try await TcpListener.bind("127.0.0.1", 0);
   const port = listener.localPort();
 
-  const server = spawn(() => serveBytes(listener));
-  const clientRes = sendBytes(port);
+  const server = serveBytes(listener);
+  const clientRes = await sendBytes(port);
   const serverRes = await server;
 
   const got = try clientRes;
