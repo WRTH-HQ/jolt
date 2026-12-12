@@ -85,6 +85,8 @@ impl Checker<'_> {
                     GlobalType::Library if text == "Promise" => return self.promise_type(id),
                     // concurrency #keeping-a-changing-set-of-tasks
                     GlobalType::Library if text == "TaskGroup" => Type::TaskGroup,
+                    // errors #containing-a-bug-to-one-task
+                    GlobalType::Library if text == "CrashError" => self.crash_error_type(),
                     GlobalType::Never | GlobalType::Library => {
                         return self.unbuilt(span, &format!("`{text}`"));
                     }

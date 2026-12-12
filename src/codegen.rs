@@ -18,6 +18,7 @@ mod failure;
 mod fixed_array;
 mod generator;
 mod hash;
+mod isolate;
 mod lent;
 mod math;
 mod number;

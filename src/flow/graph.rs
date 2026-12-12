@@ -18,6 +18,8 @@ pub(crate) struct Flow {
     /// passes it to `spawn`: the task keeps the function.
     // concurrency #A
     pub started: Vec<(ExprId, FunctionId)>,
+    // errors #containing-a-bug-to-one-task
+    pub isolated: Vec<(ExprId, FunctionId)>,
     // concurrency #B
     pub together: Vec<Vec<usize>>,
     /// The calls, by their numbers in `calls`, that each start a task

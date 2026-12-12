@@ -1332,7 +1332,10 @@ impl Resolver<'_> {
                 let gives_result = match self.names.definition(*callee) {
                     Some(Definition::Function(_)) => true,
                     Some(Definition::Variable(variable)) => self.names.closure(variable).is_some(),
-                    _ => self.names.is_spawn(self.tree, *callee),
+                    _ => {
+                        self.names.is_spawn(self.tree, *callee)
+                            || self.names.is_isolate(self.tree, *callee)
+                    }
                 };
                 if let (Expr::Call { .. }, Expr::Name(symbol), true) =
                     (self.tree.expr(id), self.tree.expr(*callee), gives_result)

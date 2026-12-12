@@ -44,9 +44,39 @@ struct Header {
 
 const _: () = assert!(size_of::<Header>() <= INSIDE);
 
+const DAMAGED: isize = -2;
+
 thread_local! {
-    /// The blocks whose lock this thread holds.
-    static HELD: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// The blocks whose lock this thread holds, paired with whether the
+    /// lock is a write lock (`update`).
+    static HELD: RefCell<Vec<(usize, bool)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn held_count() -> usize {
+    HELD.with_borrow(Vec::len)
+}
+
+/// Unlocks locks taken since `depth`, marking write-locked `Shared`
+/// blocks damaged so half-finished updates are never observed.
+// errors #containing-a-bug-to-one-task
+pub(crate) fn poison_and_unlock_since(depth: usize) {
+    let taken: Vec<(usize, bool)> = HELD.with_borrow_mut(|held| {
+        if held.len() <= depth {
+            Vec::new()
+        } else {
+            held.drain(depth..).collect()
+        }
+    });
+    for (addr, is_write) in taken.into_iter().rev() {
+        // SAFETY: every entry in `HELD` was locked by this thread and stays
+        // live while the caller holds its handle.
+        let lock = &unsafe { header(addr as *mut u8) }.lock;
+        if is_write {
+            lock.store(DAMAGED, Ordering::Release);
+        } else {
+            lock.fetch_sub(1, Ordering::Release);
+        }
+    }
 }
 
 /// # Safety
@@ -224,12 +254,18 @@ pub unsafe extern "C" fn jolt_weak_deref(block: *mut u8) -> *mut u8 {
 ///
 /// `block` must be a block whose object has a handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_shared_lock(block: *mut u8, changes: u8) -> u8 {
+pub unsafe extern "C-unwind" fn jolt_shared_lock(block: *mut u8, changes: u8) -> u8 {
     // SAFETY: the caller promises a live block.
     let lock = &unsafe { header(block) }.lock;
-    let mine = HELD.with_borrow(|held| held.contains(&(block as usize)));
+    let mine = HELD.with_borrow(|held| held.iter().any(|&(addr, _)| addr == block as usize));
     loop {
         let known = lock.load(Ordering::Relaxed);
+        if known == DAMAGED {
+            let message =
+                b"bug[damaged-shared]: this `Shared` was being updated when an isolated task crashed\n";
+            // SAFETY: static byte string is readable for its length.
+            unsafe { crate::bug::jolt_bug(message.as_ptr(), message.len()) };
+        }
         let wanted = match (changes != 0, known) {
             (true, 0) => -1,
             (false, readers) if readers >= 0 => readers + 1,
@@ -243,7 +279,7 @@ pub unsafe extern "C" fn jolt_shared_lock(block: *mut u8, changes: u8) -> u8 {
             .compare_exchange_weak(known, wanted, Ordering::Acquire, Ordering::Relaxed)
             .is_ok()
         {
-            HELD.with_borrow_mut(|held| held.push(block as usize));
+            HELD.with_borrow_mut(|held| held.push((block as usize, changes != 0)));
             return 1;
         }
     }
@@ -266,7 +302,7 @@ pub unsafe extern "C" fn jolt_shared_unlock(block: *mut u8, changes: u8) {
         lock.fetch_sub(1, Ordering::Release);
     }
     HELD.with_borrow_mut(|held| {
-        if let Some(at) = held.iter().rposition(|&taken| taken == block as usize) {
+        if let Some(at) = held.iter().rposition(|&(taken, _)| taken == block as usize) {
             held.remove(at);
         }
     });

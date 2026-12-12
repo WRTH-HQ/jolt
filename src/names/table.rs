@@ -243,6 +243,7 @@ const GLOBAL_TYPES: &[(&str, GlobalType)] = &[
     ("Shared", GlobalType::Library),
     ("StringPos", GlobalType::Library),
     ("TaskGroup", GlobalType::Library),
+    ("CrashError", GlobalType::Library),
     ("View", GlobalType::Library),
     ("Weak", GlobalType::Library),
 ];
@@ -627,6 +628,14 @@ impl Names {
     pub fn is_spawn(&self, tree: &Tree, callee: ExprId) -> bool {
         let is_library = self.definition(callee) == Some(Definition::Global(Global::Library));
         is_library && matches!(tree.expr(callee), Expr::Name(name) if tree.text(*name) == "spawn")
+    }
+
+    /// Whether `callee`, which a call names, is `isolate`, which runs a
+    /// function with crash containment.
+    // errors #containing-a-bug-to-one-task
+    pub fn is_isolate(&self, tree: &Tree, callee: ExprId) -> bool {
+        let is_library = self.definition(callee) == Some(Definition::Global(Global::Library));
+        is_library && matches!(tree.expr(callee), Expr::Name(name) if tree.text(*name) == "isolate")
     }
 
     /// How a call that names `callee` waits for several tasks at once,

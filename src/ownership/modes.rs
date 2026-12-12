@@ -192,6 +192,54 @@ impl<'a> Modes<'a> {
         self.constant_changes.iter().map(report).collect()
     }
 
+    // errors #containing-a-bug-to-one-task
+    pub(super) fn isolated_changes(&self, names: &Names) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        for (_, flow) in &self.flows.functions {
+            for &(at, closure) in &flow.isolated {
+                for (param, variable) in names.captured_parameters(self.tree, closure) {
+                    if self.kept(closure, param).is_some() {
+                        continue;
+                    }
+                    let changed = self.flows.changes((closure, param)).map(|done| done.at);
+                    let reassigned = self
+                        .flows
+                        .given_new(closure, param)
+                        .then(|| {
+                            self.gives_new_value(closure, variable)
+                                .map(|e| self.tree.expr_span(e))
+                        })
+                        .flatten();
+                    if let Some(changed_at) = changed.or(reassigned) {
+                        let text = self.tree.text(names.variable(variable).name.symbol);
+                        diagnostics.push(
+                            Diagnostic::new(
+                                ErrorName::NotAssignable,
+                                format!(
+                                    "a function given to `isolate` cannot change `{text}` while \
+                                     borrowing it"
+                                ),
+                                changed_at,
+                                format!("`{text}` is changed here"),
+                            )
+                            .with_secondary(
+                                self.tree.expr_span(at),
+                                "isolated here: a crash halfway through would leave borrowed \
+                                 state half-changed"
+                                    .to_owned(),
+                            )
+                            .with_help(
+                                "put state that must change inside `isolate` in `new Shared(...)`"
+                                    .to_owned(),
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        diagnostics
+    }
+
     pub(super) fn keys_changed(&self) -> Vec<Diagnostic> {
         let report = |&(at, by): &(Span, Option<Span>)| {
             let label = match by {

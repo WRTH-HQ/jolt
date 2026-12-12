@@ -15,7 +15,7 @@ fn main() {
     let output = Command::new(rustc)
         .args(["--edition", "2024", "--crate-name", "jolt_runtime"])
         .args(["--crate-type", "staticlib", "--target", &target])
-        .args(["-C", "opt-level=3", "-C", "panic=abort"])
+        .args(["-C", "opt-level=3", "-C", "panic=unwind"])
         .args(["--print", "native-static-libs", "-o"])
         .arg(out_dir.join("libjolt_runtime.a"))
         .arg("runtime/src/lib.rs")

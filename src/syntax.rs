@@ -512,7 +512,9 @@ impl Tree {
     }
 
     pub(crate) fn set_root(&mut self, root: Vec<StmtId>, comments: Vec<Span>) {
-        for word in ["this", "ok", "value", "error", "[…]", "[key]", "[value]"] {
+        for word in [
+            "this", "ok", "value", "error", "message", "[…]", "[key]", "[value]",
+        ] {
             self.intern(word);
         }
         for index in 0..16 {

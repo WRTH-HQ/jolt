@@ -1066,9 +1066,18 @@ impl Lowering<'_> {
             return;
         }
         let is_spawn = self.names.is_spawn(self.tree, *callee);
+        let is_isolate = self.names.is_isolate(self.tree, *callee);
         let call = match (self.names.spawned(self.tree, *callee, args), &args[..]) {
             // The function runs once, as if it were called here.
             (Some(function), _) => self.call_of(args[0].value, Some(function), &[]),
+            (None, [held]) if is_isolate => {
+                if let Some(function) = self.names.function_passed(self.tree, held.value) {
+                    self.flow.isolated.push((held.value, function));
+                    self.call_of(held.value, Some(function), &[])
+                } else {
+                    self.lending_call(held.value, &[])
+                }
+            }
             (None, [held]) if is_spawn => self.lending_call(held.value, &[]),
             (None, _) => self.lending_call(*callee, args),
         };
@@ -1085,6 +1094,24 @@ impl Lowering<'_> {
             }
             self.flow.started.push((at, function));
             return None;
+        }
+        if self.names.is_isolate(self.tree, callee)
+            && let [argument] = args
+        {
+            let at = argument.value;
+            if let Some(function) = self.names.function_passed(self.tree, at) {
+                self.flow.isolated.push((at, function));
+                if self.tree.function(function).is_async {
+                    for &variable in self.names.captures(function) {
+                        let (path, into) = (Path::variable(variable), Taker::Task { started });
+                        self.step(Step::Take { path, at, into });
+                    }
+                    self.flow.started.push((at, function));
+                    return None;
+                }
+                return self.call_of(at, Some(function), &[]);
+            }
+            return self.lending_call(at, &[]);
         }
         // An `await` waits for the tasks this call starts, one for each
         // element of an array, so it lends as an awaited call does.

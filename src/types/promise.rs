@@ -845,4 +845,106 @@ impl Checker<'_> {
         };
         self.diagnostics.push(diagnostic);
     }
+
+    // errors #containing-a-bug-to-one-task
+    pub(super) fn crash_error_type(&mut self) -> Type {
+        if let Some(object) = self.crash_error {
+            return Type::Object(object);
+        }
+        let field = super::object::Field {
+            name: self.tree.result_field("message"),
+            ty: Type::String,
+            readonly: false,
+            always: None,
+        };
+        let object = self.objects.listed(vec![field], 0);
+        self.crash_error = Some(object);
+        Type::Object(object)
+    }
+
+    // errors #containing-a-bug-to-one-task
+    pub(super) fn isolated(&mut self, body: &mut Body, id: ExprId, args: &[Argument]) -> Type {
+        let span = self.tree.expr_span(id);
+        let [argument] = args else {
+            self.wrong_argument_count(span, ("isolate", None), args, 1..=1);
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            return Type::Error;
+        };
+        let value = argument.value;
+        if argument.spread {
+            return self.unbuilt(self.tree.expr_span(value), "arguments spread from an array");
+        }
+        let crash_error = self.crash_error_type();
+        let Some(function) = self.names.function_passed(self.tree, value) else {
+            let found = self.value(body, value);
+            let Type::Function(callable) = self.resolve(found) else {
+                if found != Type::Error {
+                    let described = self.described(found);
+                    self.diagnostics.push(
+                        Diagnostic::new(
+                            ErrorName::TypeMismatch,
+                            format!("`isolate` runs a function, and this is {described}"),
+                            self.tree.expr_span(value),
+                            format!("this is {described}"),
+                        )
+                        .with_help(
+                            "write the code to isolate as a function: `isolate(() => ...)`"
+                                .to_owned(),
+                        ),
+                    );
+                }
+                return Type::Error;
+            };
+            if !self.callables.get(callable).params.is_empty() {
+                self.task_takes_nothing(value, None);
+                return Type::Error;
+            }
+            let result = self.callables.get(callable).result;
+            let ty = match self.resolve(result) {
+                Type::Promise(promise) => {
+                    let inner = self.promises.awaited(promise);
+                    let outcome = self.result_made_of(inner, crash_error, span.start);
+                    self.promise(outcome)
+                }
+                given => self.result_made_of(given, crash_error, span.start),
+            };
+            if let Some(name) = self.names.result(id) {
+                self.variables.insert(name, ty);
+            }
+            return ty;
+        };
+        if !self.tree.function(function).params.is_empty() {
+            self.task_takes_nothing(value, Some(function));
+            return Type::Error;
+        }
+        let is_async_fn = self.tree.function(function).is_async;
+        let is_called = !is_async_fn || self.awaited_calls.contains(&id);
+        match self.tree.expr(value) {
+            Expr::Function(_) if is_called => self.closure_checked(body, function),
+            Expr::Function(_) => self.function_knowing(function, self.lasting(&body.known)),
+            _ => {}
+        }
+        if self.signature(function).params.is_none() {
+            return Type::Error;
+        }
+        let Some(result) = self.result(function) else {
+            return self.result_type_needed(span, function);
+        };
+        self.lent(body, value, function, &[]);
+        let result = self.decided_result(result, None);
+        let ty = match result {
+            Type::Promise(promise) => {
+                let inner = self.promises.awaited(promise);
+                let outcome = self.result_made_of(inner, crash_error, span.start);
+                self.promise(outcome)
+            }
+            given => self.result_made_of(given, crash_error, span.start),
+        };
+        if let Some(name) = self.names.result(id) {
+            self.variables.insert(name, ty);
+        }
+        ty
+    }
 }

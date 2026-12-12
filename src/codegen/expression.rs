@@ -932,6 +932,9 @@ impl<'ctx> Generator<'ctx, '_> {
         if self.names.is_spawn(self.tree, callee) {
             return Ok(Some(self.spawned(id, args)?));
         }
+        if self.names.is_isolate(self.tree, callee) {
+            return Ok(Some(self.isolated(id, args)?));
+        }
         if self
             .names
             .waited_together(self.tree, callee, args)

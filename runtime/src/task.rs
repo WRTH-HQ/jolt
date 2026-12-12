@@ -108,11 +108,15 @@ enum Kind {
     Set = 5,
     /// What waits for a set of tasks to have no task left.
     Join = 6,
+    /// A coroutine that unwound from a crash inside `isolate`.
+    Crashed = 7,
 }
+
+type CrashHandler = unsafe extern "C" fn(*mut u8, *const crate::string::JoltString);
 
 #[derive(Clone, Copy)]
 struct Code {
-    resume: unsafe extern "C" fn(*mut u8),
+    resume: unsafe extern "C-unwind" fn(*mut u8),
     destroy: unsafe extern "C" fn(*mut u8),
 }
 
@@ -129,6 +133,9 @@ struct Tasks {
     ready: VecDeque<Task>,
     /// The timers that are not due yet, the next one first.
     timers: Vec<Task>,
+    /// Isolated tasks paired with the callback that writes `Err(CrashError)`
+    /// into the task's result slot when the task or a child it awaits crashes.
+    isolated: Vec<(usize, CrashHandler)>,
     /// How many threads are running a task.
     busy: usize,
 }
@@ -137,6 +144,7 @@ static SCHEDULER: Mutex<Tasks> = Mutex::new(Tasks {
     code: None,
     ready: VecDeque::new(),
     timers: Vec::new(),
+    isolated: Vec::new(),
     busy: 0,
 });
 
@@ -262,11 +270,22 @@ pub unsafe extern "C" fn jolt_task_free(block: *mut u8) {
 /// Notes what goes on with a coroutine and what ends one early.
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_tasks_code(
-    resume: unsafe extern "C" fn(*mut u8),
+    resume: unsafe extern "C-unwind" fn(*mut u8),
     destroy: unsafe extern "C" fn(*mut u8),
 ) {
     started();
     lock().code = Some(Code { resume, destroy });
+}
+
+/// Registers `task` as an isolated task whose crashes invoke `on_crash`
+/// with `(task, &message)` to store `Err(CrashError)` in the task result.
+///
+/// # Safety
+///
+/// `task` must be a live coroutine task whose result slot matches `on_crash`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_task_isolate(task: *mut u8, on_crash: CrashHandler) {
+    lock().isolated.push((task as usize, on_crash));
 }
 
 /// Writes the header of a task of the runtime at `task`, which is going
@@ -430,6 +449,14 @@ pub unsafe extern "C" fn jolt_task_release(task: *mut u8) {
             Kind::Send | Kind::Receive => return channel::release(task),
             Kind::Set => return set::jolt_taskset_release(task),
             Kind::Join => return set::release_join(task),
+            Kind::Crashed => {
+                let mut tasks = when_stopped(task);
+                tasks.ready.retain(|&ready| ready != Task(task));
+                tasks.isolated.retain(|&(addr, _)| addr != task as usize);
+                drop(tasks);
+                jolt_task_free(task);
+                return;
+            }
             Kind::Timer | Kind::Coroutine => {}
         }
         let mut tasks = when_stopped(task);
@@ -437,6 +464,7 @@ pub unsafe extern "C" fn jolt_task_release(task: *mut u8) {
         let_go.waiter = std::ptr::null_mut();
         let_go.run = Run::Ended;
         tasks.ready.retain(|&ready| ready != Task(task));
+        tasks.isolated.retain(|&(addr, _)| addr != task as usize);
         if kind == Kind::Timer {
             tasks.timers.retain(|&timer| timer != Task(task));
             drop(tasks);
@@ -450,6 +478,28 @@ pub unsafe extern "C" fn jolt_task_release(task: *mut u8) {
         // The task waits, and ending it frees it.
         (code.destroy)(task);
     }
+}
+
+fn find_isolated(tasks: &Tasks, start: *mut u8) -> Option<(*mut u8, CrashHandler)> {
+    if tasks.isolated.is_empty() {
+        return None;
+    }
+    let mut current = start;
+    for _ in 0..1024 {
+        if current.is_null() {
+            return None;
+        }
+        if let Some(&(_, on_crash)) = tasks
+            .isolated
+            .iter()
+            .find(|&&(addr, _)| addr == current as usize)
+        {
+            return Some((current, on_crash));
+        }
+        // SAFETY: `current` is a live task whose waiter is protected by `tasks`.
+        current = unsafe { header(current) }.waiter;
+    }
+    None
 }
 
 fn start_threads() {
@@ -491,7 +541,9 @@ fn work(until: *mut u8) {
             let kind = unsafe { header(next) }.kind;
             unsafe { header(next) }.run = Run::Running;
             let code = tasks.code;
+            let isolated = find_isolated(&tasks, next);
             drop(tasks);
+            let mut crashed: Option<(*mut u8, String)> = None;
             // SAFETY: as above, and the task is this thread's to run.
             unsafe {
                 match kind {
@@ -499,9 +551,40 @@ fn work(until: *mut u8) {
                     Kind::Set => set::run(next),
                     _ => {
                         let code = code.expect("the program gives its code before a task");
-                        (code.resume)(next);
+                        if let Some((owner, _)) = isolated {
+                            if let Err(message) =
+                                crate::isolate::run_guarded(|| (code.resume)(next))
+                            {
+                                crashed = Some((owner, message));
+                            }
+                        } else {
+                            (code.resume)(next);
+                        }
                     }
                 }
+            }
+            if let Some((owner, message)) = crashed
+                && let Some((_, on_crash)) = isolated
+            {
+                let text = crate::string::new(message.as_bytes());
+                // SAFETY: `owner` is live and `on_crash` writes its result slot.
+                unsafe { on_crash(owner, &raw const text) };
+                tasks = lock();
+                tasks.isolated.retain(|&(addr, _)| addr != owner as usize);
+                // SAFETY: both `next` and `owner` are live tasks held by the scheduler.
+                unsafe {
+                    header(next).kind = Kind::Crashed;
+                    header(next).run = Run::Waiting;
+                    if next != owner {
+                        header(next).state = State::Taken;
+                    }
+                    header(owner).kind = Kind::Crashed;
+                    header(owner).run = Run::Waiting;
+                    finished_in(&mut tasks, owner);
+                }
+                tasks.busy -= 1;
+                CHANGED.notify_all();
+                continue;
             }
             tasks = lock();
             tasks.busy -= 1;

@@ -27,6 +27,7 @@ use crate::types::{Array, Callable, Channel, Type, Types};
 
 use super::callback::Holds;
 use super::channel::ChannelCode;
+use super::isolate::IsolatedTask;
 use super::object::Lent;
 use super::spawn::Spawned;
 use super::task::{Held, Task};
@@ -84,6 +85,15 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
         .map_err(|error| format!("the code generator made a wrong instruction: {error}"))?;
     let has_tasks = generator.has_tasks();
     let module = generator.module;
+    let uwtable_kind = inkwell::attributes::Attribute::get_named_enum_kind_id("uwtable");
+    let uwtable = context.create_enum_attribute(uwtable_kind, 2);
+    let mut current = module.get_first_function();
+    while let Some(function) = current {
+        if function.get_first_basic_block().is_some() {
+            function.add_attribute(inkwell::attributes::AttributeLoc::Function, uwtable);
+        }
+        current = function.get_next_function();
+    }
     module
         .verify()
         .map_err(|error| format!("the code generator made wrong code:\n{error}"))?;
@@ -202,6 +212,8 @@ pub(super) struct Runtime<'ctx> {
     pub text_finish: FunctionValue<'ctx>,
     pub bug: FunctionValue<'ctx>,
     pub panic: FunctionValue<'ctx>,
+    pub isolate_run: FunctionValue<'ctx>,
+    pub task_isolate: FunctionValue<'ctx>,
     pub failed: FunctionValue<'ctx>,
     pub end: FunctionValue<'ctx>,
 }
@@ -334,6 +346,9 @@ pub(super) struct Generator<'ctx, 'p> {
     pub recursive_shows: HashMap<crate::types::Object, FunctionValue<'ctx>>,
     pub vtables: HashMap<(crate::types::Object, crate::types::Object), PointerValue<'ctx>>,
     pub constant_globals: HashMap<VariableId, PointerValue<'ctx>>,
+    pub isolated_tasks: HashMap<IsolatedTask, FunctionValue<'ctx>>,
+    pub isolated_unwritten: Vec<IsolatedTask>,
+    pub isolated_crash_handlers: HashMap<Type, FunctionValue<'ctx>>,
     pub returning: Type,
     pub making: Option<(PointerValue<'ctx>, Type)>,
 }
@@ -796,6 +811,22 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                     false,
                 ),
             ),
+            isolate_run: declare(
+                "jolt_isolate_run",
+                byte.fn_type(
+                    &[
+                        pointer.into(),
+                        pointer.into(),
+                        pointer.into(),
+                        pointer.into(),
+                    ],
+                    false,
+                ),
+            ),
+            task_isolate: declare(
+                "jolt_task_isolate",
+                nothing.fn_type(&[pointer.into(), pointer.into()], false),
+            ),
             failed: declare("jolt_failed", nothing.fn_type(&[], false)),
             end: declare("jolt_end", nothing.fn_type(&[], false)),
         };
@@ -848,6 +879,9 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             recursive_shows: HashMap::new(),
             vtables: HashMap::new(),
             constant_globals: HashMap::new(),
+            isolated_tasks: HashMap::new(),
+            isolated_unwritten: Vec::new(),
+            isolated_crash_handlers: HashMap::new(),
             returning: Type::Void,
             making: None,
             module,
@@ -934,6 +968,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             self.define(function)?;
         }
         self.write_spawned()?;
+        self.write_isolated()?;
         self.entry()
     }
 
@@ -1255,7 +1290,9 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
 
     fn has_tasks(&self) -> bool {
         let mut functions = self.functions.keys();
-        !self.spawned.is_empty() || functions.any(|&function| self.tree.function(function).is_async)
+        !self.spawned.is_empty()
+            || !self.isolated_tasks.is_empty()
+            || functions.any(|&function| self.tree.function(function).is_async)
     }
 
     fn entry(&mut self) -> Built<()> {

@@ -129,6 +129,8 @@ pub fn check(tree: &Tree, names: &Names, types: &Types, flows: &Flows) -> Owners
     diagnostics.extend(modes.keys_changed());
     // projects #modules
     diagnostics.extend(modes.constants_changed(names));
+    // errors #containing-a-bug-to-one-task
+    diagnostics.extend(modes.isolated_changes(names));
     diagnostics.extend(cleanup::given_away_by_cleanup(tree, names, &modes));
     // objects #interfaces-with-methods
     diagnostics.extend(interfaces::does_more_than_asked(tree, names, &modes));

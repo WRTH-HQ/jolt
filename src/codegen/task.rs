@@ -128,6 +128,10 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
+    pub(super) fn task_handle(&self) -> PointerValue<'ctx> {
+        self.task.as_ref().expect("inside a task").handle
+    }
+
     /// Where a parameter of an `async` function is kept, where its
     /// caller keeps it at `caller`. A task that is waited for where it
     /// starts borrows what it is passed, and uses it there. A task that

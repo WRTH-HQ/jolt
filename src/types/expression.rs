@@ -1325,6 +1325,12 @@ impl Checker<'_> {
                     {
                         self.spawned(body, id, args)
                     }
+                    // errors #containing-a-bug-to-one-task
+                    Some(Definition::Global(Global::Library))
+                        if self.names.is_isolate(self.tree, callee) =>
+                    {
+                        self.isolated(body, id, args)
+                    }
                     // errors #errors-and-bugs-are-different-things
                     Some(Definition::Global(Global::Library)) if self.is_panic(id) => {
                         self.panic_called(body, id, args)

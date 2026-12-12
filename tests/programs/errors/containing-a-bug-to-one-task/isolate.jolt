@@ -1,0 +1,72 @@
+// errors #containing-a-bug-to-one-task: sync and async isolate catch bugs, panics, and poison Shared
+import { sleep } from "std/time";
+
+function overflow(a: u8, b: u8): u8 {
+  return a + b;
+}
+
+async function delayedCrash(): Promise<number> {
+  await sleep(1);
+  panic("async boom");
+  return 0;
+}
+
+async function main() {
+  const okSync = isolate(() => 21 * 2);
+  if (okSync.ok) {
+    // prints: sync-ok 42
+    console.log("sync-ok", okSync.value);
+  }
+
+  const badOverflow = isolate(() => overflow(200, 100));
+  if (!badOverflow.ok) {
+    // prints: overflow-caught true
+    console.log("overflow-caught", badOverflow.error.message.includes("integer-overflow"));
+  }
+
+  const badPanic = isolate(() => {
+    panic("sync boom");
+    return 1;
+  });
+  if (!badPanic.ok) {
+    // prints: panic-msg sync boom
+    console.log("panic-msg", badPanic.error.message);
+  }
+
+  const okAsync = await isolate(async () => {
+    await sleep(1);
+    return 99;
+  });
+  if (okAsync.ok) {
+    // prints: async-ok 99
+    console.log("async-ok", okAsync.value);
+  }
+
+  const badAsync = await isolate(async () => {
+    return await delayedCrash();
+  });
+  if (!badAsync.ok) {
+    // prints: async-msg async boom
+    console.log("async-msg", badAsync.error.message);
+  }
+
+  const state = new Shared({ value: 1 });
+  const poisoned = isolate(() => {
+    state.update((s) => {
+      s.value = 2;
+      panic("mid-update");
+    });
+  });
+  if (!poisoned.ok) {
+    // prints: poisoned-msg mid-update
+    console.log("poisoned-msg", poisoned.error.message);
+  }
+
+  const afterPoison = isolate(() => {
+    return state.read((s) => s.value);
+  });
+  if (!afterPoison.ok) {
+    // prints: damaged true
+    console.log("damaged", afterPoison.error.message.includes("damaged-shared"));
+  }
+}

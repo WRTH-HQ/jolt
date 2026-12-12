@@ -9,7 +9,7 @@ use std::env;
 use std::io::{self, Write};
 use std::process;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use crate::test;
 
@@ -17,6 +17,7 @@ const EXIT_CODE: i32 = 71;
 
 /// How many strings and closures are made and not yet freed.
 static LIVE: AtomicIsize = AtomicIsize::new(0);
+static CRASHED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn is_checked() -> bool {
     static CHECKED: OnceLock<bool> = OnceLock::new();
@@ -29,6 +30,10 @@ pub(crate) fn made() {
 
 pub(crate) fn freed() {
     LIVE.fetch_sub(1, Ordering::Relaxed);
+}
+
+pub(crate) fn note_crash() {
+    CRASHED.store(true, Ordering::Relaxed);
 }
 
 fn fail(message: &str) -> ! {
@@ -50,7 +55,7 @@ pub(crate) fn used_after_free(what: &str) -> ! {
 pub extern "C" fn jolt_end() {
     // projects #tests
     test::finish();
-    if !is_checked() {
+    if !is_checked() || CRASHED.load(Ordering::Relaxed) {
         return;
     }
     let live = LIVE.load(Ordering::Relaxed);

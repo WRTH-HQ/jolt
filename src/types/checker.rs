@@ -92,6 +92,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         channels: Channels::default(),
         shareds: Shareds::default(),
         shared_calls: Vec::new(),
+        crash_error: None,
         promise_arrays_used: HashSet::new(),
         task_groups_used: HashSet::new(),
         awaited_calls: HashSet::new(),
@@ -902,6 +903,7 @@ pub(super) struct Checker<'t> {
     pub channels: Channels,
     pub shareds: Shareds,
     pub shared_calls: Vec<SharedCall>,
+    pub crash_error: Option<Object>,
     // concurrency #tasks-cannot-outlive-their-owner
     pub promise_arrays_used: HashSet<ExprId>,
     /// The expressions that give a task group where one may be used:

@@ -1,0 +1,9 @@
+// errors #containing-a-bug-to-one-task: isolate rejects changing a borrowed variable
+function main() {
+  let count = 0;
+  const r = isolate(() => {
+    // error: not-assignable
+    count += 1;
+  });
+  console.log(r.ok, count);
+}

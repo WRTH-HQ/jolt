@@ -12,9 +12,14 @@ const EXIT_CODE: i32 = 70;
 ///
 /// `message` must point to `length` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_bug(message: *const u8, length: usize) -> ! {
+pub unsafe extern "C-unwind" fn jolt_bug(message: *const u8, length: usize) -> ! {
     // SAFETY: the caller promises the range is readable.
     let message = unsafe { slice::from_raw_parts(message, length) };
+    if crate::isolate::is_isolated() {
+        let text = String::from_utf8_lossy(message);
+        let first = text.lines().next().unwrap_or("").trim().to_owned();
+        crate::isolate::raise(first);
+    }
     crate::console::stopping();
     let _ = io::stderr().write_all(message);
     process::exit(EXIT_CODE)
@@ -29,7 +34,7 @@ pub unsafe extern "C" fn jolt_bug(message: *const u8, length: usize) -> ! {
 /// `place_length`.
 // errors #errors-and-bugs-are-different-things
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_panic(
+pub unsafe extern "C-unwind" fn jolt_panic(
     message: *const u8,
     length: usize,
     place: *const u8,
@@ -42,6 +47,10 @@ pub unsafe extern "C" fn jolt_panic(
             slice::from_raw_parts(place, place_length),
         )
     };
+    if crate::isolate::is_isolated() {
+        let text = String::from_utf8_lossy(message).into_owned();
+        crate::isolate::raise(text);
+    }
     crate::console::stopping();
     let mut error = io::stderr();
     let _ = error.write_all(b"bug[panic]: ");

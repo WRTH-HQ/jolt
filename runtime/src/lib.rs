@@ -12,6 +12,7 @@ mod console;
 mod fs;
 mod hash;
 mod integer;
+mod isolate;
 mod math;
 mod memory;
 mod number;
@@ -41,6 +42,7 @@ pub use console::{
 };
 pub use hash::{jolt_hash_both, jolt_hash_integer, jolt_hash_number, jolt_hash_string};
 pub use integer::jolt_integer_power;
+pub use isolate::jolt_isolate_run;
 pub use memory::jolt_end;
 pub use number::jolt_number_power;
 
@@ -85,9 +87,9 @@ pub use string_method::{
 pub use task::{
     jolt_channel_close, jolt_channel_closed, jolt_channel_new, jolt_channel_receive,
     jolt_channel_release, jolt_channel_retain, jolt_channel_send, jolt_task_await, jolt_task_begin,
-    jolt_task_done, jolt_task_finished, jolt_task_free, jolt_task_holds_value, jolt_task_later,
-    jolt_task_release, jolt_task_room, jolt_task_take, jolt_tasks_code, jolt_tasks_group,
-    jolt_tasks_run, jolt_taskset_add, jolt_taskset_join, jolt_taskset_new, jolt_taskset_release,
-    jolt_time_sleep,
+    jolt_task_done, jolt_task_finished, jolt_task_free, jolt_task_holds_value, jolt_task_isolate,
+    jolt_task_later, jolt_task_release, jolt_task_room, jolt_task_take, jolt_tasks_code,
+    jolt_tasks_group, jolt_tasks_run, jolt_taskset_add, jolt_taskset_join, jolt_taskset_new,
+    jolt_taskset_release, jolt_time_sleep,
 };
 pub use test::{jolt_test_end, jolt_test_fail, jolt_test_start};

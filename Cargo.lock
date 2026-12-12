@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "jolt"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "inkwell",
  "jolt_runtime",
