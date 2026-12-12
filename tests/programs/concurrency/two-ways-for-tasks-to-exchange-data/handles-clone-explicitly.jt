@@ -1,0 +1,23 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: `.clone()` copies a `Shared`, `Weak`, or `Channel` handle
+type Boxed = { n: number };
+
+async function main() {
+  const shared = new Shared({ n: 1 });
+  const sharedCopy = shared.clone();
+  sharedCopy.update((b) => {
+    b.n += 4;
+  });
+
+  const weak = shared.weak();
+  const weakCopy = weak.clone();
+  const kept = weakCopy.deref();
+  const seen = kept !== null ? kept.read((b) => b.n) : 0;
+
+  const ch = new Channel<number>(2);
+  const chCopy = ch.clone();
+  await chCopy.send(7);
+  const got = await ch.receive() ?? 0;
+
+  // prints: 5 5 7
+  console.log(shared.read((b) => b.n), seen, got);
+}

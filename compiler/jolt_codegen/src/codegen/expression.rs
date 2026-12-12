@@ -1034,7 +1034,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 Ok(Some(self.same_key_called(*object, args[0].value)?))
             }
             Expr::Member { object, name, .. }
-                if matches!(self.types.of(*object), Type::Channel(_)) =>
+                if matches!(self.types.of(*object), Type::Channel(_))
+                    && self.tree.text(name.symbol) != "clone" =>
             {
                 self.channel_method(id, *object, *name, args)
             }
@@ -1042,7 +1043,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.task_group_method(*object, *name, args)
             }
             Expr::Member { object, name, .. }
-                if matches!(self.types.of(*object), Type::Shared(_) | Type::Weak(_)) =>
+                if matches!(self.types.of(*object), Type::Shared(_) | Type::Weak(_))
+                    && self.tree.text(name.symbol) != "clone" =>
             {
                 self.shared_method(id, *object, *name, args)
             }
@@ -1135,7 +1137,8 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.volatile_call(*name, args)
             }
             Expr::Member { object, name, .. }
-                if matches!(self.types.of(*object), Type::Pointer(_)) =>
+                if matches!(self.types.of(*object), Type::Pointer(_))
+                    && self.tree.text(name.symbol) != "clone" =>
             {
                 self.pointer_method(*object, *name, args)
             }
