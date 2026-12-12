@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.7
+
+Volatile pointer operations (`volatile.read`, `volatile.write`) and inline
+lock-free atomics (`Atomic<T>`) are now built in `"std/mem"`. Programs can
+read and write memory-mapped registers inside `unsafe` without compiler
+reordering, and use safe zero-allocation `Atomic<T>` values across concurrent
+tasks and `"runtime": "none"` freestanding builds with `load`, `store`,
+`exchange`, `compareExchange`, `add`, `sub`, `and`, `or`, and `xor`.
+
+feat:
+- add volatile and Atomic<T> in std/mem (f9c5ca1)
+
 ## v0.6.6
 
 Freestanding builds with `"runtime": "none"` and `jolt.json` project
