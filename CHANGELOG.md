@@ -3,6 +3,21 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.14
+
+The repository is now organized as a modular language workspace with clean
+top-level pillars: `compiler/` (`jolt_syntax`, `jolt_fmt`, `jolt_sema`,
+`jolt_codegen`, and `jolt_cli`), `runtime/`, `std/` (with `std/core/` for the
+auto-loaded prelude), compiler-agnostic `tests/`, `examples/`, `editors/`, and
+`docs/`. Only `jolt_codegen` depends on LLVM 18, keeping frontend, formatter,
+and semantic crates fast to rebuild and ready for a future LSP. Five new
+runnable showcase programs (`hello`, `json_config`, `tcp_echo`,
+`isolate_workers`, and `low_level_packet`) were added to `examples/`, and
+`README.md` was updated to match the shipped language.
+
+refactor:
+- split compiler crates, move std/, add examples (25b1377)
+
 ## v0.6.13
 
 TCP networking is now available in `std/net` with `TcpListener`, `TcpStream`,
