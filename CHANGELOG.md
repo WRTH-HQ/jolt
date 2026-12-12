@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.24
+
+The standard library now includes five new modules: `std/io`, `std/http`,
+`std/crypto`, `std/regex`, and `std/collections`. Programs can read stdin and
+convert between UTF-8 strings and `Bytes` via `TextEncoder`/`TextDecoder`,
+build async HTTP/1.1 servers and clients with `serve` and `fetch`, compute
+SHA-256/HMAC-SHA256 digests, OS CSPRNG random bytes, and hex/base64 encodings,
+run linear-time regular expressions with capture groups and replacements, and
+use generic `Deque<T>`, `PriorityQueue<T>`, and generational `Pool<T>` data
+structures.
+
+feat:
+- add std/io, std/http, std/crypto, std/regex, and std/collections (3f29876)
+
 ## v0.6.23
 
 Networking in `std/net` is now fully non-blocking and async, backed by a
