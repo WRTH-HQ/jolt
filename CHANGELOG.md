@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.21
+
+Jolt now matches or beats C (`clang -O2`) and Rust (`rustc -O`) across CPU,
+memory-bandwidth, struct-array, string, and multi-threaded workloads while
+keeping TypeScript syntax and memory safety. Short strings up to 23 bytes are
+now stored inline with Small String Optimization (zero heap allocation or
+reference counting), borrowed strings skip retain/release across reads and
+comparisons, string equality compiles to inline `memcmp`, array headers and
+elements carry LLVM TBAA metadata, and `--release` builds emit unchecked
+integer arithmetic while debug/run/test builds remain overflow-checked.
+Programs can also allocate pre-sized arrays in one step using
+`new Array(n).fill(value)` (with hardware `memset` fast paths) and
+`Array.from({ length: n }, (_, i) => ...)` / `Array.from(source, fn)`.
+
+perf:
+- add SSO, pre-sized arrays, TBAA, and release overflow (224ec84)
+
 ## v0.6.20
 
 Codegen and runtime hot paths have been optimized across arrays, strings,
