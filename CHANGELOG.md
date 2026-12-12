@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.13
+
+TCP networking is now available in `std/net` with `TcpListener`, `TcpStream`,
+and `NetError`. Programs can bind listeners (`TcpListener.bind`), accept
+connections, connect clients (`TcpStream.connect`), read and write text with
+configurable read/write timeouts, inspect local and peer addresses, and rely on
+deterministic `[Symbol.dispose]()` cleanup to close sockets automatically.
+Spawning tasks via `spawn(...)` now starts worker threads immediately so
+background servers run concurrently before the first `await`.
+
+feat:
+- add std/net TcpListener and TcpStream (26f43f8)
+
 ## v0.6.12
 
 Wall-clock and monotonic clocks (`nowMs`, `monotonicMs`) are now available
