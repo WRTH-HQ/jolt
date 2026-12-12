@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.1
+
+Replaced integer overflow methods with `import { wrap, clamp, safe } from "std/math"`
+(`wrap.add/sub/mul`, `clamp.add/sub`, `safe.add/sub/mul`). Integer primitives stay
+free of extra methods and global scope stays clean, while low-level code can import
+wrapping, clamping, and nullable checked arithmetic directly from `std/math`.
+
+feat:
+- add std/math wrap, clamp, safe (6ef53fd)
+
+test:
+- migrate overflow tests to std/math (8998cdf)
+
 ## v0.6.0
 
 Milestone 6 (low-level programming) begins with explicit integer overflow
