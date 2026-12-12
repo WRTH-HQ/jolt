@@ -1,0 +1,236 @@
+import { Pointer, sizeOf } from "std/mem";
+import { free, memcpy, rawAlloc, rawAllocZeroed, rawRealloc } from "./libc.jt";
+import { memoryFreed, memoryMade } from "./memory.jt";
+import { JoltString, joltStringNew, joltStringNull } from "./string.jt";
+import {
+  KIND_ABORT,
+  RUN_ENDED,
+  STATE_DONE,
+  TASK_CODE,
+  TaskHeader,
+  alignUp16,
+  finishedInLocked,
+  jolt_task_free,
+  jolt_task_room,
+  runtimeTask,
+  schedulerLock,
+  schedulerUnlock,
+  taskHeaderPtr,
+} from "./taskCore.jt";
+
+@layout("C")
+type AbortState = {
+  count: usize;
+  aborted: u8;
+  hasReason: u8;
+  pad0: u16;
+  pad1: u32;
+  reasonPtr: Pointer<u8>;
+  reasonLen: usize;
+  waiters: Pointer<Pointer<u8>>;
+  waitersLen: usize;
+  waitersCap: usize;
+};
+
+@layout("C")
+type AbortMeta = {
+  state: Pointer<AbortState>;
+};
+
+function abortMetaPtr(task: Pointer<u8>): Pointer<AbortMeta> {
+  const offset = (unsafe taskHeaderPtr(task).read()).due as usize;
+  return unsafe task.add(offset).cast<AbortMeta>();
+}
+
+@extern("C")
+export function jolt_abort_new(): usize {
+  memoryMade();
+  const raw = rawAllocZeroed(sizeOf<AbortState>());
+  const st = unsafe raw.cast<AbortState>();
+  unsafe {
+    let v = st.read();
+    v.count = 1;
+    st.write(v);
+  }
+  return raw.address();
+}
+
+@extern("C")
+export function jolt_abort_retain(handle: usize): usize {
+  if (handle !== 0) {
+    schedulerLock();
+    unsafe {
+      const st = Pointer.fromAddress<AbortState>(handle);
+      let v = st.read();
+      v.count += 1;
+      st.write(v);
+    }
+    schedulerUnlock();
+  }
+  return handle;
+}
+
+@extern("C")
+export function jolt_abort_release(handle: usize): void {
+  if (handle === 0) {
+    return;
+  }
+  schedulerLock();
+  const st = unsafe Pointer.fromAddress<AbortState>(handle);
+  let isLast = false;
+  unsafe {
+    let v = st.read();
+    v.count -= 1;
+    isLast = v.count === 0;
+    st.write(v);
+  }
+  schedulerUnlock();
+  if (!isLast) {
+    return;
+  }
+  unsafe {
+    const v = st.read();
+    if (!v.reasonPtr.isNull()) {
+      free(v.reasonPtr);
+    }
+    if (!v.waiters.isNull()) {
+      free(v.waiters.cast<u8>());
+    }
+    free(st.cast<u8>());
+  }
+  memoryFreed();
+}
+
+@extern("C")
+export function jolt_abort_trigger(handle: usize, reason: Pointer<u8>, length: usize): void {
+  if (handle === 0) {
+    return;
+  }
+  const copy = rawAlloc(length === 0 ? 1 : length);
+  if (length > 0) {
+    unsafe memcpy(copy, reason, length);
+  }
+  schedulerLock();
+  const st = unsafe Pointer.fromAddress<AbortState>(handle);
+  unsafe {
+    let v = st.read();
+    if (v.aborted !== 0) {
+      schedulerUnlock();
+      free(copy);
+      return;
+    }
+    v.aborted = 1;
+    v.hasReason = 1;
+    v.reasonPtr = copy;
+    v.reasonLen = length;
+    const count = v.waitersLen;
+    const list = v.waiters;
+    v.waitersLen = 0;
+    st.write(v);
+    for (let i: usize = 0; i < count; i += 1) {
+      const waiter = list.add(i).read();
+      finishedInLocked(waiter);
+    }
+  }
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_abort_aborted(handle: usize): u8 {
+  if (handle === 0) {
+    return 0;
+  }
+  schedulerLock();
+  const ab = (unsafe Pointer.fromAddress<AbortState>(handle).read()).aborted;
+  schedulerUnlock();
+  return ab;
+}
+
+@extern("C")
+export function jolt_abort_reason(handle: usize, out: Pointer<JoltString>): void {
+  if (handle === 0) {
+    unsafe out.write(joltStringNull());
+    return;
+  }
+  schedulerLock();
+  const v = unsafe Pointer.fromAddress<AbortState>(handle).read();
+  const text = v.hasReason !== 0 ? joltStringNew(v.reasonPtr, v.reasonLen) : joltStringNull();
+  schedulerUnlock();
+  unsafe out.write(text);
+}
+
+@extern("C")
+export function jolt_abort_wait(handle: usize): Pointer<u8> {
+  const metaAt = alignUp16(TASK_CODE + sizeOf<TaskHeader>());
+  const task = jolt_task_room(metaAt + sizeOf<AbortMeta>());
+  runtimeTask(task, KIND_ABORT, metaAt as u64);
+  unsafe {
+    task.add(metaAt).cast<AbortMeta>().write({ state: Pointer.null<AbortState>() });
+  }
+  if (handle === 0) {
+    unsafe {
+      const h = taskHeaderPtr(task);
+      let hv = h.read();
+      hv.state = STATE_DONE;
+      h.write(hv);
+    }
+    return task;
+  }
+  const st = unsafe Pointer.fromAddress<AbortState>(handle);
+  schedulerLock();
+  unsafe {
+    let v = st.read();
+    if (v.aborted !== 0) {
+      const h = taskHeaderPtr(task);
+      let hv = h.read();
+      hv.state = STATE_DONE;
+      h.write(hv);
+    } else {
+      v.count += 1;
+      abortMetaPtr(task).write({ state: st });
+      if (v.waitersLen >= v.waitersCap) {
+        const nextCap: usize = v.waitersCap === 0 ? 8 : v.waitersCap * 2;
+        const bytes = nextCap * sizeOf<Pointer<u8>>();
+        v.waiters = v.waiters.isNull()
+          ? rawAlloc(bytes).cast<Pointer<u8>>()
+          : rawRealloc(v.waiters.cast<u8>(), bytes).cast<Pointer<u8>>();
+        v.waitersCap = nextCap;
+      }
+      v.waiters.add(v.waitersLen).write(task);
+      v.waitersLen += 1;
+      st.write(v);
+    }
+  }
+  schedulerUnlock();
+  return task;
+}
+
+export function abortReleaseTask(task: Pointer<u8>): void {
+  const st = (unsafe abortMetaPtr(task).read()).state;
+  schedulerLock();
+  unsafe {
+    const h = taskHeaderPtr(task);
+    let hv = h.read();
+    hv.waiter = Pointer.null<u8>();
+    hv.run = RUN_ENDED;
+    h.write(hv);
+    if (!st.isNull()) {
+      let v = st.read();
+      let w: usize = 0;
+      for (let i: usize = 0; i < v.waitersLen; i += 1) {
+        const cur = v.waiters.add(i).read();
+        if (cur.address() !== task.address()) {
+          v.waiters.add(w).write(cur);
+          w += 1;
+        }
+      }
+      v.waitersLen = w;
+      st.write(v);
+    }
+  }
+  schedulerUnlock();
+  if (!st.isNull()) {
+    jolt_abort_release(st.address());
+  }
+  jolt_task_free(task);
+}

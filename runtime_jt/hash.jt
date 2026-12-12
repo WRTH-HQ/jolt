@@ -1,0 +1,55 @@
+import { wrap } from "std/math";
+import { Pointer } from "std/mem";
+import { f64ToBits, isNanF64 } from "./libc.jt";
+
+function mix(bits: u64): u64 {
+  let b = wrap.mul(bits ^ (bits >> 30), 0xbf58_476d_1ce4_e5b9);
+  b = wrap.mul(b ^ (b >> 27), 0x94d0_49bb_1331_11eb);
+  return b ^ (b >> 31);
+}
+
+@extern("C")
+export function jolt_hash_integer(value: u64): u64 {
+  return mix(value);
+}
+
+@extern("C")
+export function jolt_hash_number(value: f64): u64 {
+  if (value === 0.0) {
+    return mix(0);
+  }
+  if (isNanF64(value)) {
+    return mix(0x7ff8_0000_0000_0000);
+  }
+  return mix(f64ToBits(value));
+}
+
+@extern("C")
+export function jolt_hash_string(start: Pointer<u8>, length: usize): u64 {
+  let hash: u64 = length as u64;
+  let offset: usize = 0;
+  while (offset + 8 <= length) {
+    let word: u64 = 0;
+    for (let i: usize = 0; i < 8; i += 1) {
+      const byte: u64 = (unsafe start[offset + i]) as u64;
+      word = word | (byte << ((i * 8) as u64));
+    }
+    hash = mix(hash ^ word);
+    offset += 8;
+  }
+  let last: u64 = 0;
+  let shift: u64 = 0;
+  while (offset < length) {
+    const byte: u64 = (unsafe start[offset]) as u64;
+    last = last | (byte << shift);
+    shift += 8;
+    offset += 1;
+  }
+  return mix(hash ^ last);
+}
+
+@extern("C")
+export function jolt_hash_both(first: u64, second: u64): u64 {
+  const rotated: u64 = (first << 23) | (first >> 41);
+  return mix(rotated ^ second ^ 0x9e37_79b9_7f4a_7c15);
+}

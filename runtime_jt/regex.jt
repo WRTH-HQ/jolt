@@ -1,0 +1,1391 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { ByteBuf, bufFree, bufNew, bufPushByte, bufPushBytes, bufPushLit } from "./byteBuf.jt";
+import {
+  free,
+  pthread_getspecific,
+  pthread_key_create,
+  pthread_setspecific,
+  rawAlloc,
+  rawAllocZeroed,
+  rawRealloc,
+} from "./libc.jt";
+import { memoryFreed, memoryMade } from "./memory.jt";
+import { JoltString, joltStringCheckLive, joltStringNew, jolt_string_release } from "./string.jt";
+
+// NFA instruction opcodes
+const OP_CHAR: u8 = 1;
+const OP_ANY: u8 = 2;
+const OP_CLASS: u8 = 3;
+const OP_SPLIT: u8 = 4;
+const OP_JUMP: u8 = 5;
+const OP_SAVE: u8 = 6;
+const OP_START: u8 = 7;
+const OP_END: u8 = 8;
+const OP_WORD_BOUND: u8 = 9;
+const OP_NOT_WORD_BOUND: u8 = 10;
+const OP_MATCH: u8 = 11;
+
+const MAX_GROUPS: usize = 16;
+const MAX_SLOTS: usize = 32;
+const NO_POS: usize = 0xffff_ffff_ffff_ffff;
+
+@layout("C")
+type CharRange = {
+  lo: u32;
+  hi: u32;
+};
+
+@layout("C")
+type CharClass = {
+  negated: u8;
+  pad0: u8;
+  pad1: u8;
+  pad2: u8;
+  pad3: u32;
+  ranges: Pointer<CharRange>;
+  len: usize;
+  cap: usize;
+};
+
+@layout("C")
+type Inst = {
+  op: u8;
+  pad0: u8;
+  pad1: u8;
+  pad2: u8;
+  arg: u32;
+  a: usize;
+  b: usize;
+};
+
+@layout("C")
+type CompiledRegex = {
+  insts: Pointer<Inst>;
+  instLen: usize;
+  instCap: usize;
+  classes: Pointer<CharClass>;
+  classLen: usize;
+  classCap: usize;
+  groupCount: usize;
+};
+
+@layout("C")
+type RegexTls = {
+  err: ByteBuf;
+};
+
+const REGEX_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
+const REGEX_KEY_VAL: Atomic<u32> = new Atomic<u32>(0);
+
+function getRegexKey(): u32 {
+  const st = REGEX_KEY_STATE.load();
+  if (st === 2) {
+    return REGEX_KEY_VAL.load();
+  }
+  if (REGEX_KEY_STATE.compareExchange(0, 1)) {
+    let key: u32 = 0;
+    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    REGEX_KEY_VAL.store(key);
+    REGEX_KEY_STATE.store(2);
+    return key;
+  }
+  while (REGEX_KEY_STATE.load() !== 2) {}
+  return REGEX_KEY_VAL.load();
+}
+
+function getRegexTls(): Pointer<RegexTls> {
+  const key = getRegexKey();
+  const existing = unsafe pthread_getspecific(key);
+  if (existing !== null) {
+    return unsafe existing.cast<RegexTls>();
+  }
+  const block = rawAllocZeroed(sizeOf<RegexTls>());
+  const _rc = unsafe pthread_setspecific(key, block);
+  return unsafe block.cast<RegexTls>();
+}
+
+function regexFail(msg: string): void {
+  const tls = getRegexTls();
+  unsafe {
+    let st = tls.read();
+    st.err.len = 0;
+    bufPushLit(Pointer.of(st.err), msg);
+    tls.write(st);
+  }
+}
+
+function regexEmit(re: Pointer<CompiledRegex>, inst: Inst): usize {
+  unsafe {
+    let r = re.read();
+    if (r.instLen >= r.instCap) {
+      const nextCap: usize = r.instCap === 0 ? 32 : r.instCap * 2;
+      const bytes = nextCap * sizeOf<Inst>();
+      r.insts = r.insts.isNull()
+        ? rawAlloc(bytes).cast<Inst>()
+        : rawRealloc(r.insts.cast<u8>(), bytes).cast<Inst>();
+      r.instCap = nextCap;
+    }
+    const idx = r.instLen;
+    r.insts.add(idx).write(inst);
+    r.instLen += 1;
+    re.write(r);
+    return idx;
+  }
+}
+
+function regexAddClass(re: Pointer<CompiledRegex>, cls: CharClass): usize {
+  unsafe {
+    let r = re.read();
+    if (r.classLen >= r.classCap) {
+      const nextCap: usize = r.classCap === 0 ? 8 : r.classCap * 2;
+      const bytes = nextCap * sizeOf<CharClass>();
+      r.classes = r.classes.isNull()
+        ? rawAlloc(bytes).cast<CharClass>()
+        : rawRealloc(r.classes.cast<u8>(), bytes).cast<CharClass>();
+      r.classCap = nextCap;
+    }
+    const idx = r.classLen;
+    r.classes.add(idx).write(cls);
+    r.classLen += 1;
+    re.write(r);
+    return idx;
+  }
+}
+
+function classPushRange(cls: Pointer<CharClass>, lo: u32, hi: u32): void {
+  unsafe {
+    let c = cls.read();
+    if (c.len >= c.cap) {
+      const nextCap: usize = c.cap === 0 ? 8 : c.cap * 2;
+      const bytes = nextCap * sizeOf<CharRange>();
+      c.ranges = c.ranges.isNull()
+        ? rawAlloc(bytes).cast<CharRange>()
+        : rawRealloc(c.ranges.cast<u8>(), bytes).cast<CharRange>();
+      c.cap = nextCap;
+    }
+    c.ranges.add(c.len).write({ lo, hi });
+    c.len += 1;
+    cls.write(c);
+  }
+}
+
+function classAddEscape(cls: Pointer<CharClass>, ch: u32): boolean {
+  if (ch === 100) {
+    classPushRange(cls, 48, 57);
+    return true;
+  }
+  if (ch === 119) {
+    classPushRange(cls, 48, 57);
+    classPushRange(cls, 65, 90);
+    classPushRange(cls, 95, 95);
+    classPushRange(cls, 97, 122);
+    return true;
+  }
+  if (ch === 115) {
+    classPushRange(cls, 9, 13);
+    classPushRange(cls, 32, 32);
+    return true;
+  }
+  return false;
+}
+
+@layout("C")
+type Parser = {
+  pat: Pointer<u8>;
+  len: usize;
+  pos: usize;
+  re: Pointer<CompiledRegex>;
+  failed: u8;
+  pad0: u8;
+  pad1: u8;
+  pad2: u8;
+  pad3: u32;
+};
+
+function decodeNextCp(ptr: Pointer<u8>, len: usize, pos: Pointer<usize>): u32 {
+  const p = unsafe pos.read();
+  const b0 = unsafe ptr[p];
+  if ((b0 & 0x80) === 0) {
+    unsafe pos.write(p + 1);
+    return b0 as u32;
+  }
+  if ((b0 & 0xe0) === 0xc0 && p + 1 < len) {
+    const b1 = unsafe ptr[p + 1];
+    unsafe pos.write(p + 2);
+    return (((b0 & 0x1f) as u32) << 6) | ((b1 & 0x3f) as u32);
+  }
+  if ((b0 & 0xf0) === 0xe0 && p + 2 < len) {
+    const b1 = unsafe ptr[p + 1];
+    const b2 = unsafe ptr[p + 2];
+    unsafe pos.write(p + 3);
+    return (((b0 & 0x0f) as u32) << 12) | (((b1 & 0x3f) as u32) << 6) | ((b2 & 0x3f) as u32);
+  }
+  if (p + 3 < len) {
+    const b1 = unsafe ptr[p + 1];
+    const b2 = unsafe ptr[p + 2];
+    const b3 = unsafe ptr[p + 3];
+    unsafe pos.write(p + 4);
+    return (
+      (((b0 & 0x07) as u32) << 18) |
+      (((b1 & 0x3f) as u32) << 12) |
+      (((b2 & 0x3f) as u32) << 6) |
+      ((b3 & 0x3f) as u32)
+    );
+  }
+  unsafe pos.write(p + 1);
+  return b0 as u32;
+}
+
+function parseFail(p: Pointer<Parser>, msg: string): void {
+  unsafe {
+    let st = p.read();
+    if (st.failed === 0) {
+      st.failed = 1;
+      p.write(st);
+      regexFail(msg);
+    }
+  }
+}
+
+function parseEscapeChar(p: Pointer<Parser>): u32 {
+  let st = unsafe p.read();
+  if (st.pos >= st.len) {
+    parseFail(p, "trailing backslash in regex");
+    return 0;
+  }
+  let pos = st.pos;
+  const ch = decodeNextCp(st.pat, st.len, Pointer.of(pos));
+  st.pos = pos;
+  unsafe p.write(st);
+  if (ch === 110) {
+    return 10;
+  }
+  if (ch === 114) {
+    return 13;
+  }
+  if (ch === 116) {
+    return 9;
+  }
+  return ch;
+}
+
+function parseCharClass(p: Pointer<Parser>): void {
+  let st = unsafe p.read();
+  st.pos += 1;
+  let cls: CharClass = {
+    negated: 0,
+    pad0: 0,
+    pad1: 0,
+    pad2: 0,
+    pad3: 0,
+    ranges: Pointer.null<CharRange>(),
+    len: 0,
+    cap: 0,
+  };
+  if (st.pos < st.len && (unsafe st.pat[st.pos]) === 94) {
+    cls.negated = 1;
+    st.pos += 1;
+  }
+  unsafe p.write(st);
+  let first = true;
+  while (true) {
+    st = unsafe p.read();
+    if (st.pos >= st.len) {
+      if (!cls.ranges.isNull()) {
+        unsafe free(cls.ranges.cast<u8>());
+      }
+      parseFail(p, "unclosed character class `[`");
+      return;
+    }
+    const b = unsafe st.pat[st.pos];
+    if (b === 93 && !first) {
+      st.pos += 1;
+      unsafe p.write(st);
+      const id = regexAddClass(st.re, cls);
+      const _i = regexEmit(st.re, { op: OP_CLASS, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: id, b: 0 });
+      return;
+    }
+    first = false;
+    let lo: u32 = 0;
+    let isShorthand = false;
+    if (b === 92) {
+      st.pos += 1;
+      unsafe p.write(st);
+      st = unsafe p.read();
+      if (st.pos < st.len) {
+        const nextB = unsafe st.pat[st.pos];
+        if (nextB === 100 || nextB === 119 || nextB === 115) {
+          st.pos += 1;
+          unsafe p.write(st);
+          const _ok = classAddEscape(Pointer.of(cls), nextB as u32);
+          isShorthand = true;
+        }
+      }
+      if (!isShorthand) {
+        lo = parseEscapeChar(p);
+        if ((unsafe p.read()).failed !== 0) {
+          if (!cls.ranges.isNull()) {
+            unsafe free(cls.ranges.cast<u8>());
+          }
+          return;
+        }
+      }
+    } else {
+      let pos = st.pos;
+      lo = decodeNextCp(st.pat, st.len, Pointer.of(pos));
+      st.pos = pos;
+      unsafe p.write(st);
+    }
+    if (isShorthand) {
+      continue;
+    }
+    st = unsafe p.read();
+    if (st.pos + 1 < st.len && (unsafe st.pat[st.pos]) === 45 && (unsafe st.pat[st.pos + 1]) !== 93) {
+      st.pos += 1;
+      unsafe p.write(st);
+      st = unsafe p.read();
+      let hi: u32 = 0;
+      if ((unsafe st.pat[st.pos]) === 92) {
+        st.pos += 1;
+        unsafe p.write(st);
+        hi = parseEscapeChar(p);
+      } else {
+        let pos = st.pos;
+        hi = decodeNextCp(st.pat, st.len, Pointer.of(pos));
+        st.pos = pos;
+        unsafe p.write(st);
+      }
+      if (hi < lo) {
+        if (!cls.ranges.isNull()) {
+          unsafe free(cls.ranges.cast<u8>());
+        }
+        parseFail(p, "invalid character class range");
+        return;
+      }
+      classPushRange(Pointer.of(cls), lo, hi);
+    } else {
+      classPushRange(Pointer.of(cls), lo, lo);
+    }
+  }
+}
+
+function makeShorthandClass(re: Pointer<CompiledRegex>, ch: u32, negated: u8): void {
+  let cls: CharClass = {
+    negated,
+    pad0: 0,
+    pad1: 0,
+    pad2: 0,
+    pad3: 0,
+    ranges: Pointer.null<CharRange>(),
+    len: 0,
+    cap: 0,
+  };
+  const _ok = classAddEscape(Pointer.of(cls), ch);
+  const id = regexAddClass(re, cls);
+  const _i = regexEmit(re, { op: OP_CLASS, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: id, b: 0 });
+}
+
+function shiftInsts(re: Pointer<CompiledRegex>, startIdx: usize, delta: usize): void {
+  unsafe {
+    const r = re.read();
+    for (let i = startIdx; i < r.instLen; i += 1) {
+      let inst = r.insts.add(i).read();
+      if (inst.op === OP_SPLIT) {
+        inst.a += delta;
+        inst.b += delta;
+        r.insts.add(i).write(inst);
+      } else if (inst.op === OP_JUMP) {
+        inst.a += delta;
+        r.insts.add(i).write(inst);
+      }
+    }
+  }
+}
+
+function insertInstAt(re: Pointer<CompiledRegex>, at: usize, inst: Inst): void {
+  const _dummy = regexEmit(re, inst);
+  unsafe {
+    const r = re.read();
+    let i = r.instLen - 1;
+    while (i > at) {
+      r.insts.add(i).write(r.insts.add(i - 1).read());
+      i -= 1;
+    }
+    r.insts.add(at).write(inst);
+  }
+  shiftInsts(re, at + 1, 1);
+}
+
+function cloneInstRange(re: Pointer<CompiledRegex>, from: usize, to: usize): void {
+  const base = (unsafe re.read()).instLen;
+  const delta = base - from;
+  for (let i = from; i < to; i += 1) {
+    let inst = unsafe (re.read()).insts.add(i).read();
+    if (inst.op === OP_SPLIT) {
+      inst.a += delta;
+      inst.b += delta;
+    } else if (inst.op === OP_JUMP) {
+      inst.a += delta;
+    }
+    const _idx = regexEmit(re, inst);
+  }
+}
+
+function parseAtom(p: Pointer<Parser>): boolean {
+  let st = unsafe p.read();
+  if (st.pos >= st.len) {
+    return false;
+  }
+  const b = unsafe st.pat[st.pos];
+  if (b === 124 || b === 41) {
+    return false;
+  }
+  if (b === 42 || b === 43 || b === 63) {
+    parseFail(p, "quantifier has nothing to repeat");
+    return false;
+  }
+  if (b === 94) {
+    st.pos += 1;
+    unsafe p.write(st);
+    const _i = regexEmit(st.re, { op: OP_START, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+    return true;
+  }
+  if (b === 36) {
+    st.pos += 1;
+    unsafe p.write(st);
+    const _i = regexEmit(st.re, { op: OP_END, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+    return true;
+  }
+  if (b === 46) {
+    st.pos += 1;
+    unsafe p.write(st);
+    const _i = regexEmit(st.re, { op: OP_ANY, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+    return true;
+  }
+  if (b === 91) {
+    parseCharClass(p);
+    return (unsafe p.read()).failed === 0;
+  }
+  if (b === 40) {
+    st.pos += 1;
+    let nonCapturing = false;
+    if (st.pos + 1 < st.len && (unsafe st.pat[st.pos]) === 63 && (unsafe st.pat[st.pos + 1]) === 58) {
+      nonCapturing = true;
+      st.pos += 2;
+    }
+    unsafe p.write(st);
+    let groupId: usize = 0;
+    if (!nonCapturing) {
+      unsafe {
+        let r = st.re.read();
+        if (r.groupCount + 1 < MAX_GROUPS) {
+          r.groupCount += 1;
+          groupId = r.groupCount;
+          st.re.write(r);
+        }
+      }
+      if (groupId > 0) {
+        const _s = regexEmit(st.re, {
+          op: OP_SAVE,
+          pad0: 0,
+          pad1: 0,
+          pad2: 0,
+          arg: (groupId * 2) as u32,
+          a: 0,
+          b: 0,
+        });
+      }
+    }
+    parseAlt(p);
+    if ((unsafe p.read()).failed !== 0) {
+      return false;
+    }
+    st = unsafe p.read();
+    if (st.pos >= st.len || (unsafe st.pat[st.pos]) !== 41) {
+      parseFail(p, "unclosed group `(`");
+      return false;
+    }
+    st.pos += 1;
+    unsafe p.write(st);
+    if (groupId > 0) {
+      const _e = regexEmit(st.re, {
+        op: OP_SAVE,
+        pad0: 0,
+        pad1: 0,
+        pad2: 0,
+        arg: (groupId * 2 + 1) as u32,
+        a: 0,
+        b: 0,
+      });
+    }
+    return true;
+  }
+  if (b === 92) {
+    st.pos += 1;
+    unsafe p.write(st);
+    st = unsafe p.read();
+    if (st.pos >= st.len) {
+      parseFail(p, "trailing backslash in regex");
+      return false;
+    }
+    const next = unsafe st.pat[st.pos];
+    if (next === 100 || next === 119 || next === 115) {
+      st.pos += 1;
+      unsafe p.write(st);
+      makeShorthandClass(st.re, next as u32, 0);
+      return true;
+    }
+    if (next === 68 || next === 87 || next === 83) {
+      st.pos += 1;
+      unsafe p.write(st);
+      makeShorthandClass(st.re, (next + 32) as u32, 1);
+      return true;
+    }
+    if (next === 98) {
+      st.pos += 1;
+      unsafe p.write(st);
+      const _i = regexEmit(st.re, { op: OP_WORD_BOUND, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+      return true;
+    }
+    if (next === 66) {
+      st.pos += 1;
+      unsafe p.write(st);
+      const _i = regexEmit(st.re, { op: OP_NOT_WORD_BOUND, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+      return true;
+    }
+    const ch = parseEscapeChar(p);
+    const _i = regexEmit(st.re, { op: OP_CHAR, pad0: 0, pad1: 0, pad2: 0, arg: ch, a: 0, b: 0 });
+    return (unsafe p.read()).failed === 0;
+  }
+  let pos = st.pos;
+  const cp = decodeNextCp(st.pat, st.len, Pointer.of(pos));
+  st.pos = pos;
+  unsafe p.write(st);
+  const _i = regexEmit(st.re, { op: OP_CHAR, pad0: 0, pad1: 0, pad2: 0, arg: cp, a: 0, b: 0 });
+  return true;
+}
+
+function parsePiece(p: Pointer<Parser>): boolean {
+  const re = (unsafe p.read()).re;
+  const atomStart = (unsafe re.read()).instLen;
+  if (!parseAtom(p)) {
+    return false;
+  }
+  const atomEnd = (unsafe re.read()).instLen;
+  let st = unsafe p.read();
+  if (st.pos >= st.len) {
+    return true;
+  }
+  const q = unsafe st.pat[st.pos];
+  if (q === 42 || q === 43 || q === 63) {
+    st.pos += 1;
+    let lazy = false;
+    if (st.pos < st.len && (unsafe st.pat[st.pos]) === 63) {
+      lazy = true;
+      st.pos += 1;
+    }
+    unsafe p.write(st);
+    if (q === 63) {
+      const after = atomEnd + 1;
+      const a = lazy ? after : atomStart + 1;
+      const b = lazy ? atomStart + 1 : after;
+      insertInstAt(re, atomStart, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a, b });
+    } else if (q === 42) {
+      const after = atomEnd + 2;
+      const a = lazy ? after : atomStart + 1;
+      const b = lazy ? atomStart + 1 : after;
+      insertInstAt(re, atomStart, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a, b });
+      const _j = regexEmit(re, { op: OP_JUMP, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: atomStart, b: 0 });
+    } else {
+      const after = atomEnd + 1;
+      const a = lazy ? after : atomStart;
+      const b = lazy ? atomStart : after;
+      const _s = regexEmit(re, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a, b });
+    }
+    return true;
+  }
+  if (q === 123) {
+    // {m}, {m,}, {m,n}
+    let scan = st.pos + 1;
+    let minVal: usize = 0;
+    let minDigits: usize = 0;
+    while (scan < st.len && (unsafe st.pat[scan]) >= 48 && (unsafe st.pat[scan]) <= 57) {
+      minVal = minVal * 10 + (((unsafe st.pat[scan]) - 48) as usize);
+      minDigits += 1;
+      scan += 1;
+    }
+    if (minDigits > 0 && scan < st.len) {
+      let hasComma = false;
+      let hasMax = false;
+      let maxVal: usize = minVal;
+      if ((unsafe st.pat[scan]) === 44) {
+        hasComma = true;
+        scan += 1;
+        let maxDigits: usize = 0;
+        let mv: usize = 0;
+        while (scan < st.len && (unsafe st.pat[scan]) >= 48 && (unsafe st.pat[scan]) <= 57) {
+          mv = mv * 10 + (((unsafe st.pat[scan]) - 48) as usize);
+          maxDigits += 1;
+          scan += 1;
+        }
+        if (maxDigits > 0) {
+          hasMax = true;
+          maxVal = mv;
+        }
+      }
+      if (scan < st.len && (unsafe st.pat[scan]) === 125) {
+        st.pos = scan + 1;
+        let lazy = false;
+        if (st.pos < st.len && (unsafe st.pat[st.pos]) === 63) {
+          lazy = true;
+          st.pos += 1;
+        }
+        unsafe p.write(st);
+        if (hasComma && hasMax && maxVal < minVal) {
+          parseFail(p, "invalid repetition range");
+          return false;
+        }
+        if (minVal === 0 && !hasComma) {
+          unsafe {
+            let r = re.read();
+            r.instLen = atomStart;
+            re.write(r);
+          }
+          return true;
+        }
+        // Keep 1 copy already emitted when minVal >= 1, else rewrite.
+        if (minVal === 0) {
+          if (!hasMax) {
+            // {0,} == *
+            const after = atomEnd + 2;
+            const a = lazy ? after : atomStart + 1;
+            const b = lazy ? atomStart + 1 : after;
+            insertInstAt(re, atomStart, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a, b });
+            const _j = regexEmit(re, { op: OP_JUMP, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: atomStart, b: 0 });
+            return true;
+          }
+          // {0,maxVal}: emit maxVal optional copies.
+          const afterFirst = atomEnd + 1;
+          const a = lazy ? afterFirst : atomStart + 1;
+          const b = lazy ? atomStart + 1 : afterFirst;
+          insertInstAt(re, atomStart, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a, b });
+          const copyStart = atomStart + 1;
+          const copyEnd = atomEnd + 1;
+          for (let k: usize = 1; k < maxVal; k += 1) {
+            const curStart = (unsafe re.read()).instLen;
+            const _sp = regexEmit(re, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+            cloneInstRange(re, copyStart, copyEnd);
+            const curEnd = (unsafe re.read()).instLen;
+            const sa = lazy ? curEnd : curStart + 1;
+            const sb = lazy ? curStart + 1 : curEnd;
+            unsafe (re.read()).insts.add(curStart).write({ op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: sa, b: sb });
+          }
+          return true;
+        }
+        // minVal >= 1: emit minVal - 1 required clones
+        for (let k: usize = 1; k < minVal; k += 1) {
+          cloneInstRange(re, atomStart, atomEnd);
+        }
+        if (hasComma && !hasMax) {
+          // {minVal,}: add optional loop at end
+          const loopStart = (unsafe re.read()).instLen;
+          const _sp = regexEmit(re, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+          cloneInstRange(re, atomStart, atomEnd);
+          const _jmp = regexEmit(re, { op: OP_JUMP, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: loopStart, b: 0 });
+          const after = (unsafe re.read()).instLen;
+          const sa = lazy ? after : loopStart + 1;
+          const sb = lazy ? loopStart + 1 : after;
+          unsafe (re.read()).insts.add(loopStart).write({ op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: sa, b: sb });
+        } else if (hasComma && hasMax) {
+          const extra = maxVal - minVal;
+          for (let k: usize = 0; k < extra; k += 1) {
+            const curStart = (unsafe re.read()).instLen;
+            const _sp = regexEmit(re, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+            cloneInstRange(re, atomStart, atomEnd);
+            const curEnd = (unsafe re.read()).instLen;
+            const sa = lazy ? curEnd : curStart + 1;
+            const sb = lazy ? curStart + 1 : curEnd;
+            unsafe (re.read()).insts.add(curStart).write({ op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: sa, b: sb });
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
+function parseSeq(p: Pointer<Parser>): void {
+  while ((unsafe p.read()).failed === 0) {
+    if (!parsePiece(p)) {
+      break;
+    }
+  }
+}
+
+function parseAlt(p: Pointer<Parser>): void {
+  const re = (unsafe p.read()).re;
+  const firstStart = (unsafe re.read()).instLen;
+  parseSeq(p);
+  while ((unsafe p.read()).failed === 0) {
+    let st = unsafe p.read();
+    if (st.pos >= st.len || (unsafe st.pat[st.pos]) !== 124) {
+      break;
+    }
+    st.pos += 1;
+    unsafe p.write(st);
+    // Insert split before firstStart, jump after left branch.
+    insertInstAt(re, firstStart, { op: OP_SPLIT, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: firstStart + 1, b: 0 });
+    const jmpIdx = regexEmit(re, { op: OP_JUMP, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+    const rightStart = (unsafe re.read()).instLen;
+    unsafe {
+      let sp = (re.read()).insts.add(firstStart).read();
+      sp.b = rightStart;
+      (re.read()).insts.add(firstStart).write(sp);
+    }
+    parseSeq(p);
+    const afterRight = (unsafe re.read()).instLen;
+    unsafe {
+      let jmp = (re.read()).insts.add(jmpIdx).read();
+      jmp.a = afterRight;
+      (re.read()).insts.add(jmpIdx).write(jmp);
+    }
+  }
+}
+
+function isWordCp(cp: u32): boolean {
+  return (cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) || cp === 95;
+}
+
+function classMatches(re: Pointer<CompiledRegex>, classId: usize, cp: u32): boolean {
+  const cls = unsafe (re.read()).classes.add(classId).read();
+  let matched = false;
+  for (let i: usize = 0; i < cls.len; i += 1) {
+    const r = unsafe cls.ranges.add(i).read();
+    if (cp >= r.lo && cp <= r.hi) {
+      matched = true;
+      break;
+    }
+  }
+  return cls.negated !== 0 ? !matched : matched;
+}
+
+@layout("C")
+type Thread = {
+  pc: usize;
+  slots: Array<usize, 32>;
+};
+
+@layout("C")
+type ThreadList = {
+  items: Pointer<Thread>;
+  len: usize;
+  cap: usize;
+};
+
+function tlPush(tl: Pointer<ThreadList>, th: Thread): void {
+  unsafe {
+    let l = tl.read();
+    if (l.len >= l.cap) {
+      const nextCap: usize = l.cap === 0 ? 32 : l.cap * 2;
+      const bytes = nextCap * sizeOf<Thread>();
+      l.items = l.items.isNull()
+        ? rawAlloc(bytes).cast<Thread>()
+        : rawRealloc(l.items.cast<u8>(), bytes).cast<Thread>();
+      l.cap = nextCap;
+    }
+    l.items.add(l.len).write(th);
+    l.len += 1;
+    tl.write(l);
+  }
+}
+
+function addThread(
+  re: Pointer<CompiledRegex>,
+  list: Pointer<ThreadList>,
+  seen: Pointer<u32>,
+  gen: u32,
+  pc: usize,
+  slots: Pointer<usize>,
+  pos: usize,
+  input: Pointer<u8>,
+  inputLen: usize,
+  prevWord: boolean,
+  nextWord: boolean,
+): void {
+  const r = unsafe re.read();
+  if (pc >= r.instLen) {
+    return;
+  }
+  if ((unsafe seen[pc]) === gen) {
+    return;
+  }
+  unsafe {
+    seen[pc] = gen;
+  }
+  const inst = unsafe r.insts.add(pc).read();
+  if (inst.op === OP_JUMP) {
+    addThread(re, list, seen, gen, inst.a, slots, pos, input, inputLen, prevWord, nextWord);
+    return;
+  }
+  if (inst.op === OP_SPLIT) {
+    addThread(re, list, seen, gen, inst.a, slots, pos, input, inputLen, prevWord, nextWord);
+    addThread(re, list, seen, gen, inst.b, slots, pos, input, inputLen, prevWord, nextWord);
+    return;
+  }
+  if (inst.op === OP_SAVE) {
+    let nextSlots: Array<usize, 32> = Array.fill(NO_POS);
+    for (let i: usize = 0; i < MAX_SLOTS; i += 1) {
+      nextSlots[i] = unsafe slots[i];
+    }
+    const idx = inst.arg as usize;
+    if (idx < MAX_SLOTS) {
+      nextSlots[idx] = pos;
+    }
+    addThread(re, list, seen, gen, pc + 1, Pointer.of(nextSlots[0]), pos, input, inputLen, prevWord, nextWord);
+    return;
+  }
+  if (inst.op === OP_START) {
+    if (pos === 0) {
+      addThread(re, list, seen, gen, pc + 1, slots, pos, input, inputLen, prevWord, nextWord);
+    }
+    return;
+  }
+  if (inst.op === OP_END) {
+    if (pos === inputLen) {
+      addThread(re, list, seen, gen, pc + 1, slots, pos, input, inputLen, prevWord, nextWord);
+    }
+    return;
+  }
+  if (inst.op === OP_WORD_BOUND) {
+    if (prevWord !== nextWord) {
+      addThread(re, list, seen, gen, pc + 1, slots, pos, input, inputLen, prevWord, nextWord);
+    }
+    return;
+  }
+  if (inst.op === OP_NOT_WORD_BOUND) {
+    if (prevWord === nextWord) {
+      addThread(re, list, seen, gen, pc + 1, slots, pos, input, inputLen, prevWord, nextWord);
+    }
+    return;
+  }
+  let copied: Array<usize, 32> = Array.fill(NO_POS);
+  for (let i: usize = 0; i < MAX_SLOTS; i += 1) {
+    copied[i] = unsafe slots[i];
+  }
+  tlPush(list, { pc, slots: copied });
+}
+
+function runRegexFrom(
+  re: Pointer<CompiledRegex>,
+  input: Pointer<u8>,
+  inputLen: usize,
+  searchStart: usize,
+  outSlots: Pointer<usize>,
+): boolean {
+  const r = unsafe re.read();
+  const seen = unsafe rawAllocZeroed((r.instLen + 1) * 4).cast<u32>();
+  let gen: u32 = 1;
+  let cur: ThreadList = { items: Pointer.null<Thread>(), len: 0, cap: 0 };
+  let nxt: ThreadList = { items: Pointer.null<Thread>(), len: 0, cap: 0 };
+
+  let matched = false;
+  let best: Array<usize, 32> = Array.fill(NO_POS);
+
+  let pos: usize = searchStart;
+  let prevWord = false;
+  if (searchStart > 0) {
+    let p = searchStart - 1;
+    while (p > 0 && ((unsafe input[p]) & 0xc0) === 0x80) {
+      p -= 1;
+    }
+    let tmp = p;
+    prevWord = isWordCp(decodeNextCp(input, inputLen, Pointer.of(tmp)));
+  }
+
+  while (true) {
+    let nextPos = pos;
+    let cp: u32 = 0;
+    let hasChar = false;
+    let nextWord = false;
+    if (pos < inputLen) {
+      hasChar = true;
+      cp = decodeNextCp(input, inputLen, Pointer.of(nextPos));
+      nextWord = isWordCp(cp);
+    }
+
+    if (!matched) {
+      let initSlots: Array<usize, 32> = Array.fill(NO_POS);
+      initSlots[0] = pos;
+      addThread(
+        re,
+        Pointer.of(cur),
+        seen,
+        gen,
+        0,
+        Pointer.of(initSlots[0]),
+        pos,
+        input,
+        inputLen,
+        prevWord,
+        nextWord,
+      );
+    }
+
+    gen += 1;
+    nxt.len = 0;
+    for (let ti: usize = 0; ti < cur.len; ti += 1) {
+      const th = unsafe cur.items.add(ti).read();
+      const inst = unsafe r.insts.add(th.pc).read();
+      if (inst.op === OP_MATCH) {
+        for (let k: usize = 0; k < MAX_SLOTS; k += 1) {
+          best[k] = th.slots[k];
+        }
+        best[1] = pos;
+        matched = true;
+        // Leftmost-first priority: stop exploring lower-priority threads in this step.
+        break;
+      }
+      if (!hasChar) {
+        continue;
+      }
+      let ok = false;
+      if (inst.op === OP_CHAR) {
+        ok = inst.arg === cp;
+      } else if (inst.op === OP_ANY) {
+        ok = cp !== 10;
+      } else if (inst.op === OP_CLASS) {
+        ok = classMatches(re, inst.a, cp);
+      }
+      if (ok) {
+        let afterWord = false;
+        if (nextPos < inputLen) {
+          let p2 = nextPos;
+          afterWord = isWordCp(decodeNextCp(input, inputLen, Pointer.of(p2)));
+        }
+        const nextPc = th.pc + 1;
+        let slotCopy = th.slots;
+        addThread(
+          re,
+          Pointer.of(nxt),
+          seen,
+          gen,
+          nextPc,
+          Pointer.of(slotCopy[0]),
+          nextPos,
+          input,
+          inputLen,
+          nextWord,
+          afterWord,
+        );
+      }
+    }
+
+    const tmpItems = cur.items;
+    const tmpCap = cur.cap;
+    cur.items = nxt.items;
+    cur.len = nxt.len;
+    cur.cap = nxt.cap;
+    nxt.items = tmpItems;
+    nxt.len = 0;
+    nxt.cap = tmpCap;
+
+    if (!hasChar || (matched && cur.len === 0)) {
+      break;
+    }
+    prevWord = nextWord;
+    pos = nextPos;
+  }
+
+  if (!cur.items.isNull()) {
+    unsafe free(cur.items.cast<u8>());
+  }
+  if (!nxt.items.isNull()) {
+    unsafe free(nxt.items.cast<u8>());
+  }
+  unsafe free(seen.cast<u8>());
+
+  if (matched) {
+    for (let k: usize = 0; k < MAX_SLOTS; k += 1) {
+      unsafe {
+        outSlots[k] = best[k];
+      }
+    }
+  }
+  return matched;
+}
+
+@extern("C")
+export function jolt_regex_compile(pattern: Pointer<u8>, length: usize): usize {
+  joltStringCheckLive(pattern, length);
+  const re = unsafe rawAllocZeroed(sizeOf<CompiledRegex>()).cast<CompiledRegex>();
+  memoryMade();
+  let parser: Parser = {
+    pat: pattern,
+    len: length,
+    pos: 0,
+    re,
+    failed: 0,
+    pad0: 0,
+    pad1: 0,
+    pad2: 0,
+    pad3: 0,
+  };
+  parseAlt(Pointer.of(parser));
+  if (parser.failed === 0 && parser.pos < parser.len) {
+    parseFail(Pointer.of(parser), "unexpected `)` in regex");
+  }
+  if (parser.failed !== 0) {
+    jolt_regex_free(re.address());
+    return 0;
+  }
+  const _m = regexEmit(re, { op: OP_MATCH, pad0: 0, pad1: 0, pad2: 0, arg: 0, a: 0, b: 0 });
+  return re.address();
+}
+
+@extern("C")
+export function jolt_regex_free(handle: usize): void {
+  if (handle === 0) {
+    return;
+  }
+  unsafe {
+    const re = Pointer.fromAddress<CompiledRegex>(handle);
+    const r = re.read();
+    for (let i: usize = 0; i < r.classLen; i += 1) {
+      const cls = r.classes.add(i).read();
+      if (!cls.ranges.isNull()) {
+        free(cls.ranges.cast<u8>());
+      }
+    }
+    if (!r.classes.isNull()) {
+      free(r.classes.cast<u8>());
+    }
+    if (!r.insts.isNull()) {
+      free(r.insts.cast<u8>());
+    }
+    free(re.cast<u8>());
+  }
+  memoryFreed();
+}
+
+@extern("C")
+export function jolt_regex_error(out: Pointer<JoltString>): void {
+  const tls = getRegexTls();
+  const st = unsafe tls.read();
+  unsafe out.write(joltStringNew(st.err.data, st.err.len));
+}
+
+@extern("C")
+export function jolt_regex_test(handle: usize, input: Pointer<u8>, length: usize): u8 {
+  if (handle === 0) {
+    return 0;
+  }
+  joltStringCheckLive(input, length);
+  let slots: Array<usize, 32> = Array.fill(NO_POS);
+  return runRegexFrom(unsafe Pointer.fromAddress<CompiledRegex>(handle), input, length, 0, Pointer.of(slots[0]))
+    ? 1
+    : 0;
+}
+
+@layout("C")
+type MatchResult = {
+  text: JoltString;
+  start: usize;
+  end: usize;
+  groups: Pointer<JoltString>;
+  groupLen: usize;
+};
+
+@extern("C")
+export function jolt_regex_match(handle: usize, input: Pointer<u8>, length: usize): usize {
+  if (handle === 0) {
+    return 0;
+  }
+  joltStringCheckLive(input, length);
+  const re = unsafe Pointer.fromAddress<CompiledRegex>(handle);
+  let slots: Array<usize, 32> = Array.fill(NO_POS);
+  if (!runRegexFrom(re, input, length, 0, Pointer.of(slots[0]))) {
+    return 0;
+  }
+  const start = slots[0];
+  const end = slots[1];
+  const groupCount = (unsafe re.read()).groupCount;
+  let groups = Pointer.null<JoltString>();
+  if (groupCount > 0) {
+    groups = unsafe rawAlloc(groupCount * sizeOf<JoltString>()).cast<JoltString>();
+    for (let g: usize = 0; g < groupCount; g += 1) {
+      const gs = slots[(g + 1) * 2];
+      const ge = slots[(g + 1) * 2 + 1];
+      if (gs !== NO_POS && ge !== NO_POS && ge >= gs) {
+        unsafe groups.add(g).write(joltStringNew(input.add(gs), ge - gs));
+      } else {
+        unsafe groups.add(g).write(joltStringNew(Pointer.null<u8>(), 0));
+      }
+    }
+  }
+  const m = unsafe rawAlloc(sizeOf<MatchResult>()).cast<MatchResult>();
+  unsafe {
+    m.write({
+      text: joltStringNew(input.add(start), end - start),
+      start,
+      end,
+      groups,
+      groupLen: groupCount,
+    });
+  }
+  memoryMade();
+  return m.address();
+}
+
+@extern("C")
+export function jolt_regex_match_text(handle: usize, out: Pointer<JoltString>): void {
+  const ptr = unsafe Pointer.fromAddress<MatchResult>(handle);
+  unsafe out.write(copyJoltStringValue(ptr.cast<JoltString>()));
+}
+
+@extern("C")
+export function jolt_regex_match_start(handle: usize): f64 {
+  return (unsafe Pointer.fromAddress<MatchResult>(handle).read()).start as f64;
+}
+
+@extern("C")
+export function jolt_regex_match_end(handle: usize): f64 {
+  return (unsafe Pointer.fromAddress<MatchResult>(handle).read()).end as f64;
+}
+
+@extern("C")
+export function jolt_regex_match_group_count(handle: usize): f64 {
+  return (unsafe Pointer.fromAddress<MatchResult>(handle).read()).groupLen as f64;
+}
+
+function copyJoltStringValue(s: Pointer<JoltString>): JoltString {
+  const v = unsafe s.read();
+  if ((v.buffer.address() & 0x8000_0000_0000_0000) !== 0) {
+    const len = (v.buffer.address() >> 56) & 0x7f;
+    return joltStringNew(unsafe s.cast<u8>(), len);
+  }
+  return joltStringNew(v.start, v.length);
+}
+
+@extern("C")
+export function jolt_regex_match_group(handle: usize, index: f64, out: Pointer<JoltString>): void {
+  const m = unsafe Pointer.fromAddress<MatchResult>(handle).read();
+  const idx = index as usize;
+  if (idx >= m.groupLen) {
+    unsafe out.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  unsafe out.write(copyJoltStringValue(m.groups.add(idx)));
+}
+
+@extern("C")
+export function jolt_regex_match_free(handle: usize): void {
+  if (handle === 0) {
+    return;
+  }
+  unsafe {
+    const ptr = Pointer.fromAddress<MatchResult>(handle);
+    const m = ptr.read();
+    jolt_string_release(m.text.buffer);
+    for (let i: usize = 0; i < m.groupLen; i += 1) {
+      const g = m.groups.add(i).read();
+      jolt_string_release(g.buffer);
+    }
+    if (!m.groups.isNull()) {
+      free(m.groups.cast<u8>());
+    }
+    free(ptr.cast<u8>());
+  }
+  memoryFreed();
+}
+
+@layout("C")
+type FindAllResult = {
+  items: Pointer<JoltString>;
+  len: usize;
+  cap: usize;
+};
+
+@extern("C")
+export function jolt_regex_find_all_open(
+  handle: usize,
+  input: Pointer<u8>,
+  length: usize,
+): usize {
+  joltStringCheckLive(input, length);
+  const list = unsafe rawAllocZeroed(sizeOf<FindAllResult>()).cast<FindAllResult>();
+  if (handle !== 0) {
+    const re = unsafe Pointer.fromAddress<CompiledRegex>(handle);
+    let pos: usize = 0;
+    while (pos <= length) {
+      let slots: Array<usize, 32> = Array.fill(NO_POS);
+      if (!runRegexFrom(re, input, length, pos, Pointer.of(slots[0]))) {
+        break;
+      }
+      const start = slots[0];
+      const end = slots[1];
+      unsafe {
+        let l = list.read();
+        if (l.len >= l.cap) {
+          const nextCap: usize = l.cap === 0 ? 8 : l.cap * 2;
+          const bytes = nextCap * sizeOf<JoltString>();
+          l.items = l.items.isNull()
+            ? rawAlloc(bytes).cast<JoltString>()
+            : rawRealloc(l.items.cast<u8>(), bytes).cast<JoltString>();
+          l.cap = nextCap;
+        }
+        l.items.add(l.len).write(joltStringNew(input.add(start), end - start));
+        l.len += 1;
+        list.write(l);
+      }
+      if (end > pos) {
+        pos = end;
+      } else if (pos < length) {
+        let next = pos;
+        const _cp = decodeNextCp(input, length, Pointer.of(next));
+        pos = next;
+      } else {
+        break;
+      }
+    }
+  }
+  memoryMade();
+  return list.address();
+}
+
+@extern("C")
+export function jolt_regex_find_all_len(handle: usize): f64 {
+  return (unsafe Pointer.fromAddress<FindAllResult>(handle).read()).len as f64;
+}
+
+@extern("C")
+export function jolt_regex_find_all_get(
+  handle: usize,
+  index: f64,
+  out: Pointer<JoltString>,
+): void {
+  const l = unsafe Pointer.fromAddress<FindAllResult>(handle).read();
+  const idx = index as usize;
+  if (idx >= l.len) {
+    unsafe out.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  unsafe out.write(copyJoltStringValue(l.items.add(idx)));
+}
+
+@extern("C")
+export function jolt_regex_find_all_free(handle: usize): void {
+  if (handle === 0) {
+    return;
+  }
+  unsafe {
+    const ptr = Pointer.fromAddress<FindAllResult>(handle);
+    const l = ptr.read();
+    for (let i: usize = 0; i < l.len; i += 1) {
+      const s = l.items.add(i).read();
+      jolt_string_release(s.buffer);
+    }
+    if (!l.items.isNull()) {
+      free(l.items.cast<u8>());
+    }
+    free(ptr.cast<u8>());
+  }
+  memoryFreed();
+}
+
+function pushExpandedReplacement(
+  buf: Pointer<ByteBuf>,
+  repl: Pointer<u8>,
+  replLen: usize,
+  input: Pointer<u8>,
+  slots: Pointer<usize>,
+  slotCount: usize,
+): void {
+  let i: usize = 0;
+  while (i < replLen) {
+    const b = unsafe repl[i];
+    if (b === 36 && i + 1 < replLen) {
+      const nxt = unsafe repl[i + 1];
+      if (nxt === 36) {
+        bufPushByte(buf, 36);
+        i += 2;
+        continue;
+      }
+      if (nxt === 38) {
+        const s = unsafe slots.add(0).read();
+        const e = unsafe slots.add(1).read();
+        if (s !== NO_POS && e !== NO_POS && e >= s) {
+          bufPushBytes(buf, unsafe input.add(s), e - s);
+        }
+        i += 2;
+        continue;
+      }
+      if (nxt >= 48 && nxt <= 57) {
+        const idx = (nxt - 48) as usize;
+        if (idx * 2 + 1 < slotCount) {
+          const s = unsafe slots.add(idx * 2).read();
+          const e = unsafe slots.add(idx * 2 + 1).read();
+          if (s !== NO_POS && e !== NO_POS && e >= s) {
+            bufPushBytes(buf, unsafe input.add(s), e - s);
+          }
+        }
+        i += 2;
+        continue;
+      }
+    }
+    bufPushByte(buf, b);
+    i += 1;
+  }
+}
+
+@extern("C")
+export function jolt_regex_replace(
+  handle: usize,
+  input: Pointer<u8>,
+  inputLen: usize,
+  repl: Pointer<u8>,
+  replLen: usize,
+  all: u8,
+  out: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(input, inputLen);
+  joltStringCheckLive(repl, replLen);
+  if (handle === 0) {
+    unsafe out.write(joltStringNew(input, inputLen));
+    return;
+  }
+  const re = unsafe Pointer.fromAddress<CompiledRegex>(handle);
+  let buf = bufNew();
+  let lastEnd: usize = 0;
+  let pos: usize = 0;
+  while (pos <= inputLen) {
+    let slots: Array<usize, 32> = Array.fill(NO_POS);
+    if (!runRegexFrom(re, input, inputLen, pos, Pointer.of(slots[0]))) {
+      break;
+    }
+    const start = slots[0];
+    const end = slots[1];
+    bufPushBytes(Pointer.of(buf), unsafe input.add(lastEnd), start - lastEnd);
+    pushExpandedReplacement(Pointer.of(buf), repl, replLen, input, Pointer.of(slots[0]), 32);
+    lastEnd = end;
+    if (all === 0) {
+      break;
+    }
+    if (end > pos) {
+      pos = end;
+    } else if (pos < inputLen) {
+      let next = pos;
+      const _cp = decodeNextCp(input, inputLen, Pointer.of(next));
+      bufPushBytes(Pointer.of(buf), unsafe input.add(pos), next - pos);
+      pos = next;
+      lastEnd = pos;
+    } else {
+      break;
+    }
+  }
+  if (lastEnd < inputLen) {
+    bufPushBytes(Pointer.of(buf), unsafe input.add(lastEnd), inputLen - lastEnd);
+  }
+  const s = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe out.write(s);
+}

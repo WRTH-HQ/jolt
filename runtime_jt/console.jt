@@ -1,0 +1,313 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import {
+  ByteBuf,
+  bufFree,
+  bufNew,
+  bufPushBytes,
+  bufPushI64,
+  bufPushLit,
+  bufPushU64,
+  bufWithCapacity,
+} from "./byteBuf.jt";
+import {
+  free,
+  getenv,
+  litPtr,
+  memcmp,
+  pthread_getspecific,
+  pthread_key_create,
+  pthread_setspecific,
+  rawAllocZeroed,
+  strlen,
+  writeAllFd,
+} from "./libc.jt";
+import { TEST_FAILED, TEST_RAN } from "./memory.jt";
+import { pushF32, pushF64 } from "./number.jt";
+import { ShownState, shownFinish } from "./show.jt";
+import { joltStringCheckLive } from "./string.jt";
+
+const STREAM_ERRORS: u32 = 2;
+const LEVEL_PRINTED: u32 = 1;
+const LEVEL_USUAL: u32 = 3;
+
+const LOG_LEVEL_CACHED: Atomic<u32> = new Atomic<u32>(0);
+const TLS_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
+const TLS_KEY_VAL: Atomic<u32> = new Atomic<u32>(0);
+const STDOUT_LOCK: Atomic<u8> = new Atomic<u8>(0);
+
+@layout("C")
+type ConsoleTls = {
+  muted: u8;
+  pad0: u8;
+  pad1: u8;
+  pad2: u8;
+  stream: u32;
+  line: ByteBuf;
+};
+
+function acquireOutLock(): void {
+  while (!STDOUT_LOCK.compareExchange(0, 1)) {}
+}
+
+function getConsoleTlsKey(): u32 {
+  const st = TLS_KEY_STATE.load();
+  if (st === 2) {
+    return TLS_KEY_VAL.load();
+  }
+  if (TLS_KEY_STATE.compareExchange(0, 1)) {
+    let key: u32 = 0;
+    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    TLS_KEY_VAL.store(key);
+    TLS_KEY_STATE.store(2);
+    return key;
+  }
+  while (TLS_KEY_STATE.load() !== 2) {}
+  return TLS_KEY_VAL.load();
+}
+
+function getConsoleTls(): Pointer<ConsoleTls> {
+  const key = getConsoleTlsKey();
+  const existing = unsafe pthread_getspecific(key);
+  if (existing !== null) {
+    return unsafe existing.cast<ConsoleTls>();
+  }
+  const block = rawAllocZeroed(sizeOf<ConsoleTls>());
+  const _rc = unsafe pthread_setspecific(key, block);
+  return unsafe block.cast<ConsoleTls>();
+}
+
+function eqLit(cstr: Pointer<u8>, len: usize, lit: string): boolean {
+  const target = litPtr(lit);
+  const tlen = unsafe strlen(target);
+  if (len !== tlen) {
+    return false;
+  }
+  return unsafe memcmp(cstr, target, len) === 0;
+}
+
+function lowestLogLevel(): u32 {
+  const cached = LOG_LEVEL_CACHED.load();
+  if (cached !== 0) {
+    return cached;
+  }
+  const env = unsafe getenv(litPtr("JOLT_LOG"));
+  let level: u32 = LEVEL_USUAL;
+  if (env !== null) {
+    const len = unsafe strlen(env);
+    if (eqLit(env, len, "warn")) {
+      level = 2;
+    } else if (eqLit(env, len, "info")) {
+      level = 3;
+    } else if (eqLit(env, len, "debug")) {
+      level = 4;
+    } else if (eqLit(env, len, "trace")) {
+      level = 5;
+    } else if (eqLit(env, len, "off")) {
+      level = LEVEL_PRINTED;
+    }
+  }
+  LOG_LEVEL_CACHED.store(level);
+  return level;
+}
+
+function writeConsole(stream: u32, ptr: Pointer<u8>, len: usize): void {
+  const tls = getConsoleTls();
+  unsafe {
+    let st = tls.read();
+    if (st.muted !== 0) {
+      return;
+    }
+    st.stream = stream;
+    bufPushBytes(Pointer.of(st.line), ptr, len);
+    tls.write(st);
+  }
+}
+
+function writeConsoleLit(stream: u32, lit: string): void {
+  const ptr = litPtr(lit);
+  const len = unsafe strlen(ptr);
+  writeConsole(stream, ptr, len);
+}
+
+function flushConsoleLine(): void {
+  const tls = getConsoleTls();
+  unsafe {
+    let st = tls.read();
+    const len = st.line.len;
+    if (len > 0) {
+      const fd: i32 = st.stream === STREAM_ERRORS ? 2 : 1;
+      acquireOutLock();
+      const _ok = writeAllFd(fd, st.line.data, len);
+      STDOUT_LOCK.store(0);
+      st.line.len = 0;
+      st.stream = 0;
+      tls.write(st);
+    }
+  }
+}
+
+export function consoleStopping(): void {
+  flushConsoleLine();
+}
+
+@extern("C")
+export function jolt_console_begin(level: u32): void {
+  const tls = getConsoleTls();
+  if (level < 2 || level > 5) {
+    unsafe {
+      let st = tls.read();
+      st.muted = 0;
+      tls.write(st);
+    }
+    return;
+  }
+  const muted: u8 = level > lowestLogLevel() ? 1 : 0;
+  unsafe {
+    let st = tls.read();
+    st.muted = muted;
+    tls.write(st);
+  }
+  if (muted !== 0) {
+    return;
+  }
+  if (level === 2) {
+    writeConsoleLit(STREAM_ERRORS, "[warn] ");
+  } else if (level === 3) {
+    writeConsoleLit(STREAM_ERRORS, "[info] ");
+  } else if (level === 4) {
+    writeConsoleLit(STREAM_ERRORS, "[debug] ");
+  } else {
+    writeConsoleLit(STREAM_ERRORS, "[trace] ");
+  }
+}
+
+@extern("C")
+export function jolt_console_log_number(stream: u32, value: f64): void {
+  let buf = bufWithCapacity(32);
+  pushF64(Pointer.of(buf), value);
+  writeConsole(stream, buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+}
+
+@extern("C")
+export function jolt_console_log_f32(stream: u32, value: f32): void {
+  let buf = bufWithCapacity(32);
+  pushF32(Pointer.of(buf), value);
+  writeConsole(stream, buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+}
+
+@extern("C")
+export function jolt_console_log_integer(stream: u32, value: i64): void {
+  let buf = bufWithCapacity(32);
+  bufPushI64(Pointer.of(buf), value);
+  writeConsole(stream, buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+}
+
+@extern("C")
+export function jolt_console_log_unsigned(stream: u32, value: u64): void {
+  let buf = bufWithCapacity(32);
+  bufPushU64(Pointer.of(buf), value);
+  writeConsole(stream, buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+}
+
+@extern("C")
+export function jolt_console_log_boolean(stream: u32, value: u8): void {
+  if (value === 0) {
+    writeConsoleLit(stream, "false");
+  } else {
+    writeConsoleLit(stream, "true");
+  }
+}
+
+@extern("C")
+export function jolt_console_log_string(stream: u32, text: Pointer<u8>, length: usize): void {
+  joltStringCheckLive(text, length);
+  writeConsole(stream, text, length);
+}
+
+@extern("C")
+export function jolt_console_log_shown(stream: u32, shown: Pointer<ShownState>): void {
+  let buf = shownFinish(shown);
+  writeConsole(stream, buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+}
+
+@extern("C")
+export function jolt_console_log_space(stream: u32): void {
+  writeConsoleLit(stream, " ");
+}
+
+@extern("C")
+export function jolt_console_log_end(stream: u32): void {
+  writeConsoleLit(stream, "\n");
+  flushConsoleLine();
+  const tls = getConsoleTls();
+  unsafe {
+    let st = tls.read();
+    st.muted = 0;
+    tls.write(st);
+  }
+}
+
+// `std/test` runner state
+const TEST_FAILING: Atomic<u8> = new Atomic<u8>(0);
+const TEST_NAME_LOCK: Atomic<u8> = new Atomic<u8>(0);
+const TEST_NAME_PTR: Atomic<usize> = new Atomic<usize>(0);
+const TEST_NAME_LEN: Atomic<usize> = new Atomic<usize>(0);
+
+function acquireTestLock(): void {
+  while (!TEST_NAME_LOCK.compareExchange(0, 1)) {}
+}
+
+function writeTestLine(prefix: string): void {
+  let line = bufNew();
+  bufPushLit(Pointer.of(line), prefix);
+  acquireTestLock();
+  const ptrAddr = TEST_NAME_PTR.load();
+  const len = TEST_NAME_LEN.load();
+  if (ptrAddr !== 0 && len > 0) {
+    bufPushBytes(Pointer.of(line), unsafe Pointer.fromAddress<u8>(ptrAddr), len);
+  }
+  TEST_NAME_LOCK.store(0);
+  bufPushLit(Pointer.of(line), "\n");
+  acquireOutLock();
+  const _ok = writeAllFd(1, line.data, line.len);
+  STDOUT_LOCK.store(0);
+  bufFree(Pointer.of(line));
+}
+
+@extern("C")
+export function jolt_test_start(name: Pointer<u8>, length: usize): void {
+  joltStringCheckLive(name, length);
+  let copy = bufNew();
+  bufPushBytes(Pointer.of(copy), name, length);
+  acquireTestLock();
+  const prev = TEST_NAME_PTR.load();
+  if (prev !== 0) {
+    unsafe free(Pointer.fromAddress<u8>(prev));
+  }
+  TEST_NAME_PTR.store(copy.data.address());
+  TEST_NAME_LEN.store(copy.len);
+  TEST_NAME_LOCK.store(0);
+  TEST_FAILING.store(0);
+}
+
+@extern("C")
+export function jolt_test_fail(): void {
+  if (TEST_FAILING.exchange(1) === 0) {
+    writeTestLine("FAIL ");
+  }
+}
+
+@extern("C")
+export function jolt_test_end(): void {
+  TEST_RAN.add(1);
+  if (TEST_FAILING.load() !== 0) {
+    TEST_FAILED.add(1);
+  } else {
+    writeTestLine("ok   ");
+  }
+}

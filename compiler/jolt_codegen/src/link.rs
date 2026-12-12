@@ -32,12 +32,15 @@ pub fn link(
 ) -> Result<(), String> {
     let runtime = match runtime_lib {
         Some(custom) => custom.to_path_buf(),
-        None => {
-            let bundled = directory.join("libjolt_runtime.a");
-            fs::write(&bundled, RUNTIME)
-                .map_err(|error| format!("cannot write `{}`: {error}", bundled.display()))?;
-            bundled
-        }
+        None => match std::env::var_os("JOLT_RUNTIME_LIB") {
+            Some(env_path) if !env_path.is_empty() => std::path::PathBuf::from(env_path),
+            _ => {
+                let bundled = directory.join("libjolt_runtime.a");
+                fs::write(&bundled, RUNTIME)
+                    .map_err(|error| format!("cannot write `{}`: {error}", bundled.display()))?;
+                bundled
+            }
+        },
     };
     let trim = if optimize { TRIM_RELEASE } else { TRIM_DEBUG };
     // TODO: link with LLVM's own linker, so that no C compiler has to be

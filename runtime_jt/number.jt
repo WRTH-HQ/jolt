@@ -1,0 +1,772 @@
+import { safe } from "std/math";
+import { Pointer } from "std/mem";
+import {
+  ByteBuf,
+  bufFree,
+  bufNew,
+  bufPushByte,
+  bufPushBytes,
+  bufPushI64,
+  bufPushLit,
+  bufPushRepeat,
+  bufPushU64,
+} from "./byteBuf.jt";
+import { f64ToBits, floor, free, isFiniteF64, isInfF64, isNanF64, rawAlloc, strtod } from "./libc.jt";
+
+// Base-2^32 arbitrary-precision unsigned integer for exact Dragon4 float formatting.
+const BIG_CAP: usize = 40;
+
+@layout("C")
+type BigInt = {
+  len: usize;
+  limbs: Array<u32, 40>;
+};
+
+function bigFromU64(v: u64): BigInt {
+  let limbs: Array<u32, 40> = Array.fill(0);
+  let len: usize = 0;
+  if (v !== 0) {
+    limbs[0] = (v & 0xffff_ffff) as u32;
+    len = 1;
+    const hi = (v >> 32) as u32;
+    if (hi !== 0) {
+      limbs[1] = hi;
+      len = 2;
+    }
+  }
+  return { len, limbs };
+}
+
+function bigMulAdd(a: Pointer<BigInt>, mul: u32, add: u32): void {
+  unsafe {
+    let b = a.read();
+    let carry: u64 = add as u64;
+    for (let i: usize = 0; i < b.len; i += 1) {
+      const prod: u64 = (b.limbs[i] as u64) * (mul as u64) + carry;
+      b.limbs[i] = (prod & 0xffff_ffff) as u32;
+      carry = prod >> 32;
+    }
+    if (carry !== 0 && b.len < BIG_CAP) {
+      b.limbs[b.len] = carry as u32;
+      b.len += 1;
+    }
+    a.write(b);
+  }
+}
+
+function bigShiftLeft(a: Pointer<BigInt>, shift: u32): void {
+  if (shift === 0) {
+    return;
+  }
+  unsafe {
+    let b = a.read();
+    if (b.len === 0) {
+      return;
+    }
+    const wordShift: usize = (shift >> 5) as usize;
+    const bitShift: u32 = shift & 31;
+    if (bitShift === 0) {
+      let newLen = b.len + wordShift;
+      if (newLen > BIG_CAP) {
+        newLen = BIG_CAP;
+      }
+      let i = newLen;
+      while (i > wordShift) {
+        i -= 1;
+        b.limbs[i] = b.limbs[i - wordShift];
+      }
+      for (let z: usize = 0; z < wordShift; z += 1) {
+        b.limbs[z] = 0;
+      }
+      b.len = newLen;
+      a.write(b);
+      return;
+    }
+    const topCarry: u32 = b.limbs[b.len - 1] >> (32 - bitShift);
+    let newLen = b.len + wordShift + (topCarry !== 0 ? 1 : 0);
+    if (newLen > BIG_CAP) {
+      newLen = BIG_CAP;
+    }
+    if (topCarry !== 0 && b.len + wordShift < BIG_CAP) {
+      b.limbs[b.len + wordShift] = topCarry;
+    }
+    let idx = b.len;
+    while (idx > 0) {
+      idx -= 1;
+      const hi = b.limbs[idx] << bitShift;
+      const lo = idx > 0 ? b.limbs[idx - 1] >> (32 - bitShift) : 0;
+      if (idx + wordShift < BIG_CAP) {
+        b.limbs[idx + wordShift] = hi | lo;
+      }
+    }
+    for (let z: usize = 0; z < wordShift; z += 1) {
+      b.limbs[z] = 0;
+    }
+    b.len = newLen;
+    a.write(b);
+  }
+}
+
+function bigMulPow5(a: Pointer<BigInt>, exp: u32): void {
+  let e = exp;
+  while (e >= 13) {
+    bigMulAdd(a, 1220703125, 0);
+    e -= 13;
+  }
+  while (e > 0) {
+    bigMulAdd(a, 5, 0);
+    e -= 1;
+  }
+}
+
+function bigCmp(a: Pointer<BigInt>, b: Pointer<BigInt>): i32 {
+  unsafe {
+    const av = a.read();
+    const bv = b.read();
+    if (av.len !== bv.len) {
+      return av.len < bv.len ? -1 : 1;
+    }
+    let i = av.len;
+    while (i > 0) {
+      i -= 1;
+      if (av.limbs[i] !== bv.limbs[i]) {
+        return av.limbs[i] < bv.limbs[i] ? -1 : 1;
+      }
+    }
+    return 0;
+  }
+}
+
+function bigAdd(dst: Pointer<BigInt>, src: Pointer<BigInt>): void {
+  unsafe {
+    let a = dst.read();
+    const b = src.read();
+    const maxLen = a.len > b.len ? a.len : b.len;
+    let carry: u64 = 0;
+    for (let i: usize = 0; i < maxLen; i += 1) {
+      const av: u64 = i < a.len ? a.limbs[i] as u64 : 0;
+      const bv: u64 = i < b.len ? b.limbs[i] as u64 : 0;
+      const sum = av + bv + carry;
+      a.limbs[i] = (sum & 0xffff_ffff) as u32;
+      carry = sum >> 32;
+    }
+    a.len = maxLen;
+    if (carry !== 0 && a.len < BIG_CAP) {
+      a.limbs[a.len] = carry as u32;
+      a.len += 1;
+    }
+    dst.write(a);
+  }
+}
+
+function bigSub(dst: Pointer<BigInt>, src: Pointer<BigInt>): void {
+  unsafe {
+    let a = dst.read();
+    const b = src.read();
+    let borrow: u64 = 0;
+    for (let i: usize = 0; i < a.len; i += 1) {
+      const av: u64 = a.limbs[i] as u64;
+      const bv: u64 = (i < b.len ? b.limbs[i] as u64 : 0) + borrow;
+      if (av >= bv) {
+        a.limbs[i] = (av - bv) as u32;
+        borrow = 0;
+      } else {
+        a.limbs[i] = ((1 as u64 << 32) + av - bv) as u32;
+        borrow = 1;
+      }
+    }
+    while (a.len > 0 && a.limbs[a.len - 1] === 0) {
+      a.len -= 1;
+    }
+    dst.write(a);
+  }
+}
+
+function bigDivSmall(num: Pointer<BigInt>, den: Pointer<BigInt>): u32 {
+  let q: u32 = 0;
+  while (bigCmp(num, den) >= 0) {
+    bigSub(num, den);
+    q += 1;
+  }
+  return q;
+}
+
+function formatScientificBuf(
+  buf: Pointer<ByteBuf>,
+  negative: boolean,
+  digits: Pointer<u8>,
+  count: usize,
+  exponent: i32,
+): void {
+  if (negative) {
+    bufPushByte(buf, 45);
+  }
+  const point: i32 = exponent + 1;
+  const countI32: i32 = count as i32;
+  if (countI32 <= point && point <= 21) {
+    bufPushBytes(buf, digits, count);
+    bufPushRepeat(buf, 48, (point - countI32) as usize);
+  } else if (0 < point && point <= 21) {
+    const split = point as usize;
+    bufPushBytes(buf, digits, split);
+    bufPushByte(buf, 46);
+    bufPushBytes(buf, unsafe digits.add(split), count - split);
+  } else if (-6 < point && point <= 0) {
+    bufPushLit(buf, "0.");
+    bufPushRepeat(buf, 48, (0 - point) as usize);
+    bufPushBytes(buf, digits, count);
+  } else {
+    bufPushByte(buf, unsafe digits[0]);
+    if (count > 1) {
+      bufPushByte(buf, 46);
+      bufPushBytes(buf, unsafe digits.add(1), count - 1);
+    }
+    bufPushByte(buf, 101);
+    if (exponent < 0) {
+      bufPushByte(buf, 45);
+      bufPushU64(buf, (0 - exponent) as u64);
+    } else {
+      bufPushByte(buf, 43);
+      bufPushU64(buf, exponent as u64);
+    }
+  }
+}
+
+function dragon4Shortest(
+  buf: Pointer<ByteBuf>,
+  negative: boolean,
+  mantissa: u64,
+  exp2: i32,
+  lowBoundaryStep: boolean,
+): void {
+  // Exact Steele & White Dragon4 shortest-roundtrip representation.
+  let num = bigFromU64(mantissa);
+  let den = bigFromU64(1);
+  let marginLow = bigFromU64(1);
+  let marginHigh = bigFromU64(1);
+
+  if (exp2 >= 0) {
+    if (lowBoundaryStep) {
+      bigShiftLeft(Pointer.of(num), (exp2 + 2) as u32);
+      bigShiftLeft(Pointer.of(den), 2);
+      bigShiftLeft(Pointer.of(marginHigh), (exp2 + 1) as u32);
+      bigShiftLeft(Pointer.of(marginLow), exp2 as u32);
+    } else {
+      bigShiftLeft(Pointer.of(num), (exp2 + 1) as u32);
+      bigShiftLeft(Pointer.of(den), 1);
+      bigShiftLeft(Pointer.of(marginHigh), exp2 as u32);
+      bigShiftLeft(Pointer.of(marginLow), exp2 as u32);
+    }
+  } else {
+    const negExp = (0 - exp2) as u32;
+    if (lowBoundaryStep) {
+      bigShiftLeft(Pointer.of(num), 2);
+      bigShiftLeft(Pointer.of(den), negExp + 2);
+      bigShiftLeft(Pointer.of(marginHigh), 1);
+    } else {
+      bigShiftLeft(Pointer.of(num), 1);
+      bigShiftLeft(Pointer.of(den), negExp + 1);
+    }
+  }
+
+  // Estimate decimal exponent k = ceil(log10(v)) using log10(2) ~ 0.3010299956639812.
+  let highestBit: i32 = 0;
+  let m = mantissa;
+  while (m > 1) {
+    m = m >> 1;
+    highestBit += 1;
+  }
+  const approxLog2: f64 = (highestBit + exp2) as f64;
+  let k: i32 = (unsafe floor(approxLog2 * 0.3010299956639812) as i32) + 1;
+
+  if (k > 0) {
+    bigMulPow5(Pointer.of(den), k as u32);
+    bigShiftLeft(Pointer.of(den), k as u32);
+  } else if (k < 0) {
+    const negK = (0 - k) as u32;
+    bigMulPow5(Pointer.of(num), negK);
+    bigShiftLeft(Pointer.of(num), negK);
+    bigMulPow5(Pointer.of(marginHigh), negK);
+    bigShiftLeft(Pointer.of(marginHigh), negK);
+    bigMulPow5(Pointer.of(marginLow), negK);
+    bigShiftLeft(Pointer.of(marginLow), negK);
+  }
+
+  // Adjust k so (num + marginHigh) >= den or num*10 >= den.
+  const isEven = (mantissa & 1) === 0;
+  while (true) {
+    let sum = num.clone();
+    bigAdd(Pointer.of(sum), Pointer.of(marginHigh));
+    const cmpHigh = bigCmp(Pointer.of(sum), Pointer.of(den));
+    if (cmpHigh > 0 || (isEven && cmpHigh === 0)) {
+      bigMulAdd(Pointer.of(den), 10, 0);
+      k += 1;
+    } else {
+      break;
+    }
+  }
+  while (true) {
+    let scaled = num.clone();
+    bigAdd(Pointer.of(scaled), Pointer.of(marginHigh));
+    bigMulAdd(Pointer.of(scaled), 10, 0);
+    const cmpLow = bigCmp(Pointer.of(scaled), Pointer.of(den));
+    if (cmpLow < 0 || (!isEven && cmpLow === 0)) {
+      bigMulAdd(Pointer.of(num), 10, 0);
+      bigMulAdd(Pointer.of(marginHigh), 10, 0);
+      bigMulAdd(Pointer.of(marginLow), 10, 0);
+      k -= 1;
+    } else {
+      break;
+    }
+  }
+
+  let digits: Array<u8, 32> = Array.fill(0);
+  let len: usize = 0;
+  const exp10: i32 = k - 1;
+
+  while (len < 24) {
+    bigMulAdd(Pointer.of(num), 10, 0);
+    bigMulAdd(Pointer.of(marginLow), 10, 0);
+    bigMulAdd(Pointer.of(marginHigh), 10, 0);
+    const digit = bigDivSmall(Pointer.of(num), Pointer.of(den));
+
+    const cmpLow = bigCmp(Pointer.of(num), Pointer.of(marginLow));
+    const low = isEven ? cmpLow <= 0 : cmpLow < 0;
+
+    let sum = num.clone();
+    bigAdd(Pointer.of(sum), Pointer.of(marginHigh));
+    const cmpHigh = bigCmp(Pointer.of(sum), Pointer.of(den));
+    const high = isEven ? cmpHigh >= 0 : cmpHigh > 0;
+
+    if (!low && !high) {
+      digits[len] = (48 + digit) as u8;
+      len += 1;
+    } else if (low && !high) {
+      digits[len] = (48 + digit) as u8;
+      len += 1;
+      break;
+    } else if (!low && high) {
+      digits[len] = (48 + digit + 1) as u8;
+      len += 1;
+      break;
+    } else {
+      let doubled = num.clone();
+      bigShiftLeft(Pointer.of(doubled), 1);
+      const halfCmp = bigCmp(Pointer.of(doubled), Pointer.of(den));
+      if (halfCmp < 0 || (halfCmp === 0 && (digit & 1) === 0)) {
+        digits[len] = (48 + digit) as u8;
+      } else {
+        digits[len] = (48 + digit + 1) as u8;
+      }
+      len += 1;
+      break;
+    }
+  }
+
+  formatScientificBuf(buf, negative, Pointer.of(digits[0]), len, exp10);
+}
+
+export function pushF64(buf: Pointer<ByteBuf>, value: f64): void {
+  if (isNanF64(value)) {
+    bufPushLit(buf, "NaN");
+    return;
+  }
+  const bits = f64ToBits(value);
+  const negative = (bits >> 63) !== 0;
+  if (value === 0.0) {
+    if (negative) {
+      bufPushLit(buf, "-0");
+    } else {
+      bufPushByte(buf, 48);
+    }
+    return;
+  }
+  if (isInfF64(value)) {
+    if (negative) {
+      bufPushLit(buf, "-Infinity");
+    } else {
+      bufPushLit(buf, "Infinity");
+    }
+    return;
+  }
+  const absVal = negative ? 0.0 - value : value;
+  if (unsafe floor(absVal) === absVal && absVal < 9007199254740992.0) {
+    bufPushI64(buf, value as i64);
+    return;
+  }
+  const rawExp: u32 = ((bits >> 52) & 0x7ff) as u32;
+  const rawFrac: u64 = bits & 0x000f_ffff_ffff_ffff;
+  if (rawExp === 0) {
+    dragon4Shortest(buf, negative, rawFrac, -1074, false);
+  } else {
+    const mantissa: u64 = rawFrac | 0x0010_0000_0000_0000;
+    const exp2: i32 = (rawExp as i32) - 1075;
+    const lowStep = rawFrac === 0 && rawExp > 1;
+    dragon4Shortest(buf, negative, mantissa, exp2, lowStep);
+  }
+}
+
+export function pushF32(buf: Pointer<ByteBuf>, value: f32): void {
+  const f = value as f64;
+  if (isNanF64(f)) {
+    bufPushLit(buf, "NaN");
+    return;
+  }
+  const v = value;
+  const bits = unsafe Pointer.of(v).cast<u32>().read();
+  const negative = (bits >> 31) !== 0;
+  if (f === 0.0) {
+    if (negative) {
+      bufPushLit(buf, "-0");
+    } else {
+      bufPushByte(buf, 48);
+    }
+    return;
+  }
+  if (isInfF64(f)) {
+    if (negative) {
+      bufPushLit(buf, "-Infinity");
+    } else {
+      bufPushLit(buf, "Infinity");
+    }
+    return;
+  }
+  const rawExp: u32 = (bits >> 23) & 0xff;
+  const rawFrac: u64 = (bits & 0x007f_ffff) as u64;
+  if (rawExp === 0) {
+    dragon4Shortest(buf, negative, rawFrac, -149, false);
+  } else {
+    const mantissa: u64 = rawFrac | 0x0080_0000;
+    const exp2: i32 = (rawExp as i32) - 150;
+    const lowStep = rawFrac === 0 && rawExp > 1;
+    dragon4Shortest(buf, negative, mantissa, exp2, lowStep);
+  }
+}
+
+export function pushFixed(buf: Pointer<ByteBuf>, value: f64, digits: usize): void {
+  if (!isFiniteF64(value)) {
+    pushF64(buf, value);
+    return;
+  }
+  const bits = f64ToBits(value);
+  const negative = (bits >> 63) !== 0;
+  if (negative) {
+    bufPushByte(buf, 45);
+  }
+  if (value === 0.0) {
+    bufPushByte(buf, 48);
+    if (digits > 0) {
+      bufPushByte(buf, 46);
+      bufPushRepeat(buf, 48, digits);
+    }
+    return;
+  }
+
+  const rawExp: u32 = ((bits >> 52) & 0x7ff) as u32;
+  const rawFrac: u64 = bits & 0x000f_ffff_ffff_ffff;
+  const mantissa: u64 = rawExp === 0 ? rawFrac : rawFrac | 0x0010_0000_0000_0000;
+  const exp2: i32 = rawExp === 0 ? -1074 : (rawExp as i32) - 1075;
+
+  // Build exact integer & fractional digits via BigInt num / den.
+  let num = bigFromU64(mantissa);
+  let den = bigFromU64(1);
+  if (exp2 >= 0) {
+    bigShiftLeft(Pointer.of(num), exp2 as u32);
+  } else {
+    bigShiftLeft(Pointer.of(den), (0 - exp2) as u32);
+  }
+
+  // Extract integer part by dividing num by den (or directly when exp2 >= 0).
+  let intBuf = bufNew();
+  let rem = num.clone();
+  if (exp2 >= 0) {
+    // Divide big integer by 10 repeatedly to collect decimal digits in reverse.
+    let q = num;
+    while (q.len > 0) {
+      let rem10: u64 = 0;
+      let i = q.len;
+      while (i > 0) {
+        i -= 1;
+        const cur: u64 = (rem10 << 32) | (q.limbs[i] as u64);
+        q.limbs[i] = cur.div(10) as u32;
+        rem10 = cur % 10;
+      }
+      while (q.len > 0 && q.limbs[q.len - 1] === 0) {
+        q.len -= 1;
+      }
+      bufPushByte(Pointer.of(intBuf), (48 + rem10) as u8);
+    }
+    if (intBuf.len === 0) {
+      bufPushByte(Pointer.of(intBuf), 48);
+    }
+    rem = bigFromU64(0);
+  } else {
+    // Extract integer quotient: shift den up to find decimal magnitude, or extract integer part.
+    const negExp = (0 - exp2) as u32;
+    const shiftWords: usize = (negExp >> 5) as usize;
+    const shiftBits: u32 = negExp & 31;
+    let whole: u64 = 0;
+    if (shiftWords < 2) {
+      whole = mantissa >> (negExp as u64);
+      // Subtract whole * 2^negExp from rem.
+      let subVal = bigFromU64(whole);
+      bigShiftLeft(Pointer.of(subVal), negExp);
+      bigSub(Pointer.of(rem), Pointer.of(subVal));
+    }
+    if (whole === 0) {
+      bufPushByte(Pointer.of(intBuf), 48);
+    } else {
+      let w = whole;
+      while (w > 0) {
+        bufPushByte(Pointer.of(intBuf), (48 + (w % 10)) as u8);
+        w = w.div(10);
+      }
+    }
+    const _unused = shiftBits;
+  }
+
+  // Reverse intBuf into kept = [wholeDigits..., fracDigits[0..digits]].
+  let kept = bufNew();
+  let ri = intBuf.len;
+  while (ri > 0) {
+    ri -= 1;
+    bufPushByte(Pointer.of(kept), unsafe intBuf.data[ri]);
+  }
+  bufFree(Pointer.of(intBuf));
+
+  // Extract `digits` fractional digits plus 1 rounding digit.
+  let roundDigit: u32 = 0;
+  for (let d: usize = 0; d <= digits; d += 1) {
+    bigMulAdd(Pointer.of(rem), 10, 0);
+    const q = bigDivSmall(Pointer.of(rem), Pointer.of(den));
+    if (d < digits) {
+      bufPushByte(Pointer.of(kept), (48 + q) as u8);
+    } else {
+      roundDigit = q;
+    }
+  }
+
+  let carryOne = false;
+  if (roundDigit >= 5) {
+    let at = kept.len;
+    while (true) {
+      if (at === 0) {
+        carryOne = true;
+        break;
+      }
+      at -= 1;
+      const ch = unsafe kept.data[at];
+      if (ch === 57) {
+        unsafe {
+          kept.data[at] = 48;
+        }
+      } else {
+        unsafe {
+          kept.data[at] = ch + 1;
+        }
+        break;
+      }
+    }
+  }
+
+  if (carryOne) {
+    bufPushByte(buf, 49);
+  }
+  const point = kept.len - digits;
+  bufPushBytes(buf, kept.data, point);
+  if (digits > 0) {
+    bufPushByte(buf, 46);
+    bufPushBytes(buf, unsafe kept.data.add(point), digits);
+  }
+  bufFree(Pointer.of(kept));
+}
+
+function isDigitByte(b: u8): boolean {
+  return b >= 48 && b <= 57;
+}
+
+export function isDecimalBytes(start: Pointer<u8>, length: usize): boolean {
+  if (length === 0) {
+    return false;
+  }
+  let pos: usize = 0;
+  const first = unsafe start[0];
+  if (first === 43 || first === 45) {
+    pos += 1;
+  }
+  let wholeCount: usize = 0;
+  while (pos < length && isDigitByte(unsafe start[pos])) {
+    wholeCount += 1;
+    pos += 1;
+  }
+  if (wholeCount === 0) {
+    return false;
+  }
+  if (pos < length && (unsafe start[pos]) === 46) {
+    pos += 1;
+    let fracCount: usize = 0;
+    while (pos < length && isDigitByte(unsafe start[pos])) {
+      fracCount += 1;
+      pos += 1;
+    }
+    if (fracCount === 0) {
+      return false;
+    }
+  }
+  if (pos < length && ((unsafe start[pos]) === 101 || (unsafe start[pos]) === 69)) {
+    pos += 1;
+    if (pos < length && ((unsafe start[pos]) === 43 || (unsafe start[pos]) === 45)) {
+      pos += 1;
+    }
+    let expCount: usize = 0;
+    while (pos < length && isDigitByte(unsafe start[pos])) {
+      expCount += 1;
+      pos += 1;
+    }
+    if (expCount === 0) {
+      return false;
+    }
+  }
+  return pos === length;
+}
+
+export function parseDecimalF64(start: Pointer<u8>, length: usize, out: Pointer<f64>): boolean {
+  if (!isDecimalBytes(start, length)) {
+    return false;
+  }
+  const tmp = rawAlloc(length + 1);
+  unsafe {
+    for (let i: usize = 0; i < length; i += 1) {
+      tmp[i] = start[i];
+    }
+    tmp[length] = 0;
+  }
+  let endPtr: Pointer<u8> = Pointer.null<u8>();
+  const val = unsafe strtod(tmp, Pointer.of(endPtr));
+  const consumed = endPtr.address() - tmp.address();
+  unsafe free(tmp);
+  if (consumed !== length || !isFiniteF64(val)) {
+    return false;
+  }
+  unsafe out.write(val);
+  return true;
+}
+
+@extern("C")
+export function jolt_number_parse(start: Pointer<u8>, length: usize, result: Pointer<f64>): u8 {
+  return parseDecimalF64(start, length, result) ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_f32_parse(start: Pointer<u8>, length: usize, result: Pointer<f32>): u8 {
+  let val: f64 = 0.0;
+  if (!parseDecimalF64(start, length, Pointer.of(val))) {
+    return 0;
+  }
+  const narrowed = val as f32;
+  if (!isFiniteF64(narrowed as f64)) {
+    return 0;
+  }
+  unsafe result.write(narrowed);
+  return 1;
+}
+
+function digitValue(b: u8): u32 {
+  if (b >= 48 && b <= 57) {
+    return (b - 48) as u32;
+  }
+  if (b >= 97 && b <= 122) {
+    return (b - 87) as u32;
+  }
+  if (b >= 65 && b <= 90) {
+    return (b - 55) as u32;
+  }
+  return 99;
+}
+
+@extern("C")
+export function jolt_integer_parse(
+  start: Pointer<u8>,
+  length: usize,
+  base: f64,
+  bits: u32,
+  isSigned: u8,
+  result: Pointer<i64>,
+): u8 {
+  if (!isFiniteF64(base) || base < 2.0 || base > 36.0 || unsafe floor(base) !== base) {
+    return 2;
+  }
+  if (length === 0) {
+    return 0;
+  }
+  let pos: usize = 0;
+  let isNegative = false;
+  const first = unsafe start[0];
+  if (first === 45) {
+    isNegative = true;
+    pos += 1;
+  } else if (first === 43) {
+    pos += 1;
+  }
+  if (pos >= length) {
+    return 0;
+  }
+  const radix: u64 = base as u64;
+  let acc: u64 = 0;
+  while (pos < length) {
+    const d = digitValue(unsafe start[pos]);
+    if ((d as u64) >= radix) {
+      return 0;
+    }
+    const mul = safe.mul(acc, radix);
+    if (mul === null) {
+      return 0;
+    }
+    const added = safe.add(mul, d as u64);
+    if (added === null) {
+      return 0;
+    }
+    acc = added;
+    pos += 1;
+  }
+  if (isSigned === 0) {
+    if (isNegative && acc !== 0) {
+      return 0;
+    }
+    const maxU: u64 = bits >= 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << (bits as u64)) - 1;
+    if (acc > maxU) {
+      return 0;
+    }
+    unsafe result.cast<u64>().write(acc);
+    return 1;
+  }
+  const maxNegMag: u64 = (1 as u64) << ((bits - 1) as u64);
+  const maxPosMag: u64 = maxNegMag - 1;
+  if (isNegative) {
+    if (acc > maxNegMag) {
+      return 0;
+    }
+    if (acc === 0) {
+      unsafe result.write(0);
+    } else if (acc === 0x8000_0000_0000_0000) {
+      unsafe result.write(-9223372036854775807 - 1);
+    } else {
+      unsafe result.write(0 - (acc as i64));
+    }
+    return 1;
+  }
+  if (acc > maxPosMag) {
+    return 0;
+  }
+  unsafe result.write(acc as i64);
+  return 1;
+}
+
+@extern("C")
+export function jolt_number_is_integer(value: f64): u8 {
+  if (!isFiniteF64(value)) {
+    return 0;
+  }
+  const absVal = value < 0.0 ? 0.0 - value : value;
+  return unsafe floor(absVal) === absVal ? 1 : 0;
+}

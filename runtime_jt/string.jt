@@ -1,0 +1,304 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import {
+  ByteBuf,
+  bufFree,
+  bufPushByte,
+  bufPushBytes,
+  bufPushI64,
+  bufPushLit,
+  bufPushU64,
+  bufWithCapacity,
+} from "./byteBuf.jt";
+import { free, memcmp, memcpy, memset, rawAlloc, rawAllocAligned } from "./libc.jt";
+import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
+import { pushF32, pushF64, pushFixed } from "./number.jt";
+
+@layout("C")
+export type JoltString = {
+  start: Pointer<u8>;
+  length: usize;
+  buffer: Pointer<u8>;
+};
+
+@layout("C")
+type StringHeader = {
+  count: Atomic<usize>;
+  size: usize;
+};
+
+const SSO_MAX: usize = 23;
+const HEADER_SIZE: usize = sizeOf<StringHeader>();
+const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
+const FREED_BYTE: u8 = 0xff;
+
+const EMPTY_COUNT: Atomic<usize> = new Atomic<usize>(0);
+const EMPTY_SIZE: Atomic<usize> = new Atomic<usize>(0);
+
+export function emptyStringBuffer(): Pointer<u8> {
+  // Static 16-byte header with count == 0 sits right before EMPTY_BUF.
+  return unsafe Pointer.of(EMPTY_SIZE).cast<u8>().add(8);
+}
+
+const EMPTY_HDR_INIT: Atomic<usize> = new Atomic<usize>(0);
+const EMPTY_HDR_PTR: Atomic<usize> = new Atomic<usize>(0);
+
+function getEmptyHeaderData(): Pointer<u8> {
+  const existing = EMPTY_HDR_PTR.load();
+  if (existing !== 0) {
+    return unsafe Pointer.fromAddress<u8>(existing);
+  }
+  const block = rawAllocAligned(HEADER_SIZE + 8, 16);
+  unsafe {
+    block.cast<usize>().write(0);
+    block.add(8).cast<usize>().write(0);
+    block.add(16).write(0);
+  }
+  const data = unsafe block.add(HEADER_SIZE);
+  if (EMPTY_HDR_PTR.compareExchange(0, data.address())) {
+    return data;
+  }
+  unsafe free(block);
+  return unsafe Pointer.fromAddress<u8>(EMPTY_HDR_PTR.load());
+}
+
+export function isSsoBuffer(buffer: Pointer<u8>): boolean {
+  return (buffer.address() & 0x8000_0000_0000_0000) !== 0;
+}
+
+export function joltStringNull(): JoltString {
+  return {
+    start: Pointer.null<u8>(),
+    length: 0,
+    buffer: Pointer.null<u8>(),
+  };
+}
+
+export function joltStringNew(src: Pointer<u8>, length: usize): JoltString {
+  if (length === 0) {
+    const empty = getEmptyHeaderData();
+    return { start: empty, length: 0, buffer: empty };
+  }
+  if (length <= SSO_MAX) {
+    let raw: Array<u8, 24> = Array.fill(0);
+    unsafe {
+      memcpy(Pointer.of(raw[0]), src, length);
+    }
+    raw[SSO_MAX] = (0x80 | (length as u8)) as u8;
+    return unsafe Pointer.of(raw[0]).cast<JoltString>().read();
+  }
+  const total = HEADER_SIZE + length;
+  const block = rawAllocAligned(total, 16);
+  unsafe {
+    block.cast<usize>().write(1);
+    block.add(8).cast<usize>().write(length);
+    const data = block.add(HEADER_SIZE);
+    memcpy(data, src, length);
+    memoryMade();
+    return { start: data, length, buffer: data };
+  }
+}
+
+export function joltStringPart(
+  buffer: Pointer<u8>,
+  partStart: Pointer<u8>,
+  partLen: usize,
+): JoltString {
+  if (partLen === 0 || partLen <= SSO_MAX) {
+    return joltStringNew(partStart, partLen);
+  }
+  jolt_string_retain(buffer);
+  return { start: partStart, length: partLen, buffer };
+}
+
+export function joltStringCheckLive(start: Pointer<u8>, length: usize): void {
+  if (length > 0 && isMemoryChecked()) {
+    const first = unsafe start[0];
+    if (first === FREED_BYTE) {
+      memoryUsedAfterFree("string");
+    }
+  }
+}
+
+@extern("C")
+export function jolt_string_own(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  if (isSsoBuffer(buffer) || length <= SSO_MAX) {
+    unsafe result.write(joltStringNew(start, length));
+    return;
+  }
+  const held = unsafe buffer.sub(HEADER_SIZE).add(8).cast<usize>().read();
+  if (length === held) {
+    unsafe result.write(joltStringPart(buffer, start, length));
+    return;
+  }
+  unsafe result.write(joltStringNew(start, length));
+}
+
+@extern("C")
+export function jolt_string_retain(buffer: Pointer<u8>): void {
+  if (buffer.isNull() || isSsoBuffer(buffer)) {
+    return;
+  }
+  const countPtr = unsafe buffer.sub(HEADER_SIZE).cast<Atomic<usize>>();
+  const cur = unsafe countPtr[0].load();
+  if (cur === 0) {
+    return;
+  }
+  if (cur === FREED_MARK) {
+    memoryUsedAfterFree("string");
+  }
+  unsafe countPtr[0].add(1);
+}
+
+@extern("C")
+export function jolt_string_release(buffer: Pointer<u8>): void {
+  if (buffer.isNull() || isSsoBuffer(buffer)) {
+    return;
+  }
+  const block = unsafe buffer.sub(HEADER_SIZE);
+  const countPtr = unsafe block.cast<Atomic<usize>>();
+  const cur = unsafe countPtr[0].load();
+  if (cur === 0) {
+    return;
+  }
+  if (cur === FREED_MARK) {
+    memoryUsedAfterFree("string");
+  }
+  if (cur !== 1) {
+    const prev = unsafe countPtr[0].sub(1);
+    if (prev !== 1) {
+      return;
+    }
+  }
+  memoryFreed();
+  const size = unsafe block.add(8).cast<usize>().read();
+  if (isMemoryChecked()) {
+    unsafe {
+      countPtr[0].store(FREED_MARK);
+      memset(buffer, FREED_BYTE as i32, size);
+    }
+    return;
+  }
+  unsafe free(block);
+}
+
+@extern("C")
+export function jolt_string_equal(
+  left: Pointer<u8>,
+  leftLen: usize,
+  right: Pointer<u8>,
+  rightLen: usize,
+): u8 {
+  joltStringCheckLive(left, leftLen);
+  joltStringCheckLive(right, rightLen);
+  if (leftLen !== rightLen) {
+    return 0;
+  }
+  if (leftLen === 0) {
+    return 1;
+  }
+  return unsafe memcmp(left, right, leftLen) === 0 ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_string_compare(
+  left: Pointer<u8>,
+  leftLen: usize,
+  right: Pointer<u8>,
+  rightLen: usize,
+): i32 {
+  joltStringCheckLive(left, leftLen);
+  joltStringCheckLive(right, rightLen);
+  const minLen = leftLen < rightLen ? leftLen : rightLen;
+  if (minLen > 0) {
+    const cmp = unsafe memcmp(left, right, minLen);
+    if (cmp < 0) {
+      return -1;
+    }
+    if (cmp > 0) {
+      return 1;
+    }
+  }
+  if (leftLen < rightLen) {
+    return -1;
+  }
+  if (leftLen > rightLen) {
+    return 1;
+  }
+  return 0;
+}
+
+@extern("C")
+export function jolt_text_new(): Pointer<ByteBuf> {
+  const ptr = unsafe rawAlloc(sizeOf<ByteBuf>()).cast<ByteBuf>();
+  unsafe ptr.write(bufWithCapacity(128));
+  return ptr;
+}
+
+@extern("C")
+export function jolt_text_add_string(
+  text: Pointer<ByteBuf>,
+  start: Pointer<u8>,
+  length: usize,
+): void {
+  joltStringCheckLive(start, length);
+  bufPushBytes(text, start, length);
+}
+
+@extern("C")
+export function jolt_text_add_number(text: Pointer<ByteBuf>, value: f64): void {
+  pushF64(text, value);
+}
+
+@extern("C")
+export function jolt_text_add_f32(text: Pointer<ByteBuf>, value: f32): void {
+  pushF32(text, value);
+}
+
+@extern("C")
+export function jolt_text_add_integer(text: Pointer<ByteBuf>, value: i64): void {
+  bufPushI64(text, value);
+}
+
+@extern("C")
+export function jolt_text_add_unsigned(text: Pointer<ByteBuf>, value: u64): void {
+  bufPushU64(text, value);
+}
+
+@extern("C")
+export function jolt_text_add_boolean(text: Pointer<ByteBuf>, value: u8): void {
+  if (value === 0) {
+    bufPushLit(text, "false");
+  } else {
+    bufPushLit(text, "true");
+  }
+}
+
+@extern("C")
+export function jolt_text_finish(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
+  const b = unsafe text.read();
+  const made = joltStringNew(b.data, b.len);
+  bufFree(text);
+  unsafe free(text.cast<u8>());
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_text_drop(text: Pointer<ByteBuf>): void {
+  bufFree(text);
+  unsafe free(text.cast<u8>());
+}
+
+@extern("C")
+export function jolt_number_fixed(value: f64, digits: f64, result: Pointer<JoltString>): void {
+  let buf = bufWithCapacity(64);
+  pushFixed(Pointer.of(buf), value, digits as usize);
+  const made = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe result.write(made);
+}

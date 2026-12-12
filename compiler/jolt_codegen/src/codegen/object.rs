@@ -805,6 +805,9 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok((place, element));
         }
         let Expr::Member { object, name, .. } = self.tree.expr(id) else {
+            if let Some((place, ty)) = self.constant_global_place(id) {
+                return Ok((place, ty));
+            }
             return Ok(self.variable_place(id));
         };
         let (place, _) = self.object_place(*object)?;

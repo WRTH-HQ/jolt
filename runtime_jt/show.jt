@@ -1,0 +1,366 @@
+import { Pointer, sizeOf } from "std/mem";
+import {
+  ByteBuf,
+  bufFree,
+  bufNew,
+  bufPushByte,
+  bufPushBytes,
+  bufPushHexLower,
+  bufPushI64,
+  bufPushLit,
+  bufPushU64,
+  bufWithCapacity,
+} from "./byteBuf.jt";
+import { free, rawAlloc, rawRealloc } from "./libc.jt";
+import { pushF32, pushF64 } from "./number.jt";
+import { joltStringCheckLive } from "./string.jt";
+
+@layout("C")
+type OpenFrame = {
+  closeChar: u8;
+  isSpaced: u8;
+  isJoined: u8;
+  pad: u8;
+  count: usize;
+};
+
+@layout("C")
+export type ShownState = {
+  openData: Pointer<OpenFrame>;
+  openLen: usize;
+  openCap: usize;
+  text: ByteBuf;
+  className: ByteBuf;
+};
+
+function shownNext(s: Pointer<ShownState>): void {
+  unsafe {
+    let state = s.read();
+    if (state.openLen === 0) {
+      return;
+    }
+    const topPtr = state.openData.add(state.openLen - 1);
+    let top = topPtr.read();
+    if (top.isJoined !== 0) {
+      top.isJoined = 0;
+      topPtr.write(top);
+      return;
+    }
+    if (top.count === 0) {
+      if (top.isSpaced !== 0) {
+        bufPushByte(Pointer.of(state.text), 32);
+      }
+    } else {
+      bufPushLit(Pointer.of(state.text), ", ");
+    }
+    top.count += 1;
+    topPtr.write(top);
+    s.write(state);
+  }
+}
+
+function shownJoinLit(s: Pointer<ShownState>, between: string): void {
+  unsafe {
+    let state = s.read();
+    bufPushLit(Pointer.of(state.text), between);
+    if (state.openLen > 0) {
+      const topPtr = state.openData.add(state.openLen - 1);
+      let top = topPtr.read();
+      top.isJoined = 1;
+      topPtr.write(top);
+    }
+    s.write(state);
+  }
+}
+
+function shownPushFrame(s: Pointer<ShownState>, closeChar: u8, isSpaced: u8): void {
+  unsafe {
+    let state = s.read();
+    if (state.openLen >= state.openCap) {
+      const nextCap: usize = state.openCap === 0 ? 8 : state.openCap * 2;
+      const bytes = nextCap * sizeOf<OpenFrame>();
+      const nextData = state.openData.isNull()
+        ? rawAlloc(bytes).cast<OpenFrame>()
+        : rawRealloc(state.openData.cast<u8>(), bytes).cast<OpenFrame>();
+      state.openData = nextData;
+      state.openCap = nextCap;
+    }
+    state.openData[state.openLen] = {
+      closeChar,
+      isSpaced,
+      isJoined: 0,
+      pad: 0,
+      count: 0,
+    };
+    state.openLen += 1;
+    s.write(state);
+  }
+}
+
+function shownAppendBytes(s: Pointer<ShownState>, ptr: Pointer<u8>, len: usize): void {
+  unsafe {
+    let state = s.read();
+    bufPushBytes(Pointer.of(state.text), ptr, len);
+    s.write(state);
+  }
+}
+
+function shownAppendLit(s: Pointer<ShownState>, lit: string): void {
+  unsafe {
+    let state = s.read();
+    bufPushLit(Pointer.of(state.text), lit);
+    s.write(state);
+  }
+}
+
+function isPlainIdent(ptr: Pointer<u8>, len: usize): boolean {
+  if (len === 0) {
+    return false;
+  }
+  const b0 = unsafe ptr[0];
+  const startsOk = (b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || b0 === 95;
+  if (!startsOk) {
+    return false;
+  }
+  for (let i: usize = 1; i < len; i += 1) {
+    const b = unsafe ptr[i];
+    const ok =
+      (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b === 95;
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function pushQuoted(buf: Pointer<ByteBuf>, ptr: Pointer<u8>, len: usize): void {
+  bufPushByte(buf, 34);
+  for (let i: usize = 0; i < len; i += 1) {
+    const b = unsafe ptr[i];
+    if (b === 34) {
+      bufPushLit(buf, "\\\"");
+    } else if (b === 92) {
+      bufPushLit(buf, "\\\\");
+    } else if (b === 10) {
+      bufPushLit(buf, "\\n");
+    } else if (b === 9) {
+      bufPushLit(buf, "\\t");
+    } else if (b === 13) {
+      bufPushLit(buf, "\\r");
+    } else if (b < 32 || b === 127) {
+      bufPushLit(buf, "\\u{");
+      bufPushHexLower(buf, b as u32);
+      bufPushByte(buf, 125);
+    } else {
+      bufPushByte(buf, b);
+    }
+  }
+  bufPushByte(buf, 34);
+}
+
+@extern("C")
+export function jolt_shown_new(): Pointer<ShownState> {
+  const ptr = unsafe rawAlloc(sizeOf<ShownState>()).cast<ShownState>();
+  unsafe {
+    ptr.write({
+      openData: Pointer.null<OpenFrame>(),
+      openLen: 0,
+      openCap: 0,
+      text: bufWithCapacity(64),
+      className: bufNew(),
+    });
+  }
+  return ptr;
+}
+
+@extern("C")
+export function jolt_shown_open_array(shown: Pointer<ShownState>): void {
+  shownNext(shown);
+  shownAppendLit(shown, "[");
+  shownPushFrame(shown, 93, 0);
+}
+
+@extern("C")
+export function jolt_shown_open(shown: Pointer<ShownState>): void {
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    if (state.className.len > 0) {
+      bufPushBytes(Pointer.of(state.text), state.className.data, state.className.len);
+      bufPushLit(Pointer.of(state.text), " {");
+      bufFree(Pointer.of(state.className));
+    } else {
+      bufPushLit(Pointer.of(state.text), "{");
+    }
+    shown.write(state);
+  }
+  shownPushFrame(shown, 125, 1);
+}
+
+@extern("C")
+export function jolt_shown_class(
+  shown: Pointer<ShownState>,
+  name: Pointer<u8>,
+  length: usize,
+): void {
+  joltStringCheckLive(name, length);
+  unsafe {
+    let state = shown.read();
+    bufFree(Pointer.of(state.className));
+    bufPushBytes(Pointer.of(state.className), name, length);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_open_collection(
+  shown: Pointer<ShownState>,
+  name: Pointer<u8>,
+  length: usize,
+): void {
+  joltStringCheckLive(name, length);
+  shownNext(shown);
+  shownAppendBytes(shown, name, length);
+  shownAppendLit(shown, " {");
+  shownPushFrame(shown, 125, 1);
+}
+
+@extern("C")
+export function jolt_shown_open_call(
+  shown: Pointer<ShownState>,
+  name: Pointer<u8>,
+  length: usize,
+): void {
+  joltStringCheckLive(name, length);
+  shownNext(shown);
+  shownAppendBytes(shown, name, length);
+  shownAppendLit(shown, "(");
+  shownPushFrame(shown, 41, 0);
+}
+
+@extern("C")
+export function jolt_shown_field(
+  shown: Pointer<ShownState>,
+  name: Pointer<u8>,
+  length: usize,
+): void {
+  joltStringCheckLive(name, length);
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    if (isPlainIdent(name, length)) {
+      bufPushBytes(Pointer.of(state.text), name, length);
+    } else {
+      pushQuoted(Pointer.of(state.text), name, length);
+    }
+    bufPushLit(Pointer.of(state.text), ": ");
+    shown.write(state);
+  }
+  shownJoinLit(shown, "");
+}
+
+@extern("C")
+export function jolt_shown_arrow(shown: Pointer<ShownState>): void {
+  shownJoinLit(shown, " => ");
+}
+
+@extern("C")
+export function jolt_shown_close(shown: Pointer<ShownState>): void {
+  unsafe {
+    let state = shown.read();
+    if (state.openLen === 0) {
+      return;
+    }
+    state.openLen -= 1;
+    const frame = state.openData[state.openLen];
+    if (frame.isSpaced !== 0 && frame.count > 0) {
+      bufPushByte(Pointer.of(state.text), 32);
+    }
+    bufPushByte(Pointer.of(state.text), frame.closeChar);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_number(shown: Pointer<ShownState>, value: f64): void {
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    pushF64(Pointer.of(state.text), value);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_f32(shown: Pointer<ShownState>, value: f32): void {
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    pushF32(Pointer.of(state.text), value);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_integer(shown: Pointer<ShownState>, value: i64): void {
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    bufPushI64(Pointer.of(state.text), value);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_unsigned(shown: Pointer<ShownState>, value: u64): void {
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    bufPushU64(Pointer.of(state.text), value);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_boolean(shown: Pointer<ShownState>, value: u8): void {
+  shownNext(shown);
+  if (value === 0) {
+    shownAppendLit(shown, "false");
+  } else {
+    shownAppendLit(shown, "true");
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_string(
+  shown: Pointer<ShownState>,
+  start: Pointer<u8>,
+  length: usize,
+): void {
+  joltStringCheckLive(start, length);
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    pushQuoted(Pointer.of(state.text), start, length);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_null(shown: Pointer<ShownState>): void {
+  shownNext(shown);
+  shownAppendLit(shown, "null");
+}
+
+export function shownFinish(shown: Pointer<ShownState>): ByteBuf {
+  unsafe {
+    let state = shown.read();
+    if (!state.openData.isNull()) {
+      free(state.openData.cast<u8>());
+    }
+    bufFree(Pointer.of(state.className));
+    const text = state.text;
+    free(shown.cast<u8>());
+    return text;
+  }
+}

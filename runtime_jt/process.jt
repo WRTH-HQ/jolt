@@ -1,0 +1,562 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { ByteBuf, bufFree, bufNew, bufPushBytes, bufPushLit, cstrDup } from "./byteBuf.jt";
+import { consoleStopping } from "./console.jt";
+import {
+  _exit,
+  chdir,
+  close,
+  dup2,
+  execvp,
+  exit,
+  fork,
+  free,
+  getErrno,
+  getcwd,
+  getenv,
+  getpid,
+  isNanF64,
+  litPtr,
+  open,
+  pipe,
+  pthread_getspecific,
+  pthread_key_create,
+  pthread_setspecific,
+  rawAlloc,
+  rawAllocZeroed,
+  rawRealloc,
+  read,
+  setenv,
+  strerror,
+  strlen,
+  waitpid,
+} from "./libc.jt";
+import { memoryFreed, memoryMade } from "./memory.jt";
+import { JoltString, joltStringCheckLive, joltStringNew, joltStringNull } from "./string.jt";
+
+const PROC_OK: u8 = 0;
+const PROC_NOT_FOUND: u8 = 1;
+const PROC_DENIED: u8 = 2;
+const PROC_OTHER: u8 = 3;
+
+const ENOENT: i32 = 2;
+const EPERM: i32 = 1;
+const EACCES: i32 = 13;
+const EINTR: i32 = 4;
+
+@layout("C")
+type ProcTls = {
+  kind: u8;
+  pad0: u8;
+  pad1: u8;
+  pad2: u8;
+  pad3: u32;
+  err: ByteBuf;
+};
+
+const PROC_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
+const PROC_KEY_VAL: Atomic<u32> = new Atomic<u32>(0);
+
+function getProcKey(): u32 {
+  const st = PROC_KEY_STATE.load();
+  if (st === 2) {
+    return PROC_KEY_VAL.load();
+  }
+  if (PROC_KEY_STATE.compareExchange(0, 1)) {
+    let key: u32 = 0;
+    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    PROC_KEY_VAL.store(key);
+    PROC_KEY_STATE.store(2);
+    return key;
+  }
+  while (PROC_KEY_STATE.load() !== 2) {}
+  return PROC_KEY_VAL.load();
+}
+
+function getProcTls(): Pointer<ProcTls> {
+  const key = getProcKey();
+  const existing = unsafe pthread_getspecific(key);
+  if (existing !== null) {
+    return unsafe existing.cast<ProcTls>();
+  }
+  const block = rawAllocZeroed(sizeOf<ProcTls>());
+  const _rc = unsafe pthread_setspecific(key, block);
+  return unsafe block.cast<ProcTls>();
+}
+
+function procSucceed(): void {
+  const tls = getProcTls();
+  unsafe {
+    let st = tls.read();
+    st.kind = PROC_OK;
+    tls.write(st);
+  }
+}
+
+function procFailLit(kind: u8, msg: string): void {
+  const tls = getProcTls();
+  unsafe {
+    let st = tls.read();
+    st.kind = kind;
+    st.err.len = 0;
+    bufPushLit(Pointer.of(st.err), msg);
+    tls.write(st);
+  }
+}
+
+function procFailErrno(errnum: i32): void {
+  let kind = PROC_OTHER;
+  if (errnum === ENOENT) {
+    kind = PROC_NOT_FOUND;
+  } else if (errnum === EACCES || errnum === EPERM) {
+    kind = PROC_DENIED;
+  }
+  const cmsg = unsafe strerror(errnum);
+  const len = unsafe strlen(cmsg);
+  const tls = getProcTls();
+  unsafe {
+    let st = tls.read();
+    st.kind = kind;
+    st.err.len = 0;
+    bufPushBytes(Pointer.of(st.err), cmsg, len);
+    tls.write(st);
+  }
+}
+
+// Read process argv lazily from /proc/self/cmdline (NUL-separated on Linux).
+const CMDLINE_STATE: Atomic<u32> = new Atomic<u32>(0);
+const CMDLINE_PTR: Atomic<usize> = new Atomic<usize>(0);
+const CMDLINE_LEN: Atomic<usize> = new Atomic<usize>(0);
+
+function ensureCmdlineLoaded(): void {
+  if (CMDLINE_STATE.load() === 2) {
+    return;
+  }
+  if (CMDLINE_STATE.compareExchange(0, 1)) {
+    const fd = unsafe open(litPtr("/proc/self/cmdline"), 0, 0);
+    if (fd >= 0) {
+      let buf = bufNew();
+      let chunk: Array<u8, 1024> = Array.fill(0);
+      const ptr = Pointer.of(chunk[0]);
+      while (true) {
+        const n = unsafe read(fd, ptr, 1024);
+        if (n <= 0) {
+          break;
+        }
+        bufPushBytes(Pointer.of(buf), ptr, n as usize);
+      }
+      const _c = unsafe close(fd);
+      CMDLINE_PTR.store(buf.data.address());
+      CMDLINE_LEN.store(buf.len);
+    }
+    CMDLINE_STATE.store(2);
+    return;
+  }
+  while (CMDLINE_STATE.load() !== 2) {}
+}
+
+@extern("C")
+export function jolt_os_argument(index: f64, result: Pointer<JoltString>): void {
+  if (isNanF64(index) || index < 0.0) {
+    unsafe result.write(joltStringNull());
+    return;
+  }
+  ensureCmdlineLoaded();
+  const baseAddr = CMDLINE_PTR.load();
+  const totalLen = CMDLINE_LEN.load();
+  if (baseAddr === 0 || totalLen === 0) {
+    unsafe result.write(joltStringNull());
+    return;
+  }
+  const base = unsafe Pointer.fromAddress<u8>(baseAddr);
+  const target = index as usize;
+  let cur: usize = 0;
+  let pos: usize = 0;
+  while (pos < totalLen) {
+    let end = pos;
+    while (end < totalLen && (unsafe base[end]) !== 0) {
+      end += 1;
+    }
+    if (cur === target) {
+      unsafe result.write(joltStringNew(base.add(pos), end - pos));
+      return;
+    }
+    cur += 1;
+    pos = end + 1;
+  }
+  unsafe result.write(joltStringNull());
+}
+
+@extern("C")
+export function jolt_os_variable(
+  name: Pointer<u8>,
+  length: usize,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(name, length);
+  if (length === 0) {
+    unsafe result.write(joltStringNull());
+    return;
+  }
+  for (let i: usize = 0; i < length; i += 1) {
+    const b = unsafe name[i];
+    if (b === 61 || b === 0) {
+      unsafe result.write(joltStringNull());
+      return;
+    }
+  }
+  const cname = cstrDup(name, length);
+  const val = unsafe getenv(cname);
+  unsafe free(cname);
+  if (val === null) {
+    unsafe result.write(joltStringNull());
+    return;
+  }
+  const vlen = unsafe strlen(val);
+  unsafe result.write(joltStringNew(val, vlen));
+}
+
+@extern("C")
+export function jolt_os_exit(code: f64): void {
+  consoleStopping();
+  const exitCode: i32 = isNanF64(code) ? 0 : (code as i32);
+  unsafe exit(exitCode);
+}
+
+@layout("C")
+type EnvPair = {
+  key: Pointer<u8>;
+  val: Pointer<u8>;
+};
+
+@layout("C")
+type ChildCmd = {
+  program: Pointer<u8>;
+  args: Pointer<Pointer<u8>>;
+  argsLen: usize;
+  argsCap: usize;
+  envs: Pointer<EnvPair>;
+  envsLen: usize;
+  envsCap: usize;
+  cwd: Pointer<u8>;
+  status: i32;
+  pad: i32;
+  stdout: ByteBuf;
+  stderr: ByteBuf;
+};
+
+@extern("C")
+export function jolt_proc_new(program: Pointer<u8>, length: usize): usize {
+  joltStringCheckLive(program, length);
+  const cmd = unsafe rawAllocZeroed(sizeOf<ChildCmd>()).cast<ChildCmd>();
+  unsafe {
+    let c = cmd.read();
+    c.program = cstrDup(program, length);
+    c.status = -1;
+    cmd.write(c);
+  }
+  memoryMade();
+  return cmd.address();
+}
+
+@extern("C")
+export function jolt_proc_arg(handle: usize, arg: Pointer<u8>, length: usize): void {
+  if (handle === 0) {
+    return;
+  }
+  joltStringCheckLive(arg, length);
+  unsafe {
+    const ptr = Pointer.fromAddress<ChildCmd>(handle);
+    let c = ptr.read();
+    if (c.argsLen >= c.argsCap) {
+      const nextCap: usize = c.argsCap === 0 ? 8 : c.argsCap * 2;
+      const bytes = nextCap * sizeOf<Pointer<u8>>();
+      c.args = c.args.isNull()
+        ? rawAlloc(bytes).cast<Pointer<u8>>()
+        : rawRealloc(c.args.cast<u8>(), bytes).cast<Pointer<u8>>();
+      c.argsCap = nextCap;
+    }
+    c.args.add(c.argsLen).write(cstrDup(arg, length));
+    c.argsLen += 1;
+    ptr.write(c);
+  }
+}
+
+@extern("C")
+export function jolt_proc_env(
+  handle: usize,
+  key: Pointer<u8>,
+  keyLen: usize,
+  val: Pointer<u8>,
+  valLen: usize,
+): void {
+  if (handle === 0) {
+    return;
+  }
+  joltStringCheckLive(key, keyLen);
+  joltStringCheckLive(val, valLen);
+  unsafe {
+    const ptr = Pointer.fromAddress<ChildCmd>(handle);
+    let c = ptr.read();
+    if (c.envsLen >= c.envsCap) {
+      const nextCap: usize = c.envsCap === 0 ? 4 : c.envsCap * 2;
+      const bytes = nextCap * sizeOf<EnvPair>();
+      c.envs = c.envs.isNull()
+        ? rawAlloc(bytes).cast<EnvPair>()
+        : rawRealloc(c.envs.cast<u8>(), bytes).cast<EnvPair>();
+      c.envsCap = nextCap;
+    }
+    c.envs.add(c.envsLen).write({ key: cstrDup(key, keyLen), val: cstrDup(val, valLen) });
+    c.envsLen += 1;
+    ptr.write(c);
+  }
+}
+
+@extern("C")
+export function jolt_proc_cwd(handle: usize, dir: Pointer<u8>, length: usize): void {
+  if (handle === 0) {
+    return;
+  }
+  joltStringCheckLive(dir, length);
+  unsafe {
+    const ptr = Pointer.fromAddress<ChildCmd>(handle);
+    let c = ptr.read();
+    if (!c.cwd.isNull()) {
+      free(c.cwd);
+    }
+    c.cwd = cstrDup(dir, length);
+    ptr.write(c);
+  }
+}
+
+function readPipeAll(fd: i32, out: Pointer<ByteBuf>): void {
+  let chunk: Array<u8, 4096> = Array.fill(0);
+  const ptr = Pointer.of(chunk[0]);
+  while (true) {
+    const n = unsafe read(fd, ptr, 4096);
+    if (n === 0) {
+      break;
+    }
+    if (n < 0) {
+      if (getErrno() === EINTR) {
+        continue;
+      }
+      break;
+    }
+    bufPushBytes(out, ptr, n as usize);
+  }
+}
+
+@extern("C")
+export function jolt_proc_run(handle: usize): u8 {
+  if (handle === 0) {
+    procFailLit(PROC_OTHER, "command handle is closed");
+    return 0;
+  }
+  const ptr = unsafe Pointer.fromAddress<ChildCmd>(handle);
+  let outPipe: Array<i32, 2> = [0, 0];
+  let errPipe: Array<i32, 2> = [0, 0];
+  let execPipe: Array<i32, 2> = [0, 0];
+  if (unsafe pipe(Pointer.of(outPipe[0])) !== 0) {
+    procFailErrno(getErrno());
+    return 0;
+  }
+  if (unsafe pipe(Pointer.of(errPipe[0])) !== 0) {
+    const err = getErrno();
+    const _a = unsafe close(outPipe[0]);
+    const _b = unsafe close(outPipe[1]);
+    procFailErrno(err);
+    return 0;
+  }
+  if (unsafe pipe(Pointer.of(execPipe[0])) !== 0) {
+    const err = getErrno();
+    const _a = unsafe close(outPipe[0]);
+    const _b = unsafe close(outPipe[1]);
+    const _c = unsafe close(errPipe[0]);
+    const _d = unsafe close(errPipe[1]);
+    procFailErrno(err);
+    return 0;
+  }
+  // Set FD_CLOEXEC (1) via F_SETFD (2) on execPipe[1] so successful exec closes it.
+  const c = unsafe ptr.read();
+  const argvRaw = rawAlloc((c.argsLen + 2) * sizeOf<Pointer<u8>>());
+  const argv = unsafe argvRaw.cast<Pointer<u8>>();
+  unsafe {
+    argv.add(0).write(c.program);
+    for (let i: usize = 0; i < c.argsLen; i += 1) {
+      argv.add(i + 1).write(c.args.add(i).read());
+    }
+    argv.add(c.argsLen + 1).write(Pointer.null<u8>());
+  }
+
+  const pid = unsafe fork();
+  if (pid < 0) {
+    const err = getErrno();
+    unsafe free(argvRaw);
+    const _a = unsafe close(outPipe[0]);
+    const _b = unsafe close(outPipe[1]);
+    const _c = unsafe close(errPipe[0]);
+    const _d = unsafe close(errPipe[1]);
+    const _e = unsafe close(execPipe[0]);
+    const _f = unsafe close(execPipe[1]);
+    procFailErrno(err);
+    return 0;
+  }
+  if (pid === 0) {
+    const _a = unsafe close(outPipe[0]);
+    const _b = unsafe close(errPipe[0]);
+    const _c = unsafe close(execPipe[0]);
+    const _d = unsafe dup2(outPipe[1], 1);
+    const _e = unsafe dup2(errPipe[1], 2);
+    const _f = unsafe close(outPipe[1]);
+    const _g = unsafe close(errPipe[1]);
+    if (!c.cwd.isNull()) {
+      if (unsafe chdir(c.cwd) !== 0) {
+        unsafe _exit(127);
+      }
+    }
+    for (let i: usize = 0; i < c.envsLen; i += 1) {
+      const pair = unsafe c.envs.add(i).read();
+      const _s = unsafe setenv(pair.key, pair.val, 1);
+    }
+    const _cc = unsafe close(execPipe[1]);
+    const _ex = unsafe execvp(c.program, argv);
+    unsafe _exit(127);
+  }
+
+  unsafe free(argvRaw);
+  const _c1 = unsafe close(outPipe[1]);
+  const _c2 = unsafe close(errPipe[1]);
+  const _c3 = unsafe close(execPipe[0]);
+  const _c4 = unsafe close(execPipe[1]);
+
+  let outBuf = bufNew();
+  let errBuf = bufNew();
+  readPipeAll(outPipe[0], Pointer.of(outBuf));
+  readPipeAll(errPipe[0], Pointer.of(errBuf));
+  const _c5 = unsafe close(outPipe[0]);
+  const _c6 = unsafe close(errPipe[0]);
+
+  let wstatus: i32 = 0;
+  while (true) {
+    const w = unsafe waitpid(pid, Pointer.of(wstatus), 0);
+    if (w < 0 && getErrno() === EINTR) {
+      continue;
+    }
+    break;
+  }
+  const exited = (wstatus & 0x7f) === 0;
+  const code: i32 = exited ? (wstatus >> 8) & 0xff : -1;
+
+  const emptyOutput = outBuf.len === 0 && errBuf.len === 0;
+  unsafe {
+    let updated = ptr.read();
+    bufFree(Pointer.of(updated.stdout));
+    bufFree(Pointer.of(updated.stderr));
+    updated.stdout = outBuf;
+    updated.stderr = errBuf;
+    updated.status = code;
+    ptr.write(updated);
+  }
+  if (code === 127 && emptyOutput) {
+    procFailErrno(ENOENT);
+    return 0;
+  }
+  procSucceed();
+  return 1;
+}
+
+@extern("C")
+export function jolt_proc_status(handle: usize): f64 {
+  if (handle === 0) {
+    return -1.0;
+  }
+  const c = unsafe Pointer.fromAddress<ChildCmd>(handle).read();
+  return c.status as f64;
+}
+
+@extern("C")
+export function jolt_proc_stdout(handle: usize, out: Pointer<JoltString>): void {
+  if (handle === 0) {
+    unsafe out.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  const c = unsafe Pointer.fromAddress<ChildCmd>(handle).read();
+  unsafe out.write(joltStringNew(c.stdout.data, c.stdout.len));
+}
+
+@extern("C")
+export function jolt_proc_stderr(handle: usize, out: Pointer<JoltString>): void {
+  if (handle === 0) {
+    unsafe out.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  const c = unsafe Pointer.fromAddress<ChildCmd>(handle).read();
+  unsafe out.write(joltStringNew(c.stderr.data, c.stderr.len));
+}
+
+@extern("C")
+export function jolt_proc_free(handle: usize): void {
+  if (handle === 0) {
+    return;
+  }
+  unsafe {
+    const ptr = Pointer.fromAddress<ChildCmd>(handle);
+    let c = ptr.read();
+    if (!c.program.isNull()) {
+      free(c.program);
+    }
+    for (let i: usize = 0; i < c.argsLen; i += 1) {
+      free(c.args.add(i).read());
+    }
+    if (!c.args.isNull()) {
+      free(c.args.cast<u8>());
+    }
+    for (let i: usize = 0; i < c.envsLen; i += 1) {
+      const p = c.envs.add(i).read();
+      free(p.key);
+      free(p.val);
+    }
+    if (!c.envs.isNull()) {
+      free(c.envs.cast<u8>());
+    }
+    if (!c.cwd.isNull()) {
+      free(c.cwd);
+    }
+    bufFree(Pointer.of(c.stdout));
+    bufFree(Pointer.of(c.stderr));
+    free(ptr.cast<u8>());
+  }
+  memoryFreed();
+}
+
+@extern("C")
+export function jolt_proc_current_dir(out: Pointer<JoltString>): void {
+  let buf: Array<u8, 4096> = Array.fill(0);
+  const res = unsafe getcwd(Pointer.of(buf[0]), 4096);
+  if (res === null) {
+    procFailErrno(getErrno());
+    unsafe out.write(joltStringNull());
+    return;
+  }
+  procSucceed();
+  const len = unsafe strlen(res);
+  unsafe out.write(joltStringNew(res, len));
+}
+
+@extern("C")
+export function jolt_proc_pid(): f64 {
+  return (unsafe getpid()) as f64;
+}
+
+@extern("C")
+export function jolt_proc_error(out: Pointer<JoltString>): void {
+  const tls = getProcTls();
+  const st = unsafe tls.read();
+  unsafe out.write(joltStringNew(st.err.data, st.err.len));
+}
+
+@extern("C")
+export function jolt_proc_error_kind(): f64 {
+  const tls = getProcTls();
+  return (unsafe tls.read()).kind as f64;
+}

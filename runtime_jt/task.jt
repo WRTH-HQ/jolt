@@ -1,0 +1,657 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { runGuardedResume } from "./bug.jt";
+import {
+  SC_NPROCESSORS_ONLN,
+  free,
+  memcpy,
+  pthread_attr_destroy,
+  pthread_attr_init,
+  pthread_attr_setstacksize,
+  pthread_create,
+  pthread_detach,
+  rawAlloc,
+  rawRealloc,
+  sysconf,
+} from "./libc.jt";
+import { JoltString, joltStringNull } from "./string.jt";
+import { abortReleaseTask } from "./taskAbort.jt";
+import { channelReleaseTask } from "./taskChannel.jt";
+import {
+  KIND_ABORT,
+  KIND_CRASHED,
+  KIND_GROUP,
+  KIND_IO,
+  KIND_JOIN,
+  KIND_RECEIVE,
+  KIND_SEND,
+  KIND_SET,
+  KIND_TIMER,
+  RUN_ENDED,
+  RUN_RUNNING,
+  RUN_WAITING,
+  STATE_DONE,
+  STATE_GOING,
+  STATE_TAKEN,
+  TASK_CODE,
+  TaskHeader,
+  alignUp16,
+  elapsedNs,
+  findIsolatedLocked,
+  finishedInLocked,
+  isolatedRemoveLocked,
+  jolt_task_free,
+  jolt_task_room,
+  queueTaskLocked,
+  readyPopLocked,
+  readyRemoveLocked,
+  runtimeTask,
+  schedBusyDecLocked,
+  schedBusyIncLocked,
+  schedBusyLocked,
+  schedDestroyFnLocked,
+  schedIoPendingLocked,
+  schedResumeFnLocked,
+  schedulerLock,
+  schedulerNotifyAll,
+  schedulerUnlock,
+  schedulerWaitLocked,
+  schedulerWaitRelNsLocked,
+  taskHeaderPtr,
+  taskStuck,
+  taskValuePtr,
+  timersCountLocked,
+  timersFirstDueLocked,
+  timersPopFirstLocked,
+  timersRemoveLocked,
+  whenStoppedLock,
+} from "./taskCore.jt";
+import { ioReleaseTask } from "./taskIo.jt";
+
+const WAITS_EVERY: usize = 0;
+const WAITS_EVERY_OK: usize = 1;
+const WAITS_FIRST: usize = 2;
+
+const WORKER_STACK: usize = 8 * 1024 * 1024;
+const SET_KEPT_AT: usize = 48;
+
+const WORKERS_STARTED: Atomic<u32> = new Atomic<u32>(0);
+
+@layout("C")
+type TaskGroup = {
+  waits: usize;
+  count: usize;
+  failed: Pointer<u8>;
+  finish: Pointer<u8>;
+  letGo: Pointer<u8>;
+};
+
+@layout("C")
+type TaskSet = {
+  members: Pointer<Pointer<u8>>;
+  len: usize;
+  cap: usize;
+  join: Pointer<u8>;
+};
+
+function groupKeptPtr(task: Pointer<u8>): Pointer<TaskGroup> {
+  const offset = (unsafe taskHeaderPtr(task).read()).due as usize;
+  return unsafe task.add(offset).cast<TaskGroup>();
+}
+
+function groupMembersPtr(task: Pointer<u8>): Pointer<Pointer<u8>> {
+  const kept = groupKeptPtr(task);
+  return unsafe kept.add(1).cast<Pointer<u8>>();
+}
+
+function letGoOfGroupMembers(task: Pointer<u8>): void {
+  const count = (unsafe groupKeptPtr(task).read()).count;
+  const members = groupMembersPtr(task);
+  for (let i: usize = 0; i < count; i += 1) {
+    const member = unsafe members.add(i).read();
+    unsafe members.add(i).write(Pointer.null<u8>());
+    jolt_task_release(member);
+  }
+}
+
+function groupRun(task: Pointer<u8>): void {
+  schedulerLock();
+  const group = unsafe groupKeptPtr(task).read();
+  const members = groupMembersPtr(task);
+  let decided = false;
+  let decidedBy: isize = -1;
+  if (group.waits === WAITS_EVERY) {
+    let allDone = true;
+    for (let i: usize = 0; i < group.count; i += 1) {
+      const m = unsafe members.add(i).read();
+      if ((unsafe taskHeaderPtr(m).read()).state === STATE_GOING) {
+        allDone = false;
+        break;
+      }
+    }
+    if (allDone) {
+      decided = true;
+      decidedBy = -1;
+    }
+  } else if (group.waits === WAITS_EVERY_OK) {
+    let allDone = true;
+    for (let i: usize = 0; i < group.count; i += 1) {
+      const m = unsafe members.add(i).read();
+      if ((unsafe taskHeaderPtr(m).read()).state !== STATE_GOING) {
+        const failed = unsafe group.failed.call<u8>(taskValuePtr(m));
+        if (failed !== 0) {
+          decided = true;
+          decidedBy = i as isize;
+          break;
+        }
+      } else {
+        allDone = false;
+      }
+    }
+    if (!decided && allDone) {
+      decided = true;
+      decidedBy = -1;
+    }
+  } else {
+    for (let i: usize = 0; i < group.count; i += 1) {
+      const m = unsafe members.add(i).read();
+      if ((unsafe taskHeaderPtr(m).read()).state !== STATE_GOING) {
+        decided = true;
+        decidedBy = i as isize;
+        break;
+      }
+    }
+  }
+  if (!decided) {
+    unsafe {
+      const h = taskHeaderPtr(task);
+      let hv = h.read();
+      hv.run = RUN_WAITING;
+      h.write(hv);
+    }
+    schedulerUnlock();
+    return;
+  }
+  schedulerUnlock();
+
+  unsafe group.finish.call<void>(members.cast<u8>(), group.count, taskValuePtr(task), decidedBy);
+
+  schedulerLock();
+  for (let i: usize = 0; i < group.count; i += 1) {
+    if (decidedBy < 0 || (decidedBy as usize) === i) {
+      const m = unsafe members.add(i).read();
+      unsafe {
+        const mh = taskHeaderPtr(m);
+        let mhv = mh.read();
+        mhv.state = STATE_TAKEN;
+        mh.write(mhv);
+      }
+    }
+  }
+  schedulerUnlock();
+
+  letGoOfGroupMembers(task);
+
+  schedulerLock();
+  finishedInLocked(task);
+  schedulerUnlock();
+}
+
+function groupRelease(task: Pointer<u8>): void {
+  whenStoppedLock(task);
+  const state = (unsafe taskHeaderPtr(task).read()).state;
+  unsafe {
+    const h = taskHeaderPtr(task);
+    let hv = h.read();
+    hv.run = RUN_ENDED;
+    h.write(hv);
+  }
+  readyRemoveLocked(task);
+  schedulerUnlock();
+
+  if (state === STATE_GOING) {
+    letGoOfGroupMembers(task);
+  } else if (state === STATE_DONE) {
+    const letGo = (unsafe groupKeptPtr(task).read()).letGo;
+    if (!letGo.isNull()) {
+      unsafe letGo.call<void>(taskValuePtr(task));
+    }
+  }
+  jolt_task_free(task);
+}
+
+@extern("C")
+export function jolt_tasks_group(
+  waits: usize,
+  tasks: Pointer<Pointer<u8>>,
+  count: usize,
+  valueSize: usize,
+  failed: Pointer<u8>,
+  finish: Pointer<u8>,
+  letGo: Pointer<u8>,
+): Pointer<u8> {
+  const mode: usize = waits === 0 ? WAITS_EVERY : waits === 1 ? WAITS_EVERY_OK : WAITS_FIRST;
+  const keptAt = alignUp16(TASK_CODE + sizeOf<TaskHeader>() + valueSize);
+  const size = keptAt + sizeOf<TaskGroup>() + count * sizeOf<Pointer<u8>>();
+  const group = jolt_task_room(size);
+  runtimeTask(group, KIND_GROUP, keptAt as u64);
+  unsafe {
+    group.add(keptAt).cast<TaskGroup>().write({
+      waits: mode,
+      count,
+      failed,
+      finish,
+      letGo,
+    });
+    const members = groupMembersPtr(group);
+    if (count > 0) {
+      memcpy(members.cast<u8>(), tasks.cast<u8>(), count * sizeOf<Pointer<u8>>());
+    }
+    schedulerLock();
+    let isReady = count === 0;
+    for (let i: usize = 0; i < count; i += 1) {
+      const m = members.add(i).read();
+      const mh = taskHeaderPtr(m);
+      let mhv = mh.read();
+      mhv.waiter = group;
+      if (mhv.state !== STATE_GOING) {
+        isReady = true;
+      }
+      mh.write(mhv);
+    }
+    if (isReady) {
+      const gh = taskHeaderPtr(group).read();
+      if (gh.run === RUN_WAITING && gh.state === STATE_GOING) {
+        queueTaskLocked(group);
+      }
+    }
+    schedulerUnlock();
+  }
+  return group;
+}
+
+function setKeptPtr(set: Pointer<u8>): Pointer<TaskSet> {
+  return unsafe set.add(SET_KEPT_AT).cast<TaskSet>();
+}
+
+function joinSetPtr(join: Pointer<u8>): Pointer<Pointer<u8>> {
+  return unsafe join.add(SET_KEPT_AT).cast<Pointer<u8>>();
+}
+
+@extern("C")
+export function jolt_taskset_new(): Pointer<u8> {
+  const set = jolt_task_room(SET_KEPT_AT + sizeOf<TaskSet>());
+  runtimeTask(set, KIND_SET, SET_KEPT_AT as u64);
+  unsafe {
+    setKeptPtr(set).write({
+      members: Pointer.null<Pointer<u8>>(),
+      len: 0,
+      cap: 0,
+      join: Pointer.null<u8>(),
+    });
+  }
+  return set;
+}
+
+@extern("C")
+export function jolt_taskset_add(set: Pointer<u8>, task: Pointer<u8>): void {
+  schedulerLock();
+  unsafe {
+    const sp = setKeptPtr(set);
+    let sv = sp.read();
+    if (sv.len >= sv.cap) {
+      const nextCap: usize = sv.cap === 0 ? 8 : sv.cap * 2;
+      const bytes = nextCap * sizeOf<Pointer<u8>>();
+      sv.members = sv.members.isNull()
+        ? rawAlloc(bytes).cast<Pointer<u8>>()
+        : rawRealloc(sv.members.cast<u8>(), bytes).cast<Pointer<u8>>();
+      sv.cap = nextCap;
+    }
+    sv.members.add(sv.len).write(task);
+    sv.len += 1;
+    sp.write(sv);
+
+    const th = taskHeaderPtr(task);
+    let thv = th.read();
+    thv.waiter = set;
+    th.write(thv);
+    if (thv.state !== STATE_GOING) {
+      if ((taskHeaderPtr(set).read()).run === RUN_WAITING) {
+        queueTaskLocked(set);
+      }
+    }
+  }
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_taskset_join(set: Pointer<u8>): Pointer<u8> {
+  const join = jolt_task_room(SET_KEPT_AT + sizeOf<Pointer<u8>>());
+  runtimeTask(join, KIND_JOIN, SET_KEPT_AT as u64);
+  unsafe joinSetPtr(join).write(set);
+  schedulerLock();
+  unsafe {
+    const sp = setKeptPtr(set);
+    let sv = sp.read();
+    if (sv.len === 0) {
+      const jh = taskHeaderPtr(join);
+      let jhv = jh.read();
+      jhv.state = STATE_DONE;
+      jh.write(jhv);
+    } else {
+      sv.join = join;
+      sp.write(sv);
+    }
+  }
+  schedulerUnlock();
+  return join;
+}
+
+function setRun(set: Pointer<u8>): void {
+  schedulerLock();
+  let doneList = Pointer.null<Pointer<u8>>();
+  let doneLen: usize = 0;
+  unsafe {
+    const sp = setKeptPtr(set);
+    let sv = sp.read();
+    if (sv.len > 0) {
+      doneList = rawAlloc(sv.len * sizeOf<Pointer<u8>>()).cast<Pointer<u8>>();
+      let keep: usize = 0;
+      for (let i: usize = 0; i < sv.len; i += 1) {
+        const m = sv.members.add(i).read();
+        if ((taskHeaderPtr(m).read()).state !== STATE_GOING) {
+          doneList.add(doneLen).write(m);
+          doneLen += 1;
+        } else {
+          sv.members.add(keep).write(m);
+          keep += 1;
+        }
+      }
+      sv.len = keep;
+      sp.write(sv);
+    }
+  }
+  schedulerUnlock();
+
+  for (let i: usize = 0; i < doneLen; i += 1) {
+    const m = unsafe doneList.add(i).read();
+    jolt_task_release(m);
+  }
+  if (!doneList.isNull()) {
+    unsafe free(doneList.cast<u8>());
+  }
+
+  schedulerLock();
+  unsafe {
+    const sp = setKeptPtr(set);
+    let sv = sp.read();
+    if (sv.len === 0 && !sv.join.isNull()) {
+      const join = sv.join;
+      sv.join = Pointer.null<u8>();
+      sp.write(sv);
+      finishedInLocked(join);
+    }
+    let again = false;
+    for (let i: usize = 0; i < sv.len; i += 1) {
+      const m = sv.members.add(i).read();
+      if ((taskHeaderPtr(m).read()).state !== STATE_GOING) {
+        again = true;
+        break;
+      }
+    }
+    if (again) {
+      queueTaskLocked(set);
+    } else {
+      const h = taskHeaderPtr(set);
+      let hv = h.read();
+      hv.run = RUN_WAITING;
+      h.write(hv);
+    }
+  }
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_taskset_release(set: Pointer<u8>): void {
+  if (set.isNull()) {
+    return;
+  }
+  whenStoppedLock(set);
+  unsafe {
+    const h = taskHeaderPtr(set);
+    let hv = h.read();
+    hv.run = RUN_ENDED;
+    h.write(hv);
+  }
+  readyRemoveLocked(set);
+  const sv = unsafe setKeptPtr(set).read();
+  if (!sv.join.isNull()) {
+    unsafe {
+      const jh = taskHeaderPtr(sv.join);
+      let jhv = jh.read();
+      jhv.waiter = Pointer.null<u8>();
+      jh.write(jhv);
+    }
+  }
+  schedulerUnlock();
+  for (let i: usize = 0; i < sv.len; i += 1) {
+    const m = unsafe sv.members.add(i).read();
+    jolt_task_release(m);
+  }
+  if (!sv.members.isNull()) {
+    unsafe free(sv.members.cast<u8>());
+  }
+  jolt_task_free(set);
+}
+
+function setReleaseJoin(join: Pointer<u8>): void {
+  schedulerLock();
+  unsafe {
+    const set = joinSetPtr(join).read();
+    if ((taskHeaderPtr(join).read()).state === STATE_GOING) {
+      const sp = setKeptPtr(set);
+      let sv = sp.read();
+      if (sv.join.address() === join.address()) {
+        sv.join = Pointer.null<u8>();
+        sp.write(sv);
+      }
+    }
+  }
+  schedulerUnlock();
+  jolt_task_free(join);
+}
+
+@extern("C")
+export function jolt_task_release(task: Pointer<u8>): void {
+  if (task.isNull()) {
+    return;
+  }
+  const kind = (unsafe taskHeaderPtr(task).read()).kind;
+  if (kind === KIND_GROUP) {
+    groupRelease(task);
+    return;
+  }
+  if (kind === KIND_SEND || kind === KIND_RECEIVE) {
+    channelReleaseTask(task);
+    return;
+  }
+  if (kind === KIND_SET) {
+    jolt_taskset_release(task);
+    return;
+  }
+  if (kind === KIND_JOIN) {
+    setReleaseJoin(task);
+    return;
+  }
+  if (kind === KIND_IO) {
+    ioReleaseTask(task);
+    return;
+  }
+  if (kind === KIND_ABORT) {
+    abortReleaseTask(task);
+    return;
+  }
+  if (kind === KIND_CRASHED) {
+    whenStoppedLock(task);
+    readyRemoveLocked(task);
+    isolatedRemoveLocked(task);
+    schedulerUnlock();
+    jolt_task_free(task);
+    return;
+  }
+
+  whenStoppedLock(task);
+  unsafe {
+    const h = taskHeaderPtr(task);
+    let hv = h.read();
+    hv.waiter = Pointer.null<u8>();
+    hv.run = RUN_ENDED;
+    h.write(hv);
+  }
+  readyRemoveLocked(task);
+  isolatedRemoveLocked(task);
+  if (kind === KIND_TIMER) {
+    timersRemoveLocked(task);
+    schedulerUnlock();
+    jolt_task_free(task);
+    return;
+  }
+  const destroyFn = schedDestroyFnLocked();
+  schedulerUnlock();
+  unsafe destroyFn.call<void>(task);
+}
+
+function workLoop(until: Pointer<u8>): void {
+  schedulerLock();
+  while (true) {
+    if (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) {
+      schedulerUnlock();
+      return;
+    }
+    const next = readyPopLocked();
+    if (!next.isNull()) {
+      schedBusyIncLocked();
+      const kind = (unsafe taskHeaderPtr(next).read()).kind;
+      unsafe {
+        const h = taskHeaderPtr(next);
+        let hv = h.read();
+        hv.run = RUN_RUNNING;
+        h.write(hv);
+      }
+      const resumeFn = schedResumeFnLocked();
+      let isoOwner = Pointer.null<u8>();
+      let isoOnCrash = Pointer.null<u8>();
+      const hasIso = findIsolatedLocked(next, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
+      schedulerUnlock();
+
+      let crashed = false;
+      let crashText = joltStringNull();
+      if (kind === KIND_GROUP) {
+        groupRun(next);
+      } else if (kind === KIND_SET) {
+        setRun(next);
+      } else if (hasIso) {
+        const ok = runGuardedResume(resumeFn, next, Pointer.of(crashText));
+        if (ok === 0) {
+          crashed = true;
+        }
+      } else {
+        unsafe resumeFn.call<void>(next);
+      }
+
+      if (crashed && hasIso) {
+        unsafe isoOnCrash.call<void>(isoOwner, Pointer.of(crashText).cast<u8>());
+        schedulerLock();
+        isolatedRemoveLocked(isoOwner);
+        unsafe {
+          const nh = taskHeaderPtr(next);
+          let nhv = nh.read();
+          nhv.kind = KIND_CRASHED;
+          nhv.run = RUN_WAITING;
+          if (next.address() !== isoOwner.address()) {
+            nhv.state = STATE_TAKEN;
+          }
+          nh.write(nhv);
+
+          const oh = taskHeaderPtr(isoOwner);
+          let ohv = oh.read();
+          ohv.kind = KIND_CRASHED;
+          ohv.run = RUN_WAITING;
+          oh.write(ohv);
+          finishedInLocked(isoOwner);
+        }
+        schedBusyDecLocked();
+        schedulerNotifyAll();
+        continue;
+      }
+
+      schedulerLock();
+      schedBusyDecLocked();
+      schedulerNotifyAll();
+      continue;
+    }
+
+    if (timersCountLocked() > 0) {
+      const now = elapsedNs();
+      const due = timersFirstDueLocked();
+      if (due <= now) {
+        const timer = timersPopFirstLocked();
+        finishedInLocked(timer);
+      } else {
+        schedulerWaitRelNsLocked(due - now);
+      }
+    } else if (schedBusyLocked() === 0 && schedIoPendingLocked() === 0 && !until.isNull()) {
+      schedulerUnlock();
+      taskStuck();
+      return;
+    } else {
+      schedulerWaitLocked();
+    }
+  }
+}
+
+@extern("C")
+export function workerThreadMain(_arg: Pointer<u8>): Pointer<u8> {
+  workLoop(Pointer.null<u8>());
+  return Pointer.null<u8>();
+}
+
+function startWorkerThreads(): void {
+  if (WORKERS_STARTED.load() !== 0) {
+    return;
+  }
+  if (!WORKERS_STARTED.compareExchange(0, 1)) {
+    return;
+  }
+  let cores: i64 = unsafe sysconf(SC_NPROCESSORS_ONLN);
+  if (cores < 2) {
+    cores = 2;
+  }
+  let attr: Array<u8, 64> = Array.fill(0);
+  const _a1 = unsafe pthread_attr_init(Pointer.of(attr[0]));
+  const _a2 = unsafe pthread_attr_setstacksize(Pointer.of(attr[0]), WORKER_STACK);
+  for (let i: i64 = 1; i < cores; i += 1) {
+    let tid: usize = 0;
+    const _rc = unsafe pthread_create(
+      Pointer.of(tid),
+      Pointer.of(attr[0]),
+      Pointer.fnOf(workerThreadMain),
+      Pointer.null<u8>(),
+    );
+    const _d = unsafe pthread_detach(tid);
+  }
+  const _a3 = unsafe pthread_attr_destroy(Pointer.of(attr[0]));
+}
+
+@extern("C")
+export function jolt_task_later(task: Pointer<u8>): void {
+  startWorkerThreads();
+  schedulerLock();
+  queueTaskLocked(task);
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_tasks_run(task: Pointer<u8>): void {
+  startWorkerThreads();
+  workLoop(task);
+}

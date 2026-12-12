@@ -1,0 +1,288 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { jolt_bug, registerSharedIsolateHooks } from "./bug.jt";
+import {
+  free,
+  litLen,
+  litPtr,
+  pthread_getspecific,
+  pthread_key_create,
+  pthread_setspecific,
+  rawAlloc,
+  rawAllocAligned,
+  rawAllocZeroed,
+  rawRealloc,
+  sched_yield,
+} from "./libc.jt";
+import { memoryFreed, memoryMade } from "./memory.jt";
+
+const INSIDE_OFFSET: usize = 48;
+const DAMAGED_STATE: isize = -2;
+
+@layout("C")
+type HeldEntry = {
+  addr: usize;
+  isWrite: u8;
+  pad0: u8;
+  pad1: u8;
+  pad2: u8;
+  pad3: u32;
+};
+
+@layout("C")
+type HeldStack = {
+  data: Pointer<HeldEntry>;
+  len: usize;
+  cap: usize;
+};
+
+const HELD_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
+const HELD_KEY_VAL: Atomic<u32> = new Atomic<u32>(0);
+const HOOKS_INIT: Atomic<u8> = new Atomic<u8>(0);
+
+function getHeldKey(): u32 {
+  const st = HELD_KEY_STATE.load();
+  if (st === 2) {
+    return HELD_KEY_VAL.load();
+  }
+  if (HELD_KEY_STATE.compareExchange(0, 1)) {
+    let key: u32 = 0;
+    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    HELD_KEY_VAL.store(key);
+    HELD_KEY_STATE.store(2);
+    return key;
+  }
+  while (HELD_KEY_STATE.load() !== 2) {}
+  return HELD_KEY_VAL.load();
+}
+
+function getHeldStack(): Pointer<HeldStack> {
+  const key = getHeldKey();
+  const existing = unsafe pthread_getspecific(key);
+  if (existing !== null) {
+    return unsafe existing.cast<HeldStack>();
+  }
+  const block = rawAllocZeroed(sizeOf<HeldStack>());
+  const _rc = unsafe pthread_setspecific(key, block);
+  return unsafe block.cast<HeldStack>();
+}
+
+@extern("C")
+function jolt_shared_held_depth_hook(): usize {
+  const stack = getHeldStack();
+  return (unsafe stack.read()).len;
+}
+
+@extern("C")
+function jolt_shared_poison_hook(depth: usize): void {
+  const stack = getHeldStack();
+  unsafe {
+    let st = stack.read();
+    while (st.len > depth) {
+      st.len -= 1;
+      const entry = st.data[st.len];
+      const block = Pointer.fromAddress<u8>(entry.addr);
+      const lockPtr = block.add(16).cast<Atomic<isize>>();
+      if (entry.isWrite !== 0) {
+        lockPtr[0].store(DAMAGED_STATE);
+      } else {
+        lockPtr[0].sub(1);
+      }
+    }
+    stack.write(st);
+  }
+}
+
+function ensureHooksRegistered(): void {
+  if (HOOKS_INIT.load() !== 0) {
+    return;
+  }
+  if (HOOKS_INIT.compareExchange(0, 1)) {
+    unsafe {
+      registerSharedIsolateHooks(
+        Pointer.fnOf(jolt_shared_held_depth_hook),
+        Pointer.fnOf(jolt_shared_poison_hook),
+      );
+    }
+  }
+}
+
+function heldContains(stack: Pointer<HeldStack>, addr: usize): boolean {
+  const st = unsafe stack.read();
+  for (let i: usize = 0; i < st.len; i += 1) {
+    const entry = unsafe st.data[i];
+    if (entry.addr === addr) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function heldPush(stack: Pointer<HeldStack>, addr: usize, isWrite: u8): void {
+  unsafe {
+    let st = stack.read();
+    if (st.len >= st.cap) {
+      const nextCap: usize = st.cap === 0 ? 8 : st.cap * 2;
+      const bytes = nextCap * sizeOf<HeldEntry>();
+      const nextData = st.data.isNull()
+        ? rawAlloc(bytes).cast<HeldEntry>()
+        : rawRealloc(st.data.cast<u8>(), bytes).cast<HeldEntry>();
+      st.data = nextData;
+      st.cap = nextCap;
+    }
+    st.data[st.len] = { addr, isWrite, pad0: 0, pad1: 0, pad2: 0, pad3: 0 };
+    st.len += 1;
+    stack.write(st);
+  }
+}
+
+function heldRemoveLast(stack: Pointer<HeldStack>, addr: usize): void {
+  unsafe {
+    let st = stack.read();
+    let idx = st.len;
+    while (idx > 0) {
+      idx -= 1;
+      const entry = st.data[idx];
+      if (entry.addr === addr) {
+        let j = idx;
+        while (j + 1 < st.len) {
+          st.data.add(j).write(st.data.add(j + 1).read());
+          j += 1;
+        }
+        st.len -= 1;
+        stack.write(st);
+        return;
+      }
+    }
+  }
+}
+
+@extern("C")
+export function jolt_shared_new(size: usize, letGo: Pointer<u8>): Pointer<u8> {
+  ensureHooksRegistered();
+  const block = rawAllocAligned(INSIDE_OFFSET + size, 16);
+  memoryMade();
+  unsafe {
+    block.cast<usize>().write(1);
+    block.add(8).cast<usize>().write(1);
+    block.add(16).cast<isize>().write(0);
+    block.add(24).cast<usize>().write(size);
+    block.add(32).cast<Pointer<u8>>().write(letGo);
+  }
+  return block;
+}
+
+@extern("C")
+export function jolt_shared_inside(block: Pointer<u8>): Pointer<u8> {
+  return unsafe block.add(INSIDE_OFFSET);
+}
+
+@extern("C")
+export function jolt_shared_retain(block: Pointer<u8>): void {
+  if (block.isNull()) {
+    return;
+  }
+  const handles = unsafe block.cast<Atomic<usize>>();
+  unsafe handles[0].add(1);
+}
+
+@extern("C")
+export function jolt_shared_release(block: Pointer<u8>): void {
+  if (block.isNull()) {
+    return;
+  }
+  const handles = unsafe block.cast<Atomic<usize>>();
+  if (unsafe handles[0].sub(1) !== 1) {
+    return;
+  }
+  const letGo = unsafe block.add(32).cast<Pointer<u8>>().read();
+  if (!letGo.isNull()) {
+    unsafe letGo.call<void>(jolt_shared_inside(block));
+  }
+  jolt_weak_release(block);
+}
+
+@extern("C")
+export function jolt_shared_weak(block: Pointer<u8>): Pointer<u8> {
+  const weak = unsafe block.add(8).cast<Atomic<usize>>();
+  unsafe weak[0].add(1);
+  return block;
+}
+
+@extern("C")
+export function jolt_weak_retain(block: Pointer<u8>): void {
+  if (block.isNull()) {
+    return;
+  }
+  const weak = unsafe block.add(8).cast<Atomic<usize>>();
+  unsafe weak[0].add(1);
+}
+
+@extern("C")
+export function jolt_weak_release(block: Pointer<u8>): void {
+  if (block.isNull()) {
+    return;
+  }
+  const weak = unsafe block.add(8).cast<Atomic<usize>>();
+  if (unsafe weak[0].sub(1) !== 1) {
+    return;
+  }
+  memoryFreed();
+  unsafe free(block);
+}
+
+@extern("C")
+export function jolt_weak_deref(block: Pointer<u8>): Pointer<u8> {
+  const handles = unsafe block.cast<Atomic<usize>>();
+  let known = unsafe handles[0].load();
+  while (true) {
+    if (known === 0) {
+      return Pointer.null<u8>();
+    }
+    if (unsafe handles[0].compareExchange(known, known + 1)) {
+      return block;
+    }
+    known = unsafe handles[0].load();
+  }
+}
+
+@extern("C")
+export function jolt_shared_lock(block: Pointer<u8>, changes: u8): u8 {
+  ensureHooksRegistered();
+  const lockPtr = unsafe block.add(16).cast<Atomic<isize>>();
+  const stack = getHeldStack();
+  const addr = block.address();
+  const mine = heldContains(stack, addr);
+  while (true) {
+    const known = unsafe lockPtr[0].load();
+    if (known === DAMAGED_STATE) {
+      const msg = "bug[damaged-shared]: this `Shared` was being updated when an isolated task crashed\n";
+      jolt_bug(litPtr(msg), litLen(msg));
+    }
+    let wanted: isize = 0;
+    if (changes !== 0 && known === 0) {
+      wanted = -1;
+    } else if (changes === 0 && known >= 0) {
+      wanted = known + 1;
+    } else if (mine) {
+      return 0;
+    } else {
+      const _rc = unsafe sched_yield();
+      continue;
+    }
+    if (unsafe lockPtr[0].compareExchange(known, wanted)) {
+      heldPush(stack, addr, changes !== 0 ? 1 : 0);
+      return 1;
+    }
+  }
+}
+
+@extern("C")
+export function jolt_shared_unlock(block: Pointer<u8>, changes: u8): void {
+  const lockPtr = unsafe block.add(16).cast<Atomic<isize>>();
+  if (changes !== 0) {
+    unsafe lockPtr[0].store(0);
+  } else {
+    unsafe lockPtr[0].sub(1);
+  }
+  heldRemoveLast(getHeldStack(), block.address());
+}

@@ -489,6 +489,11 @@ impl<'ctx> Generator<'ctx, '_> {
                     for (idx, attr) in &param_attrs {
                         func.add_attribute(AttributeLoc::Param(*idx), *attr);
                     }
+                    if matches!(name, "_setjmp" | "setjmp" | "sigsetjmp" | "__sigsetjmp") {
+                        let kind = Attribute::get_named_enum_kind_id("returns_twice");
+                        let attr = self.context.create_enum_attribute(kind, 0);
+                        func.add_attribute(AttributeLoc::Function, attr);
+                    }
                     func
                 });
                 self.builder.build_call(declared, &passed, "")?

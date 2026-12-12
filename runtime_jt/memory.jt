@@ -1,0 +1,301 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import {
+  exit,
+  free,
+  getenv,
+  litPtr,
+  memcpy,
+  rawAllocAligned,
+  rawRealloc,
+  writeI64Fd,
+  writeLit,
+} from "./libc.jt";
+
+const MEMORY_EXIT_CODE: i32 = 71;
+const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
+
+const LIVE_COUNT: Atomic<i64> = new Atomic<i64>(0);
+const CRASHED_FLAG: Atomic<u8> = new Atomic<u8>(0);
+const CHECKED_FLAG: Atomic<u8> = new Atomic<u8>(0);
+
+export const TEST_RAN: Atomic<u64> = new Atomic<u64>(0);
+export const TEST_FAILED: Atomic<u64> = new Atomic<u64>(0);
+
+function initChecked(): boolean {
+  const env = unsafe getenv(litPtr("JOLT_CHECK_MEMORY"));
+  const enabled = env !== null;
+  CHECKED_FLAG.store(enabled ? 2 : 1);
+  return enabled;
+}
+
+export function isMemoryChecked(): boolean {
+  const state = CHECKED_FLAG.load();
+  if (state === 1) {
+    return false;
+  }
+  if (state === 2) {
+    return true;
+  }
+  return initChecked();
+}
+
+export function memoryMade(): void {
+  if (isMemoryChecked()) {
+    LIVE_COUNT.add(1);
+  }
+}
+
+export function memoryFreed(): void {
+  if (isMemoryChecked()) {
+    LIVE_COUNT.sub(1);
+  }
+}
+
+export function memoryNoteCrash(): void {
+  CRASHED_FLAG.store(1);
+}
+
+export function memoryUsedAfterFree(what: string): void {
+  writeLit(2, "memory check: a ");
+  writeLit(2, what);
+  writeLit(2, " was used after it was freed\n");
+  unsafe exit(MEMORY_EXIT_CODE);
+}
+
+function finishTests(): void {
+  const ran = TEST_RAN.load();
+  if (ran === 0) {
+    return;
+  }
+  const failed = TEST_FAILED.load();
+  writeI64Fd(1, ran as i64);
+  if (ran === 1) {
+    writeLit(1, " test, ");
+  } else {
+    writeLit(1, " tests, ");
+  }
+  writeI64Fd(1, failed as i64);
+  writeLit(1, " failed\n");
+  if (failed > 0) {
+    unsafe exit(1);
+  }
+}
+
+@extern("C")
+export function jolt_end(): void {
+  finishTests();
+  if (!isMemoryChecked() || CRASHED_FLAG.load() !== 0) {
+    return;
+  }
+  const live = LIVE_COUNT.load();
+  if (live !== 0) {
+    writeLit(2, "memory check: ");
+    writeI64Fd(2, live);
+    writeLit(2, " strings or closures were made and never freed\n");
+    unsafe exit(MEMORY_EXIT_CODE);
+  }
+}
+
+@layout("C")
+type MemHeader = {
+  size: usize;
+  align: usize;
+};
+
+function effectiveAlign(align: usize): usize {
+  return align < 16 ? 16 : align;
+}
+
+@extern("C")
+export function jolt_mem_alloc(size: usize, align: usize): Pointer<u8> {
+  if (size === 0) {
+    return Pointer.null<u8>();
+  }
+  const eff = effectiveAlign(align);
+  const total = eff + size;
+  const base = rawAllocAligned(total, eff);
+  const user = unsafe base.add(eff);
+  unsafe {
+    const hdr = user.cast<MemHeader>().sub(1);
+    hdr.write({ size, align: eff });
+  }
+  memoryMade();
+  return user;
+}
+
+@extern("C")
+export function jolt_mem_free(ptr: Pointer<u8>): void {
+  if (ptr.isNull()) {
+    return;
+  }
+  unsafe {
+    const hdr = ptr.cast<MemHeader>().sub(1).read();
+    const base = ptr.sub(hdr.align);
+    free(base);
+  }
+  memoryFreed();
+}
+
+@extern("C")
+export function jolt_mem_realloc(ptr: Pointer<u8>, newSize: usize, align: usize): Pointer<u8> {
+  if (ptr.isNull()) {
+    return jolt_mem_alloc(newSize, align);
+  }
+  if (newSize === 0) {
+    jolt_mem_free(ptr);
+    return Pointer.null<u8>();
+  }
+  const old = unsafe ptr.cast<MemHeader>().sub(1).read();
+  const eff = effectiveAlign(align);
+  const wantAlign = eff > old.align ? eff : old.align;
+  if (wantAlign === old.align && wantAlign === 16 && !isMemoryChecked()) {
+    const base = unsafe ptr.sub(old.align);
+    const resized = rawRealloc(base, old.align + newSize);
+    const user = unsafe resized.add(old.align);
+    unsafe {
+      user.cast<MemHeader>().sub(1).write({ size: newSize, align: old.align });
+    }
+    return user;
+  }
+  const fresh = jolt_mem_alloc(newSize, wantAlign);
+  const copyLen = old.size < newSize ? old.size : newSize;
+  unsafe {
+    memcpy(fresh, ptr, copyLen);
+  }
+  jolt_mem_free(ptr);
+  return fresh;
+}
+
+@layout("C")
+type BoxHeader = {
+  count: Atomic<usize>;
+  size: usize;
+  drop: Pointer<u8>;
+  pad: usize;
+};
+
+const BOX_HEADER_SIZE: usize = sizeOf<BoxHeader>();
+
+@extern("C")
+export function jolt_box_new(size: usize, dropFn: Pointer<u8>): Pointer<u8> {
+  const total = BOX_HEADER_SIZE + size;
+  const block = rawAllocAligned(total, 16);
+  unsafe {
+    block.cast<usize>().write(1);
+    block.add(8).cast<usize>().write(total);
+    block.add(16).cast<Pointer<u8>>().write(dropFn);
+    block.add(24).cast<usize>().write(0);
+  }
+  memoryMade();
+  return unsafe block.add(BOX_HEADER_SIZE);
+}
+
+@extern("C")
+export function jolt_box_retain(payload: Pointer<u8>): void {
+  if (payload.isNull()) {
+    return;
+  }
+  unsafe {
+    const countPtr = payload.sub(BOX_HEADER_SIZE).cast<Atomic<usize>>();
+    if (countPtr.read().load() === FREED_MARK) {
+      memoryUsedAfterFree("boxed value");
+    }
+    const hdr = payload.sub(BOX_HEADER_SIZE).cast<BoxHeader>();
+    let cur = hdr.cast<usize>().read();
+    while (true) {
+      if (cur === FREED_MARK) {
+        memoryUsedAfterFree("boxed value");
+      }
+      const next = cur + 1;
+      if (countPtr[0].compareExchange(cur, next)) {
+        break;
+      }
+      cur = countPtr[0].load();
+    }
+  }
+}
+
+@extern("C")
+export function jolt_box_release(payload: Pointer<u8>): void {
+  if (payload.isNull()) {
+    return;
+  }
+  const block = unsafe payload.sub(BOX_HEADER_SIZE);
+  const countPtr = unsafe block.cast<Atomic<usize>>();
+  if (unsafe countPtr[0].load() === FREED_MARK) {
+    memoryUsedAfterFree("boxed value");
+  }
+  const prev = unsafe countPtr[0].sub(1);
+  if (prev !== 1) {
+    return;
+  }
+  const dropFn = unsafe block.add(16).cast<Pointer<u8>>().read();
+  if (!dropFn.isNull()) {
+    unsafe dropFn.call<void>(payload);
+  }
+  memoryFreed();
+  if (isMemoryChecked()) {
+    unsafe countPtr[0].store(FREED_MARK);
+    return;
+  }
+  unsafe free(block);
+}
+
+@layout("C")
+type ClosureHeader = {
+  count: Atomic<usize>;
+  size: usize;
+  drop: Pointer<u8>;
+};
+
+const CLOSURE_HEADER_SIZE: usize = sizeOf<ClosureHeader>();
+
+@extern("C")
+export function jolt_closure_new(size: usize, dropFn: Pointer<u8>): Pointer<u8> {
+  const total = size < CLOSURE_HEADER_SIZE ? CLOSURE_HEADER_SIZE : size;
+  const block = rawAllocAligned(total, 16);
+  unsafe {
+    block.cast<usize>().write(1);
+    block.add(8).cast<usize>().write(total);
+    block.add(16).cast<Pointer<u8>>().write(dropFn);
+  }
+  memoryMade();
+  return block;
+}
+
+@extern("C")
+export function jolt_closure_retain(block: Pointer<u8>): void {
+  if (block.isNull()) {
+    return;
+  }
+  const countPtr = unsafe block.cast<Atomic<usize>>();
+  if (unsafe countPtr[0].load() === FREED_MARK) {
+    memoryUsedAfterFree("closure");
+  }
+  unsafe countPtr[0].add(1);
+}
+
+@extern("C")
+export function jolt_closure_release(block: Pointer<u8>): void {
+  if (block.isNull()) {
+    return;
+  }
+  const countPtr = unsafe block.cast<Atomic<usize>>();
+  if (unsafe countPtr[0].load() === FREED_MARK) {
+    memoryUsedAfterFree("closure");
+  }
+  const prev = unsafe countPtr[0].sub(1);
+  if (prev !== 1) {
+    return;
+  }
+  const dropFn = unsafe block.add(16).cast<Pointer<u8>>().read();
+  if (!dropFn.isNull()) {
+    unsafe dropFn.call<void>(block);
+  }
+  memoryFreed();
+  if (isMemoryChecked()) {
+    unsafe countPtr[0].store(FREED_MARK);
+    return;
+  }
+  unsafe free(block);
+}

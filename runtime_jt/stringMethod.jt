@@ -1,0 +1,628 @@
+import { Pointer } from "std/mem";
+import { ByteBuf, bufFree, bufNew, bufPushByte, bufPushBytes, bufWithCapacity } from "./byteBuf.jt";
+import { isNanF64, memcmp } from "./libc.jt";
+import { JoltString, joltStringCheckLive, joltStringNew, joltStringPart } from "./string.jt";
+
+const NOT_FOUND: usize = 0xffff_ffff_ffff_ffff;
+
+function countOf(count: f64): usize {
+  if (isNanF64(count) || count <= 0.0) {
+    return 0;
+  }
+  return count as usize;
+}
+
+function utf8CharLen(first: u8): usize {
+  if ((first & 0x80) === 0) {
+    return 1;
+  }
+  if ((first & 0xe0) === 0xc0) {
+    return 2;
+  }
+  if ((first & 0xf0) === 0xe0) {
+    return 3;
+  }
+  return 4;
+}
+
+function decodeUtf8(ptr: Pointer<u8>, len: usize, pos: usize): u32 {
+  const b0 = unsafe ptr[pos];
+  if ((b0 & 0x80) === 0) {
+    return b0 as u32;
+  }
+  if ((b0 & 0xe0) === 0xc0 && pos + 1 < len) {
+    const b1 = unsafe ptr[pos + 1];
+    return (((b0 & 0x1f) as u32) << 6) | ((b1 & 0x3f) as u32);
+  }
+  if ((b0 & 0xf0) === 0xe0 && pos + 2 < len) {
+    const b1 = unsafe ptr[pos + 1];
+    const b2 = unsafe ptr[pos + 2];
+    return (((b0 & 0x0f) as u32) << 12) | (((b1 & 0x3f) as u32) << 6) | ((b2 & 0x3f) as u32);
+  }
+  if (pos + 3 < len) {
+    const b1 = unsafe ptr[pos + 1];
+    const b2 = unsafe ptr[pos + 2];
+    const b3 = unsafe ptr[pos + 3];
+    return (
+      (((b0 & 0x07) as u32) << 18) |
+      (((b1 & 0x3f) as u32) << 12) |
+      (((b2 & 0x3f) as u32) << 6) |
+      ((b3 & 0x3f) as u32)
+    );
+  }
+  return b0 as u32;
+}
+
+function isJsSpace(cp: u32): boolean {
+  if (cp === 0x20 || cp === 0x09 || cp === 0x0a || cp === 0x0b || cp === 0x0c || cp === 0x0d) {
+    return true;
+  }
+  if (cp === 0xa0 || cp === 0xfeff || cp === 0x1680 || cp === 0x2028 || cp === 0x2029) {
+    return true;
+  }
+  if (cp >= 0x2000 && cp <= 0x200a) {
+    return true;
+  }
+  return cp === 0x202f || cp === 0x205f || cp === 0x3000;
+}
+
+function findBytes(
+  hay: Pointer<u8>,
+  hayLen: usize,
+  needle: Pointer<u8>,
+  needleLen: usize,
+  from: usize,
+): usize {
+  if (needleLen === 0) {
+    return from <= hayLen ? from : NOT_FOUND;
+  }
+  if (from > hayLen || needleLen > hayLen - from) {
+    return NOT_FOUND;
+  }
+  const limit = hayLen - needleLen;
+  const first = unsafe needle[0];
+  let i = from;
+  while (i <= limit) {
+    if ((unsafe hay[i]) === first) {
+      if (needleLen === 1 || unsafe memcmp(hay.add(i), needle, needleLen) === 0) {
+        return i;
+      }
+    }
+    i += 1;
+  }
+  return NOT_FOUND;
+}
+
+@extern("C")
+export function jolt_string_includes(
+  start: Pointer<u8>,
+  length: usize,
+  searched: Pointer<u8>,
+  searchedLen: usize,
+): u8 {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(searched, searchedLen);
+  return findBytes(start, length, searched, searchedLen, 0) !== NOT_FOUND ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_string_starts_with(
+  start: Pointer<u8>,
+  length: usize,
+  searched: Pointer<u8>,
+  searchedLen: usize,
+): u8 {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(searched, searchedLen);
+  if (searchedLen > length) {
+    return 0;
+  }
+  if (searchedLen === 0) {
+    return 1;
+  }
+  return unsafe memcmp(start, searched, searchedLen) === 0 ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_string_ends_with(
+  start: Pointer<u8>,
+  length: usize,
+  searched: Pointer<u8>,
+  searchedLen: usize,
+): u8 {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(searched, searchedLen);
+  if (searchedLen > length) {
+    return 0;
+  }
+  if (searchedLen === 0) {
+    return 1;
+  }
+  return unsafe memcmp(start.add(length - searchedLen), searched, searchedLen) === 0 ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_string_trim(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  ends: u8,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  let lo: usize = 0;
+  let hi: usize = length;
+  if (ends === 0 || ends === 1) {
+    while (lo < hi) {
+      const cp = decodeUtf8(start, hi, lo);
+      if (!isJsSpace(cp)) {
+        break;
+      }
+      lo += utf8CharLen(unsafe start[lo]);
+    }
+  }
+  if (ends === 0 || ends === 2) {
+    while (hi > lo) {
+      let prev = hi - 1;
+      while (prev > lo && ((unsafe start[prev]) & 0xc0) === 0x80) {
+        prev -= 1;
+      }
+      const cp = decodeUtf8(start, hi, prev);
+      if (!isJsSpace(cp)) {
+        break;
+      }
+      hi = prev;
+    }
+  }
+  unsafe result.write(joltStringPart(buffer, start.add(lo), hi - lo));
+}
+
+function pushUtf8Codepoint(buf: Pointer<ByteBuf>, cp: u32): void {
+  if (cp < 0x80) {
+    bufPushByte(buf, cp as u8);
+  } else if (cp < 0x800) {
+    bufPushByte(buf, (0xc0 | (cp >> 6)) as u8);
+    bufPushByte(buf, (0x80 | (cp & 0x3f)) as u8);
+  } else if (cp < 0x10000) {
+    bufPushByte(buf, (0xe0 | (cp >> 12)) as u8);
+    bufPushByte(buf, (0x80 | ((cp >> 6) & 0x3f)) as u8);
+    bufPushByte(buf, (0x80 | (cp & 0x3f)) as u8);
+  } else {
+    bufPushByte(buf, (0xf0 | (cp >> 18)) as u8);
+    bufPushByte(buf, (0x80 | ((cp >> 12) & 0x3f)) as u8);
+    bufPushByte(buf, (0x80 | ((cp >> 6) & 0x3f)) as u8);
+    bufPushByte(buf, (0x80 | (cp & 0x3f)) as u8);
+  }
+}
+
+function isCasedCodepoint(cp: u32): boolean {
+  if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) {
+    return true;
+  }
+  if ((cp >= 0xc0 && cp <= 0xd6) || (cp >= 0xd8 && cp <= 0xf6) || (cp >= 0xf8 && cp <= 0xff)) {
+    return true;
+  }
+  if (cp >= 0x0386 && cp <= 0x03ce) {
+    return true;
+  }
+  if (cp >= 0x0400 && cp <= 0x045f) {
+    return true;
+  }
+  return false;
+}
+
+@extern("C")
+export function jolt_string_cased(
+  start: Pointer<u8>,
+  length: usize,
+  upper: u8,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  let buf = bufWithCapacity(length);
+  let pos: usize = 0;
+  let prevCased = false;
+  while (pos < length) {
+    const b0 = unsafe start[pos];
+    if (b0 < 0x80) {
+      let ch = b0;
+      if (upper === 0 && ch >= 65 && ch <= 90) {
+        ch = ch + 32;
+      } else if (upper !== 0 && ch >= 97 && ch <= 122) {
+        ch = ch - 32;
+      }
+      bufPushByte(Pointer.of(buf), ch);
+      prevCased = isCasedCodepoint(b0 as u32);
+      pos += 1;
+    } else {
+      const cp = decodeUtf8(start, length, pos);
+      const step = utf8CharLen(b0);
+      const nextPos = pos + step;
+      if (upper !== 0 && cp === 0x00df) {
+        bufPushByte(Pointer.of(buf), 83);
+        bufPushByte(Pointer.of(buf), 83);
+      } else {
+        let mapped = cp;
+        if (upper === 0) {
+          if ((cp >= 0xc0 && cp <= 0xd6) || (cp >= 0xd8 && cp <= 0xde)) {
+            mapped = cp + 32;
+          } else if (cp === 0x03a3) {
+            let nextCased = false;
+            if (nextPos < length) {
+              nextCased = isCasedCodepoint(decodeUtf8(start, length, nextPos));
+            }
+            mapped = prevCased && !nextCased ? 0x03c2 : 0x03c3;
+          } else if (cp >= 0x0391 && cp <= 0x03ab && cp !== 0x03a2) {
+            mapped = cp + 32;
+          } else if (cp === 0x0386) {
+            mapped = 0x03ac;
+          } else if (cp >= 0x0388 && cp <= 0x038a) {
+            mapped = cp + 37;
+          } else if (cp === 0x038c) {
+            mapped = 0x03cc;
+          } else if (cp === 0x038e || cp === 0x038f) {
+            mapped = cp + 63;
+          } else if (cp >= 0x0410 && cp <= 0x042f) {
+            mapped = cp + 32;
+          } else if (cp >= 0x0400 && cp <= 0x040f) {
+            mapped = cp + 80;
+          }
+        } else {
+          if ((cp >= 0xe0 && cp <= 0xf6) || (cp >= 0xf8 && cp <= 0xfe)) {
+            mapped = cp - 32;
+          } else if (cp === 0x03c2) {
+            mapped = 0x03a3;
+          } else if (cp >= 0x03b1 && cp <= 0x03cb) {
+            mapped = cp - 32;
+          } else if (cp === 0x03ac) {
+            mapped = 0x0386;
+          } else if (cp >= 0x03ad && cp <= 0x03af) {
+            mapped = cp - 37;
+          } else if (cp === 0x03cc) {
+            mapped = 0x038c;
+          } else if (cp === 0x03cd || cp === 0x03ce) {
+            mapped = cp - 63;
+          } else if (cp >= 0x0430 && cp <= 0x044f) {
+            mapped = cp - 32;
+          } else if (cp >= 0x0450 && cp <= 0x045f) {
+            mapped = cp - 80;
+          }
+        }
+        pushUtf8Codepoint(Pointer.of(buf), mapped);
+      }
+      prevCased = isCasedCodepoint(cp);
+      pos = nextPos;
+    }
+  }
+  const made = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_string_repeat(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  count: f64,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  const n = countOf(count);
+  if (n === 1) {
+    unsafe result.write(joltStringPart(buffer, start, length));
+    return;
+  }
+  if (n === 0 || length === 0) {
+    unsafe result.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  let buf = bufWithCapacity(length * n);
+  for (let i: usize = 0; i < n; i += 1) {
+    bufPushBytes(Pointer.of(buf), start, length);
+  }
+  const made = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_string_first(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  count: f64,
+  fromEnd: u8,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  const n = countOf(count);
+  if (fromEnd === 0) {
+    let pos: usize = 0;
+    let seen: usize = 0;
+    while (pos < length && seen < n) {
+      pos += utf8CharLen(unsafe start[pos]);
+      seen += 1;
+    }
+    unsafe result.write(joltStringPart(buffer, start, pos));
+    return;
+  }
+  if (n === 0) {
+    unsafe result.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  let pos: usize = length;
+  let seen: usize = 0;
+  while (pos > 0 && seen < n) {
+    pos -= 1;
+    while (pos > 0 && ((unsafe start[pos]) & 0xc0) === 0x80) {
+      pos -= 1;
+    }
+    seen += 1;
+  }
+  unsafe result.write(joltStringPart(buffer, start.add(pos), length - pos));
+}
+
+function countChars(start: Pointer<u8>, length: usize): usize {
+  let pos: usize = 0;
+  let count: usize = 0;
+  while (pos < length) {
+    pos += utf8CharLen(unsafe start[pos]);
+    count += 1;
+  }
+  return count;
+}
+
+@extern("C")
+export function jolt_string_pad(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  target: f64,
+  fill: Pointer<u8>,
+  fillLen: usize,
+  atEnd: u8,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(fill, fillLen);
+  const want = countOf(target);
+  const have = countChars(start, length);
+  if (have >= want || fillLen === 0) {
+    unsafe result.write(joltStringPart(buffer, start, length));
+    return;
+  }
+  const missing = want - have;
+  let padBuf = bufNew();
+  let added: usize = 0;
+  let fpos: usize = 0;
+  while (added < missing) {
+    if (fpos >= fillLen) {
+      fpos = 0;
+    }
+    const clen = utf8CharLen(unsafe fill[fpos]);
+    bufPushBytes(Pointer.of(padBuf), unsafe fill.add(fpos), clen);
+    fpos += clen;
+    added += 1;
+  }
+  let out = bufWithCapacity(length + padBuf.len);
+  if (atEnd === 0) {
+    bufPushBytes(Pointer.of(out), padBuf.data, padBuf.len);
+    bufPushBytes(Pointer.of(out), start, length);
+  } else {
+    bufPushBytes(Pointer.of(out), start, length);
+    bufPushBytes(Pointer.of(out), padBuf.data, padBuf.len);
+  }
+  const made = joltStringNew(out.data, out.len);
+  bufFree(Pointer.of(padBuf));
+  bufFree(Pointer.of(out));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_string_replace(
+  start: Pointer<u8>,
+  length: usize,
+  from: Pointer<u8>,
+  fromLen: usize,
+  to: Pointer<u8>,
+  toLen: usize,
+  every: u8,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(from, fromLen);
+  joltStringCheckLive(to, toLen);
+  let out = bufWithCapacity(length + toLen);
+  if (fromLen === 0) {
+    if (every === 0) {
+      bufPushBytes(Pointer.of(out), to, toLen);
+      bufPushBytes(Pointer.of(out), start, length);
+    } else {
+      bufPushBytes(Pointer.of(out), to, toLen);
+      let pos: usize = 0;
+      while (pos < length) {
+        const clen = utf8CharLen(unsafe start[pos]);
+        bufPushBytes(Pointer.of(out), unsafe start.add(pos), clen);
+        bufPushBytes(Pointer.of(out), to, toLen);
+        pos += clen;
+      }
+    }
+    const made = joltStringNew(out.data, out.len);
+    bufFree(Pointer.of(out));
+    unsafe result.write(made);
+    return;
+  }
+  let pos: usize = 0;
+  while (pos <= length) {
+    const found = findBytes(start, length, from, fromLen, pos);
+    if (found === NOT_FOUND) {
+      bufPushBytes(Pointer.of(out), unsafe start.add(pos), length - pos);
+      break;
+    }
+    bufPushBytes(Pointer.of(out), unsafe start.add(pos), found - pos);
+    bufPushBytes(Pointer.of(out), to, toLen);
+    pos = found + fromLen;
+    if (every === 0) {
+      bufPushBytes(Pointer.of(out), unsafe start.add(pos), length - pos);
+      break;
+    }
+  }
+  const made = joltStringNew(out.data, out.len);
+  bufFree(Pointer.of(out));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_string_is_position(start: Pointer<u8>, length: usize, at: usize): u8 {
+  joltStringCheckLive(start, length);
+  if (at > length) {
+    return 0;
+  }
+  if (at === 0 || at === length) {
+    return 1;
+  }
+  return ((unsafe start[at]) & 0xc0) !== 0x80 ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_string_index_of(
+  start: Pointer<u8>,
+  length: usize,
+  searched: Pointer<u8>,
+  searchedLen: usize,
+  from: usize,
+): usize {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(searched, searchedLen);
+  return findBytes(start, length, searched, searchedLen, from);
+}
+
+@extern("C")
+export function jolt_string_last_index_of(
+  start: Pointer<u8>,
+  length: usize,
+  searched: Pointer<u8>,
+  searchedLen: usize,
+): usize {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(searched, searchedLen);
+  if (searchedLen === 0) {
+    return length;
+  }
+  if (searchedLen > length) {
+    return NOT_FOUND;
+  }
+  let i = length - searchedLen;
+  const first = unsafe searched[0];
+  while (true) {
+    if ((unsafe start[i]) === first) {
+      if (searchedLen === 1 || unsafe memcmp(start.add(i), searched, searchedLen) === 0) {
+        return i;
+      }
+    }
+    if (i === 0) {
+      break;
+    }
+    i -= 1;
+  }
+  return NOT_FOUND;
+}
+
+@extern("C")
+export function jolt_string_slice(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  from: usize,
+  to: usize,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  if (from >= to || to > length) {
+    unsafe result.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  unsafe result.write(joltStringPart(buffer, start.add(from), to - from));
+}
+
+@extern("C")
+export function jolt_string_char_at(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  at: usize,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(start, length);
+  if (at >= length) {
+    unsafe result.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  const size = utf8CharLen(unsafe start[at]);
+  const bounded = at + size <= length ? size : length - at;
+  unsafe result.write(joltStringPart(buffer, start.add(at), bounded));
+}
+
+@extern("C")
+export function jolt_string_step(start: Pointer<u8>, length: usize, at: usize, back: u8): usize {
+  joltStringCheckLive(start, length);
+  if (back === 0) {
+    if (at >= length) {
+      return at;
+    }
+    const size = utf8CharLen(unsafe start[at]);
+    return at + size <= length ? at + size : length;
+  }
+  if (at === 0) {
+    return 0;
+  }
+  let prev = at - 1;
+  while (prev > 0 && ((unsafe start[prev]) & 0xc0) === 0x80) {
+    prev -= 1;
+  }
+  return prev;
+}
+
+@extern("C")
+export function jolt_string_split_next(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  separator: Pointer<u8>,
+  separatorLen: usize,
+  at: Pointer<usize>,
+  result: Pointer<JoltString>,
+): u8 {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(separator, separatorLen);
+  const from = unsafe at.read();
+  if (from > length) {
+    return 0;
+  }
+  if (separatorLen === 0) {
+    if (from >= length) {
+      return 0;
+    }
+    const size = utf8CharLen(unsafe start[from]);
+    const bounded = from + size <= length ? size : length - from;
+    unsafe {
+      at.write(from + bounded);
+      result.write(joltStringPart(buffer, start.add(from), bounded));
+    }
+    return 1;
+  }
+  const found = findBytes(start, length, separator, separatorLen, from);
+  if (found !== NOT_FOUND) {
+    unsafe {
+      at.write(found + separatorLen);
+      result.write(joltStringPart(buffer, start.add(from), found - from));
+    }
+    return 1;
+  }
+  unsafe {
+    at.write(NOT_FOUND);
+    result.write(joltStringPart(buffer, start.add(from), length - from));
+  }
+  return 1;
+}

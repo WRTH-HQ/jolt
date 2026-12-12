@@ -1,0 +1,427 @@
+import { Pointer, sizeOf } from "std/mem";
+import { consoleStopping } from "./console.jt";
+import { exit, free, memcpy, rawAlloc, rawAllocZeroed, writeLit } from "./libc.jt";
+import { memoryFreed, memoryMade } from "./memory.jt";
+import {
+  KIND_RECEIVE,
+  KIND_SEND,
+  STATE_DONE,
+  STATE_GOING,
+  TASK_BUG_EXIT,
+  TASK_CODE,
+  TaskHeader,
+  alignUp16,
+  finishedInLocked,
+  jolt_task_free,
+  jolt_task_room,
+  runtimeTask,
+  schedulerLock,
+  schedulerUnlock,
+  taskHeaderPtr,
+  taskValuePtr,
+} from "./taskCore.jt";
+
+@layout("C")
+type PtrQueue = {
+  items: Pointer<Pointer<u8>>;
+  head: usize;
+  len: usize;
+  cap: usize;
+};
+
+@layout("C")
+type ChannelState = {
+  count: usize;
+  capacity: usize;
+  element: usize;
+  isClosed: u8;
+  pad0: u8;
+  pad1: u16;
+  pad2: u32;
+  queue: PtrQueue;
+  senders: PtrQueue;
+  receivers: PtrQueue;
+  received: Pointer<u8>;
+  ended: Pointer<u8>;
+  unreceived: Pointer<u8>;
+  letGo: Pointer<u8>;
+};
+
+@layout("C")
+type ChannelStateWaits = {
+  channel: Pointer<ChannelState>;
+};
+
+function pqPushBack(q: Pointer<PtrQueue>, item: Pointer<u8>): void {
+  unsafe {
+    let qv = q.read();
+    if (qv.len >= qv.cap) {
+      const nextCap: usize = qv.cap === 0 ? 8 : qv.cap * 2;
+      const nextBuf = rawAlloc(nextCap * sizeOf<Pointer<u8>>()).cast<Pointer<u8>>();
+      for (let i: usize = 0; i < qv.len; i += 1) {
+        nextBuf.add(i).write(qv.items.add((qv.head + i) % qv.cap).read());
+      }
+      if (!qv.items.isNull()) {
+        free(qv.items.cast<u8>());
+      }
+      qv.items = nextBuf;
+      qv.head = 0;
+      qv.cap = nextCap;
+    }
+    qv.items.add((qv.head + qv.len) % qv.cap).write(item);
+    qv.len += 1;
+    q.write(qv);
+  }
+}
+
+function pqPushFront(q: Pointer<PtrQueue>, item: Pointer<u8>): void {
+  unsafe {
+    let qv = q.read();
+    if (qv.len >= qv.cap) {
+      const nextCap: usize = qv.cap === 0 ? 8 : qv.cap * 2;
+      const nextBuf = rawAlloc(nextCap * sizeOf<Pointer<u8>>()).cast<Pointer<u8>>();
+      nextBuf.add(0).write(item);
+      for (let i: usize = 0; i < qv.len; i += 1) {
+        nextBuf.add(i + 1).write(qv.items.add((qv.head + i) % qv.cap).read());
+      }
+      if (!qv.items.isNull()) {
+        free(qv.items.cast<u8>());
+      }
+      qv.items = nextBuf;
+      qv.head = 0;
+      qv.cap = nextCap;
+      qv.len += 1;
+      q.write(qv);
+      return;
+    }
+    qv.head = qv.head === 0 ? qv.cap - 1 : qv.head - 1;
+    qv.items.add(qv.head).write(item);
+    qv.len += 1;
+    q.write(qv);
+  }
+}
+
+function pqPopFront(q: Pointer<PtrQueue>): Pointer<u8> {
+  unsafe {
+    let qv = q.read();
+    if (qv.len === 0) {
+      return Pointer.null<u8>();
+    }
+    const item = qv.items.add(qv.head).read();
+    qv.head = (qv.head + 1) % qv.cap;
+    qv.len -= 1;
+    q.write(qv);
+    return item;
+  }
+}
+
+function pqRemove(q: Pointer<PtrQueue>, target: Pointer<u8>): void {
+  unsafe {
+    let qv = q.read();
+    if (qv.len === 0) {
+      return;
+    }
+    let w: usize = 0;
+    for (let i: usize = 0; i < qv.len; i += 1) {
+      const item = qv.items.add((qv.head + i) % qv.cap).read();
+      if (item.address() !== target.address()) {
+        qv.items.add((qv.head + w) % qv.cap).write(item);
+        w += 1;
+      }
+    }
+    qv.len = w;
+    q.write(qv);
+  }
+}
+
+function channelWaitsPtr(task: Pointer<u8>): Pointer<ChannelStateWaits> {
+  const offset = (unsafe taskHeaderPtr(task).read()).due as usize;
+  return unsafe task.add(offset).cast<ChannelStateWaits>();
+}
+
+function channelTaskOfLocked(kind: u8, ch: Pointer<ChannelState>, valueSize: usize): Pointer<u8> {
+  const keptAt = alignUp16(TASK_CODE + sizeOf<TaskHeader>() + valueSize);
+  const task = jolt_task_room(keptAt + sizeOf<ChannelStateWaits>());
+  runtimeTask(task, kind, keptAt as u64);
+  unsafe {
+    task.add(keptAt).cast<ChannelStateWaits>().write({ channel: ch });
+    let cv = ch.read();
+    cv.count += 1;
+    ch.write(cv);
+  }
+  return task;
+}
+
+function copyElementBytes(src: Pointer<u8>, element: usize): Pointer<u8> {
+  const buf = rawAlloc(element === 0 ? 1 : element);
+  if (element > 0) {
+    unsafe memcpy(buf, src, element);
+  }
+  return buf;
+}
+
+function roomMadeLocked(ch: Pointer<ChannelState>): void {
+  unsafe {
+    let cv = ch.read();
+    if (cv.queue.len >= cv.capacity) {
+      return;
+    }
+    const sender = pqPopFront(Pointer.of(cv.senders));
+    if (sender.isNull()) {
+      ch.write(cv);
+      return;
+    }
+    const bytes = copyElementBytes(taskValuePtr(sender), cv.element);
+    pqPushBack(Pointer.of(cv.queue), bytes);
+    ch.write(cv);
+    finishedInLocked(sender);
+  }
+}
+
+function valueReadyLocked(ch: Pointer<ChannelState>): void {
+  unsafe {
+    let cv = ch.read();
+    if (cv.queue.len === 0) {
+      return;
+    }
+    const receiver = pqPopFront(Pointer.of(cv.receivers));
+    if (receiver.isNull()) {
+      ch.write(cv);
+      return;
+    }
+    const sent = pqPopFront(Pointer.of(cv.queue));
+    const receivedFn = cv.received;
+    ch.write(cv);
+    receivedFn.call<void>(sent, taskValuePtr(receiver));
+    free(sent);
+    finishedInLocked(receiver);
+    roomMadeLocked(ch);
+  }
+}
+
+@extern("C")
+export function jolt_channel_new(
+  capacity: usize,
+  element: usize,
+  received: Pointer<u8>,
+  ended: Pointer<u8>,
+  unreceived: Pointer<u8>,
+  letGo: Pointer<u8>,
+): Pointer<u8> {
+  memoryMade();
+  const raw = rawAllocZeroed(sizeOf<ChannelState>());
+  const ch = unsafe raw.cast<ChannelState>();
+  unsafe {
+    let cv = ch.read();
+    cv.count = 1;
+    cv.capacity = capacity < 1 ? 1 : capacity;
+    cv.element = element;
+    cv.received = received;
+    cv.ended = ended;
+    cv.unreceived = unreceived;
+    cv.letGo = letGo;
+    ch.write(cv);
+  }
+  return raw;
+}
+
+@extern("C")
+export function jolt_channel_retain(channel: Pointer<u8>): void {
+  if (channel.isNull()) {
+    return;
+  }
+  schedulerLock();
+  unsafe {
+    const ch = channel.cast<ChannelState>();
+    let cv = ch.read();
+    cv.count += 1;
+    ch.write(cv);
+  }
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_channel_release(channel: Pointer<u8>): void {
+  if (channel.isNull()) {
+    return;
+  }
+  schedulerLock();
+  const ch = unsafe channel.cast<ChannelState>();
+  let isLast = false;
+  unsafe {
+    let cv = ch.read();
+    cv.count -= 1;
+    isLast = cv.count === 0;
+    ch.write(cv);
+  }
+  schedulerUnlock();
+  if (!isLast) {
+    return;
+  }
+  unsafe {
+    let cv = ch.read();
+    while (cv.queue.len > 0) {
+      const item = pqPopFront(Pointer.of(cv.queue));
+      if (!cv.letGo.isNull()) {
+        cv.letGo.call<void>(item);
+      }
+      free(item);
+    }
+    if (!cv.queue.items.isNull()) {
+      free(cv.queue.items.cast<u8>());
+    }
+    if (!cv.senders.items.isNull()) {
+      free(cv.senders.items.cast<u8>());
+    }
+    if (!cv.receivers.items.isNull()) {
+      free(cv.receivers.items.cast<u8>());
+    }
+    free(channel);
+  }
+  memoryFreed();
+}
+
+@extern("C")
+export function jolt_channel_closed(channel: Pointer<u8>): u8 {
+  schedulerLock();
+  const closed = (unsafe channel.cast<ChannelState>().read()).isClosed;
+  schedulerUnlock();
+  return closed;
+}
+
+@extern("C")
+export function jolt_channel_send(channel: Pointer<u8>, sent: Pointer<u8>): Pointer<u8> {
+  const ch = unsafe channel.cast<ChannelState>();
+  schedulerLock();
+  const element = (unsafe ch.read()).element;
+  const task = channelTaskOfLocked(KIND_SEND, ch, element);
+  unsafe {
+    let cv = ch.read();
+    const receiver = pqPopFront(Pointer.of(cv.receivers));
+    if (!receiver.isNull()) {
+      const receivedFn = cv.received;
+      ch.write(cv);
+      receivedFn.call<void>(sent, taskValuePtr(receiver));
+      finishedInLocked(receiver);
+      const h = taskHeaderPtr(task);
+      let hv = h.read();
+      hv.state = STATE_DONE;
+      h.write(hv);
+    } else if (cv.queue.len < cv.capacity) {
+      const bytes = copyElementBytes(sent, cv.element);
+      pqPushBack(Pointer.of(cv.queue), bytes);
+      ch.write(cv);
+      const h = taskHeaderPtr(task);
+      let hv = h.read();
+      hv.state = STATE_DONE;
+      h.write(hv);
+    } else {
+      if (cv.element > 0) {
+        memcpy(taskValuePtr(task), sent, cv.element);
+      }
+      pqPushBack(Pointer.of(cv.senders), task);
+      ch.write(cv);
+    }
+  }
+  schedulerUnlock();
+  return task;
+}
+
+@extern("C")
+export function jolt_channel_receive(channel: Pointer<u8>, valueSize: usize): Pointer<u8> {
+  const ch = unsafe channel.cast<ChannelState>();
+  schedulerLock();
+  const task = channelTaskOfLocked(KIND_RECEIVE, ch, valueSize);
+  unsafe {
+    let cv = ch.read();
+    const sent = pqPopFront(Pointer.of(cv.queue));
+    if (!sent.isNull()) {
+      const receivedFn = cv.received;
+      ch.write(cv);
+      receivedFn.call<void>(sent, taskValuePtr(task));
+      free(sent);
+      const h = taskHeaderPtr(task);
+      let hv = h.read();
+      hv.state = STATE_DONE;
+      h.write(hv);
+      roomMadeLocked(ch);
+    } else if (cv.isClosed !== 0) {
+      const endedFn = cv.ended;
+      ch.write(cv);
+      endedFn.call<void>(taskValuePtr(task));
+      const h = taskHeaderPtr(task);
+      let hv = h.read();
+      hv.state = STATE_DONE;
+      h.write(hv);
+    } else {
+      pqPushBack(Pointer.of(cv.receivers), task);
+      ch.write(cv);
+    }
+  }
+  schedulerUnlock();
+  return task;
+}
+
+@extern("C")
+export function jolt_channel_close(channel: Pointer<u8>): void {
+  const ch = unsafe channel.cast<ChannelState>();
+  schedulerLock();
+  unsafe {
+    let cv = ch.read();
+    cv.isClosed = 1;
+    if (cv.senders.len > 0) {
+      ch.write(cv);
+      schedulerUnlock();
+      consoleStopping();
+      writeLit(2, "bug[closed-channel]: a task was waiting to send on a channel that was closed\n");
+      exit(TASK_BUG_EXIT);
+      return;
+    }
+    const endedFn = cv.ended;
+    while (cv.receivers.len > 0) {
+      const receiver = pqPopFront(Pointer.of(cv.receivers));
+      ch.write(cv);
+      endedFn.call<void>(taskValuePtr(receiver));
+      finishedInLocked(receiver);
+      cv = ch.read();
+    }
+    ch.write(cv);
+  }
+  schedulerUnlock();
+}
+
+export function channelReleaseTask(task: Pointer<u8>): void {
+  schedulerLock();
+  const ch = (unsafe channelWaitsPtr(task).read()).channel;
+  let unsentFn = Pointer.null<u8>();
+  unsafe {
+    const hv = taskHeaderPtr(task).read();
+    let cv = ch.read();
+    if (hv.state === STATE_GOING) {
+      pqRemove(Pointer.of(cv.senders), task);
+      pqRemove(Pointer.of(cv.receivers), task);
+      if (hv.kind === KIND_SEND) {
+        unsentFn = cv.letGo;
+      }
+      ch.write(cv);
+    } else if (hv.state === STATE_DONE && hv.kind === KIND_RECEIVE) {
+      const back = rawAllocZeroed(cv.element === 0 ? 1 : cv.element);
+      const unrecvFn = cv.unreceived;
+      const got = unrecvFn.call<u8>(taskValuePtr(task), back);
+      if (got !== 0) {
+        pqPushFront(Pointer.of(cv.queue), back);
+        ch.write(cv);
+        valueReadyLocked(ch);
+      } else {
+        free(back);
+        ch.write(cv);
+      }
+    }
+  }
+  schedulerUnlock();
+  if (!unsentFn.isNull()) {
+    unsafe unsentFn.call<void>(taskValuePtr(task));
+  }
+  jolt_channel_release(unsafe ch.cast<u8>());
+  jolt_task_free(task);
+}
