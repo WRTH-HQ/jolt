@@ -1,0 +1,11 @@
+// low-level #unsafe: passing and returning plain structs by value
+type LDivResult = { quot: i64; rem: i64 };
+
+@extern("C")
+declare function ldiv(numer: i64, denom: i64): LDivResult;
+
+function main() {
+  const r = unsafe ldiv(100, 7);
+  // prints: 14 2
+  console.log(r.quot, r.rem);
+}

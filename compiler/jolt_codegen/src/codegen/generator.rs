@@ -216,6 +216,9 @@ pub(super) struct Runtime<'ctx> {
     pub box_new: FunctionValue<'ctx>,
     pub box_retain: FunctionValue<'ctx>,
     pub box_release: FunctionValue<'ctx>,
+    pub mem_alloc: FunctionValue<'ctx>,
+    pub mem_realloc: FunctionValue<'ctx>,
+    pub mem_free: FunctionValue<'ctx>,
     pub text_new: FunctionValue<'ctx>,
     pub text_add: Writers<'ctx>,
     pub text_finish: FunctionValue<'ctx>,
@@ -829,6 +832,15 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ),
             box_retain: declare("jolt_box_retain", one_pointer),
             box_release: declare("jolt_box_release", one_pointer),
+            mem_alloc: declare(
+                "jolt_mem_alloc",
+                pointer.fn_type(&[size_type.into(), size_type.into()], false),
+            ),
+            mem_realloc: declare(
+                "jolt_mem_realloc",
+                pointer.fn_type(&[pointer.into(), size_type.into(), size_type.into()], false),
+            ),
+            mem_free: declare("jolt_mem_free", one_pointer),
             text_new: declare("jolt_text_new", pointer.fn_type(&[], false)),
             text_add: writers("jolt_text_add", &[pointer.into()]),
             text_finish: declare(
@@ -1137,6 +1149,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             | Type::TaskGroup
             | Type::Pointer(_) => self.context.ptr_type(AddressSpace::default()).into(),
             Type::Atomic(atomic) => self.atomic_storage_type(atomic).into(),
+            Type::Arena => self.arena_type().into(),
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }
@@ -1170,7 +1183,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             | Type::Function(_)
             | Type::Array(_)
             | Type::FixedArray(_)
-            | Type::Atomic(_) => true,
+            | Type::Atomic(_)
+            | Type::Arena => true,
             Type::Union(union) => self.types.holds_object(union),
             Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
             _ => false,

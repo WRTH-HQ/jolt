@@ -188,6 +188,7 @@ impl Checker<'_> {
             | Type::TaskGroup
             | Type::Pointer(_)
             | Type::Atomic(_)
+            | Type::Arena
             | Type::Void => false,
         }
     }

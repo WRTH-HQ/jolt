@@ -102,6 +102,36 @@ fn write_program(source: &SourceFile, output: &Path, options: Options) -> Result
     built.map_err(BuildError::Failed)
 }
 
+/// Compiles `source` into a relocatable object file at `object` without linking.
+pub fn build_object(
+    source: &SourceFile,
+    object: &Path,
+    options: Options,
+) -> Result<(), BuildError> {
+    nesting::with_room(|| {
+        let (whole, parts) = pipeline::whole_program(source).map_err(BuildError::Rejected)?;
+        let (tree, names, types, ownership, constants) =
+            pipeline::checked(&whole, &parts, options.runtime).map_err(|diagnostics| {
+                BuildError::Rejected(pipeline::of_files(diagnostics, &parts))
+            })?;
+        let Some(main) = types.main() else {
+            return Err(BuildError::Rejected(vec![no_main(source)]));
+        };
+        let program = Program {
+            source: &whole,
+            parts: &parts,
+            tree: &tree,
+            names: &names,
+            types: &types,
+            ownership: &ownership,
+            constants: &constants,
+            main,
+            no_runtime: options.runtime == RuntimeMode::None,
+        };
+        codegen::write_object(&program, object, options.optimize).map_err(BuildError::Failed)
+    })
+}
+
 // projects #the-program-entry
 fn no_main(source: &SourceFile) -> Diagnostic {
     let end = source.text().len() as u32;

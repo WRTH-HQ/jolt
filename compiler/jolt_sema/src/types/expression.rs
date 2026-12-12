@@ -329,6 +329,9 @@ impl Checker<'_> {
         if self.names.definition(*callee) == Some(Definition::Builtin(Builtin::Atomic)) {
             return self.atomic_made(body, id, type_args, args, expected);
         }
+        if self.names.definition(*callee) == Some(Definition::Builtin(Builtin::Arena)) {
+            return self.arena_made(body, id, type_args, args);
+        }
 
         let generic = match self.names.definition(*callee) {
             Some(Definition::Item(class)) => match self.tree.stmt(class) {
@@ -750,6 +753,7 @@ impl Checker<'_> {
             | Type::TaskGroup
             | Type::Pointer(_)
             | Type::Atomic(_)
+            | Type::Arena
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -1236,10 +1240,16 @@ impl Checker<'_> {
             Some(Definition::Function(function)) => {
                 !self.tree.function(function).type_params.is_empty()
             }
-            Some(Definition::Builtin(Builtin::SizeOf | Builtin::AlignOf)) => true,
+            Some(Definition::Builtin(
+                Builtin::SizeOf
+                | Builtin::AlignOf
+                | Builtin::MemAlloc
+                | Builtin::MemRealloc
+                | Builtin::Asm,
+            )) => true,
             _ => matches!(
                 self.tree.expr(callee),
-                Expr::Member { name, .. } if self.tree.text(name.symbol) == "cast"
+                Expr::Member { name, .. } if matches!(self.tree.text(name.symbol), "cast" | "alloc")
             ),
         };
         if let (Some(&first), false) = (type_args.first(), generic) {
@@ -1252,6 +1262,18 @@ impl Checker<'_> {
             self.names.definition(callee)
         {
             return self.layout_query_called(body, id, builtin, type_args, args);
+        }
+        if let Some(Definition::Builtin(Builtin::MemAlloc)) = self.names.definition(callee) {
+            return self.mem_alloc_called(body, id, type_args, args);
+        }
+        if let Some(Definition::Builtin(Builtin::MemRealloc)) = self.names.definition(callee) {
+            return self.mem_realloc_called(body, id, type_args, args);
+        }
+        if let Some(Definition::Builtin(Builtin::MemFree)) = self.names.definition(callee) {
+            return self.mem_free_called(body, id, type_args, args);
+        }
+        if let Some(Definition::Builtin(Builtin::Asm)) = self.names.definition(callee) {
+            return self.asm_called(body, id, type_args, args);
         }
         if self.names.is_json_parse(callee) {
             return self.json_parse_called(body, id, type_args, args);
@@ -1455,6 +1477,13 @@ impl Checker<'_> {
                 self.volatile_namespace_called(body, id, *name, type_args, args)
             }
             Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if self.names.definition(*object) == Some(Definition::Builtin(Builtin::Arena)) => {
+                self.arena_namespace_called(body, id, *name, args)
+            }
+            Expr::Member {
                 name,
                 optional: false,
                 ..
@@ -1537,6 +1566,13 @@ impl Checker<'_> {
                 }
                 None if self.is_task_group(*object) => {
                     self.task_group_method_call(body, id, (*object, *name), callee, args)
+                }
+                None if self
+                    .exprs
+                    .get(object)
+                    .is_some_and(|&ty| self.resolve(ty) == Type::Arena) =>
+                {
+                    self.arena_method_call(body, id, callee, (*object, *name), type_args, args)
                 }
                 None if self.is_shared(*object) => {
                     let method = self.shared_method_call(body, id, (*object, *name), callee, args);

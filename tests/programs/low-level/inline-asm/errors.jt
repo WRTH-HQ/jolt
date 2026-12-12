@@ -1,0 +1,12 @@
+// low-level #inline-asm: asm requires unsafe and valid placeholders
+import { asm } from "std/mem";
+
+function main() {
+  // error: unsafe-required
+  asm("nop");
+
+  const x: u64 = 1;
+  // error: invalid-operand
+  const bad = unsafe asm<u64>("add {missing}, {x}", { in: { x }, out: "x" });
+  console.log(bad);
+}

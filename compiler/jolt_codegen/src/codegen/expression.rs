@@ -76,6 +76,7 @@ impl<'ctx> Generator<'ctx, '_> {
             Expr::New { args, .. } if matches!(self.types.of(id), Type::Atomic(_)) => {
                 self.atomic_made(id, args)?
             }
+            Expr::New { args, .. } if self.types.of(id) == Type::Arena => self.arena_made(args)?,
             Expr::New { args, .. } => self.new_object(id, args)?,
             Expr::Member { .. } if self.types.static_value(id).is_some() => {
                 let constant = self.types.static_value(id);
@@ -314,6 +315,9 @@ impl<'ctx> Generator<'ctx, '_> {
             // types #strings
             Expr::Member { object, name, .. } if self.types.used_as(*object) == Type::String => {
                 self.string_member(*object, *name)?
+            }
+            Expr::Member { object, name, .. } if self.types.of(*object) == Type::Arena => {
+                self.arena_member(*object, *name)?
             }
             Expr::Array(elements) => self.array_written(id, elements)?,
             Expr::Index {
@@ -792,6 +796,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Weak(_)
             | Type::TaskGroup
             | Type::Atomic(_)
+            | Type::Arena
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {
@@ -945,6 +950,13 @@ impl<'ctx> Generator<'ctx, '_> {
         }
         if let Some(make) = self.types.array_make(id) {
             return Ok(Some(self.array_made(id, make)?));
+        }
+        if let Some(mem_call) = self.types.mem_call(id) {
+            return self.mem_called(id, mem_call);
+        }
+        if let Some(asm_call) = self.types.asm_call(id) {
+            let asm_call = asm_call.clone();
+            return self.asm_called(&asm_call);
         }
         let console = Some(Definition::Global(Global::Console));
         // errors

@@ -22,6 +22,7 @@ mod interface;
 mod json;
 mod lazy;
 mod math;
+mod mem;
 mod narrowing;
 mod number;
 mod object;
@@ -48,6 +49,7 @@ pub use enums::EnumValue;
 pub use failure::Outcome;
 pub use interface::Implemented;
 pub use json::JsonCall;
+pub use mem::{AsmCall, MemCall};
 pub use object::Field;
 pub use ty::{
     Array, Atomic, Callable, Channel, FixedArray, Integer, Object, Optional, Type, Union, ViewKind,

@@ -45,6 +45,11 @@ pub enum Builtin {
     Pointer,
     Volatile,
     Atomic,
+    Arena,
+    MemAlloc,
+    MemRealloc,
+    MemFree,
+    Asm,
     SizeOf,
     AlignOf,
 }
@@ -58,6 +63,11 @@ impl Builtin {
             Self::Pointer => "Pointer",
             Self::Volatile => "volatile",
             Self::Atomic => "Atomic",
+            Self::Arena => "Arena",
+            Self::MemAlloc => "alloc",
+            Self::MemRealloc => "realloc",
+            Self::MemFree => "free",
+            Self::Asm => "asm",
             Self::SizeOf => "sizeOf",
             Self::AlignOf => "alignOf",
         }
@@ -69,6 +79,7 @@ impl Builtin {
 pub enum BuiltinType {
     Pointer,
     Atomic,
+    Arena,
 }
 
 /// How a call waits for several tasks at once.
@@ -1042,6 +1053,14 @@ fn builtin_export(module: &str, name: &str) -> Option<Exported> {
             Some(Definition::Builtin(Builtin::Atomic)),
             Some(TypeDefinition::Builtin(BuiltinType::Atomic)),
         )),
+        ("std/mem", "Arena") => Some((
+            Some(Definition::Builtin(Builtin::Arena)),
+            Some(TypeDefinition::Builtin(BuiltinType::Arena)),
+        )),
+        ("std/mem", "alloc") => Some((Some(Definition::Builtin(Builtin::MemAlloc)), None)),
+        ("std/mem", "realloc") => Some((Some(Definition::Builtin(Builtin::MemRealloc)), None)),
+        ("std/mem", "free") => Some((Some(Definition::Builtin(Builtin::MemFree)), None)),
+        ("std/mem", "asm") => Some((Some(Definition::Builtin(Builtin::Asm)), None)),
         ("std/mem", "sizeOf") => Some((Some(Definition::Builtin(Builtin::SizeOf)), None)),
         ("std/mem", "alignOf") => Some((Some(Definition::Builtin(Builtin::AlignOf)), None)),
         _ => None,

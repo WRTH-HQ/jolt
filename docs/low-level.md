@@ -231,6 +231,53 @@ borrow tracking.
 | `p.cast<U>()`                    | Treat as a pointer to another type    |
 | `Pointer<T>?`                    | A pointer that may be `null`          |
 
+`@extern("C")` functions accept and return primitive numbers, `boolean`,
+`Pointer<T>`, `Pointer<T>?`, and plain C-compatible structs by value.
+
+### Allocators
+
+`std/mem` provides a bump allocator (`Arena`) and raw heap helpers inside
+`unsafe`:
+
+```ts
+import { Arena, Pointer, alloc, realloc, free } from "std/mem";
+
+const arena = new Arena(64 * 1024);
+const pts = arena.alloc<Point>(100);
+arena.reset();
+
+let backing: Array<u8, 4096> = Array.fill(0);
+const scratch = Arena.fromBuffer(Pointer.of(backing[0]), 4096);
+const tmp = scratch.alloc<u8>(512);
+
+const raw = unsafe alloc<u8>(256);
+const bigger = unsafe realloc(raw, 512);
+unsafe free(bigger);
+```
+
+`new Arena(bytes)` frees its backing block automatically when it leaves scope.
+`Arena.fromBuffer(ptr, bytes)` works in freestanding `"runtime": "none"` builds
+with zero heap allocation. `arena.alloc<T>(count)` returns `Pointer<T>?`
+(`null` when out of room).
+
+### Inline assembly
+
+`asm` from `"std/mem"` emits inline assembly inside `unsafe`:
+
+```ts
+import { asm } from "std/mem";
+
+unsafe asm("pause");
+
+const sum = unsafe asm<u64>("add {b}, {a}", {
+  in: { a, b },
+  out: "a",
+});
+```
+
+Named placeholders (`{a}`, `{b}`) bind to `in` and `out` registers, and
+optional `clobbers` lists clobbered registers or `"memory"` / `"cc"`.
+
 ### Wrapping unsafe code in a safe function
 
 The point of `unsafe` is to keep it small. A package wraps each unsafe

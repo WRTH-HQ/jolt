@@ -1,9 +1,12 @@
-// `std/mem`: raw pointers, atomics, layout queries, and alignment helpers.
+// `std/mem`: raw pointers, allocators, atomics, inline assembly, layout queries, and alignment helpers.
 //
-// Compiler-provided intrinsics (available in freestanding `"runtime": "none"` builds):
+// Compiler-provided intrinsics (available in freestanding `"runtime": "none"` builds unless noted):
 //   Pointer<T>     — raw memory address (`Pointer.of`, `read`, `write`, `add`, `sub`, `cast`, `isNull`)
 //   volatile       — `volatile.read(ptr)` and `volatile.write(ptr, value)` inside `unsafe`
 //   Atomic<T>      — lock-free atomic values (`load`, `store`, `exchange`, `compareExchange`, `add`, `sub`, `and`, `or`, `xor`)
+//   Arena          — bump allocator (`new Arena(bytes)` [runtime], `Arena.fromBuffer(ptr, bytes)`, `alloc<T>(n)`, `reset()`, `used`, `capacity`)
+//   alloc/realloc/free — raw heap helpers inside `unsafe` [runtime]
+//   asm            — inline assembly inside `unsafe` (`asm("pause")`, `asm<T>(template, { in, out, clobbers })`)
 //   sizeOf<T>()    — compile-time size of `T` in bytes (`usize`)
 //   alignOf<T>()   — compile-time alignment of `T` in bytes (`usize`)
 

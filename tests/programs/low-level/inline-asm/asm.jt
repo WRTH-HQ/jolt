@@ -1,0 +1,29 @@
+// low-level #inline-asm: unsafe asm instructions and named operands
+import { asm } from "std/mem";
+
+function main() {
+  unsafe asm("nop");
+  unsafe asm("pause");
+
+  const a: u64 = 17;
+  const b: u64 = 25;
+  const sum = unsafe asm<u64>("add {b}, {a}", {
+    in: { a, b },
+    out: "a",
+  });
+  // prints: 42
+  console.log(sum);
+
+  const constant = unsafe asm<u64>("mov $99, {res}", {
+    out: "res",
+  });
+  // prints: 99
+  console.log(constant);
+
+  const tsc = unsafe asm<u64>("rdtsc", {
+    out: "rax",
+    clobbers: ["rdx"],
+  });
+  // prints: true
+  console.log(tsc > 0);
+}

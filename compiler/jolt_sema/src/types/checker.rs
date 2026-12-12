@@ -25,6 +25,7 @@ use super::fixed_array::FixedArrays;
 use super::generic::BuiltIn;
 use super::interface::{Implemented, Interfaces};
 use super::json::JsonCall;
+use super::mem::{AsmCall, MemCall};
 use super::narrowing::{Known, Shown};
 use super::object::{Field, Layout, Objects, Taker};
 use super::optional::{self, Optionals};
@@ -136,6 +137,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         json_calls: HashMap::new(),
         array_makes: HashMap::new(),
         array_from_calls: Vec::new(),
+        mem_calls: HashMap::new(),
+        asm_calls: HashMap::new(),
         indirection_depth: 0,
         in_progress_objects: HashMap::new(),
         boxed_interfaces: HashSet::new(),
@@ -284,6 +287,38 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         extern_functions: checker.extern_functions,
         layout_queries: checker.layout_queries,
         array_makes: checker.array_makes,
+        mem_calls: checker
+            .mem_calls
+            .into_iter()
+            .map(|(id, call)| {
+                let resolved = match call {
+                    MemCall::Alloc { elem, count } => MemCall::Alloc {
+                        elem: decisions.resolve(elem),
+                        count,
+                    },
+                    MemCall::Realloc { elem, ptr, count } => MemCall::Realloc {
+                        elem: decisions.resolve(elem),
+                        ptr,
+                        count,
+                    },
+                    MemCall::ArenaAlloc { arena, elem, count } => MemCall::ArenaAlloc {
+                        arena,
+                        elem: decisions.resolve(elem),
+                        count,
+                    },
+                    other => other,
+                };
+                (id, resolved)
+            })
+            .collect(),
+        asm_calls: checker
+            .asm_calls
+            .into_iter()
+            .map(|(id, mut call)| {
+                call.output = call.output.map(|ty| decisions.resolve(ty));
+                (id, call)
+            })
+            .collect(),
         json_calls: checker
             .json_calls
             .into_iter()
@@ -372,6 +407,8 @@ pub struct Types {
     extern_functions: HashSet<FunctionId>,
     layout_queries: HashMap<ExprId, (bool, Type)>,
     array_makes: HashMap<ExprId, ArrayMake>,
+    mem_calls: HashMap<ExprId, MemCall>,
+    asm_calls: HashMap<ExprId, AsmCall>,
     json_calls: HashMap<ExprId, JsonCall>,
     boxed_interfaces: HashSet<(Object, Object)>,
     dynamic_interface_functions: HashSet<FunctionId>,
@@ -461,6 +498,14 @@ impl Types {
     pub fn array_make(&self, expr: ExprId) -> Option<ArrayMake> {
         self.array_makes.get(&expr).copied()
     }
+
+    pub fn mem_call(&self, expr: ExprId) -> Option<MemCall> {
+        self.mem_calls.get(&expr).copied()
+    }
+
+    pub fn asm_call(&self, expr: ExprId) -> Option<&AsmCall> {
+        self.asm_calls.get(&expr)
+    }
     /// The type of an expression's own value.
     pub fn of(&self, expr: ExprId) -> Type {
         self.exprs.get(&expr).copied().unwrap_or(Type::Error)
@@ -545,6 +590,7 @@ impl Types {
                 "Atomic<{}>",
                 self.format_type_depth(tree, self.atomic_inner(atom), depth + 1)
             ),
+            Type::Arena => "Arena".to_owned(),
             Type::StringSet(set) => {
                 let strings = self.set_strings();
                 self.string_set_members(set)
@@ -1141,6 +1187,8 @@ pub(super) struct Checker<'t> {
     pub layout_queries: HashMap<ExprId, (bool, Type)>,
     pub array_makes: HashMap<ExprId, ArrayMake>,
     pub array_from_calls: Vec<FunctionId>,
+    pub mem_calls: HashMap<ExprId, MemCall>,
+    pub asm_calls: HashMap<ExprId, AsmCall>,
     pub json_calls: HashMap<ExprId, JsonCall>,
     pub indirection_depth: usize,
     pub in_progress_objects: HashMap<StmtId, (Object, usize)>,

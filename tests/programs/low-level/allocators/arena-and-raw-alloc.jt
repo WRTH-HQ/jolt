@@ -1,0 +1,56 @@
+// low-level #allocators: Arena, Arena.fromBuffer, and unsafe alloc/realloc/free
+import { Arena, Pointer, alloc, realloc, free } from "std/mem";
+
+type Point = { x: i32; y: i32 };
+
+function main() {
+  const arena = new Arena(128);
+  // prints: 0 128
+  console.log(arena.used, arena.capacity);
+
+  const p = arena.alloc<Point>(2);
+  if (p !== null) {
+    unsafe {
+      p[0] = { x: 10, y: 20 };
+      p[1] = { x: 30, y: 40 };
+    }
+    // prints: 10 40
+    console.log(unsafe p[0].x, unsafe p[1].y);
+  }
+  // prints: 16
+  console.log(arena.used);
+
+  const tooBig = arena.alloc<u8>(1000);
+  // prints: true
+  console.log(tooBig === null);
+
+  arena.reset();
+  // prints: 0
+  console.log(arena.used);
+
+  let backing: Array<u8, 64> = Array.fill(0);
+  const scratch = Arena.fromBuffer(Pointer.of(backing[0]), 64);
+  const nums = scratch.alloc<i32>(4);
+  if (nums !== null) {
+    unsafe {
+      nums[0] = 7;
+      nums[3] = 99;
+    }
+    // prints: 7 99 16
+    console.log(unsafe nums[0], unsafe nums[3], scratch.used);
+  }
+
+  let raw = unsafe alloc<i32>(2);
+  unsafe {
+    raw[0] = 11;
+    raw[1] = 22;
+  }
+  raw = unsafe realloc(raw, 4);
+  unsafe {
+    raw[2] = 33;
+    raw[3] = 44;
+  }
+  // prints: 11 44
+  console.log(unsafe raw[0], unsafe raw[3]);
+  unsafe free(raw);
+}

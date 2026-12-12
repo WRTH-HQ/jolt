@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crate::names::{Definition, Global, Names};
+use crate::names::{Builtin, Definition, Global, Names};
 use crate::types::{Object, Type, Types};
 use jolt_syntax::diagnostic::{Diagnostic, ErrorName};
 use jolt_syntax::literal;
@@ -689,10 +689,29 @@ impl Checker<'_> {
                         );
                     }
                 }
+                if let Some(Definition::Builtin(
+                    Builtin::MemAlloc | Builtin::MemRealloc | Builtin::MemFree,
+                )) = self.names.definition(*callee)
+                {
+                    self.reject(
+                        span,
+                        "heap allocation needs the runtime, which is turned off by `\"runtime\": \"none\"`",
+                        "needs the runtime",
+                        Some("use `Arena.fromBuffer(ptr, size)` for freestanding memory"),
+                    );
+                }
                 self.expr(*callee, false);
                 self.args(args, true);
             }
             Expr::New { callee, args, .. } => {
+                if self.names.definition(*callee) == Some(Definition::Builtin(Builtin::Arena)) {
+                    self.reject(
+                        span,
+                        "`new Arena(...)` allocates on the heap and needs the runtime",
+                        "needs the runtime",
+                        Some("use `Arena.fromBuffer(ptr, size)` with a stack or static buffer"),
+                    );
+                }
                 self.expr(*callee, false);
                 self.args(args, false);
             }

@@ -1062,6 +1062,9 @@ impl Checker<'_> {
             return self.type_as_value(name.span, library);
         }
         let ty = self.object_of_field(body, object, name);
+        if self.resolve(ty) == Type::Arena {
+            return self.arena_member(name);
+        }
         // types #arrays-map-and-set
         if self.elements_of(ty).is_some() {
             if self.tree.text(name.symbol) == "length" {
@@ -1988,6 +1991,7 @@ impl Checker<'_> {
             Type::Atomic(atomic) => {
                 format!("Atomic<{}>", self.type_text(self.atomic_inner(atomic)))
             }
+            Type::Arena => "Arena".to_owned(),
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 inner if self.outcomes.of(inner).is_some() => format!("{}?", self.type_text(inner)),
                 Type::Union(union) => self.union_or_null_text(union),

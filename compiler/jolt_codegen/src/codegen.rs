@@ -23,6 +23,7 @@ mod isolate;
 mod json;
 mod lent;
 mod math;
+mod mem;
 mod number;
 mod object;
 mod optional;

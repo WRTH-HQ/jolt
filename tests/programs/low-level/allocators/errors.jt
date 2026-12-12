@@ -1,0 +1,11 @@
+// low-level #allocators: raw alloc, realloc, and free require unsafe
+import { alloc, realloc, free } from "std/mem";
+
+function main() {
+  // error: unsafe-required
+  const p = alloc<u8>(16);
+  // error: unsafe-required
+  const q = realloc(p, 32);
+  // error: unsafe-required
+  free(q);
+}

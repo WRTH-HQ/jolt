@@ -122,6 +122,7 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Weak(_)
             | Type::TaskGroup
             | Type::Atomic(_)
+            | Type::Arena
             | Type::Void
             | Type::Error
             | Type::Undecided(_) => {

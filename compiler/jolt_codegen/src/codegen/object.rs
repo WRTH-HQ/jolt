@@ -592,7 +592,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 object,
                 index,
                 optional: false,
-            } if !self.stops_at_null(*object) => Ok(Some(self.element_place(id, *object, *index)?)),
+            } if !self.stops_at_null(*object) => {
+                if matches!(self.types.of(*object), Type::Pointer(_)) {
+                    let (place, element) = self.pointer_element_place(*object, *index)?;
+                    return Ok(Some((place, element, None)));
+                }
+                Ok(Some(self.element_place(id, *object, *index)?))
+            }
             Expr::Call { callee, args, .. } => {
                 let Some(function) = self.lender(*callee) else {
                     return Ok(None);

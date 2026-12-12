@@ -88,6 +88,11 @@ impl Checker<'_> {
             Builtin::Pointer
             | Builtin::Volatile
             | Builtin::Atomic
+            | Builtin::Arena
+            | Builtin::MemAlloc
+            | Builtin::MemRealloc
+            | Builtin::MemFree
+            | Builtin::Asm
             | Builtin::SizeOf
             | Builtin::AlignOf => {
                 unreachable!("std/mem calls are handled separately")
@@ -133,6 +138,11 @@ impl Checker<'_> {
             Builtin::Pointer
             | Builtin::Volatile
             | Builtin::Atomic
+            | Builtin::Arena
+            | Builtin::MemAlloc
+            | Builtin::MemRealloc
+            | Builtin::MemFree
+            | Builtin::Asm
             | Builtin::SizeOf
             | Builtin::AlignOf => {
                 unreachable!("std/mem calls are handled separately")

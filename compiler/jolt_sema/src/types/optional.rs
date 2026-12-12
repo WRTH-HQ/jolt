@@ -64,6 +64,7 @@ pub(super) fn can_be_object(
         | Type::Array(_)
         | Type::FixedArray(_)
         | Type::Atomic(_)
+        | Type::Arena
         | Type::View(..) => true,
         Type::Union(union) => unions.holds_object(union),
         _ => false,

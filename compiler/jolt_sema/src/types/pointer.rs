@@ -135,7 +135,10 @@ impl Checker<'_> {
                         span,
                         "not a C-compatible type".to_owned(),
                     )
-                    .with_help("use numbers, `boolean`, `Pointer<T>`, or `Pointer<T>?`".to_owned()),
+                    .with_help(
+                        "use numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, or plain structs"
+                            .to_owned(),
+                    ),
                 );
             }
         }
@@ -156,7 +159,8 @@ impl Checker<'_> {
                     "not a C-compatible return type".to_owned(),
                 )
                 .with_help(
-                    "use `void`, numbers, `boolean`, `Pointer<T>`, or `Pointer<T>?`".to_owned(),
+                    "use `void`, numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, or plain structs"
+                        .to_owned(),
                 ),
             );
         }
@@ -164,6 +168,16 @@ impl Checker<'_> {
     }
 
     fn is_c_abi_type(&self, ty: Type, allow_void: bool) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.is_c_abi_type_seen(ty, allow_void, &mut seen)
+    }
+
+    fn is_c_abi_type_seen(
+        &self,
+        ty: Type,
+        allow_void: bool,
+        seen: &mut std::collections::HashSet<super::ty::Object>,
+    ) -> bool {
         match self.resolve(ty) {
             Type::Number
             | Type::F32
@@ -177,6 +191,22 @@ impl Checker<'_> {
                     self.resolve(self.optionals.inner(optional)),
                     Type::Pointer(_)
                 )
+            }
+            Type::FixedArray(fixed) => {
+                self.is_c_abi_type_seen(self.fixed_arrays.element(fixed), false, seen)
+            }
+            Type::Object(object) => {
+                if self.is_interface(Type::Object(object)) || self.classes.cleanup(object).is_some()
+                {
+                    return false;
+                }
+                if !seen.insert(object) {
+                    return false;
+                }
+                self.objects
+                    .fields(object)
+                    .iter()
+                    .all(|field| self.is_c_abi_type_seen(field.ty, false, seen))
             }
             _ => false,
         }
@@ -618,6 +648,7 @@ impl Types {
             | Type::TaskGroup
             | Type::Pointer(_) => (8, 8),
             Type::Atomic(atomic) => self.type_layout(self.atomic_inner(atomic)),
+            Type::Arena => (32, 8),
             Type::Integer(integer) => {
                 let bytes = u64::from(integer.bits()) / 8;
                 (bytes, bytes)

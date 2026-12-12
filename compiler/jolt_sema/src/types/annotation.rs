@@ -28,6 +28,10 @@ impl Checker<'_> {
                     Some(TypeDefinition::Builtin(BuiltinType::Atomic)) => {
                         return self.atomic_type(id);
                     }
+                    Some(TypeDefinition::Builtin(BuiltinType::Arena)) => {
+                        self.takes_no_type_arguments(text, args);
+                        return Type::Arena;
+                    }
                     Some(TypeDefinition::Item(stmt)) => {
                         // objects #generics
                         if let Stmt::Item(item) = self.tree.stmt(stmt)

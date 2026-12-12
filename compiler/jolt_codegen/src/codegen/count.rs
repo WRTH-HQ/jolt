@@ -44,6 +44,7 @@ impl<'ctx> Generator<'ctx, '_> {
             // concurrency #keeping-a-changing-set-of-tasks
             // A group is let go of by the one place that holds it.
             Type::TaskGroup => true,
+            Type::Arena => !self.no_runtime,
             Type::Object(object) if self.types.is_interface(object) => true,
             Type::Object(object) => {
                 if !seen.insert(object) {
@@ -104,7 +105,8 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Weak(_)
             | Type::TaskGroup
             | Type::Array(_)
-            | Type::Atomic(_) => Some(self.llvm_type(ty).const_zero()),
+            | Type::Atomic(_)
+            | Type::Arena => Some(self.llvm_type(ty).const_zero()),
             Type::String => Some(self.string_constant("")?),
             Type::Optional(_) => Some(self.null(ty)),
             Type::Object(object) if self.types.is_interface(object) => {
@@ -266,6 +268,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 if count != Count::OneMore {
                     self.builder
                         .build_call(self.runtime.taskset_release, &[value.into()], "")?;
+                }
+                Ok(())
+            }
+            Type::Arena => {
+                if count != Count::OneMore {
+                    self.arena_release(value)?;
                 }
                 Ok(())
             }

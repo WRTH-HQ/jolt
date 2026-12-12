@@ -15,6 +15,7 @@ mod integer;
 mod isolate;
 mod json;
 mod math;
+mod mem;
 mod memory;
 mod net;
 mod number;
@@ -56,6 +57,7 @@ pub use json::{
     jolt_json_write_null, jolt_json_write_number, jolt_json_write_raw, jolt_json_write_string,
     jolt_json_write_u64, jolt_json_writer_finish, jolt_json_writer_new,
 };
+pub use mem::{jolt_mem_alloc, jolt_mem_free, jolt_mem_realloc};
 pub use memory::jolt_end;
 pub use number::jolt_number_power;
 

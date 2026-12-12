@@ -62,6 +62,8 @@ pub enum Type {
     /// [`Types::atomic_inner`](super::Types::atomic_inner) gives its inner type.
     // low-level #atomics
     Atomic(Atomic),
+    /// A bump allocator over a heap or caller-provided buffer, `Arena`.
+    Arena,
     Null,
     Void,
     Error,
@@ -98,6 +100,7 @@ impl Type {
             Self::TaskGroup => "a `TaskGroup`",
             Self::Pointer(_) => "a pointer",
             Self::Atomic(_) => "an `Atomic`",
+            Self::Arena => "an `Arena`",
             Self::Null => "`null`",
             Self::Void => "nothing",
             Self::Error => "unknown",
