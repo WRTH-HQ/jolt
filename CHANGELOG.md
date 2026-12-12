@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.6
+
+Freestanding builds with `"runtime": "none"` and `jolt.json` project
+configuration are now built, completing the low-level milestone. Programs can
+declare `"entry"` and `"runtime": "none"` in `jolt.json` (or pass `--runtime none`
+to `jolt build`, `jolt run`, and `jolt check`), compile and link native
+executables with zero `libjolt_runtime.a` symbols using fixed-size arrays,
+layout attributes, `std/math`, `std/mem`, `unsafe`, `@extern("C")`, `Result`,
+and generics, while receiving compile-time `runtime-required` diagnostics for
+heap or scheduler features.
+
+feat:
+- add runtime none mode and jolt.json (fbfbc34)
+
 ## v0.6.5
 
 Automatic heap boxing for recursive types and dynamic interface values is now
