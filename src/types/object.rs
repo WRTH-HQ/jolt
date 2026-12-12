@@ -71,6 +71,22 @@ impl fmt::Display for Always {
     }
 }
 
+/// Memory layout attributes (`@layout("C")`, `@packed`, `@align(N)`) on an
+/// object or class type.
+// low-level #controlling-layout
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Layout {
+    pub c_layout: bool,
+    pub packed: bool,
+    pub align: Option<u32>,
+}
+
+impl Layout {
+    pub fn has_any(self) -> bool {
+        self.c_layout || self.packed || self.align.is_some()
+    }
+}
+
 /// Every object type of a program. Two that list the same fields are one
 /// type, in whatever order they list them.
 #[derive(Debug, Default)]
@@ -86,6 +102,7 @@ struct Shape {
     listed: Listed,
     name: Option<Symbol>,
     is_tuple: bool,
+    layout: Layout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,6 +129,7 @@ impl Objects {
             listed,
             name: None,
             is_tuple: false,
+            layout: Layout::default(),
         });
         self.by_fields.insert((false, sorted), object);
         object
@@ -127,6 +145,7 @@ impl Objects {
             listed: Listed::Type(0),
             name: None,
             is_tuple: true,
+            layout: Layout::default(),
         });
         self.by_fields.insert((true, fields), object);
         object
@@ -136,17 +155,35 @@ impl Objects {
         self.shapes[object.index()].is_tuple
     }
 
+    pub(super) fn layout(&self, object: Object) -> Layout {
+        self.shapes[object.index()].layout
+    }
+
+    pub(super) fn set_layout(&mut self, object: Object, layout: Layout) {
+        self.shapes[object.index()].layout = layout;
+    }
+
     pub(super) fn listed(&mut self, fields: Vec<Field>, at: u32) -> Object {
         self.intern(fields, Listed::Type(at))
     }
 
     pub(super) fn declare(&mut self, fields: Vec<Field>, name: Symbol) -> Object {
+        self.declare_with_layout(fields, name, Layout::default())
+    }
+
+    pub(super) fn declare_with_layout(
+        &mut self,
+        fields: Vec<Field>,
+        name: Symbol,
+        layout: Layout,
+    ) -> Object {
         let object = Object::new(self.shapes.len());
         self.shapes.push(Shape {
             fields,
             listed: Listed::Type(0),
             name: Some(name),
             is_tuple: false,
+            layout,
         });
         object
     }
@@ -206,7 +243,14 @@ impl Checker<'_> {
             return self.enum_type(*name, *stored_as, members);
         }
         if let ItemKind::Class(class) = &item.kind {
-            return self.class_type(stmt, class);
+            let layout = self.read_layout_attributes(&item.attributes);
+            let ty = self.class_type(stmt, class);
+            if layout.has_any()
+                && let Type::Object(object) = ty
+            {
+                self.objects.set_layout(object, layout);
+            }
+            return ty;
         }
         let (name, type_params) = match &item.kind {
             ItemKind::TypeAlias {
@@ -217,6 +261,11 @@ impl Checker<'_> {
             } => (name, type_params),
             // The declaration behind the name has the error.
             _ => return Type::Error,
+        };
+        let layout = if matches!(&item.kind, ItemKind::TypeAlias { .. }) {
+            self.read_layout_attributes(&item.attributes)
+        } else {
+            Layout::default()
         };
         // objects #generics
         // The code of a type with type parameters is read here with
@@ -239,7 +288,33 @@ impl Checker<'_> {
                 }
                 ty
             }
-            ItemKind::TypeAlias { ty, .. } => self.written_type(*ty),
+            ItemKind::TypeAlias { ty, .. } => {
+                let resolved = self.written_type(*ty);
+                if layout.has_any() {
+                    if let Type::Object(object) = resolved {
+                        let fields = self.objects.fields(object).to_vec();
+                        let nominal = self
+                            .objects
+                            .declare_with_layout(fields, name.symbol, layout);
+                        return Type::Object(nominal);
+                    }
+                    if resolved != Type::Error {
+                        let span = item
+                            .attributes
+                            .first()
+                            .map(|attr| attr.name.span)
+                            .unwrap_or_else(|| self.tree.type_span(*ty));
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::InvalidAttribute,
+                            "layout attributes can only be used on object or class types"
+                                .to_owned(),
+                            span,
+                            "not an object type".to_owned(),
+                        ));
+                    }
+                }
+                resolved
+            }
             _ => Type::Error,
         };
         self.name_object(ty, name.symbol);
@@ -1078,6 +1153,8 @@ impl Checker<'_> {
         if self.is_made_by_class(expected)
             || self.objects.is_tuple(found)
             || self.objects.is_tuple(expected)
+            || self.objects.layout(found).has_any()
+            || self.objects.layout(expected).has_any()
         {
             return false;
         }
@@ -1245,6 +1322,18 @@ impl Checker<'_> {
                 let what = "changing an object through a borrow that may be `null`, where a \
                             function is passed it before it is checked for `null`";
                 self.unbuilt(span, what);
+                continue;
+            }
+            if self.flows.changes_in(callee, function, index)
+                && self.is_packed_field(argument.value)
+            {
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::InvalidOperand,
+                    "a field of a `@packed` type cannot be passed to a function that changes it"
+                        .to_owned(),
+                    span,
+                    "a `@packed` field is copied in and out, not borrowed".to_owned(),
+                ));
                 continue;
             }
             // A copy of the object would take the changes in its place.

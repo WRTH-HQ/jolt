@@ -2,11 +2,16 @@
 // low-level #unsafe, low-level #calling-c, low-level #raw-pointers
 
 use crate::diagnostic::{Diagnostic, ErrorName};
+use crate::literal;
+use crate::names::Builtin;
 use crate::source::Span;
-use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, Item, Name, StmtId, TypeId};
+use crate::syntax::{
+    self, Argument, Attribute, Expr, ExprId, FunctionId, Item, Name, StmtId, TypeId,
+};
 
-use super::checker::{Body, Checker};
-use super::ty::{Pointer, Type};
+use super::checker::{Body, Checker, Types};
+use super::object::Layout;
+use super::ty::{Integer, Pointer, Type};
 
 impl Checker<'_> {
     pub(super) fn pointer_of(&mut self, inner: Type) -> Type {
@@ -220,6 +225,15 @@ impl Checker<'_> {
             ));
             return Type::Error;
         }
+        if self.is_packed_field(target) {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidOperand,
+                "cannot take a `Pointer` to a field of a `@packed` type".to_owned(),
+                self.tree.expr_span(target),
+                "a `@packed` field may be unaligned".to_owned(),
+            ));
+            return Type::Error;
+        }
         self.pointer_of(ty)
     }
 
@@ -333,5 +347,215 @@ impl Checker<'_> {
         self.require_unsafe(body, span, "writing through a `Pointer`");
         self.array_index(body, index);
         self.pointee(pointer)
+    }
+
+    pub(super) fn is_packed_field(&self, id: ExprId) -> bool {
+        let Expr::Member { object, .. } = self.tree.expr(id) else {
+            return false;
+        };
+        if let Some(&ty) = self.exprs.get(object)
+            && let Type::Object(obj) = self.resolve(ty)
+            && self.objects.layout(obj).packed
+        {
+            return true;
+        }
+        self.is_packed_field(*object)
+    }
+
+    // low-level #controlling-layout
+    pub(super) fn read_layout_attributes(&mut self, attributes: &[Attribute]) -> Layout {
+        let mut layout = Layout::default();
+        for attribute in attributes {
+            let attr_name = self.tree.text(attribute.name.symbol);
+            match attr_name {
+                "layout" => {
+                    let valid = matches!(
+                        attribute.args.as_slice(),
+                        [arg] if matches!(self.tree.expr(arg.value), Expr::String(sym) if self.tree.text(*sym).trim_matches(|c| c == '"' || c == '\'') == "C")
+                    );
+                    if valid {
+                        layout.c_layout = true;
+                    } else {
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::InvalidAttribute,
+                            "`@layout` requires `\"C\"`".to_owned(),
+                            attribute.name.span,
+                            "write `@layout(\"C\")`".to_owned(),
+                        ));
+                    }
+                }
+                "packed" => {
+                    if attribute.args.is_empty() {
+                        layout.packed = true;
+                    } else {
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::InvalidAttribute,
+                            "`@packed` takes no arguments".to_owned(),
+                            attribute.name.span,
+                            "write `@packed`".to_owned(),
+                        ));
+                    }
+                }
+                "align" => {
+                    let parsed = match attribute.args.as_slice() {
+                        [arg] => match self.tree.expr(arg.value) {
+                            Expr::Number(sym) => literal::whole(self.tree.text(*sym))
+                                .and_then(|n| u32::try_from(n).ok())
+                                .filter(|&n| n.is_power_of_two() && n <= (1 << 29)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(align) = parsed {
+                        layout.align = Some(layout.align.map_or(align, |a| a.max(align)));
+                    } else {
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::InvalidAttribute,
+                            "`@align` requires a power-of-two byte alignment".to_owned(),
+                            attribute.name.span,
+                            "write a power of two, as in `@align(64)`".to_owned(),
+                        ));
+                    }
+                }
+                _ => {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidAttribute,
+                        format!("unknown layout attribute `@{attr_name}`"),
+                        attribute.name.span,
+                        "expected `@layout(\"C\")`, `@packed`, or `@align(N)`".to_owned(),
+                    ));
+                }
+            }
+        }
+        layout
+    }
+
+    pub(super) fn layout_query_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        builtin: Builtin,
+        type_args: &[TypeId],
+        args: &[Argument],
+    ) -> Type {
+        let span = self.tree.expr_span(id);
+        let name = builtin.name();
+        if !args.is_empty() {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!("`{name}` takes no arguments, and {} given", args.len()),
+                span,
+                format!("pass the type as a type argument, as in `{name}<Header>()`"),
+            ));
+            return Type::Error;
+        }
+        let [target] = type_args else {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::TypeArguments,
+                format!(
+                    "`{name}` takes 1 type argument, and {} given",
+                    type_args.len()
+                ),
+                span,
+                format!("write the type to measure, as in `{name}<Header>()`"),
+            ));
+            return Type::Error;
+        };
+        let target_ty = match self.written_type(*target) {
+            Type::Void => self.no_value_type(self.tree.type_span(*target)),
+            ty => ty,
+        };
+        let is_align = builtin == Builtin::AlignOf;
+        self.layout_queries.insert(id, (is_align, target_ty));
+        Type::Integer(Integer::Usize)
+    }
+}
+
+fn align_up(offset: u64, align: u64) -> u64 {
+    if align <= 1 {
+        return offset;
+    }
+    let rem = offset % align;
+    if rem == 0 {
+        offset
+    } else {
+        offset + (align - rem)
+    }
+}
+
+impl Types {
+    /// Returns `(size, alignment)` in bytes for `ty` on 64-bit targets.
+    // low-level #controlling-layout
+    pub fn type_layout(&self, ty: Type) -> (u64, u64) {
+        match ty {
+            Type::Boolean | Type::Null => (1, 1),
+            Type::F32 | Type::StringSet(_) => (4, 4),
+            Type::Number
+            | Type::StringPos
+            | Type::Array(_)
+            | Type::Promise(_)
+            | Type::Channel(_)
+            | Type::Shared(_)
+            | Type::Weak(_)
+            | Type::TaskGroup
+            | Type::Pointer(_) => (8, 8),
+            Type::Integer(integer) => {
+                let bytes = u64::from(integer.bits()) / 8;
+                (bytes, bytes)
+            }
+            Type::String => (24, 8),
+            Type::View(..) | Type::Function(_) => (16, 8),
+            Type::Enum(of) => self.type_layout(self.kept_as(of)),
+            Type::Optional(optional) => match self.inner(optional) {
+                Type::String => (24, 8),
+                Type::Pointer(_) => (8, 8),
+                inner => {
+                    let (size, align) = self.type_layout(inner);
+                    let align = align.max(1);
+                    let offset = align_up(1, align);
+                    (align_up(offset + size, align), align)
+                }
+            },
+            Type::Union(union) => {
+                let mut max_size = 0u64;
+                for &member in self.members(union) {
+                    let (size, _) = self.type_layout(member);
+                    max_size = max_size.max(size);
+                }
+                let words = max_size.div_ceil(8).max(1);
+                (8 + words * 8, 8)
+            }
+            Type::Object(object) => {
+                let layout = self.layout(object);
+                let mut offset = 0u64;
+                let mut natural_align = 1u64;
+                for field in self.fields(object) {
+                    let (f_size, f_align) = self.type_layout(field.ty);
+                    if layout.packed {
+                        offset += f_size;
+                    } else {
+                        offset = align_up(offset, f_align);
+                        offset += f_size;
+                        natural_align = natural_align.max(f_align);
+                    }
+                }
+                let align = layout
+                    .align
+                    .map_or(natural_align, |a| natural_align.max(u64::from(a)));
+                (align_up(offset, align), align)
+            }
+            Type::Void | Type::Error | Type::Undecided(_) => (0, 1),
+        }
+    }
+
+    pub fn size_of(&self, ty: Type) -> u64 {
+        self.type_layout(ty).0
+    }
+
+    pub fn align_of(&self, ty: Type) -> u64 {
+        self.type_layout(ty).1
     }
 }

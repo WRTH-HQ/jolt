@@ -3,7 +3,7 @@
 
 use inkwell::AddressSpace;
 use inkwell::types::StructType;
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, IntValue, PointerValue};
 
 use crate::names::Definition;
 use crate::syntax::{
@@ -54,13 +54,24 @@ struct Moved<'ctx> {
 
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn object_type(&self, object: Object) -> StructType<'ctx> {
-        let fields: Vec<_> = self
+        let layout = self.types.layout(object);
+        let mut fields: Vec<_> = self
             .types
             .fields(object)
             .iter()
             .map(|field| self.llvm_type(field.ty))
             .collect();
-        self.context.struct_type(&fields, false)
+        let raw = self.context.struct_type(&fields, layout.packed);
+        if layout.align.is_some() {
+            let natural = self.target.get_abi_size(&raw);
+            let target = self.types.size_of(Type::Object(object));
+            if target > natural {
+                let pad = (target - natural) as u32;
+                fields.push(self.context.i8_type().array_type(pad).into());
+                return self.context.struct_type(&fields, layout.packed);
+            }
+        }
+        raw
     }
 
     pub(super) fn field(&self, ty: Type, name: Name) -> (StructType<'ctx>, u32, Type) {
@@ -789,6 +800,12 @@ impl<'ctx> Generator<'ctx, '_> {
         let held = self
             .builder
             .build_load(self.llvm_type(declared), field, "value")?;
+        if let Type::Object(obj) = self.types.of(object)
+            && self.types.layout(obj).packed
+            && let Some(instruction) = held.as_instruction_value()
+        {
+            let _ = instruction.set_alignment(1);
+        }
         let value = self.narrowed(held, declared, ty)?;
         self.retain(value, ty)?;
         self.release_temporary(temporary)?;

@@ -85,7 +85,9 @@ impl Checker<'_> {
         let allowed = match builtin {
             Builtin::Wrap | Builtin::Safe => matches!(text, "add" | "sub" | "mul"),
             Builtin::Clamp => matches!(text, "add" | "sub"),
-            Builtin::Pointer => unreachable!("pointer calls are handled separately"),
+            Builtin::Pointer | Builtin::SizeOf | Builtin::AlignOf => {
+                unreachable!("std/mem calls are handled separately")
+            }
         };
         if !allowed {
             for argument in args {
@@ -124,7 +126,9 @@ impl Checker<'_> {
         match builtin {
             Builtin::Safe => self.optional(ty),
             Builtin::Wrap | Builtin::Clamp => ty,
-            Builtin::Pointer => unreachable!("pointer calls are handled separately"),
+            Builtin::Pointer | Builtin::SizeOf | Builtin::AlignOf => {
+                unreachable!("std/mem calls are handled separately")
+            }
         }
     }
 }

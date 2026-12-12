@@ -273,6 +273,14 @@ impl Evaluator<'_> {
                 Ok(given)
             }
             Expr::Call { callee, args, .. } => {
+                if let Some((is_align, ty)) = self.types.layout_query(id) {
+                    let bytes = if is_align {
+                        self.types.align_of(ty)
+                    } else {
+                        self.types.size_of(ty)
+                    };
+                    return Ok(Value::Integer(i128::from(bytes)));
+                }
                 let found = self.types.methods_called().get(callee).copied();
                 let named = match self.names.definition(*callee) {
                     Some(Definition::Function(function)) => Some(function),

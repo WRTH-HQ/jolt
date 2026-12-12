@@ -2,7 +2,7 @@
 //! stops holding it: the end of its block, and every jump out of that
 //! block.
 
-use inkwell::values::{BasicValueEnum, PointerValue};
+use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 
 use crate::names::Definition;
 use crate::syntax::ExprId;
@@ -177,6 +177,30 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_store(place, new)?;
         self.end_of(place, old, ty)?;
         // The variable has an object of its own again.
+        if self.armed.contains_key(&place) {
+            self.arm(place, ty)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn replace_packed(
+        &mut self,
+        place: PointerValue<'ctx>,
+        new: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Built<()> {
+        if !self.is_held(ty) {
+            let store = self.builder.build_store(place, new)?;
+            let _ = store.set_alignment(1);
+            return Ok(());
+        }
+        let old = self.builder.build_load(self.llvm_type(ty), place, "old")?;
+        if let Some(instruction) = old.as_instruction_value() {
+            let _ = instruction.set_alignment(1);
+        }
+        let store = self.builder.build_store(place, new)?;
+        let _ = store.set_alignment(1);
+        self.end_of(place, old, ty)?;
         if self.armed.contains_key(&place) {
             self.arm(place, ty)?;
         }

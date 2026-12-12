@@ -1260,7 +1260,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     }
 
     pub(super) fn room(&self, ty: Type) -> Built<PointerValue<'ctx>> {
-        self.room_of(self.llvm_type(ty))
+        let place = self.room_of(self.llvm_type(ty))?;
+        let align = self.types.align_of(ty);
+        if align > 8
+            && let Some(instruction) = place.as_instruction()
+        {
+            let _ = instruction.set_alignment(align as u32);
+        }
+        Ok(place)
     }
 
     pub(super) fn room_of(&self, ty: impl BasicType<'ctx>) -> Built<PointerValue<'ctx>> {

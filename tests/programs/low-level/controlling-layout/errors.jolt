@@ -1,0 +1,51 @@
+// low-level #controlling-layout: layout safety rules and invalid attributes
+import { Pointer, alignOf, sizeOf } from "std/mem";
+
+@layout("C")
+type Timespec = { seconds: i64; nanos: i64 };
+
+@packed
+type Header = { kind: u8; length: u32 };
+
+// error: invalid-attribute
+@align(3)
+type BadAlign = { x: u64 };
+
+// error: invalid-attribute
+@layout("other")
+type BadLayout = { x: u64 };
+
+// error: invalid-attribute
+@packed(1)
+type BadPacked = { x: u64 };
+
+function bump(x: { v: u32 }) {
+  x.v = x.v + 1;
+}
+
+@packed
+type Outer = { tag: u8; inner: { v: u32 } };
+
+function takeTimespec(t: Timespec): i64 {
+  return t.seconds;
+}
+
+function main() {
+  const plain: { seconds: i64; nanos: i64 } = { seconds: 1, nanos: 2 };
+  // error: type-mismatch
+  takeTimespec(plain);
+
+  let o: Outer = { tag: 1, inner: { v: 10 } };
+  // error: invalid-operand
+  bump(o.inner);
+
+  const h: Header = { kind: 1, length: 42 };
+  // error: invalid-operand
+  const p = Pointer.of(h.length);
+
+  // error: type-arguments
+  const s = sizeOf();
+
+  // error: wrong-argument-count
+  const a = alignOf<u8>(1);
+}

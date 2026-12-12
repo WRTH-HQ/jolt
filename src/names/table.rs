@@ -43,6 +43,8 @@ pub enum Builtin {
     Clamp,
     Safe,
     Pointer,
+    SizeOf,
+    AlignOf,
 }
 
 impl Builtin {
@@ -52,6 +54,8 @@ impl Builtin {
             Self::Clamp => "clamp",
             Self::Safe => "safe",
             Self::Pointer => "Pointer",
+            Self::SizeOf => "sizeOf",
+            Self::AlignOf => "alignOf",
         }
     }
 }
@@ -938,6 +942,8 @@ fn builtin_export(module: &str, name: &str) -> Option<Exported> {
             Some(Definition::Builtin(Builtin::Pointer)),
             Some(TypeDefinition::Builtin(BuiltinType::Pointer)),
         )),
+        ("std/mem", "sizeOf") => Some((Some(Definition::Builtin(Builtin::SizeOf)), None)),
+        ("std/mem", "alignOf") => Some((Some(Definition::Builtin(Builtin::AlignOf)), None)),
         _ => None,
     }
 }

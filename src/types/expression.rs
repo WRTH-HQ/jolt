@@ -1162,6 +1162,7 @@ impl Checker<'_> {
             Some(Definition::Function(function)) => {
                 !self.tree.function(function).type_params.is_empty()
             }
+            Some(Definition::Builtin(Builtin::SizeOf | Builtin::AlignOf)) => true,
             _ => matches!(
                 self.tree.expr(callee),
                 Expr::Member { name, .. } if self.tree.text(name.symbol) == "cast"
@@ -1172,6 +1173,11 @@ impl Checker<'_> {
         }
         if self.cleanup_called(callee) {
             return Type::Error;
+        }
+        if let Some(Definition::Builtin(builtin @ (Builtin::SizeOf | Builtin::AlignOf))) =
+            self.names.definition(callee)
+        {
+            return self.layout_query_called(body, id, builtin, type_args, args);
         }
         // A `static` method is called by its name on its class.
         if let (Expr::Member { object, name, .. }, Some(function)) =

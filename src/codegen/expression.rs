@@ -1,6 +1,8 @@
 //! LLVM code for expressions.
 
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, IntValue, PointerValue};
+use inkwell::values::{
+    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FloatValue, IntValue, PointerValue,
+};
 use inkwell::{FloatPredicate, IntPredicate};
 
 use crate::evaluate::Value;
@@ -10,7 +12,7 @@ use crate::source::Span;
 use crate::syntax::{
     Argument, AssignOp, BinaryOp, Expr, ExprId, FunctionBody, FunctionId, PostfixOp, UnaryOp,
 };
-use crate::types::{self, EnumValue, Start, Type};
+use crate::types::{self, EnumValue, Integer, Start, Type};
 
 use super::generator::{Built, Generator};
 use super::object::Lent;
@@ -684,9 +686,17 @@ impl<'ctx> Generator<'ctx, '_> {
             AssignOp::Assign => declared,
             AssignOp::Binary(_) => self.types.of(target),
         };
+        let packed_target = matches!(
+            self.tree.expr(target),
+            Expr::Member { object, .. }
+                if matches!(self.types.of(*object), Type::Object(obj) if self.types.layout(obj).packed)
+        );
         let old = |generator: &Self| {
             let llvm = generator.llvm_type(declared);
             let held = generator.builder.build_load(llvm, place, "old")?;
+            if packed_target && let Some(instruction) = held.as_instruction_value() {
+                let _ = instruction.set_alignment(1);
+            }
             generator.narrowed(held, declared, ty)
         };
         let new = match op {
@@ -717,7 +727,12 @@ impl<'ctx> Generator<'ctx, '_> {
         // A field has nothing to let go of where its constructor gives it
         // its first value.
         if self.types.is_first_given(id) {
-            self.builder.build_store(place, stored)?;
+            let store = self.builder.build_store(place, stored)?;
+            if packed_target {
+                let _ = store.set_alignment(1);
+            }
+        } else if packed_target {
+            self.replace_packed(place, stored, declared)?;
         } else {
             self.replace(place, stored, declared)?;
         }
@@ -767,6 +782,17 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
         if optional {
             return self.optional_call(id, callee, args);
+        }
+        if let Some((is_align, ty)) = self.types.layout_query(id) {
+            let bytes = if is_align {
+                self.types.align_of(ty)
+            } else {
+                self.types.size_of(ty)
+            };
+            return Ok(Some(
+                self.integer_constant(Integer::Usize, i128::from(bytes))
+                    .into(),
+            ));
         }
         let console = Some(Definition::Global(Global::Console));
         // errors

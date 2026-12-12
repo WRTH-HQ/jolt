@@ -1,0 +1,55 @@
+// low-level #controlling-layout: layout attributes, sizeOf, and alignOf
+import { Pointer, alignOf, sizeOf } from "std/mem";
+import * as mem from "std/mem";
+
+@layout("C")
+type Timespec = { seconds: i64; nanos: i64 };
+
+@packed
+type Header = { kind: u8; length: u32 };
+
+@align(64)
+type Counter = { value: u64 };
+
+const HEADER_SIZE = sizeOf<Header>();
+const COUNTER_ALIGN = alignOf<Counter>();
+
+function measure<T>(): usize {
+  return sizeOf<T>();
+}
+
+function main() {
+  // prints: 16
+  console.log(sizeOf<Timespec>());
+  // prints: 8
+  console.log(alignOf<Timespec>());
+  // prints: 5
+  console.log(HEADER_SIZE);
+  // prints: 1
+  console.log(alignOf<Header>());
+  // prints: 64
+  console.log(sizeOf<Counter>());
+  // prints: 64
+  console.log(COUNTER_ALIGN);
+  // prints: 4
+  console.log(mem.sizeOf<u32>());
+  // prints: 8
+  console.log(measure<number>());
+
+  const t: Timespec = { seconds: 10, nanos: 250 };
+  // prints: 10 250
+  console.log(`${t.seconds} ${t.nanos}`);
+
+  let h: Header = { kind: 7, length: 1024 };
+  h.length = 2048;
+  // prints: 7 2048
+  console.log(`${h.kind} ${h.length}`);
+
+  const raw = unsafe Pointer.of(h).cast<u8>();
+  // prints: 7
+  console.log(unsafe raw[0]);
+
+  const c: Counter = { value: 99 };
+  // prints: 99
+  console.log(c.value);
+}

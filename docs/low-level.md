@@ -125,8 +125,8 @@ type Header = { kind: u8; length: u32 };
 type Counter = { value: u64 };
 ```
 
-`sizeof<T>()` and `alignof<T>()` give a type's size and alignment as
-compile-time constants.
+`sizeOf<T>()` and `alignOf<T>()` (imported from `"std/mem"`) give a type's size
+and alignment in bytes as compile-time `usize` constants.
 
 Two rules keep these attributes safe:
 

@@ -1,7 +1,7 @@
 //! Module-level constants: the type of each, and what its value may be
 //! made of.
 
-use crate::names::Definition;
+use crate::names::{Builtin, Definition};
 use crate::syntax::{BinaryOp, Declarator, Expr, ExprId, ItemKind, PostfixOp, Stmt, VariableKind};
 
 use super::checker::{Body, Checker};
@@ -118,6 +118,15 @@ impl Checker<'_> {
                 self.works_out = true;
                 let mut args = args.iter();
                 return args.all(|argument| self.is_known_while_compiling(argument.value));
+            }
+            Expr::Call { callee, .. }
+                if matches!(
+                    self.names.definition(*callee),
+                    Some(Definition::Builtin(Builtin::SizeOf | Builtin::AlignOf))
+                ) =>
+            {
+                self.works_out = true;
+                return true;
             }
             Expr::Call { .. } => "a module-level constant worked out by a call of this kind",
             Expr::Object(_) => "an object as a module-level constant",

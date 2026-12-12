@@ -24,7 +24,7 @@ use super::failure::{Outcome, Outcomes};
 use super::generic::BuiltIn;
 use super::interface::{Implemented, Interfaces};
 use super::narrowing::{Known, Shown};
-use super::object::{Field, Objects, Taker};
+use super::object::{Field, Layout, Objects, Taker};
 use super::optional::{self, Optionals};
 use super::promise::Promises;
 use super::result::Returns;
@@ -126,6 +126,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         bound: HashMap::new(),
         pointers: Vec::new(),
         extern_functions: HashSet::new(),
+        layout_queries: HashMap::new(),
         main: None,
         diagnostics: Vec::new(),
     };
@@ -264,6 +265,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         moved_param_patterns: checker.moved_param_patterns,
         pointers: checker.pointers,
         extern_functions: checker.extern_functions,
+        layout_queries: checker.layout_queries,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -329,6 +331,7 @@ pub struct Types {
     borrows_made: HashSet<ExprId>,
     pointers: Vec<Type>,
     extern_functions: HashSet<FunctionId>,
+    layout_queries: HashMap<ExprId, (bool, Type)>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -342,6 +345,16 @@ impl Types {
     /// Whether `function` is an `@extern("C") declare function`.
     pub fn is_extern(&self, function: FunctionId) -> bool {
         self.extern_functions.contains(&function)
+    }
+
+    /// The layout attributes on `object`.
+    pub fn layout(&self, object: Object) -> Layout {
+        self.objects.layout(object)
+    }
+
+    /// For a `sizeOf<T>()` or `alignOf<T>()` call, `(is_align, target_type)`.
+    pub fn layout_query(&self, expr: ExprId) -> Option<(bool, Type)> {
+        self.layout_queries.get(&expr).copied()
     }
     /// The type of an expression's own value.
     pub fn of(&self, expr: ExprId) -> Type {
@@ -862,6 +875,7 @@ pub(super) struct Checker<'t> {
     pub bound: HashMap<FunctionId, Vec<Type>>,
     pub pointers: Vec<Type>,
     pub extern_functions: HashSet<FunctionId>,
+    pub layout_queries: HashMap<ExprId, (bool, Type)>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -973,7 +987,8 @@ impl Checker<'_> {
         {
             return;
         }
-        if let Some(attribute) = item.attributes.first() {
+        let allows_layout = matches!(item.kind, ItemKind::TypeAlias { .. } | ItemKind::Class(_));
+        if !allows_layout && let Some(attribute) = item.attributes.first() {
             self.unbuilt(attribute.name.span, "attributes");
             return;
         }
