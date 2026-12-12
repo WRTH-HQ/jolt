@@ -1,0 +1,71 @@
+// objects #classes: cleanup objects inside arrays, tasks, channels, and Shared
+class Handle {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  [Symbol.dispose]() {
+    console.log(`dispose ${this.name}`);
+  }
+}
+
+async function takeHandle(h: Handle): Promise<string> {
+  return h.name;
+}
+
+async function main() {
+  {
+    const list: Handle[] = [new Handle("a"), new Handle("b")];
+    list.push(new Handle("c"));
+    const popped = list.pop();
+    if (popped !== null) {
+      // prints: popped c
+      console.log(`popped ${popped.name}`);
+      // prints: dispose c
+    }
+    // prints: dispose a
+    // prints: dispose b
+  }
+
+  {
+    const h = new Handle("task");
+    const p = takeHandle(h);
+    const name = await p;
+    // prints: dispose task
+    // prints: from-task task
+    console.log(`from-task ${name}`);
+  }
+
+  {
+    const s = new Handle("spawned");
+    const p = spawn(() => s.name);
+    const name = await p;
+    // prints: dispose spawned
+    // prints: from-spawn spawned
+    console.log(`from-spawn ${name}`);
+  }
+
+  {
+    const ch = new Channel<Handle>(2);
+    await ch.send(new Handle("ch1"));
+    await ch.send(new Handle("ch2"));
+    ch.close();
+    const first = await ch.receive();
+    if (first !== null) {
+      // prints: recv ch1
+      console.log(`recv ${first.name}`);
+      // prints: dispose ch1
+    }
+    // prints: dispose ch2
+  }
+
+  {
+    const shared = new Shared(new Handle("shared"));
+    const label = shared.read((h) => h.name);
+    // prints: read shared
+    console.log(`read ${label}`);
+    // prints: dispose shared
+  }
+}

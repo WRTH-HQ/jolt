@@ -156,7 +156,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_conditional_branch(is_made.into_int_value(), held, after)?;
         self.builder.position_at_end(held);
         let value = self.builder.build_load(self.llvm_type(ty), place, "held")?;
-        self.end(value, ty)?;
+        self.end_of(place, value, ty)?;
         self.builder.build_store(flag, flag_type.const_zero())?;
         self.builder.build_unconditional_branch(after)?;
         self.builder.position_at_end(after);

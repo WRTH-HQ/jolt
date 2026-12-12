@@ -899,10 +899,8 @@ impl Checker<'_> {
                 self.fit(value, ty, Type::Number);
                 return Type::Number;
             }
-            // concurrency #tasks-cannot-outlive-their-owner
-            if let Type::Promise(_) = self.without_null(ty) {
-                let span = self.tree.expr_span(value);
-                return self.unbuilt(span, "a promise kept in a field");
+            if self.holds_promise(ty) {
+                self.promise_arrays_used.insert(value);
             }
             return self.resolve(ty);
         };
@@ -918,6 +916,9 @@ impl Checker<'_> {
         });
         if !fits {
             return Type::Error;
+        }
+        if self.holds_promise(field.ty) {
+            self.promise_arrays_used.insert(value);
         }
         match field.always {
             Some(always) if !self.is_written_as(value, always) => {
@@ -1027,7 +1028,9 @@ impl Checker<'_> {
                 Some(Definition::Variable(variable)) => {
                     self.narrowed(body, id, self.variable_type(variable))
                 }
-                Some(Definition::Function(_)) => self.unbuilt(span, "functions used as values"),
+                Some(Definition::Function(_)) => {
+                    self.function_to_keep(body, id, None).unwrap_or(Type::Error)
+                }
                 Some(Definition::Item(_)) if self.is_enum(id) => {
                     self.unbuilt(span, "an `enum` used as a value")
                 }
@@ -1637,6 +1640,9 @@ impl Checker<'_> {
             return Type::Error;
         }
         if let Type::View(array, _) = self.resolve(ty) {
+            if self.clone_with_cleanup(name.span, ty) {
+                return Type::Error;
+            }
             return Type::Array(array);
         }
         // objects #built-in-interfaces

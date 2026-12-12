@@ -91,9 +91,6 @@ impl Checker<'_> {
             Type::Void | Type::View(..) | Type::Promise(_) | Type::Function(_) => {
                 self.unbuilt(at, "a channel of this type")
             }
-            sent if self.has_cleanup(sent) => {
-                self.unbuilt(at, "a channel of objects with a cleanup")
-            }
             sent => {
                 let received = self.optional(sent);
                 Type::Channel(self.channels.of(sent, received))

@@ -23,6 +23,11 @@ impl Path {
         self.root == outer.root && self.fields.starts_with(&outer.fields)
     }
 
+    /// Whether two paths refer to the same place or one inside the other.
+    pub(crate) fn overlaps(&self, other: &Path) -> bool {
+        self.is_within(other) || other.is_within(self)
+    }
+
     /// The path as the program writes it: `order.customer`.
     /// The result of a call that has no name is written `find(…)`.
     pub(crate) fn text(&self, tree: &Tree, names: &Names) -> String {

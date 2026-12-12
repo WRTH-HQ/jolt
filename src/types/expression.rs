@@ -265,7 +265,7 @@ impl Checker<'_> {
             Expr::This => self.this(body, id),
             Expr::Template { strings, values } => self.template(body, strings, values),
             Expr::Array(elements) => self.array_written(body, id, elements, None),
-            Expr::Function(_) => self.unbuilt(span, "functions used as values"),
+            Expr::Function(_) => self.function_to_keep(body, id, None).unwrap_or(Type::Error),
             Expr::As { value, ty } => self.conversion(body, *value, *ty),
             // errors #catch-deal-with-it-here
             Expr::Catch { call, handler } => self.caught(body, id, *call, handler),
@@ -369,7 +369,7 @@ impl Checker<'_> {
         }
     }
 
-    fn name(&mut self, body: &Body, id: ExprId) -> Type {
+    fn name(&mut self, body: &mut Body, id: ExprId) -> Type {
         let span = self.tree.expr_span(id);
         match self.names.definition(id) {
             Some(Definition::Variable(variable)) => {
@@ -383,7 +383,9 @@ impl Checker<'_> {
                 }
                 self.narrowed(body, id, self.variable_type(variable))
             }
-            Some(Definition::Function(_)) => self.unbuilt(span, "functions used as values"),
+            Some(Definition::Function(_)) => {
+                self.function_to_keep(body, id, None).unwrap_or(Type::Error)
+            }
             Some(Definition::Global(Global::Console)) => {
                 self.unbuilt(span, "`console` used as a value")
             }
@@ -1562,7 +1564,37 @@ impl Checker<'_> {
                                             ) {
                                                 Some(ty) => ty,
                                                 None => {
-                                                    self.unbuilt(name.span, "fields and methods")
+                                                    if let Some(receiver) = self
+                                                        .exprs
+                                                        .get(object)
+                                                        .copied()
+                                                        .map(|ty| self.resolve(ty))
+                                                        && let Type::Object(of) = receiver
+                                                        && let Some(field) =
+                                                            self.objects.field(of, name.symbol)
+                                                        && let Type::Function(callable) =
+                                                            self.resolve(field.ty)
+                                                    {
+                                                        let field_ty = field.ty;
+                                                        self.private_field_used(body, of, *name);
+                                                        self.exprs.insert(callee, field_ty);
+                                                        let text = format!(
+                                                            "`{}`",
+                                                            self.tree.text(name.symbol)
+                                                        );
+                                                        self.call_callable_args(
+                                                            body,
+                                                            span,
+                                                            (&text, name.span),
+                                                            callable,
+                                                            args,
+                                                        )
+                                                    } else {
+                                                        self.unbuilt(
+                                                            name.span,
+                                                            "fields and methods",
+                                                        )
+                                                    }
                                                 }
                                             },
                                         }
@@ -1578,22 +1610,31 @@ impl Checker<'_> {
                 name,
                 optional: true,
             } => self.optional_method_chain(body, id, callee, (*object, *name), args, used),
-            // A call of the function that another call returns.
-            Expr::Call { .. } => {
+            // A call of a function held in an expression: call result, array element, or `!`.
+            Expr::Call { .. }
+            | Expr::Index { .. }
+            | Expr::Postfix {
+                op: PostfixOp::NonNull,
+                ..
+            } => {
                 let held = self.value(body, callee);
                 match (self.resolve(held), self.names.result(callee)) {
                     (Type::Function(callable), Some(result)) => {
                         self.call_callback(body, span, result, callable, args)
                     }
+                    (Type::Function(callable), None) => self.call_callable_args(
+                        body,
+                        span,
+                        ("this function", callee_span),
+                        callable,
+                        args,
+                    ),
                     (Type::Error, _) => Type::Error,
-                    (Type::Function(_), None) => {
-                        self.unbuilt(callee_span, "calling what a held function returns")
-                    }
                     (found, _) => {
                         let described = self.described(found);
                         self.diagnostics.push(Diagnostic::new(
                             ErrorName::NotAFunction,
-                            format!("this call gives {described}, not a function"),
+                            format!("this value is {described}, not a function"),
                             callee_span,
                             "called here".to_owned(),
                         ));

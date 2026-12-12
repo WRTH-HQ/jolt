@@ -90,7 +90,7 @@ pub(super) fn moved_with_cleanup(
             Step::Take {
                 path,
                 at,
-                into: Taker::Closure(_) | Taker::Task { .. },
+                into: Taker::Closure(_),
             } if names.definition(*at) != Some(Definition::Variable(path.root))
                 && path.fields.is_empty()
                 && types.has_cleanup(types.variable(path.root)) =>
@@ -137,7 +137,7 @@ pub(super) fn moved_with_cleanup(
             Step::Take { path, at, into } if types.has_cleanup(types.of(*at)) => {
                 let span = tree.expr_span(*at);
                 match (held(path), into) {
-                    (_, Taker::Closure(_) | Taker::Task { .. } | Taker::Await) => {
+                    (_, Taker::Closure(_)) => {
                         moved
                             .diagnostics
                             .push(Diagnostic::not_built(span, into_closure));
@@ -145,6 +145,12 @@ pub(super) fn moved_with_cleanup(
                     // A variable of the function itself moves to the
                     // caller as it is.
                     (Held::Variable, Taker::Return | Taker::Result) => {}
+                    (Held::Variable, Taker::Task { .. } | Taker::Await) => {
+                        moved.handed_on.push(*at);
+                        if names.definition(*at) == Some(Definition::Variable(path.root)) {
+                            moved.emptied.push(*at);
+                        }
+                    }
                     (Held::Variable, _) => moved.handed_on.push(*at),
                     // The caller is told that the function keeps it.
                     (Held::Parameter, _) => {}

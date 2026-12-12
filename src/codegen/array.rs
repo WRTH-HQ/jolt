@@ -42,7 +42,12 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<PointerValue<'ctx>> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let element = self.types.element(array);
-        if !self.holds_counted(element) {
+        let needed = if retains {
+            self.holds_counted(element)
+        } else {
+            self.is_held(element)
+        };
+        if !needed {
             return Ok(pointer.const_null());
         }
         if let Some(code) = self.element_code.get(&(array, retains)) {
@@ -75,7 +80,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 if retains {
                     generator.retain(held, element)
                 } else {
-                    generator.release(held, element)
+                    generator.end(held, element)
                 }
             },
         )?;

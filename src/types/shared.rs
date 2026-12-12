@@ -65,9 +65,6 @@ impl Checker<'_> {
             );
             return Type::Error;
         }
-        if self.has_cleanup(held) {
-            return self.unbuilt(at, "a `Shared` of an object with a cleanup");
-        }
         if let Some(&shared) = self.shareds.by_held.get(&held) {
             return Type::Shared(shared);
         }

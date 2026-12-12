@@ -60,36 +60,17 @@ impl Checker<'_> {
     }
 
     pub(super) fn place_type(&mut self, id: TypeId) -> Type {
-        // concurrency #starting-tasks
-        if self.is_written_promise(id) {
-            return self.promise_type(id);
-        }
-        if let syntax::Type::Optional(inner) = self.tree.ty(id)
-            && self.is_written_promise(*inner)
-        {
-            let promise = self.promise_type(*inner);
-            return self.optional(promise);
-        }
-        if let syntax::Type::Optional(inner) = self.tree.ty(id)
-            && matches!(self.tree.ty(*inner), syntax::Type::Function { .. })
-        {
-            let func = self.place_type(*inner);
-            return self.optional(func);
-        }
-        // An array of promises is held by a variable.
-        if let syntax::Type::Array(element) = self.tree.ty(id)
-            && self.is_written_promise(*element)
-        {
-            let promise = self.promise_type(*element);
-            return self.array_of(promise);
-        }
+        self.written_type(id)
+    }
+
+    pub(super) fn written_function_type(&mut self, id: TypeId) -> Type {
         let syntax::Type::Function {
             mode,
             params,
             result,
         } = self.tree.ty(id)
         else {
-            return self.written_type(id);
+            unreachable!("written_function_type called on non-function type");
         };
         let span = self.tree.type_span(id);
         if mode.is_some() {

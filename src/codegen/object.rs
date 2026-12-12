@@ -848,7 +848,15 @@ impl<'ctx> Generator<'ctx, '_> {
             let _ = instruction.set_alignment(1);
         }
         let value = self.narrowed(held, declared, ty)?;
-        self.retain(value, ty)?;
+        let takes = matches!(ty, Type::Promise(_))
+            || matches!(declared, Type::Optional(opt) if matches!(self.types.inner(opt), Type::Promise(_)));
+        if takes {
+            if let Some(nothing) = self.nothing_held(declared)? {
+                self.builder.build_store(field, nothing)?;
+            }
+        } else {
+            self.retain(value, ty)?;
+        }
         self.release_temporary(temporary)?;
         Ok(value)
     }

@@ -157,6 +157,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
         self.builder.position_at_end(after);
         if self.is_held(ty) {
+            self.arm(own, ty)?;
             self.made.insert(own, is_own);
             let scope = self.scopes.last_mut();
             scope.expect("inside a function").push((own, ty));

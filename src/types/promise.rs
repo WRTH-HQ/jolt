@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::{Diagnostic, Edit, ErrorName};
-use crate::names::{Definition, GlobalType, Together, TypeDefinition};
+use crate::names::{Definition, Together};
 use crate::source::Span;
 use crate::syntax::{self, Argument, Expr, ExprId, FunctionId, TypeId};
 
@@ -55,18 +55,6 @@ impl Checker<'_> {
             Type::FixedArray(fixed) => self.holds_promise(self.fixed_arrays.element(fixed)),
             _ => false,
         }
-    }
-
-    pub(super) fn is_written_promise(&self, id: TypeId) -> bool {
-        let syntax::Type::Name { path, .. } = self.tree.ty(id) else {
-            return false;
-        };
-        let [name] = path[..] else {
-            return false;
-        };
-        let is_library =
-            self.names.type_definition(id) == Some(TypeDefinition::Global(GlobalType::Library));
-        is_library && self.tree.text(name.symbol) == "Promise"
     }
 
     pub(super) fn promise_type(&mut self, id: TypeId) -> Type {
@@ -390,12 +378,7 @@ impl Checker<'_> {
                 if together == Together::All {
                     match self.tasks_give_or_tuple(body, id, name, tasks) {
                         Some(Ok(same)) => Some(same),
-                        Some(Err(tuple)) => {
-                            if self.has_cleanup(tuple) {
-                                return self.unbuilt(span, "a tuple of objects with a cleanup");
-                            }
-                            return self.promise(tuple);
-                        }
+                        Some(Err(tuple)) => return self.promise(tuple),
                         None => None,
                     }
                 } else {
@@ -427,9 +410,6 @@ impl Checker<'_> {
             }
             (Together::All | Together::AllSettled, _) => every(self, gives),
         };
-        if result != Type::Void && self.has_cleanup(result) {
-            return self.unbuilt(span, "an array of objects with a cleanup");
-        }
         self.promise(result)
     }
 

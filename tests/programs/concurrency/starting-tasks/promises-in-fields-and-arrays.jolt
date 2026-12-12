@@ -1,0 +1,37 @@
+// concurrency #starting-tasks: promises stored in object fields, class fields, and arrays
+async function compute(n: number): Promise<number> {
+  return n * 10;
+}
+
+class Job {
+  name: string;
+  task: Promise<number>;
+
+  constructor(name: string, task: Promise<number>) {
+    this.name = name;
+    this.task = task;
+  }
+}
+
+async function main() {
+  const pending = { first: compute(2), second: compute(3) };
+  const a = await pending.first;
+  const b = await pending.second;
+  // prints: 20 30
+  console.log(a, b);
+
+  const job = new Job("work", compute(5));
+  const done = await job.task;
+  // prints: work 50
+  console.log(job.name, done);
+
+  const queue: Promise<number>[] = [compute(1), compute(4)];
+  const last = queue.pop();
+  if (last !== null) {
+    // prints: 40
+    console.log(await last);
+  }
+  const rest = await Promise.all(queue);
+  // prints: 10
+  console.log(rest[0]);
+}

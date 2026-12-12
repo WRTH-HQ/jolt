@@ -123,7 +123,12 @@ impl Checker<'_> {
     }
 
     pub(super) fn clone_with_cleanup(&mut self, name: Span, ty: Type) -> bool {
-        if !self.has_cleanup(ty) {
+        let check_ty = match self.resolve(ty) {
+            Type::Array(array) | Type::View(array, _) => self.arrays.element(array),
+            Type::FixedArray(fixed) => self.fixed_arrays.element(fixed),
+            other => other,
+        };
+        if !self.has_cleanup(check_ty) {
             return false;
         }
         let described = self.described(ty);

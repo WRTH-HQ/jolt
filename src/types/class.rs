@@ -780,6 +780,25 @@ impl Checker<'_> {
                 return None;
             }
             let field = self.objects.field(known.object, name.symbol);
+            if let Some(field) = field
+                && let Type::Function(callable) = self.resolve(field.ty)
+            {
+                let field_ty = field.ty;
+                self.private_field_used(body, known.object, name);
+                let Expr::Call { callee, .. } = self.tree.expr(id) else {
+                    unreachable!("a field call is a call");
+                };
+                self.exprs.insert(*callee, field_ty);
+                let text = format!("`{}`", self.tree.text(name.symbol));
+                let span = self.tree.expr_span(id);
+                return Some(self.call_callable_args(
+                    body,
+                    span,
+                    (&text, name.span),
+                    callable,
+                    args,
+                ));
+            }
             let text = self.tree.text(name.symbol);
             let described = self.described(receiver);
             let diagnostic = match field {

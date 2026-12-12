@@ -122,9 +122,6 @@ impl Checker<'_> {
             Type::Void => self.no_value_type(span),
             element => element,
         };
-        if self.cleanup_not_kept_in(span, element, "an array of objects with a cleanup") {
-            return Type::Error;
-        }
         self.array_of(element)
     }
 
@@ -189,9 +186,6 @@ impl Checker<'_> {
             }
         }
         match holds {
-            Some(element) if self.has_cleanup(element) => {
-                self.unbuilt(span, "an array of objects with a cleanup")
-            }
             Some(element) => self.array_of(element),
             None => Type::Error,
         }
@@ -482,7 +476,7 @@ impl Checker<'_> {
         let span = self.tree.expr_span(id);
         // concurrency #tasks-cannot-outlive-their-owner
         // A promise goes into an array of promises, and none is read out.
-        if text == "push" {
+        if matches!(text, "push" | "pop" | "shift") {
             self.promise_arrays_used.insert(object);
         }
         // A method that takes a function is a function of the library,

@@ -1140,6 +1140,16 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.console_log(self.tree.text(name.symbol), args)?;
                 Ok(None)
             }
+            Expr::Member { .. } if matches!(self.types.of(callee), Type::Function(_)) => {
+                self.call_returned(callee, args)
+            }
+            Expr::Index { .. }
+            | Expr::Postfix {
+                op: PostfixOp::NonNull,
+                ..
+            } if matches!(self.types.of(callee), Type::Function(_)) => {
+                self.call_returned(callee, args)
+            }
             // The value of a place is read as a copy that holds its own
             // strings.
             Expr::Member { object, .. } if args.is_empty() => {
@@ -1315,7 +1325,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .params
             .last()
             .is_some_and(|param| param.rest);
-        let (mut values, mut lent) = self.arguments_for(&params, args, has_rest)?;
+        let (mut values, mut lent) = self.arguments_for(Some(function), &params, args, has_rest)?;
         if let Some((place, receiver, on)) = receiver {
             values.push(place.into());
             lent.push((params.len(), receiver, on));
@@ -1370,8 +1380,13 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn given_to_task(&mut self, at: ExprId, used: &[VariableId]) -> Built<()> {
         for &variable in used {
             if self.ownership.gives_up(at, variable) {
+                let place = self.variables[&variable];
                 let declared = self.types.variable(variable);
-                self.emptied(self.variables[&variable], declared)?;
+                self.emptied(place, declared)?;
+                if let Some(&flag) = self.armed.get(&place) {
+                    let gone = self.context.bool_type().const_zero();
+                    self.builder.build_store(flag, gone)?;
+                }
             }
         }
         Ok(())
@@ -1437,11 +1452,12 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     pub(super) fn arguments(&mut self, params: &[Type], args: &[Argument]) -> Built<Passed<'ctx>> {
-        self.arguments_for(params, args, false)
+        self.arguments_for(None, params, args, false)
     }
 
     pub(super) fn arguments_for(
         &mut self,
+        callee: Option<FunctionId>,
         params: &[Type],
         args: &[Argument],
         has_rest: bool,
@@ -1454,7 +1470,14 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.push_omitted_argument(&mut values, ty);
                     continue;
                 };
-                self.push_direct_argument(&mut values, &mut lent, index, ty, argument.value)?;
+                self.push_direct_argument(
+                    callee,
+                    &mut values,
+                    &mut lent,
+                    index,
+                    ty,
+                    argument.value,
+                )?;
             }
             return Ok((values, lent));
         }
@@ -1480,6 +1503,7 @@ impl<'ctx> Generator<'ctx, '_> {
             if !argument.spread {
                 if slot < fixed_count {
                     self.push_direct_argument(
+                        callee,
                         &mut values,
                         &mut lent,
                         slot,
@@ -1550,6 +1574,7 @@ impl<'ctx> Generator<'ctx, '_> {
 
     fn push_direct_argument(
         &mut self,
+        callee: Option<FunctionId>,
         values: &mut Vec<BasicMetadataValueEnum<'ctx>>,
         lent: &mut Vec<(usize, Lent<'ctx>, Option<ExprId>)>,
         index: usize,
@@ -1557,19 +1582,38 @@ impl<'ctx> Generator<'ctx, '_> {
         value_id: ExprId,
     ) -> Built<()> {
         let passed = self.names.function_passed(self.tree, value_id);
+        let keeps = callee.is_some_and(|f| self.ownership.keeps(f, index));
         if let (Type::Function(callable), Some(passed)) = (ty, passed) {
-            let function = self.lent_function(passed, callable)?;
+            let function = if keeps {
+                self.kept_function(passed, callable)?
+            } else {
+                self.lent_function(passed, callable)?
+            };
             let place = self.room(ty)?;
             self.builder.build_store(place, function)?;
             values.push(place.into());
+            if keeps {
+                let argument = Lent::temporary(place, ty);
+                self.hold_lent(&argument);
+                lent.push((index, argument, Some(value_id)));
+            }
         } else if let (Type::Optional(optional), Some(passed)) = (ty, passed)
             && let Type::Function(callable) = self.types.inner(optional)
         {
-            let function = self.lent_function(passed, callable)?;
+            let function = if keeps {
+                self.kept_function(passed, callable)?
+            } else {
+                self.lent_function(passed, callable)?
+            };
             let wrapped = self.some(function, ty)?;
             let place = self.room(ty)?;
             self.builder.build_store(place, wrapped)?;
             values.push(place.into());
+            if keeps {
+                let argument = Lent::temporary(place, ty);
+                self.hold_lent(&argument);
+                lent.push((index, argument, Some(value_id)));
+            }
         } else if self.is_lent(ty) {
             let (place, argument) = self.lend(value_id)?;
             self.hold_lent(&argument);

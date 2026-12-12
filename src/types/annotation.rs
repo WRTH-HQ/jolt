@@ -81,6 +81,8 @@ impl Checker<'_> {
                         return self.shared_type(id, false);
                     }
                     GlobalType::Library if text == "Weak" => return self.shared_type(id, true),
+                    // concurrency #starting-tasks
+                    GlobalType::Library if text == "Promise" => return self.promise_type(id),
                     // concurrency #keeping-a-changing-set-of-tasks
                     GlobalType::Library if text == "TaskGroup" => Type::TaskGroup,
                     GlobalType::Never | GlobalType::Library => {
@@ -104,7 +106,7 @@ impl Checker<'_> {
                 return self.fixed_array_suffix_type(id, *element, length);
             }
             syntax::Type::Union(members) => return self.union_type(span, members),
-            syntax::Type::Function { .. } => "function types",
+            syntax::Type::Function { .. } => return self.written_function_type(id),
         };
         self.unbuilt(span, what)
     }

@@ -388,14 +388,14 @@ impl<'a> Tracker<'a> {
                     | Step::Named {
                         path, at: Some(at), ..
                     }
-                    | Step::Pass { path, at, .. } => self.moved(&state, path.root).zip(Some(*at)),
+                    | Step::Pass { path, at, .. } => self.moved_path(&state, path).zip(Some(*at)),
                     Step::Named { at: None, .. } => None,
                     // A function that borrows what it is passed uses it when
                     // the call starts, after every argument is worked out.
                     Step::Called { path, at, to }
                         if modes.passes_object(path, *at) && modes.kept_by(*to).is_none() =>
                     {
-                        let moved = self.moved_outside_call(&state, path.root, *at);
+                        let moved = self.moved_outside_call(&state, path, *at);
                         moved.zip(Some(*at))
                     }
                     Step::Set {
@@ -601,21 +601,42 @@ impl<'a> Tracker<'a> {
         Some((site, state.surely_moved.has(*place)))
     }
 
+    fn moved_path(&self, state: &State, path: &Path) -> Option<(usize, bool)> {
+        let (place, moves) = self.moves_of.get(&path.root)?;
+        let mut rest = moves.clone();
+        while let Some(site) = state.reached_by.first_in(rest.clone()) {
+            let moved = &self.sites[site];
+            let conflicts = match moved.into {
+                Into::Await if !moved.path.fields.is_empty() => moved.path.overlaps(path),
+                _ => true,
+            };
+            if conflicts {
+                return Some((site, state.surely_moved.has(*place)));
+            }
+            rest.start = site + 1;
+        }
+        None
+    }
+
     // ownership #5
     fn moved_outside_call(
         &self,
         state: &State,
-        variable: VariableId,
+        path: &Path,
         passed: ExprId,
     ) -> Option<(usize, bool)> {
-        let (place, moves) = self.moves_of.get(&variable)?;
+        let (place, moves) = self.moves_of.get(&path.root)?;
         let call = self.call_of.get(&passed);
         let mut rest = moves.clone();
         while let Some(site) = state.reached_by.first_in(rest.clone()) {
             let moved = &self.sites[site];
             let in_call =
                 matches!(moved.into, Into::Function(..)) && self.call_of.get(&moved.at) == call;
-            if !in_call {
+            let conflicts = match moved.into {
+                Into::Await if !moved.path.fields.is_empty() => moved.path.overlaps(path),
+                _ => true,
+            };
+            if !in_call && conflicts {
                 return Some((site, state.surely_moved.has(*place)));
             }
             rest.start = site + 1;

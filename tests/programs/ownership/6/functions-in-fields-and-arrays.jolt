@@ -1,0 +1,51 @@
+// ownership #6: functions stored in object fields, class fields, and arrays
+interface Button {
+  label: string;
+  onClick: (n: number) => number;
+}
+
+class Emitter {
+  handler: (x: number) => number;
+
+  constructor(handler: (x: number) => number) {
+    this.handler = handler;
+  }
+
+  fire(x: number): number {
+    return this.handler(x);
+  }
+}
+
+function triple(x: number): number {
+  return x * 3;
+}
+
+function makeCounter(): () => number {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+
+function main() {
+  const btn: Button = {
+    label: "go",
+    onClick: (n) => n + 10,
+  };
+  // prints: go 15
+  console.log(btn.label, btn.onClick(5));
+
+  const emitter = new Emitter(triple);
+  // prints: 21
+  console.log(emitter.fire(7));
+
+  const handlers: ((x: number) => number)[] = [(x) => x + 1, triple];
+  handlers.push((x) => x * 2);
+  // prints: 5 12 8
+  console.log(handlers[0](4), handlers[1](4), handlers[2](4));
+
+  const box = { next: makeCounter() };
+  // prints: 1 2
+  console.log(box.next(), box.next());
+}
