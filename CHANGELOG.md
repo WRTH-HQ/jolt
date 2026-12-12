@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.2
+
+`unsafe` blocks and expressions, `@extern("C") declare function`, and
+`import { Pointer } from "std/mem"` are now built. Programs can call external C
+functions directly using the C ABI, create raw pointers safely with
+`array.pointer()`, `view.pointer()`, and `Pointer.of(x)`, and read, write,
+index (`p[i]`, `p[i] = v`), offset (`p.add(n)` / `p.offset(n)`), and cast
+(`p.cast<U>()`) pointers inside `unsafe`, with `Pointer<T>?` matching C's
+nullable pointer layout.
+
+feat:
+- add unsafe, extern C, and Pointer (07542d7)
+
 ## v0.6.1
 
 Replaced integer overflow methods with `import { wrap, clamp, safe } from "std/math"`
