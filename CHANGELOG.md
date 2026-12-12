@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.10
+
+Functions (`(x: T) => U`), `Promise<T>`, and objects with `[Symbol.dispose]()`
+cleanups can now be stored in fields and containers. Programs can keep plain
+function values and stateful closures in object fields, class fields, and
+arrays and call them directly (`btn.onClick(5)`, `handlers[0](4)`), keep
+`Promise<T>` handles in fields and `Promise<T>[]` queues with `pop`/`shift`,
+and place cleanup objects inside arrays, tasks, `spawn`, `Channel<T>`, and
+`Shared<T>` with deterministic disposal and zero leaks.
+
+feat:
+- allow functions, promises and cleanups in containers (4b86bf5)
+
 ## v0.6.9
 
 Compile-time evaluation for module-level `const` objects, tuples, and fixed-size
