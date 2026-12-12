@@ -1,0 +1,130 @@
+// Multi-core concurrent priority job runner combining `PriorityQueue`, `Pool`,
+// `Channel`, `Shared`, `TaskGroup`, `Arena`, and `AbortController`.
+//
+//   jolt run examples/job_scheduler.jt
+
+import { Deque, Pool, PriorityQueue } from "std/collections";
+import { Arena } from "std/mem";
+import { AbortController, AbortSignal, sleep } from "std/time";
+
+type Job = {
+  id: number;
+  priority: number;
+  work: number;
+};
+
+type JobOutcome = {
+  id: number;
+  checksum: number;
+};
+
+class Ledger {
+  public completed: number = 0;
+  public checksumSum: number = 0;
+}
+
+function computeWithArena(n: number): number {
+  const arena = new Arena(4096);
+  let total: i64 = 0;
+  unsafe {
+    const buf = arena.alloc<i64>(n as usize);
+    if (buf !== null) {
+      for (let i: usize = 0; i < (n as usize); i += 1) {
+        const v: i64 = ((i + 1) as i64) * 3;
+        buf[i] = v;
+      }
+      for (let i: usize = 0; i < (n as usize); i += 1) {
+        total += buf[i];
+      }
+    }
+  }
+  arena.reset();
+  return total as number;
+}
+
+async function worker(
+  jobs: Channel<Job>,
+  results: Channel<JobOutcome>,
+  ledger: Shared<Ledger>,
+  signal: AbortSignal,
+): Promise<void> {
+  while (!signal.aborted) {
+    const next = await jobs.receive();
+    if (next === null) {
+      break;
+    }
+    const checksum = computeWithArena(next.work);
+    ledger.update((l) => {
+      l.completed += 1;
+      l.checksumSum += checksum;
+    });
+    await results.send({ id: next.id, checksum });
+  }
+}
+
+async function main() {
+  const queue = new PriorityQueue<Job>((a, b) => a.priority - b.priority);
+  queue.push({ id: 1, priority: 3, work: 20 });
+  queue.push({ id: 2, priority: 1, work: 10 });
+  queue.push({ id: 3, priority: 2, work: 15 });
+  queue.push({ id: 4, priority: 1, work: 25 });
+  queue.push({ id: 5, priority: 4, work: 30 });
+  queue.push({ id: 6, priority: 2, work: 12 });
+
+  const dispatchOrder = new Deque<number>();
+  const jobs = new Channel<Job>(8);
+  const results = new Channel<JobOutcome>(8);
+  const ledger = new Shared(new Ledger());
+  const controller = new AbortController();
+
+  const workers = new TaskGroup();
+  for (let w = 0; w < 3; w += 1) {
+    workers.add(
+      worker(jobs.clone(), results.clone(), ledger.clone(), controller.signal),
+    );
+  }
+
+  let sent = 0;
+  while (!queue.isEmpty()) {
+    const next = queue.pop();
+    if (next !== null) {
+      dispatchOrder.pushBack(next.id);
+      await jobs.send(next);
+      sent += 1;
+    }
+  }
+  jobs.close();
+
+  const pool = new Pool<JobOutcome>();
+  for (let i = 0; i < sent; i += 1) {
+    const out = await results.receive();
+    if (out !== null) {
+      const _h = pool.insert(out);
+    }
+  }
+  results.close();
+  await workers.join();
+  await sleep(1);
+  controller.abort("done");
+
+  const firstId = dispatchOrder.popFront() ?? 0;
+  const lastId = dispatchOrder.popBack() ?? 0;
+  const summary = ledger.read((l) => [l.completed, l.checksumSum]);
+
+  console.log(
+    "dispatched:",
+    sent,
+    "firstPriorityId:",
+    firstId,
+    "lastPriorityId:",
+    lastId,
+  );
+  console.log(
+    "completed:",
+    summary[0],
+    "stored:",
+    pool.length,
+    "checksum:",
+    summary[1],
+  );
+}

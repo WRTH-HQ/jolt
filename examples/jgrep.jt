@@ -1,0 +1,116 @@
+// Recursive regex file search CLI (`jgrep`) built with `std/regex`, `std/fs`, `std/path`, and `std/os`.
+//
+//   jolt run examples/jgrep.jt [-c | -l] <pattern> <path>
+
+import { isDir, isFile, readDir, readText } from "std/fs";
+import { args, exit } from "std/os";
+import { join } from "std/path";
+import { RegExp } from "std/regex";
+
+class Options {
+  constructor(public countOnly: boolean, public filesOnly: boolean) {}
+}
+
+class Stats {
+  public filesScanned: number = 0;
+  public totalMatches: number = 0;
+}
+
+function searchFile(
+  filePath: string,
+  re: RegExp,
+  opts: Options,
+  stats: Stats,
+): void {
+  const read = readText(filePath);
+  if (!read.ok) {
+    return;
+  }
+  stats.filesScanned += 1;
+  const lines = read.value.split("\n");
+  let matchesInFile = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (re.test(line)) {
+      matchesInFile += 1;
+      stats.totalMatches += 1;
+      if (!opts.countOnly && !opts.filesOnly) {
+        console.log(`${filePath}:${i + 1}:${line.trim()}`);
+      }
+    }
+  }
+  if (matchesInFile > 0) {
+    if (opts.filesOnly) {
+      console.log(filePath);
+    } else if (opts.countOnly) {
+      console.log(`${filePath}:${matchesInFile}`);
+    }
+  }
+}
+
+function walkPath(
+  target: string,
+  re: RegExp,
+  opts: Options,
+  stats: Stats,
+): void {
+  if (isFile(target)) {
+    searchFile(target, re, opts, stats);
+    return;
+  }
+  if (!isDir(target)) {
+    return;
+  }
+  const entries = readDir(target);
+  if (!entries.ok) {
+    return;
+  }
+  const sorted = entries.value;
+  sorted.sort();
+  for (const name of sorted) {
+    if (name.startsWith(".")) {
+      continue;
+    }
+    const full = join(target, name);
+    if (isDir(full)) {
+      walkPath(full, re, opts, stats);
+    } else if (isFile(full)) {
+      searchFile(full, re, opts, stats);
+    }
+  }
+}
+
+function main() {
+  const cli = args();
+  let countOnly = false;
+  let filesOnly = false;
+  const positional: string[] = [];
+
+  for (let i = 0; i < cli.length; i += 1) {
+    const a = cli[i];
+    if (a === "-c") {
+      countOnly = true;
+    } else if (a === "-l") {
+      filesOnly = true;
+    } else {
+      positional.push(a);
+    }
+  }
+
+  if (positional.length < 2) {
+    console.error("usage: jgrep [-c | -l] <pattern> <path>");
+    exit(2);
+  }
+
+  const compiled = RegExp.compile(positional[0]);
+  if (!compiled.ok) {
+    console.error("invalid regex:", compiled.error.message);
+    exit(2);
+  }
+
+  const opts = new Options(countOnly, filesOnly);
+  const stats = new Stats();
+  for (let i = 1; i < positional.length; i += 1) {
+    walkPath(positional[i], compiled.value, opts, stats);
+  }
+}

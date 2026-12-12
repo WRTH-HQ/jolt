@@ -1,0 +1,139 @@
+// Concurrent JSON REST API server with HMAC-SHA256 auth and Shared state.
+//
+//   jolt run examples/api_server.jt
+
+import { hmacSha256, randomBytes, toHex } from "std/crypto";
+import { fetch, HttpError, Request, Response, serve } from "std/http";
+import { parse, stringify } from "std/json";
+
+type CreateItem = {
+  title: string;
+  priority: number;
+};
+
+type Item = {
+  id: number;
+  title: string;
+  priority: number;
+};
+
+type ItemList = {
+  count: number;
+  items: Item[];
+};
+
+class Store {
+  public nextId: number = 1;
+  public items: Item[] = [];
+}
+
+function handleApi(
+  req: Request,
+  store: Shared<Store>,
+  secret: string,
+): Response {
+  if (req.method === "GET" && req.path === "/health") {
+    return Response.json(`{"status":"ok"}`);
+  }
+
+  if (req.path === "/items" && req.method === "POST") {
+    const sig = req.header("X-Signature") ?? "";
+    const expected = hmacSha256(secret, req.body);
+    if (sig !== expected) {
+      return Response.json(`{"error":"unauthorized"}`, 401);
+    }
+    const parsed = parse<CreateItem>(req.body);
+    if (!parsed.ok) {
+      return Response.json(`{"error":"invalid-json"}`, 400);
+    }
+    const input = parsed.value;
+    const created = store.update((s) => {
+      const id = s.nextId;
+      s.nextId += 1;
+      const item: Item = { id, title: input.title, priority: input.priority };
+      s.items.push(item.clone());
+      return item;
+    });
+    return Response.json(stringify(created), 201);
+  }
+
+  if (req.path === "/items" && req.method === "GET") {
+    const snapshot = store.read((s) => {
+      const list: ItemList = { count: s.items.length, items: s.items.clone() };
+      return stringify(list);
+    });
+    return Response.json(snapshot);
+  }
+
+  return Response.json(`{"error":"not-found"}`, 404);
+}
+
+async function createItem(
+  base: string,
+  secret: string,
+  title: string,
+  priority: number,
+): Promise<Result<number, HttpError>> {
+  const payload = stringify({ title, priority });
+  const headers = new Map<string, string>();
+  headers.set("Content-Type", "application/json");
+  headers.set("X-Signature", hmacSha256(secret, payload));
+  const res = try await fetch(
+    `${base}/items`,
+    {
+      method: "POST",
+      headers,
+      body: payload,
+    },
+  );
+  return Ok(res.status);
+}
+
+async function main(): Promise<Result<void, HttpError>> {
+  const secret = toHex(randomBytes(16));
+  const store = new Shared(new Store());
+  const serverStore = store.clone();
+  const serverSecret = secret.clone();
+
+  const server = try await serve(
+    { port: 0 },
+    (req) => handleApi(req, serverStore, serverSecret),
+  );
+  const base = `http://127.0.0.1:${server.port}`;
+
+  const health = try await fetch(`${base}/health`);
+
+  const unauth = try await fetch(
+    `${base}/items`,
+    {
+      method: "POST",
+      body: `{"title":"bad","priority":1}`,
+    },
+  );
+
+  const statuses = try await Promise.all([
+    createItem(base, secret, "write-lexer", 1),
+    createItem(base, secret, "build-ir", 2),
+    createItem(base, secret, "ship-release", 3),
+  ]);
+
+  const listRes = try await fetch(`${base}/items`);
+  const parsedList = parse<ItemList>(listRes.body);
+  const count = parsedList.ok ? parsedList.value.count : -1;
+
+  const missing = try await fetch(`${base}/missing`);
+
+  await server.close();
+  console.log("health:", health.status, health.body);
+  console.log("unauth:", unauth.status);
+  console.log(
+    "created:",
+    statuses[0],
+    statuses[1],
+    statuses[2],
+    "count:",
+    count,
+  );
+  console.log("missing:", missing.status);
+  return Ok();
+}
