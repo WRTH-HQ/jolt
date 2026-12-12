@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.26
+
+Jolt now includes a package manager (`jolt init`, `jolt add`, `jolt install`,
+and `jolt.lock`), compile-time capability permissions for dependencies, and
+expanded IDE refactoring support in `jolt lsp`. Projects can depend on local
+path packages or pinned git repositories, enforce per-package `allow`
+capabilities (`fs`, `net`, `os`, `io`, `unsafe`) with transitive attenuation,
+and use find-references, cross-file rename, document outline symbols, and
+compiler-powered quick-fix code actions in editors.
+
+feat:
+- add package manager, capability permissions, and LSP refactorings (dc10e51)
+
 ## v0.6.25
 
 Compiler ergonomics and `std/http` TLS support are now in place. Programs can
