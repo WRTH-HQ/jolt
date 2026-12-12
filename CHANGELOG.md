@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.27
+
+Three end-to-end showcase applications now live in `examples/` and run under
+`JOLT_CHECK_MEMORY=1` in the test suite: an authenticated concurrent JSON REST
+API server (`api_server.jt`), a recursive regex file search CLI (`jgrep.jt`),
+and a multi-core priority job scheduler with arena scratch buffers
+(`job_scheduler.jt`). Explicit `.clone()` calls on `Shared<T>`, `Weak<T>`,
+`Channel<T>`, and `Pointer<T>` handles now also compile cleanly through
+codegen instead of panicking.
+
+feat:
+- add REST API, jgrep, and job scheduler showcase apps (8b3a018)
+
+fix:
+- allow .clone() on Shared, Weak, Channel, and Pointer (5d43f69)
+
 ## v0.6.26
 
 Jolt now includes a package manager (`jolt init`, `jolt add`, `jolt install`,
