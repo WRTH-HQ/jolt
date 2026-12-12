@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.12
+
+Wall-clock and monotonic clocks (`nowMs`, `monotonicMs`) are now available
+in `std/time`, alongside the new `std/json` module for JSON parsing and
+serialization. Programs can decode typed values with `parse<T>(raw)` (returning
+`Result<T, JsonError>`), encode values with `stringify(value)`, and work with
+dynamic JSON trees via `parseValue(raw)` and `JsonValue`, including nested
+objects, arrays, fixed-size arrays, tuples, optional fields, string sets, and
+recursive types. Moving or returning a narrowed boxed optional now releases its
+heap box cleanly with zero leaks.
+
+feat:
+- add std/time clocks and std/json (a39c313)
+
 ## v0.6.11
 
 Crash containment with `isolate` and `CrashError` is now built. Calling
