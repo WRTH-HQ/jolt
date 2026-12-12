@@ -1,0 +1,46 @@
+// low-level #unsafe: errors for unsafe ops, @extern("C"), and Pointer<T>
+
+import { Pointer } from "std/mem";
+
+// error: invalid-extern
+declare function missingAttr(x: i32): i32;
+
+@extern("C")
+// error: invalid-extern
+declare function badParam(s: string): void;
+
+// error: invalid-attribute
+@extern("bad")
+declare function badAbi(x: i32): void;
+
+@extern("C")
+declare function abs(n: i32): i32;
+
+function main() {
+  // error: unsafe-required
+  const a = abs(-1);
+  console.log(a);
+
+  const buf: Bytes = [1, 2, 3];
+  const p = buf.pointer();
+  // error: unsafe-required
+  const v = p[0];
+  console.log(v);
+  // error: unsafe-required
+  p[0] = 9;
+  // error: unsafe-required
+  const r = p.read();
+  console.log(r);
+  // error: unsafe-required
+  p.write(8);
+  // error: unsafe-required
+  const shifted = p.add(1);
+  console.log(shifted);
+  // error: unsafe-required
+  const casted = p.cast<u32>();
+  console.log(casted);
+
+  // error: invalid-operand
+  const badPtr = Pointer.of(5);
+  console.log(badPtr);
+}

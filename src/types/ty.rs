@@ -48,6 +48,10 @@ pub enum Type {
     Weak(Shared),
     // concurrency #keeping-a-changing-set-of-tasks
     TaskGroup,
+    /// A raw memory address with no ownership tracking, `Pointer<T>`.
+    /// [`Types::pointee`](super::Types::pointee) gives the target type.
+    // low-level #raw-pointers
+    Pointer(Pointer),
     Null,
     Void,
     Error,
@@ -81,6 +85,7 @@ impl Type {
             Self::Shared(_) => "a shared object",
             Self::Weak(_) => "a weak handle",
             Self::TaskGroup => "a `TaskGroup`",
+            Self::Pointer(_) => "a pointer",
             Self::Null => "`null`",
             Self::Void => "nothing",
             Self::Error => "unknown",
@@ -224,6 +229,20 @@ impl Promise {
 pub struct StringSet(u32);
 
 impl StringSet {
+    pub(super) fn new(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A pointer type, as the checker's table of them knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Pointer(u32);
+
+impl Pointer {
     pub(super) fn new(index: usize) -> Self {
         Self(index as u32)
     }

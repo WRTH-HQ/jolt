@@ -182,35 +182,39 @@ that needs auditing is always known.
 TypeScript. `@extern("C")` says it follows C calling rules.
 
 ```ts
+import { Pointer } from "std/mem";
+
 @extern("C")
-declare function write(fd: i32, buf: Ptr<u8>, count: usize): isize;
+declare function write(fd: i32, buf: Pointer<u8>, count: usize): isize;
 ```
 
 Calling it is `unsafe`, because the compiler cannot check what C does with
 the pointer:
 
 ```ts
-const n = unsafe write(fd, data.ptr(), data.length as usize);
+const n = unsafe write(fd, data.pointer(), data.length as usize);
 ```
 
 `unsafe` reads like `await`. It covers the call to its right with everything
 chained onto it and everything inside its brackets
-(`unsafe p.offset(1).read()` and the arguments of `unsafe write(...)` are
+(`unsafe p.add(1).read()` and the arguments of `unsafe write(...)` are
 all covered), and stops at the next operator: in `unsafe f(x) + g(y)` only `f(x)` is covered. For more
 than one statement, write a block: `unsafe { ... }`, which is always a block
 and never an object literal. `unsafe` is a reserved word.
 
 ### Raw pointers
 
-`Ptr<T>` is an address with no ownership and no borrow tracking.
+`Pointer<T>` (imported from `"std/mem"`) is an address with no ownership and no
+borrow tracking.
 
-| Operation                 | Meaning                               |
-| ------------------------- | ------------------------------------- |
-| `array.ptr()`, `Ptr.of(x)` | Get a pointer (safe; using it is not) |
-| `p.read()`, `p.write(v)`  | Load or store through the pointer     |
-| `p.offset(n)`             | Move by `n` elements                  |
-| `p.cast<U>()`             | Treat as a pointer to another type    |
-| `Ptr<T>?`                 | A pointer that may be null            |
+| Operation                        | Meaning                               |
+| -------------------------------- | ------------------------------------- |
+| `array.pointer()`, `Pointer.of(x)` | Get a pointer (safe; using it is not) |
+| `p[i]`, `p[i] = v`               | Load or store at element offset `i`   |
+| `p.read()`, `p.write(v)`         | Load or store at offset 0             |
+| `p.add(n)` / `p.offset(n)`       | Move by `n` elements                  |
+| `p.cast<U>()`                    | Treat as a pointer to another type    |
+| `Pointer<T>?`                    | A pointer that may be `null`          |
 
 ### Wrapping unsafe code in a safe function
 
@@ -222,7 +226,7 @@ stays checked:
 export function writeAll(fd: i32, data: Bytes): Result<void, IoError> {
   let sent = 0;
   while (sent < data.length) {
-    const n = unsafe write(fd, data.ptr().offset(sent), (data.length - sent) as usize);
+    const n = unsafe write(fd, data.pointer().add(sent), (data.length - sent) as usize);
     if (n < 0) return Err(IoError.last());
     sent += n;
   }

@@ -745,6 +745,9 @@ impl<'ctx> Generator<'ctx, '_> {
 
     pub(super) fn place(&mut self, id: ExprId) -> Built<(PointerValue<'ctx>, Type)> {
         if let Expr::Index { object, index, .. } = self.tree.expr(id) {
+            if matches!(self.types.of(*object), Type::Pointer(_)) {
+                return self.pointer_element_place(*object, *index);
+            }
             let (place, element, _) = self.element_place(id, *object, *index)?;
             return Ok((place, element));
         }

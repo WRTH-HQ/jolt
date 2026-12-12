@@ -418,7 +418,6 @@ impl Checker<'_> {
     }
 
     fn unary(&mut self, body: &mut Body, id: ExprId, op: UnaryOp, operand: ExprId) -> Type {
-        let span = self.tree.expr_span(id);
         match op {
             UnaryOp::Not => {
                 self.condition(body, operand, Asked::Not);
@@ -449,7 +448,13 @@ impl Checker<'_> {
             UnaryOp::Await => self.awaited(body, id, operand),
             // errors #try-pass-the-error-up
             UnaryOp::Try => self.tried(body, id, operand),
-            UnaryOp::Unsafe => self.unbuilt(span, "`unsafe`"),
+            UnaryOp::Unsafe => {
+                let was = body.in_unsafe;
+                body.in_unsafe = true;
+                let ty = self.expr(body, operand);
+                body.in_unsafe = was;
+                ty
+            }
             UnaryOp::Mut => self.mut_view(body, id, operand),
         }
     }
@@ -730,6 +735,7 @@ impl Checker<'_> {
             | Type::Shared(_)
             | Type::Weak(_)
             | Type::TaskGroup
+            | Type::Pointer(_)
             | Type::Null
             | Type::Void
             | Type::Error => {
@@ -999,6 +1005,9 @@ impl Checker<'_> {
                 optional: false,
             } => {
                 let found = self.expr(body, *object);
+                if let Type::Pointer(pointer) = self.resolve(found) {
+                    return (self.pointer_index_target(body, span, pointer, *index), None);
+                }
                 if let Type::Object(tuple) = self.resolve(found)
                     && self.objects.is_tuple(tuple)
                 {
@@ -1153,7 +1162,10 @@ impl Checker<'_> {
             Some(Definition::Function(function)) => {
                 !self.tree.function(function).type_params.is_empty()
             }
-            _ => false,
+            _ => matches!(
+                self.tree.expr(callee),
+                Expr::Member { name, .. } if self.tree.text(name.symbol) == "cast"
+            ),
         };
         if let (Some(&first), false) = (type_args.first(), generic) {
             return self.unbuilt(self.tree.type_span(first), "type arguments");
@@ -1165,6 +1177,9 @@ impl Checker<'_> {
         if let (Expr::Member { object, name, .. }, Some(function)) =
             (self.tree.expr(callee), self.names.function_called(callee))
         {
+            if self.extern_functions.contains(&function) {
+                self.require_unsafe(body, span, "calling an `@extern(\"C\")` function");
+            }
             self.static_method_called(body, *object, *name);
             let call = Call {
                 span,
@@ -1184,6 +1199,9 @@ impl Checker<'_> {
                         self.timeout_called(body, id, function, args)
                     }
                     Some(Definition::Function(function)) => {
+                        if self.extern_functions.contains(&function) {
+                            self.require_unsafe(body, span, "calling an `@extern(\"C\")` function");
+                        }
                         let call = Call {
                             span,
                             callee_span,
@@ -1331,6 +1349,13 @@ impl Checker<'_> {
                 self.integer_math_called(body, id, builtin, *name, args)
             }
             Expr::Member {
+                object,
+                name,
+                optional: false,
+            } if self.names.definition(*object) == Some(Definition::Builtin(Builtin::Pointer)) => {
+                self.pointer_namespace_called(body, id, *name, args)
+            }
+            Expr::Member {
                 name,
                 optional: false,
                 ..
@@ -1420,22 +1445,36 @@ impl Checker<'_> {
                 }
                 None => match self.optional_method_call(body, id, callee, (*object, *name), args) {
                     Some(ty) => ty,
-                    None => match self.array_method_call(
-                        body,
-                        id,
-                        (*object, *name),
-                        (callee, used),
-                        args,
-                    ) {
-                        Some(ty) => ty,
-                        None => match self.string_method_call(body, id, (*object, *name), args) {
+                    None => {
+                        match self.pointer_method_call(body, id, (*object, *name), type_args, args)
+                        {
                             Some(ty) => ty,
-                            None => match self.text_method_call(body, id, (*object, *name), args) {
+                            None => match self.array_method_call(
+                                body,
+                                id,
+                                (*object, *name),
+                                (callee, used),
+                                args,
+                            ) {
                                 Some(ty) => ty,
-                                None => self.unbuilt(name.span, "fields and methods"),
+                                None => {
+                                    match self.string_method_call(body, id, (*object, *name), args)
+                                    {
+                                        Some(ty) => ty,
+                                        None => match self.text_method_call(
+                                            body,
+                                            id,
+                                            (*object, *name),
+                                            args,
+                                        ) {
+                                            Some(ty) => ty,
+                                            None => self.unbuilt(name.span, "fields and methods"),
+                                        },
+                                    }
+                                }
                             },
-                        },
-                    },
+                        }
+                    }
                 },
             },
             Expr::Member {

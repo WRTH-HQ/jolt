@@ -31,7 +31,8 @@ use super::result::Returns;
 use super::shared::{SharedCall, Shareds};
 use super::string_set::StringSets;
 use super::ty::{
-    Array, Callable, Channel, Enum, Object, Optional, Promise, Shared, Type, Union, ViewKind,
+    Array, Callable, Channel, Enum, Object, Optional, Pointer, Promise, Shared, Type, Union,
+    ViewKind,
 };
 use super::undecided::Decisions;
 use super::union::Unions;
@@ -123,6 +124,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         class_instances_wanted: Vec::new(),
         checked_classes: HashSet::new(),
         bound: HashMap::new(),
+        pointers: Vec::new(),
+        extern_functions: HashSet::new(),
         main: None,
         diagnostics: Vec::new(),
     };
@@ -259,6 +262,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         covered: checker.covered,
         borrows_made: checker.borrows_made,
         moved_param_patterns: checker.moved_param_patterns,
+        pointers: checker.pointers,
+        extern_functions: checker.extern_functions,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -322,11 +327,22 @@ pub struct Types {
     interfaces: Interfaces,
     covered: HashSet<ExprId>,
     borrows_made: HashSet<ExprId>,
+    pointers: Vec<Type>,
+    extern_functions: HashSet<FunctionId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Types {
+    /// The target type of a `Pointer<T>`.
+    pub fn pointee(&self, pointer: Pointer) -> Type {
+        self.pointers[pointer.index()]
+    }
+
+    /// Whether `function` is an `@extern("C") declare function`.
+    pub fn is_extern(&self, function: FunctionId) -> bool {
+        self.extern_functions.contains(&function)
+    }
     /// The type of an expression's own value.
     pub fn of(&self, expr: ExprId) -> Type {
         self.exprs.get(&expr).copied().unwrap_or(Type::Error)
@@ -844,6 +860,8 @@ pub(super) struct Checker<'t> {
     /// run it have them: one for each type parameter, then one for each
     /// parameter whose type is an interface with methods.
     pub bound: HashMap<FunctionId, Vec<Type>>,
+    pub pointers: Vec<Type>,
+    pub extern_functions: HashSet<FunctionId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -854,6 +872,15 @@ pub(super) struct Signature {
     /// not handle. Its body and the calls to it are then left unchecked.
     pub params: Option<Vec<Type>>,
     result: ResultState,
+}
+
+impl Signature {
+    pub(super) fn known_result(&self) -> Option<Type> {
+        match self.result {
+            ResultState::Known(ty) => Some(ty),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -880,6 +907,7 @@ pub(super) struct Body {
     pub breakables: Vec<Breakable>,
     pub known: Known,
     pub returns: Returns,
+    pub in_unsafe: bool,
 }
 
 impl Body {
@@ -891,12 +919,26 @@ impl Body {
             breakables: Vec::new(),
             known: Known::new(),
             returns: Returns::default(),
+            in_unsafe: false,
         }
     }
 }
 
 impl Checker<'_> {
     fn module(&mut self) {
+        // Register `@extern("C") declare function` items before checking bodies
+        // so forward calls require `unsafe` regardless of declaration order.
+        for &stmt in self.tree.root() {
+            if let Stmt::Item(item) = self.tree.stmt(stmt)
+                && let ItemKind::Function {
+                    declared: true,
+                    function,
+                } = &item.kind
+                && !self.tree.is_library(*function)
+            {
+                self.extern_function(stmt, item, *function);
+            }
+        }
         self.module_constants();
         for &stmt in self.tree.root() {
             match self.tree.stmt(stmt) {
@@ -923,6 +965,14 @@ impl Checker<'_> {
     }
 
     fn module_item(&mut self, stmt: StmtId, item: &Item) {
+        if let ItemKind::Function {
+            declared: true,
+            function,
+        } = &item.kind
+            && !self.tree.is_library(*function)
+        {
+            return;
+        }
         if let Some(attribute) = item.attributes.first() {
             self.unbuilt(attribute.name.span, "attributes");
             return;
@@ -1325,6 +1375,7 @@ impl Checker<'_> {
             breakables: Vec::new(),
             known,
             returns: Returns::default(),
+            in_unsafe: false,
         };
         let reaches_end = self.settled(|checker| {
             checker.defaults(&mut body, id);

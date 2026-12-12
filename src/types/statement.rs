@@ -189,7 +189,16 @@ impl Checker<'_> {
                 }
                 false
             }
-            Stmt::Unsafe(_) => self.unbuilt_statement(span, "unsafe", "`unsafe` blocks"),
+            Stmt::Unsafe(stmts) => {
+                let was = body.in_unsafe;
+                body.in_unsafe = true;
+                let mut reaches_end = true;
+                for &stmt in stmts {
+                    reaches_end &= self.stmt(body, stmt);
+                }
+                body.in_unsafe = was;
+                reaches_end
+            }
             // types #arrays-map-and-set
             Stmt::ForOf {
                 is_await: false,

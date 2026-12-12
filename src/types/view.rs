@@ -94,7 +94,7 @@ impl Checker<'_> {
             self.view_given(id, callee, view);
             return view;
         }
-        if let "join" | "includes" | "indexOf" | "lastIndexOf" = text {
+        if let "join" | "includes" | "indexOf" | "lastIndexOf" | "pointer" = text {
             let Type::View(array, _) = self.resolve(view) else {
                 unreachable!("the method is called on a view");
             };

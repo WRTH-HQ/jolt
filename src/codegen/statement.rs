@@ -20,7 +20,7 @@ impl<'ctx> Generator<'ctx, '_> {
         match self.tree.stmt(id) {
             Stmt::Error | Stmt::Empty => {}
             Stmt::Expr(expr) => self.discard(*expr)?,
-            Stmt::Block(stmts) => {
+            Stmt::Block(stmts) | Stmt::Unsafe(stmts) => {
                 self.enter();
                 for &stmt in stmts {
                     self.stmt(stmt)?;
@@ -100,7 +100,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 body,
                 ..
             } => self.for_of(*pattern, *iterable, *body)?,
-            Stmt::Unsafe(_) | Stmt::Import(_) | Stmt::ExportList { .. } => {
+            Stmt::Import(_) | Stmt::ExportList { .. } => {
                 unreachable!("the checker reports this statement as not built")
             }
         }

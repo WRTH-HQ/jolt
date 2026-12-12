@@ -18,6 +18,7 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn optional_type(&self, optional: Optional) -> BasicTypeEnum<'ctx> {
         match self.types.inner(optional) {
             Type::String => self.string_type.into(),
+            Type::Pointer(_) => self.context.ptr_type(AddressSpace::default()).into(),
             inner => {
                 let fields = [self.context.bool_type().into(), self.llvm_type(inner)];
                 self.context.struct_type(&fields, false).into()
@@ -54,7 +55,7 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<BasicValueEnum<'ctx>> {
-        if self.inner(ty) == Type::String {
+        if matches!(self.inner(ty), Type::String | Type::Pointer(_)) {
             return Ok(value);
         }
         let there = self.context.bool_type().const_all_ones();
@@ -69,6 +70,11 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<IntValue<'ctx>> {
+        if matches!(self.inner(ty), Type::Pointer(_)) {
+            return self
+                .builder
+                .build_is_not_null(value.into_pointer_value(), "present");
+        }
         let value = value.into_struct_value();
         let first = self.builder.build_extract_value(value, 0, "first")?;
         if self.inner(ty) == Type::String {
@@ -84,7 +90,7 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<BasicValueEnum<'ctx>> {
-        if self.inner(ty) == Type::String {
+        if matches!(self.inner(ty), Type::String | Type::Pointer(_)) {
             return Ok(value);
         }
         self.builder
@@ -130,7 +136,11 @@ impl<'ctx> Generator<'ctx, '_> {
             return Ok(place);
         }
         let (place, inside) = match declared {
-            Type::Optional(_) if self.inner(declared) == Type::String => (place, Type::String),
+            Type::Optional(_)
+                if matches!(self.inner(declared), Type::String | Type::Pointer(_)) =>
+            {
+                (place, self.inner(declared))
+            }
             Type::Optional(_) => {
                 let optional = self.llvm_type(declared).into_struct_type();
                 let inside = self

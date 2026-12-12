@@ -221,6 +221,7 @@ impl<'ctx> Generator<'ctx, '_> {
             "clone" => self.view_cloned(object)?,
             "slice" => self.sliced(object, args)?,
             "view" => self.viewed(id, object, args)?,
+            "pointer" => self.elements_of(object)?.0.into(),
             "filter" => self.view_of_all(object)?,
             method @ ("reverse" | "sort" | "reorder") => {
                 let elements = self.elements_of(object)?;
@@ -248,6 +249,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let value = match self.tree.text(name.symbol) {
             "slice" => self.sliced_of(elements, element, args)?,
             "view" => self.viewed_of(id, elements, element, args)?,
+            "pointer" => elements.0.into(),
             "filter" => view,
             method @ ("reverse" | "sort" | "reorder") => {
                 self.elements_moved(elements, ty, method, args)?;

@@ -26,6 +26,10 @@ impl<'ctx> Generator<'ctx, '_> {
         if text == "view" {
             return Ok(Some(self.viewed(id, object, args)?));
         }
+        if text == "pointer" {
+            let (elements, _) = self.elements_of(object)?;
+            return Ok(Some(elements.into()));
+        }
         // A lazy view is the view it picks from, and the function that
         // picks is passed where it is gone through.
         if text == "filter" {
@@ -58,6 +62,11 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.sliced_of(elements, element, args)?
                 };
                 Some(view)
+            }
+            "pointer" => {
+                let block = self.builder.build_load(pointer, place, "array")?;
+                let (elements, _) = self.run_of(block, ty)?;
+                Some(elements.into())
             }
             "push" | "unshift" => Some(self.elements_added(place, ty, text == "push", args)?),
             "pop" | "shift" => Some(self.element_taken(id, place, ty, text == "pop")?),

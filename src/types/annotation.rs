@@ -1,7 +1,7 @@
 //! The type a written type stands for.
 
 use crate::diagnostic::{Diagnostic, ErrorName};
-use crate::names::{GlobalType, TypeDefinition};
+use crate::names::{BuiltinType, GlobalType, TypeDefinition};
 use crate::syntax::{self, ItemKind, Stmt, TypeId};
 
 use super::checker::Checker;
@@ -22,6 +22,9 @@ impl Checker<'_> {
                 let text = self.tree.text(name.symbol);
                 let global = match self.names.type_definition(id) {
                     Some(TypeDefinition::Global(global)) => global,
+                    Some(TypeDefinition::Builtin(BuiltinType::Pointer)) => {
+                        return self.pointer_type(id);
+                    }
                     Some(TypeDefinition::Item(stmt)) => {
                         // objects #generics
                         if let Stmt::Item(item) = self.tree.stmt(stmt)
@@ -105,7 +108,7 @@ impl Checker<'_> {
         self.unbuilt(span, what)
     }
 
-    fn takes_no_type_arguments(&mut self, name: &str, args: &[TypeId]) {
+    pub(super) fn takes_no_type_arguments(&mut self, name: &str, args: &[TypeId]) {
         let Some(&first) = args.first() else {
             return;
         };

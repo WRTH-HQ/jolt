@@ -1584,6 +1584,18 @@ impl Checker<'_> {
                 op: UnaryOp::Await | UnaryOp::Try,
                 ..
             } => true,
+            Expr::Unary {
+                op: UnaryOp::Unsafe,
+                operand,
+            } => self.is_new_object(*operand),
+            Expr::Index { object, .. }
+                if self
+                    .exprs
+                    .get(object)
+                    .is_some_and(|&ty| matches!(self.resolve(ty), Type::Pointer(_))) =>
+            {
+                true
+            }
             Expr::Conditional {
                 then: first,
                 otherwise: second,
@@ -1777,6 +1789,9 @@ impl Checker<'_> {
                 format!("Weak<{}>", self.type_text(self.shareds.held(shared)))
             }
             Type::TaskGroup => "TaskGroup".to_owned(),
+            Type::Pointer(pointer) => {
+                format!("Pointer<{}>", self.type_text(self.pointee(pointer)))
+            }
             Type::Optional(optional) => match self.optionals.inner(optional) {
                 inner if self.outcomes.of(inner).is_some() => format!("{}?", self.type_text(inner)),
                 Type::Union(union) => self.union_or_null_text(union),

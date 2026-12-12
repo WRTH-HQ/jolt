@@ -1,0 +1,61 @@
+// low-level #unsafe: unsafe, @extern("C"), and Pointer<T>
+
+import { Pointer } from "std/mem";
+
+@extern("C")
+declare function abs(n: i32): i32;
+
+@extern("C")
+declare function malloc(size: usize): Pointer<u8>?;
+
+@extern("C")
+declare function memset(dst: Pointer<u8>, ch: i32, count: usize): Pointer<u8>;
+
+@extern("C")
+declare function memcmp(a: Pointer<u8>, b: Pointer<u8>, count: usize): i32;
+
+@extern("C")
+declare function free(ptr: Pointer<u8>): void;
+
+function readFirst<T>(p: Pointer<T>): T {
+  return unsafe p[0];
+}
+
+function main() {
+  // prints: 42
+  console.log(unsafe abs(-42));
+
+  let x: i32 = 10;
+  const px = Pointer.of(x);
+  unsafe {
+    px[0] = 25;
+  }
+  // prints: 25 25
+  console.log(x, readFirst(px));
+
+  const buf: Bytes = [1, 2, 3, 4];
+  const p = buf.pointer();
+  unsafe {
+    p[1] = 20;
+    p.add(2).write(30);
+  }
+  // prints: 1 20 30 4
+  console.log(unsafe p[0], unsafe p[1], unsafe p.add(2).read(), buf[3]);
+
+  const v = buf.view(1, 3);
+  const pv = v.pointer();
+  // prints: true 20
+  console.log(pv === unsafe p.add(1), unsafe pv[0]);
+
+  const raw = unsafe malloc(4);
+  if (raw !== null) {
+    unsafe {
+      memset(raw, 7, 4);
+      const cmp = memcmp(raw, raw, 4);
+      const asU32 = raw.cast<u32>();
+      // prints: 7 0 117901063
+      console.log(raw[3], cmp, asU32[0]);
+      free(raw);
+    }
+  }
+}

@@ -343,6 +343,9 @@ impl Checker<'_> {
             };
             return self.objects.fields(tuple)[slot].ty;
         }
+        if let Type::Pointer(pointer) = self.resolve(found) {
+            return self.pointer_index(body, span, pointer, index);
+        }
         let element = self.elements_of(found);
         self.array_index(body, index);
         // types #a-part-of-an-array-is-a-view
@@ -738,6 +741,10 @@ impl Checker<'_> {
             "slice" | "view" => {
                 self.library_arguments(body, id, name, &[number, number], 2, args);
                 self.view_of(array, ViewKind::Reads)
+            }
+            "pointer" => {
+                self.library_arguments(body, id, name, &[], 0, args);
+                self.pointer_of(element)
             }
             "concat" => {
                 self.library_arguments(body, id, name, &[array].repeat(args.len()), 0, args);

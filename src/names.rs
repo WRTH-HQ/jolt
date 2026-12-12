@@ -9,6 +9,6 @@ mod table;
 
 pub use resolver::resolve;
 pub use table::{
-    Builtin, Definition, Generic, Global, GlobalType, Names, TasksOfMap, Together, TypeDefinition,
-    VariableId,
+    Builtin, BuiltinType, Definition, Generic, Global, GlobalType, Names, TasksOfMap, Together,
+    TypeDefinition, VariableId,
 };

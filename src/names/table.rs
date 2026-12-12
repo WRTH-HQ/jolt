@@ -42,6 +42,7 @@ pub enum Builtin {
     Wrap,
     Clamp,
     Safe,
+    Pointer,
 }
 
 impl Builtin {
@@ -50,8 +51,15 @@ impl Builtin {
             Self::Wrap => "wrap",
             Self::Clamp => "clamp",
             Self::Safe => "safe",
+            Self::Pointer => "Pointer",
         }
     }
+}
+
+/// A compiler-provided type exported by a standard library module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinType {
+    Pointer,
 }
 
 /// How a call waits for several tasks at once.
@@ -160,6 +168,7 @@ impl Global {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeDefinition {
     Global(GlobalType),
+    Builtin(BuiltinType),
     Item(StmtId),
     /// A type parameter of the function or declaration around the name:
     /// for one of a function or a class, what declares it and the number
@@ -925,6 +934,10 @@ fn builtin_export(module: &str, name: &str) -> Option<Exported> {
         ("std/math", "wrap") => Some((Some(Definition::Builtin(Builtin::Wrap)), None)),
         ("std/math", "clamp") => Some((Some(Definition::Builtin(Builtin::Clamp)), None)),
         ("std/math", "safe") => Some((Some(Definition::Builtin(Builtin::Safe)), None)),
+        ("std/mem", "Pointer") => Some((
+            Some(Definition::Builtin(Builtin::Pointer)),
+            Some(TypeDefinition::Builtin(BuiltinType::Pointer)),
+        )),
         _ => None,
     }
 }

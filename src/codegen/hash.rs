@@ -67,6 +67,12 @@ impl<'ctx> Generator<'ctx, '_> {
                     .build_int_z_extend_or_bit_cast(bits, word, "bits")?;
                 self.hashed(self.runtime.hash_integer, &[bits.into()])
             }
+            Type::Pointer(_) => {
+                let bits =
+                    self.builder
+                        .build_ptr_to_int(value.into_pointer_value(), word, "bits")?;
+                self.hashed(self.runtime.hash_integer, &[bits.into()])
+            }
             Type::String => {
                 let parts = self.string_parts(value)?;
                 self.hashed(self.runtime.hash_string, &parts)

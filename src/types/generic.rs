@@ -387,6 +387,7 @@ impl Checker<'_> {
             Type::Array(array) | Type::View(array, _) => {
                 self.mentions_type_parameter(self.arrays.element(array))
             }
+            Type::Pointer(pointer) => self.mentions_type_parameter(self.pointee(pointer)),
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
                 members.any(|&member| self.mentions_type_parameter(member))
@@ -433,6 +434,10 @@ impl Checker<'_> {
                     unreachable!("an array type is one");
                 };
                 Some(Type::View(array, kind))
+            }
+            Type::Pointer(pointer) => {
+                let inner = self.with_bound(self.pointee(pointer), bound)?;
+                Some(self.pointer_of(inner))
             }
             Type::Function(callable) => {
                 let function = self.callables.get(callable).clone();
@@ -605,6 +610,26 @@ impl Checker<'_> {
                 };
                 if let Some(element) = element {
                     bound.push((wanted, element));
+                }
+                continue;
+            }
+            if let Type::Pointer(pointer) = asked {
+                let Type::Object(wanted) = self.resolve(self.pointee(pointer)) else {
+                    continue;
+                };
+                let is_bound = bound.iter().any(|(of, _)| *of == wanted);
+                if !self.is_type_parameter(wanted) || is_bound {
+                    continue;
+                }
+                let reported = self.diagnostics.len();
+                let found = self.value(body, argument.value);
+                self.diagnostics.truncate(reported);
+                let found = match self.resolve(found) {
+                    Type::Optional(optional) if takes_null => self.optionals.inner(optional),
+                    found => found,
+                };
+                if let Type::Pointer(given) = self.resolve(found) {
+                    bound.push((wanted, self.pointee(given)));
                 }
                 continue;
             }

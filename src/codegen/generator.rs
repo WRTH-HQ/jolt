@@ -937,7 +937,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             | Type::Channel(_)
             | Type::Shared(_)
             | Type::Weak(_)
-            | Type::TaskGroup => self.context.ptr_type(AddressSpace::default()).into(),
+            | Type::TaskGroup
+            | Type::Pointer(_) => self.context.ptr_type(AddressSpace::default()).into(),
             Type::Void | Type::Error | Type::Undecided(_) => {
                 unreachable!("the checker gives every value a type")
             }

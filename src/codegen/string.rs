@@ -688,6 +688,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = self.builder.build_int_z_extend(value, widest, "wide")?;
                 (writers.unsigned, vec![value.into()])
             }
+            Type::Pointer(_) => {
+                let widest = self.context.i64_type();
+                let addr =
+                    self.builder
+                        .build_ptr_to_int(value.into_pointer_value(), widest, "addr")?;
+                (writers.unsigned, vec![addr.into()])
+            }
             Type::StringSet(_) => {
                 let text = self.string_of_set(value)?;
                 return self.write(writers, before, text, Type::String);

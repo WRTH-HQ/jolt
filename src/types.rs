@@ -24,6 +24,7 @@ mod number;
 mod object;
 mod optional;
 mod pattern;
+mod pointer;
 mod promise;
 mod result;
 mod shared;

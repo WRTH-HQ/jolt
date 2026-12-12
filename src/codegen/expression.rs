@@ -169,7 +169,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 UnaryOp::Try => return self.tried(id, *operand),
                 // concurrency #starting-tasks
                 UnaryOp::Await => return self.awaited(id, *operand),
-                UnaryOp::Unsafe => unreachable!("the checker reports this operator"),
+                UnaryOp::Unsafe => self.value(*operand)?,
             },
             Expr::Postfix { op, operand } => match op {
                 PostfixOp::Increment => self.step(*operand, "++", span)?.0,
@@ -275,6 +275,11 @@ impl<'ctx> Generator<'ctx, '_> {
             } => self.optional_index(id, *object, *index)?,
             Expr::Index { object, index, .. } if self.stops_at_null(*object) => {
                 self.optional_index(id, *object, *index)?
+            }
+            Expr::Index { object, index, .. }
+                if matches!(self.types.of(*object), Type::Pointer(_)) =>
+            {
+                self.pointer_index(*object, *index)?
             }
             Expr::Index { .. } => {
                 let kept = self.declared_place(id)?;
@@ -588,6 +593,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder
                     .build_int_compare(predicate, left, right, "equal")
             }
+            Type::Pointer(_) => self.pointer_equal(left, right, equal),
             Type::String => {
                 let [left_start, left_length] = self.string_parts(left)?;
                 let [right_start, right_length] = self.string_parts(right)?;
@@ -911,6 +917,17 @@ impl<'ctx> Generator<'ctx, '_> {
                 };
                 Ok(Some(self.integer_math(id, builtin, *name, args)?))
             }
+            Expr::Member { object, .. }
+                if self.names.definition(*object)
+                    == Some(Definition::Builtin(Builtin::Pointer)) =>
+            {
+                Ok(Some(self.pointer_of(args[0].value)?))
+            }
+            Expr::Member { object, name, .. }
+                if matches!(self.types.of(*object), Type::Pointer(_)) =>
+            {
+                self.pointer_method(*object, *name, args)
+            }
             Expr::Member { .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];
                 let (receiver, args) = self.called_with(callee, args);
@@ -960,6 +977,10 @@ impl<'ctx> Generator<'ctx, '_> {
         args: &[Argument],
         receiver: Option<ExprId>,
     ) -> Built<Option<BasicValueEnum<'ctx>>> {
+        // low-level #calling-c
+        if self.types.is_extern(function) {
+            return self.extern_called(id, function, args);
+        }
         // projects #the-standard-library
         if matches!(self.tree.function(function).body, FunctionBody::None) {
             return self.runtime_called(id, function, args);
