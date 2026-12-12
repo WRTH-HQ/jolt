@@ -3,6 +3,17 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.3
+
+Layout attributes (`@layout("C")`, `@packed`, `@align(N)`) and compile-time
+`sizeOf<T>()` / `alignOf<T>()` from `"std/mem"` are now built. Programs can
+pin struct layouts for C interop, binary protocols, and cache-line alignment,
+query exact byte sizes and alignments in constants and generics, and rely on
+nominal typing and safe unaligned access for packed fields.
+
+feat:
+- add layout attributes, sizeOf, alignOf (6a8b3c4)
+
 ## v0.6.2
 
 `unsafe` blocks and expressions, `@extern("C") declare function`, and
