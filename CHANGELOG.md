@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.20
+
+Codegen and runtime hot paths have been optimized across arrays, strings,
+numbers, JSON, and release builds. Array length/element access and unique-owner
+`push` are now inlined directly in LLVM IR with `nocapture`/`cold`/`llvm.expect`
+hints, `realloc` growth, and `-O3` release passes; template strings reuse
+thread-local buffers with zero-allocation number formatting; unique-owner
+string/array releases and unchecked runs skip unnecessary atomic RMWs; and
+`std/json` uses zero-copy borrowed keys and unescaped string fast paths.
+
+perf:
+- inline array hot paths, pool text builders, and optimize JSON (d7c95b4)
+
 ## v0.6.19
 
 Debug builds now emit DWARF debug information covering compile units, source
