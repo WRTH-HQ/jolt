@@ -145,6 +145,7 @@ pub struct Effect {
     pub picked: Option<(ExprId, ExprId)>,
     // concurrency #two-ways-for-tasks-to-exchange-data
     pub runs: bool,
+    pub runs_many: bool,
 }
 
 /// The effect of each call of a method of the library, by what the call

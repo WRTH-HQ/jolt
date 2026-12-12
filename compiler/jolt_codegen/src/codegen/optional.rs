@@ -84,12 +84,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 .build_is_not_null(value.into_pointer_value(), "present");
         }
         let value = value.into_struct_value();
-        let first = self.builder.build_extract_value(value, 0, "first")?;
         if self.inner(ty) == Type::String {
+            let buffer = self.builder.build_extract_value(value, 2, "buffer")?;
             return self
                 .builder
-                .build_is_not_null(first.into_pointer_value(), "present");
+                .build_is_not_null(buffer.into_pointer_value(), "present");
         }
+        let first = self.builder.build_extract_value(value, 0, "first")?;
         Ok(first.into_int_value())
     }
 

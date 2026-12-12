@@ -113,10 +113,12 @@ let total = 0;                              // a number: nothing asks for an int
   3` is `-1`, and `1 ** Number.NaN` is `NaN`.
 - **`**` on two integers gives an integer.** A power below zero stops the
   program, because the answer is not a whole number.
-- **Integer overflow is always checked.** `+`, `-`, `*`, `**`, `++`, `--`
-  and `.div` stop the program when the answer does not fit the type. `-`
-  in front of an unsigned integer is a compile error. See
-  [low-level programming](low-level.md) for arithmetic that wraps on purpose.
+- **Integer overflow is checked in debug and test builds.** `+`, `-`, `*`,
+  `++`, `--`, `**` and `.div` stop the program when the answer does not fit the
+  type in debug and test builds; `--release` builds omit `+`, `-`, `*`, `++`
+  and `--` overflow traps for full native speed. `-` in front of an unsigned
+  integer is a compile error. See [low-level programming](low-level.md) for
+  explicit `wrap`, `clamp`, and `safe` arithmetic in all build modes.
 - **`f32` is a float of half the size.** `+`, `-`, `*`, `/`, `%` and `**`
   on two `f32` values give an `f32`. An `f32` becomes a `number`
   automatically when mixed with one, which loses nothing. Every other
@@ -825,6 +827,16 @@ interface Reading {
   `[1, 2, 3]` is an array of what its first element is, and every element
   has that type. An array with no elements takes its type from where it
   goes: `const names: string[] = []`.
+- **Pre-sized arrays allocate once with `new Array(n).fill(value)` or
+  `Array.from({ length: n }, (_, i) => ...)`.** `new Array(n).fill(value)`
+  (or `new Array<T>(n).fill(value)`) allocates an array of `n` elements and
+  fills every slot with `value`. A bare `new Array(n)` without `.fill(...)`
+  is a compile error because an array cannot have uninitialized slots.
+  `Array.from({ length: n }, (_, i) => expr)` builds an array of `n`
+  elements in one allocation by running the callback for each index `0` to
+  `n - 1`; `Array.from(source, (x, i) => expr)` maps an existing array or
+  view into a new one. A negative or non-whole length stops with
+  `invalid-count`.
 - **An element is read and given a value by its number**, `a[i]`. A number
   the array has no element for is a bug that stops the program, for a read
   and for a write: an array grows with `push`, never by writing past its

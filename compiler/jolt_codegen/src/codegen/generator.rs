@@ -16,7 +16,9 @@ use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetData, TargetMachine,
 };
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, StructType};
-use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
+use inkwell::values::{
+    BasicValueEnum, FunctionValue, InstructionValue, IntValue, MetadataValue, PointerValue,
+};
 
 use jolt_sema::evaluate::Constants;
 use jolt_sema::names::{Names, Together, VariableId};
@@ -193,6 +195,7 @@ pub(super) struct Runtime<'ctx> {
     pub string_release: FunctionValue<'ctx>,
     pub string_methods: StringMethods<'ctx>,
     // ownership #6
+    pub array_with_capacity: FunctionValue<'ctx>,
     pub array_length: FunctionValue<'ctx>,
     pub array_elements: FunctionValue<'ctx>,
     pub array_emptied: FunctionValue<'ctx>,
@@ -301,6 +304,11 @@ pub(super) struct Generator<'ctx, 'p> {
     pub(super) constants: &'p Constants,
     main: FunctionId,
     pub no_runtime: bool,
+    pub optimize: bool,
+    pub memcmp: FunctionValue<'ctx>,
+    tbaa_kind: u32,
+    tbaa_array_header: MetadataValue<'ctx>,
+    tbaa_data: MetadataValue<'ctx>,
     pub runtime: Runtime<'ctx>,
     pub target: TargetData,
     pub size_type: IntType<'ctx>,
@@ -725,6 +733,10 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             string_retain: declare("jolt_string_retain", one_pointer),
             string_release: declare("jolt_string_release", one_pointer),
             string_methods,
+            array_with_capacity: declare(
+                "jolt_array_with_capacity",
+                pointer.fn_type(&[size_type.into(), size_type.into(), pointer.into()], false),
+            ),
             array_length: declare(
                 "jolt_array_length",
                 size_type.fn_type(&[pointer.into()], false),
@@ -902,6 +914,44 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         runtime
             .text_finish
             .add_attribute(inkwell::attributes::AttributeLoc::Param(1), nocapture);
+        let readonly_id = inkwell::attributes::Attribute::get_named_enum_kind_id("readonly");
+        let nounwind_id = inkwell::attributes::Attribute::get_named_enum_kind_id("nounwind");
+        let readonly = context.create_enum_attribute(readonly_id, 0);
+        let nounwind = context.create_enum_attribute(nounwind_id, 0);
+        let memcmp = module.add_function(
+            "memcmp",
+            context
+                .i32_type()
+                .fn_type(&[pointer.into(), pointer.into(), size_type.into()], false),
+            None,
+        );
+        memcmp.add_attribute(inkwell::attributes::AttributeLoc::Function, nounwind);
+        memcmp.add_attribute(inkwell::attributes::AttributeLoc::Param(0), nocapture);
+        memcmp.add_attribute(inkwell::attributes::AttributeLoc::Param(0), readonly);
+        memcmp.add_attribute(inkwell::attributes::AttributeLoc::Param(1), nocapture);
+        memcmp.add_attribute(inkwell::attributes::AttributeLoc::Param(1), readonly);
+
+        let zero_i64 = context.i64_type().const_zero();
+        let tbaa_root = context.metadata_node(&[context.metadata_string("Jolt TBAA").into()]);
+        let tbaa_header_ty = context.metadata_node(&[
+            context.metadata_string("array_header").into(),
+            tbaa_root.into(),
+            zero_i64.into(),
+        ]);
+        let tbaa_array_header = context.metadata_node(&[
+            tbaa_header_ty.into(),
+            tbaa_header_ty.into(),
+            zero_i64.into(),
+        ]);
+        let tbaa_data_ty = context.metadata_node(&[
+            context.metadata_string("jolt_data").into(),
+            tbaa_root.into(),
+            zero_i64.into(),
+        ]);
+        let tbaa_data =
+            context.metadata_node(&[tbaa_data_ty.into(), tbaa_data_ty.into(), zero_i64.into()]);
+        let tbaa_kind = context.get_kind_id("tbaa");
+
         Self {
             context,
             builder: context.create_builder(),
@@ -914,6 +964,11 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             constants: program.constants,
             main: program.main,
             no_runtime: program.no_runtime,
+            optimize,
+            memcmp,
+            tbaa_kind,
+            tbaa_array_header,
+            tbaa_data,
             runtime,
             target,
             size_type,
@@ -1353,6 +1408,14 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 arg_no,
             },
         );
+    }
+
+    pub(super) fn tag_array_header(&self, instr: InstructionValue<'ctx>) {
+        let _ = instr.set_metadata(self.tbaa_array_header, self.tbaa_kind);
+    }
+
+    pub(super) fn tag_data(&self, instr: InstructionValue<'ctx>) {
+        let _ = instr.set_metadata(self.tbaa_data, self.tbaa_kind);
     }
 
     pub(super) fn enter_internal_function(&mut self) -> SavedBuilder<'ctx> {

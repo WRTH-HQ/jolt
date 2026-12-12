@@ -185,6 +185,7 @@ impl Checker<'_> {
                 let ty = self
                     .outcome_made(body, id, None)
                     .or_else(|| self.array_fill_called(body, id, None))
+                    .or_else(|| self.new_array_fill_called(body, id, None))
                     .unwrap_or_else(|| self.call(body, id, false));
                 self.exprs.insert(id, ty);
                 self.unused_promise(body.function, id, ty);
@@ -213,6 +214,7 @@ impl Checker<'_> {
             Expr::Call { .. } => self
                 .outcome_made(body, id, expected)
                 .or_else(|| self.array_fill_called(body, id, expected))
+                .or_else(|| self.new_array_fill_called(body, id, expected))
                 .unwrap_or_else(|| self.call(body, id, true)),
             // types #arrays-map-and-set
             Expr::Array(elements) => self.array_written(body, id, elements, expected),
@@ -313,6 +315,11 @@ impl Checker<'_> {
             && matches!(self.tree.expr(*callee), Expr::Name(name) if self.tree.text(*name) == "Shared")
         {
             return self.shared_made(body, id, type_args, args, expected);
+        }
+        if self.names.definition(*callee) == Some(Definition::Global(Global::Library))
+            && matches!(self.tree.expr(*callee), Expr::Name(name) if self.tree.text(*name) == "Array")
+        {
+            return self.new_array_bare(body, id, args);
         }
         if self.names.definition(*callee) == Some(Definition::Global(Global::Library))
             && matches!(self.tree.expr(*callee), Expr::Name(name) if self.tree.text(*name) == "TaskGroup")

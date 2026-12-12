@@ -7,6 +7,7 @@ use inkwell::values::{
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
+use jolt_sema::names::Definition;
 use jolt_sema::types::Type;
 use jolt_syntax::literal;
 use jolt_syntax::source::Span;
@@ -100,13 +101,90 @@ impl<'ctx> Generator<'ctx, '_> {
             .expect_basic("the function returns a string"))
     }
 
+    pub(super) fn string_length(&mut self, string: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
+        let struct_val = string.into_struct_value();
+        let heap_len = self
+            .builder
+            .build_extract_value(struct_val, 1, "length")?
+            .into_int_value();
+        if struct_val.is_const() {
+            return Ok(heap_len);
+        }
+        let buf = self
+            .builder
+            .build_extract_value(struct_val, 2, "buffer")?
+            .into_pointer_value();
+        let buf_int = self
+            .builder
+            .build_ptr_to_int(buf, self.size_type, "buf_int")?;
+        let is_sso = self.builder.build_int_compare(
+            IntPredicate::SLT,
+            buf_int,
+            self.size_type.const_zero(),
+            "is_sso",
+        )?;
+        let shift = self
+            .size_type
+            .const_int(u64::from(self.size_type.get_bit_width() - 8), false);
+        let tag = self
+            .builder
+            .build_right_shift(buf_int, shift, false, "tag")?;
+        let sso_len =
+            self.builder
+                .build_and(tag, self.size_type.const_int(0x7f, false), "sso_len")?;
+        let chosen = self
+            .builder
+            .build_select(is_sso, sso_len, heap_len, "str_len")?;
+        Ok(chosen.into_int_value())
+    }
+
     pub(super) fn string_parts(
         &mut self,
         string: BasicValueEnum<'ctx>,
     ) -> Built<[BasicMetadataValueEnum<'ctx>; 2]> {
-        let string = string.into_struct_value();
-        let start = self.builder.build_extract_value(string, 0, "start")?;
-        let length = self.builder.build_extract_value(string, 1, "length")?;
+        let struct_val = string.into_struct_value();
+        let heap_start = self
+            .builder
+            .build_extract_value(struct_val, 0, "start")?
+            .into_pointer_value();
+        let heap_len = self
+            .builder
+            .build_extract_value(struct_val, 1, "length")?
+            .into_int_value();
+        if struct_val.is_const() {
+            return Ok([heap_start.into(), heap_len.into()]);
+        }
+        let buf = self
+            .builder
+            .build_extract_value(struct_val, 2, "buffer")?
+            .into_pointer_value();
+        let buf_int = self
+            .builder
+            .build_ptr_to_int(buf, self.size_type, "buf_int")?;
+        let is_sso = self.builder.build_int_compare(
+            IntPredicate::SLT,
+            buf_int,
+            self.size_type.const_zero(),
+            "is_sso",
+        )?;
+        let shift = self
+            .size_type
+            .const_int(u64::from(self.size_type.get_bit_width() - 8), false);
+        let tag = self
+            .builder
+            .build_right_shift(buf_int, shift, false, "tag")?;
+        let sso_len =
+            self.builder
+                .build_and(tag, self.size_type.const_int(0x7f, false), "sso_len")?;
+        let slot = self.room(Type::String)?;
+        let store = self.builder.build_store(slot, struct_val)?;
+        self.tag_data(store);
+        let start = self
+            .builder
+            .build_select(is_sso, slot, heap_start, "str_start")?;
+        let length = self
+            .builder
+            .build_select(is_sso, sso_len, heap_len, "str_len")?;
         Ok([start.into(), length.into()])
     }
 
@@ -183,14 +261,105 @@ impl<'ctx> Generator<'ctx, '_> {
         self.finish(text)
     }
 
+    /// Loads a local string without retaining when it cannot be mutated before use.
+    /// Returns `(value, owned)`; the caller releases `value` only when `owned` is true.
+    pub(super) fn borrowed_string(
+        &mut self,
+        id: ExprId,
+        require_const: bool,
+    ) -> Built<(BasicValueEnum<'ctx>, bool)> {
+        if matches!(self.tree.expr(id), Expr::Name(_))
+            && self.types.of(id) == Type::String
+            && self.types.used_as(id) == Type::String
+            && let Some(Definition::Variable(var)) = self.names.definition(id)
+            && let Some(&place) = self.variables.get(&var)
+            && self.types.variable(var) == Type::String
+            && (!require_const || self.names.variable(var).is_const)
+        {
+            let value = self
+                .builder
+                .build_load(self.string_type, place, "borrowed")?;
+            return Ok((value, false));
+        }
+        Ok((self.value(id)?, true))
+    }
+
+    pub(super) fn string_equal_inline(
+        &mut self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+    ) -> Built<IntValue<'ctx>> {
+        let [left_start, left_len] = self.string_parts(left)?;
+        let [right_start, right_len] = self.string_parts(right)?;
+        let left_start = left_start.into_pointer_value();
+        let left_len = left_len.into_int_value();
+        let right_start = right_start.into_pointer_value();
+        let right_len = right_len.into_int_value();
+        let bool_ty = self.context.bool_type();
+        let function = self.function();
+        let entry = self.builder.get_insert_block().expect("inside a function");
+        let same_len =
+            self.builder
+                .build_int_compare(IntPredicate::EQ, left_len, right_len, "same_len")?;
+        let check_quick = self.context.append_basic_block(function, "str.eq.quick");
+        let cmp_bytes = self.context.append_basic_block(function, "str.eq.bytes");
+        let done = self.context.append_basic_block(function, "str.eq.done");
+        self.builder
+            .build_conditional_branch(same_len, check_quick, done)?;
+
+        self.builder.position_at_end(check_quick);
+        let is_empty = self.builder.build_int_compare(
+            IntPredicate::EQ,
+            left_len,
+            self.size_type.const_zero(),
+            "empty",
+        )?;
+        let same_ptr = self.builder.build_int_compare(
+            IntPredicate::EQ,
+            left_start,
+            right_start,
+            "same_ptr",
+        )?;
+        let quick_eq = self.builder.build_or(is_empty, same_ptr, "quick_eq")?;
+        self.builder
+            .build_conditional_branch(quick_eq, done, cmp_bytes)?;
+
+        self.builder.position_at_end(cmp_bytes);
+        let call = self.builder.build_call(
+            self.memcmp,
+            &[left_start.into(), right_start.into(), left_len.into()],
+            "cmp",
+        )?;
+        let cmp = call
+            .try_as_basic_value()
+            .expect_basic("memcmp returns i32")
+            .into_int_value();
+        let bytes_eq = self.builder.build_int_compare(
+            IntPredicate::EQ,
+            cmp,
+            self.context.i32_type().const_zero(),
+            "bytes_eq",
+        )?;
+        self.builder.build_unconditional_branch(done)?;
+
+        self.builder.position_at_end(done);
+        let phi = self.builder.build_phi(bool_ty, "str_eq")?;
+        let no = bool_ty.const_zero();
+        let yes = bool_ty.const_all_ones();
+        phi.add_incoming(&[(&no, entry), (&yes, check_quick), (&bytes_eq, cmp_bytes)]);
+        Ok(phi.as_basic_value().into_int_value())
+    }
+
     pub(super) fn string_member(
         &mut self,
         object: ExprId,
         name: Name,
     ) -> Built<BasicValueEnum<'ctx>> {
-        let string = self.value(object)?;
+        let (string, owned) = self.borrowed_string(object, false)?;
         let result = self.string_member_of(string, name)?;
-        self.release(string, Type::String)?;
+        if owned {
+            self.release(string, Type::String)?;
+        }
         Ok(result)
     }
 
@@ -199,8 +368,7 @@ impl<'ctx> Generator<'ctx, '_> {
         string: BasicValueEnum<'ctx>,
         name: Name,
     ) -> Built<BasicValueEnum<'ctx>> {
-        let [_, length] = self.string_parts(string)?;
-        let length = length.into_int_value();
+        let length = self.string_length(string)?;
         match self.tree.text(name.symbol) {
             "start" => Ok(self.size_type.const_zero().into()),
             "end" => Ok(length.into()),
@@ -260,8 +428,8 @@ impl<'ctx> Generator<'ctx, '_> {
         name: Name,
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
-        let string = self.value(object)?;
-        self.string_method_on(id, string, name, args)
+        let (string, owned) = self.borrowed_string(object, !args.is_empty())?;
+        self.string_method_with_ownership(id, string, owned, name, args)
     }
 
     pub(super) fn string_method_on(
@@ -271,14 +439,36 @@ impl<'ctx> Generator<'ctx, '_> {
         name: Name,
         args: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
+        self.string_method_with_ownership(id, string, true, name, args)
+    }
+
+    fn string_method_with_ownership(
+        &mut self,
+        id: ExprId,
+        string: BasicValueEnum<'ctx>,
+        owned_receiver: bool,
+        name: Name,
+        args: &[Argument],
+    ) -> Built<BasicValueEnum<'ctx>> {
         let span = self.tree.expr_span(id);
         let so_far = self.held_so_far();
-        self.hold(string, Type::String);
+        if owned_receiver {
+            self.hold(string, Type::String);
+        }
         let mut given = Vec::new();
+        let mut owned_args = Vec::new();
         for argument in args {
-            let value = self.value(argument.value)?;
-            self.hold(value, self.types.used_as(argument.value));
+            let arg_ty = self.types.used_as(argument.value);
+            let (value, owned) = if arg_ty == Type::String {
+                self.borrowed_string(argument.value, true)?
+            } else {
+                (self.value(argument.value)?, true)
+            };
+            if owned {
+                self.hold(value, arg_ty);
+            }
             given.push(value);
+            owned_args.push(owned);
         }
         self.used(so_far);
         let [start, length] = self.string_parts(string)?;
@@ -429,9 +619,13 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             _ => unreachable!("the checker accepts only the methods that are built"),
         };
-        self.release(string, Type::String)?;
-        for (argument, value) in args.iter().zip(given) {
-            self.release(value, self.types.used_as(argument.value))?;
+        if owned_receiver {
+            self.release(string, Type::String)?;
+        }
+        for ((argument, value), owned) in args.iter().zip(given).zip(owned_args) {
+            if owned {
+                self.release(value, self.types.used_as(argument.value))?;
+            }
         }
         Ok(result)
     }
@@ -626,6 +820,14 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             _ => {
                 let ty = self.types.used_as(id);
+                if ty == Type::String {
+                    let (value, owned) = self.borrowed_string(id, false)?;
+                    self.write(self.runtime.text_add, &[text.into()], value, ty)?;
+                    if owned {
+                        self.release(value, ty)?;
+                    }
+                    return Ok(());
+                }
                 let value = self.value(id)?;
                 self.write(self.runtime.text_add, &[text.into()], value, ty)?;
                 self.release(value, ty)

@@ -1,0 +1,73 @@
+// types #arrays-map-and-set: pre-sized arrays with new Array(n).fill and Array.from
+class Pair {
+  constructor(public a: number, public b: number) {}
+}
+
+function main() {
+  const bytes = new Array(5).fill(1 as u8);
+  // prints: 5
+  console.log(bytes.length);
+  // prints: 1
+  console.log(bytes[0]);
+  // prints: 1
+  console.log(bytes[4]);
+
+  const zeros = new Array<i32>(4).fill(0);
+  // prints: 4
+  console.log(zeros.length);
+  // prints: 0
+  console.log(zeros[3]);
+
+  const flags = new Array(3).fill(true);
+  // prints: true
+  console.log(flags[2]);
+
+  const words = new Array(3).fill("hello");
+  // prints: hello
+  console.log(words[0]);
+  // prints: hello
+  console.log(words[2]);
+
+  const longWords = new Array(2).fill("this string is longer than 23 bytes!");
+  // prints: this string is longer than 23 bytes!
+  console.log(longWords[1]);
+
+  const empty = new Array(0).fill(42);
+  // prints: 0
+  console.log(empty.length);
+
+  const scale = 10;
+  const pairs = Array.from({ length: 4 }, (_, i) => new Pair(i, i * scale));
+  // prints: 4
+  console.log(pairs.length);
+  // prints: 3
+  console.log(pairs[3].a);
+  // prints: 30
+  console.log(pairs[3].b);
+
+  const length = 3;
+  const ints = Array.from({ length }, (_, i: i32) => i * 2);
+  // prints: 0
+  console.log(ints[0]);
+  // prints: 4
+  console.log(ints[2]);
+
+  const ones = Array.from({ length: 3 }, () => 1);
+  // prints: 3
+  console.log(ones.length);
+  // prints: 1
+  console.log(ones[1]);
+
+  const none = Array.from({ length: 0 }, (_, i) => i);
+  // prints: 0
+  console.log(none.length);
+
+  const src = [10, 20, 30];
+  const mapped = Array.from(src, (x, i) => x + i);
+  // prints: 10
+  console.log(mapped[0]);
+  // prints: 21
+  console.log(mapped[1]);
+  // prints: 32
+  console.log(mapped[2]);
+}

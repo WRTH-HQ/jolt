@@ -412,6 +412,14 @@ impl<'ctx> Generator<'ctx, '_> {
         right: IntValue<'ctx>,
         span: Span,
     ) -> Built<IntValue<'ctx>> {
+        if self.optimize {
+            return match instruction {
+                "add" => self.builder.build_int_add(left, right, "added"),
+                "sub" => self.builder.build_int_sub(left, right, "subtracted"),
+                "mul" => self.builder.build_int_mul(left, right, "multiplied"),
+                _ => unreachable!("only add, sub, mul are checked"),
+            };
+        }
         let sign = if integer.is_signed() { 's' } else { 'u' };
         let name = format!("llvm.{sign}{instruction}.with.overflow");
         let intrinsic = Intrinsic::find(&name).expect("LLVM has the overflow intrinsics");

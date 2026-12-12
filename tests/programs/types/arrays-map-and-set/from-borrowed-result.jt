@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: Array.from rejects returning a borrowed outer array
+function main() {
+  const shared = [1, 2, 3];
+  // error: moved-out-of-borrow
+  const copies = Array.from({ length: 3 }, () => shared);
+  console.log(copies.length);
+}

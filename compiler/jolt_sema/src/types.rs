@@ -40,6 +40,7 @@ mod undecided;
 mod union;
 mod view;
 
+pub use array::ArrayMake;
 pub use checker::{Types, check};
 pub use class::Start;
 pub use conversion::number_type_named;

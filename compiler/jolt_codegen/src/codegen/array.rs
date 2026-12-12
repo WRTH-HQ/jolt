@@ -7,12 +7,14 @@
 use inkwell::IntPredicate;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicType, StructType};
-use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
+use inkwell::values::{
+    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue,
+};
 
 use jolt_sema::names::VariableId;
-use jolt_sema::types::{Array, Object, Type};
+use jolt_sema::types::{Array, ArrayMake, Integer, Object, Type};
 use jolt_syntax::source::Span;
-use jolt_syntax::syntax::{Argument, ExprId, Pattern, PatternId, StmtId};
+use jolt_syntax::syntax::{Argument, ExprId, FunctionId, Pattern, PatternId, StmtId};
 
 use super::bug::Bug;
 use super::generator::{Breakable, Built, Generator};
@@ -310,10 +312,13 @@ impl<'ctx> Generator<'ctx, '_> {
         let count_ptr = self
             .builder
             .build_struct_gep(header_ty, block, 0, "count_ptr")?;
-        let count = self
+        let count_val = self
             .builder
-            .build_load(self.size_type, count_ptr, "count")?
-            .into_int_value();
+            .build_load(self.size_type, count_ptr, "count")?;
+        if let Some(instr) = count_val.as_instruction_value() {
+            self.tag_array_header(instr);
+        }
+        let count = count_val.into_int_value();
         let unique = self.builder.build_int_compare(
             IntPredicate::EQ,
             count,
@@ -323,17 +328,19 @@ impl<'ctx> Generator<'ctx, '_> {
         let len_ptr = self
             .builder
             .build_struct_gep(header_ty, block, 1, "len_ptr")?;
-        let len = self
-            .builder
-            .build_load(self.size_type, len_ptr, "len")?
-            .into_int_value();
+        let len_val = self.builder.build_load(self.size_type, len_ptr, "len")?;
+        if let Some(instr) = len_val.as_instruction_value() {
+            self.tag_array_header(instr);
+        }
+        let len = len_val.into_int_value();
         let cap_ptr = self
             .builder
             .build_struct_gep(header_ty, block, 2, "cap_ptr")?;
-        let cap = self
-            .builder
-            .build_load(self.size_type, cap_ptr, "cap")?
-            .into_int_value();
+        let cap_val = self.builder.build_load(self.size_type, cap_ptr, "cap")?;
+        if let Some(instr) = cap_val.as_instruction_value() {
+            self.tag_array_header(instr);
+        }
+        let cap = cap_val.into_int_value();
         let has_room = self
             .builder
             .build_int_compare(IntPredicate::ULT, len, cap, "has_room")?;
@@ -345,7 +352,8 @@ impl<'ctx> Generator<'ctx, '_> {
         let next_len =
             self.builder
                 .build_int_add(len, self.size_type.const_int(1, false), "next_len")?;
-        self.builder.build_store(len_ptr, next_len)?;
+        let len_store = self.builder.build_store(len_ptr, next_len)?;
+        self.tag_array_header(len_store);
         let elems = self.array_elements_non_null(block.into())?;
         let llvm_elem = self.llvm_type(element);
         // SAFETY: `len < cap`, so `elems + len` lies inside the allocated block.
@@ -371,8 +379,10 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.position_at_end(done);
         let at = self.builder.build_phi(pointer, "at")?;
         at.add_incoming(&[(&fast_slot, fast), (&slow_slot, slow)]);
-        self.builder
+        let store = self
+            .builder
             .build_store(at.as_basic_value().into_pointer_value(), value)?;
+        self.tag_data(store);
         Ok(())
     }
 
@@ -483,10 +493,11 @@ impl<'ctx> Generator<'ctx, '_> {
         let len_ptr = self
             .builder
             .build_struct_gep(header_ty, block_ptr, 1, "len_ptr")?;
-        let len = self
-            .builder
-            .build_load(self.size_type, len_ptr, "len")?
-            .into_int_value();
+        let len_val = self.builder.build_load(self.size_type, len_ptr, "len")?;
+        if let Some(instr) = len_val.as_instruction_value() {
+            self.tag_array_header(instr);
+        }
+        let len = len_val.into_int_value();
         self.builder.build_unconditional_branch(done)?;
 
         self.builder.position_at_end(done);
@@ -922,5 +933,443 @@ impl<'ctx> Generator<'ctx, '_> {
             let held = generator.builder.build_load(llvm, place, "held")?;
             each(generator, held, element)
         })
+    }
+
+    fn checked_array_count(&mut self, count: ExprId, what: &str) -> Built<IntValue<'ctx>> {
+        let size = self.size_type;
+        let ty = self.types.used_as(count);
+        let value = self.value(count)?;
+        let span = self.tree.expr_span(count);
+        match ty {
+            Type::Integer(integer) => {
+                let value = value.into_int_value();
+                if integer.is_signed() {
+                    let zero = value.get_type().const_zero();
+                    let ok = self.builder.build_int_compare(
+                        IntPredicate::SGE,
+                        value,
+                        zero,
+                        "non_neg",
+                    )?;
+                    self.guard(ok, Bug::InvalidCount, span, what)?;
+                    self.builder
+                        .build_int_s_extend_or_bit_cast(value, size, "count")
+                } else {
+                    self.builder
+                        .build_int_z_extend_or_bit_cast(value, size, "count")
+                }
+            }
+            _ => {
+                let value = value.into_float_value();
+                let ok = self.is_count(value)?;
+                self.guard(ok, Bug::InvalidCount, span, what)?;
+                self.builder
+                    .build_float_to_unsigned_int(value, size, "count")
+            }
+        }
+    }
+
+    fn array_alloc_with_capacity(
+        &mut self,
+        array: Array,
+        count: IntValue<'ctx>,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let elem_ty = self.types.element(array);
+        let elem_size = self.element_size(elem_ty);
+        let drop = self.for_each_element(array, false)?;
+        let call = self.builder.build_call(
+            self.runtime.array_with_capacity,
+            &[count.into(), elem_size.into(), drop.into()],
+            "array",
+        )?;
+        Ok(call
+            .try_as_basic_value()
+            .expect_basic("`jolt_array_with_capacity` returns a pointer"))
+    }
+
+    fn array_index_arg(&self, index: IntValue<'ctx>, ty: Type) -> Built<BasicValueEnum<'ctx>> {
+        match ty {
+            Type::Integer(integer) => {
+                let target = self.integer_type(integer);
+                let converted = if target.get_bit_width() <= self.size_type.get_bit_width() {
+                    self.builder
+                        .build_int_truncate_or_bit_cast(index, target, "index")?
+                } else {
+                    self.builder
+                        .build_int_z_extend_or_bit_cast(index, target, "index")?
+                };
+                Ok(converted.into())
+            }
+            _ => Ok(self
+                .builder
+                .build_unsigned_int_to_float(index, self.context.f64_type(), "index")?
+                .into()),
+        }
+    }
+
+    pub(super) fn array_made(
+        &mut self,
+        id: ExprId,
+        make: ArrayMake,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let array_ty = self.types.of(id);
+        let (array, elem_ty) = self.element(array_ty);
+        match make {
+            ArrayMake::Fill { count, value } => self.array_filled(array, elem_ty, count, value),
+            ArrayMake::FromLength { count, function } => {
+                self.array_from_length(array_ty, array, elem_ty, count, function)
+            }
+            ArrayMake::FromIterable { source, function } => {
+                self.array_from_iterable(array_ty, array, elem_ty, source, function)
+            }
+        }
+    }
+
+    fn array_filled(
+        &mut self,
+        array: Array,
+        elem_ty: Type,
+        count_expr: ExprId,
+        value_expr: ExprId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let count = self.checked_array_count(
+            count_expr,
+            "an array length must be a whole number from 0 up",
+        )?;
+        let raw_val = self.value(value_expr)?;
+        let initial = self.widen(raw_val, self.types.used_as(value_expr), elem_ty)?;
+        let block = self.array_alloc_with_capacity(array, count)?;
+        let function = self.function();
+        let fill_block = self.context.append_basic_block(function, "array.fill");
+        let done = self.context.append_basic_block(function, "array.fill.done");
+        let zero = self.size_type.const_zero();
+        let is_empty = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, zero, "empty")?;
+        self.builder
+            .build_conditional_branch(is_empty, done, fill_block)?;
+
+        self.builder.position_at_end(fill_block);
+        let elems = self.array_elements_non_null(block)?;
+        let elem_llvm = self.llvm_type(elem_ty);
+        if matches!(
+            elem_ty,
+            Type::Integer(Integer::U8 | Integer::I8) | Type::Boolean
+        ) {
+            let byte = self.builder.build_int_z_extend_or_bit_cast(
+                initial.into_int_value(),
+                self.context.i8_type(),
+                "fill_byte",
+            )?;
+            let _ = self.builder.build_memset(elems, 1, byte, count)?;
+        } else if !self.is_held(elem_ty) && is_const_zero(initial) {
+            let elem_size = self.element_size(elem_ty);
+            let total_bytes = self
+                .builder
+                .build_int_mul(count, elem_size, "total_bytes")?;
+            let align = self.target.get_abi_alignment(&elem_llvm);
+            let _ = self.builder.build_memset(
+                elems,
+                align,
+                self.context.i8_type().const_zero(),
+                total_bytes,
+            )?;
+        } else {
+            let head = self.context.append_basic_block(function, "array.fill.head");
+            let body = self.context.append_basic_block(function, "array.fill.body");
+            let finish = self
+                .context
+                .append_basic_block(function, "array.fill.finish");
+            let counter = self.room_of(self.size_type)?;
+            self.builder.build_store(counter, zero)?;
+            self.builder.build_unconditional_branch(head)?;
+
+            self.builder.position_at_end(head);
+            let idx = self
+                .builder
+                .build_load(self.size_type, counter, "idx")?
+                .into_int_value();
+            let more = self
+                .builder
+                .build_int_compare(IntPredicate::ULT, idx, count, "more")?;
+            self.builder.build_conditional_branch(more, body, finish)?;
+
+            self.builder.position_at_end(body);
+            let stored = if self.is_held(elem_ty) {
+                self.retain(initial, elem_ty)?;
+                self.copied(initial, elem_ty)?
+            } else {
+                initial
+            };
+            // SAFETY: `idx < count`, which is the allocated capacity of `elems`.
+            let slot = unsafe {
+                self.builder
+                    .build_in_bounds_gep(elem_llvm, elems, &[idx], "slot")?
+            };
+            let store = self.builder.build_store(slot, stored)?;
+            self.tag_data(store);
+            let next =
+                self.builder
+                    .build_int_add(idx, self.size_type.const_int(1, false), "next")?;
+            self.builder.build_store(counter, next)?;
+            self.builder.build_unconditional_branch(head)?;
+
+            self.builder.position_at_end(finish);
+        }
+        let header_ty = self.array_header_type();
+        let len_ptr =
+            self.builder
+                .build_struct_gep(header_ty, block.into_pointer_value(), 1, "len_ptr")?;
+        let store_len = self.builder.build_store(len_ptr, count)?;
+        self.tag_array_header(store_len);
+        self.builder.build_unconditional_branch(done)?;
+
+        self.builder.position_at_end(done);
+        self.release(initial, elem_ty)?;
+        Ok(block)
+    }
+
+    fn array_from_length(
+        &mut self,
+        array_ty: Type,
+        array: Array,
+        elem_ty: Type,
+        count_expr: ExprId,
+        callback: FunctionId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let count = self.checked_array_count(
+            count_expr,
+            "an array length must be a whole number from 0 up",
+        )?;
+        let block = self.array_alloc_with_capacity(array, count)?;
+        let so_far = self.held_so_far();
+        self.hold(block, array_ty);
+        let function = self.function();
+        let setup = self
+            .context
+            .append_basic_block(function, "array.from.setup");
+        let head = self.context.append_basic_block(function, "array.from.head");
+        let body = self.context.append_basic_block(function, "array.from.body");
+        let done = self.context.append_basic_block(function, "array.from.done");
+        let zero = self.size_type.const_zero();
+        let is_empty = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, zero, "empty")?;
+        self.builder
+            .build_conditional_branch(is_empty, done, setup)?;
+
+        self.builder.position_at_end(setup);
+        let elems = self.array_elements_non_null(block)?;
+        let len_ptr = self.builder.build_struct_gep(
+            self.array_header_type(),
+            block.into_pointer_value(),
+            1,
+            "len_ptr",
+        )?;
+        let counter = self.room_of(self.size_type)?;
+        self.builder.build_store(counter, zero)?;
+        self.builder.build_unconditional_branch(head)?;
+
+        self.builder.position_at_end(head);
+        let idx = self
+            .builder
+            .build_load(self.size_type, counter, "idx")?
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, idx, count, "more")?;
+        self.builder.build_conditional_branch(more, body, done)?;
+
+        self.builder.position_at_end(body);
+        let param_types: Vec<Type> = self.types.params(callback).to_vec();
+        let mut call_args: Vec<BasicMetadataValueEnum> = Vec::new();
+        if let Some(&first_ty) = param_types.first() {
+            call_args.push(self.null(first_ty).into());
+        }
+        if let Some(&second_ty) = param_types.get(1) {
+            call_args.push(self.array_index_arg(idx, second_ty)?.into());
+        }
+        for &variable in self.names.captures(callback) {
+            call_args.push(self.variables[&variable].into());
+        }
+        let call = self
+            .builder
+            .build_call(self.functions[&callback], &call_args, "elem")?;
+        let given = call
+            .try_as_basic_value()
+            .expect_basic("`Array.from` callback returns an element");
+        let elem = self.widen(given, self.types.result(callback), elem_ty)?;
+        let elem_llvm = self.llvm_type(elem_ty);
+        // SAFETY: `idx < count`, which is the allocated capacity of `elems`.
+        let slot = unsafe {
+            self.builder
+                .build_in_bounds_gep(elem_llvm, elems, &[idx], "slot")?
+        };
+        let store = self.builder.build_store(slot, elem)?;
+        self.tag_data(store);
+        let next = self
+            .builder
+            .build_int_add(idx, self.size_type.const_int(1, false), "next")?;
+        let store_len = self.builder.build_store(len_ptr, next)?;
+        self.tag_array_header(store_len);
+        self.builder.build_store(counter, next)?;
+        self.builder.build_unconditional_branch(head)?;
+
+        self.builder.position_at_end(done);
+        self.used(so_far);
+        Ok(block)
+    }
+
+    fn array_from_iterable(
+        &mut self,
+        array_ty: Type,
+        array: Array,
+        elem_ty: Type,
+        source: ExprId,
+        callback: FunctionId,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let src_ty = self.types.used_as(source);
+        let so_far = self.held_so_far();
+        let mut release_temp = None;
+        let mut release_val = None;
+        let (src_elems, count, src_elem_ty): (PointerValue<'ctx>, IntValue<'ctx>, Type) =
+            match src_ty {
+                Type::FixedArray(fixed) => {
+                    let (place, temp) = self.object_place(source)?;
+                    let len = self
+                        .size_type
+                        .const_int(self.types.fixed_length(fixed) as u64, false);
+                    let elem = self.types.fixed_element(fixed);
+                    release_temp = temp;
+                    (place, len, elem)
+                }
+                _ => {
+                    let (_, elem) = self.element(src_ty);
+                    let val = self.value(source)?;
+                    self.hold(val, src_ty);
+                    let (elems, len) = self.run_of(val, src_ty)?;
+                    release_val = Some((val, src_ty));
+                    (elems, len, elem)
+                }
+            };
+        let block = self.array_alloc_with_capacity(array, count)?;
+        self.hold(block, array_ty);
+        let function = self.function();
+        let setup = self
+            .context
+            .append_basic_block(function, "array.from.setup");
+        let head = self.context.append_basic_block(function, "array.from.head");
+        let body = self.context.append_basic_block(function, "array.from.body");
+        let done = self.context.append_basic_block(function, "array.from.done");
+        let zero = self.size_type.const_zero();
+        let is_empty = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, zero, "empty")?;
+        self.builder
+            .build_conditional_branch(is_empty, done, setup)?;
+
+        self.builder.position_at_end(setup);
+        let dst_elems = self.array_elements_non_null(block)?;
+        let len_ptr = self.builder.build_struct_gep(
+            self.array_header_type(),
+            block.into_pointer_value(),
+            1,
+            "len_ptr",
+        )?;
+        let counter = self.room_of(self.size_type)?;
+        self.builder.build_store(counter, zero)?;
+        self.builder.build_unconditional_branch(head)?;
+
+        self.builder.position_at_end(head);
+        let idx = self
+            .builder
+            .build_load(self.size_type, counter, "idx")?
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, idx, count, "more")?;
+        self.builder.build_conditional_branch(more, body, done)?;
+
+        self.builder.position_at_end(body);
+        let param_types: Vec<Type> = self.types.params(callback).to_vec();
+        let mut call_args: Vec<BasicMetadataValueEnum> = Vec::new();
+        let mut temp_lent: Option<(BasicValueEnum<'ctx>, Type)> = None;
+        if let Some(&first_ty) = param_types.first() {
+            let src_elem_llvm = self.llvm_type(src_elem_ty);
+            // SAFETY: `idx < count`, which is the length of `src_elems`.
+            let src_slot = unsafe {
+                self.builder
+                    .build_in_bounds_gep(src_elem_llvm, src_elems, &[idx], "src_slot")?
+            };
+            if self.is_lent(first_ty) {
+                if src_elem_ty == first_ty {
+                    call_args.push(src_slot.into());
+                } else {
+                    let loaded = self.builder.build_load(src_elem_llvm, src_slot, "item")?;
+                    self.retain(loaded, src_elem_ty)?;
+                    let widened = self.widen(loaded, src_elem_ty, first_ty)?;
+                    let room = self.room(first_ty)?;
+                    self.builder.build_store(room, widened)?;
+                    call_args.push(room.into());
+                    temp_lent = Some((widened, first_ty));
+                }
+            } else {
+                let loaded = self.builder.build_load(src_elem_llvm, src_slot, "item")?;
+                self.retain(loaded, src_elem_ty)?;
+                let widened = self.widen(loaded, src_elem_ty, first_ty)?;
+                call_args.push(widened.into());
+            }
+        }
+        if let Some(&second_ty) = param_types.get(1) {
+            call_args.push(self.array_index_arg(idx, second_ty)?.into());
+        }
+        for &variable in self.names.captures(callback) {
+            call_args.push(self.variables[&variable].into());
+        }
+        let call = self
+            .builder
+            .build_call(self.functions[&callback], &call_args, "elem")?;
+        if let Some((widened, ty)) = temp_lent {
+            self.release(widened, ty)?;
+        }
+        let given = call
+            .try_as_basic_value()
+            .expect_basic("`Array.from` callback returns an element");
+        let elem = self.widen(given, self.types.result(callback), elem_ty)?;
+        let elem_llvm = self.llvm_type(elem_ty);
+        // SAFETY: `idx < count`, which is the allocated capacity of `dst_elems`.
+        let slot = unsafe {
+            self.builder
+                .build_in_bounds_gep(elem_llvm, dst_elems, &[idx], "slot")?
+        };
+        let store = self.builder.build_store(slot, elem)?;
+        self.tag_data(store);
+        let next = self
+            .builder
+            .build_int_add(idx, self.size_type.const_int(1, false), "next")?;
+        let store_len = self.builder.build_store(len_ptr, next)?;
+        self.tag_array_header(store_len);
+        self.builder.build_store(counter, next)?;
+        self.builder.build_unconditional_branch(head)?;
+
+        self.builder.position_at_end(done);
+        self.used(so_far);
+        self.release_temporary(release_temp)?;
+        if let Some((val, ty)) = release_val {
+            self.release(val, ty)?;
+        }
+        Ok(block)
+    }
+}
+
+fn is_const_zero(value: BasicValueEnum<'_>) -> bool {
+    match value {
+        BasicValueEnum::IntValue(v) => v.is_const() && v.get_zero_extended_constant() == Some(0),
+        BasicValueEnum::FloatValue(v) => {
+            v.is_const()
+                && v.get_constant()
+                    .is_some_and(|(num, _)| num == 0.0 && num.is_sign_positive())
+        }
+        _ => false,
     }
 }

@@ -89,12 +89,12 @@ for (const byte of data) {
 }
 ```
 
-| Operation                                  | On overflow            |
-| ------------------------------------------ | ---------------------- |
-| `+` `-` `*`                                | Stops the program      |
-| `wrap.add` `wrap.sub` `wrap.mul`           | Wraps around           |
-| `clamp.add` `clamp.sub`                    | Stays at the limit     |
-| `safe.add` `safe.sub` `safe.mul`           | Returns `null`         |
+| Operation                                  | On overflow                              |
+| ------------------------------------------ | ---------------------------------------- |
+| `+` `-` `*`                                | Stops in debug/test; wraps in `--release`|
+| `wrap.add` `wrap.sub` `wrap.mul`           | Wraps around                             |
+| `clamp.add` `clamp.sub`                    | Stays at the limit                       |
+| `safe.add` `safe.sub` `safe.mul`           | Returns `null`                           |
 
 The bit operators `&`, `|`, `^`, `~`, `<<` and `>>` work at the width of the
 type, so they need a type whose width you chose: `u8` to `u64`, `i8` to

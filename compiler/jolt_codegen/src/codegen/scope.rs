@@ -170,11 +170,13 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
     ) -> Built<()> {
         if !self.is_held(ty) {
-            self.builder.build_store(place, new)?;
+            let store = self.builder.build_store(place, new)?;
+            self.tag_data(store);
             return Ok(());
         }
         let old = self.builder.build_load(self.llvm_type(ty), place, "old")?;
-        self.builder.build_store(place, new)?;
+        let store = self.builder.build_store(place, new)?;
+        self.tag_data(store);
         self.end_of(place, old, ty)?;
         // The variable has an object of its own again.
         if self.armed.contains_key(&place) {

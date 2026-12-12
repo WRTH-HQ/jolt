@@ -255,6 +255,9 @@ impl Checker<'_> {
         };
         let span = self.tree.expr_span(id);
         let method = self.tree.text(name.symbol);
+        if method == "from" {
+            return Some(self.array_from_called(body, id, *callee, type_args, args, expected));
+        }
         if method != "fill" {
             for argument in args {
                 self.value(body, argument.value);
@@ -263,7 +266,7 @@ impl Checker<'_> {
                 ErrorName::UnknownMember,
                 format!("`Array` has no `{method}`"),
                 name.span,
-                "use `Array.fill(value)` to fill a fixed-size array".to_owned(),
+                "use `Array.fill(value)` or `Array.from({ length }, fn)`".to_owned(),
             ));
             return Some(Type::Error);
         }

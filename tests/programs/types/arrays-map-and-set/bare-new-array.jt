@@ -1,0 +1,6 @@
+// types #arrays-map-and-set: bare new Array(n) without .fill is rejected
+function main() {
+  // error: invalid-operand
+  const empty = new Array(5);
+  console.log(empty);
+}

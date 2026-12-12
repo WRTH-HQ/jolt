@@ -24,8 +24,30 @@ pub struct JoltString {
     start: *const u8,
     length: usize,
     /// The first byte of the buffer the string is in, which is where its
-    /// header ends.
+    /// header ends. When the top bit is set (little-endian byte `SSO_MAX`),
+    /// the string is stored inline in bytes `0..len` with `len = tag & 0x7f`.
     buffer: *const u8,
+}
+
+const _: () = assert!(mem::size_of::<JoltString>() == 3 * mem::size_of::<usize>());
+
+const SSO_MAX: usize = mem::size_of::<JoltString>() - 1;
+
+#[inline(always)]
+fn is_sso_buffer(buffer: *const u8) -> bool {
+    (buffer as usize as isize) < 0
+}
+
+#[cfg(target_endian = "little")]
+#[inline]
+fn new_inline(bytes: &[u8]) -> JoltString {
+    debug_assert!(bytes.len() <= SSO_MAX);
+    let mut raw = [0u8; mem::size_of::<JoltString>()];
+    raw[..bytes.len()].copy_from_slice(bytes);
+    raw[SSO_MAX] = 0x80 | (bytes.len() as u8);
+    // SAFETY: `JoltString` is 3 pointer-sized words with no padding; byte `SSO_MAX`
+    // sets the high bit of `buffer`, marking an inline SSO string of `bytes.len()` bytes.
+    unsafe { mem::transmute(raw) }
 }
 
 impl JoltString {
@@ -38,10 +60,22 @@ impl JoltString {
         }
     }
 
+    /// Borrows the UTF-8 bytes of a live `JoltString` (inline SSO or heap/static).
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        if is_sso_buffer(self.buffer) {
+            let len = ((self.buffer as usize) >> (usize::BITS - 8)) & 0x7f;
+            // SAFETY: inline bytes occupy offsets `0..len` inside `self`.
+            unsafe { slice::from_raw_parts(ptr::from_ref(self).cast::<u8>(), len) }
+        } else {
+            // SAFETY: non-SSO live string has valid `start..start+length`.
+            unsafe { bytes(self.start, self.length) }
+        }
+    }
+
     /// Releases a live string buffer held by this value.
     pub(crate) fn release(self) {
-        if !self.buffer.is_null() {
-            // SAFETY: `self` is a live `JoltString` whose buffer is released here.
+        if !self.buffer.is_null() && !is_sso_buffer(self.buffer) {
+            // SAFETY: `self` is a live heap/static `JoltString` whose buffer is released here.
             unsafe { jolt_string_release(self.buffer) };
         }
     }
@@ -49,15 +83,7 @@ impl JoltString {
     /// Which of two live strings comes first, the lower code point
     /// deciding.
     pub(crate) fn compare(&self, other: &Self) -> cmp::Ordering {
-        // SAFETY: both are live strings, as every `JoltString` that
-        // compiled code holds is.
-        let (left, right) = unsafe {
-            (
-                bytes(self.start, self.length),
-                bytes(other.start, other.length),
-            )
-        };
-        left.cmp(right)
+        self.as_bytes().cmp(other.as_bytes())
     }
 }
 
@@ -85,17 +111,17 @@ fn layout(size: usize) -> Layout {
 }
 
 /// `part` as a string that shares the bytes of the buffer it is in, which
-/// one place more holds for it. A part of no bytes holds no buffer.
+/// one place more holds for it. Short slices fit inline with no allocation.
 ///
 /// # Safety
 ///
 /// `buffer` must be the buffer of a string that has not been freed, and
 /// `part` must lie inside that string.
 pub(crate) unsafe fn part(buffer: *const u8, part: &[u8]) -> JoltString {
-    if part.is_empty() {
-        return new(&[]);
+    if part.is_empty() || cfg!(target_endian = "little") && part.len() <= SSO_MAX {
+        return new(part);
     }
-    // SAFETY: the caller promises `buffer` is a live buffer.
+    // SAFETY: `part.len() > SSO_MAX`, so the source string was heap/static with a live `buffer`.
     unsafe { jolt_string_retain(buffer) };
     JoltString {
         start: part.as_ptr(),
@@ -112,7 +138,11 @@ pub(crate) unsafe fn part(buffer: *const u8, part: &[u8]) -> JoltString {
 ///
 /// `start` must be a live string of `length` bytes in `buffer`.
 pub(crate) unsafe fn own(start: *const u8, length: usize, buffer: *const u8) -> JoltString {
-    // SAFETY: the caller promises a live string in that buffer.
+    if is_sso_buffer(buffer) || (cfg!(target_endian = "little") && length <= SSO_MAX) {
+        // SAFETY: the caller promises `start..start+length` is readable.
+        return new(unsafe { bytes(start, length) });
+    }
+    // SAFETY: the caller promises a live heap/static string in that buffer.
     let (bytes, held) = unsafe { (bytes(start, length), header(buffer).size) };
     if length == held {
         // SAFETY: the caller promises a live string in that buffer.
@@ -149,6 +179,10 @@ pub(crate) fn new(bytes: &[u8]) -> JoltString {
             length: 0,
             buffer: start,
         };
+    }
+    #[cfg(target_endian = "little")]
+    if bytes.len() <= SSO_MAX {
+        return new_inline(bytes);
     }
     let layout = layout(bytes.len());
     // SAFETY: the layout is larger than a `Header`, so it is not empty.
@@ -250,7 +284,10 @@ pub unsafe extern "C" fn jolt_string_own(
 /// `buffer` must be the buffer of a string that has not been freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_string_retain(buffer: *const u8) {
-    // SAFETY: the caller promises `buffer` is the buffer of a string.
+    if is_sso_buffer(buffer) {
+        return;
+    }
+    // SAFETY: the caller promises `buffer` is the buffer of a heap/static string.
     let header = unsafe { header(buffer) };
     match header.count.load(Ordering::Relaxed) {
         0 => {}
@@ -270,7 +307,10 @@ pub unsafe extern "C" fn jolt_string_retain(buffer: *const u8) {
 /// the caller must not use the string it held again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_string_release(buffer: *const u8) {
-    // SAFETY: the caller promises `buffer` is the buffer of a string.
+    if is_sso_buffer(buffer) {
+        return;
+    }
+    // SAFETY: the caller promises `buffer` is the buffer of a heap/static string.
     let header = unsafe { header(buffer) };
     match header.count.load(Ordering::Relaxed) {
         0 => return,
@@ -455,22 +495,35 @@ pub unsafe extern "C" fn jolt_text_drop(text: *mut Text) {
 
 #[cfg(test)]
 mod tests {
-    use std::slice;
+    use super::{
+        is_sso_buffer, jolt_string_compare, jolt_string_release, jolt_string_retain, new, own, part,
+    };
 
-    use super::{jolt_string_compare, jolt_string_release, jolt_string_retain, new, own, part};
+    const LONG_SAMPLE: &[u8] = b"a heap-allocated string longer than 23 bytes";
 
     // types #strings
     #[test]
     fn a_string_lives_until_its_last_holder_lets_go() {
-        let string = new(b"shared");
+        let string = new(LONG_SAMPLE);
+        assert!(!is_sso_buffer(string.buffer));
         // SAFETY: the string is live until the second release.
         unsafe {
             jolt_string_retain(string.buffer);
             jolt_string_release(string.buffer);
-            assert_eq!(
-                slice::from_raw_parts(string.start, string.length),
-                b"shared"
-            );
+            assert_eq!(string.as_bytes(), LONG_SAMPLE);
+            jolt_string_release(string.buffer);
+        }
+    }
+
+    #[test]
+    fn a_short_string_is_stored_inline() {
+        let string = new(b"shared");
+        assert!(is_sso_buffer(string.buffer));
+        // SAFETY: inline strings require no heap buffer and ignore retain/release.
+        unsafe {
+            jolt_string_retain(string.buffer);
+            jolt_string_release(string.buffer);
+            assert_eq!(string.as_bytes(), b"shared");
             jolt_string_release(string.buffer);
         }
     }
@@ -488,26 +541,26 @@ mod tests {
 
     #[test]
     fn a_part_shares_the_bytes_of_its_buffer() {
-        let whole = new(b"hello world");
+        let whole = new(LONG_SAMPLE);
         // SAFETY: the buffer is live until the part, its last holder,
         // lets go.
         unsafe {
-            let text = slice::from_raw_parts(whole.start, whole.length);
-            let end = part(whole.buffer, &text[6..]);
-            assert_eq!(end.start, whole.start.add(6));
+            let text = whole.as_bytes();
+            let end = part(whole.buffer, &text[2..]);
+            assert_eq!(end.start, whole.start.add(2));
             assert_eq!(end.buffer, whole.buffer);
             jolt_string_release(whole.buffer);
-            assert_eq!(slice::from_raw_parts(end.start, end.length), b"world");
+            assert_eq!(end.as_bytes(), &LONG_SAMPLE[2..]);
             jolt_string_release(end.buffer);
         }
     }
 
     #[test]
     fn a_part_of_no_bytes_holds_no_buffer() {
-        let whole = new(b"hello");
+        let whole = new(LONG_SAMPLE);
         // SAFETY: the buffer is live until it is released.
         unsafe {
-            let text = slice::from_raw_parts(whole.start, whole.length);
+            let text = whole.as_bytes();
             let none = part(whole.buffer, &text[2..2]);
             assert_eq!(none.length, 0);
             assert_ne!(none.buffer, whole.buffer);
@@ -517,15 +570,15 @@ mod tests {
 
     #[test]
     fn a_part_is_given_bytes_of_its_own() {
-        let whole = new(b"hello world");
+        let whole = new(LONG_SAMPLE);
         // SAFETY: each buffer is live until it is released.
         unsafe {
             let same = own(whole.start, whole.length, whole.buffer);
             assert_eq!(same.start, whole.start);
-            let copy = own(whole.start.add(6), 5, whole.buffer);
+            let copy = own(whole.start.add(2), LONG_SAMPLE.len() - 2, whole.buffer);
             assert_ne!(copy.buffer, whole.buffer);
             assert_eq!(copy.start, copy.buffer);
-            assert_eq!(slice::from_raw_parts(copy.start, copy.length), b"world");
+            assert_eq!(copy.as_bytes(), &LONG_SAMPLE[2..]);
             jolt_string_release(same.buffer);
             jolt_string_release(whole.buffer);
             jolt_string_release(copy.buffer);
@@ -538,7 +591,9 @@ mod tests {
             let (left, right) = (new(left.as_bytes()), new(right.as_bytes()));
             // SAFETY: both strings are live until they are released.
             unsafe {
-                let order = jolt_string_compare(left.start, left.length, right.start, right.length);
+                let lb = left.as_bytes();
+                let rb = right.as_bytes();
+                let order = jolt_string_compare(lb.as_ptr(), lb.len(), rb.as_ptr(), rb.len());
                 jolt_string_release(left.buffer);
                 jolt_string_release(right.buffer);
                 order

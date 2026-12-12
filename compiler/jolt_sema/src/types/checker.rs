@@ -13,7 +13,7 @@ use jolt_syntax::syntax::{
     ItemKind, Mode, Pattern, Stmt, StmtId, Symbol, Tree, TypeId,
 };
 
-use super::array::Arrays;
+use super::array::{ArrayMake, Arrays};
 use super::bits::BitOperand;
 use super::callback::{Callables, FunctionType};
 use super::channel::Channels;
@@ -134,6 +134,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         extern_functions: HashSet::new(),
         layout_queries: HashMap::new(),
         json_calls: HashMap::new(),
+        array_makes: HashMap::new(),
+        array_from_calls: Vec::new(),
         indirection_depth: 0,
         in_progress_objects: HashMap::new(),
         boxed_interfaces: HashSet::new(),
@@ -188,6 +190,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
     checker.borrows_passed_for_result();
     checker.promise_arrays_kept_whole();
     checker.shared_results_owned();
+    checker.array_from_results_owned();
     checker.task_groups_kept_by_owner();
     checker.implements_checked();
     checker.cleanup_limits();
@@ -280,6 +283,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         copy_parameters: checker.copy_parameters,
         extern_functions: checker.extern_functions,
         layout_queries: checker.layout_queries,
+        array_makes: checker.array_makes,
         json_calls: checker
             .json_calls
             .into_iter()
@@ -367,6 +371,7 @@ pub struct Types {
     copy_parameters: HashSet<Object>,
     extern_functions: HashSet<FunctionId>,
     layout_queries: HashMap<ExprId, (bool, Type)>,
+    array_makes: HashMap<ExprId, ArrayMake>,
     json_calls: HashMap<ExprId, JsonCall>,
     boxed_interfaces: HashSet<(Object, Object)>,
     dynamic_interface_functions: HashSet<FunctionId>,
@@ -451,6 +456,10 @@ impl Types {
 
     pub fn json_call(&self, expr: ExprId) -> Option<JsonCall> {
         self.json_calls.get(&expr).copied()
+    }
+
+    pub fn array_make(&self, expr: ExprId) -> Option<ArrayMake> {
+        self.array_makes.get(&expr).copied()
     }
     /// The type of an expression's own value.
     pub fn of(&self, expr: ExprId) -> Type {
@@ -1130,6 +1139,8 @@ pub(super) struct Checker<'t> {
     pub copy_parameters: HashSet<Object>,
     pub extern_functions: HashSet<FunctionId>,
     pub layout_queries: HashMap<ExprId, (bool, Type)>,
+    pub array_makes: HashMap<ExprId, ArrayMake>,
+    pub array_from_calls: Vec<FunctionId>,
     pub json_calls: HashMap<ExprId, JsonCall>,
     pub indirection_depth: usize,
     pub in_progress_objects: HashMap<StmtId, (Object, usize)>,

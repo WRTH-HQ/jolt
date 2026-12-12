@@ -116,6 +116,24 @@ pub(crate) unsafe fn as_bytes<'a>(block: *mut u8) -> &'a [u8] {
     unsafe { slice::from_raw_parts(block.add(ELEMENTS), header.length) }
 }
 
+/// Allocates an empty array block with room for `capacity` elements, or
+/// returns null when `capacity` is zero.
+///
+/// # Safety
+///
+/// `drop`, when present, must match elements of size `element`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_array_with_capacity(
+    capacity: usize,
+    element: usize,
+    drop: Option<Each>,
+) -> *mut u8 {
+    if capacity == 0 {
+        return ptr::null_mut();
+    }
+    allocate(element, capacity, drop)
+}
+
 /// How many elements the array has.
 ///
 /// # Safety

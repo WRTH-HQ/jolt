@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: negative length in new Array(n).fill stops
+function main() {
+  const n = -1;
+  // stops: invalid-count
+  const xs = new Array(n).fill(0);
+  console.log(xs.length);
+}

@@ -1,0 +1,7 @@
+// types #arrays-map-and-set: negative length in Array.from stops
+function main() {
+  const n = -1;
+  // stops: invalid-count
+  const xs = Array.from({ length: n }, (_, i) => i);
+  console.log(xs.length);
+}

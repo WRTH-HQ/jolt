@@ -474,8 +474,8 @@ These rules are designed but can only be validated by building the checker.
 - **Speed.** "Close to Rust" is the target the design allows, not a
   measurement. These costs are known in advance and Rust pays none of them by
   default:
-  - overflow checks on every integer operation, which also stop some loops
-    from being vectorised;
+  - overflow checks on every integer operation in debug builds (`--release`
+    omits `+`, `-`, `*` overflow traps to match Rust's debug/release model);
   - a thread-safe counter touched on every string copy;
   - a task for every `async` call that is not awaited on the spot;
   - a lock on every `Shared` access;

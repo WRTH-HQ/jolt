@@ -1160,6 +1160,21 @@ impl Lowering<'_> {
         let effect = self.effects.get(&callee).copied();
         let effect = effect.filter(|_| self.called(callee).is_none());
         if let (Some(effect), Expr::Member { object, .. }) = (effect, self.tree.expr(callee)) {
+            if effect.runs_many
+                && let [source, passed] = args
+                && let Some(function) = self.names.function_passed(self.tree, passed.value)
+            {
+                self.value(*object);
+                self.value(source.value);
+                let head = self.next_block();
+                let after = self.block();
+                self.goes_to(after);
+                self.next_block();
+                let call = self.call_of(passed.value, Some(function), &[]);
+                self.goes_to(head);
+                self.current = after;
+                return call;
+            }
             // The function is run once, while the call lasts, as if it
             // were called here.
             if let (true, [passed]) = (effect.runs, args)

@@ -1615,21 +1615,7 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         literal: &str,
     ) -> Built<IntValue<'ctx>> {
-        let [a_start, a_len] = self.string_parts(value)?;
         let constant = self.string_constant(literal)?;
-        let [b_start, b_len] = self.string_parts(constant)?;
-        let byte = self.context.i8_type();
-        let eq_byte = self
-            .builder
-            .build_call(
-                self.runtime.string_equal,
-                &[a_start, a_len, b_start, b_len],
-                "eq",
-            )?
-            .try_as_basic_value()
-            .expect_basic("string_equal returns byte")
-            .into_int_value();
-        self.builder
-            .build_int_compare(IntPredicate::NE, eq_byte, byte.const_zero(), "same")
+        self.string_equal_inline(value, constant)
     }
 }

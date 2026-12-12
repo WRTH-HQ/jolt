@@ -217,12 +217,32 @@ impl<'ctx> Generator<'ctx, '_> {
                 if string.is_const() {
                     return Ok(());
                 }
-                let buffer = self.builder.build_extract_value(string, 2, "buffer")?;
+                let buffer = self
+                    .builder
+                    .build_extract_value(string, 2, "buffer")?
+                    .into_pointer_value();
+                let buf_int = self
+                    .builder
+                    .build_ptr_to_int(buffer, self.size_type, "buf_int")?;
+                let is_heap = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SGE,
+                    buf_int,
+                    self.size_type.const_zero(),
+                    "is_heap",
+                )?;
+                let function = self.function();
+                let call_bb = self.context.append_basic_block(function, "str.rc");
+                let done_bb = self.context.append_basic_block(function, "str.rc.done");
+                self.builder
+                    .build_conditional_branch(is_heap, call_bb, done_bb)?;
+                self.builder.position_at_end(call_bb);
                 let change = match count {
                     Count::OneMore => self.runtime.string_retain,
                     Count::OneFewer | Count::Ended => self.runtime.string_release,
                 };
                 self.builder.build_call(change, &[buffer.into()], "")?;
+                self.builder.build_unconditional_branch(done_bb)?;
+                self.builder.position_at_end(done_bb);
                 Ok(())
             }
             // Letting go of a promise ends its task where it waits. No

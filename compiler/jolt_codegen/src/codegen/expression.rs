@@ -221,15 +221,35 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
                 _ => {
                     let ty = self.types.used_as(*left);
-                    let left = self.value(*left)?;
-                    let so_far = self.held_so_far();
-                    self.hold(left, ty);
-                    let right = self.value(*right)?;
-                    self.used(so_far);
-                    let result = self.operator(*op, op.text(), ty, left, right, span)?;
-                    self.release(left, ty)?;
-                    self.release(right, ty)?;
-                    result
+                    if ty == Type::String {
+                        let require_const = !matches!(self.tree.expr(*right), Expr::String(_));
+                        let (left_val, left_owned) = self.borrowed_string(*left, require_const)?;
+                        let so_far = self.held_so_far();
+                        if left_owned {
+                            self.hold(left_val, ty);
+                        }
+                        let (right_val, right_owned) = self.borrowed_string(*right, false)?;
+                        self.used(so_far);
+                        let result =
+                            self.operator(*op, op.text(), ty, left_val, right_val, span)?;
+                        if left_owned {
+                            self.release(left_val, ty)?;
+                        }
+                        if right_owned {
+                            self.release(right_val, ty)?;
+                        }
+                        result
+                    } else {
+                        let left = self.value(*left)?;
+                        let so_far = self.held_so_far();
+                        self.hold(left, ty);
+                        let right = self.value(*right)?;
+                        self.used(so_far);
+                        let result = self.operator(*op, op.text(), ty, left, right, span)?;
+                        self.release(left, ty)?;
+                        self.release(right, ty)?;
+                        result
+                    }
                 }
             },
             Expr::Assign { op, target, value } => {
@@ -726,24 +746,12 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Type::Pointer(_) => self.pointer_equal(left, right, equal),
             Type::String => {
-                let [left_start, left_length] = self.string_parts(left)?;
-                let [right_start, right_length] = self.string_parts(right)?;
-                let args = [left_start, left_length, right_start, right_length];
-                let call = self
-                    .builder
-                    .build_call(self.runtime.string_equal, &args, "same")?;
-                let same = call
-                    .try_as_basic_value()
-                    .expect_basic("`jolt_string_equal` returns a byte");
-                // The runtime answers 1 for equal strings and 0 for others.
-                let predicate = if equal {
-                    IntPredicate::NE
+                let same = self.string_equal_inline(left, right)?;
+                if equal {
+                    Ok(same)
                 } else {
-                    IntPredicate::EQ
-                };
-                let zero = self.context.i8_type().const_zero();
-                self.builder
-                    .build_int_compare(predicate, same.into_int_value(), zero, "equal")
+                    self.builder.build_not(same, "differ")
+                }
             }
             Type::Object(_) | Type::Optional(_) | Type::Union(_) => {
                 let same = match ty {
@@ -934,6 +942,9 @@ impl<'ctx> Generator<'ctx, '_> {
         }
         if let Some(json_call) = self.types.json_call(id) {
             return Ok(Some(self.json_called(id, json_call, args)?));
+        }
+        if let Some(make) = self.types.array_make(id) {
+            return Ok(Some(self.array_made(id, make)?));
         }
         let console = Some(Definition::Global(Global::Console));
         // errors

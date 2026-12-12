@@ -5,18 +5,35 @@
 use std::collections::HashMap;
 
 use crate::flow::Effect;
-use crate::names::Definition;
+use crate::names::{Definition, Global};
 use jolt_syntax::diagnostic::{Diagnostic, Edit, ErrorName};
 use jolt_syntax::source::Span;
 use jolt_syntax::syntax::{
-    Argument, ArrayPatternElement, Expr, ExprId, ItemKind, Name, Pattern, PatternId, Stmt, StmtId,
-    TypeId, UnaryOp,
+    Argument, ArrayPatternElement, Expr, ExprId, FunctionId, ItemKind, Name, Pattern, PatternId,
+    Property, PropertyName, Stmt, StmtId, TypeId, UnaryOp,
 };
 
 use super::checker::{Body, Checker};
 use super::expression::{Call, Side};
 use super::object::Taker;
 use super::ty::{Array, Integer, Type, ViewKind};
+
+/// How a pre-sized array is built in a single allocation.
+#[derive(Debug, Clone, Copy)]
+pub enum ArrayMake {
+    Fill {
+        count: ExprId,
+        value: ExprId,
+    },
+    FromLength {
+        count: ExprId,
+        function: FunctionId,
+    },
+    FromIterable {
+        source: ExprId,
+        function: FunctionId,
+    },
+}
 
 /// Every array type of a program, each by the type of its elements.
 #[derive(Debug, Default)]
@@ -1001,5 +1018,391 @@ impl Checker<'_> {
         ways_out.extend(around.known_where_left);
         Self::after_loop(body, known, ways_out);
         true
+    }
+
+    fn array_count(&mut self, body: &mut Body, count: ExprId) {
+        let found = self.value(body, count);
+        let found = self.resolve(found);
+        let is_number = matches!(
+            found,
+            Type::Number | Type::Integer(_) | Type::Undecided(_) | Type::Error
+        );
+        if !is_number {
+            let described = self.described(found);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::TypeMismatch,
+                format!("an array length must be a number, and this is {described}"),
+                self.tree.expr_span(count),
+                format!("this is {described}"),
+            ));
+        }
+    }
+
+    pub(super) fn new_array_bare(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        args: &[Argument],
+    ) -> Type {
+        for argument in args {
+            self.value(body, argument.value);
+        }
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::InvalidOperand,
+                "arrays cannot have empty slots".to_owned(),
+                self.tree.expr_span(id),
+                "an array must start with values".to_owned(),
+            )
+            .with_help(
+                "fill every slot with `new Array(n).fill(value)`, or start empty with `[]`"
+                    .to_owned(),
+            ),
+        );
+        Type::Error
+    }
+
+    pub(super) fn new_array_fill_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        expected: Option<Type>,
+    ) -> Option<Type> {
+        let Expr::Call {
+            callee,
+            type_args,
+            args,
+            optional: false,
+        } = self.tree.expr(id)
+        else {
+            return None;
+        };
+        let Expr::Member {
+            object,
+            name,
+            optional: false,
+        } = self.tree.expr(*callee)
+        else {
+            return None;
+        };
+        if self.tree.text(name.symbol) != "fill" {
+            return None;
+        }
+        let Expr::New {
+            callee: new_callee,
+            type_args: new_type_args,
+            args: new_args,
+        } = self.tree.expr(*object)
+        else {
+            return None;
+        };
+        if self.names.definition(*new_callee) != Some(Definition::Global(Global::Library))
+            || !matches!(self.tree.expr(*new_callee), Expr::Name(sym) if self.tree.text(*sym) == "Array")
+        {
+            return None;
+        }
+        let span = self.tree.expr_span(id);
+        if let Some(&first) = type_args.first() {
+            for argument in new_args {
+                self.value(body, argument.value);
+            }
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            return Some(self.unbuilt(self.tree.type_span(first), "type arguments"));
+        }
+        if new_args.len() != 1 || new_args[0].spread {
+            for argument in new_args {
+                self.value(body, argument.value);
+            }
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!("`new Array` takes 1 argument, and {} given", new_args.len()),
+                self.tree.expr_span(*object),
+                "pass the length of the array, as in `new Array(n).fill(value)`".to_owned(),
+            ));
+            return Some(Type::Error);
+        }
+        let count = new_args[0].value;
+        self.array_count(body, count);
+        if args.len() != 1 || args[0].spread {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!("`fill` takes 1 argument, and {} given", args.len()),
+                span,
+                "pass the initial element value, as in `new Array(n).fill(0)`".to_owned(),
+            ));
+            return Some(Type::Error);
+        }
+        let value = args[0].value;
+        let elem_ty = if new_type_args.len() > 1 {
+            self.value(body, value);
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::TypeArguments,
+                format!(
+                    "`new Array` takes at most 1 type argument, and {} given",
+                    new_type_args.len()
+                ),
+                self.tree.expr_span(*object),
+                "write the element type, as in `new Array<u8>(n).fill(0)`".to_owned(),
+            ));
+            return Some(Type::Error);
+        } else if let [elem_id] = new_type_args[..] {
+            let elem_span = self.tree.type_span(elem_id);
+            let element = match self.written_type(elem_id) {
+                Type::Void => self.no_value_type(elem_span),
+                ty => ty,
+            };
+            self.expect(body, value, element, |described| {
+                (span, format!("the array holds {described}"))
+            });
+            element
+        } else if let Some(element) = expected
+            .map(|ty| self.without_null(ty))
+            .and_then(|ty| self.element_of(ty))
+        {
+            self.expect(body, value, element, |described| {
+                (span, format!("the array holds {described}"))
+            });
+            element
+        } else {
+            self.value(body, value)
+        };
+        if self.cleanup_not_kept_in(
+            span,
+            elem_ty,
+            "an array filled with objects that have a cleanup",
+        ) {
+            return Some(Type::Error);
+        }
+        let array_ty = self.array_of(elem_ty);
+        self.exprs.insert(*object, array_ty);
+        self.array_makes
+            .insert(id, ArrayMake::Fill { count, value });
+        Some(array_ty)
+    }
+
+    pub(super) fn array_from_called(
+        &mut self,
+        body: &mut Body,
+        id: ExprId,
+        callee: ExprId,
+        type_args: &[TypeId],
+        args: &[Argument],
+        expected: Option<Type>,
+    ) -> Type {
+        let span = self.tree.expr_span(id);
+        if let Some(&first) = type_args.first() {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            return self.unbuilt(self.tree.type_span(first), "type arguments");
+        }
+        let [source, mapper] = args else {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!("`Array.from` takes 2 arguments, and {} given", args.len()),
+                span,
+                "pass `{ length: n }` or an array and a function".to_owned(),
+            ));
+            return Type::Error;
+        };
+        if source.spread || mapper.spread {
+            for argument in args {
+                self.value(body, argument.value);
+            }
+            return self.unbuilt(span, "spreading arguments into `Array.from`");
+        }
+        let length_expr = match self.tree.expr(source.value) {
+            Expr::Object(properties) if properties.len() == 1 => match &properties[0].node {
+                Property::Field {
+                    name: PropertyName::Name(field),
+                    value,
+                } if self.tree.text(field.symbol) == "length" => Some(*value),
+                Property::Shorthand { name, value } if self.tree.text(name.symbol) == "length" => {
+                    Some(*value)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let src_elem = if let Some(count) = length_expr {
+            self.array_count(body, count);
+            Type::Null
+        } else {
+            let found = self.value(body, source.value);
+            let resolved = self.resolve(found);
+            let src_span = self.tree.expr_span(source.value);
+            if let Type::View(_, ViewKind::Picks) = resolved {
+                return self.not_of_lazy_view(src_span, "elements for `Array.from`");
+            }
+            match self.elements_of(resolved) {
+                Some(elem) => elem,
+                None if resolved == Type::Error => Type::Error,
+                None => {
+                    let described = self.described(resolved);
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        format!(
+                            "`Array.from` expects `{{ length: n }}` or an array, and this is \
+                             {described}"
+                        ),
+                        src_span,
+                        format!("this is {described}"),
+                    ));
+                    return Type::Error;
+                }
+            }
+        };
+        let mapper_span = self.tree.expr_span(mapper.value);
+        let Some(function) = self.names.function_passed(self.tree, mapper.value) else {
+            self.value(body, mapper.value);
+            return self.unbuilt(
+                mapper_span,
+                "`Array.from` with a function that is not written in the call",
+            );
+        };
+        let written = self.tree.function(function);
+        if written.is_async {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidOperand,
+                "the function `Array.from` is passed cannot be `async`".to_owned(),
+                mapper_span,
+                "each element is built synchronously".to_owned(),
+            ));
+            return Type::Error;
+        }
+        let param_count = written.params.len();
+        if param_count > 2 {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::WrongArgumentCount,
+                format!(
+                    "the function `Array.from` is passed takes at most 2 parameters, and \
+                     {param_count} written"
+                ),
+                mapper_span,
+                "write `(_, i) => ...` or `(value, i) => ...`".to_owned(),
+            ));
+            return Type::Error;
+        }
+        if matches!(self.tree.expr(mapper.value), Expr::Function(_)) {
+            let contextual = match param_count {
+                0 => Vec::new(),
+                1 => vec![src_elem],
+                _ => vec![src_elem, Type::Number],
+            };
+            self.contextual.insert(function, contextual);
+            if let Some(wanted_elem) = expected
+                .map(|ty| self.without_null(ty))
+                .and_then(|ty| self.element_of(ty))
+            {
+                self.result_wanted(function, wanted_elem, span);
+            }
+            self.closure_checked(body, function);
+        }
+        let Some(param_types) = self.signature(function).params.clone() else {
+            return Type::Error;
+        };
+        if let Some(&first_ty) = param_types.first() {
+            let first_ty = self.resolve(first_ty);
+            let src_resolved = self.resolve(src_elem);
+            let ok = if length_expr.is_some() {
+                matches!(first_ty, Type::Null | Type::Optional(_) | Type::Error)
+            } else {
+                first_ty == Type::Error
+                    || src_resolved == Type::Error
+                    || src_resolved == first_ty
+                    || matches!(first_ty, Type::Optional(opt) if self.optionals.inner(opt) == src_resolved)
+            };
+            if !ok {
+                let got = self.described(first_ty);
+                let want = self.described(src_elem);
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!(
+                        "the first parameter of `Array.from` receives {want}, and this takes {got}"
+                    ),
+                    mapper_span,
+                    format!("takes {got}"),
+                ));
+            }
+        }
+        if let Some(&second_ty) = param_types.get(1) {
+            let second_ty = self.resolve(second_ty);
+            let ok = matches!(second_ty, Type::Number | Type::Integer(_) | Type::Error);
+            if !ok {
+                let got = self.described(second_ty);
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::TypeMismatch,
+                    format!(
+                        "the index parameter of `Array.from` is a number, and this takes {got}"
+                    ),
+                    mapper_span,
+                    format!("takes {got}"),
+                ));
+            }
+        }
+        let result = match self.result(function) {
+            Some(result) => self.decided_result(result, None),
+            None => self.result_type_needed(span, function),
+        };
+        let elem_ty = match self.resolve(result) {
+            Type::Void => self.no_value_type(span),
+            ty => ty,
+        };
+        self.effects.insert(
+            callee,
+            Effect {
+                runs_many: true,
+                ..Effect::default()
+            },
+        );
+        self.array_from_calls.push(function);
+        let make = match length_expr {
+            Some(count) => ArrayMake::FromLength { count, function },
+            None => ArrayMake::FromIterable {
+                source: source.value,
+                function,
+            },
+        };
+        self.array_makes.insert(id, make);
+        self.array_of(elem_ty)
+    }
+
+    pub(super) fn array_from_results_owned(&mut self) {
+        for index in 0..self.array_from_calls.len() {
+            let function = self.array_from_calls[index];
+            let Some(&Some(returned)) = self.borrowed_results.get(&function) else {
+                continue;
+            };
+            let span = self.tree.expr_span(returned);
+            let end = Span::new(span.end, span.end);
+            let copy = Edit {
+                span: end,
+                replacement: ".clone()".to_owned(),
+            };
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::MovedOutOfBorrow,
+                    "an array built by `Array.from` must own each element, and this is borrowed"
+                        .to_owned(),
+                    span,
+                    "borrowed here".to_owned(),
+                )
+                .with_help(
+                    "copy it with `.clone()` to put a value of its own in the array".to_owned(),
+                )
+                .with_fix("copy it with `.clone()`".to_owned(), vec![copy]),
+            );
+        }
     }
 }
