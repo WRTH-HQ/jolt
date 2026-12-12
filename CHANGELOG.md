@@ -3,6 +3,17 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.4
+
+Fixed-size inline arrays (`Array<T, N>` and `Array.fill(value)`) are now built.
+Programs can store fixed-length homogeneous arrays inline on the stack or
+inside structs with zero heap allocation, index them with runtime bounds
+checking, pass them directly as `View<T>`, take mutable views or raw pointers,
+iterate with `for...of`, and measure their exact byte size with `sizeOf`.
+
+feat:
+- add fixed-size Array<T, N> and Array.fill (9d5cb79)
+
 ## v0.6.3
 
 Layout attributes (`@layout("C")`, `@packed`, `@align(N)`) and compile-time
