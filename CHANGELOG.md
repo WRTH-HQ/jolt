@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.18
+
+The standard library now includes `std/path`, `std/process`, binary `Bytes`
+I/O, and directory operations. Programs can manipulate and normalize paths with
+`std/path` (`join`, `dirname`, `basename`, `ext`, `isAbsolute`, `normalize`),
+spawn child processes and inspect `cwd()` / `pid()` with `std/process` (`run`,
+`Command`, `Output`, `ProcessError`), read/write binary `Bytes` and manage
+directories in `std/fs` (`readBytes`, `writeBytes`, `readDir`, `createDir`,
+`removeFile`, `removeDir`, `isFile`, `isDir`), and send/receive binary `Bytes`
+over TCP via `TcpStream.readBytes` / `writeBytes` in `std/net`.
+
+feat:
+- add std/path, std/process, and binary fs/net operations (84e08c3)
+
 ## v0.6.17
 
 A Language Server (`jolt lsp`, crate `compiler/jolt_lsp`) and a zero-dependency
