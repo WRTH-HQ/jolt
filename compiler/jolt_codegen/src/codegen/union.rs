@@ -116,6 +116,45 @@ impl<'ctx> Generator<'ctx, '_> {
                     "is_instance",
                 )?
             }
+            Type::Optional(_) => {
+                let present = self.is_present(held, ty)?;
+                let inner_ty = self.inner(ty);
+                if inner_ty == asked {
+                    present
+                } else if matches!(inner_ty, Type::Union(_)) {
+                    let function = self.function();
+                    let entry = self.builder.get_insert_block().expect("inside a function");
+                    let check = self
+                        .context
+                        .append_basic_block(function, "is_instance_check");
+                    let done = self
+                        .context
+                        .append_basic_block(function, "is_instance_done");
+                    self.builder
+                        .build_conditional_branch(present, check, done)?;
+
+                    self.builder.position_at_end(check);
+                    let inner = self.unwrapped(held, ty)?;
+                    let tag = self.held_tag(inner)?;
+                    let matched = self.builder.build_int_compare(
+                        IntPredicate::EQ,
+                        tag,
+                        self.tag(inner_ty, asked),
+                        "is_instance",
+                    )?;
+                    let check_end = self.builder.get_insert_block().expect("inside a function");
+                    self.builder.build_unconditional_branch(done)?;
+
+                    self.builder.position_at_end(done);
+                    let bool_ty = self.context.bool_type();
+                    let phi = self.builder.build_phi(bool_ty, "is_instance")?;
+                    let false_val = bool_ty.const_zero();
+                    phi.add_incoming(&[(&false_val, entry), (&matched, check_end)]);
+                    phi.as_basic_value().into_int_value()
+                } else {
+                    self.context.bool_type().const_zero()
+                }
+            }
             // The checker has shown which class the object is of.
             _ => self
                 .context

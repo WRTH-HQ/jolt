@@ -742,7 +742,7 @@ impl Checker<'_> {
                         };
                         let shows = Shows::IsNot(asked);
                         Shown {
-                            when_true: vec![is],
+                            when_true: vec![Fact::not_null(path.clone()), is],
                             when_false: vec![Fact { path, shows }],
                             checked: Vec::new(),
                         }

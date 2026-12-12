@@ -1665,11 +1665,18 @@ impl Checker<'_> {
                 name,
                 optional: true,
             } => self.optional_method_chain(body, id, callee, (*object, *name), args, used),
-            // A call of a function held in an expression: call result, array element, or `!`.
+            // A call of a function held in an expression: call result, array element, `!`,
+            // inline function literal, ternary, or `??`.
             Expr::Call { .. }
             | Expr::Index { .. }
             | Expr::Postfix {
                 op: PostfixOp::NonNull,
+                ..
+            }
+            | Expr::Function(_)
+            | Expr::Conditional { .. }
+            | Expr::Binary {
+                op: BinaryOp::NullishOr,
                 ..
             } => {
                 let held = self.value(body, callee);

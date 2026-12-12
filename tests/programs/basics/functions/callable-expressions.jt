@@ -1,0 +1,26 @@
+// basics #functions: inline function expressions, ternaries, and nullish fallbacks can be called directly
+function double(n: number): number {
+  return n * 2;
+}
+
+function square(n: number): number {
+  return n * n;
+}
+
+function pick(useSquare: boolean, x: number): number {
+  return (useSquare ? square : double)(x);
+}
+
+function callOrDefault(fn: ((n: number) => number)?, x: number): number {
+  return (fn ?? double)(x);
+}
+
+function main() {
+  const a = ((x: number) => x + 1)(41);
+  // prints: 42
+  console.log(a);
+  // prints: 10 25
+  console.log(pick(false, 5), pick(true, 5));
+  // prints: 14 49
+  console.log(callOrDefault(null, 7), callOrDefault(square, 7));
+}

@@ -1,0 +1,20 @@
+// concurrency #starting-tasks: function values and closures can be passed directly to unawaited async tasks
+import { sleep } from "std/time";
+
+async function applyLater(x: number, fn: (n: number) => number): Promise<number> {
+  await sleep(1);
+  return fn(x);
+}
+
+function triple(n: number): number {
+  return n * 3;
+}
+
+async function main() {
+  const offset = 10;
+  const p1 = applyLater(4, triple);
+  const p2 = applyLater(5, (n) => n + offset);
+  const results = await Promise.all([p1, p2]);
+  // prints: 12 15
+  console.log(results[0], results[1]);
+}

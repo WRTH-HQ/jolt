@@ -31,6 +31,7 @@ mod string;
 mod string_method;
 mod task;
 mod test;
+mod tls;
 
 pub use array::{
     jolt_array_elements, jolt_array_emptied, jolt_array_grow, jolt_array_grow_front,
@@ -147,3 +148,4 @@ pub use task::{
     jolt_time_now_ms, jolt_time_sleep,
 };
 pub use test::{jolt_test_end, jolt_test_fail, jolt_test_start};
+pub use tls::{jolt_tls_close, jolt_tls_exchange_async, jolt_tls_ok, jolt_tls_payload};

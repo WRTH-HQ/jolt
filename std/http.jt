@@ -1,7 +1,17 @@
-// `std/http`: non-blocking async HTTP/1.1 client (`fetch`) and server (`serve`).
+// `std/http`: non-blocking async HTTP/1.1 client (`fetch`, HTTP & HTTPS) and server (`serve`).
 
 import { NetError, TcpListener, TcpStream } from "std/net";
 import { AbortController, AbortSignal } from "std/time";
+
+declare function jolt_tls_exchange_async(
+  host: string,
+  port: number,
+  request: string,
+  verifyCert: boolean,
+): Promise<usize>;
+declare function jolt_tls_ok(handle: usize): boolean;
+declare function jolt_tls_payload(handle: usize): string;
+declare function jolt_tls_close(handle: usize): void;
 
 export class HttpError {
   constructor(
@@ -59,6 +69,7 @@ export type FetchOptions = {
   method: string?;
   headers: Map<string, string>?;
   body: string?;
+  insecure: boolean?;
 };
 
 export type ServeOptions = {
@@ -67,6 +78,7 @@ export type ServeOptions = {
 };
 
 type ParsedUrl = {
+  tls: boolean;
   host: string;
   port: number;
   hostHeader: string;
@@ -74,11 +86,19 @@ type ParsedUrl = {
 };
 
 function parseHttpUrl(url: string): Result<ParsedUrl, HttpError> {
-  if (!url.startsWith("http://")) {
-    return Err(new HttpError("invalid-url", "URL must start with `http://`"));
+  let tls = false;
+  let prefixLen = 0;
+  if (url.startsWith("http://")) {
+    tls = false;
+    prefixLen = 7;
+  } else if (url.startsWith("https://")) {
+    tls = true;
+    prefixLen = 8;
+  } else {
+    return Err(new HttpError("invalid-url", "URL must start with `http://` or `https://`"));
   }
   let pos = url.start;
-  for (let i = 0; i < 7; i += 1) {
+  for (let i = 0; i < prefixLen; i += 1) {
     pos = url.next(pos);
   }
   const rest = url.slice(pos);
@@ -97,7 +117,7 @@ function parseHttpUrl(url: string): Result<ParsedUrl, HttpError> {
   }
   const colon = authority.indexOf(":");
   let host = authority;
-  let port = 80;
+  let port = tls ? 443 : 80;
   if (colon !== null) {
     host = authority.slice(authority.start, colon);
     const portStr = authority.slice(authority.next(colon));
@@ -110,7 +130,7 @@ function parseHttpUrl(url: string): Result<ParsedUrl, HttpError> {
   if (host.byteLength === 0) {
     return Err(new HttpError("invalid-url", "URL is missing a host"));
   }
-  return Ok({ host, port, hostHeader: authority, target });
+  return Ok({ tls, host, port, hostHeader: authority, target });
 }
 
 function statusReason(status: number): string {
@@ -300,6 +320,23 @@ async function readHttpMessage(
   return Ok({ head, body });
 }
 
+function parseResponseMessage(head: string, body: string): Result<Response, HttpError> {
+  const lines = head.split("\r\n");
+  if (lines.length === 0) {
+    return Err(new HttpError("protocol", "empty HTTP response"));
+  }
+  const statusParts = lines[0].split(" ");
+  if (statusParts.length < 2) {
+    return Err(new HttpError("protocol", "malformed HTTP status line"));
+  }
+  const parsedStatus = u32.parse(statusParts[1], 10);
+  if (parsedStatus === null) {
+    return Err(new HttpError("protocol", "invalid HTTP status code"));
+  }
+  const headers = parseHeaders(lines, 1);
+  return Ok(new Response(parsedStatus as number, headers, body));
+}
+
 export async function fetch(
   url: string,
   options: FetchOptions? = null,
@@ -307,10 +344,7 @@ export async function fetch(
   const parsed = try parseHttpUrl(url);
   const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
   const body = options !== null && options.body !== null ? options.body : "";
-
-  const stream = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
-    return Err(new HttpError("network", err.message));
-  };
+  const verifyCert = !(options !== null && options.insecure === true);
 
   let raw = method + " " + parsed.target + " HTTP/1.1\r\n";
   raw = raw + "Host: " + parsed.hostHeader + "\r\n";
@@ -325,26 +359,40 @@ export async function fetch(
   }
   raw = raw + "\r\n" + body;
 
+  if (parsed.tls) {
+    const handle = await jolt_tls_exchange_async(parsed.host, parsed.port, raw, verifyCert);
+    const ok = jolt_tls_ok(handle);
+    const payload = jolt_tls_payload(handle);
+    jolt_tls_close(handle);
+    if (!ok) {
+      return Err(new HttpError("network", payload));
+    }
+    const sep = payload.indexOf("\r\n\r\n");
+    if (sep === null) {
+      return Err(new HttpError("protocol", "malformed HTTPS response"));
+    }
+    const head = payload.slice(payload.start, sep);
+    const bodyPos = payload.next(payload.next(payload.next(payload.next(sep))));
+    let resBody = payload.slice(bodyPos);
+    const headers = parseHeaders(head.split("\r\n"), 1);
+    const transferEnc = headers.get("transfer-encoding");
+    if (transferEnc !== null && transferEnc.toLowerCase().includes("chunked")) {
+      resBody = decodeChunked(resBody);
+    }
+    return parseResponseMessage(head, resBody);
+  }
+
+  const stream = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+    return Err(new HttpError("network", err.message));
+  };
+
   const sent = await writeAll(stream, raw);
   if (!sent.ok) {
     return Err(new HttpError("network", sent.error.message));
   }
 
   const msg = try await readHttpMessage(stream, true);
-  const lines = msg.head.split("\r\n");
-  if (lines.length === 0) {
-    return Err(new HttpError("protocol", "empty HTTP response"));
-  }
-  const statusParts = lines[0].split(" ");
-  if (statusParts.length < 2) {
-    return Err(new HttpError("protocol", "malformed HTTP status line"));
-  }
-  const parsedStatus = u32.parse(statusParts[1], 10);
-  if (parsedStatus === null) {
-    return Err(new HttpError("protocol", "invalid HTTP status code"));
-  }
-  const headers = parseHeaders(lines, 1);
-  return Ok(new Response(parsedStatus as number, headers, msg.body));
+  return parseResponseMessage(msg.head, msg.body);
 }
 
 function parseRequest(head: string, body: string): Request? {
@@ -393,11 +441,10 @@ function formatResponse(res: Response): string {
   return out;
 }
 
-class HttpHandler {
-  constructor(public handle: (req: Request) => Response) {}
-}
-
-async function handleConnection(conn: TcpStream, handler: HttpHandler): Promise<void> {
+async function handleConnection(
+  conn: TcpStream,
+  handler: (req: Request) => Response,
+): Promise<void> {
   const msgRes = await readHttpMessage(conn, false);
   if (!msgRes.ok) {
     return;
@@ -407,7 +454,7 @@ async function handleConnection(conn: TcpStream, handler: HttpHandler): Promise<
     const _ = await writeAll(conn, formatResponse(Response.text("Bad Request", 400)));
     return;
   }
-  const res = handler.handle(req);
+  const res = handler(req);
   const _ = await writeAll(conn, formatResponse(res));
 }
 
@@ -426,7 +473,7 @@ async function waitStop(signal: AbortSignal): Promise<TcpStream?> {
 async function runServer(
   listener: TcpListener,
   signal: AbortSignal,
-  handler: HttpHandler,
+  handler: (req: Request) => Response,
 ): Promise<void> {
   const group = new TaskGroup();
   while (!signal.aborted) {
@@ -475,6 +522,6 @@ export async function serve(
   const boundPort = listener.localPort();
   const stopper = new AbortController();
   const signal = stopper.signal;
-  const loopTask = runServer(listener, signal, new HttpHandler(handler));
+  const loopTask = runServer(listener, signal, handler);
   return Ok(new HttpServer(boundPort, stopper, loopTask));
 }

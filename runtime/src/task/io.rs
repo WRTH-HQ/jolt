@@ -46,6 +46,7 @@ pub(crate) enum IoCleanup {
     Bytes,
     ListenerHandle,
     StreamHandle,
+    TlsHandle,
 }
 
 enum IoKind {
@@ -400,6 +401,10 @@ unsafe fn drop_unconsumed_value(cleanup: IoCleanup, value: *mut u8) {
             IoCleanup::StreamHandle => {
                 let handle = value.cast::<usize>().read();
                 crate::net::jolt_net_stream_close(handle);
+            }
+            IoCleanup::TlsHandle => {
+                let handle = value.cast::<usize>().read();
+                crate::tls::jolt_tls_close(handle);
             }
         }
     }

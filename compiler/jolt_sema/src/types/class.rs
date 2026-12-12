@@ -1021,17 +1021,17 @@ impl Checker<'_> {
             None => Type::Error,
         };
         let found = self.resolve(found);
-        let holds = match found {
-            Type::Union(union) => self.unions.members(union).contains(&asked),
-            _ => found == asked,
-        };
         if asked == Type::Error || found == Type::Error {
             return Type::Boolean;
         }
-        if let Type::Optional(_) = found {
-            let span = self.tree.expr_span(value);
-            return self.unbuilt(span, "`instanceof` on a value that may be `null`");
-        }
+        let inner = match found {
+            Type::Optional(opt) => self.resolve(self.optionals.inner(opt)),
+            other => other,
+        };
+        let holds = match inner {
+            Type::Union(union) => self.unions.members(union).contains(&asked),
+            _ => inner == asked,
+        };
         if !holds {
             let (found, asked) = (self.described(found), self.described(asked));
             self.diagnostics.push(Diagnostic::new(

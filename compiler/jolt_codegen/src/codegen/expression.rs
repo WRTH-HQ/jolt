@@ -1181,6 +1181,12 @@ impl<'ctx> Generator<'ctx, '_> {
             | Expr::Postfix {
                 op: PostfixOp::NonNull,
                 ..
+            }
+            | Expr::Function(_)
+            | Expr::Conditional { .. }
+            | Expr::Binary {
+                op: BinaryOp::NullishOr,
+                ..
             } if matches!(self.types.of(callee), Type::Function(_)) => {
                 self.call_returned(callee, args)
             }
@@ -1359,7 +1365,9 @@ impl<'ctx> Generator<'ctx, '_> {
             .params
             .last()
             .is_some_and(|param| param.rest);
-        let (mut values, mut lent) = self.arguments_for(Some(function), &params, args, has_rest)?;
+        let task_keeps = self.tree.function(function).is_async && owns;
+        let (mut values, mut lent) =
+            self.arguments_for(Some(function), &params, args, has_rest, task_keeps)?;
         if let Some((place, receiver, on)) = receiver {
             values.push(place.into());
             lent.push((params.len(), receiver, on));
@@ -1486,7 +1494,7 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     pub(super) fn arguments(&mut self, params: &[Type], args: &[Argument]) -> Built<Passed<'ctx>> {
-        self.arguments_for(None, params, args, false)
+        self.arguments_for(None, params, args, false, false)
     }
 
     pub(super) fn arguments_for(
@@ -1495,6 +1503,7 @@ impl<'ctx> Generator<'ctx, '_> {
         params: &[Type],
         args: &[Argument],
         has_rest: bool,
+        task_keeps: bool,
     ) -> Built<Passed<'ctx>> {
         let mut values = Vec::new();
         let mut lent = Vec::new();
@@ -1511,6 +1520,7 @@ impl<'ctx> Generator<'ctx, '_> {
                     index,
                     ty,
                     argument.value,
+                    task_keeps,
                 )?;
             }
             return Ok((values, lent));
@@ -1543,6 +1553,7 @@ impl<'ctx> Generator<'ctx, '_> {
                         slot,
                         params[slot],
                         argument.value,
+                        task_keeps,
                     )?;
                     slot += 1;
                 } else if let Some((rest_place, rest_ty)) = rest {
@@ -1606,6 +1617,7 @@ impl<'ctx> Generator<'ctx, '_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_direct_argument(
         &mut self,
         callee: Option<FunctionId>,
@@ -1614,9 +1626,10 @@ impl<'ctx> Generator<'ctx, '_> {
         index: usize,
         ty: Type,
         value_id: ExprId,
+        task_keeps: bool,
     ) -> Built<()> {
         let passed = self.names.function_passed(self.tree, value_id);
-        let keeps = callee.is_some_and(|f| self.ownership.keeps(f, index));
+        let keeps = task_keeps || callee.is_some_and(|f| self.ownership.keeps(f, index));
         if let (Type::Function(callable), Some(passed)) = (ty, passed) {
             let function = if keeps {
                 self.kept_function(passed, callable)?

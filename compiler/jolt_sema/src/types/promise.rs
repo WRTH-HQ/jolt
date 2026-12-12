@@ -289,14 +289,8 @@ impl Checker<'_> {
         if !self.tree.function(function).is_async || self.awaited_calls.contains(&id) {
             return;
         }
-        for (argument, &param) in args.iter().zip(params) {
+        for (argument, &_param) in args.iter().zip(params) {
             let span = self.tree.expr_span(argument.value);
-            if let Type::Function(_) = self.resolve(param) {
-                self.unbuilt(
-                    span,
-                    "passing a function to a task that no `await` waits for",
-                );
-            }
             let passed = self.exprs.get(&argument.value).copied();
             if let Some(Type::View(..)) = passed.map(|passed| self.resolve(passed)) {
                 self.view_kept_by_task(span, self.tree.expr_span(callee));

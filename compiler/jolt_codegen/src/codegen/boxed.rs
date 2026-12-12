@@ -526,7 +526,7 @@ impl<'ctx> Generator<'ctx, '_> {
             .params
             .last()
             .is_some_and(|p| p.rest);
-        let (mut values, lent) = self.arguments_for(None, &params, args, has_rest)?;
+        let (mut values, lent) = self.arguments_for(None, &params, args, has_rest, false)?;
 
         let fat = self
             .builder

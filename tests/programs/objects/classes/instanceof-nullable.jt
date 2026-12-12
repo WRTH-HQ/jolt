@@ -1,0 +1,32 @@
+// objects #classes: `instanceof` works on nullable class and union values with narrowing
+class Dog {
+  constructor(public name: string) {}
+}
+
+class Cat {
+  constructor(public lives: number) {}
+}
+
+function describeDog(maybe: Dog?): string {
+  if (maybe instanceof Dog) {
+    return "dog:" + maybe.name;
+  }
+  return "none";
+}
+
+function describePet(pet: (Dog | Cat)?): string {
+  if (pet instanceof Dog) {
+    return "dog:" + pet.name;
+  }
+  if (pet instanceof Cat) {
+    return "cat:" + `${pet.lives}`;
+  }
+  return "empty";
+}
+
+function main() {
+  // prints: none dog:Rex
+  console.log(describeDog(null), describeDog(new Dog("Rex")));
+  // prints: empty dog:Max cat:9
+  console.log(describePet(null), describePet(new Dog("Max")), describePet(new Cat(9)));
+}
