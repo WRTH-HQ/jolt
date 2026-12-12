@@ -4,6 +4,7 @@ members = [
     "compiler/jolt_syntax",
     "compiler/jolt_fmt",
     "compiler/jolt_sema",
+    "compiler/jolt_lsp",
     "compiler/jolt_codegen",
     "compiler/jolt_cli",
     "runtime",

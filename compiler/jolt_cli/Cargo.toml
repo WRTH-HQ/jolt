@@ -9,5 +9,6 @@ publish = false
 [dependencies]
 jolt_codegen = { path = "../jolt_codegen" }
 jolt_fmt = { path = "../jolt_fmt" }
+jolt_lsp = { path = "../jolt_lsp" }
 jolt_sema = { path = "../jolt_sema" }
 jolt_syntax = { path = "../jolt_syntax" }

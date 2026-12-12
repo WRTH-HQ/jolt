@@ -457,6 +457,140 @@ impl Types {
         self.exprs.get(&expr).copied().unwrap_or(Type::Error)
     }
 
+    pub fn expr_types(&self) -> impl Iterator<Item = (ExprId, Type)> + '_ {
+        self.exprs.iter().map(|(&id, &ty)| (id, ty))
+    }
+
+    /// Formats `ty` in Jolt surface syntax for editor hover and completions.
+    pub fn format_type(&self, tree: &Tree, ty: Type) -> String {
+        self.format_type_depth(tree, ty, 0)
+    }
+
+    fn format_type_depth(&self, tree: &Tree, ty: Type, depth: usize) -> String {
+        if depth > 6 {
+            return "...".to_owned();
+        }
+        if let Some(outcome) = self.outcomes.of(ty) {
+            return format!(
+                "Result<{}, {}>",
+                self.format_type_depth(tree, outcome.value, depth + 1),
+                self.format_type_depth(tree, outcome.error, depth + 1),
+            );
+        }
+        match ty {
+            Type::Number | Type::Undecided(_) => "number".to_owned(),
+            Type::F32 => "f32".to_owned(),
+            Type::Integer(int) => int.name().to_owned(),
+            Type::Boolean => "boolean".to_owned(),
+            Type::String => "string".to_owned(),
+            Type::StringPos => "StringPos".to_owned(),
+            Type::Null => "null".to_owned(),
+            Type::Void => "void".to_owned(),
+            Type::Error => "unknown".to_owned(),
+            Type::TaskGroup => "TaskGroup".to_owned(),
+            Type::Optional(opt) => {
+                format!(
+                    "{}?",
+                    self.format_type_depth(tree, self.inner(opt), depth + 1)
+                )
+            }
+            Type::Array(arr) => {
+                format!(
+                    "{}[]",
+                    self.format_type_depth(tree, self.element(arr), depth + 1)
+                )
+            }
+            Type::FixedArray(fixed) => format!(
+                "Array<{}, {}>",
+                self.format_type_depth(tree, self.fixed_element(fixed), depth + 1),
+                self.fixed_length(fixed),
+            ),
+            Type::View(arr, kind) => {
+                let inner = self.format_type_depth(tree, self.element(arr), depth + 1);
+                match kind {
+                    ViewKind::Writes => format!("mut View<{inner}>"),
+                    ViewKind::Reads | ViewKind::Picks => format!("View<{inner}>"),
+                }
+            }
+            Type::Promise(promise) => format!(
+                "Promise<{}>",
+                self.format_type_depth(tree, self.awaited(promise), depth + 1)
+            ),
+            Type::Channel(ch) => format!(
+                "Channel<{}>",
+                self.format_type_depth(tree, self.sent(ch), depth + 1)
+            ),
+            Type::Shared(sh) => format!(
+                "Shared<{}>",
+                self.format_type_depth(tree, self.shared(sh), depth + 1)
+            ),
+            Type::Weak(sh) => format!(
+                "Weak<{}>",
+                self.format_type_depth(tree, self.shared(sh), depth + 1)
+            ),
+            Type::Pointer(ptr) => format!(
+                "Pointer<{}>",
+                self.format_type_depth(tree, self.pointee(ptr), depth + 1)
+            ),
+            Type::Atomic(atom) => format!(
+                "Atomic<{}>",
+                self.format_type_depth(tree, self.atomic_inner(atom), depth + 1)
+            ),
+            Type::StringSet(set) => {
+                let strings = self.set_strings();
+                self.string_set_members(set)
+                    .iter()
+                    .map(|&n| format!("\"{}\"", strings[n as usize]))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            }
+            Type::Enum(kind) => tree.text(self.enums.name(kind)).to_owned(),
+            Type::Union(union) => self
+                .members(union)
+                .iter()
+                .map(|&m| self.format_type_depth(tree, m, depth + 1))
+                .collect::<Vec<_>>()
+                .join(" | "),
+            Type::Function(callable) => {
+                let sig = self.callable(callable);
+                let params: Vec<String> = sig
+                    .params
+                    .iter()
+                    .map(|&p| self.format_type_depth(tree, p, depth + 1))
+                    .collect();
+                let ret = self.format_type_depth(tree, sig.result, depth + 1);
+                format!("({}) => {ret}", params.join(", "))
+            }
+            Type::Object(obj) => {
+                if let Some(name) = self.class_name(obj) {
+                    return tree.text(name).to_owned();
+                }
+                if let Some(name) = self.objects.name(obj) {
+                    return tree.text(name).to_owned();
+                }
+                let fields = self.fields(obj);
+                if self.is_tuple(obj) {
+                    let parts: Vec<String> = fields
+                        .iter()
+                        .map(|f| self.format_type_depth(tree, f.ty, depth + 1))
+                        .collect();
+                    return format!("[{}]", parts.join(", "));
+                }
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|f| {
+                        format!(
+                            "{}: {}",
+                            tree.text(f.name),
+                            self.format_type_depth(tree, f.ty, depth + 1)
+                        )
+                    })
+                    .collect();
+                format!("{{ {} }}", parts.join("; "))
+            }
+        }
+    }
+
     /// The type the value of an expression has where it is used. It
     /// differs from [`Types::of`] where an integer is used as a `number` or
     /// as a larger integer.

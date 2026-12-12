@@ -149,6 +149,7 @@ compiler/          Modular compiler crates
   jolt_syntax/     Lexer, parser, AST, spans, diagnostics, modules, jolt.json
   jolt_fmt/        Code formatter (`jolt fmt`)
   jolt_sema/       Names, control flow, types, ownership, const eval, freestanding
+  jolt_lsp/        Language Server (`jolt lsp`, zero LLVM dependency)
   jolt_codegen/    LLVM 18 backend, runtime embedding, and linking
   jolt_cli/        The `jolt` CLI binary and Rust integration tests
 runtime/           Native C-ABI static runtime library (`libjolt_runtime.a`)

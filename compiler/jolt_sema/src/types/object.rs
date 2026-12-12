@@ -228,6 +228,10 @@ impl Objects {
         object
     }
 
+    pub(super) fn name(&self, object: Object) -> Option<Symbol> {
+        self.shapes[object.index()].name
+    }
+
     pub(super) fn fields(&self, object: Object) -> &[Field] {
         &self.shapes[object.index()].fields
     }

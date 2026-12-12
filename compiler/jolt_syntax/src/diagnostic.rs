@@ -223,6 +223,18 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn help_text(&self) -> Option<&str> {
+        self.help.as_ref().map(|h| h.text.as_str())
+    }
+
+    pub fn file(&self) -> Option<&SourceFile> {
+        self.file.as_deref()
+    }
+
     /// This diagnostic for a reader who has the text up to `end` alone:
     /// without the places it shows after that, and at `end` itself when
     /// it reports one of them.

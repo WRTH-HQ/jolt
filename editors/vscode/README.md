@@ -1,15 +1,15 @@
-# Jolt for VS Code
+# Jolt for Visual Studio Code
 
-Syntax highlighting for `.jt` files. It is not published yet. To use it,
-link this folder into the VS Code extensions folder and restart VS Code:
+Syntax highlighting and Language Server (`jolt lsp`) support for `.jt` files:
 
-```bash
-ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/jolt
-```
+- Live syntax, type, ownership, and freestanding diagnostics
+- Hover type & function signature inspection
+- Go to definition (same file and across local imports)
+- Document formatting (`jolt fmt`)
+- Completions (`std/*` imports, object/class fields & methods, locals, keywords)
 
-The grammar is a TextMate grammar,
-[`syntaxes/jolt.tmLanguage.json`](syntaxes/jolt.tmLanguage.json), so any
-editor that reads TextMate grammars can use the same file.
+## Setup
 
-It colours by pattern and does not know what a name refers to. In
-`Map<string, User>` the `<` and `>` are coloured as operators.
+1. Build `jolt` and ensure it is on your `PATH` (or set `"jolt.server.path"` in VS Code Settings to the full path of the `jolt` binary).
+2. Symlink or copy `editors/vscode` into `~/.vscode/extensions/jolt` (no `npm install` or build step required).
+3. Reload VS Code and open any `.jt` file.

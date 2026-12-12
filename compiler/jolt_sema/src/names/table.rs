@@ -315,6 +315,21 @@ impl Names {
         self.uses.get(&expr).copied()
     }
 
+    pub fn expr_uses(&self) -> impl Iterator<Item = (ExprId, Definition)> + '_ {
+        self.uses.iter().map(|(&id, &def)| (id, def))
+    }
+
+    pub fn type_uses(&self) -> impl Iterator<Item = (TypeId, TypeDefinition)> + '_ {
+        self.type_uses.iter().map(|(&id, &def)| (id, def))
+    }
+
+    pub fn variables(&self) -> impl Iterator<Item = (VariableId, Variable)> + '_ {
+        self.variables
+            .iter()
+            .enumerate()
+            .map(|(i, &var)| (VariableId(i as u32), var))
+    }
+
     /// What the name written as `ty` refers to, under the same terms as
     /// [`Names::definition`], including namespace-qualified types such as
     /// `fs.File`.

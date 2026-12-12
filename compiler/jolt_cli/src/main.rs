@@ -20,6 +20,7 @@ usage: jolt run [--runtime none] [<file>] [argument]...
                                               report the errors in each file
        jolt fmt <file>...                     rewrite each file in the standard layout
        jolt fmt --check <file>...             list the files that `jolt fmt` would change
+       jolt lsp                               start the Language Server on stdio
        jolt --version                         print the version";
 
 fn main() -> ExitCode {
@@ -36,6 +37,10 @@ fn main() -> ExitCode {
         ["check", rest @ ..] => check_command(rest),
         ["fmt", "--check", paths @ ..] if !paths.is_empty() => format_files(paths, false),
         ["fmt", paths @ ..] if !paths.is_empty() => format_files(paths, true),
+        ["lsp"] => {
+            jolt_lsp::run();
+            ExitCode::SUCCESS
+        }
         _ => usage(),
     }
 }
