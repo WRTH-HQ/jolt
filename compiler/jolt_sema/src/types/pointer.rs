@@ -167,6 +167,108 @@ impl Checker<'_> {
         self.extern_functions.insert(function);
     }
 
+    pub(super) fn exported_extern_function(
+        &mut self,
+        stmt: StmtId,
+        item: &Item,
+        function: FunctionId,
+    ) {
+        let stmt_span = self.tree.stmt_span(stmt);
+        let mut is_extern_c = false;
+        for attribute in &item.attributes {
+            let attr_name = self.tree.text(attribute.name.symbol);
+            if attr_name != "extern" {
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::InvalidAttribute,
+                    format!("`@{attr_name}` cannot be used on a function"),
+                    attribute.name.span,
+                    "expected `@extern(\"C\")`".to_owned(),
+                ));
+                continue;
+            }
+            let valid_abi = matches!(
+                attribute.args.as_slice(),
+                [arg] if matches!(self.tree.expr(arg.value), Expr::String(sym) if self.tree.text(*sym).trim_matches(|c| c == '"' || c == '\'') == "C")
+            );
+            if !valid_abi {
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::InvalidAttribute,
+                    "`@extern` requires `\"C\"`".to_owned(),
+                    attribute.name.span,
+                    "write `@extern(\"C\")`".to_owned(),
+                ));
+                continue;
+            }
+            is_extern_c = true;
+        }
+        if !is_extern_c {
+            return;
+        }
+        let info = self.tree.function(function);
+        if info.is_async || !info.type_params.is_empty() {
+            self.diagnostics.push(Diagnostic::new(
+                ErrorName::InvalidExtern,
+                "an `@extern(\"C\")` function cannot be `async` or generic".to_owned(),
+                stmt_span,
+                "not callable with the C ABI".to_owned(),
+            ));
+            return;
+        }
+        let signature = self.signature(function).clone();
+        let result = signature.known_result().unwrap_or(Type::Void);
+        let params = signature.params.unwrap_or_default();
+        let written_params = self.tree.function(function).params.clone();
+        let mut valid = true;
+        for (param_ty, written) in params.iter().zip(&written_params) {
+            if !self.is_c_abi_type(*param_ty, false) {
+                valid = false;
+                let described = self.described(*param_ty);
+                let span = written
+                    .ty
+                    .map(|ty| self.tree.type_span(ty))
+                    .unwrap_or_else(|| self.tree.pattern_span(written.pattern));
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorName::InvalidExtern,
+                        format!("an `@extern(\"C\")` parameter cannot be {described}"),
+                        span,
+                        "not a C-compatible type".to_owned(),
+                    )
+                    .with_help(
+                        "use numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, or plain structs"
+                            .to_owned(),
+                    ),
+                );
+            }
+        }
+        if !self.is_c_abi_type(result, true) {
+            valid = false;
+            let described = self.described(result);
+            let span = self
+                .tree
+                .function(function)
+                .result
+                .as_ref()
+                .map(|r| self.tree.type_span(r.ty))
+                .unwrap_or(stmt_span);
+            self.diagnostics.push(
+                Diagnostic::new(
+                    ErrorName::InvalidExtern,
+                    format!("an `@extern(\"C\")` function cannot return {described}"),
+                    span,
+                    "not a C-compatible return type".to_owned(),
+                )
+                .with_help(
+                    "use `void`, numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, or plain structs"
+                        .to_owned(),
+                ),
+            );
+        }
+        if valid {
+            self.exported_extern_functions.insert(function);
+        }
+    }
+
     fn is_c_abi_type(&self, ty: Type, allow_void: bool) -> bool {
         let mut seen = std::collections::HashSet::new();
         self.is_c_abi_type_seen(ty, allow_void, &mut seen)
@@ -217,57 +319,141 @@ impl Checker<'_> {
         body: &mut Body,
         id: ExprId,
         name: Name,
+        type_args: &[TypeId],
         args: &[Argument],
     ) -> Type {
         let text = self.tree.text(name.symbol);
-        if text != "of" {
-            for argument in args {
-                self.value(body, argument.value);
+        let span = self.tree.expr_span(id);
+        match text {
+            "of" => {
+                if args.len() != 1 || args[0].spread {
+                    for argument in args {
+                        self.value(body, argument.value);
+                    }
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::WrongArgumentCount,
+                        format!("`Pointer.of` takes 1 argument, and {} given", args.len()),
+                        span,
+                        "pass a variable, field, or element".to_owned(),
+                    ));
+                    return Type::Error;
+                }
+                let target = args[0].value;
+                let ty = self.value(body, target);
+                if ty == Type::Error {
+                    return Type::Error;
+                }
+                if !self.is_place(target) && self.borrowed_call_in(target).is_none() {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        "`Pointer.of` needs a variable, field, or element in memory".to_owned(),
+                        self.tree.expr_span(target),
+                        "this value has no address of its own".to_owned(),
+                    ));
+                    return Type::Error;
+                }
+                if self.is_packed_field(target) {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        "cannot take a `Pointer` to a field of a `@packed` type".to_owned(),
+                        self.tree.expr_span(target),
+                        "a `@packed` field may be unaligned".to_owned(),
+                    ));
+                    return Type::Error;
+                }
+                self.pointer_of(ty)
             }
-            self.diagnostics.push(Diagnostic::new(
-                ErrorName::UnknownMember,
-                format!("`Pointer` has no `{text}`"),
-                name.span,
-                "use `Pointer.of(value)` to take a pointer to a variable or field".to_owned(),
-            ));
-            return Type::Error;
-        }
-        if args.len() != 1 || args[0].spread {
-            for argument in args {
-                self.value(body, argument.value);
+            "null" => {
+                self.library_arguments(body, id, name, &[], 0, args);
+                let [target] = type_args else {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::TypeArguments,
+                        format!(
+                            "`Pointer.null` takes 1 type argument, and {} given",
+                            type_args.len()
+                        ),
+                        span,
+                        "write the target type, as in `Pointer.null<u8>()`".to_owned(),
+                    ));
+                    return Type::Error;
+                };
+                let inner = match self.written_type(*target) {
+                    Type::Void => self.no_value_type(self.tree.type_span(*target)),
+                    ty => ty,
+                };
+                self.pointer_of(inner)
             }
-            self.diagnostics.push(Diagnostic::new(
-                ErrorName::WrongArgumentCount,
-                format!("`Pointer.of` takes 1 argument, and {} given", args.len()),
-                self.tree.expr_span(id),
-                "pass a variable, field, or element".to_owned(),
-            ));
-            return Type::Error;
+            "fromAddress" => {
+                self.require_unsafe(body, span, "creating a `Pointer` from an integer address");
+                self.library_arguments(body, id, name, &[Type::Integer(Integer::Usize)], 0, args);
+                let [target] = type_args else {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::TypeArguments,
+                        format!(
+                            "`Pointer.fromAddress` takes 1 type argument, and {} given",
+                            type_args.len()
+                        ),
+                        span,
+                        "write the target type, as in `Pointer.fromAddress<u8>(addr)`".to_owned(),
+                    ));
+                    return Type::Error;
+                };
+                let inner = match self.written_type(*target) {
+                    Type::Void => self.no_value_type(self.tree.type_span(*target)),
+                    ty => ty,
+                };
+                self.pointer_of(inner)
+            }
+            "fnOf" => {
+                self.require_unsafe(
+                    body,
+                    span,
+                    "taking the address of an `@extern(\"C\")` function",
+                );
+                if args.len() != 1 || args[0].spread {
+                    for argument in args {
+                        self.value(body, argument.value);
+                    }
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::WrongArgumentCount,
+                        format!("`Pointer.fnOf` takes 1 argument, and {} given", args.len()),
+                        span,
+                        "pass an `@extern(\"C\")` function name".to_owned(),
+                    ));
+                    return Type::Error;
+                }
+                let target = args[0].value;
+                let ok = matches!(
+                    self.names.definition(target),
+                    Some(crate::names::Definition::Function(function))
+                        if self.extern_functions.contains(&function)
+                            || self.exported_extern_functions.contains(&function)
+                );
+                if !ok {
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidOperand,
+                        "`Pointer.fnOf` requires an `@extern(\"C\")` function".to_owned(),
+                        self.tree.expr_span(target),
+                        "expected an `@extern(\"C\")` function name".to_owned(),
+                    ));
+                    return Type::Error;
+                }
+                self.pointer_of(Type::Integer(Integer::U8))
+            }
+            _ => {
+                for argument in args {
+                    self.value(body, argument.value);
+                }
+                self.diagnostics.push(Diagnostic::new(
+                    ErrorName::UnknownMember,
+                    format!("`Pointer` has no `{text}`"),
+                    name.span,
+                    "use `Pointer.of`, `Pointer.null`, `Pointer.fromAddress`, or `Pointer.fnOf`"
+                        .to_owned(),
+                ));
+                Type::Error
+            }
         }
-        let target = args[0].value;
-        let ty = self.value(body, target);
-        if ty == Type::Error {
-            return Type::Error;
-        }
-        if !self.is_place(target) && self.borrowed_call_in(target).is_none() {
-            self.diagnostics.push(Diagnostic::new(
-                ErrorName::InvalidOperand,
-                "`Pointer.of` needs a variable, field, or element in memory".to_owned(),
-                self.tree.expr_span(target),
-                "this value has no address of its own".to_owned(),
-            ));
-            return Type::Error;
-        }
-        if self.is_packed_field(target) {
-            self.diagnostics.push(Diagnostic::new(
-                ErrorName::InvalidOperand,
-                "cannot take a `Pointer` to a field of a `@packed` type".to_owned(),
-                self.tree.expr_span(target),
-                "a `@packed` field may be unaligned".to_owned(),
-            ));
-            return Type::Error;
-        }
-        self.pointer_of(ty)
     }
 
     pub(super) fn pointer_method_call(
@@ -302,7 +488,7 @@ impl Checker<'_> {
                 }
                 Some(Type::Void)
             }
-            "add" | "offset" => {
+            "add" | "offset" | "sub" => {
                 self.require_unsafe(body, span, "offsetting a `Pointer`");
                 if args.len() != 1 || args[0].spread {
                     for argument in args {
@@ -321,6 +507,20 @@ impl Checker<'_> {
                     self.takes_no_type_arguments(text, &[first]);
                 }
                 Some(Type::Pointer(pointer))
+            }
+            "address" => {
+                self.library_arguments(body, id, name, &[], 0, args);
+                if let Some(&first) = type_args.first() {
+                    self.takes_no_type_arguments(text, &[first]);
+                }
+                Some(Type::Integer(Integer::Usize))
+            }
+            "isNull" => {
+                self.library_arguments(body, id, name, &[], 0, args);
+                if let Some(&first) = type_args.first() {
+                    self.takes_no_type_arguments(text, &[first]);
+                }
+                Some(Type::Boolean)
             }
             "cast" => {
                 self.require_unsafe(body, span, "casting a `Pointer`");
@@ -343,6 +543,55 @@ impl Checker<'_> {
                 };
                 Some(self.pointer_of(target_ty))
             }
+            "call" => {
+                self.require_unsafe(body, span, "calling a function pointer");
+                let [target] = type_args else {
+                    for argument in args {
+                        self.value(body, argument.value);
+                    }
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::TypeArguments,
+                        format!(
+                            "`call` takes 1 return type argument, and {} given",
+                            type_args.len()
+                        ),
+                        span,
+                        "write the C return type, as in `fnPtr.call<void>(arg)`".to_owned(),
+                    ));
+                    return Some(Type::Error);
+                };
+                let ret_ty = self.written_type(*target);
+                if !self.is_c_abi_type(ret_ty, true) {
+                    let described = self.described(ret_ty);
+                    self.diagnostics.push(Diagnostic::new(
+                        ErrorName::InvalidExtern,
+                        format!("a function pointer cannot return {described}"),
+                        self.tree.type_span(*target),
+                        "not a C-compatible return type".to_owned(),
+                    ));
+                }
+                for argument in args {
+                    if argument.spread {
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::InvalidExtern,
+                            "a function pointer call does not support spread arguments".to_owned(),
+                            self.tree.expr_span(argument.value),
+                            "pass arguments individually".to_owned(),
+                        ));
+                    }
+                    let arg_ty = self.value(body, argument.value);
+                    if !self.is_c_abi_type(arg_ty, false) {
+                        let described = self.described(arg_ty);
+                        self.diagnostics.push(Diagnostic::new(
+                            ErrorName::InvalidExtern,
+                            format!("a function pointer argument cannot be {described}"),
+                            self.tree.expr_span(argument.value),
+                            "not a C-compatible argument type".to_owned(),
+                        ));
+                    }
+                }
+                Some(ret_ty)
+            }
             _ => {
                 for argument in args {
                     self.value(body, argument.value);
@@ -351,7 +600,8 @@ impl Checker<'_> {
                     ErrorName::UnknownMember,
                     format!("a `Pointer` has no method `{text}`"),
                     name.span,
-                    "a `Pointer` has `read`, `write`, `add`, `offset`, and `cast`".to_owned(),
+                    "a `Pointer` has `read`, `write`, `add`, `sub`, `offset`, `cast`, `address`, `isNull`, and `call`"
+                        .to_owned(),
                 ));
                 Some(Type::Error)
             }

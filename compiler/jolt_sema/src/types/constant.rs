@@ -86,6 +86,7 @@ impl Checker<'_> {
             | Type::String
             | Type::StringSet(_)
             | Type::Enum(_)
+            | Type::Atomic(_)
             | Type::Null
             | Type::Error => true,
             Type::FixedArray(fixed) => {
@@ -247,6 +248,16 @@ impl Checker<'_> {
                 ) || matches!(
                     self.names.library_member(self.tree, *callee),
                     Some(("Array", name)) if self.tree.text(name.symbol) == "fill"
+                ) =>
+            {
+                self.works_out = true;
+                let mut args = args.iter();
+                return args.all(|argument| self.is_known_while_compiling(argument.value));
+            }
+            Expr::New { args, .. }
+                if matches!(
+                    self.exprs.get(&id).map(|&ty| self.resolve(ty)),
+                    Some(Type::Atomic(_))
                 ) =>
             {
                 self.works_out = true;

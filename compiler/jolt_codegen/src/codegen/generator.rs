@@ -48,7 +48,7 @@ pub struct Program<'p> {
     pub types: &'p Types,
     pub ownership: &'p Ownership,
     pub constants: &'p Constants,
-    pub main: FunctionId,
+    pub main: Option<FunctionId>,
     pub no_runtime: bool,
 }
 
@@ -305,7 +305,7 @@ pub(super) struct Generator<'ctx, 'p> {
     pub types: &'p Types,
     pub ownership: &'p Ownership,
     pub(super) constants: &'p Constants,
-    main: FunctionId,
+    main: Option<FunctionId>,
     pub no_runtime: bool,
     pub optimize: bool,
     pub memcmp: FunctionValue<'ctx>,
@@ -1102,6 +1102,11 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         for &function in &functions {
             self.declare(function);
         }
+        for &function in &functions {
+            if self.types.is_exported_extern(function) {
+                self.declare_exported_extern(function);
+            }
+        }
         self.define_string_of_set()?;
         if !self.no_runtime {
             self.define_boxed_helpers()?;
@@ -1109,9 +1114,17 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         for &function in &functions {
             self.define(function)?;
         }
+        for &function in &functions {
+            if self.types.is_exported_extern(function) {
+                self.define_exported_extern(function)?;
+            }
+        }
         self.write_spawned()?;
         self.write_isolated()?;
-        self.entry()
+        if let Some(main) = self.main {
+            self.entry(main)?;
+        }
+        Ok(())
     }
 
     pub(super) fn llvm_type(&self, ty: Type) -> BasicTypeEnum<'ctx> {
@@ -1520,7 +1533,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
     }
 
     pub(super) fn main_function(&self) -> FunctionId {
-        self.main
+        self.main.expect("entry requires a main function")
     }
 
     fn has_tasks(&self) -> bool {
@@ -1530,7 +1543,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             || functions.any(|&function| self.tree.function(function).is_async)
     }
 
-    fn entry(&mut self) -> Built<()> {
+    fn entry(&mut self, main: FunctionId) -> Built<()> {
         let int = self.context.i32_type();
         let function = self
             .module
@@ -1540,17 +1553,15 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         if self.has_tasks() {
             self.tasks_code()?;
         }
-        let result = if self.tree.function(self.main).is_async {
+        let result = if self.tree.function(main).is_async {
             self.main_task()?
         } else {
-            let returned = self
-                .builder
-                .build_call(self.functions[&self.main], &[], "")?;
+            let returned = self.builder.build_call(self.functions[&main], &[], "")?;
             returned.try_as_basic_value().basic()
         };
         // errors #main
         if let Some(result) = result {
-            self.main_returned(result, self.returned_by(self.main))?;
+            self.main_returned(result, self.returned_by(main))?;
         }
         if !self.no_runtime {
             self.builder.build_call(self.runtime.end, &[], "")?;

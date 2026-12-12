@@ -22,20 +22,36 @@ const TRIM_RELEASE: &[&str] = if cfg!(target_os = "macos") {
 
 /// Links `object` with the runtime into the program at `output`.
 /// `directory` is a folder the linker's other input can be written to.
-pub fn link(object: &Path, directory: &Path, output: &Path, optimize: bool) -> Result<(), String> {
-    let runtime = directory.join("libjolt_runtime.a");
-    fs::write(&runtime, RUNTIME)
-        .map_err(|error| format!("cannot write `{}`: {error}", runtime.display()))?;
+pub fn link(
+    object: &Path,
+    directory: &Path,
+    output: &Path,
+    optimize: bool,
+    extra_args: &[String],
+    runtime_lib: Option<&Path>,
+) -> Result<(), String> {
+    let runtime = match runtime_lib {
+        Some(custom) => custom.to_path_buf(),
+        None => {
+            let bundled = directory.join("libjolt_runtime.a");
+            fs::write(&bundled, RUNTIME)
+                .map_err(|error| format!("cannot write `{}`: {error}", bundled.display()))?;
+            bundled
+        }
+    };
     let trim = if optimize { TRIM_RELEASE } else { TRIM_DEBUG };
     // TODO: link with LLVM's own linker, so that no C compiler has to be
     // installed. Needs `lld` built into the `jolt` tool.
-    let linked = Command::new("cc")
+    let mut command = Command::new("cc");
+    command
         .arg(object)
         .arg(&runtime)
         .args(RUNTIME_LIBRARIES.split_whitespace())
+        .args(extra_args)
         .args(trim)
         .arg("-o")
-        .arg(output)
+        .arg(output);
+    let linked = command
         .output()
         .map_err(|error| format!("cannot run the linker `cc`: {error}"))?;
     if linked.status.success() {
@@ -46,11 +62,17 @@ pub fn link(object: &Path, directory: &Path, output: &Path, optimize: bool) -> R
 }
 
 /// Links `object` without the Jolt runtime into the program at `output`.
-pub fn link_freestanding(object: &Path, output: &Path, optimize: bool) -> Result<(), String> {
+pub fn link_freestanding(
+    object: &Path,
+    output: &Path,
+    optimize: bool,
+    extra_args: &[String],
+) -> Result<(), String> {
     let trim = if optimize { TRIM_RELEASE } else { TRIM_DEBUG };
     let linked = Command::new("cc")
         .arg(object)
         .arg("-lm")
+        .args(extra_args)
         .args(trim)
         .arg("-o")
         .arg(output)

@@ -17,10 +17,12 @@ use jolt_syntax::source::{SourceFile, Span};
 pub use jolt_sema::pipeline::is_test_file;
 
 /// Build settings for compiling one program.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Options {
     pub optimize: bool,
     pub runtime: RuntimeMode,
+    pub link_args: Vec<String>,
+    pub runtime_lib: Option<PathBuf>,
 }
 
 /// Why a file did not become a program.
@@ -58,6 +60,7 @@ pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), B
         Options {
             optimize,
             runtime: RuntimeMode::Default,
+            ..Options::default()
         },
     )
 }
@@ -85,7 +88,7 @@ fn write_program(source: &SourceFile, output: &Path, options: Options) -> Result
         types: &types,
         ownership: &ownership,
         constants: &constants,
-        main,
+        main: Some(main),
         no_runtime,
     };
 
@@ -93,9 +96,16 @@ fn write_program(source: &SourceFile, output: &Path, options: Options) -> Result
     let object = directory.join("program.o");
     let built = codegen::write_object(&program, &object, options.optimize).and_then(|()| {
         if no_runtime {
-            link::link_freestanding(&object, output, options.optimize)
+            link::link_freestanding(&object, output, options.optimize, &options.link_args)
         } else {
-            link::link(&object, &directory, output, options.optimize)
+            link::link(
+                &object,
+                &directory,
+                output,
+                options.optimize,
+                &options.link_args,
+                options.runtime_lib.as_deref(),
+            )
         }
     });
     let _ = fs::remove_dir_all(&directory);
@@ -103,6 +113,8 @@ fn write_program(source: &SourceFile, output: &Path, options: Options) -> Result
 }
 
 /// Compiles `source` into a relocatable object file at `object` without linking.
+/// Library files without `main` are allowed so `@extern("C")` exports can be
+/// archived into static libraries.
 pub fn build_object(
     source: &SourceFile,
     object: &Path,
@@ -114,9 +126,6 @@ pub fn build_object(
             pipeline::checked(&whole, &parts, options.runtime).map_err(|diagnostics| {
                 BuildError::Rejected(pipeline::of_files(diagnostics, &parts))
             })?;
-        let Some(main) = types.main() else {
-            return Err(BuildError::Rejected(vec![no_main(source)]));
-        };
         let program = Program {
             source: &whole,
             parts: &parts,
@@ -125,7 +134,7 @@ pub fn build_object(
             types: &types,
             ownership: &ownership,
             constants: &constants,
-            main,
+            main: types.main(),
             no_runtime: options.runtime == RuntimeMode::None,
         };
         codegen::write_object(&program, object, options.optimize).map_err(BuildError::Failed)

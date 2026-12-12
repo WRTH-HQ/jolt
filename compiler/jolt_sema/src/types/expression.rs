@@ -1249,7 +1249,11 @@ impl Checker<'_> {
             )) => true,
             _ => matches!(
                 self.tree.expr(callee),
-                Expr::Member { name, .. } if matches!(self.tree.text(name.symbol), "cast" | "alloc")
+                Expr::Member { name, .. }
+                    if matches!(
+                        self.tree.text(name.symbol),
+                        "cast" | "alloc" | "null" | "fromAddress" | "call"
+                    )
             ),
         };
         if let (Some(&first), false) = (type_args.first(), generic) {
@@ -1467,7 +1471,7 @@ impl Checker<'_> {
                 name,
                 optional: false,
             } if self.names.definition(*object) == Some(Definition::Builtin(Builtin::Pointer)) => {
-                self.pointer_namespace_called(body, id, *name, args)
+                self.pointer_namespace_called(body, id, *name, type_args, args)
             }
             Expr::Member {
                 object,

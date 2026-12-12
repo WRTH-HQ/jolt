@@ -98,6 +98,7 @@ pub struct Config {
     pub entry: Option<PathBuf>,
     pub runtime: RuntimeMode,
     pub allow_unsafe: bool,
+    pub link: Vec<String>,
     pub dependencies: Vec<Dependency>,
 }
 
@@ -196,6 +197,17 @@ pub fn parse(text: &str, root: &Path) -> Result<Config, String> {
             "unsafe" => match value {
                 JsonValue::Bool(flag) => config.allow_unsafe = flag,
                 _ => return Err("`unsafe` must be a boolean".to_owned()),
+            },
+            "link" => match value {
+                JsonValue::Array(items) => {
+                    for item in items {
+                        let JsonValue::String(flag) = item else {
+                            return Err("`link` entries must be strings".to_owned());
+                        };
+                        config.link.push(flag);
+                    }
+                }
+                _ => return Err("`link` must be an array of strings".to_owned()),
             },
             "dependencies" => match value {
                 JsonValue::Object(deps) => {
@@ -525,6 +537,7 @@ mod tests {
                 entry: Some(Path::new("/proj/src/main.jt").to_path_buf()),
                 runtime: RuntimeMode::None,
                 allow_unsafe: true,
+                link: Vec::new(),
                 dependencies: vec![Dependency {
                     name: "boot".to_owned(),
                     version: None,

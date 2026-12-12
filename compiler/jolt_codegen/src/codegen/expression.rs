@@ -421,13 +421,21 @@ impl<'ctx> Generator<'ctx, '_> {
         let init = self.const_llvm_value(value, ty)?;
         let global = self.module.add_global(init.get_type(), None, "const");
         global.set_initializer(&init);
-        global.set_constant(true);
-        global.set_linkage(inkwell::module::Linkage::Private);
-        global.set_unnamed_addr(true);
-        if let Type::Object(object) = ty
-            && let Some(align) = self.types.layout(object).align
-        {
+        if let Type::Atomic(atomic) = ty {
+            global.set_constant(false);
+            global.set_linkage(inkwell::module::Linkage::Private);
+            global.set_unnamed_addr(false);
+            let align = self.types.align_of(self.types.atomic_inner(atomic)) as u32;
             global.set_alignment(align);
+        } else {
+            global.set_constant(true);
+            global.set_linkage(inkwell::module::Linkage::Private);
+            global.set_unnamed_addr(true);
+            if let Type::Object(object) = ty
+                && let Some(align) = self.types.layout(object).align
+            {
+                global.set_alignment(align);
+            }
         }
         let ptr = global.as_pointer_value();
         self.constant_globals.insert(variable, ptr);
@@ -452,6 +460,18 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = u64::from(*value);
                 Some(self.context.bool_type().const_int(value, false).into())
             }
+            (Value::Integer(value), Type::Atomic(atomic)) => {
+                let Type::Integer(integer) = self.types.atomic_inner(atomic) else {
+                    return None;
+                };
+                Some(self.integer_constant(integer, *value).into())
+            }
+            (Value::Boolean(value), Type::Atomic(_)) => Some(
+                self.context
+                    .i8_type()
+                    .const_int(u64::from(*value), false)
+                    .into(),
+            ),
             (Value::String(text), Type::String) => Some(self.string_constant_value(text)),
             (Value::String(text), Type::StringSet(_)) => {
                 let number = self.types.string_number(text)?;
@@ -1124,11 +1144,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 };
                 Ok(Some(self.integer_math(id, builtin, *name, args)?))
             }
-            Expr::Member { object, .. }
+            Expr::Member { object, name, .. }
                 if self.names.definition(*object)
                     == Some(Definition::Builtin(Builtin::Pointer)) =>
             {
-                Ok(Some(self.pointer_of(args[0].value)?))
+                Ok(Some(self.pointer_namespace_call(id, *name, args)?))
             }
             Expr::Member { object, name, .. }
                 if self.names.definition(*object)
@@ -1140,7 +1160,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 if matches!(self.types.of(*object), Type::Pointer(_))
                     && self.tree.text(name.symbol) != "clone" =>
             {
-                self.pointer_method(*object, *name, args)
+                self.pointer_method(id, *object, *name, args)
             }
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::Atomic(_)) =>

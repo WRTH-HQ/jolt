@@ -39,6 +39,7 @@ pub fn init_command(args: &[&str]) -> ExitCode {
         entry: Some(cwd.join("src/main.jt")),
         runtime: RuntimeMode::Default,
         allow_unsafe: false,
+        link: Vec::new(),
         dependencies: Vec::new(),
     };
     if let Err(error) = fs::write(&manifest, format_manifest(&config, &cwd)) {

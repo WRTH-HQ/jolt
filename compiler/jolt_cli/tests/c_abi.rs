@@ -117,6 +117,7 @@ declare function _exit(code: i32): void;
         Options {
             optimize: false,
             runtime: RuntimeMode::None,
+            ..Options::default()
         },
     )
     .expect("compile main.jt to object");

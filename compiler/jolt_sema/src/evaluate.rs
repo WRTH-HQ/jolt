@@ -211,6 +211,7 @@ impl Evaluator<'_> {
                 float_to_int(f64::from(value), to, at)
             }
             (Value::Integer(value), _, Type::Integer(to)) => fitting(value, to, at),
+            (value @ (Value::Integer(_) | Value::Boolean(_)), _, Type::Atomic(_)) => Ok(value),
             (Value::Object(fields), Type::Object(from_obj), Type::Object(to_obj)) => {
                 self.convert_object(fields, from_obj, to_obj, at)
             }
@@ -446,6 +447,17 @@ impl Evaluator<'_> {
                     }
                 }
                 Ok(Value::String(text))
+            }
+            Expr::New { args, .. } if matches!(self.types.of(id), Type::Atomic(_)) => {
+                let Some(arg) = args.first() else {
+                    return Err(Stopped::NotBuilt(span, "this atomic"));
+                };
+                let Type::Atomic(atomic) = self.types.of(id) else {
+                    unreachable!("checked by match guard");
+                };
+                let initial = self.value(locals, arg.value)?;
+                let target = self.types.atomic_inner(atomic);
+                self.converted(initial, self.types.used_as(arg.value), target, span)
             }
             Expr::Unary { op, operand } => self.unary(locals, id, *op, *operand),
             Expr::Postfix { op, operand } => {

@@ -133,6 +133,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         atomics: Vec::new(),
         copy_parameters: HashSet::new(),
         extern_functions: HashSet::new(),
+        exported_extern_functions: HashSet::new(),
         layout_queries: HashMap::new(),
         json_calls: HashMap::new(),
         array_makes: HashMap::new(),
@@ -285,6 +286,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         atomics: checker.atomics,
         copy_parameters: checker.copy_parameters,
         extern_functions: checker.extern_functions,
+        exported_extern_functions: checker.exported_extern_functions,
         layout_queries: checker.layout_queries,
         array_makes: checker.array_makes,
         mem_calls: checker
@@ -405,6 +407,7 @@ pub struct Types {
     atomics: Vec<Type>,
     copy_parameters: HashSet<Object>,
     extern_functions: HashSet<FunctionId>,
+    exported_extern_functions: HashSet<FunctionId>,
     layout_queries: HashMap<ExprId, (bool, Type)>,
     array_makes: HashMap<ExprId, ArrayMake>,
     mem_calls: HashMap<ExprId, MemCall>,
@@ -479,6 +482,11 @@ impl Types {
     /// Whether `function` is an `@extern("C") declare function`.
     pub fn is_extern(&self, function: FunctionId) -> bool {
         self.extern_functions.contains(&function)
+    }
+
+    /// Whether `function` is a defined `@extern("C")` function exported with C ABI.
+    pub fn is_exported_extern(&self, function: FunctionId) -> bool {
+        self.exported_extern_functions.contains(&function)
     }
 
     /// The layout attributes on `object`.
@@ -1184,6 +1192,7 @@ pub(super) struct Checker<'t> {
     pub atomics: Vec<Type>,
     pub copy_parameters: HashSet<Object>,
     pub extern_functions: HashSet<FunctionId>,
+    pub exported_extern_functions: HashSet<FunctionId>,
     pub layout_queries: HashMap<ExprId, (bool, Type)>,
     pub array_makes: HashMap<ExprId, ArrayMake>,
     pub array_from_calls: Vec<FunctionId>,
@@ -1262,13 +1271,14 @@ impl Checker<'_> {
         // so forward calls require `unsafe` regardless of declaration order.
         for &stmt in self.tree.root() {
             if let Stmt::Item(item) = self.tree.stmt(stmt)
-                && let ItemKind::Function {
-                    declared: true,
-                    function,
-                } = &item.kind
+                && let ItemKind::Function { declared, function } = &item.kind
                 && !self.tree.is_library(*function)
             {
-                self.extern_function(stmt, item, *function);
+                if *declared {
+                    self.extern_function(stmt, item, *function);
+                } else if !item.attributes.is_empty() {
+                    self.exported_extern_function(stmt, item, *function);
+                }
             }
         }
         self.module_constants();
@@ -1305,8 +1315,16 @@ impl Checker<'_> {
         {
             return;
         }
-        let allows_layout = matches!(item.kind, ItemKind::TypeAlias { .. } | ItemKind::Class(_));
-        if !allows_layout && let Some(attribute) = item.attributes.first() {
+        let allows_attr = matches!(
+            item.kind,
+            ItemKind::TypeAlias { .. }
+                | ItemKind::Class(_)
+                | ItemKind::Function {
+                    declared: false,
+                    ..
+                }
+        );
+        if !allows_attr && let Some(attribute) = item.attributes.first() {
             self.unbuilt(attribute.name.span, "attributes");
             return;
         }
