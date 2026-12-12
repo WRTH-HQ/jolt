@@ -312,7 +312,15 @@ impl Checker<'_> {
         if !is_whole || fields.iter().any(|field| field.ty == Type::Error) {
             return Type::Error;
         }
-        let object = self.objects.declare(fields, class.name.symbol);
+        let object = if let Some(&(placeholder, _)) = self.in_progress_objects.get(&stmt)
+            && self.objects.is_recursive(placeholder)
+        {
+            self.objects
+                .finish_recursive(placeholder, fields, super::object::Layout::default());
+            placeholder
+        } else {
+            self.objects.declare(fields, class.name.symbol)
+        };
         known.object = object;
         self.classes.by_object.insert(object, stmt);
         self.classes.by_statement.insert(stmt, known);

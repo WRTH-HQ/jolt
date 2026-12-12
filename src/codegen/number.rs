@@ -96,6 +96,11 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = self.widen(value, from, self.types.inner(optional))?;
                 self.some(value, to)
             }
+            (Type::Object(class), Type::Object(interface))
+                if self.types.is_interface(interface) =>
+            {
+                self.box_for_interface(value, class, interface)
+            }
             // projects #tests
             // A value with no object in it, as the object that has it as
             // its one field.

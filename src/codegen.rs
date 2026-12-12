@@ -5,6 +5,7 @@
 
 mod array;
 mod array_method;
+mod boxed;
 mod bug;
 mod callback;
 mod channel;

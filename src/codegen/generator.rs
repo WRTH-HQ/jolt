@@ -193,6 +193,9 @@ pub(super) struct Runtime<'ctx> {
     pub closure_new: FunctionValue<'ctx>,
     pub closure_retain: FunctionValue<'ctx>,
     pub closure_release: FunctionValue<'ctx>,
+    pub box_new: FunctionValue<'ctx>,
+    pub box_retain: FunctionValue<'ctx>,
+    pub box_release: FunctionValue<'ctx>,
     pub text_new: FunctionValue<'ctx>,
     pub text_add: Writers<'ctx>,
     pub text_finish: FunctionValue<'ctx>,
@@ -322,6 +325,12 @@ pub(super) struct Generator<'ctx, 'p> {
     // objects #equality
     pub equal_code: HashMap<Array, FunctionValue<'ctx>>,
     pub hash_code: HashMap<Array, FunctionValue<'ctx>>,
+    pub box_drops: HashMap<crate::types::Object, FunctionValue<'ctx>>,
+    pub box_clones: HashMap<crate::types::Object, FunctionValue<'ctx>>,
+    pub recursive_clones: HashMap<crate::types::Object, FunctionValue<'ctx>>,
+    pub recursive_eqs: HashMap<crate::types::Object, FunctionValue<'ctx>>,
+    pub recursive_shows: HashMap<crate::types::Object, FunctionValue<'ctx>>,
+    pub vtables: HashMap<(crate::types::Object, crate::types::Object), PointerValue<'ctx>>,
     pub returning: Type,
     pub making: Option<(PointerValue<'ctx>, Type)>,
 }
@@ -759,6 +768,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ),
             closure_retain: declare("jolt_closure_retain", one_pointer),
             closure_release: declare("jolt_closure_release", one_pointer),
+            box_new: declare(
+                "jolt_box_new",
+                pointer.fn_type(&[size_type.into(), pointer.into()], false),
+            ),
+            box_retain: declare("jolt_box_retain", one_pointer),
+            box_release: declare("jolt_box_release", one_pointer),
             text_new: declare("jolt_text_new", pointer.fn_type(&[], false)),
             text_add: writers("jolt_text_add", &[pointer.into()]),
             text_finish: declare(
@@ -822,6 +837,12 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             held_arrays: HashMap::new(),
             equal_code: HashMap::new(),
             hash_code: HashMap::new(),
+            box_drops: HashMap::new(),
+            box_clones: HashMap::new(),
+            recursive_clones: HashMap::new(),
+            recursive_eqs: HashMap::new(),
+            recursive_shows: HashMap::new(),
+            vtables: HashMap::new(),
             returning: Type::Void,
             making: None,
             module,
@@ -899,6 +920,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             self.declare(function);
         }
         self.define_string_of_set()?;
+        self.define_boxed_helpers()?;
         for &function in &functions {
             self.define(function)?;
         }

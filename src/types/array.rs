@@ -64,21 +64,36 @@ impl Checker<'_> {
     }
 
     pub(super) fn array_in_choice(&self, ty: Type, in_choice: bool) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.array_in_choice_seen(ty, in_choice, &mut seen)
+    }
+
+    fn array_in_choice_seen(
+        &self,
+        ty: Type,
+        in_choice: bool,
+        seen: &mut std::collections::HashSet<(super::ty::Object, bool)>,
+    ) -> bool {
         match self.resolve(ty) {
             Type::Array(array) => {
-                in_choice || self.array_in_choice(self.arrays.element(array), false)
+                in_choice || self.array_in_choice_seen(self.arrays.element(array), false, seen)
             }
             Type::FixedArray(fixed) => {
-                self.array_in_choice(self.fixed_arrays.element(fixed), in_choice)
+                self.array_in_choice_seen(self.fixed_arrays.element(fixed), in_choice, seen)
             }
             Type::Object(object) => {
+                if !seen.insert((object, in_choice)) {
+                    return false;
+                }
                 let mut fields = self.objects.fields(object).iter();
-                fields.any(|field| self.array_in_choice(field.ty, in_choice))
+                fields.any(|field| self.array_in_choice_seen(field.ty, in_choice, seen))
             }
-            Type::Optional(optional) => self.array_in_choice(self.optionals.inner(optional), true),
+            Type::Optional(optional) => {
+                self.array_in_choice_seen(self.optionals.inner(optional), true, seen)
+            }
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
-                members.any(|&member| self.array_in_choice(member, true))
+                members.any(|&member| self.array_in_choice_seen(member, true, seen))
             }
             _ => false,
         }
@@ -100,7 +115,10 @@ impl Checker<'_> {
 
     pub(super) fn array_type(&mut self, element: TypeId) -> Type {
         let span = self.tree.type_span(element);
-        let element = match self.written_type(element) {
+        self.indirection_depth += 1;
+        let elem_ty = self.written_type(element);
+        self.indirection_depth -= 1;
+        let element = match elem_ty {
             Type::Void => self.no_value_type(span),
             element => element,
         };

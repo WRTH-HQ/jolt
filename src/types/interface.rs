@@ -230,6 +230,7 @@ impl Checker<'_> {
         bound: &[(Object, Type)],
     ) -> FunctionId {
         let mut types: Vec<Type> = bound.iter().map(|&(_, to)| to).collect();
+        let mut specialized_args: Vec<ExprId> = Vec::new();
         for (index, &param) in params.iter().enumerate() {
             let Type::Object(asked) = self.resolve(param) else {
                 continue;
@@ -237,9 +238,10 @@ impl Checker<'_> {
             if self.interfaces.methods(asked).is_none() || self.is_type_parameter(asked) {
                 continue;
             }
-            let passed = args
-                .get(index)
-                .and_then(|argument| self.exprs.get(&argument.value));
+            let Some(argument) = args.get(index) else {
+                return function;
+            };
+            let passed = self.exprs.get(&argument.value);
             // An object of any class the interface fits is passed on by
             // a function that is copied for each of them, and a class
             // that lacks what the interface asks for is reported where
@@ -247,11 +249,16 @@ impl Checker<'_> {
             let Some(Type::Object(passed)) = passed.map(|&passed| self.resolve(passed)) else {
                 return function;
             };
+            if passed == asked {
+                self.dynamic_interface_functions.insert(function);
+                return function;
+            }
             if self.classes.of(passed).is_none() || self.lacks(passed, asked).is_some() {
                 return function;
             }
             self.implemented_by(passed, asked);
             types.push(Type::Object(passed));
+            specialized_args.push(argument.value);
         }
         // A copy is made for types that are known in full.
         let known = |ty: &Type| *ty != Type::Error && !self.mentions_type_parameter(*ty);
@@ -262,6 +269,9 @@ impl Checker<'_> {
         let texts = texts.join(", ");
         match self.tree.instance_for(function, &texts) {
             Some(copy) => {
+                for arg_expr in specialized_args {
+                    self.conversions.remove(&arg_expr);
+                }
                 self.bound.insert(copy, types);
                 self.methods_called.insert(callee, copy);
                 copy
@@ -273,7 +283,7 @@ impl Checker<'_> {
         }
     }
 
-    fn implemented_by(&mut self, class: Object, interface: Object) {
+    pub(super) fn implemented_by(&mut self, class: Object, interface: Object) {
         let methods = self
             .interfaces
             .methods(interface)

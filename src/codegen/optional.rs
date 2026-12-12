@@ -19,6 +19,9 @@ impl<'ctx> Generator<'ctx, '_> {
         match self.types.inner(optional) {
             Type::String => self.string_type.into(),
             Type::Pointer(_) => self.context.ptr_type(AddressSpace::default()).into(),
+            Type::Object(obj) if self.types.is_recursive(obj) => {
+                self.context.ptr_type(AddressSpace::default()).into()
+            }
             inner => {
                 let fields = [self.context.bool_type().into(), self.llvm_type(inner)];
                 self.context.struct_type(&fields, false).into()
@@ -58,6 +61,11 @@ impl<'ctx> Generator<'ctx, '_> {
         if matches!(self.inner(ty), Type::String | Type::Pointer(_)) {
             return Ok(value);
         }
+        if let Type::Object(obj) = self.inner(ty)
+            && self.types.is_recursive(obj)
+        {
+            return Ok(self.box_value(value, obj)?.into());
+        }
         let there = self.context.bool_type().const_all_ones();
         let empty = self.llvm_type(ty).into_struct_type().get_undef();
         let marked = self.builder.build_insert_value(empty, there, 0, "marked")?;
@@ -70,7 +78,7 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<IntValue<'ctx>> {
-        if matches!(self.inner(ty), Type::Pointer(_)) {
+        if matches!(self.inner(ty), Type::Pointer(_)) || self.is_boxed_optional(ty) {
             return self
                 .builder
                 .build_is_not_null(value.into_pointer_value(), "present");
@@ -92,6 +100,14 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<BasicValueEnum<'ctx>> {
         if matches!(self.inner(ty), Type::String | Type::Pointer(_)) {
             return Ok(value);
+        }
+        if self.is_boxed_optional(ty) {
+            let inner = self.inner(ty);
+            return self.builder.build_load(
+                self.llvm_type(inner),
+                value.into_pointer_value(),
+                "unboxed",
+            );
         }
         self.builder
             .build_extract_value(value.into_struct_value(), 1, "inside")
@@ -140,6 +156,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 if matches!(self.inner(declared), Type::String | Type::Pointer(_)) =>
             {
                 (place, self.inner(declared))
+            }
+            Type::Optional(_) if self.is_boxed_optional(declared) => {
+                let ptr_ty = self.context.ptr_type(AddressSpace::default());
+                let boxed = self
+                    .builder
+                    .build_load(ptr_ty, place, "boxed")?
+                    .into_pointer_value();
+                (boxed, self.inner(declared))
             }
             Type::Optional(_) => {
                 let optional = self.llvm_type(declared).into_struct_type();
@@ -592,6 +616,20 @@ impl<'ctx> Generator<'ctx, '_> {
         let (called, result_ty) = if let Some(&method) = self.types.methods_called().get(&callee) {
             let called = self.value_called_on_place(method, args, inside)?;
             (called, self.types.result(method))
+        } else if let Type::Object(interface) = inner
+            && self.types.is_interface(interface)
+        {
+            let so_far = self.held_so_far();
+            let called =
+                self.interface_method_call_on_place(interface, name, args, inside, so_far)?;
+            let asked = self
+                .types
+                .interface_methods(interface)
+                .iter()
+                .find(|(m, _)| m.symbol == name.symbol)
+                .expect("the checker accepts only a declared interface method")
+                .1;
+            (called, self.types.result(asked))
         } else if matches!(inner, Type::Array(_)) {
             let called = self.array_method_on(id, inside, inner, name, args)?;
             let result_ty = match self.tree.text(name.symbol) {

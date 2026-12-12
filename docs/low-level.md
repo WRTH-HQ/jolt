@@ -147,26 +147,34 @@ Two rules keep these attributes safe:
   passing `header.length` to a function that changes its argument is a
   compile error.
 
-## `Box<T>`
+## Heap boxing
 
-`Box<T>` is one owned value on the heap. It is needed in two cases, and the
-compiler names it in the error when it is missing:
+Values are stored inline on the stack by default. Two cases need heap storage
+because their size is not fixed statically, and the compiler boxes them
+automatically without any wrapper type:
 
 ```ts
-// A type that contains itself has no fixed size without it.
-type Tree = { value: number; left: Box<Tree>?; right: Box<Tree>? };
+// A recursive type: optional and array self-references are boxed on the heap.
+type Tree = { value: number; left: Tree?; right: Tree? };
 
 // A list of different classes behind one interface.
-const shapes: Box<Shape>[] = [new Circle(1), new Square(2)];
+const shapes: Shape[] = [new Circle(1), new Square(2)];
 ```
 
-Values are boxed automatically when assigned to a `Box<T>` slot and a box is
-used like the value inside it, so `Box` appears only in type declarations:
+Recursive fields (`Tree?`) are represented as nullable pointers on the heap and
+freed deterministically when the owner goes out of scope. Direct, unguarded
+self-containment (`type Bad = { next: Bad }`) is still rejected as an infinite
+type.
 
 ```ts
 const t: Tree = { value: 1, left: { value: 2 } };
 console.log(t.left?.value);
 ```
+
+Interface values (`Shape`) are represented as a two-word `{ data, vtable }`
+fat pointer when stored in variables, fields, arrays, optionals, or return
+values, while module functions called with a concrete class still specialize
+statically.
 
 ## `unsafe`
 

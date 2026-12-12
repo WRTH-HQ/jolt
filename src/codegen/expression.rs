@@ -983,6 +983,16 @@ impl<'ctx> Generator<'ctx, '_> {
             {
                 self.pointer_method(*object, *name, args)
             }
+            Expr::Member { object, name, .. }
+                if matches!(self.types.of(*object), Type::Object(interface) if self.types.is_interface(interface))
+                    && self.tree.text(name.symbol) != "clone"
+                    && !self.types.methods_called().contains_key(&callee) =>
+            {
+                let Type::Object(interface) = self.types.of(*object) else {
+                    unreachable!("checked by match guard");
+                };
+                self.interface_method_call(*object, interface, *name, args)
+            }
             Expr::Member { .. } if self.types.methods_called().contains_key(&callee) => {
                 let method = self.types.methods_called()[&callee];
                 let (receiver, args) = self.called_with(callee, args);
@@ -1303,7 +1313,7 @@ impl<'ctx> Generator<'ctx, '_> {
         self.arguments_for(params, args, false)
     }
 
-    fn arguments_for(
+    pub(super) fn arguments_for(
         &mut self,
         params: &[Type],
         args: &[Argument],

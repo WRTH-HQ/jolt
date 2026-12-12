@@ -19,6 +19,18 @@ enum Count {
 
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn holds_counted(&self, ty: Type) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.holds_counted_seen(ty, &mut seen)
+    }
+
+    fn holds_counted_seen(
+        &self,
+        ty: Type,
+        seen: &mut std::collections::HashSet<crate::types::Object>,
+    ) -> bool {
+        if self.is_boxed_optional(ty) {
+            return true;
+        }
         match ty {
             // ownership #6
             Type::String | Type::Function(_) | Type::Array(_) => true,
@@ -31,15 +43,21 @@ impl<'ctx> Generator<'ctx, '_> {
             // concurrency #keeping-a-changing-set-of-tasks
             // A group is let go of by the one place that holds it.
             Type::TaskGroup => true,
+            Type::Object(object) if self.types.is_interface(object) => true,
             Type::Object(object) => {
+                if !seen.insert(object) {
+                    return false;
+                }
                 let mut fields = self.types.fields(object).iter();
-                fields.any(|field| self.holds_counted(field.ty))
+                fields.any(|field| self.holds_counted_seen(field.ty, seen))
             }
-            Type::FixedArray(fixed) => self.holds_counted(self.types.fixed_element(fixed)),
-            Type::Optional(optional) => self.holds_counted(self.types.inner(optional)),
+            Type::FixedArray(fixed) => {
+                self.holds_counted_seen(self.types.fixed_element(fixed), seen)
+            }
+            Type::Optional(optional) => self.holds_counted_seen(self.types.inner(optional), seen),
             Type::Union(union) => {
                 let mut members = self.types.members(union).iter();
-                members.any(|&member| self.holds_counted(member))
+                members.any(|&member| self.holds_counted_seen(member, seen))
             }
             _ => false,
         }
@@ -87,6 +105,9 @@ impl<'ctx> Generator<'ctx, '_> {
             | Type::Array(_) => Some(self.llvm_type(ty).const_zero()),
             Type::String => Some(self.string_constant("")?),
             Type::Optional(_) => Some(self.null(ty)),
+            Type::Object(object) if self.types.is_interface(object) => {
+                Some(self.interface_fat_type().const_zero().into())
+            }
             Type::Object(object) => {
                 let mut nothing = self.object_type(object).get_undef();
                 let fields = self.types.fields(object).to_vec();
@@ -121,7 +142,25 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     fn count(&mut self, count: Count, value: BasicValueEnum<'ctx>, ty: Type) -> Built<()> {
+        if self.is_boxed_optional(ty) {
+            let change = match count {
+                Count::OneMore => self.runtime.box_retain,
+                Count::OneFewer | Count::Ended => self.runtime.box_release,
+            };
+            self.builder.build_call(change, &[value.into()], "")?;
+            return Ok(());
+        }
         match ty {
+            Type::Object(object) if self.types.is_interface(object) => {
+                let fat = value.into_struct_value();
+                let data = self.builder.build_extract_value(fat, 0, "data")?;
+                let change = match count {
+                    Count::OneMore => self.runtime.box_retain,
+                    Count::OneFewer | Count::Ended => self.runtime.box_release,
+                };
+                self.builder.build_call(change, &[data.into()], "")?;
+                Ok(())
+            }
             Type::Object(object) => {
                 // The cleanup is lent the object, and may change it. Its
                 // fields are let go of as it leaves them.

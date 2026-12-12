@@ -130,9 +130,12 @@ impl Checker<'_> {
             (Type::Error, _) | (_, Type::Error) => true,
             _ if found == expected => true,
             // objects #interfaces-with-methods
-            (Type::Object(found), Type::Object(expected))
-                if self.fits_interface(found, expected) =>
+            (Type::Object(class), Type::Object(interface))
+                if self.fits_interface(class, interface) =>
             {
+                self.implemented_by(class, interface);
+                self.boxed_interfaces.insert((class, interface));
+                self.conversions.insert(id, expected);
                 true
             }
             (Type::Undecided(found), Type::Undecided(expected)) => {

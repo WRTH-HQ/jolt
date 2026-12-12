@@ -366,39 +366,55 @@ impl Checker<'_> {
     }
 
     pub(super) fn mentions_type_parameter(&self, ty: Type) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.mentions_type_parameter_seen(ty, &mut seen)
+    }
+
+    fn mentions_type_parameter_seen(
+        &self,
+        ty: Type,
+        seen: &mut std::collections::HashSet<Object>,
+    ) -> bool {
         match self.resolve(ty) {
             Type::Object(object) => {
+                if self.is_type_parameter(object) {
+                    return true;
+                }
+                if !seen.insert(object) {
+                    return false;
+                }
                 let of_class = self.class_args.get(&object);
                 let in_class = of_class.is_some_and(|(_, args)| {
                     let mut args = args.iter();
-                    args.any(|&arg| self.mentions_type_parameter(arg))
+                    args.any(|&arg| self.mentions_type_parameter_seen(arg, seen))
                 });
-                self.is_type_parameter(object)
-                    || in_class
+                in_class
                     || self
                         .objects
                         .fields(object)
                         .iter()
-                        .any(|field| self.mentions_type_parameter(field.ty))
+                        .any(|field| self.mentions_type_parameter_seen(field.ty, seen))
             }
             Type::Optional(optional) => {
-                self.mentions_type_parameter(self.optionals.inner(optional))
+                self.mentions_type_parameter_seen(self.optionals.inner(optional), seen)
             }
             Type::Array(array) | Type::View(array, _) => {
-                self.mentions_type_parameter(self.arrays.element(array))
+                self.mentions_type_parameter_seen(self.arrays.element(array), seen)
             }
             Type::FixedArray(fixed) => {
-                self.mentions_type_parameter(self.fixed_arrays.element(fixed))
+                self.mentions_type_parameter_seen(self.fixed_arrays.element(fixed), seen)
             }
-            Type::Pointer(pointer) => self.mentions_type_parameter(self.pointee(pointer)),
+            Type::Pointer(pointer) => {
+                self.mentions_type_parameter_seen(self.pointee(pointer), seen)
+            }
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
-                members.any(|&member| self.mentions_type_parameter(member))
+                members.any(|&member| self.mentions_type_parameter_seen(member, seen))
             }
             Type::Function(callable) => {
                 let function = self.callables.get(callable);
                 let mut parts = function.params.iter().chain([&function.result]);
-                parts.any(|&part| self.mentions_type_parameter(part))
+                parts.any(|&part| self.mentions_type_parameter_seen(part, seen))
             }
             _ => false,
         }
@@ -983,6 +999,16 @@ impl Checker<'_> {
     }
 
     fn parameters_in(&self, ty: Type, found: &mut Vec<(Generic, usize)>) {
+        let mut seen = std::collections::HashSet::new();
+        self.parameters_in_seen(ty, found, &mut seen);
+    }
+
+    fn parameters_in_seen(
+        &self,
+        ty: Type,
+        found: &mut Vec<(Generic, usize)>,
+        seen: &mut std::collections::HashSet<Object>,
+    ) {
         match self.resolve(ty) {
             Type::Object(object) if self.is_type_parameter(object) => {
                 let declared = self.type_parameters.iter();
@@ -993,32 +1019,41 @@ impl Checker<'_> {
                 declared.sort_by_key(|&(of, index)| (format!("{of:?}"), index));
                 found.extend(declared);
             }
-            Type::Object(object) => match self.class_args.get(&object) {
-                Some((_, args)) => {
-                    for &arg in args {
-                        self.parameters_in(arg, found);
+            Type::Object(object) => {
+                if !seen.insert(object) {
+                    return;
+                }
+                match self.class_args.get(&object) {
+                    Some((_, args)) => {
+                        for &arg in args {
+                            self.parameters_in_seen(arg, found, seen);
+                        }
+                    }
+                    None => {
+                        for field in self.objects.fields(object) {
+                            self.parameters_in_seen(field.ty, found, seen);
+                        }
                     }
                 }
-                None => {
-                    for field in self.objects.fields(object) {
-                        self.parameters_in(field.ty, found);
-                    }
-                }
-            },
-            Type::Optional(optional) => self.parameters_in(self.optionals.inner(optional), found),
-            Type::Array(array) | Type::View(array, _) => {
-                self.parameters_in(self.arrays.element(array), found)
             }
-            Type::FixedArray(fixed) => self.parameters_in(self.fixed_arrays.element(fixed), found),
+            Type::Optional(optional) => {
+                self.parameters_in_seen(self.optionals.inner(optional), found, seen)
+            }
+            Type::Array(array) | Type::View(array, _) => {
+                self.parameters_in_seen(self.arrays.element(array), found, seen)
+            }
+            Type::FixedArray(fixed) => {
+                self.parameters_in_seen(self.fixed_arrays.element(fixed), found, seen)
+            }
             Type::Union(union) => {
                 for &member in self.unions.members(union) {
-                    self.parameters_in(member, found);
+                    self.parameters_in_seen(member, found, seen);
                 }
             }
             Type::Function(callable) => {
                 let function = self.callables.get(callable);
                 for &part in function.params.iter().chain([&function.result]) {
-                    self.parameters_in(part, found);
+                    self.parameters_in_seen(part, found, seen);
                 }
             }
             _ => {}

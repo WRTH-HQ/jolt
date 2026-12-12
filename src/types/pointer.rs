@@ -46,7 +46,10 @@ impl Checker<'_> {
             ));
             return Type::Error;
         };
-        let inner = match self.written_type(arg) {
+        self.indirection_depth += 1;
+        let inner_ty = self.written_type(arg);
+        self.indirection_depth -= 1;
+        let inner = match inner_ty {
             Type::Void => self.no_value_type(self.tree.type_span(arg)),
             ty => ty,
         };
@@ -512,6 +515,7 @@ impl Types {
             Type::Optional(optional) => match self.inner(optional) {
                 Type::String => (24, 8),
                 Type::Pointer(_) => (8, 8),
+                Type::Object(obj) if self.is_recursive(obj) => (8, 8),
                 inner => {
                     let (size, align) = self.type_layout(inner);
                     let align = align.max(1);
@@ -528,6 +532,7 @@ impl Types {
                 let words = max_size.div_ceil(8).max(1);
                 (8 + words * 8, 8)
             }
+            Type::Object(object) if self.is_interface(object) => (16, 8),
             Type::Object(object) => {
                 let layout = self.layout(object);
                 let mut offset = 0u64;

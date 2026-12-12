@@ -488,13 +488,26 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     pub(super) fn holds_array(&self, ty: Type) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.holds_array_seen(ty, &mut seen)
+    }
+
+    fn holds_array_seen(&self, ty: Type, seen: &mut std::collections::HashSet<Object>) -> bool {
+        if self.is_boxed_optional(ty) {
+            return true;
+        }
         match ty {
             Type::Array(_) => true,
-            Type::FixedArray(fixed) => self.holds_array(self.types.fixed_element(fixed)),
+            Type::FixedArray(fixed) => self.holds_array_seen(self.types.fixed_element(fixed), seen),
+            Type::Object(object) if self.types.is_interface(object) => true,
             Type::Object(object) => {
+                if !seen.insert(object) {
+                    return false;
+                }
                 let mut fields = self.types.fields(object).iter();
-                fields.any(|field| self.holds_array(field.ty))
+                fields.any(|field| self.holds_array_seen(field.ty, seen))
             }
+            Type::Optional(optional) => self.holds_array_seen(self.types.inner(optional), seen),
             _ => false,
         }
     }
@@ -505,6 +518,12 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         ty: Type,
     ) -> Built<BasicValueEnum<'ctx>> {
+        if self.is_boxed_optional(ty) {
+            let Type::Object(object) = self.inner(ty) else {
+                unreachable!("boxed optional always holds a recursive object");
+            };
+            return self.clone_boxed_optional(value, object);
+        }
         match ty {
             Type::Array(_) => {
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -519,25 +538,48 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.builder.build_load(pointer, copy, "copy")
             }
             Type::FixedArray(fixed) => self.copy_fixed_array(value, fixed),
+            Type::Object(object) if self.types.is_interface(object) => {
+                self.clone_interface_value(value)
+            }
+            Type::Object(object) if self.types.is_recursive(object) && self.holds_array(ty) => {
+                let place = self.room(ty)?;
+                self.builder.build_store(place, value)?;
+                let call = self.builder.build_call(
+                    self.recursive_clones[&object],
+                    &[place.into()],
+                    "copied",
+                )?;
+                Ok(call
+                    .try_as_basic_value()
+                    .expect_basic("recursive clone returns object"))
+            }
             Type::Object(object) if self.holds_array(ty) => {
-                let mut made = value.into_struct_value();
-                for (index, field) in self.types.fields(object).to_vec().iter().enumerate() {
-                    if !self.holds_array(field.ty) {
-                        continue;
-                    }
-                    let inside = self
-                        .builder
-                        .build_extract_value(made, index as u32, "inside")?;
-                    let own = self.copied(inside, field.ty)?;
-                    let with_field =
-                        self.builder
-                            .build_insert_value(made, own, index as u32, "copied")?;
-                    made = with_field.into_struct_value();
-                }
-                Ok(made.into())
+                self.copied_object_fields(object, value)
             }
             _ => Ok(value),
         }
+    }
+
+    pub(super) fn copied_object_fields(
+        &mut self,
+        object: Object,
+        value: BasicValueEnum<'ctx>,
+    ) -> Built<BasicValueEnum<'ctx>> {
+        let mut made = value.into_struct_value();
+        for (index, field) in self.types.fields(object).to_vec().iter().enumerate() {
+            if !self.holds_array(field.ty) {
+                continue;
+            }
+            let inside = self
+                .builder
+                .build_extract_value(made, index as u32, "inside")?;
+            let own = self.copied(inside, field.ty)?;
+            let with_field = self
+                .builder
+                .build_insert_value(made, own, index as u32, "copied")?;
+            made = with_field.into_struct_value();
+        }
+        Ok(made.into())
     }
 
     pub(super) fn for_of(

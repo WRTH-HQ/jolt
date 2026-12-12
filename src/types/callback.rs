@@ -439,22 +439,42 @@ impl Checker<'_> {
     }
 
     pub(super) fn not_compared_in(&self, ty: Type) -> Option<&'static str> {
+        let mut seen = std::collections::HashSet::new();
+        self.not_compared_in_seen(ty, &mut seen)
+    }
+
+    fn not_compared_in_seen(
+        &self,
+        ty: Type,
+        seen: &mut std::collections::HashSet<super::ty::Object>,
+    ) -> Option<&'static str> {
         match self.resolve(ty) {
             Type::Function(_) => Some("a function"),
             Type::Promise(_) => Some("a promise"),
             Type::Channel(_) => Some("a channel"),
             Type::Shared(_) | Type::Weak(_) => Some("a shared object"),
             Type::Array(array) | Type::View(array, _) => {
-                self.not_compared_in(self.arrays.element(array))
+                self.not_compared_in_seen(self.arrays.element(array), seen)
+            }
+            Type::FixedArray(fixed) => {
+                self.not_compared_in_seen(self.fixed_arrays.element(fixed), seen)
+            }
+            Type::Object(object) if self.is_interface(Type::Object(object)) => {
+                Some("an interface value")
             }
             Type::Object(object) => {
+                if !seen.insert(object) {
+                    return None;
+                }
                 let mut fields = self.objects.fields(object).iter();
-                fields.find_map(|field| self.not_compared_in(field.ty))
+                fields.find_map(|field| self.not_compared_in_seen(field.ty, seen))
             }
-            Type::Optional(optional) => self.not_compared_in(self.optionals.inner(optional)),
+            Type::Optional(optional) => {
+                self.not_compared_in_seen(self.optionals.inner(optional), seen)
+            }
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
-                members.find_map(|&member| self.not_compared_in(member))
+                members.find_map(|&member| self.not_compared_in_seen(member, seen))
             }
             _ => None,
         }

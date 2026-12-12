@@ -86,7 +86,10 @@ impl Checker<'_> {
     // types #optional
     pub(super) fn optional_type(&mut self, id: TypeId, inner: TypeId) -> Type {
         let inner_span = self.tree.type_span(inner);
-        match self.written_type(inner) {
+        self.indirection_depth += 1;
+        let inner_ty = self.written_type(inner);
+        self.indirection_depth -= 1;
+        match inner_ty {
             ty @ Type::Optional(_) => {
                 let end = self.tree.type_span(id).end;
                 let described = self.described(ty);

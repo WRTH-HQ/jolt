@@ -130,6 +130,10 @@ impl Object {
     pub(super) fn index(self) -> usize {
         self.0 as usize
     }
+
+    pub fn index_raw(self) -> u32 {
+        self.0
+    }
 }
 
 /// An enum, as the checker's table of them knows it.

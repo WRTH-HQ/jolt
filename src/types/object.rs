@@ -103,6 +103,7 @@ struct Shape {
     name: Option<Symbol>,
     is_tuple: bool,
     layout: Layout,
+    recursive: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,6 +131,7 @@ impl Objects {
             name: None,
             is_tuple: false,
             layout: Layout::default(),
+            recursive: false,
         });
         self.by_fields.insert((false, sorted), object);
         object
@@ -146,6 +148,7 @@ impl Objects {
             name: None,
             is_tuple: true,
             layout: Layout::default(),
+            recursive: false,
         });
         self.by_fields.insert((true, fields), object);
         object
@@ -161,6 +164,42 @@ impl Objects {
 
     pub(super) fn set_layout(&mut self, object: Object, layout: Layout) {
         self.shapes[object.index()].layout = layout;
+    }
+
+    pub(super) fn reserve(&mut self, name: Symbol) -> Object {
+        let object = Object::new(self.shapes.len());
+        self.shapes.push(Shape {
+            fields: Vec::new(),
+            listed: Listed::Type(0),
+            name: Some(name),
+            is_tuple: false,
+            layout: Layout::default(),
+            recursive: false,
+        });
+        object
+    }
+
+    pub(super) fn mark_recursive(&mut self, object: Object) {
+        self.shapes[object.index()].recursive = true;
+    }
+
+    pub(super) fn is_recursive(&self, object: Object) -> bool {
+        self.shapes[object.index()].recursive
+    }
+
+    pub(super) fn finish_recursive(&mut self, object: Object, fields: Vec<Field>, layout: Layout) {
+        let shape = &mut self.shapes[object.index()];
+        shape.fields = fields;
+        shape.layout = layout;
+        shape.recursive = true;
+    }
+
+    pub(super) fn recursive_objects(&self) -> Vec<Object> {
+        self.shapes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.recursive.then_some(Object::new(i)))
+            .collect()
     }
 
     pub(super) fn listed(&mut self, fields: Vec<Field>, at: u32) -> Object {
@@ -184,6 +223,7 @@ impl Objects {
             name: Some(name),
             is_tuple: false,
             layout,
+            recursive: false,
         });
         object
     }
@@ -220,11 +260,55 @@ impl Checker<'_> {
     pub(super) fn declared_type(&mut self, stmt: StmtId, used: Span) -> Type {
         match self.declared.get(&stmt) {
             Some(Some(ty)) => return *ty,
-            Some(None) => return self.part_of_itself(stmt, used),
+            Some(None) => {
+                if let Some(&(placeholder, entry_depth)) = self.in_progress_objects.get(&stmt)
+                    && self.indirection_depth > entry_depth
+                {
+                    self.objects.mark_recursive(placeholder);
+                    return Type::Object(placeholder);
+                }
+                return self.part_of_itself(stmt, used);
+            }
             None => {}
         }
         self.declared.insert(stmt, None);
-        let ty = self.read_declared_type(stmt);
+        let reserved = match self.tree.stmt(stmt) {
+            Stmt::Item(item) => match &item.kind {
+                ItemKind::TypeAlias {
+                    name,
+                    type_params,
+                    ty,
+                } if type_params.is_empty()
+                    && matches!(self.tree.ty(*ty), syntax::Type::Object(_)) =>
+                {
+                    let placeholder = self.objects.reserve(name.symbol);
+                    self.in_progress_objects
+                        .insert(stmt, (placeholder, self.indirection_depth));
+                    Some(placeholder)
+                }
+                ItemKind::Class(class) if class.type_params.is_empty() => {
+                    let placeholder = self.objects.reserve(class.name.symbol);
+                    self.in_progress_objects
+                        .insert(stmt, (placeholder, self.indirection_depth));
+                    Some(placeholder)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut ty = self.read_declared_type(stmt);
+        if let Some(placeholder) = reserved {
+            self.in_progress_objects.remove(&stmt);
+            if self.objects.is_recursive(placeholder)
+                && let Type::Object(finished) = ty
+                && finished != placeholder
+            {
+                let fields = self.objects.fields(finished).to_vec();
+                let layout = self.objects.layout(finished);
+                self.objects.finish_recursive(placeholder, fields, layout);
+                ty = Type::Object(placeholder);
+            }
+        }
         self.declared.insert(stmt, Some(ty));
         ty
     }
@@ -1158,6 +1242,8 @@ impl Checker<'_> {
             || self.objects.is_tuple(expected)
             || self.objects.layout(found).has_any()
             || self.objects.layout(expected).has_any()
+            || self.objects.is_recursive(found)
+            || self.objects.is_recursive(expected)
         {
             return false;
         }

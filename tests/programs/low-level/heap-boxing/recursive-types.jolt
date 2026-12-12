@@ -1,0 +1,64 @@
+// low-level #heap-boxing: recursive types are boxed automatically on the heap
+import { sizeOf } from "std/mem";
+
+type Tree = {
+  value: number;
+  left: Tree?;
+  right: Tree?;
+};
+
+type Node = {
+  label: string;
+  children: Node[];
+};
+
+function sumTree(node: Tree?): number {
+  if (node === null) {
+    return 0;
+  }
+  return node.value + sumTree(node.left) + sumTree(node.right);
+}
+
+function main() {
+  // prints: 24
+  console.log(sizeOf<Tree>());
+
+  let t: Tree = {
+    value: 1,
+    left: { value: 2, left: { value: 4 } },
+    right: { value: 3 },
+  };
+
+  // prints: 2
+  console.log(t.left?.value);
+  // prints: 4
+  console.log(t.left?.left?.value);
+  // prints: null
+  console.log(t.right?.left?.value);
+  // prints: 10
+  console.log(sumTree(t));
+
+  let copy = t.clone();
+  // prints: true
+  console.log(copy === t);
+
+  if (copy.left !== null) {
+    copy.left.value = 20;
+  }
+  // prints: false
+  console.log(copy === t);
+  // prints: 10
+  console.log(sumTree(t));
+  // prints: 28
+  console.log(sumTree(copy));
+
+  const root: Node = {
+    label: "root",
+    children: [
+      { label: "a", children: [] },
+      { label: "b", children: [{ label: "c", children: [] }] },
+    ],
+  };
+  // prints: c
+  console.log(root.children[1].children[0].label);
+}

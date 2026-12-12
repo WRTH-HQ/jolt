@@ -129,6 +129,10 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         pointers: Vec::new(),
         extern_functions: HashSet::new(),
         layout_queries: HashMap::new(),
+        indirection_depth: 0,
+        in_progress_objects: HashMap::new(),
+        boxed_interfaces: HashSet::new(),
+        dynamic_interface_functions: HashSet::new(),
         main: None,
         diagnostics: Vec::new(),
     };
@@ -269,6 +273,8 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         pointers: checker.pointers,
         extern_functions: checker.extern_functions,
         layout_queries: checker.layout_queries,
+        boxed_interfaces: checker.boxed_interfaces,
+        dynamic_interface_functions: checker.dynamic_interface_functions,
         main: checker.main,
         diagnostics: checker.diagnostics,
     }
@@ -336,11 +342,43 @@ pub struct Types {
     pointers: Vec<Type>,
     extern_functions: HashSet<FunctionId>,
     layout_queries: HashMap<ExprId, (bool, Type)>,
+    boxed_interfaces: HashSet<(Object, Object)>,
+    dynamic_interface_functions: HashSet<FunctionId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Types {
+    /// Whether `object` refers back to itself through an indirection.
+    pub fn is_recursive(&self, object: Object) -> bool {
+        self.objects.is_recursive(object)
+    }
+
+    /// All recursive object types in the program.
+    pub fn recursive_objects(&self) -> Vec<Object> {
+        self.objects.recursive_objects()
+    }
+
+    /// Whether `object` is an interface with methods (represented dynamically as `{ data, vtable }`).
+    pub fn is_interface(&self, object: Object) -> bool {
+        self.interfaces.methods(object).is_some()
+    }
+
+    /// The methods declared by an interface, in declaration order.
+    pub fn interface_methods(&self, object: Object) -> &[(syntax::Name, FunctionId)] {
+        self.interfaces.methods(object).unwrap_or(&[])
+    }
+
+    /// The method of concrete class `class` named `name`.
+    pub fn class_method(&self, class: Object, name: Symbol) -> Option<FunctionId> {
+        self.classes.method(class, name)
+    }
+
+    /// Every `(concrete_class, interface)` pair that needs a vtable for dynamic boxing.
+    pub fn boxed_interfaces(&self) -> &HashSet<(Object, Object)> {
+        &self.boxed_interfaces
+    }
+
     /// The element type of a fixed-size array `Array<T, N>`.
     pub fn fixed_element(&self, fixed: FixedArray) -> Type {
         self.fixed_arrays.element(fixed)
@@ -593,17 +631,25 @@ impl Types {
     /// Whether a value of the type `ty` has an array in it, at any depth
     /// that is kept with the value.
     pub fn holds_array(&self, ty: Type) -> bool {
+        let mut seen = HashSet::new();
+        self.holds_array_seen(ty, &mut seen)
+    }
+
+    fn holds_array_seen(&self, ty: Type, seen: &mut HashSet<Object>) -> bool {
         match ty {
             Type::Array(_) => true,
-            Type::FixedArray(fixed) => self.holds_array(self.fixed_element(fixed)),
+            Type::FixedArray(fixed) => self.holds_array_seen(self.fixed_element(fixed), seen),
             Type::Object(object) => {
+                if !seen.insert(object) {
+                    return false;
+                }
                 let mut fields = self.fields(object).iter();
-                fields.any(|field| self.holds_array(field.ty))
+                fields.any(|field| self.holds_array_seen(field.ty, seen))
             }
-            Type::Optional(optional) => self.holds_array(self.inner(optional)),
+            Type::Optional(optional) => self.holds_array_seen(self.inner(optional), seen),
             Type::Union(union) => {
                 let mut members = self.members(union).iter();
-                members.any(|&member| self.holds_array(member))
+                members.any(|&member| self.holds_array_seen(member, seen))
             }
             _ => false,
         }
@@ -670,6 +716,9 @@ impl Types {
     /// one of its parameters takes an object of any class that an
     /// interface with methods fits.
     pub fn is_copied(&self, function: FunctionId) -> bool {
+        if self.dynamic_interface_functions.contains(&function) {
+            return false;
+        }
         let params = self.params.get(&function);
         params.is_some_and(|params| {
             let mut params = params.iter();
@@ -892,6 +941,10 @@ pub(super) struct Checker<'t> {
     pub pointers: Vec<Type>,
     pub extern_functions: HashSet<FunctionId>,
     pub layout_queries: HashMap<ExprId, (bool, Type)>,
+    pub indirection_depth: usize,
+    pub in_progress_objects: HashMap<StmtId, (Object, usize)>,
+    pub boxed_interfaces: HashSet<(Object, Object)>,
+    pub dynamic_interface_functions: HashSet<FunctionId>,
     main: Option<FunctionId>,
     pub diagnostics: Vec<Diagnostic>,
 }

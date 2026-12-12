@@ -5,6 +5,7 @@
 //! else here is visible to them.
 
 mod array;
+mod box_mem;
 mod bug;
 mod closure;
 mod console;
@@ -30,6 +31,7 @@ pub use array::{
     jolt_array_retain, jolt_array_reverse, jolt_array_shift, jolt_array_shrink,
     jolt_array_sort_strings,
 };
+pub use box_mem::{jolt_box_new, jolt_box_release, jolt_box_retain};
 pub use bug::jolt_bug;
 pub use closure::{jolt_closure_new, jolt_closure_release, jolt_closure_retain};
 pub use console::{

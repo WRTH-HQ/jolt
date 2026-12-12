@@ -54,6 +54,9 @@ struct Moved<'ctx> {
 
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn object_type(&self, object: Object) -> StructType<'ctx> {
+        if self.types.is_interface(object) {
+            return self.interface_fat_type();
+        }
         let layout = self.types.layout(object);
         let mut fields: Vec<_> = self
             .types
@@ -724,8 +727,15 @@ impl<'ctx> Generator<'ctx, '_> {
         if let Some(moved) = lent.moved {
             let wider = self.llvm_type(moved.wider);
             let object = self.builder.build_load(wider, moved.place, "back")?;
-            let object = self.narrowed(object, moved.wider, moved.ty)?;
-            self.builder.build_store(moved.kept, object)?;
+            if self.is_boxed_optional(moved.wider) {
+                let unboxed = self.narrowed(object, moved.wider, moved.ty)?;
+                self.retain(unboxed, moved.ty)?;
+                self.builder.build_store(moved.kept, unboxed)?;
+                self.release(object, moved.wider)?;
+            } else {
+                let object = self.narrowed(object, moved.wider, moved.ty)?;
+                self.builder.build_store(moved.kept, object)?;
+            }
         }
         self.release_temporary(lent.temporary)
     }
@@ -737,8 +747,12 @@ impl<'ctx> Generator<'ctx, '_> {
         if let Some(moved) = lent.moved {
             let wider = self.llvm_type(moved.wider);
             let object = self.builder.build_load(wider, moved.place, "back")?;
-            let object = self.narrowed(object, moved.wider, moved.ty)?;
-            self.builder.build_store(moved.kept, object)?;
+            if self.is_boxed_optional(moved.wider) {
+                self.release(object, moved.wider)?;
+            } else {
+                let object = self.narrowed(object, moved.wider, moved.ty)?;
+                self.builder.build_store(moved.kept, object)?;
+            }
         }
         let Some((place, ty)) = lent.temporary else {
             return Ok(());
@@ -778,6 +792,11 @@ impl<'ctx> Generator<'ctx, '_> {
         // types #union-types
         if let Type::Union(_) = ty {
             return self.field_place_in_union(place, ty, name);
+        }
+        if let Type::Object(interface) = ty
+            && self.types.is_interface(interface)
+        {
+            return self.interface_field_place(place, interface, name);
         }
         let (object_type, index, field_ty) = self.field(ty, name);
         let field = self
@@ -833,7 +852,7 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
-    fn show(
+    pub(super) fn show(
         &mut self,
         shown: PointerValue<'ctx>,
         value: BasicValueEnum<'ctx>,
@@ -849,6 +868,19 @@ impl<'ctx> Generator<'ctx, '_> {
             Type::Object(object) if self.types.is_map(object).is_some() => {
                 self.show_collection(shown, value, object)
             }
+            Type::Object(object) if self.types.is_interface(object) => {
+                self.show_interface_value(shown, value)
+            }
+            Type::Object(object) if self.types.is_recursive(object) => {
+                let place = self.room(ty)?;
+                self.builder.build_store(place, value)?;
+                self.builder.build_call(
+                    self.recursive_shows[&object],
+                    &[shown.into(), place.into()],
+                    "",
+                )?;
+                Ok(())
+            }
             Type::Object(object) if self.types.is_tuple(object) => {
                 tell(self, self.runtime.shown_open_array)?;
                 let fields = self.types.fields(object).to_vec();
@@ -861,28 +893,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 }
                 tell(self, self.runtime.shown_close)
             }
-            Type::Object(object) => {
-                let fields = self.types.fields(object).to_vec();
-                // An object of a class is written with the name of its
-                // class.
-                if let Some(name) = self.types.class_name(object) {
-                    let named = self.named(shown, self.tree.text(name))?;
-                    self.builder
-                        .build_call(self.runtime.shown_class, &named, "")?;
-                }
-                tell(self, self.runtime.shown_open)?;
-                for (index, field) in fields.into_iter().enumerate() {
-                    let named = self.named(shown, self.tree.text(field.name))?;
-                    self.builder
-                        .build_call(self.runtime.shown_field, &named, "")?;
-                    let object = value.into_struct_value();
-                    let inside =
-                        self.builder
-                            .build_extract_value(object, index as u32, "inside")?;
-                    self.show(shown, inside, field.ty)?;
-                }
-                tell(self, self.runtime.shown_close)
-            }
+            Type::Object(object) => self.show_object_fields(shown, value, object),
             Type::Optional(_) => self.by_presence(
                 value,
                 ty,
@@ -1027,8 +1038,62 @@ impl<'ctx> Generator<'ctx, '_> {
         Ok(())
     }
 
+    pub(super) fn show_object_fields(
+        &mut self,
+        shown: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        object: Object,
+    ) -> Built<()> {
+        let fields = self.types.fields(object).to_vec();
+        if let Some(name) = self.types.class_name(object) {
+            let named = self.named(shown, self.tree.text(name))?;
+            self.builder
+                .build_call(self.runtime.shown_class, &named, "")?;
+        }
+        self.builder
+            .build_call(self.runtime.shown_open, &[shown.into()], "")?;
+        for (index, field) in fields.into_iter().enumerate() {
+            let named = self.named(shown, self.tree.text(field.name))?;
+            self.builder
+                .build_call(self.runtime.shown_field, &named, "")?;
+            let struct_val = value.into_struct_value();
+            let inside = self
+                .builder
+                .build_extract_value(struct_val, index as u32, "inside")?;
+            self.show(shown, inside, field.ty)?;
+        }
+        self.builder
+            .build_call(self.runtime.shown_close, &[shown.into()], "")?;
+        Ok(())
+    }
+
     // objects #equality
     pub(super) fn objects_equal(
+        &mut self,
+        object: Object,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+    ) -> Built<IntValue<'ctx>> {
+        if self.types.is_recursive(object) {
+            let ty = Type::Object(object);
+            let left_place = self.room(ty)?;
+            let right_place = self.room(ty)?;
+            self.builder.build_store(left_place, left)?;
+            self.builder.build_store(right_place, right)?;
+            let call = self.builder.build_call(
+                self.recursive_eqs[&object],
+                &[left_place.into(), right_place.into()],
+                "eq",
+            )?;
+            return Ok(call
+                .try_as_basic_value()
+                .expect_basic("recursive eq returns i1")
+                .into_int_value());
+        }
+        self.objects_equal_fields(object, left, right)
+    }
+
+    pub(super) fn objects_equal_fields(
         &mut self,
         object: Object,
         left: BasicValueEnum<'ctx>,

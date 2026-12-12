@@ -1,0 +1,85 @@
+// low-level #heap-boxing: interface values use automatic heap boxing and dynamic dispatch
+import { sizeOf } from "std/mem";
+
+interface Shape {
+  name: string;
+  area(): number;
+  scale(mut this, factor: number): void;
+}
+
+class Circle implements Shape {
+  constructor(public name: string, public r: number) {}
+
+  area(): number {
+    return 3 * this.r * this.r;
+  }
+
+  scale(factor: number) {
+    this.r *= factor;
+  }
+}
+
+class Square implements Shape {
+  constructor(public name: string, public side: number) {}
+
+  area(): number {
+    return this.side * this.side;
+  }
+
+  scale(factor: number) {
+    this.side *= factor;
+  }
+}
+
+function makeShape(isCircle: boolean): Shape {
+  if (isCircle) {
+    return new Circle("made-circle", 2);
+  }
+  return new Square("made-square", 5);
+}
+
+function describe(s: Shape): string {
+  return `${s.name}:${s.area()}`;
+}
+
+function main() {
+  // prints: 16
+  console.log(sizeOf<Shape>());
+
+  let shapes: Shape[] = [new Circle("c1", 2), new Square("s1", 3)];
+  // prints: c1:12
+  console.log(describe(shapes[0]));
+  // prints: s1:9
+  console.log(describe(shapes[1]));
+
+  shapes[0].scale(2);
+  shapes[1].name = "big-s1";
+  // prints: c1:48
+  console.log(describe(shapes[0]));
+  // prints: big-s1:9
+  console.log(describe(shapes[1]));
+
+  let current: Shape = makeShape(true);
+  // prints: 12
+  console.log(current.area());
+  current = makeShape(false);
+  // prints: 25
+  console.log(current.area());
+
+  let copy = current.clone();
+  copy.scale(2);
+  // prints: 25
+  console.log(current.area());
+  // prints: 100
+  console.log(copy.area());
+
+  const maybe: Shape? = makeShape(true);
+  // prints: made-circle
+  console.log(maybe?.name);
+  // prints: 12
+  console.log(maybe?.area());
+
+  const concrete = new Circle("direct", 4);
+  // prints: direct:48
+  console.log(describe(concrete));
+}

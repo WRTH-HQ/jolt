@@ -22,14 +22,40 @@ pub(super) fn has_cleanup(
     unions: &Unions,
     ty: Type,
 ) -> bool {
-    let inside = |ty| has_cleanup(classes, objects, optionals, unions, ty);
+    let mut seen = HashSet::new();
+    has_cleanup_seen(classes, objects, optionals, unions, ty, &mut seen)
+}
+
+fn has_cleanup_seen(
+    classes: &Classes,
+    objects: &Objects,
+    optionals: &Optionals,
+    unions: &Unions,
+    ty: Type,
+    seen: &mut HashSet<super::ty::Object>,
+) -> bool {
     match ty {
         Type::Object(object) => {
+            if !seen.insert(object) {
+                return false;
+            }
             classes.cleanup(object).is_some()
-                || objects.fields(object).iter().any(|field| inside(field.ty))
+                || objects.fields(object).iter().any(|field| {
+                    has_cleanup_seen(classes, objects, optionals, unions, field.ty, seen)
+                })
         }
-        Type::Optional(optional) => inside(optionals.inner(optional)),
-        Type::Union(union) => unions.members(union).iter().any(|&member| inside(member)),
+        Type::Optional(optional) => has_cleanup_seen(
+            classes,
+            objects,
+            optionals,
+            unions,
+            optionals.inner(optional),
+            seen,
+        ),
+        Type::Union(union) => unions
+            .members(union)
+            .iter()
+            .any(|&member| has_cleanup_seen(classes, objects, optionals, unions, member, seen)),
         _ => false,
     }
 }
