@@ -1,0 +1,308 @@
+import { exists, isDir, isFile, readText } from "std/fs";
+import { JsonValue, parseValue } from "std/json";
+import { dirname, isAbsolute, join } from "std/path";
+import { cwd } from "std/process";
+
+export enum RuntimeMode {
+  Default,
+  None,
+}
+
+export enum Permission {
+  Fs,
+  Net,
+  Os,
+  Io,
+  Unsafe,
+}
+
+export function parsePermission(name: string): Permission? {
+  switch (name) {
+    case "fs": return Permission.Fs;
+    case "net": return Permission.Net;
+    case "os": return Permission.Os;
+    case "io": return Permission.Io;
+    case "unsafe": return Permission.Unsafe;
+    default: return null;
+  }
+}
+
+export function permissionName(p: Permission): string {
+  switch (p) {
+    case Permission.Fs: return "fs";
+    case Permission.Net: return "net";
+    case Permission.Os: return "os";
+    case Permission.Io: return "io";
+    case Permission.Unsafe: return "unsafe";
+  }
+}
+
+export function permissionDescription(p: Permission): string {
+  switch (p) {
+    case Permission.Fs: return "the filesystem";
+    case Permission.Net: return "the network";
+    case Permission.Os: return "the operating system";
+    case Permission.Io: return "standard I/O";
+    case Permission.Unsafe: return "unsafe memory operations";
+  }
+}
+
+export enum DepSourceKind {
+  None,
+  Path,
+  Git,
+}
+
+export type Dependency = {
+  name: string;
+  version: string?;
+  sourceKind: DepSourceKind;
+  path: string;
+  gitUrl: string;
+  gitRev: string?;
+  allow: Permission[];
+};
+
+export function dependencyPackageDir(dep: Dependency, projectRoot: string): string {
+  if (dep.sourceKind === DepSourceKind.Path) {
+    if (isAbsolute(dep.path)) {
+      return dep.path.clone();
+    }
+    return join(projectRoot, dep.path);
+  }
+  return join(join(join(projectRoot, ".jolt"), "packages"), dep.name);
+}
+
+export type ProjectConfig = {
+  name: string?;
+  version: string?;
+  entry: string?;
+  runtime: RuntimeMode;
+  allowUnsafe: boolean;
+  link: string[];
+  dependencies: Dependency[];
+};
+
+export function defaultProjectConfig(): ProjectConfig {
+  return {
+    name: null,
+    version: null,
+    entry: null,
+    runtime: RuntimeMode.Default,
+    allowUnsafe: false,
+    link: [],
+    dependencies: [],
+  };
+}
+
+export function grantsPermission(allow: Permission[], required: Permission): boolean {
+  for (let i: usize = 0; i < (allow.length as usize); i += 1) {
+    if (allow[i] === Permission.Unsafe || allow[i] === required) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function intersectPermissions(parent: Permission[], child: Permission[]): Permission[] {
+  const all: Permission[] = [
+    Permission.Fs,
+    Permission.Net,
+    Permission.Os,
+    Permission.Io,
+    Permission.Unsafe,
+  ];
+  const out: Permission[] = [];
+  for (let i: usize = 0; i < (all.length as usize); i += 1) {
+    if (grantsPermission(parent, all[i]) && grantsPermission(child, all[i])) {
+      out.push(all[i]);
+    }
+  }
+  return out;
+}
+
+function parseDependency(name: string, val: JsonValue, root: string): Result<Dependency, string> {
+  if (val.kind !== "object") {
+    return Err(`dependency \`${name}\` must be a JSON object`);
+  }
+  let depPath: string? = null;
+  let gitUrl: string? = null;
+  let gitRev: string? = null;
+  let version: string? = null;
+  const allow: Permission[] = [];
+
+  for (let i: usize = 0; i < (val.objectKeys.length as usize); i += 1) {
+    const k = val.objectKeys[i];
+    const v = val.objectValues[i];
+    if (k === "path") {
+      if (v.kind !== "string") {
+        return Err(`dependency \`${name}\` \`path\` must be a string`);
+      }
+      depPath = join(root, v.stringValue);
+    } else if (k === "git") {
+      if (v.kind !== "string") {
+        return Err(`dependency \`${name}\` \`git\` must be a string`);
+      }
+      gitUrl = v.stringValue.clone();
+    } else if (k === "rev" || k === "tag" || k === "branch") {
+      if (v.kind !== "string") {
+        return Err(`dependency \`${name}\` \`${k}\` must be a string`);
+      }
+      gitRev = v.stringValue.clone();
+    } else if (k === "version") {
+      if (v.kind !== "string") {
+        return Err(`dependency \`${name}\` \`version\` must be a string`);
+      }
+      version = v.stringValue.clone();
+    } else if (k === "allow") {
+      if (v.kind !== "array") {
+        return Err(`dependency \`${name}\` \`allow\` must be an array of permission names`);
+      }
+      for (let j: usize = 0; j < (v.items.length as usize); j += 1) {
+        if (v.items[j].kind !== "string") {
+          return Err(`dependency \`${name}\` \`allow\` entries must be strings`);
+        }
+        const permStr = v.items[j].stringValue;
+        const parsed = parsePermission(permStr);
+        if (parsed === null) {
+          return Err(
+            `unknown permission \`${permStr}\` for dependency \`${name}\` (expected \`fs\`, \`net\`, \`os\`, \`io\`, or \`unsafe\`)`,
+          );
+        }
+        let seen = false;
+        for (let m: usize = 0; m < (allow.length as usize); m += 1) {
+          if (allow[m] === parsed) {
+            seen = true;
+            break;
+          }
+        }
+        if (!seen) {
+          allow.push(parsed);
+        }
+      }
+    }
+  }
+
+  let sourceKind = DepSourceKind.None;
+  let pathStr = "";
+  let gitStr = "";
+  if (depPath !== null && gitUrl !== null) {
+    return Err(`dependency \`${name}\` cannot specify both \`path\` and \`git\``);
+  }
+  if (depPath !== null) {
+    sourceKind = DepSourceKind.Path;
+    pathStr = depPath;
+  } else if (gitUrl !== null) {
+    sourceKind = DepSourceKind.Git;
+    gitStr = gitUrl;
+  }
+  return Ok({
+    name,
+    version,
+    sourceKind,
+    path: pathStr,
+    gitUrl: gitStr,
+    gitRev,
+    allow,
+  });
+}
+
+export function parseProjectConfig(text: string, root: string): Result<ProjectConfig, string> {
+  const parsed = parseValue(text);
+  if (!parsed.ok) {
+    return Err(parsed.error.message);
+  }
+  const obj = parsed.value;
+  if (obj.kind !== "object") {
+    return Err("top level must be a JSON object");
+  }
+  const cfg = defaultProjectConfig();
+  for (let i: usize = 0; i < (obj.objectKeys.length as usize); i += 1) {
+    const key = obj.objectKeys[i];
+    const val = obj.objectValues[i];
+    if (key === "name") {
+      if (val.kind !== "string") {
+        return Err("`name` must be a string");
+      }
+      cfg.name = val.stringValue.clone();
+    } else if (key === "version") {
+      if (val.kind !== "string") {
+        return Err("`version` must be a string");
+      }
+      cfg.version = val.stringValue.clone();
+    } else if (key === "entry") {
+      if (val.kind !== "string") {
+        return Err("`entry` must be a string");
+      }
+      cfg.entry = join(root, val.stringValue);
+    } else if (key === "runtime") {
+      if (val.kind === "string" && val.stringValue === "default") {
+        cfg.runtime = RuntimeMode.Default;
+      } else if (val.kind === "string" && val.stringValue === "none") {
+        cfg.runtime = RuntimeMode.None;
+      } else {
+        return Err("`runtime` must be `\"default\"` or `\"none\"`");
+      }
+    } else if (key === "unsafe") {
+      if (val.kind !== "bool") {
+        return Err("`unsafe` must be a boolean");
+      }
+      cfg.allowUnsafe = val.boolValue;
+    } else if (key === "link") {
+      if (val.kind !== "array") {
+        return Err("`link` must be an array of strings");
+      }
+      for (let j: usize = 0; j < (val.items.length as usize); j += 1) {
+        if (val.items[j].kind !== "string") {
+          return Err("`link` entries must be strings");
+        }
+        cfg.link.push(val.items[j].stringValue.clone());
+      }
+    } else if (key === "dependencies") {
+      if (val.kind !== "object") {
+        return Err("`dependencies` must be an object");
+      }
+      for (let j: usize = 0; j < (val.objectKeys.length as usize); j += 1) {
+        const dep = try parseDependency(val.objectKeys[j].clone(), val.objectValues[j], root);
+        cfg.dependencies.push(dep);
+      }
+    }
+  }
+  return Ok(cfg);
+}
+
+export type FoundProject = {
+  manifestPath: string;
+  config: ProjectConfig;
+};
+
+export function findProject(start: string): Result<FoundProject?, string> {
+  let abs = start;
+  if (!isAbsolute(start)) {
+    const cur = cwd();
+    if (!cur.ok) {
+      return Err(`cannot read current directory: ${cur.error.message}`);
+    }
+    abs = join(cur.value, start);
+  }
+  let dir = isDir(abs) ? abs : dirname(abs);
+  while (true) {
+    const candidate = join(dir, "jolt.json");
+    if (exists(candidate) && isFile(candidate)) {
+      const text = readText(candidate);
+      if (!text.ok) {
+        return Err(`cannot read \`${candidate}\`: ${text.error.message}`);
+      }
+      const parsed = parseProjectConfig(text.value, dir);
+      if (!parsed.ok) {
+        return Err(`invalid \`${candidate}\`: ${parsed.error}`);
+      }
+      return Ok({ manifestPath: candidate, config: parsed.value });
+    }
+    const parent = dirname(dir);
+    if (parent === dir || parent === "") {
+      return Ok(null);
+    }
+    dir = parent;
+  }
+}

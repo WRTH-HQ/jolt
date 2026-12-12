@@ -1,0 +1,220 @@
+import { Span } from "./source.jt";
+
+export enum TokenTag {
+  Ident,
+  Keyword,
+  Number,
+  String,
+  Template,
+  Punct,
+  Eof,
+}
+
+export enum TemplatePart {
+  Whole,
+  Head,
+  Middle,
+  Tail,
+}
+
+export enum Keyword {
+  Await,
+  Break,
+  Case,
+  Catch,
+  Class,
+  Const,
+  Continue,
+  Default,
+  Do,
+  Else,
+  Enum,
+  Export,
+  Extends,
+  False,
+  For,
+  Function,
+  If,
+  Import,
+  Instanceof,
+  Let,
+  New,
+  Null,
+  Return,
+  Switch,
+  This,
+  True,
+  Try,
+  Typeof,
+  Unsafe,
+  While,
+}
+
+export enum Punct {
+  LBrace,
+  RBrace,
+  LParen,
+  RParen,
+  LBracket,
+  RBracket,
+  Semicolon,
+  Comma,
+  Dot,
+  DotDotDot,
+  QuestionDot,
+  Question,
+  QuestionQuestion,
+  QuestionQuestionEq,
+  Colon,
+  Arrow,
+  At,
+  Plus,
+  Minus,
+  Star,
+  Slash,
+  Percent,
+  StarStar,
+  PlusPlus,
+  MinusMinus,
+  Eq,
+  PlusEq,
+  MinusEq,
+  StarEq,
+  SlashEq,
+  PercentEq,
+  StarStarEq,
+  AmpAmpEq,
+  PipePipeEq,
+  AmpEq,
+  PipeEq,
+  CaretEq,
+  LtLtEq,
+  EqEqEq,
+  NotEqEq,
+  EqEq,
+  NotEq,
+  Lt,
+  Gt,
+  LtEq,
+  LtLt,
+  AmpAmp,
+  PipePipe,
+  Bang,
+  Amp,
+  Pipe,
+  Caret,
+  Tilde,
+}
+
+export type Token = {
+  tag: TokenTag;
+  sub: u8;
+  newlineBefore: boolean;
+  span: Span;
+};
+
+export function keywordFromText(text: string): Keyword? {
+  switch (text) {
+    case "await": return Keyword.Await;
+    case "break": return Keyword.Break;
+    case "case": return Keyword.Case;
+    case "catch": return Keyword.Catch;
+    case "class": return Keyword.Class;
+    case "const": return Keyword.Const;
+    case "continue": return Keyword.Continue;
+    case "default": return Keyword.Default;
+    case "do": return Keyword.Do;
+    case "else": return Keyword.Else;
+    case "enum": return Keyword.Enum;
+    case "export": return Keyword.Export;
+    case "extends": return Keyword.Extends;
+    case "false": return Keyword.False;
+    case "for": return Keyword.For;
+    case "function": return Keyword.Function;
+    case "if": return Keyword.If;
+    case "import": return Keyword.Import;
+    case "instanceof": return Keyword.Instanceof;
+    case "let": return Keyword.Let;
+    case "new": return Keyword.New;
+    case "null": return Keyword.Null;
+    case "return": return Keyword.Return;
+    case "switch": return Keyword.Switch;
+    case "this": return Keyword.This;
+    case "true": return Keyword.True;
+    case "try": return Keyword.Try;
+    case "typeof": return Keyword.Typeof;
+    case "unsafe": return Keyword.Unsafe;
+    case "while": return Keyword.While;
+    default: return null;
+  }
+}
+
+export function punctText(p: Punct): string {
+  switch (p) {
+    case Punct.LBrace: return "{";
+    case Punct.RBrace: return "}";
+    case Punct.LParen: return "(";
+    case Punct.RParen: return ")";
+    case Punct.LBracket: return "[";
+    case Punct.RBracket: return "]";
+    case Punct.Semicolon: return ";";
+    case Punct.Comma: return ",";
+    case Punct.Dot: return ".";
+    case Punct.DotDotDot: return "...";
+    case Punct.QuestionDot: return "?.";
+    case Punct.Question: return "?";
+    case Punct.QuestionQuestion: return "??";
+    case Punct.QuestionQuestionEq: return "??=";
+    case Punct.Colon: return ":";
+    case Punct.Arrow: return "=>";
+    case Punct.At: return "@";
+    case Punct.Plus: return "+";
+    case Punct.Minus: return "-";
+    case Punct.Star: return "*";
+    case Punct.Slash: return "/";
+    case Punct.Percent: return "%";
+    case Punct.StarStar: return "**";
+    case Punct.PlusPlus: return "++";
+    case Punct.MinusMinus: return "--";
+    case Punct.Eq: return "=";
+    case Punct.PlusEq: return "+=";
+    case Punct.MinusEq: return "-=";
+    case Punct.StarEq: return "*=";
+    case Punct.SlashEq: return "/=";
+    case Punct.PercentEq: return "%=";
+    case Punct.StarStarEq: return "**=";
+    case Punct.AmpAmpEq: return "&&=";
+    case Punct.PipePipeEq: return "||=";
+    case Punct.AmpEq: return "&=";
+    case Punct.PipeEq: return "|=";
+    case Punct.CaretEq: return "^=";
+    case Punct.LtLtEq: return "<<=";
+    case Punct.EqEqEq: return "===";
+    case Punct.NotEqEq: return "!==";
+    case Punct.EqEq: return "==";
+    case Punct.NotEq: return "!=";
+    case Punct.Lt: return "<";
+    case Punct.Gt: return ">";
+    case Punct.LtEq: return "<=";
+    case Punct.LtLt: return "<<";
+    case Punct.AmpAmp: return "&&";
+    case Punct.PipePipe: return "||";
+    case Punct.Bang: return "!";
+    case Punct.Amp: return "&";
+    case Punct.Pipe: return "|";
+    case Punct.Caret: return "^";
+    case Punct.Tilde: return "~";
+  }
+}
+
+export function tokenIsPunct(tok: Token, p: Punct): boolean {
+  return tok.tag === TokenTag.Punct && tok.sub === (p as u8);
+}
+
+export function tokenIsKeyword(tok: Token, kw: Keyword): boolean {
+  return tok.tag === TokenTag.Keyword && tok.sub === (kw as u8);
+}
+
+export function tokenIsTemplate(tok: Token, part: TemplatePart): boolean {
+  return tok.tag === TokenTag.Template && tok.sub === (part as u8);
+}

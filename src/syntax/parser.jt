@@ -1,0 +1,2767 @@
+import { Diagnostic, Edit, ErrorName, cloneDiagnostics, sortDiagnosticsByStart } from "./diagnostic.jt";
+import { lex } from "./lexer.jt";
+import { SourceFile, Span, makeSpan, spanTo } from "./source.jt";
+import { Keyword, Punct, TemplatePart, Token, TokenTag, punctText, tokenIsKeyword, tokenIsPunct, tokenIsTemplate } from "./token.jt";
+import {
+  Argument,
+  ArrayPatternElement,
+  Attribute,
+  BinaryOp,
+  COMPARISON_PRECEDENCE,
+  CaseNode,
+  CatchKind,
+  ClassMember,
+  ClassMemberKind,
+  DEEPEST_NESTING,
+  Declarator,
+  EnumMember,
+  ExprId,
+  ExprKind,
+  FunctionBodyKind,
+  FunctionId,
+  FunctionKind,
+  FunctionNode,
+  ImportAttr,
+  ImportName,
+  ImportNamesKind,
+  ItemKind,
+  Modifiers,
+  NO_ID,
+  Name,
+  ObjectPatternField,
+  Param,
+  ParamMode,
+  PatternId,
+  PatternKind,
+  PostfixOp,
+  Property,
+  PropertyKind,
+  PropertyName,
+  PropertyNameKind,
+  Range,
+  StmtId,
+  StmtKind,
+  SymbolId,
+  Tree,
+  TreeLength,
+  TypeId,
+  TypeKind,
+  TypeMember,
+  TypeMemberKind,
+  TypeParam,
+  UnaryOp,
+  VariableKind,
+  Visibility,
+  binaryPrecedence,
+  defaultModifiers,
+  emptyRange,
+} from "./tree.jt";
+
+export type Parsed = {
+  tree: Tree;
+  diagnostics: Diagnostic[];
+};
+
+type Checkpoint = {
+  position: usize;
+  tree: TreeLength;
+  diagnostics: usize;
+  errorCount: usize;
+  recovering: boolean;
+  stopped: boolean;
+};
+
+type ResultTypeInfo = {
+  isRef: boolean;
+  ty: TypeId;
+};
+
+type GreaterRun = {
+  count: usize;
+  equals: boolean;
+};
+
+type OpMatch = {
+  found: boolean;
+  op: BinaryOp;
+  isAssignPlain: boolean;
+  length: usize;
+};
+
+class Parser {
+  source: SourceFile;
+  tokens: Token[];
+  position: usize;
+  tree: Tree;
+  diagnostics: Diagnostic[];
+  errorCount: usize;
+  recovering: boolean;
+  depth: u32;
+  stopped: boolean;
+
+  constructor(source: SourceFile, tokens: Token[], diagnostics: Diagnostic[]) {
+    this.source = source;
+    this.tokens = tokens;
+    this.position = 0;
+    this.tree = new Tree();
+    this.diagnostics = diagnostics;
+    this.errorCount = 0;
+    this.recovering = false;
+    this.depth = 0;
+    this.stopped = false;
+  }
+
+  peekAt(ahead: usize): Token {
+    const idx = this.position + ahead;
+    const last = (this.tokens.length as usize) - 1;
+    const t = this.tokens[idx <= last ? idx : last];
+    return {
+      tag: t.tag,
+      sub: t.sub,
+      newlineBefore: t.newlineBefore,
+      span: { start: t.span.start, end: t.span.end },
+    };
+  }
+
+  peek(): Token {
+    return this.peekAt(0);
+  }
+
+  bump(): Token {
+    const tok = this.peek();
+    if (tok.tag !== TokenTag.Eof) {
+      this.position += 1;
+    }
+    return tok;
+  }
+
+  at(p: Punct): boolean {
+    return tokenIsPunct(this.peek(), p);
+  }
+
+  atKeyword(kw: Keyword): boolean {
+    return tokenIsKeyword(this.peek(), kw);
+  }
+
+  atEof(): boolean {
+    return this.peek().tag === TokenTag.Eof;
+  }
+
+  isPunct(ahead: usize, p: Punct): boolean {
+    return tokenIsPunct(this.peekAt(ahead), p);
+  }
+
+  isWord(ahead: usize, word: string): boolean {
+    const tok = this.peekAt(ahead);
+    return tok.tag === TokenTag.Ident && this.source.slice(tok.span) === word;
+  }
+
+  eat(p: Punct): boolean {
+    if (this.at(p)) {
+      this.bump();
+      return true;
+    }
+    return false;
+  }
+
+  eatKeyword(kw: Keyword): boolean {
+    if (this.atKeyword(kw)) {
+      this.bump();
+      return true;
+    }
+    return false;
+  }
+
+  eatWord(word: string): boolean {
+    if (this.isWord(0, word)) {
+      this.bump();
+      return true;
+    }
+    return false;
+  }
+
+  expect(p: Punct): boolean {
+    if (this.eat(p)) {
+      return true;
+    }
+    this.unexpected(`\`${punctText(p)}\``);
+    return false;
+  }
+
+  start(): u32 {
+    return this.peek().span.start;
+  }
+
+  spanFrom(start: u32): Span {
+    let end = start;
+    if (this.position > 0) {
+      const prevEnd = this.tokens[this.position - 1].span.end;
+      if (prevEnd > end) {
+        end = prevEnd;
+      }
+    }
+    return makeSpan(start, end);
+  }
+
+  nameFrom(tok: Token): Name {
+    const sym = this.tree.intern(this.source.slice(tok.span));
+    return { symbol: sym, span: tok.span };
+  }
+
+  parseName(description: string): Name {
+    if (this.peek().tag === TokenTag.Ident) {
+      const tok = this.bump();
+      return this.nameFrom(tok);
+    }
+    return this.missingName(description);
+  }
+
+  parseMemberName(): Name {
+    const tag = this.peek().tag;
+    if (tag === TokenTag.Ident || tag === TokenTag.Keyword) {
+      const tok = this.bump();
+      return this.nameFrom(tok);
+    }
+    return this.missingName("a name");
+  }
+
+  missingName(description: string): Name {
+    this.unexpected(description);
+    const s = this.start();
+    return { symbol: this.tree.intern(""), span: makeSpan(s, s) };
+  }
+
+  internToken(tok: Token): SymbolId {
+    return this.tree.intern(this.source.slice(tok.span));
+  }
+
+  parseStringLiteral(): SymbolId {
+    if (this.peek().tag === TokenTag.String) {
+      const tok = this.bump();
+      return this.internToken(tok);
+    }
+    this.unexpected("a string");
+    return this.tree.intern("");
+  }
+
+  describe(tok: Token): string {
+    if (tok.tag === TokenTag.Eof) {
+      return "the end of the file";
+    }
+    return `\`${this.source.slice(tok.span)}\``;
+  }
+
+  report(diag: Diagnostic): void {
+    this.errorCount += 1;
+    if (!this.recovering && !this.stopped) {
+      this.diagnostics.push(diag);
+    }
+  }
+
+  fail(diag: Diagnostic): void {
+    this.report(diag);
+    this.recovering = true;
+  }
+
+  unexpected(expected: string): void {
+    const tok = this.peek();
+    const found = this.describe(tok);
+    this.fail(
+      new Diagnostic(
+        ErrorName.UnexpectedToken,
+        `expected ${expected}, found ${found}`,
+        tok.span,
+        `expected ${expected}`,
+      ),
+    );
+  }
+
+  deepen(): void {
+    this.depth += 1;
+    if (this.depth <= DEEPEST_NESTING || this.stopped) {
+      return;
+    }
+    const peekTok = this.peek();
+    const here = peekTok.span;
+    const d = new Diagnostic(
+      ErrorName.NestedTooDeep,
+      "the code is nested too deep here",
+      here,
+      "the compiler reads no deeper than this",
+    );
+    d.setHelp(
+      "give a part of it a name of its own: a variable for a part of an expression, a function for a part of a block",
+    );
+    this.fail(d);
+    this.stopped = true;
+    this.position = (this.tokens.length as usize) - 1;
+  }
+
+  checkpoint(): Checkpoint {
+    const cp: Checkpoint = {
+      position: this.position,
+      tree: this.tree.length(),
+      diagnostics: this.diagnostics.length as usize,
+      errorCount: this.errorCount,
+      recovering: this.recovering,
+      stopped: this.stopped,
+    };
+    this.recovering = false;
+    return cp;
+  }
+
+  failedSince(cp: Checkpoint): boolean {
+    return this.errorCount > cp.errorCount;
+  }
+
+  rewind(cp: Checkpoint): void {
+    this.position = cp.position;
+    this.tree.truncate(cp.tree);
+    while (this.diagnostics.length > cp.diagnostics) {
+      this.diagnostics.pop();
+    }
+    this.errorCount = cp.errorCount;
+    this.recovering = cp.recovering;
+    this.stopped = cp.stopped;
+  }
+
+  commit(cp: Checkpoint): void {
+    if (cp.recovering) {
+      this.recovering = true;
+    }
+  }
+
+  closingBracket(ahead: usize): usize? {
+    const open: Punct[] = [];
+    let idx = ahead;
+    while (true) {
+      const tok = this.peekAt(idx);
+      if (tok.tag === TokenTag.Eof) {
+        return null;
+      }
+      if (tok.tag === TokenTag.Punct) {
+        const sub = tok.sub;
+        if (sub === (Punct.LParen as u8)) {
+          open.push(Punct.RParen);
+        } else if (sub === (Punct.LBracket as u8)) {
+          open.push(Punct.RBracket);
+        } else if (sub === (Punct.LBrace as u8)) {
+          open.push(Punct.RBrace);
+        } else if (
+          sub === (Punct.RParen as u8) ||
+          sub === (Punct.RBracket as u8) ||
+          sub === (Punct.RBrace as u8)
+        ) {
+          const top = open.pop();
+          if (top === null || (top as u8) !== sub) {
+            return null;
+          }
+          if (open.length === 0) {
+            return idx;
+          }
+        }
+      }
+      idx += 1;
+    }
+  }
+
+  closer(): usize? {
+    const rel = this.closingBracket(0);
+    if (rel === null) {
+      return null;
+    }
+    return this.position + rel;
+  }
+
+  skipPast(closerPos: usize?): void {
+    if (closerPos !== null && this.recovering && this.position <= closerPos) {
+      this.position = closerPos + 1;
+    }
+  }
+
+  // --- File & Statements ---
+
+  parseFile(): StmtId[] {
+    const stmts: StmtId[] = [];
+    while (!this.atEof()) {
+      if (this.at(Punct.RBrace)) {
+        this.unexpected("a statement");
+        this.bump();
+        this.recovering = false;
+        continue;
+      }
+      stmts.push(this.parseStatementAndRecover());
+    }
+    return stmts;
+  }
+
+  parseStatementAndRecover(): StmtId {
+    const before = this.position;
+    const stmt = this.parseStatement();
+    if (this.recovering) {
+      this.synchronize();
+      if (this.position === before) {
+        this.bump();
+      }
+    }
+    return stmt;
+  }
+
+  synchronize(): void {
+    let depth: u32 = 0;
+    while (true) {
+      const tok = this.peek();
+      if (tok.tag === TokenTag.Eof) {
+        break;
+      }
+      if (tokenIsPunct(tok, Punct.Semicolon) && depth === 0) {
+        this.bump();
+        break;
+      }
+      if (tokenIsPunct(tok, Punct.RBrace) && depth === 0) {
+        break;
+      }
+      if (
+        tokenIsPunct(tok, Punct.LBrace) ||
+        tokenIsPunct(tok, Punct.LParen) ||
+        tokenIsPunct(tok, Punct.LBracket)
+      ) {
+        depth += 1;
+      } else if (
+        tokenIsPunct(tok, Punct.RBrace) ||
+        tokenIsPunct(tok, Punct.RParen) ||
+        tokenIsPunct(tok, Punct.RBracket)
+      ) {
+        if (depth > 0) {
+          depth -= 1;
+        }
+      } else if (
+        tokenIsKeyword(tok, Keyword.Else) ||
+        tokenIsKeyword(tok, Keyword.Catch) ||
+        tokenIsKeyword(tok, Keyword.Instanceof)
+      ) {
+        // continue
+      } else if (
+        depth === 0 &&
+        tok.newlineBefore &&
+        (tok.tag === TokenTag.Ident || tok.tag === TokenTag.Keyword || tokenIsPunct(tok, Punct.At))
+      ) {
+        break;
+      }
+      this.bump();
+    }
+    this.recovering = false;
+  }
+
+  finishStatement(): void {
+    if (this.eat(Punct.Semicolon)) {
+      return;
+    }
+    const tok = this.peek();
+    const endsHere =
+      tok.newlineBefore || tok.tag === TokenTag.Eof || tokenIsPunct(tok, Punct.RBrace);
+    if (!endsHere) {
+      this.unexpected("`;`");
+    }
+  }
+
+  parseStatement(): StmtId {
+    const outer = this.depth;
+    this.deepen();
+    const res = this.parseStatementPart();
+    this.depth = outer;
+    return res;
+  }
+
+  parseStatementPart(): StmtId {
+    const start = this.start();
+    const tok = this.peek();
+    if (tokenIsPunct(tok, Punct.LBrace)) {
+      return this.parseBlock();
+    }
+    if (tokenIsPunct(tok, Punct.Semicolon)) {
+      this.bump();
+      return this.tree.addStmt(
+        { kind: StmtKind.Empty, flags: 0, a: 0, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.If)) {
+      return this.parseIf(start);
+    }
+    if (tokenIsKeyword(tok, Keyword.For)) {
+      return this.parseFor(start);
+    }
+    if (tokenIsKeyword(tok, Keyword.While)) {
+      this.bump();
+      const cond = this.parseCondition();
+      const body = this.parseStatement();
+      return this.tree.addStmt(
+        { kind: StmtKind.While, flags: 0, a: cond, b: body, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.Do)) {
+      this.bump();
+      const body = this.parseStatement();
+      if (!this.eatKeyword(Keyword.While)) {
+        this.unexpected("`while`");
+      }
+      const cond = this.parseCondition();
+      this.finishStatement();
+      return this.tree.addStmt(
+        { kind: StmtKind.DoWhile, flags: 0, a: body, b: cond, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.Switch)) {
+      return this.parseSwitch(start);
+    }
+    if (tokenIsKeyword(tok, Keyword.Return)) {
+      this.bump();
+      const nxt = this.peek();
+      const endsHere =
+        nxt.newlineBefore ||
+        nxt.tag === TokenTag.Eof ||
+        tokenIsPunct(nxt, Punct.Semicolon) ||
+        tokenIsPunct(nxt, Punct.RBrace);
+      const val = endsHere ? NO_ID : this.parseExpression();
+      this.finishStatement();
+      return this.tree.addStmt(
+        { kind: StmtKind.Return, flags: 0, a: val, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.Break)) {
+      this.bump();
+      this.finishStatement();
+      return this.tree.addStmt(
+        { kind: StmtKind.Break, flags: 0, a: 0, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.Continue)) {
+      this.bump();
+      this.finishStatement();
+      return this.tree.addStmt(
+        { kind: StmtKind.Continue, flags: 0, a: 0, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.Import)) {
+      return this.parseImport(start);
+    }
+    if (tokenIsKeyword(tok, Keyword.Unsafe) && this.isPunct(1, Punct.LBrace)) {
+      this.bump();
+      const stmts = this.parseBlockStatements();
+      const r = this.tree.pushIds(stmts);
+      return this.tree.addStmt(
+        { kind: StmtKind.Unsafe, flags: 0, a: r.start, b: r.len, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (this.atItemStart()) {
+      return this.parseItem();
+    }
+    const expr = this.parseExpression();
+    this.finishStatement();
+    return this.tree.addStmt(
+      { kind: StmtKind.Expr, flags: 0, a: expr, b: 0, c: 0, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseBlock(): StmtId {
+    const start = this.start();
+    const stmts = this.parseBlockStatements();
+    const r = this.tree.pushIds(stmts);
+    return this.tree.addStmt(
+      { kind: StmtKind.Block, flags: 0, a: r.start, b: r.len, c: 0, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseBlockStatements(): StmtId[] {
+    const stmts: StmtId[] = [];
+    if (!this.expect(Punct.LBrace)) {
+      return stmts;
+    }
+    while (!this.at(Punct.RBrace) && !this.atEof()) {
+      stmts.push(this.parseStatementAndRecover());
+    }
+    this.expect(Punct.RBrace);
+    return stmts;
+  }
+
+  parseCondition(): ExprId {
+    const cl = this.closer();
+    this.expect(Punct.LParen);
+    const cond = this.parseExpression();
+    this.expect(Punct.RParen);
+    this.skipPast(cl);
+    return cond;
+  }
+
+  parseIf(start: u32): StmtId {
+    this.bump();
+    const cond = this.parseCondition();
+    const thenBranch = this.parseStatement();
+    const otherwise = this.eatKeyword(Keyword.Else) ? this.parseStatement() : NO_ID;
+    return this.tree.addStmt(
+      { kind: StmtKind.If, flags: 0, a: cond, b: thenBranch, c: otherwise, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  variableKindAt(): VariableKind? {
+    if (this.atKeyword(Keyword.Const)) {
+      return VariableKind.Const;
+    }
+    if (this.atKeyword(Keyword.Let)) {
+      return VariableKind.Let;
+    }
+    return null;
+  }
+
+  parseFor(start: u32): StmtId {
+    this.bump();
+    const isAwait = this.eatKeyword(Keyword.Await);
+    const cl = this.closer();
+    this.expect(Punct.LParen);
+    let initStmt: StmtId = NO_ID;
+    const vk = this.variableKindAt();
+    if (vk !== null) {
+      const initStart = this.start();
+      this.bump();
+      const pat = this.parsePattern();
+      if (this.eatWord("of")) {
+        const iterable = this.parseExpression();
+        this.expect(Punct.RParen);
+        this.skipPast(cl);
+        const body = this.parseStatement();
+        let flags: u8 = vk === VariableKind.Let ? 1 : 0;
+        if (isAwait) {
+          flags = flags | 2;
+        }
+        return this.tree.addStmt(
+          { kind: StmtKind.ForOf, flags, a: pat, b: iterable, c: body, d: 0 },
+          this.spanFrom(start),
+        );
+      }
+      const decls: Declarator[] = [this.parseDeclaratorRest(pat)];
+      while (this.eat(Punct.Comma)) {
+        decls.push(this.parseDeclarator());
+      }
+      const dr = this.tree.pushDeclarators(decls);
+      const itemId = this.tree.addItem({
+        kind: ItemKind.Variable,
+        exported: false,
+        flags: vk as u8,
+        attributes: emptyRange(),
+        name: { symbol: 0, span: makeSpan(initStart, initStart) },
+        a: dr.start,
+        b: dr.len,
+        c: 0,
+        d: 0,
+        e: 0,
+        f: 0,
+      });
+      initStmt = this.tree.addStmt(
+        { kind: StmtKind.Item, flags: 0, a: itemId, b: 0, c: 0, d: 0 },
+        this.spanFrom(initStart),
+      );
+    } else if (!this.at(Punct.Semicolon)) {
+      const initStart = this.start();
+      const expr = this.parseExpression();
+      initStmt = this.tree.addStmt(
+        { kind: StmtKind.Expr, flags: 0, a: expr, b: 0, c: 0, d: 0 },
+        this.spanFrom(initStart),
+      );
+    }
+    this.expect(Punct.Semicolon);
+    const cond = this.at(Punct.Semicolon) ? NO_ID : this.parseExpression();
+    this.expect(Punct.Semicolon);
+    const step = this.at(Punct.RParen) ? NO_ID : this.parseExpression();
+    this.expect(Punct.RParen);
+    this.skipPast(cl);
+    const body = this.parseStatement();
+    return this.tree.addStmt(
+      { kind: StmtKind.For, flags: 0, a: initStmt, b: cond, c: step, d: body },
+      this.spanFrom(start),
+    );
+  }
+
+  parseSwitch(start: u32): StmtId {
+    this.bump();
+    const subject = this.parseCondition();
+    const cl = this.closer();
+    const cases: CaseNode[] = [];
+    this.expect(Punct.LBrace);
+    while (!this.at(Punct.RBrace) && !this.atEof() && !this.recovering) {
+      const cStart = this.start();
+      let test: ExprId = NO_ID;
+      if (this.eatKeyword(Keyword.Case)) {
+        test = this.parseExpression();
+      } else if (this.eatKeyword(Keyword.Default)) {
+        test = NO_ID;
+      } else {
+        this.unexpected("`case` or `default`");
+        break;
+      }
+      this.expect(Punct.Colon);
+      const body: StmtId[] = [];
+      while (
+        !this.atKeyword(Keyword.Case) &&
+        !this.atKeyword(Keyword.Default) &&
+        !this.at(Punct.RBrace) &&
+        !this.atEof() &&
+        !this.recovering
+      ) {
+        body.push(this.parseStatementAndRecover());
+      }
+      const br = this.tree.pushIds(body);
+      cases.push({ span: this.spanFrom(cStart), test, body: br });
+    }
+    if (!this.recovering) {
+      this.expect(Punct.RBrace);
+    }
+    this.skipPast(cl);
+    const cr = this.tree.pushCases(cases);
+    return this.tree.addStmt(
+      { kind: StmtKind.Switch, flags: 0, a: subject, b: cr.start, c: cr.len, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseImportNames(): Range {
+    const cl = this.closer();
+    const names: ImportName[] = [];
+    if (!this.expect(Punct.LBrace)) {
+      return emptyRange();
+    }
+    while (!this.at(Punct.RBrace) && !this.atEof()) {
+      const n = this.parseName("a name");
+      let hasAlias = false;
+      let alias = n.clone();
+      if (this.eatWord("as")) {
+        hasAlias = true;
+        alias = this.parseName("a name");
+      }
+      names.push({ name: n, hasAlias, alias });
+      if (this.recovering || !this.eat(Punct.Comma)) {
+        break;
+      }
+    }
+    if (!this.recovering && !this.eat(Punct.RBrace)) {
+      this.unexpected("`,` or `}`");
+    }
+    this.skipPast(cl);
+    return this.tree.pushImportNames(names);
+  }
+
+  parseImport(start: u32): StmtId {
+    this.bump();
+    let namesKind = ImportNamesKind.Default;
+    let namesRange = emptyRange();
+    let singleName: Name = { symbol: 0, span: makeSpan(start, start) };
+    if (this.at(Punct.LBrace)) {
+      namesKind = ImportNamesKind.Named;
+      namesRange = this.parseImportNames();
+    } else if (this.eat(Punct.Star)) {
+      if (!this.eatWord("as")) {
+        this.unexpected("`as`");
+      }
+      namesKind = ImportNamesKind.Namespace;
+      singleName = this.parseName("a name");
+    } else {
+      namesKind = ImportNamesKind.Default;
+      singleName = this.parseName("`{`, `*` or a name");
+    }
+    if (!this.eatWord("from")) {
+      this.unexpected("`from`");
+    }
+    const source = this.parseStringLiteral();
+    let attrs = emptyRange();
+    if (this.eatWord("with")) {
+      const cl = this.closer();
+      const attrList: ImportAttr[] = [];
+      if (this.expect(Punct.LBrace)) {
+        while (!this.at(Punct.RBrace) && !this.atEof()) {
+          const k = this.parseName("a name");
+          this.expect(Punct.Colon);
+          const v = this.parseStringLiteral();
+          attrList.push({ key: k, value: v });
+          if (this.recovering || !this.eat(Punct.Comma)) {
+            break;
+          }
+        }
+        if (!this.recovering && !this.eat(Punct.RBrace)) {
+          this.unexpected("`,` or `}`");
+        }
+        this.skipPast(cl);
+      }
+      attrs = this.tree.pushImportAttrs(attrList);
+    }
+    this.finishStatement();
+    const impId = this.tree.addImport({
+      namesKind,
+      namesRange,
+      singleName,
+      source,
+      attrs,
+    });
+    return this.tree.addStmt(
+      { kind: StmtKind.Import, flags: 0, a: impId, b: 0, c: 0, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  // --- Declarations ---
+
+  atItemStart(): boolean {
+    const tok = this.peek();
+    const nxt = this.peekAt(1);
+    if (tokenIsPunct(tok, Punct.At)) {
+      return true;
+    }
+    if (
+      tokenIsKeyword(tok, Keyword.Export) ||
+      tokenIsKeyword(tok, Keyword.Const) ||
+      tokenIsKeyword(tok, Keyword.Let) ||
+      tokenIsKeyword(tok, Keyword.Function) ||
+      tokenIsKeyword(tok, Keyword.Class) ||
+      tokenIsKeyword(tok, Keyword.Enum)
+    ) {
+      return true;
+    }
+    if (tok.tag === TokenTag.Ident) {
+      const w = this.source.slice(tok.span);
+      if (w === "async" || w === "declare") {
+        return tokenIsKeyword(nxt, Keyword.Function) && !nxt.newlineBefore;
+      }
+      if (w === "interface" || w === "type") {
+        return nxt.tag === TokenTag.Ident && !nxt.newlineBefore;
+      }
+    }
+    return false;
+  }
+
+  parseItem(): StmtId {
+    const start = this.start();
+    const attrs: Attribute[] = [];
+    while (this.eat(Punct.At)) {
+      const name = this.parseName("an attribute name");
+      const args = this.at(Punct.LParen) ? this.parseArguments() : emptyRange();
+      attrs.push({ name, args });
+    }
+    const attrRange = this.tree.pushAttrs(attrs);
+    const exported = this.eatKeyword(Keyword.Export);
+    if (exported && this.atKeyword(Keyword.Default)) {
+      const def = this.bump();
+      const d = new Diagnostic(
+        ErrorName.DefaultExport,
+        "every export has a name",
+        def.span,
+        "`default` is not a name",
+      );
+      d.setHelp("export a named declaration: `export function name() { ... }`");
+      this.fail(d);
+    }
+    if (exported && this.at(Punct.LBrace)) {
+      const names = this.parseImportNames();
+      const source = this.eatWord("from") ? this.parseStringLiteral() : NO_ID;
+      this.finishStatement();
+      return this.tree.addStmt(
+        { kind: StmtKind.ExportList, flags: 0, a: names.start, b: names.len, c: source, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    const before = this.tree.length();
+    const tok = this.peek();
+    let itemId: u32 = NO_ID;
+    let isClass = false;
+    if (tokenIsKeyword(tok, Keyword.Const) || tokenIsKeyword(tok, Keyword.Let)) {
+      itemId = this.parseVariableItem(exported, attrRange);
+    } else if (tokenIsKeyword(tok, Keyword.Function)) {
+      itemId = this.parseFunctionItem(exported, attrRange, false, false);
+    } else if (tokenIsKeyword(tok, Keyword.Class)) {
+      isClass = true;
+      itemId = this.parseClassItem(exported, attrRange);
+    } else if (tokenIsKeyword(tok, Keyword.Enum)) {
+      itemId = this.parseEnumItem(exported, attrRange);
+    } else if (tok.tag === TokenTag.Ident && this.atItemStart()) {
+      const word = this.bump();
+      const w = this.source.slice(word.span);
+      if (w === "async") {
+        itemId = this.parseFunctionItem(exported, attrRange, true, false);
+      } else if (w === "declare") {
+        itemId = this.parseFunctionItem(exported, attrRange, false, true);
+      } else if (w === "interface") {
+        itemId = this.parseInterfaceItem(exported, attrRange);
+      } else {
+        itemId = this.parseTypeAliasItem(exported, attrRange);
+      }
+    } else {
+      this.unexpected("a declaration");
+      return this.tree.addStmt(
+        { kind: StmtKind.Error, flags: 0, a: 0, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    const stmtNode = { kind: StmtKind.Item, flags: 0 as u8, a: itemId, b: 0 as u32, c: 0 as u32, d: 0 as u32 };
+    if (isClass) {
+      return this.tree.addClassStmt(stmtNode, this.spanFrom(start), before);
+    }
+    return this.tree.addStmt(stmtNode, this.spanFrom(start));
+  }
+
+  parseVariableItem(exported: boolean, attrs: Range): u32 {
+    const tok = this.bump();
+    const vk = tokenIsKeyword(tok, Keyword.Const) ? VariableKind.Const : VariableKind.Let;
+    const decls: Declarator[] = [this.parseDeclarator()];
+    while (this.eat(Punct.Comma)) {
+      decls.push(this.parseDeclarator());
+    }
+    this.finishStatement();
+    const dr = this.tree.pushDeclarators(decls);
+    return this.tree.addItem({
+      kind: ItemKind.Variable,
+      exported,
+      flags: vk as u8,
+      attributes: attrs,
+      name: { symbol: 0, span: tok.span },
+      a: dr.start,
+      b: dr.len,
+      c: 0,
+      d: 0,
+      e: 0,
+      f: 0,
+    });
+  }
+
+  parseDeclarator(): Declarator {
+    const pat = this.parsePattern();
+    return this.parseDeclaratorRest(pat);
+  }
+
+  parseDeclaratorRest(pattern: PatternId): Declarator {
+    const ty = this.eat(Punct.Colon) ? this.parseType() : NO_ID;
+    const init = this.eat(Punct.Eq) ? this.parseAssignment() : NO_ID;
+    return { pattern, ty, init };
+  }
+
+  parseFunctionItem(exported: boolean, attrs: Range, isAsync: boolean, declared: boolean): u32 {
+    this.bump();
+    const name = this.parseName("a function name");
+    const fnId = this.parseFunctionRest(FunctionKind.Declaration, true, name.clone(), isAsync, !declared);
+    if (declared) {
+      this.finishStatement();
+    }
+    return this.tree.addItem({
+      kind: ItemKind.Function,
+      exported,
+      flags: declared ? 1 : 0,
+      attributes: attrs,
+      name,
+      a: fnId,
+      b: 0,
+      c: 0,
+      d: 0,
+      e: 0,
+      f: 0,
+    });
+  }
+
+  parseFunctionExpression(isAsync: boolean): FunctionId {
+    this.bump();
+    let hasName = false;
+    let name: Name = { symbol: 0, span: makeSpan(0, 0) };
+    if (this.peek().tag === TokenTag.Ident) {
+      hasName = true;
+      name = this.parseName("a function name");
+    }
+    return this.parseFunctionRest(FunctionKind.Expression, hasName, name, isAsync, true);
+  }
+
+  parseMethodSignature(): FunctionId {
+    return this.parseFunctionRest(FunctionKind.Method, false, { symbol: 0, span: makeSpan(0, 0) }, false, false);
+  }
+
+  parseFunctionRest(
+    kind: FunctionKind,
+    hasName: boolean,
+    name: Name,
+    isAsync: boolean,
+    hasBody: boolean,
+  ): FunctionId {
+    const start = this.tree.length();
+    const typeParams = this.parseTypeParams();
+    const rawParams = this.parseParamsList();
+    let hasReceiver = false;
+    let receiverIndex: u32 = NO_ID;
+    const params: Param[] = [];
+    for (let i: usize = 0; i < rawParams.length; i += 1) {
+      if (i === 0 && this.tree.pattern(rawParams[0].pattern).kind === PatternKind.This) {
+        hasReceiver = true;
+        receiverIndex = this.tree.pushParamSingle(rawParams[0].clone());
+      } else {
+        params.push(rawParams[i].clone());
+      }
+    }
+    const paramsRange = this.tree.pushParams(params);
+    let hasResult = false;
+    let resultIsRef = false;
+    let resultType: TypeId = NO_ID;
+    if (this.eat(Punct.Colon)) {
+      const rt = this.parseResultType();
+      hasResult = true;
+      resultIsRef = rt.isRef;
+      resultType = rt.ty;
+    }
+    let bodyKind = FunctionBodyKind.None;
+    let bodyId: u32 = NO_ID;
+    if (hasBody) {
+      bodyKind = FunctionBodyKind.Block;
+      bodyId = this.parseBlock();
+    }
+    return this.tree.addFunctionSince(
+      {
+        kind,
+        hasName,
+        name,
+        isAsync,
+        typeParams,
+        hasReceiver,
+        receiverIndex,
+        params: paramsRange,
+        hasResult,
+        resultIsRef,
+        resultType,
+        bodyKind,
+        bodyId,
+      },
+      start,
+    );
+  }
+
+  continuesParam(ahead: usize): boolean {
+    const tok = this.peekAt(ahead);
+    return (
+      tok.tag === TokenTag.Ident ||
+      tokenIsKeyword(tok, Keyword.This) ||
+      tokenIsPunct(tok, Punct.LBrace) ||
+      tokenIsPunct(tok, Punct.LBracket) ||
+      tokenIsPunct(tok, Punct.DotDotDot)
+    );
+  }
+
+  parseParamsList(): Param[] {
+    const cl = this.closer();
+    const params: Param[] = [];
+    if (!this.expect(Punct.LParen)) {
+      return params;
+    }
+    while (!this.at(Punct.RParen) && !this.atEof()) {
+      params.push(this.parseParam());
+      if (this.recovering || !this.eat(Punct.Comma)) {
+        break;
+      }
+    }
+    if (!this.recovering && !this.eat(Punct.RParen)) {
+      this.unexpected("`,` or `)`");
+    }
+    this.skipPast(cl);
+    return params;
+  }
+
+  parseParam(): Param {
+    let modifiers = defaultModifiers();
+    while (this.peek().tag === TokenTag.Ident && this.continuesParam(1)) {
+      const w = this.source.slice(this.peek().span);
+      if (w === "public") {
+        modifiers.visibility = Visibility.Public;
+      } else if (w === "private") {
+        modifiers.visibility = Visibility.Private;
+      } else if (w === "protected") {
+        modifiers.visibility = Visibility.Protected;
+      } else if (w === "readonly") {
+        modifiers.readonly = true;
+      } else {
+        break;
+      }
+      this.bump();
+    }
+    let mode = ParamMode.None;
+    let modeSpan = makeSpan(0, 0);
+    if (this.peek().tag === TokenTag.Ident && this.continuesParam(1)) {
+      const w = this.source.slice(this.peek().span);
+      if (w === "mut") {
+        mode = ParamMode.Mut;
+        const bt = this.bump();
+        modeSpan = bt.span;
+      } else if (w === "own") {
+        mode = ParamMode.Own;
+        const bt = this.bump();
+        modeSpan = bt.span;
+      }
+    }
+    const rest = this.eat(Punct.DotDotDot);
+    let pattern: PatternId = NO_ID;
+    if (this.atKeyword(Keyword.This)) {
+      const th = this.bump();
+      pattern = this.tree.addPattern(
+        { kind: PatternKind.This, a: 0, b: 0, c: 0, d: 0 },
+        th.span,
+      );
+    } else {
+      pattern = this.parsePattern();
+    }
+    const question = this.optionalMarker();
+    const ty = this.eat(Punct.Colon) ? this.parseType() : NO_ID;
+    if (question !== null && ty !== NO_ID) {
+      this.optionalBeforeColon(question, ty);
+    }
+    const defaultExpr = this.eat(Punct.Eq) ? this.parseAssignment() : NO_ID;
+    return { modifiers, mode, modeSpan, rest, pattern, ty, defaultExpr };
+  }
+
+  parseClassItem(exported: boolean, attrs: Range): u32 {
+    this.bump();
+    const name = this.parseName("a class name");
+    const typeParams = this.parseTypeParams();
+    if (this.atKeyword(Keyword.Extends)) {
+      const ext = this.bump();
+      const d = new Diagnostic(
+        ErrorName.ClassExtends,
+        "a class cannot extend another class",
+        ext.span,
+        "classes do not inherit",
+      );
+      d.setHelp("share behaviour with an interface, or hold the other object in a field");
+      this.report(d);
+      const _ignored = this.parseType();
+    }
+    const impls: TypeId[] = [];
+    if (this.eatWord("implements")) {
+      impls.push(this.parseType());
+      while (this.eat(Punct.Comma)) {
+        impls.push(this.parseType());
+      }
+    }
+    const members: ClassMember[] = [];
+    this.expect(Punct.LBrace);
+    while (!this.at(Punct.RBrace) && !this.atEof()) {
+      const before = this.position;
+      const mStart = this.start();
+      const mem = this.parseClassMember(mStart);
+      if (mem !== null) {
+        members.push(mem);
+      }
+      if (this.recovering) {
+        this.synchronize();
+        if (this.position === before) {
+          this.bump();
+        }
+      }
+    }
+    this.expect(Punct.RBrace);
+    const ir = this.tree.pushIds(impls);
+    const mr = this.tree.pushClassMembers(members);
+    return this.tree.addItem({
+      kind: ItemKind.Class,
+      exported,
+      flags: 0,
+      attributes: attrs,
+      name,
+      a: typeParams.start,
+      b: typeParams.len,
+      c: ir.start,
+      d: ir.len,
+      e: mr.start,
+      f: mr.len,
+    });
+  }
+
+  prefixesMember(): boolean {
+    const nxt = this.peekAt(1);
+    if (nxt.tag !== TokenTag.Punct) {
+      return true;
+    }
+    const s = nxt.sub;
+    return (
+      s !== (Punct.LParen as u8) &&
+      s !== (Punct.Colon as u8) &&
+      s !== (Punct.Eq as u8) &&
+      s !== (Punct.Semicolon as u8) &&
+      s !== (Punct.Question as u8) &&
+      s !== (Punct.Lt as u8) &&
+      s !== (Punct.RBrace as u8)
+    );
+  }
+
+  parseClassMember(mStart: u32): ClassMember? {
+    if (this.eat(Punct.Semicolon)) {
+      return null;
+    }
+    let modifiers = defaultModifiers();
+    while (this.peek().tag === TokenTag.Ident && this.prefixesMember()) {
+      const w = this.source.slice(this.peek().span);
+      if (w === "public") {
+        modifiers.visibility = Visibility.Public;
+      } else if (w === "private") {
+        modifiers.visibility = Visibility.Private;
+      } else if (w === "protected") {
+        modifiers.visibility = Visibility.Protected;
+      } else if (w === "static") {
+        modifiers.isStatic = true;
+      } else if (w === "readonly") {
+        modifiers.readonly = true;
+      } else {
+        break;
+      }
+      this.bump();
+    }
+    let kind = FunctionKind.Method;
+    let isAsync = false;
+    if (this.peek().tag === TokenTag.Ident && this.prefixesMember()) {
+      const w = this.source.slice(this.peek().span);
+      if (w === "get") {
+        kind = FunctionKind.Getter;
+        this.bump();
+      } else if (w === "set") {
+        kind = FunctionKind.Setter;
+        this.bump();
+      } else if (w === "async") {
+        isAsync = true;
+        this.bump();
+      }
+    }
+    if (this.isWord(0, "constructor") && this.isPunct(1, Punct.LParen)) {
+      kind = FunctionKind.Constructor;
+    }
+    const name = this.parsePropertyName();
+    if (this.at(Punct.LParen) || this.at(Punct.Lt)) {
+      const fnId = this.parseFunctionRest(kind, false, { symbol: 0, span: makeSpan(0, 0) }, isAsync, true);
+      return {
+        kind: ClassMemberKind.Method,
+        span: this.spanFrom(mStart),
+        modifiers,
+        name,
+        a: fnId,
+        b: 0,
+      };
+    }
+    const question = this.optionalMarker();
+    const ty = this.eat(Punct.Colon) ? this.parseType() : NO_ID;
+    if (question !== null && ty !== NO_ID) {
+      this.optionalBeforeColon(question, ty);
+    }
+    const init = this.eat(Punct.Eq) ? this.parseAssignment() : NO_ID;
+    this.finishStatement();
+    return {
+      kind: ClassMemberKind.Field,
+      span: this.spanFrom(mStart),
+      modifiers,
+      name,
+      a: ty,
+      b: init,
+    };
+  }
+
+  parseInterfaceItem(exported: boolean, attrs: Range): u32 {
+    const name = this.parseName("an interface name");
+    const typeParams = this.parseTypeParams();
+    const extList: TypeId[] = [];
+    if (this.eatKeyword(Keyword.Extends)) {
+      extList.push(this.parseType());
+      while (this.eat(Punct.Comma)) {
+        extList.push(this.parseType());
+      }
+    }
+    const members = this.parseTypeMembers();
+    const er = this.tree.pushIds(extList);
+    return this.tree.addItem({
+      kind: ItemKind.Interface,
+      exported,
+      flags: 0,
+      attributes: attrs,
+      name,
+      a: typeParams.start,
+      b: typeParams.len,
+      c: er.start,
+      d: er.len,
+      e: members.start,
+      f: members.len,
+    });
+  }
+
+  parseTypeAliasItem(exported: boolean, attrs: Range): u32 {
+    const name = this.parseName("a type name");
+    const typeParams = this.parseTypeParams();
+    this.expect(Punct.Eq);
+    const ty = this.parseType();
+    this.finishStatement();
+    return this.tree.addItem({
+      kind: ItemKind.TypeAlias,
+      exported,
+      flags: 0,
+      attributes: attrs,
+      name,
+      a: typeParams.start,
+      b: typeParams.len,
+      c: ty,
+      d: 0,
+      e: 0,
+      f: 0,
+    });
+  }
+
+  parseEnumItem(exported: boolean, attrs: Range): u32 {
+    this.bump();
+    const name = this.parseName("an enum name");
+    const storedAs = this.eat(Punct.Colon) ? this.parseType() : NO_ID;
+    const cl = this.closer();
+    const members: EnumMember[] = [];
+    if (this.expect(Punct.LBrace)) {
+      while (!this.at(Punct.RBrace) && !this.atEof()) {
+        const mStart = this.start();
+        const mName = this.parseName("a member name");
+        const val = this.eat(Punct.Eq) ? this.parseAssignment() : NO_ID;
+        members.push({ span: this.spanFrom(mStart), name: mName, value: val });
+        if (this.recovering || !this.eat(Punct.Comma)) {
+          break;
+        }
+      }
+      if (!this.recovering && !this.eat(Punct.RBrace)) {
+        this.unexpected("`,` or `}`");
+      }
+      this.skipPast(cl);
+    }
+    const mr = this.tree.pushEnumMembers(members);
+    return this.tree.addItem({
+      kind: ItemKind.Enum,
+      exported,
+      flags: 0,
+      attributes: attrs,
+      name,
+      a: storedAs,
+      b: mr.start,
+      c: mr.len,
+      d: 0,
+      e: 0,
+      f: 0,
+    });
+  }
+
+  // --- Patterns ---
+
+  parsePattern(): PatternId {
+    const outer = this.depth;
+    this.deepen();
+    const res = this.parsePatternPart();
+    this.depth = outer;
+    return res;
+  }
+
+  parsePatternPart(): PatternId {
+    const start = this.start();
+    const tok = this.peek();
+    if (tok.tag === TokenTag.Ident) {
+      const t = this.bump();
+      const nr = this.tree.pushNames([this.nameFrom(t)]);
+      return this.tree.addPattern(
+        { kind: PatternKind.Name, a: nr.start, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsPunct(tok, Punct.LBrace)) {
+      return this.parseObjectPattern(start);
+    }
+    if (tokenIsPunct(tok, Punct.LBracket)) {
+      return this.parseArrayPattern(start);
+    }
+    this.unexpected("a name");
+    return this.tree.addPattern(
+      { kind: PatternKind.Error, a: 0, b: 0, c: 0, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseObjectPattern(start: u32): PatternId {
+    const cl = this.closer();
+    const fields: ObjectPatternField[] = [];
+    let restId: u32 = NO_ID;
+    if (this.expect(Punct.LBrace)) {
+      while (!this.at(Punct.RBrace) && !this.atEof()) {
+        if (this.eat(Punct.DotDotDot)) {
+          const rName = this.parseName("a name");
+          restId = this.tree.pushNames([rName]).start;
+        } else {
+          const key = this.parseName("a field name");
+          const val = this.eat(Punct.Colon) ? this.parsePattern() : NO_ID;
+          const def = this.eat(Punct.Eq) ? this.parseAssignment() : NO_ID;
+          fields.push({ key, value: val, defaultExpr: def });
+        }
+        if (this.recovering || !this.eat(Punct.Comma)) {
+          break;
+        }
+      }
+      if (!this.recovering && !this.eat(Punct.RBrace)) {
+        this.unexpected("`,` or `}`");
+      }
+      this.skipPast(cl);
+    }
+    const fr = this.tree.pushObjPatFields(fields);
+    return this.tree.addPattern(
+      { kind: PatternKind.Object, a: fr.start, b: fr.len, c: restId, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseArrayPattern(start: u32): PatternId {
+    const cl = this.closer();
+    const elems: ArrayPatternElement[] = [];
+    let restPat: PatternId = NO_ID;
+    if (this.expect(Punct.LBracket)) {
+      while (!this.at(Punct.RBracket) && !this.atEof()) {
+        if (this.at(Punct.Comma)) {
+          elems.push({ present: false, pattern: NO_ID, defaultExpr: NO_ID });
+        } else if (this.eat(Punct.DotDotDot)) {
+          restPat = this.parsePattern();
+        } else {
+          const p = this.parsePattern();
+          const def = this.eat(Punct.Eq) ? this.parseAssignment() : NO_ID;
+          elems.push({ present: true, pattern: p, defaultExpr: def });
+        }
+        if (this.recovering || !this.eat(Punct.Comma)) {
+          break;
+        }
+      }
+      if (!this.recovering && !this.eat(Punct.RBracket)) {
+        this.unexpected("`,` or `]`");
+      }
+      this.skipPast(cl);
+    }
+    const er = this.tree.pushArrPatElems(elems);
+    return this.tree.addPattern(
+      { kind: PatternKind.Array, a: er.start, b: er.len, c: restPat, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  // --- Types ---
+
+  parseType(): TypeId {
+    return this.parseUnionType(true);
+  }
+
+  parseTypeAfterAs(): TypeId {
+    return this.parseUnionType(false);
+  }
+
+  parseResultType(): ResultTypeInfo {
+    return this.parseResult(true);
+  }
+
+  parseResult(allowOptional: boolean): ResultTypeInfo {
+    const nxt = this.peekAt(1);
+    const startsType =
+      nxt.tag === TokenTag.Ident ||
+      nxt.tag === TokenTag.String ||
+      nxt.tag === TokenTag.Number ||
+      tokenIsKeyword(nxt, Keyword.Null) ||
+      tokenIsKeyword(nxt, Keyword.True) ||
+      tokenIsKeyword(nxt, Keyword.False) ||
+      tokenIsPunct(nxt, Punct.LParen) ||
+      tokenIsPunct(nxt, Punct.LBracket);
+    const isRef = this.isWord(0, "ref") && startsType && !nxt.newlineBefore;
+    if (isRef) {
+      this.bump();
+    }
+    return { isRef, ty: this.parseUnionType(allowOptional) };
+  }
+
+  parseUnionType(allowOptional: boolean): TypeId {
+    const outer = this.depth;
+    this.deepen();
+    const res = this.parseUnionMembers(allowOptional);
+    this.depth = outer;
+    return res;
+  }
+
+  parseUnionMembers(allowOptional: boolean): TypeId {
+    const start = this.start();
+    this.eat(Punct.Pipe);
+    const first = this.parseTypeOperand(allowOptional);
+    if (!this.at(Punct.Pipe)) {
+      return first;
+    }
+    const members: TypeId[] = [first];
+    while (this.eat(Punct.Pipe)) {
+      members.push(this.parseTypeOperand(allowOptional));
+    }
+    const mr = this.tree.pushIds(members);
+    return this.tree.addType(
+      { kind: TypeKind.Union, flags: 0, a: mr.start, b: mr.len, c: 0, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseTypeOperand(allowOptional: boolean): TypeId {
+    const start = this.start();
+    let mode = ParamMode.None;
+    if (this.peek().tag === TokenTag.Ident && this.isPunct(1, Punct.LParen)) {
+      const w = this.source.slice(this.peek().span);
+      if (w === "mut") {
+        mode = ParamMode.Mut;
+      } else if (w === "own") {
+        mode = ParamMode.Own;
+      }
+    }
+    const offset: usize = mode !== ParamMode.None ? 1 : 0;
+    let isFn = false;
+    if (this.isPunct(offset, Punct.LParen)) {
+      const cl = this.closingBracket(offset);
+      if (cl !== null && this.isPunct(cl + 1, Punct.Arrow)) {
+        isFn = true;
+      }
+    }
+    if (!isFn) {
+      return this.parsePostfixType(allowOptional);
+    }
+    if (mode !== ParamMode.None) {
+      this.bump();
+    }
+    const paramsList = this.parseParamsList();
+    const pr = this.tree.pushParams(paramsList);
+    this.expect(Punct.Arrow);
+    const res = this.parseResult(allowOptional);
+    let flags: u8 = mode as u8;
+    if (res.isRef) {
+      flags = flags | 8;
+    }
+    return this.tree.addType(
+      { kind: TypeKind.Function, flags, a: pr.start, b: pr.len, c: res.ty, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parsePostfixType(allowOptional: boolean): TypeId {
+    const start = this.start();
+    let ty = this.parsePrimaryType(!allowOptional);
+    while (true) {
+      const tok = this.peek();
+      if (tokenIsPunct(tok, Punct.LBracket) && !tok.newlineBefore) {
+        const nextTy = this.parseArraySuffix(start, ty);
+        if (nextTy === NO_ID) {
+          return ty;
+        }
+        this.deepen();
+        ty = nextTy;
+      } else if (allowOptional && tokenIsPunct(tok, Punct.Question)) {
+        this.bump();
+        this.deepen();
+        ty = this.tree.addType(
+          { kind: TypeKind.Optional, flags: 0, a: ty, b: 0, c: 0, d: 0 },
+          this.spanFrom(start),
+        );
+      } else if (allowOptional && tokenIsPunct(tok, Punct.QuestionQuestion)) {
+        this.bump();
+        this.deepen();
+        const inner = this.tree.addType(
+          { kind: TypeKind.Optional, flags: 0, a: ty, b: 0, c: 0, d: 0 },
+          this.spanFrom(start),
+        );
+        ty = this.tree.addType(
+          { kind: TypeKind.Optional, flags: 0, a: inner, b: 0, c: 0, d: 0 },
+          this.spanFrom(start),
+        );
+      } else {
+        return ty;
+      }
+    }
+  }
+
+  parseArraySuffix(start: u32, element: TypeId): TypeId {
+    const open = this.bump();
+    const inside = this.peek();
+    if (this.eat(Punct.RBracket)) {
+      return this.tree.addType(
+        { kind: TypeKind.Array, flags: 0, a: element, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (this.isPunct(1, Punct.RBracket)) {
+      if (inside.tag === TokenTag.Number) {
+        const sym = this.internToken(inside);
+        this.bump();
+        this.bump();
+        return this.tree.addType(
+          { kind: TypeKind.FixedArray, flags: 0, a: element, b: sym, c: 0, d: 0 },
+          this.spanFrom(start),
+        );
+      }
+      if (inside.tag === TokenTag.Ident) {
+        const nameIdx = this.tree.pushNames([this.nameFrom(inside)]).start;
+        this.bump();
+        this.bump();
+        return this.tree.addType(
+          { kind: TypeKind.FixedArray, flags: 1, a: element, b: nameIdx, c: 0, d: 0 },
+          this.spanFrom(start),
+        );
+      }
+    }
+    if (inside.tag === TokenTag.String) {
+      const d = new Diagnostic(
+        ErrorName.IndexedAccessType,
+        "a type cannot be looked up by field name",
+        spanTo(open.span, inside.span),
+        "`[...]` after a type gives an array",
+      );
+      d.setHelp("give the field's type a name and use that name");
+      this.fail(d);
+    } else {
+      this.unexpected("`]` or an array length");
+    }
+    return NO_ID;
+  }
+
+  parsePrimaryType(inExpression: boolean): TypeId {
+    const start = this.start();
+    const tok = this.peek();
+    if (tok.tag === TokenTag.Ident) {
+      this.bump();
+      const path: Name[] = [this.nameFrom(tok)];
+      while (this.eat(Punct.Dot)) {
+        path.push(this.parseName("a type name"));
+      }
+      const pr = this.tree.pushNames(path);
+      let args = emptyRange();
+      if (this.at(Punct.Lt)) {
+        args = inExpression ? this.parseTypeArgsOrNothing() : this.parseTypeArgs();
+      }
+      return this.tree.addType(
+        { kind: TypeKind.Name, flags: 0, a: pr.start, b: pr.len, c: args.start, d: args.len },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.Null)) {
+      this.bump();
+      return this.tree.addType(
+        { kind: TypeKind.Null, flags: 0, a: 0, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.True)) {
+      this.bump();
+      return this.tree.addType(
+        { kind: TypeKind.Bool, flags: 1, a: 0, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.False)) {
+      this.bump();
+      return this.tree.addType(
+        { kind: TypeKind.Bool, flags: 0, a: 0, b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tok.tag === TokenTag.String) {
+      this.bump();
+      return this.tree.addType(
+        { kind: TypeKind.String, flags: 0, a: this.internToken(tok), b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tok.tag === TokenTag.Number) {
+      this.bump();
+      return this.tree.addType(
+        { kind: TypeKind.Number, flags: 0, a: this.internToken(tok), b: 0, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsPunct(tok, Punct.LBrace)) {
+      const mr = this.parseTypeMembers();
+      return this.tree.addType(
+        { kind: TypeKind.Object, flags: 0, a: mr.start, b: mr.len, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsPunct(tok, Punct.LBracket)) {
+      const cl = this.closer();
+      const members: TypeId[] = [];
+      if (this.expect(Punct.LBracket)) {
+        while (!this.at(Punct.RBracket) && !this.atEof()) {
+          members.push(this.parseType());
+          if (this.recovering || !this.eat(Punct.Comma)) {
+            break;
+          }
+        }
+        if (!this.recovering && !this.eat(Punct.RBracket)) {
+          this.unexpected("`,` or `]`");
+        }
+        this.skipPast(cl);
+      }
+      const mr = this.tree.pushIds(members);
+      return this.tree.addType(
+        { kind: TypeKind.Tuple, flags: 0, a: mr.start, b: mr.len, c: 0, d: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsPunct(tok, Punct.LParen)) {
+      const cl = this.closer();
+      this.bump();
+      const inner = this.parseType();
+      this.expect(Punct.RParen);
+      this.skipPast(cl);
+      return inner;
+    }
+    this.unexpected("a type");
+    return this.tree.addType(
+      { kind: TypeKind.Error, flags: 0, a: 0, b: 0, c: 0, d: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseTypeArgsOrNothing(): Range {
+    const cp = this.checkpoint();
+    const args = this.parseTypeArgs();
+    if (this.failedSince(cp)) {
+      this.rewind(cp);
+      return emptyRange();
+    }
+    this.commit(cp);
+    return args;
+  }
+
+  parseTypeArgs(): Range {
+    const args: TypeId[] = [];
+    this.expect(Punct.Lt);
+    while (!this.at(Punct.Gt) && !this.atEof()) {
+      args.push(this.parseType());
+      if (this.recovering || !this.eat(Punct.Comma)) {
+        break;
+      }
+    }
+    this.expect(Punct.Gt);
+    return this.tree.pushIds(args);
+  }
+
+  parseTypeParams(): Range {
+    const params: TypeParam[] = [];
+    if (!this.eat(Punct.Lt)) {
+      return emptyRange();
+    }
+    while (!this.at(Punct.Gt) && !this.atEof()) {
+      const name = this.parseName("a type parameter name");
+      const constraint = this.eatKeyword(Keyword.Extends) ? this.parseType() : NO_ID;
+      const defaultType = this.eat(Punct.Eq) ? this.parseType() : NO_ID;
+      params.push({ name, constraint, defaultType });
+      if (this.recovering || !this.eat(Punct.Comma)) {
+        break;
+      }
+    }
+    this.expect(Punct.Gt);
+    return this.tree.pushTypeParams(params);
+  }
+
+  parseTypeMembers(): Range {
+    const cl = this.closer();
+    const members: TypeMember[] = [];
+    if (!this.expect(Punct.LBrace)) {
+      return emptyRange();
+    }
+    while (!this.at(Punct.RBrace) && !this.atEof() && !this.recovering) {
+      const mStart = this.start();
+      members.push(this.parseTypeMember(mStart));
+      const nxt = this.peek();
+      const sep = this.eat(Punct.Semicolon) || this.eat(Punct.Comma);
+      if (!sep && !this.at(Punct.RBrace) && !nxt.newlineBefore) {
+        this.unexpected("`;`");
+      }
+    }
+    if (!this.recovering) {
+      this.expect(Punct.RBrace);
+    }
+    this.skipPast(cl);
+    return this.tree.pushTypeMembers(members);
+  }
+
+  parseTypeMember(mStart: u32): TypeMember {
+    if (
+      this.at(Punct.LBracket) &&
+      this.peekAt(1).tag === TokenTag.Ident &&
+      this.isPunct(2, Punct.Colon)
+    ) {
+      const cl = this.closingBracket(0) ?? 2;
+      const sp = spanTo(this.peek().span, this.peekAt(cl).span);
+      const d = new Diagnostic(
+        ErrorName.IndexSignature,
+        "an object type lists every field by name",
+        sp,
+        "this stands for any number of fields",
+      );
+      d.setHelp("use `Map<string, T>` for keys chosen while the program runs");
+      this.fail(d);
+    }
+    const nxt = this.peekAt(1);
+    const followsMod =
+      !tokenIsPunct(nxt, Punct.Colon) &&
+      !tokenIsPunct(nxt, Punct.LParen) &&
+      !tokenIsPunct(nxt, Punct.Question) &&
+      !tokenIsPunct(nxt, Punct.Lt);
+    const readonly = this.isWord(0, "readonly") && followsMod;
+    if (readonly) {
+      this.bump();
+    }
+    const name = this.parsePropertyName();
+    if (this.at(Punct.LParen) || this.at(Punct.Lt)) {
+      const fnId = this.parseMethodSignature();
+      return {
+        kind: TypeMemberKind.Method,
+        readonly: false,
+        span: this.spanFrom(mStart),
+        name,
+        id: fnId,
+      };
+    }
+    const question = this.optionalMarker();
+    this.expect(Punct.Colon);
+    const ty = this.parseType();
+    if (question !== null) {
+      this.optionalBeforeColon(question, ty);
+    }
+    return {
+      kind: TypeMemberKind.Field,
+      readonly,
+      span: this.spanFrom(mStart),
+      name,
+      id: ty,
+    };
+  }
+
+  optionalMarker(): Span? {
+    if (this.at(Punct.Question) && this.isPunct(1, Punct.Colon)) {
+      const bt = this.bump();
+      return bt.span;
+    }
+    return null;
+  }
+
+  optionalBeforeColon(question: Span, ty: TypeId): void {
+    const typeSpan = this.tree.typeSpan(ty);
+    const typeText = this.source.slice(typeSpan);
+    const tk = this.tree.ty(ty).kind;
+    const needsBrackets = tk === TypeKind.Union || tk === TypeKind.Function;
+    const optionalType = needsBrackets ? `(${typeText})?` : `${typeText}?`;
+    const edits: Edit[] = [
+      { span: question.clone(), replacement: "" },
+      { span: typeSpan, replacement: optionalType },
+    ];
+    const d = new Diagnostic(
+      ErrorName.OptionalBeforeColon,
+      "`?` is part of the type and is written after it",
+      question,
+      "move this `?` to the end of the type",
+    );
+    d.setFix("write the optional type as `T?`", edits);
+    this.report(d);
+  }
+
+  // --- Expressions ---
+
+  parseExpression(): ExprId {
+    return this.parseAssignment();
+  }
+
+  parseAssignment(): ExprId {
+    const outer = this.depth;
+    this.deepen();
+    const res = this.parseAssignmentPart();
+    this.depth = outer;
+    return res;
+  }
+
+  parseAssignmentPart(): ExprId {
+    const arrow = this.parseArrowIfAhead();
+    if (arrow !== NO_ID) {
+      return arrow;
+    }
+    const start = this.start();
+    const target = this.parseConditional();
+    const opm = this.assignmentOperator();
+    if (!opm.found) {
+      return target;
+    }
+    for (let i: usize = 0; i < opm.length; i += 1) {
+      this.bump();
+    }
+    const value = this.parseAssignment();
+    return this.tree.addExpr(
+      {
+        kind: ExprKind.Assign,
+        op: opm.op as u8,
+        flags: opm.isAssignPlain ? 0 : 1,
+        a: target,
+        b: value,
+        c: 0,
+        d: 0,
+        e: 0,
+      },
+      this.spanFrom(start),
+    );
+  }
+
+  parseArrowIfAhead(): ExprId {
+    const afterAsync = this.peekAt(1);
+    const isAsync =
+      this.isWord(0, "async") &&
+      !afterAsync.newlineBefore &&
+      (afterAsync.tag === TokenTag.Ident ||
+        tokenIsPunct(afterAsync, Punct.LParen) ||
+        tokenIsPunct(afterAsync, Punct.Lt));
+    const offset: usize = isAsync ? 1 : 0;
+    const start = this.start();
+    const treeStart = this.tree.length();
+
+    if (this.peekAt(offset).tag === TokenTag.Ident && this.isPunct(offset + 1, Punct.Arrow)) {
+      const fnId = this.parseArrow(isAsync);
+      return this.tree.addExpr(
+        { kind: ExprKind.Function, op: 0, flags: 0, a: fnId, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (this.isPunct(offset, Punct.Lt)) {
+      const cp = this.checkpoint();
+      const head = this.parseArrowHead(isAsync);
+      if (this.failedSince(cp)) {
+        this.rewind(cp);
+        return NO_ID;
+      }
+      this.commit(cp);
+      const fnId = this.parseArrowBody(head, treeStart);
+      return this.tree.addExpr(
+        { kind: ExprKind.Function, op: 0, flags: 0, a: fnId, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (!this.isPunct(offset, Punct.LParen)) {
+      return NO_ID;
+    }
+    const close = this.closingBracket(offset);
+    if (close === null) {
+      return NO_ID;
+    }
+    if (this.isPunct(close + 1, Punct.Arrow)) {
+      const fnId = this.parseArrow(isAsync);
+      return this.tree.addExpr(
+        { kind: ExprKind.Function, op: 0, flags: 0, a: fnId, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (!this.isPunct(close + 1, Punct.Colon)) {
+      return NO_ID;
+    }
+    const cp = this.checkpoint();
+    const head = this.parseArrowHead(isAsync);
+    if (this.failedSince(cp)) {
+      this.rewind(cp);
+      return NO_ID;
+    }
+    this.commit(cp);
+    const fnId = this.parseArrowBody(head, treeStart);
+    return this.tree.addExpr(
+      { kind: ExprKind.Function, op: 0, flags: 0, a: fnId, b: 0, c: 0, d: 0, e: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseArrow(isAsync: boolean): FunctionId {
+    const treeStart = this.tree.length();
+    const head = this.parseArrowHead(isAsync);
+    return this.parseArrowBody(head, treeStart);
+  }
+
+  parseArrowHead(isAsync: boolean): FunctionNode {
+    if (isAsync) {
+      this.bump();
+    }
+    const typeParams = this.at(Punct.Lt) ? this.parseTypeParams() : emptyRange();
+    let paramsRange = emptyRange();
+    if (typeParams.len === 0 && this.peek().tag === TokenTag.Ident) {
+      const tok = this.bump();
+      const nameIdx = this.tree.pushNames([this.nameFrom(tok.clone())]).start;
+      const pat = this.tree.addPattern(
+        { kind: PatternKind.Name, a: nameIdx, b: 0, c: 0, d: 0 },
+        tok.span,
+      );
+      paramsRange = this.tree.pushParams([
+        {
+          modifiers: defaultModifiers(),
+          mode: ParamMode.None,
+          modeSpan: makeSpan(0, 0),
+          rest: false,
+          pattern: pat,
+          ty: NO_ID,
+          defaultExpr: NO_ID,
+        },
+      ]);
+    } else {
+      paramsRange = this.tree.pushParams(this.parseParamsList());
+    }
+    let hasResult = false;
+    let resultIsRef = false;
+    let resultType: TypeId = NO_ID;
+    if (this.eat(Punct.Colon)) {
+      const rt = this.parseResultType();
+      hasResult = true;
+      resultIsRef = rt.isRef;
+      resultType = rt.ty;
+    }
+    this.expect(Punct.Arrow);
+    return {
+      kind: FunctionKind.Arrow,
+      hasName: false,
+      name: { symbol: 0, span: makeSpan(0, 0) },
+      isAsync,
+      typeParams,
+      hasReceiver: false,
+      receiverIndex: NO_ID,
+      params: paramsRange,
+      hasResult,
+      resultIsRef,
+      resultType,
+      bodyKind: FunctionBodyKind.None,
+      bodyId: NO_ID,
+    };
+  }
+
+  parseArrowBody(head: FunctionNode, start: TreeLength): FunctionId {
+    let bodyKind = FunctionBodyKind.Expr;
+    let bodyId: u32 = NO_ID;
+    if (this.at(Punct.LBrace)) {
+      bodyKind = FunctionBodyKind.Block;
+      bodyId = this.parseBlock();
+    } else {
+      bodyKind = FunctionBodyKind.Expr;
+      bodyId = this.parseAssignment();
+    }
+    return this.tree.addFunctionSince(
+      {
+        kind: head.kind,
+        hasName: head.hasName,
+        name: head.name.clone(),
+        isAsync: head.isAsync,
+        typeParams: head.typeParams.clone(),
+        hasReceiver: head.hasReceiver,
+        receiverIndex: head.receiverIndex,
+        params: head.params.clone(),
+        hasResult: head.hasResult,
+        resultIsRef: head.resultIsRef,
+        resultType: head.resultType,
+        bodyKind,
+        bodyId,
+      },
+      start,
+    );
+  }
+
+  parseConditional(): ExprId {
+    const start = this.start();
+    const cond = this.parseBinary(0);
+    if (!this.eat(Punct.Question)) {
+      return cond;
+    }
+    const thenBranch = this.parseAssignment();
+    this.expect(Punct.Colon);
+    const otherwise = this.parseAssignment();
+    return this.tree.addExpr(
+      { kind: ExprKind.Conditional, op: 0, flags: 0, a: cond, b: thenBranch, c: otherwise, d: 0, e: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseBinary(minPrec: u8): ExprId {
+    const outer = this.depth;
+    this.deepen();
+    const res = this.parseBinaryChain(minPrec);
+    this.depth = outer;
+    return res;
+  }
+
+  parseBinaryChain(minPrec: u8): ExprId {
+    const start = this.start();
+    let left = this.parseOperand();
+    while (true) {
+      const tok = this.peek();
+      if (this.isWord(0, "as") && !tok.newlineBefore && COMPARISON_PRECEDENCE >= minPrec) {
+        this.bump();
+        this.deepen();
+        const ty = this.parseTypeAfterAs();
+        left = this.tree.addExpr(
+          { kind: ExprKind.As, op: 0, flags: 0, a: left, b: ty, c: 0, d: 0, e: 0 },
+          this.spanFrom(start),
+        );
+        continue;
+      }
+      const opm = this.binaryOperator();
+      if (!opm.found) {
+        return left;
+      }
+      const op = opm.op;
+      const prec = binaryPrecedence(op);
+      if (prec < minPrec) {
+        return left;
+      }
+      if (tokenIsPunct(tok, Punct.EqEq)) {
+        this.reportLooseEquality(Punct.EqEq, tok.span);
+      } else if (tokenIsPunct(tok, Punct.NotEq)) {
+        this.reportLooseEquality(Punct.NotEq, tok.span);
+      }
+      for (let i: usize = 0; i < opm.length; i += 1) {
+        this.bump();
+      }
+      this.deepen();
+      const rightPrec: u8 = op === BinaryOp.Power ? prec : prec + 1;
+      const right = this.parseBinary(rightPrec);
+      left = this.tree.addExpr(
+        { kind: ExprKind.Binary, op: op as u8, flags: 0, a: left, b: right, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+  }
+
+  reportLooseEquality(loose: Punct, span: Span): void {
+    const strict = loose === Punct.EqEq ? "===" : "!==";
+    const d = new Diagnostic(
+      ErrorName.LooseEquality,
+      `\`${punctText(loose)}\` is not an operator in Jolt`,
+      span.clone(),
+      `use \`${strict}\`, which compares contents`,
+    );
+    d.setFix(`write \`${strict}\``, [{ span, replacement: strict }]);
+    this.report(d);
+  }
+
+  greaterRun(): GreaterRun {
+    let count: usize = 1;
+    while (
+      count < 3 &&
+      this.isPunct(count, Punct.Gt) &&
+      this.peekAt(count - 1).span.end === this.peekAt(count).span.start
+    ) {
+      count += 1;
+    }
+    const equals =
+      this.isPunct(count, Punct.Eq) &&
+      this.peekAt(count - 1).span.end === this.peekAt(count).span.start;
+    return { count, equals };
+  }
+
+  binaryOperator(): OpMatch {
+    const tok = this.peek();
+    if (tokenIsKeyword(tok, Keyword.Instanceof)) {
+      return { found: true, op: BinaryOp.Instanceof, isAssignPlain: false, length: 1 };
+    }
+    if (tok.tag !== TokenTag.Punct) {
+      return { found: false, op: BinaryOp.Add, isAssignPlain: false, length: 0 };
+    }
+    const sub = tok.sub;
+    if (sub === (Punct.Gt as u8)) {
+      const run = this.greaterRun();
+      if (run.count === 1 && !run.equals) {
+        return { found: true, op: BinaryOp.Greater, isAssignPlain: false, length: 1 };
+      }
+      if (run.count === 1 && run.equals) {
+        return { found: true, op: BinaryOp.GreaterEqual, isAssignPlain: false, length: 2 };
+      }
+      if (run.count === 2 && !run.equals) {
+        return { found: true, op: BinaryOp.ShiftRight, isAssignPlain: false, length: 2 };
+      }
+      if (run.count === 3 && !run.equals) {
+        return { found: true, op: BinaryOp.ShiftRightUnsigned, isAssignPlain: false, length: 3 };
+      }
+      return { found: false, op: BinaryOp.Add, isAssignPlain: false, length: 0 };
+    }
+    let op: BinaryOp? = null;
+    if (sub === (Punct.QuestionQuestion as u8)) { op = BinaryOp.NullishOr; }
+    else if (sub === (Punct.PipePipe as u8)) { op = BinaryOp.Or; }
+    else if (sub === (Punct.AmpAmp as u8)) { op = BinaryOp.And; }
+    else if (sub === (Punct.Pipe as u8)) { op = BinaryOp.BitOr; }
+    else if (sub === (Punct.Caret as u8)) { op = BinaryOp.BitXor; }
+    else if (sub === (Punct.Amp as u8)) { op = BinaryOp.BitAnd; }
+    else if (sub === (Punct.EqEqEq as u8) || sub === (Punct.EqEq as u8)) { op = BinaryOp.Equal; }
+    else if (sub === (Punct.NotEqEq as u8) || sub === (Punct.NotEq as u8)) { op = BinaryOp.NotEqual; }
+    else if (sub === (Punct.Lt as u8)) { op = BinaryOp.Less; }
+    else if (sub === (Punct.LtEq as u8)) { op = BinaryOp.LessEqual; }
+    else if (sub === (Punct.LtLt as u8)) { op = BinaryOp.ShiftLeft; }
+    else if (sub === (Punct.Plus as u8)) { op = BinaryOp.Add; }
+    else if (sub === (Punct.Minus as u8)) { op = BinaryOp.Subtract; }
+    else if (sub === (Punct.Star as u8)) { op = BinaryOp.Multiply; }
+    else if (sub === (Punct.Slash as u8)) { op = BinaryOp.Divide; }
+    else if (sub === (Punct.Percent as u8)) { op = BinaryOp.Remainder; }
+    else if (sub === (Punct.StarStar as u8)) { op = BinaryOp.Power; }
+    if (op === null) {
+      return { found: false, op: BinaryOp.Add, isAssignPlain: false, length: 0 };
+    }
+    return { found: true, op, isAssignPlain: false, length: 1 };
+  }
+
+  assignmentOperator(): OpMatch {
+    const tok = this.peek();
+    if (tok.tag !== TokenTag.Punct) {
+      return { found: false, op: BinaryOp.Add, isAssignPlain: false, length: 0 };
+    }
+    const sub = tok.sub;
+    if (sub === (Punct.Eq as u8)) {
+      return { found: true, op: BinaryOp.Add, isAssignPlain: true, length: 1 };
+    }
+    if (sub === (Punct.Gt as u8)) {
+      const run = this.greaterRun();
+      if (run.count === 2 && run.equals) {
+        return { found: true, op: BinaryOp.ShiftRight, isAssignPlain: false, length: 3 };
+      }
+      if (run.count === 3 && run.equals) {
+        return { found: true, op: BinaryOp.ShiftRightUnsigned, isAssignPlain: false, length: 4 };
+      }
+      return { found: false, op: BinaryOp.Add, isAssignPlain: false, length: 0 };
+    }
+    let op: BinaryOp? = null;
+    if (sub === (Punct.PlusEq as u8)) { op = BinaryOp.Add; }
+    else if (sub === (Punct.MinusEq as u8)) { op = BinaryOp.Subtract; }
+    else if (sub === (Punct.StarEq as u8)) { op = BinaryOp.Multiply; }
+    else if (sub === (Punct.SlashEq as u8)) { op = BinaryOp.Divide; }
+    else if (sub === (Punct.PercentEq as u8)) { op = BinaryOp.Remainder; }
+    else if (sub === (Punct.StarStarEq as u8)) { op = BinaryOp.Power; }
+    else if (sub === (Punct.AmpAmpEq as u8)) { op = BinaryOp.And; }
+    else if (sub === (Punct.PipePipeEq as u8)) { op = BinaryOp.Or; }
+    else if (sub === (Punct.QuestionQuestionEq as u8)) { op = BinaryOp.NullishOr; }
+    else if (sub === (Punct.AmpEq as u8)) { op = BinaryOp.BitAnd; }
+    else if (sub === (Punct.PipeEq as u8)) { op = BinaryOp.BitOr; }
+    else if (sub === (Punct.CaretEq as u8)) { op = BinaryOp.BitXor; }
+    else if (sub === (Punct.LtLtEq as u8)) { op = BinaryOp.ShiftLeft; }
+    if (op === null) {
+      return { found: false, op: BinaryOp.Add, isAssignPlain: false, length: 0 };
+    }
+    return { found: true, op, isAssignPlain: false, length: 1 };
+  }
+
+  parseOperand(): ExprId {
+    const start = this.start();
+    let operand = this.parseUnary();
+    while (this.atKeyword(Keyword.Catch)) {
+      const catchTok = this.bump();
+      this.deepen();
+      let cKind = CatchKind.Fallback;
+      let cTarget: u32 = NO_ID;
+      let cBind: u32 = NO_ID;
+      if (this.at(Punct.LBrace)) {
+        cKind = CatchKind.Block;
+        cTarget = this.parseBlock();
+      } else {
+        const binds =
+          this.at(Punct.LParen) &&
+          this.peekAt(1).tag === TokenTag.Ident &&
+          this.isPunct(2, Punct.RParen);
+        if (binds && this.isPunct(3, Punct.LBrace)) {
+          this.bump();
+          const bTok = this.bump();
+          cBind = this.tree.pushNames([this.nameFrom(bTok)]).start;
+          this.bump();
+          cKind = CatchKind.Block;
+          cTarget = this.parseBlock();
+        } else if (binds && this.isPunct(3, Punct.Arrow)) {
+          cKind = CatchKind.Arrow;
+          cTarget = this.parseArrow(false);
+        } else {
+          cKind = CatchKind.Fallback;
+          cTarget = this.parseUnary();
+        }
+      }
+      const opNode = this.tree.expr(operand);
+      if (opNode.kind === ExprKind.Unary && opNode.op === (UnaryOp.Try as u8)) {
+        const tryStart = this.tree.exprSpan(operand).start;
+        const d = new Diagnostic(
+          ErrorName.TryWithCatch,
+          "`try` and `catch` are both used on one call",
+          catchTok.span,
+          "`catch` handles the error here",
+        );
+        d.addSecondary(makeSpan(tryStart, tryStart + 3), "`try` passes the same error up");
+        d.setHelp("keep one of them");
+        this.report(d);
+      }
+      operand = this.tree.addExpr(
+        { kind: ExprKind.Catch, op: cKind as u8, flags: 0, a: operand, b: cTarget, c: cBind, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    return operand;
+  }
+
+  namesFollow(): boolean {
+    const nxt = this.peekAt(1);
+    const isName = nxt.tag === TokenTag.Ident || tokenIsKeyword(nxt, Keyword.This);
+    return isName && !nxt.newlineBefore;
+  }
+
+  parseUnary(): ExprId {
+    const outer = this.depth;
+    this.deepen();
+    const res = this.parseUnaryPart();
+    this.depth = outer;
+    return res;
+  }
+
+  parseUnaryPart(): ExprId {
+    const start = this.start();
+    const tok = this.peek();
+    let op: UnaryOp? = null;
+    if (tokenIsPunct(tok, Punct.Bang)) { op = UnaryOp.Not; }
+    else if (tokenIsPunct(tok, Punct.Minus)) { op = UnaryOp.Negate; }
+    else if (tokenIsPunct(tok, Punct.Plus)) { op = UnaryOp.Plus; }
+    else if (tokenIsPunct(tok, Punct.Tilde)) { op = UnaryOp.BitNot; }
+    else if (tokenIsPunct(tok, Punct.PlusPlus)) { op = UnaryOp.Increment; }
+    else if (tokenIsPunct(tok, Punct.MinusMinus)) { op = UnaryOp.Decrement; }
+    else if (tokenIsKeyword(tok, Keyword.Typeof)) { op = UnaryOp.Typeof; }
+    else if (tokenIsKeyword(tok, Keyword.Await)) { op = UnaryOp.Await; }
+    else if (tokenIsKeyword(tok, Keyword.Try)) { op = UnaryOp.Try; }
+    else if (tokenIsKeyword(tok, Keyword.Unsafe)) { op = UnaryOp.Unsafe; }
+    else if (tok.tag === TokenTag.Ident && this.isWord(0, "mut") && this.namesFollow()) { op = UnaryOp.Mut; }
+    if (op === null) {
+      return this.parsePostfix();
+    }
+    this.bump();
+    if (op === UnaryOp.Unsafe && this.at(Punct.LBrace)) {
+      this.fail(
+        new Diagnostic(
+          ErrorName.UnexpectedToken,
+          "`unsafe { ... }` is a block of statements and has no value",
+          this.peek().span,
+          "expected a call after `unsafe`",
+        ),
+      );
+    }
+    const operand = this.parseUnary();
+    return this.tree.addExpr(
+      { kind: ExprKind.Unary, op: op as u8, flags: 0, a: operand, b: 0, c: 0, d: 0, e: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parsePostfix(): ExprId {
+    const start = this.start();
+    const operand = this.parseCallChain();
+    const tok = this.peek();
+    if (!tok.newlineBefore && tokenIsPunct(tok, Punct.PlusPlus)) {
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.Postfix, op: PostfixOp.Increment as u8, flags: 0, a: operand, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (!tok.newlineBefore && tokenIsPunct(tok, Punct.MinusMinus)) {
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.Postfix, op: PostfixOp.Decrement as u8, flags: 0, a: operand, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    return operand;
+  }
+
+  parseCallChain(): ExprId {
+    const start = this.start();
+    let expr = this.atKeyword(Keyword.New) ? this.parseNew() : this.parsePrimary();
+    while (true) {
+      const tok = this.peek();
+      if (tokenIsPunct(tok, Punct.Dot)) {
+        this.bump();
+        const nameIdx = this.tree.pushNames([this.parseMemberName()]).start;
+        this.deepen();
+        expr = this.tree.addExpr(
+          { kind: ExprKind.Member, op: 0, flags: 0, a: expr, b: nameIdx, c: 0, d: 0, e: 0 },
+          this.spanFrom(start),
+        );
+      } else if (tokenIsPunct(tok, Punct.QuestionDot)) {
+        this.bump();
+        this.deepen();
+        if (this.at(Punct.LParen)) {
+          const args = this.parseArguments();
+          expr = this.tree.addExpr(
+            { kind: ExprKind.Call, op: 0, flags: 1, a: expr, b: 0, c: 0, d: args.start, e: args.len },
+            this.spanFrom(start),
+          );
+        } else if (this.at(Punct.LBracket)) {
+          const idx = this.parseIndex();
+          expr = this.tree.addExpr(
+            { kind: ExprKind.Index, op: 0, flags: 1, a: expr, b: idx, c: 0, d: 0, e: 0 },
+            this.spanFrom(start),
+          );
+        } else {
+          const nameIdx = this.tree.pushNames([this.parseMemberName()]).start;
+          expr = this.tree.addExpr(
+            { kind: ExprKind.Member, op: 0, flags: 1, a: expr, b: nameIdx, c: 0, d: 0, e: 0 },
+            this.spanFrom(start),
+          );
+        }
+      } else if (tokenIsPunct(tok, Punct.LBracket)) {
+        const idx = this.parseIndex();
+        this.deepen();
+        expr = this.tree.addExpr(
+          { kind: ExprKind.Index, op: 0, flags: 0, a: expr, b: idx, c: 0, d: 0, e: 0 },
+          this.spanFrom(start),
+        );
+      } else if (tokenIsPunct(tok, Punct.LParen)) {
+        const args = this.parseArguments();
+        this.deepen();
+        expr = this.tree.addExpr(
+          { kind: ExprKind.Call, op: 0, flags: 0, a: expr, b: 0, c: 0, d: args.start, e: args.len },
+          this.spanFrom(start),
+        );
+      } else if (tokenIsPunct(tok, Punct.Bang) && !tok.newlineBefore) {
+        this.bump();
+        this.deepen();
+        expr = this.tree.addExpr(
+          { kind: ExprKind.Postfix, op: PostfixOp.NonNull as u8, flags: 0, a: expr, b: 0, c: 0, d: 0, e: 0 },
+          this.spanFrom(start),
+        );
+      } else if (tokenIsPunct(tok, Punct.Lt)) {
+        const ta = this.parseCallTypeArgs();
+        if (ta === null) {
+          return expr;
+        }
+        const args = this.parseArguments();
+        this.deepen();
+        expr = this.tree.addExpr(
+          { kind: ExprKind.Call, op: 0, flags: 0, a: expr, b: ta.start, c: ta.len, d: args.start, e: args.len },
+          this.spanFrom(start),
+        );
+      } else {
+        return expr;
+      }
+    }
+  }
+
+  parseCallTypeArgs(): Range? {
+    const cp = this.checkpoint();
+    const ta = this.parseTypeArgs();
+    if (this.failedSince(cp) || !this.at(Punct.LParen)) {
+      this.rewind(cp);
+      return null;
+    }
+    this.commit(cp);
+    return ta;
+  }
+
+  parseIndex(): ExprId {
+    const cl = this.closer();
+    this.bump();
+    const idx = this.parseExpression();
+    this.expect(Punct.RBracket);
+    this.skipPast(cl);
+    return idx;
+  }
+
+  parseArguments(): Range {
+    const cl = this.closer();
+    const args: Argument[] = [];
+    if (!this.expect(Punct.LParen)) {
+      return emptyRange();
+    }
+    while (!this.at(Punct.RParen) && !this.atEof()) {
+      const spread = this.eat(Punct.DotDotDot);
+      args.push({ spread, value: this.parseAssignment() });
+      if (this.recovering || !this.eat(Punct.Comma)) {
+        break;
+      }
+    }
+    if (!this.recovering && !this.eat(Punct.RParen)) {
+      this.unexpected("`,` or `)`");
+    }
+    this.skipPast(cl);
+    return this.tree.pushArgs(args);
+  }
+
+  parseNew(): ExprId {
+    const start = this.start();
+    this.bump();
+    const calleeStart = this.start();
+    let callee = this.parsePrimary();
+    while (this.eat(Punct.Dot)) {
+      this.deepen();
+      const nameIdx = this.tree.pushNames([this.parseMemberName()]).start;
+      callee = this.tree.addExpr(
+        { kind: ExprKind.Member, op: 0, flags: 0, a: callee, b: nameIdx, c: 0, d: 0, e: 0 },
+        this.spanFrom(calleeStart),
+      );
+    }
+    let ta = emptyRange();
+    if (this.at(Punct.Lt)) {
+      const maybeTa = this.parseCallTypeArgs();
+      if (maybeTa !== null) {
+        ta = maybeTa;
+      }
+    }
+    const args = this.at(Punct.LParen) ? this.parseArguments() : emptyRange();
+    return this.tree.addExpr(
+      { kind: ExprKind.New, op: 0, flags: 0, a: callee, b: ta.start, c: ta.len, d: args.start, e: args.len },
+      this.spanFrom(start),
+    );
+  }
+
+  parsePrimary(): ExprId {
+    const start = this.start();
+    const tok = this.peek();
+    if (tok.tag === TokenTag.Ident) {
+      const nxt = this.peekAt(1);
+      if (this.isWord(0, "async") && tokenIsKeyword(nxt, Keyword.Function) && !nxt.newlineBefore) {
+        this.bump();
+        const fnId = this.parseFunctionExpression(true);
+        return this.tree.addExpr(
+          { kind: ExprKind.Function, op: 0, flags: 0, a: fnId, b: 0, c: 0, d: 0, e: 0 },
+          this.spanFrom(start),
+        );
+      }
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.Name, op: 0, flags: 0, a: this.internToken(tok), b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tok.tag === TokenTag.Number) {
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.Number, op: 0, flags: 0, a: this.internToken(tok), b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tok.tag === TokenTag.String) {
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.String, op: 0, flags: 0, a: this.internToken(tok), b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsTemplate(tok, TemplatePart.Whole) || tokenIsTemplate(tok, TemplatePart.Head)) {
+      return this.parseTemplate(start);
+    }
+    if (tokenIsKeyword(tok, Keyword.This)) {
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.This, op: 0, flags: 0, a: 0, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.Null)) {
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.Null, op: 0, flags: 0, a: 0, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.True)) {
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.Bool, op: 0, flags: 1, a: 0, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.False)) {
+      this.bump();
+      return this.tree.addExpr(
+        { kind: ExprKind.Bool, op: 0, flags: 0, a: 0, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsKeyword(tok, Keyword.Function)) {
+      const fnId = this.parseFunctionExpression(false);
+      return this.tree.addExpr(
+        { kind: ExprKind.Function, op: 0, flags: 0, a: fnId, b: 0, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsPunct(tok, Punct.LParen)) {
+      const cl = this.closer();
+      this.bump();
+      const inner = this.parseExpression();
+      this.expect(Punct.RParen);
+      this.skipPast(cl);
+      return inner;
+    }
+    if (tokenIsPunct(tok, Punct.LBracket)) {
+      const cl = this.closer();
+      const elems: Argument[] = [];
+      if (this.expect(Punct.LBracket)) {
+        while (!this.at(Punct.RBracket) && !this.atEof()) {
+          const spread = this.eat(Punct.DotDotDot);
+          elems.push({ spread, value: this.parseAssignment() });
+          if (this.recovering || !this.eat(Punct.Comma)) {
+            break;
+          }
+        }
+        if (!this.recovering && !this.eat(Punct.RBracket)) {
+          this.unexpected("`,` or `]`");
+        }
+        this.skipPast(cl);
+      }
+      const ar = this.tree.pushArgs(elems);
+      return this.tree.addExpr(
+        { kind: ExprKind.Array, op: 0, flags: 0, a: ar.start, b: ar.len, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    if (tokenIsPunct(tok, Punct.LBrace)) {
+      const cl = this.closer();
+      const props: Property[] = [];
+      if (this.expect(Punct.LBrace)) {
+        while (!this.at(Punct.RBrace) && !this.atEof()) {
+          const pStart = this.start();
+          props.push(this.parseProperty(pStart));
+          if (this.recovering || !this.eat(Punct.Comma)) {
+            break;
+          }
+        }
+        if (!this.recovering && !this.eat(Punct.RBrace)) {
+          this.unexpected("`,` or `}`");
+        }
+        this.skipPast(cl);
+      }
+      const pr = this.tree.pushProps(props);
+      return this.tree.addExpr(
+        { kind: ExprKind.Object, op: 0, flags: 0, a: pr.start, b: pr.len, c: 0, d: 0, e: 0 },
+        this.spanFrom(start),
+      );
+    }
+    this.unexpected("an expression");
+    return this.tree.addExpr(
+      { kind: ExprKind.Error, op: 0, flags: 0, a: 0, b: 0, c: 0, d: 0, e: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseTemplate(start: u32): ExprId {
+    let tok = this.bump();
+    const strings: Name[] = [this.nameFrom(tok.clone())];
+    const values: ExprId[] = [];
+    while (tokenIsTemplate(tok, TemplatePart.Head) || tokenIsTemplate(tok, TemplatePart.Middle)) {
+      values.push(this.parseExpression());
+      tok = this.peek();
+      if (!tokenIsTemplate(tok, TemplatePart.Middle) && !tokenIsTemplate(tok, TemplatePart.Tail)) {
+        this.unexpected("`}`");
+        break;
+      }
+      this.bump();
+      strings.push(this.nameFrom(tok.clone()));
+    }
+    const sr = this.tree.pushNames(strings);
+    const vr = this.tree.pushIds(values);
+    return this.tree.addExpr(
+      { kind: ExprKind.Template, op: 0, flags: 0, a: sr.start, b: sr.len, c: vr.start, d: vr.len, e: 0 },
+      this.spanFrom(start),
+    );
+  }
+
+  parseProperty(pStart: u32): Property {
+    if (this.eat(Punct.DotDotDot)) {
+      const val = this.parseAssignment();
+      return {
+        kind: PropertyKind.Spread,
+        span: this.spanFrom(pStart),
+        name: { kind: PropertyNameKind.Name, id: 0, span: makeSpan(pStart, pStart) },
+        value: val,
+      };
+    }
+    const afterAsync = this.peekAt(1);
+    const isAsync =
+      this.isWord(0, "async") &&
+      !tokenIsPunct(afterAsync, Punct.Colon) &&
+      !tokenIsPunct(afterAsync, Punct.Comma) &&
+      !tokenIsPunct(afterAsync, Punct.LParen) &&
+      !tokenIsPunct(afterAsync, Punct.RBrace);
+    if (isAsync) {
+      this.bump();
+    }
+    const nameTok = this.peek();
+    const name = this.parsePropertyName();
+    if (this.at(Punct.LParen) || this.at(Punct.Lt)) {
+      const fnId = this.parseFunctionRest(FunctionKind.Method, false, { symbol: 0, span: makeSpan(0, 0) }, isAsync, true);
+      return {
+        kind: PropertyKind.Method,
+        span: this.spanFrom(pStart),
+        name,
+        value: fnId,
+      };
+    }
+    if (this.eat(Punct.Colon)) {
+      const val = this.parseAssignment();
+      return {
+        kind: PropertyKind.Field,
+        span: this.spanFrom(pStart),
+        name,
+        value: val,
+      };
+    }
+    if (name.kind === PropertyNameKind.Name && nameTok.tag === TokenTag.Ident) {
+      const val = this.tree.addExpr(
+        { kind: ExprKind.Name, op: 0, flags: 0, a: name.id, b: 0, c: 0, d: 0, e: 0 },
+        name.span.clone(),
+      );
+      return {
+        kind: PropertyKind.Shorthand,
+        span: this.spanFrom(pStart),
+        name,
+        value: val,
+      };
+    }
+    this.unexpected("`:`");
+    const errStart = this.start();
+    const errExpr = this.tree.addExpr(
+      { kind: ExprKind.Error, op: 0, flags: 0, a: 0, b: 0, c: 0, d: 0, e: 0 },
+      makeSpan(errStart, errStart),
+    );
+    return {
+      kind: PropertyKind.Field,
+      span: this.spanFrom(pStart),
+      name,
+      value: errExpr,
+    };
+  }
+
+  parsePropertyName(): PropertyName {
+    const tok = this.peek();
+    if (tok.tag === TokenTag.Ident || tok.tag === TokenTag.Keyword) {
+      this.bump();
+      const n = this.nameFrom(tok);
+      return { kind: PropertyNameKind.Name, id: n.symbol, span: n.span };
+    }
+    if (tok.tag === TokenTag.String) {
+      this.bump();
+      return { kind: PropertyNameKind.String, id: this.internToken(tok), span: tok.span };
+    }
+    if (tok.tag === TokenTag.Number) {
+      this.bump();
+      return { kind: PropertyNameKind.Number, id: this.internToken(tok), span: tok.span };
+    }
+    if (tokenIsPunct(tok, Punct.LBracket)) {
+      const idx = this.parseIndex();
+      return { kind: PropertyNameKind.Computed, id: idx, span: this.tree.exprSpan(idx) };
+    }
+    this.unexpected("a field name");
+    const s = this.start();
+    const err = this.tree.addExpr(
+      { kind: ExprKind.Error, op: 0, flags: 0, a: 0, b: 0, c: 0, d: 0, e: 0 },
+      makeSpan(s, s),
+    );
+    return { kind: PropertyNameKind.Computed, id: err, span: makeSpan(s, s) };
+  }
+}
+
+export function parse(source: SourceFile): Parsed {
+  const lexed = lex(source);
+  const parser = new Parser(source.clone(), lexed.tokens.clone(), cloneDiagnostics(lexed.diagnostics));
+  const root = parser.parseFile();
+  parser.tree.setRoot(root, lexed.comments);
+  sortDiagnosticsByStart(parser.diagnostics);
+  return { tree: parser.tree.clone(), diagnostics: cloneDiagnostics(parser.diagnostics) };
+}

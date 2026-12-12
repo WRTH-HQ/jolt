@@ -1,0 +1,438 @@
+const PAGE_WIDTH: usize = 80;
+const INDENT_STEP: usize = 2;
+
+export type DocId = u32;
+
+enum DocKind {
+  Text,
+  Line,
+  SoftLine,
+  HardLine,
+  IfBroken,
+  TrailingComment,
+  BreakParent,
+  Concat,
+  Indent,
+  Group,
+}
+
+type DocNode = {
+  kind: DocKind;
+  a: u32;
+  b: u32;
+};
+
+type RenderFrame = {
+  indentation: usize;
+  broken: boolean;
+  doc: DocId;
+};
+
+type FitsFrame = {
+  broken: boolean;
+  doc: DocId;
+};
+
+export class DocArena {
+  nodes: DocNode[];
+  strings: string[];
+  children: DocId[];
+  lineId: DocId;
+  softLineId: DocId;
+  hardLineId: DocId;
+  breakParentId: DocId;
+
+  constructor() {
+    this.nodes = [
+      { kind: DocKind.Line, a: 0, b: 0 },
+      { kind: DocKind.SoftLine, a: 0, b: 0 },
+      { kind: DocKind.HardLine, a: 0, b: 0 },
+      { kind: DocKind.BreakParent, a: 0, b: 0 },
+    ];
+    this.strings = [];
+    this.children = [];
+    this.lineId = 0;
+    this.softLineId = 1;
+    this.hardLineId = 2;
+    this.breakParentId = 3;
+  }
+
+  pushNode(node: DocNode): DocId {
+    const id = this.nodes.length as u32;
+    this.nodes.push(node);
+    return id;
+  }
+
+  text(s: string): DocId {
+    const idx = this.strings.length as u32;
+    this.strings.push(s);
+    return this.pushNode({ kind: DocKind.Text, a: idx, b: 0 });
+  }
+
+  line(): DocId {
+    return this.lineId;
+  }
+
+  softLine(): DocId {
+    return this.softLineId;
+  }
+
+  hardLine(): DocId {
+    return this.hardLineId;
+  }
+
+  breakParent(): DocId {
+    return this.breakParentId;
+  }
+
+  ifBroken(s: string): DocId {
+    const idx = this.strings.length as u32;
+    this.strings.push(s);
+    return this.pushNode({ kind: DocKind.IfBroken, a: idx, b: 0 });
+  }
+
+  trailingComment(s: string): DocId {
+    const idx = this.strings.length as u32;
+    this.strings.push(s);
+    return this.pushNode({ kind: DocKind.TrailingComment, a: idx, b: 0 });
+  }
+
+  concat(parts: DocId[]): DocId {
+    const start = this.children.length as u32;
+    for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+      this.children.push(parts[i]);
+    }
+    return this.pushNode({ kind: DocKind.Concat, a: start, b: parts.length as u32 });
+  }
+
+  indent(inner: DocId): DocId {
+    return this.pushNode({ kind: DocKind.Indent, a: inner, b: 0 });
+  }
+
+  group(inner: DocId): DocId {
+    return this.pushNode({ kind: DocKind.Group, a: inner, b: 0 });
+  }
+
+  bracketed(open: string, inside: DocId[], close: string, spaced: boolean): DocId {
+    if (inside.length === 0) {
+      return this.text(`${open}${close}`);
+    }
+    const edge = spaced ? this.line() : this.softLine();
+    const indented: DocId[] = [edge];
+    for (let i: usize = 0; i < (inside.length as usize); i += 1) {
+      indented.push(inside[i]);
+    }
+    return this.group(
+      this.concat([
+        this.text(open),
+        this.indent(this.concat(indented)),
+        edge,
+        this.text(close),
+      ]),
+    );
+  }
+
+  separated(items: DocId[], separator: string, lastSeparator: boolean): DocId[] {
+    const parts: DocId[] = [];
+    const count = items.length as usize;
+    for (let i: usize = 0; i < count; i += 1) {
+      parts.push(items[i]);
+      if (i + 1 < count) {
+        parts.push(this.text(separator.clone()));
+        parts.push(this.line());
+      } else if (lastSeparator) {
+        parts.push(this.ifBroken(separator.clone()));
+      }
+    }
+    return parts;
+  }
+
+  forcesBreak(doc: DocId): boolean {
+    const stack: DocId[] = [doc];
+    while (stack.length > 0) {
+      const id = stack.pop();
+      if (id === null) {
+        break;
+      }
+      const node = this.nodes[id as usize];
+      switch (node.kind) {
+        case DocKind.HardLine:
+        case DocKind.TrailingComment:
+        case DocKind.BreakParent:
+          return true;
+        case DocKind.Concat: {
+          for (let i: u32 = 0; i < node.b; i += 1) {
+            stack.push(this.children[(node.a + i) as usize]);
+          }
+          break;
+        }
+        case DocKind.Indent:
+        case DocKind.Group:
+          stack.push(node.a);
+          break;
+        default:
+          break;
+      }
+    }
+    return false;
+  }
+
+  fits(doc: DocId, column: usize, rest: RenderFrame[]): boolean {
+    let width = column;
+    let restPos = rest.length as usize;
+    const stack: FitsFrame[] = [{ broken: false, doc }];
+    while (true) {
+      let broken = false;
+      let curDoc: DocId = 0;
+      if (stack.length > 0) {
+        const entry = stack.pop();
+        if (entry === null) {
+          return true;
+        }
+        broken = entry.broken;
+        curDoc = entry.doc;
+      } else if (restPos > 0) {
+        restPos -= 1;
+        broken = rest[restPos].broken;
+        curDoc = rest[restPos].doc;
+      } else {
+        return true;
+      }
+      const node = this.nodes[curDoc as usize];
+      switch (node.kind) {
+        case DocKind.Text: {
+          const s = this.strings[node.a as usize].clone();
+          const firstLine = firstLineCharCount(s);
+          if (firstLine.hasNewline) {
+            return width + firstLine.count <= PAGE_WIDTH;
+          }
+          width += firstLine.count;
+          break;
+        }
+        case DocKind.Line: {
+          if (!broken) {
+            width += 1;
+          } else {
+            return true;
+          }
+          break;
+        }
+        case DocKind.IfBroken: {
+          if (broken) {
+            width += this.strings[node.a as usize].byteLength as usize;
+          }
+          break;
+        }
+        case DocKind.HardLine:
+        case DocKind.TrailingComment:
+          return true;
+        case DocKind.SoftLine: {
+          if (broken) {
+            return true;
+          }
+          break;
+        }
+        case DocKind.BreakParent:
+          break;
+        case DocKind.Concat: {
+          let i = node.b;
+          while (i > 0) {
+            i -= 1;
+            stack.push({ broken, doc: this.children[(node.a + i) as usize] });
+          }
+          break;
+        }
+        case DocKind.Indent:
+        case DocKind.Group:
+          stack.push({ broken, doc: node.a });
+          break;
+      }
+      if (width > PAGE_WIDTH) {
+        return false;
+      }
+    }
+  }
+
+  render(root: DocId): string {
+    const out: string[] = [];
+    let currentLine = "";
+    let column: usize = 0;
+    const lineSuffix: string[] = [];
+    const stack: RenderFrame[] = [{ indentation: 0, broken: true, doc: root }];
+
+    while (stack.length > 0) {
+      const frame = stack.pop();
+      if (frame === null) {
+        break;
+      }
+      const node = this.nodes[frame.doc as usize];
+      switch (node.kind) {
+        case DocKind.Text: {
+          const s = this.strings[node.a as usize].clone();
+          currentLine += s;
+          const info = lastLineCharCount(s);
+          if (info.hasNewline) {
+            column = info.count;
+          } else {
+            column += info.count;
+          }
+          break;
+        }
+        case DocKind.Line: {
+          if (frame.broken) {
+            out.push(flushLine(currentLine, lineSuffix));
+            currentLine = repeatSpaces(frame.indentation);
+            column = frame.indentation;
+          } else {
+            currentLine += " ";
+            column += 1;
+          }
+          break;
+        }
+        case DocKind.SoftLine: {
+          if (frame.broken) {
+            out.push(flushLine(currentLine, lineSuffix));
+            currentLine = repeatSpaces(frame.indentation);
+            column = frame.indentation;
+          }
+          break;
+        }
+        case DocKind.HardLine: {
+          out.push(flushLine(currentLine, lineSuffix));
+          currentLine = repeatSpaces(frame.indentation);
+          column = frame.indentation;
+          break;
+        }
+        case DocKind.IfBroken: {
+          if (frame.broken) {
+            const s = this.strings[node.a as usize].clone();
+            currentLine += s;
+            const info = lastLineCharCount(s);
+            if (info.hasNewline) {
+              column = info.count;
+            } else {
+              column += info.count;
+            }
+          }
+          break;
+        }
+        case DocKind.TrailingComment: {
+          lineSuffix.push(this.strings[node.a as usize].clone());
+          break;
+        }
+        case DocKind.BreakParent:
+          break;
+        case DocKind.Concat: {
+          let i = node.b;
+          while (i > 0) {
+            i -= 1;
+            stack.push({
+              indentation: frame.indentation,
+              broken: frame.broken,
+              doc: this.children[(node.a + i) as usize],
+            });
+          }
+          break;
+        }
+        case DocKind.Indent: {
+          stack.push({
+            indentation: frame.indentation + INDENT_STEP,
+            broken: frame.broken,
+            doc: node.a,
+          });
+          break;
+        }
+        case DocKind.Group: {
+          const canFit = !this.forcesBreak(node.a) && this.fits(node.a, column, stack);
+          stack.push({
+            indentation: frame.indentation,
+            broken: !canFit,
+            doc: node.a,
+          });
+          break;
+        }
+      }
+    }
+    out.push(flushLine(currentLine, lineSuffix));
+    return `${out.join("\n")}\n`;
+  }
+}
+
+type LineMeasure = {
+  hasNewline: boolean;
+  count: usize;
+};
+
+function firstLineCharCount(s: string): LineMeasure {
+  let count: usize = 0;
+  for (const ch of s) {
+    if (ch === "\n") {
+      return { hasNewline: true, count };
+    }
+    count += 1;
+  }
+  return { hasNewline: false, count };
+}
+
+function lastLineCharCount(s: string): LineMeasure {
+  let hasNewline = false;
+  let count: usize = 0;
+  for (const ch of s) {
+    if (ch === "\n") {
+      hasNewline = true;
+      count = 0;
+    } else {
+      count += 1;
+    }
+  }
+  return { hasNewline, count };
+}
+
+function trimEndSpaces(s: string): string {
+  if (!s.endsWith(" ")) {
+    return s;
+  }
+  let lastNonSpace: usize = 0;
+  let idx: usize = 0;
+  let found = false;
+  for (const ch of s) {
+    idx += 1;
+    if (ch !== " ") {
+      lastNonSpace = idx;
+      found = true;
+    }
+  }
+  if (!found) {
+    return "";
+  }
+  let out = "";
+  let pos: usize = 0;
+  for (const ch of s) {
+    if (pos >= lastNonSpace) {
+      break;
+    }
+    out += ch;
+    pos += 1;
+  }
+  return out;
+}
+
+function flushLine(line: string, suffix: string[]): string {
+  let s = line;
+  for (let i: usize = 0; i < (suffix.length as usize); i += 1) {
+    s += " ";
+    s += suffix[i];
+  }
+  while (suffix.length > 0) {
+    suffix.pop();
+  }
+  return trimEndSpaces(s);
+}
+
+function repeatSpaces(n: usize): string {
+  let out = "";
+  for (let i: usize = 0; i < n; i += 1) {
+    out += " ";
+  }
+  return out;
+}

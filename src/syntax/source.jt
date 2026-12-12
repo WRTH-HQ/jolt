@@ -1,0 +1,188 @@
+import { TextDecoder, TextEncoder } from "std/io";
+
+export type Span = {
+  start: u32;
+  end: u32;
+};
+
+export function makeSpan(start: u32, end: u32): Span {
+  return { start, end };
+}
+
+export function spanTo(a: Span, b: Span): Span {
+  return { start: a.start, end: b.end };
+}
+
+export type SourcePosition = {
+  line: usize;
+  column: usize;
+};
+
+export function decodeUtf8Lossy(bytes: u8[]): string {
+  return TextDecoder.decode(bytes) catch "";
+}
+
+export function utf8CharWidth(b0: u8): usize {
+  if (b0 < 0x80) {
+    return 1;
+  }
+  if ((b0 & 0xe0) === 0xc0) {
+    return 2;
+  }
+  if ((b0 & 0xf0) === 0xe0) {
+    return 3;
+  }
+  if ((b0 & 0xf8) === 0xf0) {
+    return 4;
+  }
+  return 1;
+}
+
+export function decodeUtf8At(bytes: u8[], offset: usize): u32 {
+  const len = bytes.length;
+  if (offset >= len) {
+    return 0;
+  }
+  const b0 = bytes[offset] as u32;
+  if (b0 < 0x80) {
+    return b0;
+  }
+  if ((b0 & 0xe0) === 0xc0 && offset + 1 < len) {
+    return ((b0 & 0x1f) << 6) | ((bytes[offset + 1] as u32) & 0x3f);
+  }
+  if ((b0 & 0xf0) === 0xe0 && offset + 2 < len) {
+    return (
+      ((b0 & 0x0f) << 12) |
+      (((bytes[offset + 1] as u32) & 0x3f) << 6) |
+      ((bytes[offset + 2] as u32) & 0x3f)
+    );
+  }
+  if ((b0 & 0xf8) === 0xf0 && offset + 3 < len) {
+    return (
+      ((b0 & 0x07) << 18) |
+      (((bytes[offset + 1] as u32) & 0x3f) << 12) |
+      (((bytes[offset + 2] as u32) & 0x3f) << 6) |
+      ((bytes[offset + 3] as u32) & 0x3f)
+    );
+  }
+  return b0;
+}
+
+export function pushUtf8Codepoint(mut out: u8[], cp: u32): void {
+  if (cp < 0x80) {
+    out.push(cp as u8);
+  } else if (cp < 0x800) {
+    out.push((0xc0 | (cp >> 6)) as u8);
+    out.push((0x80 | (cp & 0x3f)) as u8);
+  } else if (cp < 0x10000) {
+    out.push((0xe0 | (cp >> 12)) as u8);
+    out.push((0x80 | ((cp >> 6) & 0x3f)) as u8);
+    out.push((0x80 | (cp & 0x3f)) as u8);
+  } else {
+    out.push((0xf0 | (cp >> 18)) as u8);
+    out.push((0x80 | ((cp >> 12) & 0x3f)) as u8);
+    out.push((0x80 | ((cp >> 6) & 0x3f)) as u8);
+    out.push((0x80 | (cp & 0x3f)) as u8);
+  }
+}
+
+export function countCharsInRange(bytes: u8[], from: usize, to: usize): usize {
+  let count: usize = 0;
+  let i = from;
+  const limit = to <= bytes.length ? to : bytes.length;
+  while (i < limit) {
+    const w = utf8CharWidth(bytes[i]);
+    i += w;
+    count += 1;
+  }
+  return count;
+}
+
+export class SourceFile {
+  path: string;
+  text: string;
+  bytes: u8[];
+  lineStarts: u32[];
+
+  constructor(path: string, text: string) {
+    this.path = path;
+    this.bytes = TextEncoder.encode(text);
+    this.text = text;
+    this.lineStarts = [0 as u32];
+    const len = this.bytes.length;
+    for (let i: usize = 0; i < len; i += 1) {
+      if (this.bytes[i] === 10) {
+        this.lineStarts.push((i + 1) as u32);
+      }
+    }
+  }
+
+  byteLen(): usize {
+    return this.bytes.length as usize;
+  }
+
+  sliceBytes(start: usize, end: usize): string {
+    const len = this.bytes.length as usize;
+    if (start >= end || start >= len) {
+      return "";
+    }
+    const clampedEnd = end <= len ? end : len;
+    const part = this.bytes.slice(start as number, clampedEnd as number);
+    return decodeUtf8Lossy(part.clone());
+  }
+
+  slice(span: Span): string {
+    return this.sliceBytes(span.start as usize, span.end as usize);
+  }
+
+  position(offset: u32): SourcePosition {
+    let lo: usize = 0;
+    let hi: usize = this.lineStarts.length as usize;
+    while (lo < hi) {
+      const mid = lo + (hi - lo).div(2);
+      if (this.lineStarts[mid] <= offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    const lineIndex: usize = lo > 0 ? lo - 1 : 0;
+    const lineStart = this.lineStarts[lineIndex] as usize;
+    const col = countCharsInRange(this.bytes, lineStart, offset as usize) + 1;
+    return { line: lineIndex + 1, column: col };
+  }
+
+  lineStartByte(line: usize): usize {
+    if (line === 0 || line > (this.lineStarts.length as usize)) {
+      return 0;
+    }
+    return this.lineStarts[line - 1] as usize;
+  }
+
+  lineText(line: usize): string {
+    const lineCount = this.lineStarts.length as usize;
+    if (line === 0 || line > lineCount) {
+      return "";
+    }
+    const start = this.lineStarts[line - 1] as usize;
+    let end: usize = line < lineCount
+      ? (this.lineStarts[line] as usize)
+      : (this.bytes.length as usize);
+    while (end > start && (this.bytes[end - 1] === 10 || this.bytes[end - 1] === 13)) {
+      end -= 1;
+    }
+    return this.sliceBytes(start, end);
+  }
+
+  cloneFile(): SourceFile {
+    return new SourceFile(this.path.clone(), this.text.clone());
+  }
+}
+
+export function createSourceFile(path: string, text: string): SourceFile? {
+  const sf = new SourceFile(path, text);
+  if (sf.byteLen() > 0xffff_fffe) {
+    return null;
+  }
+  return sf;
+}

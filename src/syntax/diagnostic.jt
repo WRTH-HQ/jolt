@@ -1,0 +1,487 @@
+import { SourceFile, Span, makeSpan } from "./source.jt";
+
+export enum ErrorName {
+  AssignToConst,
+  AwaitOutsideAsync,
+  BorrowedWhileChanged,
+  BreakOutsideLoop,
+  BuiltInTypeName,
+  ChangedByTasks,
+  ClassExtends,
+  CleanupCalled,
+  CommentNotKept,
+  AmbiguousUnion,
+  ConstWithoutValue,
+  ConstantFails,
+  ContinueOutsideLoop,
+  DefaultExport,
+  DuplicateCase,
+  ExportInsideBlock,
+  DuplicateField,
+  DuplicateName,
+  FormatInLog,
+  PatternInReplacement,
+  IndexSignature,
+  IndexedAccessType,
+  InvalidAttribute,
+  InvalidCharacter,
+  InvalidCleanup,
+  InvalidConversion,
+  InvalidEscape,
+  InvalidExtern,
+  InvalidMain,
+  InvalidNumber,
+  InvalidOperand,
+  LooseEquality,
+  LiteralOutOfRange,
+  MayBeNull,
+  MissingField,
+  MissingCase,
+  MissingReturn,
+  MixedResult,
+  ModuleLevelLet,
+  MovedOutOfBorrow,
+  MovedWhileBorrowed,
+  KeyChanged,
+  ImportCycle,
+  UnknownModule,
+  PermissionDenied,
+  NestedTooDeep,
+  NeverNull,
+  NoMain,
+  NoValue,
+  NotACondition,
+  NotAFunction,
+  NotAssignable,
+  NotBuiltYet,
+  NotImplemented,
+  NullNeedsType,
+  OptionalBeforeColon,
+  OptionalTwice,
+  ParameterNeedsType,
+  PassedTwice,
+  PrivateMember,
+  ReadonlyField,
+  RecursiveType,
+  ResultTypeNeeded,
+  RuntimeRequired,
+  TopLevelStatement,
+  TryOutsideResult,
+  TryWithCatch,
+  TypeArguments,
+  TypeMismatch,
+  UnexpectedToken,
+  UnknownMember,
+  UnknownName,
+  UnknownType,
+  UnsafeRequired,
+  UnterminatedComment,
+  UnterminatedString,
+  UnterminatedTemplate,
+  UnusedPromise,
+  VariableNeedsType,
+  ViewOfUnnamedArray,
+  ViewOutlivesArray,
+  UnusedResult,
+  UsedAfterMove,
+  UsedBeforeAssigned,
+  UsedWhileBorrowed,
+  UsedBeforeDeclared,
+  WrongArgumentCount,
+}
+
+export function errorNameText(name: ErrorName): string {
+  switch (name) {
+    case ErrorName.AssignToConst: return "assign-to-const";
+    case ErrorName.AwaitOutsideAsync: return "await-outside-async";
+    case ErrorName.BorrowedWhileChanged: return "borrowed-while-changed";
+    case ErrorName.BreakOutsideLoop: return "break-outside-loop";
+    case ErrorName.BuiltInTypeName: return "built-in-type-name";
+    case ErrorName.ChangedByTasks: return "changed-by-tasks";
+    case ErrorName.ClassExtends: return "class-extends";
+    case ErrorName.CleanupCalled: return "cleanup-called";
+    case ErrorName.CommentNotKept: return "comment-not-kept";
+    case ErrorName.AmbiguousUnion: return "ambiguous-union";
+    case ErrorName.ConstWithoutValue: return "const-without-value";
+    case ErrorName.ConstantFails: return "constant-fails";
+    case ErrorName.ContinueOutsideLoop: return "continue-outside-loop";
+    case ErrorName.DefaultExport: return "default-export";
+    case ErrorName.DuplicateCase: return "duplicate-case";
+    case ErrorName.ExportInsideBlock: return "export-inside-block";
+    case ErrorName.DuplicateField: return "duplicate-field";
+    case ErrorName.DuplicateName: return "duplicate-name";
+    case ErrorName.FormatInLog: return "format-in-log";
+    case ErrorName.PatternInReplacement: return "pattern-in-replacement";
+    case ErrorName.IndexSignature: return "index-signature";
+    case ErrorName.IndexedAccessType: return "indexed-access-type";
+    case ErrorName.InvalidAttribute: return "invalid-attribute";
+    case ErrorName.InvalidCharacter: return "invalid-character";
+    case ErrorName.InvalidCleanup: return "invalid-cleanup";
+    case ErrorName.InvalidConversion: return "invalid-conversion";
+    case ErrorName.InvalidEscape: return "invalid-escape";
+    case ErrorName.InvalidExtern: return "invalid-extern";
+    case ErrorName.InvalidMain: return "invalid-main";
+    case ErrorName.InvalidNumber: return "invalid-number";
+    case ErrorName.InvalidOperand: return "invalid-operand";
+    case ErrorName.LooseEquality: return "loose-equality";
+    case ErrorName.LiteralOutOfRange: return "literal-out-of-range";
+    case ErrorName.MayBeNull: return "may-be-null";
+    case ErrorName.MissingField: return "missing-field";
+    case ErrorName.MissingCase: return "missing-case";
+    case ErrorName.MissingReturn: return "missing-return";
+    case ErrorName.MixedResult: return "mixed-result";
+    case ErrorName.ModuleLevelLet: return "module-level-let";
+    case ErrorName.MovedOutOfBorrow: return "moved-out-of-borrow";
+    case ErrorName.MovedWhileBorrowed: return "moved-while-borrowed";
+    case ErrorName.KeyChanged: return "key-changed";
+    case ErrorName.ImportCycle: return "import-cycle";
+    case ErrorName.UnknownModule: return "unknown-module";
+    case ErrorName.PermissionDenied: return "permission-denied";
+    case ErrorName.NestedTooDeep: return "nested-too-deep";
+    case ErrorName.NeverNull: return "never-null";
+    case ErrorName.NoMain: return "no-main";
+    case ErrorName.NoValue: return "no-value";
+    case ErrorName.NotACondition: return "not-a-condition";
+    case ErrorName.NotAFunction: return "not-a-function";
+    case ErrorName.NotAssignable: return "not-assignable";
+    case ErrorName.NotBuiltYet: return "not-built-yet";
+    case ErrorName.NotImplemented: return "not-implemented";
+    case ErrorName.NullNeedsType: return "null-needs-type";
+    case ErrorName.OptionalBeforeColon: return "optional-before-colon";
+    case ErrorName.OptionalTwice: return "optional-twice";
+    case ErrorName.ParameterNeedsType: return "parameter-needs-type";
+    case ErrorName.PassedTwice: return "passed-twice";
+    case ErrorName.PrivateMember: return "private-member";
+    case ErrorName.ReadonlyField: return "readonly-field";
+    case ErrorName.RecursiveType: return "recursive-type";
+    case ErrorName.ResultTypeNeeded: return "result-type-needed";
+    case ErrorName.RuntimeRequired: return "runtime-required";
+    case ErrorName.TopLevelStatement: return "top-level-statement";
+    case ErrorName.TryOutsideResult: return "try-outside-result";
+    case ErrorName.TryWithCatch: return "try-with-catch";
+    case ErrorName.TypeArguments: return "type-arguments";
+    case ErrorName.TypeMismatch: return "type-mismatch";
+    case ErrorName.UnexpectedToken: return "unexpected-token";
+    case ErrorName.UnknownMember: return "unknown-member";
+    case ErrorName.UnknownName: return "unknown-name";
+    case ErrorName.UnknownType: return "unknown-type";
+    case ErrorName.UnsafeRequired: return "unsafe-required";
+    case ErrorName.UnterminatedComment: return "unterminated-comment";
+    case ErrorName.UnterminatedString: return "unterminated-string";
+    case ErrorName.UnterminatedTemplate: return "unterminated-template";
+    case ErrorName.UnusedPromise: return "unused-promise";
+    case ErrorName.VariableNeedsType: return "variable-needs-type";
+    case ErrorName.ViewOfUnnamedArray: return "view-of-unnamed-array";
+    case ErrorName.ViewOutlivesArray: return "view-outlives-array";
+    case ErrorName.UnusedResult: return "unused-result";
+    case ErrorName.UsedAfterMove: return "used-after-move";
+    case ErrorName.UsedBeforeAssigned: return "used-before-assigned";
+    case ErrorName.UsedWhileBorrowed: return "used-while-borrowed";
+    case ErrorName.UsedBeforeDeclared: return "used-before-declared";
+    case ErrorName.WrongArgumentCount: return "wrong-argument-count";
+  }
+}
+
+export type Label = {
+  span: Span;
+  text: string;
+};
+
+export type Edit = {
+  span: Span;
+  replacement: string;
+};
+
+export type HelpInfo = {
+  text: string;
+  edits: Edit[];
+};
+
+export class Diagnostic {
+  name: ErrorName;
+  message: string;
+  primary: Label;
+  secondary: Label[];
+  help: HelpInfo?;
+  file: SourceFile?;
+
+  constructor(name: ErrorName, message: string, span: Span, label: string) {
+    this.name = name;
+    this.message = message;
+    this.primary = { span, text: label };
+    this.secondary = [];
+    this.help = null;
+    this.file = null;
+  }
+
+  addSecondary(span: Span, text: string): void {
+    this.secondary.push({ span, text });
+  }
+
+  setHelp(text: string): void {
+    this.help = { text, edits: [] };
+  }
+
+  setFix(text: string, edits: Edit[]): void {
+    this.help = { text, edits };
+  }
+
+  setFile(file: SourceFile): void {
+    this.file = file;
+  }
+
+  repeats(other: Diagnostic): boolean {
+    return (
+      this.name === other.name &&
+      this.message === other.message &&
+      this.primary.span.start === other.primary.span.start &&
+      this.primary.span.end === other.primary.span.end
+    );
+  }
+
+  isAtPlaceOf(other: Diagnostic): boolean {
+    return (
+      this.name === other.name &&
+      this.primary.span.start === other.primary.span.start &&
+      this.primary.span.end === other.primary.span.end
+    );
+  }
+
+  clampWithin(end: u32): void {
+    const kept: Label[] = [];
+    for (let i: usize = 0; i < (this.secondary.length as usize); i += 1) {
+      if (this.secondary[i].span.start < end) {
+        kept.push({ span: this.secondary[i].span.clone(), text: this.secondary[i].text.clone() });
+      }
+    }
+    this.secondary = kept;
+    if (this.primary.span.start >= end) {
+      this.primary.span = makeSpan(end, end);
+      if (this.help !== null) {
+        this.help = { text: this.help.text.clone(), edits: [] };
+      }
+    }
+  }
+
+  rebaseInFile(file: SourceFile, start: u32, end: u32): void {
+    this.primary.span = makeSpan(this.primary.span.start - start, this.primary.span.end - start);
+    const keptSec: Label[] = [];
+    for (let i: usize = 0; i < (this.secondary.length as usize); i += 1) {
+      const s = this.secondary[i].span.clone();
+      if (s.start >= start && s.end <= end) {
+        keptSec.push({
+          span: makeSpan(s.start - start, s.end - start),
+          text: this.secondary[i].text.clone(),
+        });
+      }
+    }
+    this.secondary = keptSec;
+    if (this.help !== null) {
+      const keptEdits: Edit[] = [];
+      for (let i: usize = 0; i < (this.help.edits.length as usize); i += 1) {
+        const es = this.help.edits[i].span.clone();
+        if (es.start >= start && es.end <= end) {
+          keptEdits.push({
+            span: makeSpan(es.start - start, es.end - start),
+            replacement: this.help.edits[i].replacement.clone(),
+          });
+        }
+      }
+      this.help = { text: this.help.text.clone(), edits: keptEdits };
+    }
+    this.file = file;
+  }
+
+  render(fallbackSource: SourceFile): string {
+    if (this.file !== null) {
+      return renderDiagnosticWithSource(this, this.file);
+    }
+    return renderDiagnosticWithSource(this, fallbackSource);
+  }
+}
+
+export function cloneDiagnostic(d: Diagnostic): Diagnostic {
+  const out = new Diagnostic(
+    d.name,
+    d.message.clone(),
+    d.primary.span.clone(),
+    d.primary.text.clone(),
+  );
+  for (let i: usize = 0; i < (d.secondary.length as usize); i += 1) {
+    out.secondary.push({
+      span: d.secondary[i].span.clone(),
+      text: d.secondary[i].text.clone(),
+    });
+  }
+  if (d.help !== null) {
+    const edits: Edit[] = [];
+    for (let i: usize = 0; i < (d.help.edits.length as usize); i += 1) {
+      edits.push({
+        span: d.help.edits[i].span.clone(),
+        replacement: d.help.edits[i].replacement.clone(),
+      });
+    }
+    out.help = { text: d.help.text.clone(), edits };
+  }
+  if (d.file !== null) {
+    out.file = d.file.clone();
+  }
+  return out;
+}
+
+export function cloneDiagnostics(list: Diagnostic[]): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  for (let i: usize = 0; i < (list.length as usize); i += 1) {
+    out.push(cloneDiagnostic(list[i]));
+  }
+  return out;
+}
+
+export function notBuiltDiagnostic(span: Span, what: string): Diagnostic {
+  return new Diagnostic(
+    ErrorName.NotBuiltYet,
+    `the compiler does not handle ${what} yet`,
+    span,
+    "not compiled by this version of `jolt`",
+  );
+}
+
+type MarkedLabel = {
+  span: Span;
+  text: string;
+  mark: string;
+};
+
+function expandTabs(text: string): string {
+  return text.replaceAll("\t", "    ");
+}
+
+function charCount(text: string): usize {
+  let count: usize = 0;
+  for (const _ch of text) {
+    count += 1;
+  }
+  return count;
+}
+
+function padLeft(text: string, width: usize): string {
+  const len = charCount(text);
+  if (len >= width) {
+    return text;
+  }
+  return " ".repeat((width - len) as number) + text;
+}
+
+function renderUnderline(source: SourceFile, span: Span, line: usize, mark: string): string {
+  const lineStart = source.lineStartByte(line);
+  const lineText = source.lineText(line);
+  const lineByteLen = lineText.byteLength as usize;
+  const from = (span.start as usize) >= lineStart ? (span.start as usize) - lineStart : 0;
+  let to = (span.end as usize) >= lineStart ? (span.end as usize) - lineStart : from;
+  if (to < from) {
+    to = from;
+  }
+  if (to > lineByteLen) {
+    to = lineByteLen;
+  }
+  const before = expandTabs(source.sliceBytes(lineStart, lineStart + from));
+  const mid = expandTabs(source.sliceBytes(lineStart + from, lineStart + to));
+  const indent = charCount(before);
+  const rawLen = charCount(mid);
+  const length: usize = rawLen > 0 ? rawLen : 1;
+  return " ".repeat(indent as number) + mark.repeat(length as number);
+}
+
+type AppliedEditLine = {
+  line: usize;
+  text: string;
+};
+
+function applyEdits(source: SourceFile, edits: Edit[]): AppliedEditLine? {
+  if (edits.length === 0) {
+    return null;
+  }
+  const line = source.position(edits[0].span.start).line;
+  const lineStart = source.lineStartByte(line);
+  const lineText = source.lineText(line);
+  const lineEnd = lineStart + (lineText.byteLength as usize);
+
+  const ordered: Edit[] = [];
+  for (let i: usize = 0; i < (edits.length as usize); i += 1) {
+    ordered.push({ span: edits[i].span.clone(), replacement: edits[i].replacement.clone() });
+  }
+  ordered.sort((a, b) => (a.span.start as number) - (b.span.start as number));
+  let result = "";
+  let cursor = lineStart;
+  for (let i: usize = 0; i < (ordered.length as usize); i += 1) {
+    const start = ordered[i].span.start as usize;
+    const end = ordered[i].span.end as usize;
+    if (start < cursor || end > lineEnd) {
+      return null;
+    }
+    result += source.sliceBytes(cursor, start);
+    result += ordered[i].replacement;
+    cursor = end;
+  }
+  result += source.sliceBytes(cursor, lineEnd);
+  return { line, text: result };
+}
+
+function renderDiagnosticWithSource(diag: Diagnostic, source: SourceFile): string {
+  const start = source.position(diag.primary.span.start);
+  const labels: MarkedLabel[] = [
+    { span: diag.primary.span.clone(), text: diag.primary.text.clone(), mark: "^" },
+  ];
+  for (let i: usize = 0; i < (diag.secondary.length as usize); i += 1) {
+    labels.push({
+      span: diag.secondary[i].span.clone(),
+      text: diag.secondary[i].text.clone(),
+      mark: "-",
+    });
+  }
+  labels.sort((a, b) => (a.span.start as number) - (b.span.start as number));
+
+  let lastLine = start.line;
+  for (let i: usize = 0; i < (labels.length as usize); i += 1) {
+    const ln = source.position(labels[i].span.start).line;
+    if (ln > lastLine) {
+      lastLine = ln;
+    }
+  }
+  const width = charCount(`${lastLine}`);
+  const gutter = " ".repeat(width as number);
+
+  let out = `error[${errorNameText(diag.name)}]: ${diag.message}\n`;
+  out += `${gutter}--> ${source.path}:${start.line}:${start.column}\n`;
+  out += `${gutter} |\n`;
+
+  let shownLine: usize = 0;
+  for (let i: usize = 0; i < (labels.length as usize); i += 1) {
+    const pos = source.position(labels[i].span.start);
+    if (pos.line !== shownLine) {
+      if (shownLine !== 0 && pos.line > shownLine + 1) {
+        out += `${gutter}...\n`;
+      }
+      const text = expandTabs(source.lineText(pos.line));
+      out += `${padLeft(`${pos.line}`, width)} | ${text}\n`;
+      shownLine = pos.line;
+    }
+    const line = renderUnderline(source, labels[i].span, pos.line, labels[i].mark);
+    out += `${gutter} | ${line} ${labels[i].text}\n`;
+  }
+
+  if (diag.help !== null) {
+    out += `${gutter} |\n`;
+    out += `help: ${diag.help.text}\n`;
+    const edited = applyEdits(source, diag.help.edits);
+    if (edited !== null) {
+      out += `${gutter} |\n`;
+      out += `${padLeft(`${edited.line}`, width)} | ${expandTabs(edited.text)}\n`;
+    }
+  }
+  return out;
+}
+
+export function sortDiagnosticsByStart(mut diagnostics: Diagnostic[]): void {
+  diagnostics.sort((a, b) => (a.primary.span.start as number) - (b.primary.span.start as number));
+}

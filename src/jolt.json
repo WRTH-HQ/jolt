@@ -1,0 +1,12 @@
+{
+  "name": "jolt",
+  "version": "0.7.0",
+  "entry": "cli/main.jt",
+  "runtime": "default",
+  "unsafe": true,
+  "link": [
+    "-L/usr/lib/llvm-18/lib",
+    "-lLLVM-18",
+    "-Wl,-rpath,/usr/lib/llvm-18/lib"
+  ]
+}

@@ -1,0 +1,2117 @@
+import { Span, makeSpan } from "./source.jt";
+
+export const NO_ID: u32 = 0xffff_ffff;
+export const DEEPEST_NESTING: u32 = 5000;
+
+export type ExprId = u32;
+export type TypeId = u32;
+export type StmtId = u32;
+export type PatternId = u32;
+export type FunctionId = u32;
+export type SymbolId = u32;
+
+export type Name = {
+  symbol: SymbolId;
+  span: Span;
+};
+
+export type Range = {
+  start: u32;
+  len: u32;
+};
+
+export function emptyRange(): Range {
+  return { start: 0, len: 0 };
+}
+
+export enum ExprKind {
+  Error,
+  Name,
+  This,
+  Null,
+  Bool,
+  Number,
+  String,
+  Template,
+  Array,
+  Object,
+  Function,
+  Unary,
+  Postfix,
+  Binary,
+  Assign,
+  Conditional,
+  As,
+  Catch,
+  Member,
+  Index,
+  Call,
+  New,
+}
+
+export enum UnaryOp {
+  Not,
+  Negate,
+  Plus,
+  BitNot,
+  Typeof,
+  Increment,
+  Decrement,
+  Await,
+  Try,
+  Unsafe,
+  Mut,
+}
+
+export enum PostfixOp {
+  Increment,
+  Decrement,
+  NonNull,
+}
+
+export enum BinaryOp {
+  NullishOr,
+  Or,
+  And,
+  BitOr,
+  BitXor,
+  BitAnd,
+  Equal,
+  NotEqual,
+  Less,
+  Greater,
+  LessEqual,
+  GreaterEqual,
+  Instanceof,
+  ShiftLeft,
+  ShiftRight,
+  ShiftRightUnsigned,
+  Add,
+  Subtract,
+  Multiply,
+  Divide,
+  Remainder,
+  Power,
+}
+
+export const COMPARISON_PRECEDENCE: u8 = 8;
+
+export function binaryPrecedence(op: BinaryOp): u8 {
+  switch (op) {
+    case BinaryOp.NullishOr: return 1;
+    case BinaryOp.Or: return 2;
+    case BinaryOp.And: return 3;
+    case BinaryOp.BitOr: return 4;
+    case BinaryOp.BitXor: return 5;
+    case BinaryOp.BitAnd: return 6;
+    case BinaryOp.Equal:
+    case BinaryOp.NotEqual: return 7;
+    case BinaryOp.Less:
+    case BinaryOp.Greater:
+    case BinaryOp.LessEqual:
+    case BinaryOp.GreaterEqual:
+    case BinaryOp.Instanceof: return COMPARISON_PRECEDENCE;
+    case BinaryOp.ShiftLeft:
+    case BinaryOp.ShiftRight:
+    case BinaryOp.ShiftRightUnsigned: return 9;
+    case BinaryOp.Add:
+    case BinaryOp.Subtract: return 10;
+    case BinaryOp.Multiply:
+    case BinaryOp.Divide:
+    case BinaryOp.Remainder: return 11;
+    case BinaryOp.Power: return 12;
+  }
+}
+
+export function binaryOpText(op: BinaryOp): string {
+  switch (op) {
+    case BinaryOp.NullishOr: return "??";
+    case BinaryOp.Or: return "||";
+    case BinaryOp.And: return "&&";
+    case BinaryOp.BitOr: return "|";
+    case BinaryOp.BitXor: return "^";
+    case BinaryOp.BitAnd: return "&";
+    case BinaryOp.Equal: return "===";
+    case BinaryOp.NotEqual: return "!==";
+    case BinaryOp.Less: return "<";
+    case BinaryOp.Greater: return ">";
+    case BinaryOp.LessEqual: return "<=";
+    case BinaryOp.GreaterEqual: return ">=";
+    case BinaryOp.Instanceof: return "instanceof";
+    case BinaryOp.ShiftLeft: return "<<";
+    case BinaryOp.ShiftRight: return ">>";
+    case BinaryOp.ShiftRightUnsigned: return ">>>";
+    case BinaryOp.Add: return "+";
+    case BinaryOp.Subtract: return "-";
+    case BinaryOp.Multiply: return "*";
+    case BinaryOp.Divide: return "/";
+    case BinaryOp.Remainder: return "%";
+    case BinaryOp.Power: return "**";
+  }
+}
+
+export function binaryOpFromU8(v: u8): BinaryOp {
+  if (v === (BinaryOp.NullishOr as u8)) { return BinaryOp.NullishOr; }
+  if (v === (BinaryOp.Or as u8)) { return BinaryOp.Or; }
+  if (v === (BinaryOp.And as u8)) { return BinaryOp.And; }
+  if (v === (BinaryOp.BitOr as u8)) { return BinaryOp.BitOr; }
+  if (v === (BinaryOp.BitXor as u8)) { return BinaryOp.BitXor; }
+  if (v === (BinaryOp.BitAnd as u8)) { return BinaryOp.BitAnd; }
+  if (v === (BinaryOp.Equal as u8)) { return BinaryOp.Equal; }
+  if (v === (BinaryOp.NotEqual as u8)) { return BinaryOp.NotEqual; }
+  if (v === (BinaryOp.Less as u8)) { return BinaryOp.Less; }
+  if (v === (BinaryOp.Greater as u8)) { return BinaryOp.Greater; }
+  if (v === (BinaryOp.LessEqual as u8)) { return BinaryOp.LessEqual; }
+  if (v === (BinaryOp.GreaterEqual as u8)) { return BinaryOp.GreaterEqual; }
+  if (v === (BinaryOp.Instanceof as u8)) { return BinaryOp.Instanceof; }
+  if (v === (BinaryOp.ShiftLeft as u8)) { return BinaryOp.ShiftLeft; }
+  if (v === (BinaryOp.ShiftRight as u8)) { return BinaryOp.ShiftRight; }
+  if (v === (BinaryOp.ShiftRightUnsigned as u8)) { return BinaryOp.ShiftRightUnsigned; }
+  if (v === (BinaryOp.Add as u8)) { return BinaryOp.Add; }
+  if (v === (BinaryOp.Subtract as u8)) { return BinaryOp.Subtract; }
+  if (v === (BinaryOp.Multiply as u8)) { return BinaryOp.Multiply; }
+  if (v === (BinaryOp.Divide as u8)) { return BinaryOp.Divide; }
+  if (v === (BinaryOp.Remainder as u8)) { return BinaryOp.Remainder; }
+  return BinaryOp.Power;
+}
+
+export function unaryOpFromU8(v: u8): UnaryOp {
+  if (v === (UnaryOp.Not as u8)) { return UnaryOp.Not; }
+  if (v === (UnaryOp.Negate as u8)) { return UnaryOp.Negate; }
+  if (v === (UnaryOp.Plus as u8)) { return UnaryOp.Plus; }
+  if (v === (UnaryOp.BitNot as u8)) { return UnaryOp.BitNot; }
+  if (v === (UnaryOp.Typeof as u8)) { return UnaryOp.Typeof; }
+  if (v === (UnaryOp.Increment as u8)) { return UnaryOp.Increment; }
+  if (v === (UnaryOp.Decrement as u8)) { return UnaryOp.Decrement; }
+  if (v === (UnaryOp.Await as u8)) { return UnaryOp.Await; }
+  if (v === (UnaryOp.Try as u8)) { return UnaryOp.Try; }
+  if (v === (UnaryOp.Unsafe as u8)) { return UnaryOp.Unsafe; }
+  return UnaryOp.Mut;
+}
+
+export enum CatchKind {
+  Fallback,
+  Block,
+  Arrow,
+}
+
+export type ExprNode = {
+  kind: ExprKind;
+  op: u8;
+  flags: u8;
+  a: u32;
+  b: u32;
+  c: u32;
+  d: u32;
+  e: u32;
+};
+
+export type Argument = {
+  spread: boolean;
+  value: ExprId;
+};
+
+export enum PropertyNameKind {
+  Name,
+  String,
+  Number,
+  Computed,
+}
+
+export type PropertyName = {
+  kind: PropertyNameKind;
+  id: u32;
+  span: Span;
+};
+
+export enum PropertyKind {
+  Field,
+  Shorthand,
+  Spread,
+  Method,
+}
+
+export type Property = {
+  kind: PropertyKind;
+  span: Span;
+  name: PropertyName;
+  value: u32;
+};
+
+export enum TypeKind {
+  Error,
+  Name,
+  Null,
+  Bool,
+  Number,
+  String,
+  Object,
+  Tuple,
+  Array,
+  FixedArray,
+  Optional,
+  Union,
+  Function,
+}
+
+export enum ParamMode {
+  None,
+  Mut,
+  Own,
+}
+
+export type TypeNode = {
+  kind: TypeKind;
+  flags: u8;
+  a: u32;
+  b: u32;
+  c: u32;
+  d: u32;
+};
+
+export enum TypeMemberKind {
+  Field,
+  Method,
+}
+
+export type TypeMember = {
+  kind: TypeMemberKind;
+  readonly: boolean;
+  span: Span;
+  name: PropertyName;
+  id: u32;
+};
+
+export enum FunctionKind {
+  Declaration,
+  Expression,
+  Arrow,
+  Method,
+  Getter,
+  Setter,
+  Constructor,
+}
+
+export enum FunctionBodyKind {
+  None,
+  Block,
+  Expr,
+}
+
+export type FunctionNode = {
+  kind: FunctionKind;
+  hasName: boolean;
+  name: Name;
+  isAsync: boolean;
+  typeParams: Range;
+  hasReceiver: boolean;
+  receiverIndex: u32;
+  params: Range;
+  hasResult: boolean;
+  resultIsRef: boolean;
+  resultType: TypeId;
+  bodyKind: FunctionBodyKind;
+  bodyId: u32;
+};
+
+export type TypeParam = {
+  name: Name;
+  constraint: TypeId;
+  defaultType: TypeId;
+};
+
+export enum Visibility {
+  None,
+  Public,
+  Private,
+  Protected,
+}
+
+export type Modifiers = {
+  visibility: Visibility;
+  isStatic: boolean;
+  readonly: boolean;
+};
+
+export function defaultModifiers(): Modifiers {
+  return { visibility: Visibility.None, isStatic: false, readonly: false };
+}
+
+export type Param = {
+  modifiers: Modifiers;
+  mode: ParamMode;
+  modeSpan: Span;
+  rest: boolean;
+  pattern: PatternId;
+  ty: TypeId;
+  defaultExpr: ExprId;
+};
+
+export enum PatternKind {
+  Error,
+  Name,
+  This,
+  Object,
+  Array,
+}
+
+export type PatternNode = {
+  kind: PatternKind;
+  a: u32;
+  b: u32;
+  c: u32;
+  d: u32;
+};
+
+export type ObjectPatternField = {
+  key: Name;
+  value: PatternId;
+  defaultExpr: ExprId;
+};
+
+export type ArrayPatternElement = {
+  present: boolean;
+  pattern: PatternId;
+  defaultExpr: ExprId;
+};
+
+export enum StmtKind {
+  Error,
+  Empty,
+  Expr,
+  Block,
+  Unsafe,
+  Item,
+  If,
+  For,
+  ForOf,
+  While,
+  DoWhile,
+  Switch,
+  Return,
+  Break,
+  Continue,
+  Import,
+  ExportList,
+}
+
+export type StmtNode = {
+  kind: StmtKind;
+  flags: u8;
+  a: u32;
+  b: u32;
+  c: u32;
+  d: u32;
+};
+
+export type CaseNode = {
+  span: Span;
+  test: ExprId;
+  body: Range;
+};
+
+export enum ItemKind {
+  Variable,
+  Function,
+  Class,
+  Interface,
+  TypeAlias,
+  Enum,
+}
+
+export enum VariableKind {
+  Const,
+  Let,
+}
+
+export type Attribute = {
+  name: Name;
+  args: Range;
+};
+
+export type ItemNode = {
+  kind: ItemKind;
+  exported: boolean;
+  flags: u8;
+  attributes: Range;
+  name: Name;
+  a: u32;
+  b: u32;
+  c: u32;
+  d: u32;
+  e: u32;
+  f: u32;
+};
+
+export type Declarator = {
+  pattern: PatternId;
+  ty: TypeId;
+  init: ExprId;
+};
+
+export enum ClassMemberKind {
+  Field,
+  Method,
+}
+
+export type ClassMember = {
+  kind: ClassMemberKind;
+  span: Span;
+  modifiers: Modifiers;
+  name: PropertyName;
+  a: u32;
+  b: u32;
+};
+
+export type EnumMember = {
+  span: Span;
+  name: Name;
+  value: ExprId;
+};
+
+export enum ImportNamesKind {
+  Named,
+  Namespace,
+  Default,
+}
+
+export type ImportName = {
+  name: Name;
+  hasAlias: boolean;
+  alias: Name;
+};
+
+export type ImportAttr = {
+  key: Name;
+  value: SymbolId;
+};
+
+export type ImportNode = {
+  namesKind: ImportNamesKind;
+  namesRange: Range;
+  singleName: Name;
+  source: SymbolId;
+  attrs: Range;
+};
+
+export type TreeLength = {
+  exprs: usize;
+  types: usize;
+  stmts: usize;
+  patterns: usize;
+  functions: usize;
+  items: usize;
+  imports: usize;
+  symbols: usize;
+  extraIds: usize;
+  extraArgs: usize;
+  extraProps: usize;
+  extraNames: usize;
+  extraTypeMembers: usize;
+  extraParams: usize;
+  extraTypeParams: usize;
+  extraObjPatFields: usize;
+  extraArrPatElems: usize;
+  extraCases: usize;
+  extraAttrs: usize;
+  extraDeclarators: usize;
+  extraClassMembers: usize;
+  extraEnumMembers: usize;
+  extraImportNames: usize;
+  extraImportAttrs: usize;
+};
+
+export type ExtentPair = {
+  hasExtent: boolean;
+  start: TreeLength;
+  end: TreeLength;
+};
+
+export type FunctionInstance = {
+  of: FunctionId;
+  types: string;
+  functionId: FunctionId;
+};
+
+export type ClassInstance = {
+  of: StmtId;
+  types: string;
+  classStmt: StmtId;
+};
+
+export type ModuleOffset = {
+  name: string;
+  offset: u32;
+};
+
+function zeroTreeLength(): TreeLength {
+  return {
+    exprs: 0,
+    types: 0,
+    stmts: 0,
+    patterns: 0,
+    functions: 0,
+    items: 0,
+    imports: 0,
+    symbols: 0,
+    extraIds: 0,
+    extraArgs: 0,
+    extraProps: 0,
+    extraNames: 0,
+    extraTypeMembers: 0,
+    extraParams: 0,
+    extraTypeParams: 0,
+    extraObjPatFields: 0,
+    extraArrPatElems: 0,
+    extraCases: 0,
+    extraAttrs: 0,
+    extraDeclarators: 0,
+    extraClassMembers: 0,
+    extraEnumMembers: 0,
+    extraImportNames: 0,
+    extraImportAttrs: 0,
+  };
+}
+
+function moveId(id: u32, start: usize, end: usize, to: usize): u32 {
+  if (id === NO_ID) {
+    return NO_ID;
+  }
+  const idx = id as usize;
+  if (idx >= start && idx < end) {
+    return (idx - start + to) as u32;
+  }
+  return id;
+}
+
+function moveRange(r: Range, start: usize, end: usize, to: usize): Range {
+  if (r.len === 0) {
+    return { start: r.start, len: r.len };
+  }
+  const idx = r.start as usize;
+  if (idx >= start && idx < end) {
+    return { start: (idx - start + to) as u32, len: r.len };
+  }
+  return { start: r.start, len: r.len };
+}
+
+export class Tree {
+  exprs: ExprNode[];
+  exprSpans: Span[];
+  types: TypeNode[];
+  typeSpans: Span[];
+  stmts: StmtNode[];
+  stmtSpans: Span[];
+  patterns: PatternNode[];
+  patternSpans: Span[];
+  functions: FunctionNode[];
+  fnExtents: ExtentPair[];
+  items: ItemNode[];
+  imports: ImportNode[];
+
+  extraIds: u32[];
+  extraArgs: Argument[];
+  extraProps: Property[];
+  extraNames: Name[];
+  extraTypeMembers: TypeMember[];
+  extraParams: Param[];
+  extraTypeParams: TypeParam[];
+  extraObjPatFields: ObjectPatternField[];
+  extraArrPatElems: ArrayPatternElement[];
+  extraCases: CaseNode[];
+  extraAttrs: Attribute[];
+  extraDeclarators: Declarator[];
+  extraClassMembers: ClassMember[];
+  extraEnumMembers: EnumMember[];
+  extraImportNames: ImportName[];
+  extraImportAttrs: ImportAttr[];
+
+  classExtents: Map<u32, ExtentPair>;
+  fnInstances: FunctionInstance[];
+  classInstances: ClassInstance[];
+  hasReadFunctions: boolean;
+  readFunctions: usize;
+
+  libraries: ModuleOffset[];
+  files: ModuleOffset[];
+
+  symbols: string[];
+  symbolIds: Map<string, u32>;
+  comments: Span[];
+  root: StmtId[];
+
+  constructor() {
+    this.exprs = [];
+    this.exprSpans = [];
+    this.types = [];
+    this.typeSpans = [];
+    this.stmts = [];
+    this.stmtSpans = [];
+    this.patterns = [];
+    this.patternSpans = [];
+    this.functions = [];
+    this.fnExtents = [];
+    this.items = [];
+    this.imports = [];
+
+    this.extraIds = [];
+    this.extraArgs = [];
+    this.extraProps = [];
+    this.extraNames = [];
+    this.extraTypeMembers = [];
+    this.extraParams = [];
+    this.extraTypeParams = [];
+    this.extraObjPatFields = [];
+    this.extraArrPatElems = [];
+    this.extraCases = [];
+    this.extraAttrs = [];
+    this.extraDeclarators = [];
+    this.extraClassMembers = [];
+    this.extraEnumMembers = [];
+    this.extraImportNames = [];
+    this.extraImportAttrs = [];
+
+    this.classExtents = new Map<u32, ExtentPair>();
+    this.fnInstances = [];
+    this.classInstances = [];
+    this.hasReadFunctions = false;
+    this.readFunctions = 0;
+
+    this.libraries = [];
+    this.files = [];
+
+    this.symbols = [];
+    this.symbolIds = new Map<string, u32>();
+    this.comments = [];
+    this.root = [];
+  }
+
+  intern(text: string): SymbolId {
+    const existing = this.symbolIds.get(text);
+    if (existing !== null) {
+      return existing;
+    }
+    const id = this.symbols.length as u32;
+    this.symbols.push(text.clone());
+    this.symbolIds.set(text, id);
+    return id;
+  }
+
+  text(sym: SymbolId): string {
+    return this.symbols[sym as usize].clone();
+  }
+
+  thisSymbol(): SymbolId {
+    return this.symbolIds.get("this") ?? 0;
+  }
+
+  resultField(name: string): SymbolId {
+    return this.symbolIds.get(name) ?? 0;
+  }
+
+  elementSymbol(): SymbolId {
+    return this.symbolIds.get("[…]") ?? 0;
+  }
+
+  keySymbol(): SymbolId {
+    return this.symbolIds.get("[key]") ?? 0;
+  }
+
+  valueSymbol(): SymbolId {
+    return this.symbolIds.get("[value]") ?? 0;
+  }
+
+  tupleSlot(index: usize): SymbolId {
+    const found = this.symbolIds.get(`[${index}]`);
+    if (found !== null) {
+      return found;
+    }
+    return this.elementSymbol();
+  }
+
+  expr(id: ExprId): ExprNode {
+    return this.exprs[id as usize].clone();
+  }
+
+  exprSpan(id: ExprId): Span {
+    const s = this.exprSpans[id as usize];
+    return { start: s.start, end: s.end };
+  }
+
+  ty(id: TypeId): TypeNode {
+    return this.types[id as usize].clone();
+  }
+
+  typeSpan(id: TypeId): Span {
+    const s = this.typeSpans[id as usize];
+    return { start: s.start, end: s.end };
+  }
+
+  stmt(id: StmtId): StmtNode {
+    return this.stmts[id as usize].clone();
+  }
+
+  stmtSpan(id: StmtId): Span {
+    const s = this.stmtSpans[id as usize];
+    return { start: s.start, end: s.end };
+  }
+
+  pattern(id: PatternId): PatternNode {
+    return this.patterns[id as usize].clone();
+  }
+
+  patternSpan(id: PatternId): Span {
+    const s = this.patternSpans[id as usize];
+    return { start: s.start, end: s.end };
+  }
+
+  fnNode(id: FunctionId): FunctionNode {
+    return this.functions[id as usize].clone();
+  }
+
+  itemNode(id: u32): ItemNode {
+    return this.items[id as usize].clone();
+  }
+
+  importNode(id: u32): ImportNode {
+    return this.imports[id as usize].clone();
+  }
+
+  addExpr(node: ExprNode, span: Span): ExprId {
+    const id = this.exprs.length as u32;
+    this.exprs.push(node);
+    this.exprSpans.push(span);
+    return id;
+  }
+
+  addType(node: TypeNode, span: Span): TypeId {
+    const id = this.types.length as u32;
+    this.types.push(node);
+    this.typeSpans.push(span);
+    return id;
+  }
+
+  addStmt(node: StmtNode, span: Span): StmtId {
+    const id = this.stmts.length as u32;
+    this.stmts.push(node);
+    this.stmtSpans.push(span);
+    return id;
+  }
+
+  addPattern(node: PatternNode, span: Span): PatternId {
+    const id = this.patterns.length as u32;
+    this.patterns.push(node);
+    this.patternSpans.push(span);
+    return id;
+  }
+
+  addFunction(node: FunctionNode): FunctionId {
+    const id = this.functions.length as u32;
+    this.functions.push(node);
+    this.fnExtents.push({
+      hasExtent: false,
+      start: zeroTreeLength(),
+      end: zeroTreeLength(),
+    });
+    return id;
+  }
+
+  addFunctionSince(node: FunctionNode, start: TreeLength): FunctionId {
+    const end = this.length();
+    const id = this.functions.length as u32;
+    this.functions.push(node);
+    this.fnExtents.push({ hasExtent: true, start, end });
+    return id;
+  }
+
+  addItem(node: ItemNode): u32 {
+    const id = this.items.length as u32;
+    this.items.push(node);
+    return id;
+  }
+
+  addImport(node: ImportNode): u32 {
+    const id = this.imports.length as u32;
+    this.imports.push(node);
+    return id;
+  }
+
+  addClassStmt(node: StmtNode, span: Span, start: TreeLength): StmtId {
+    const end = this.length();
+    const id = this.addStmt(node, span);
+    this.classExtents.set(id, { hasExtent: true, start, end });
+    return id;
+  }
+
+  pushIds(list: u32[]): Range {
+    const start = this.extraIds.length as u32;
+    for (let i: usize = 0; i < list.length; i += 1) {
+      this.extraIds.push(list[i]);
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushArgs(list: Argument[]): Range {
+    const start = this.extraArgs.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraArgs.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushProps(list: Property[]): Range {
+    const start = this.extraProps.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraProps.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushNames(list: Name[]): Range {
+    const start = this.extraNames.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraNames.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushTypeMembers(list: TypeMember[]): Range {
+    const start = this.extraTypeMembers.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraTypeMembers.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushParams(list: Param[]): Range {
+    const start = this.extraParams.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraParams.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushParamSingle(p: Param): u32 {
+    const idx = this.extraParams.length as u32;
+    this.extraParams.push(p);
+    return idx;
+  }
+
+  pushTypeParams(list: TypeParam[]): Range {
+    const start = this.extraTypeParams.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraTypeParams.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushObjPatFields(list: ObjectPatternField[]): Range {
+    const start = this.extraObjPatFields.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraObjPatFields.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushArrPatElems(list: ArrayPatternElement[]): Range {
+    const start = this.extraArrPatElems.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraArrPatElems.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushCases(list: CaseNode[]): Range {
+    const start = this.extraCases.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraCases.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushAttrs(list: Attribute[]): Range {
+    const start = this.extraAttrs.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraAttrs.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushDeclarators(list: Declarator[]): Range {
+    const start = this.extraDeclarators.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraDeclarators.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushClassMembers(list: ClassMember[]): Range {
+    const start = this.extraClassMembers.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraClassMembers.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushEnumMembers(list: EnumMember[]): Range {
+    const start = this.extraEnumMembers.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraEnumMembers.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushImportNames(list: ImportName[]): Range {
+    const start = this.extraImportNames.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraImportNames.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  pushImportAttrs(list: ImportAttr[]): Range {
+    const start = this.extraImportAttrs.length as u32;
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.extraImportAttrs.push(list[i].clone());
+    }
+    return { start, len: list.length as u32 };
+  }
+
+  setRoot(root: StmtId[], comments: Span[]): void {
+    const builtins = ["this", "ok", "value", "error", "message", "[…]", "[key]", "[value]"];
+    for (let i: usize = 0; i < builtins.length; i += 1) {
+      const _s = this.intern(builtins[i]);
+    }
+    for (let i: usize = 0; i < 16; i += 1) {
+      const _t = this.intern(`[${i}]`);
+    }
+    this.root = root;
+    this.comments = comments;
+  }
+
+  length(): TreeLength {
+    return {
+      exprs: this.exprs.length as usize,
+      types: this.types.length as usize,
+      stmts: this.stmts.length as usize,
+      patterns: this.patterns.length as usize,
+      functions: this.functions.length as usize,
+      items: this.items.length as usize,
+      imports: this.imports.length as usize,
+      symbols: this.symbols.length as usize,
+      extraIds: this.extraIds.length as usize,
+      extraArgs: this.extraArgs.length as usize,
+      extraProps: this.extraProps.length as usize,
+      extraNames: this.extraNames.length as usize,
+      extraTypeMembers: this.extraTypeMembers.length as usize,
+      extraParams: this.extraParams.length as usize,
+      extraTypeParams: this.extraTypeParams.length as usize,
+      extraObjPatFields: this.extraObjPatFields.length as usize,
+      extraArrPatElems: this.extraArrPatElems.length as usize,
+      extraCases: this.extraCases.length as usize,
+      extraAttrs: this.extraAttrs.length as usize,
+      extraDeclarators: this.extraDeclarators.length as usize,
+      extraClassMembers: this.extraClassMembers.length as usize,
+      extraEnumMembers: this.extraEnumMembers.length as usize,
+      extraImportNames: this.extraImportNames.length as usize,
+      extraImportAttrs: this.extraImportAttrs.length as usize,
+    };
+  }
+
+  truncate(len: TreeLength): void {
+    while (this.exprs.length > len.exprs) {
+      this.exprs.pop();
+      this.exprSpans.pop();
+    }
+    while (this.types.length > len.types) {
+      this.types.pop();
+      this.typeSpans.pop();
+    }
+    while (this.stmts.length > len.stmts) {
+      this.stmts.pop();
+      this.stmtSpans.pop();
+    }
+    while (this.patterns.length > len.patterns) {
+      this.patterns.pop();
+      this.patternSpans.pop();
+    }
+    while (this.functions.length > len.functions) {
+      this.functions.pop();
+      this.fnExtents.pop();
+    }
+    while (this.items.length > len.items) {
+      this.items.pop();
+    }
+    while (this.imports.length > len.imports) {
+      this.imports.pop();
+    }
+    while (this.symbols.length > len.symbols) {
+      const removed = this.symbols.pop();
+      if (removed !== null) {
+        this.symbolIds.delete(removed);
+      }
+    }
+    while (this.extraIds.length > len.extraIds) {
+      this.extraIds.pop();
+    }
+    while (this.extraArgs.length > len.extraArgs) {
+      this.extraArgs.pop();
+    }
+    while (this.extraProps.length > len.extraProps) {
+      this.extraProps.pop();
+    }
+    while (this.extraNames.length > len.extraNames) {
+      this.extraNames.pop();
+    }
+    while (this.extraTypeMembers.length > len.extraTypeMembers) {
+      this.extraTypeMembers.pop();
+    }
+    while (this.extraParams.length > len.extraParams) {
+      this.extraParams.pop();
+    }
+    while (this.extraTypeParams.length > len.extraTypeParams) {
+      this.extraTypeParams.pop();
+    }
+    while (this.extraObjPatFields.length > len.extraObjPatFields) {
+      this.extraObjPatFields.pop();
+    }
+    while (this.extraArrPatElems.length > len.extraArrPatElems) {
+      this.extraArrPatElems.pop();
+    }
+    while (this.extraCases.length > len.extraCases) {
+      this.extraCases.pop();
+    }
+    while (this.extraAttrs.length > len.extraAttrs) {
+      this.extraAttrs.pop();
+    }
+    while (this.extraDeclarators.length > len.extraDeclarators) {
+      this.extraDeclarators.pop();
+    }
+    while (this.extraClassMembers.length > len.extraClassMembers) {
+      this.extraClassMembers.pop();
+    }
+    while (this.extraEnumMembers.length > len.extraEnumMembers) {
+      this.extraEnumMembers.pop();
+    }
+    while (this.extraImportNames.length > len.extraImportNames) {
+      this.extraImportNames.pop();
+    }
+    while (this.extraImportAttrs.length > len.extraImportAttrs) {
+      this.extraImportAttrs.pop();
+    }
+  }
+
+  libraryAt(offset: u32): string? {
+    let i = this.libraries.length;
+    while (i > 0) {
+      i -= 1;
+      if (offset >= this.libraries[i].offset) {
+        return this.libraries[i].name.clone();
+      }
+    }
+    return null;
+  }
+
+  fileAt(offset: u32): string? {
+    if (this.libraryAt(offset) !== null) {
+      return null;
+    }
+    let i = this.files.length;
+    while (i > 0) {
+      i -= 1;
+      if (offset >= this.files[i].offset) {
+        return this.files[i].name.clone();
+      }
+    }
+    return null;
+  }
+
+  isLibrary(fnId: FunctionId): boolean {
+    const f = this.functions[fnId as usize];
+    return f.hasName && this.libraryAt(f.name.span.start) !== null;
+  }
+
+  isCopy(fnId: FunctionId): boolean {
+    return this.hasReadFunctions && (fnId as usize) >= this.readFunctions;
+  }
+
+  isInside(fnId: FunctionId, outer: FunctionId): boolean {
+    if ((outer as usize) >= this.fnExtents.length) {
+      return false;
+    }
+    const ext = this.fnExtents[outer as usize];
+    if (!ext.hasExtent) {
+      return false;
+    }
+    const idx = fnId as usize;
+    return idx >= ext.start.functions && idx < (outer as usize);
+  }
+
+  rootInOrder(): StmtId[] {
+    const ordered: StmtId[] = [];
+    for (let l: usize = 0; l < this.libraries.length; l += 1) {
+      const libName = this.libraries[l].name.clone();
+      for (let i: usize = 0; i < this.root.length; i += 1) {
+        const s = this.root[i];
+        const m = this.libraryAt(this.stmtSpans[s as usize].start);
+        if (m !== null && m === libName) {
+          ordered.push(s);
+        }
+      }
+    }
+    for (let f: usize = 0; f < this.files.length; f += 1) {
+      const fileName = this.files[f].name.clone();
+      for (let i: usize = 0; i < this.root.length; i += 1) {
+        const s = this.root[i];
+        const fl = this.fileAt(this.stmtSpans[s as usize].start);
+        if (fl !== null && fl === fileName) {
+          ordered.push(s);
+        }
+      }
+    }
+    for (let i: usize = 0; i < this.root.length; i += 1) {
+      const s = this.root[i];
+      const off = this.stmtSpans[s as usize].start;
+      if (this.libraryAt(off) === null && this.fileAt(off) === null) {
+        ordered.push(s);
+      }
+    }
+    return ordered;
+  }
+
+  testsAsMain(end: u32): void {
+    const tests: StmtId[] = [];
+    const rest: StmtId[] = [];
+    for (let i: usize = 0; i < this.root.length; i += 1) {
+      const stmtId = this.root[i];
+      const st = this.stmts[stmtId as usize];
+      let isTest = false;
+      if (st.kind === StmtKind.Expr && this.stmtSpans[stmtId as usize].start < end) {
+        const ex = this.exprs[st.a as usize];
+        if (ex.kind === ExprKind.Call) {
+          const callee = this.exprs[ex.a as usize];
+          if (callee.kind === ExprKind.Name && this.symbols[callee.a as usize] === "test") {
+            isTest = true;
+          }
+        }
+      }
+      if (isTest) {
+        tests.push(stmtId);
+      } else {
+        rest.push(stmtId);
+      }
+    }
+    const at = makeSpan(end, end);
+    const bodyRange = this.pushIds(tests);
+    const bodyStmt = this.addStmt(
+      { kind: StmtKind.Block, flags: 0, a: bodyRange.start, b: bodyRange.len, c: 0, d: 0 },
+      at.clone(),
+    );
+    const mainSym = this.intern("main");
+    const fnId = this.addFunction({
+      kind: FunctionKind.Declaration,
+      hasName: true,
+      name: { symbol: mainSym, span: at.clone() },
+      isAsync: false,
+      typeParams: emptyRange(),
+      hasReceiver: false,
+      receiverIndex: NO_ID,
+      params: emptyRange(),
+      hasResult: false,
+      resultIsRef: false,
+      resultType: NO_ID,
+      bodyKind: FunctionBodyKind.Block,
+      bodyId: bodyStmt,
+    });
+    const itemId = this.addItem({
+      kind: ItemKind.Function,
+      exported: false,
+      flags: 0,
+      attributes: emptyRange(),
+      name: { symbol: mainSym, span: at.clone() },
+      a: fnId,
+      b: 0,
+      c: 0,
+      d: 0,
+      e: 0,
+      f: 0,
+    });
+    rest.push(
+      this.addStmt({ kind: StmtKind.Item, flags: 0, a: itemId, b: 0, c: 0, d: 0 }, at),
+    );
+    this.root = rest;
+  }
+
+  fnInstanceFor(of: FunctionId, types: string): FunctionId? {
+    for (let i: usize = 0; i < (this.fnInstances.length as usize); i += 1) {
+      if (this.fnInstances[i].of === of && this.fnInstances[i].types === types) {
+        return this.fnInstances[i].functionId;
+      }
+    }
+    return null;
+  }
+
+  classInstanceFor(of: StmtId, types: string): StmtId? {
+    for (let i: usize = 0; i < (this.classInstances.length as usize); i += 1) {
+      if (this.classInstances[i].of === of && this.classInstances[i].types === types) {
+        return this.classInstances[i].classStmt;
+      }
+    }
+    return null;
+  }
+
+  classCopied(cls: StmtId): StmtId? {
+    for (let i: usize = 0; i < (this.classInstances.length as usize); i += 1) {
+      if (this.classInstances[i].classStmt === cls) {
+        return this.classInstances[i].of;
+      }
+    }
+    return null;
+  }
+
+  copySlice(start: TreeLength, end: TreeLength): TreeLength {
+    const to = this.length();
+
+    // 1. Copy raw extra pools first (updating embedded IDs)
+    for (let i = start.extraIds; i < end.extraIds; i += 1) {
+      this.extraIds.push(this.extraIds[i]);
+    }
+    for (let i = start.extraArgs; i < end.extraArgs; i += 1) {
+      const a = this.extraArgs[i];
+      this.extraArgs.push({
+        spread: a.spread,
+        value: moveId(a.value, start.exprs, end.exprs, to.exprs),
+      });
+    }
+    for (let i = start.extraNames; i < end.extraNames; i += 1) {
+      this.extraNames.push(this.extraNames[i].clone());
+    }
+    for (let i = start.extraProps; i < end.extraProps; i += 1) {
+      const p = this.extraProps[i];
+      const name: PropertyName = {
+        kind: p.name.kind,
+        id: p.name.kind === PropertyNameKind.Computed
+          ? moveId(p.name.id, start.exprs, end.exprs, to.exprs)
+          : p.name.id,
+        span: p.name.span.clone(),
+      };
+      const value = p.kind === PropertyKind.Method
+        ? moveId(p.value, start.functions, end.functions, to.functions)
+        : moveId(p.value, start.exprs, end.exprs, to.exprs);
+      this.extraProps.push({ kind: p.kind, span: p.span.clone(), name, value });
+    }
+    for (let i = start.extraTypeMembers; i < end.extraTypeMembers; i += 1) {
+      const m = this.extraTypeMembers[i];
+      const name: PropertyName = {
+        kind: m.name.kind,
+        id: m.name.kind === PropertyNameKind.Computed
+          ? moveId(m.name.id, start.exprs, end.exprs, to.exprs)
+          : m.name.id,
+        span: m.name.span.clone(),
+      };
+      const id = m.kind === TypeMemberKind.Method
+        ? moveId(m.id, start.functions, end.functions, to.functions)
+        : moveId(m.id, start.types, end.types, to.types);
+      this.extraTypeMembers.push({ kind: m.kind, readonly: m.readonly, span: m.span.clone(), name, id });
+    }
+    for (let i = start.extraParams; i < end.extraParams; i += 1) {
+      const p = this.extraParams[i];
+      this.extraParams.push({
+        modifiers: p.modifiers.clone(),
+        mode: p.mode,
+        modeSpan: p.modeSpan.clone(),
+        rest: p.rest,
+        pattern: moveId(p.pattern, start.patterns, end.patterns, to.patterns),
+        ty: moveId(p.ty, start.types, end.types, to.types),
+        defaultExpr: moveId(p.defaultExpr, start.exprs, end.exprs, to.exprs),
+      });
+    }
+    for (let i = start.extraTypeParams; i < end.extraTypeParams; i += 1) {
+      const tp = this.extraTypeParams[i];
+      this.extraTypeParams.push({
+        name: tp.name.clone(),
+        constraint: moveId(tp.constraint, start.types, end.types, to.types),
+        defaultType: moveId(tp.defaultType, start.types, end.types, to.types),
+      });
+    }
+    for (let i = start.extraObjPatFields; i < end.extraObjPatFields; i += 1) {
+      const f = this.extraObjPatFields[i];
+      this.extraObjPatFields.push({
+        key: f.key.clone(),
+        value: moveId(f.value, start.patterns, end.patterns, to.patterns),
+        defaultExpr: moveId(f.defaultExpr, start.exprs, end.exprs, to.exprs),
+      });
+    }
+    for (let i = start.extraArrPatElems; i < end.extraArrPatElems; i += 1) {
+      const e = this.extraArrPatElems[i];
+      this.extraArrPatElems.push({
+        present: e.present,
+        pattern: moveId(e.pattern, start.patterns, end.patterns, to.patterns),
+        defaultExpr: moveId(e.defaultExpr, start.exprs, end.exprs, to.exprs),
+      });
+    }
+    for (let i = start.extraCases; i < end.extraCases; i += 1) {
+      const c = this.extraCases[i];
+      const movedBody = moveRange(c.body, start.extraIds, end.extraIds, to.extraIds);
+      for (let k: usize = 0; k < (movedBody.len as usize); k += 1) {
+        const idx = (movedBody.start as usize) + k;
+        this.extraIds[idx] = moveId(this.extraIds[idx], start.stmts, end.stmts, to.stmts);
+      }
+      this.extraCases.push({
+        span: c.span.clone(),
+        test: moveId(c.test, start.exprs, end.exprs, to.exprs),
+        body: movedBody,
+      });
+    }
+    for (let i = start.extraAttrs; i < end.extraAttrs; i += 1) {
+      const a = this.extraAttrs[i];
+      this.extraAttrs.push({
+        name: a.name.clone(),
+        args: moveRange(a.args, start.extraArgs, end.extraArgs, to.extraArgs),
+      });
+    }
+    for (let i = start.extraDeclarators; i < end.extraDeclarators; i += 1) {
+      const d = this.extraDeclarators[i];
+      this.extraDeclarators.push({
+        pattern: moveId(d.pattern, start.patterns, end.patterns, to.patterns),
+        ty: moveId(d.ty, start.types, end.types, to.types),
+        init: moveId(d.init, start.exprs, end.exprs, to.exprs),
+      });
+    }
+    for (let i = start.extraClassMembers; i < end.extraClassMembers; i += 1) {
+      const m = this.extraClassMembers[i];
+      const name: PropertyName = {
+        kind: m.name.kind,
+        id: m.name.kind === PropertyNameKind.Computed
+          ? moveId(m.name.id, start.exprs, end.exprs, to.exprs)
+          : m.name.id,
+        span: m.name.span.clone(),
+      };
+      if (m.kind === ClassMemberKind.Method) {
+        this.extraClassMembers.push({
+          kind: m.kind,
+          span: m.span.clone(),
+          modifiers: m.modifiers.clone(),
+          name,
+          a: moveId(m.a, start.functions, end.functions, to.functions),
+          b: m.b,
+        });
+      } else {
+        this.extraClassMembers.push({
+          kind: m.kind,
+          span: m.span.clone(),
+          modifiers: m.modifiers.clone(),
+          name,
+          a: moveId(m.a, start.types, end.types, to.types),
+          b: moveId(m.b, start.exprs, end.exprs, to.exprs),
+        });
+      }
+    }
+    for (let i = start.extraEnumMembers; i < end.extraEnumMembers; i += 1) {
+      const m = this.extraEnumMembers[i];
+      this.extraEnumMembers.push({
+        span: m.span.clone(),
+        name: m.name.clone(),
+        value: moveId(m.value, start.exprs, end.exprs, to.exprs),
+      });
+    }
+    for (let i = start.extraImportNames; i < end.extraImportNames; i += 1) {
+      this.extraImportNames.push(this.extraImportNames[i].clone());
+    }
+    for (let i = start.extraImportAttrs; i < end.extraImportAttrs; i += 1) {
+      this.extraImportAttrs.push(this.extraImportAttrs[i].clone());
+    }
+
+    // 2. Copy Exprs
+    for (let i = start.exprs; i < end.exprs; i += 1) {
+      const e = this.exprs[i];
+      let a = e.a;
+      let b = e.b;
+      let c = e.c;
+      let d = e.d;
+      let ev = e.e;
+      switch (e.kind) {
+        case ExprKind.Template: {
+          const nr = moveRange({ start: a, len: b }, start.extraNames, end.extraNames, to.extraNames);
+          const vr = moveRange({ start: c, len: d }, start.extraIds, end.extraIds, to.extraIds);
+          for (let k: usize = 0; k < (vr.len as usize); k += 1) {
+            const idx = (vr.start as usize) + k;
+            this.extraIds[idx] = moveId(this.extraIds[idx], start.exprs, end.exprs, to.exprs);
+          }
+          a = nr.start;
+          b = nr.len;
+          c = vr.start;
+          d = vr.len;
+          break;
+        }
+        case ExprKind.Array: {
+          const ar = moveRange({ start: a, len: b }, start.extraArgs, end.extraArgs, to.extraArgs);
+          a = ar.start;
+          b = ar.len;
+          break;
+        }
+        case ExprKind.Object: {
+          const pr = moveRange({ start: a, len: b }, start.extraProps, end.extraProps, to.extraProps);
+          a = pr.start;
+          b = pr.len;
+          break;
+        }
+        case ExprKind.Function:
+          a = moveId(a, start.functions, end.functions, to.functions);
+          break;
+        case ExprKind.Unary:
+        case ExprKind.Postfix:
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          break;
+        case ExprKind.Binary:
+        case ExprKind.Assign:
+        case ExprKind.Index:
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          b = moveId(b, start.exprs, end.exprs, to.exprs);
+          break;
+        case ExprKind.Conditional:
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          b = moveId(b, start.exprs, end.exprs, to.exprs);
+          c = moveId(c, start.exprs, end.exprs, to.exprs);
+          break;
+        case ExprKind.As:
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          b = moveId(b, start.types, end.types, to.types);
+          break;
+        case ExprKind.Catch: {
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          if (e.op === (CatchKind.Fallback as u8)) {
+            b = moveId(b, start.exprs, end.exprs, to.exprs);
+          } else if (e.op === (CatchKind.Block as u8)) {
+            b = moveId(b, start.stmts, end.stmts, to.stmts);
+            if (c !== NO_ID) {
+              c = moveId(c, start.extraNames, end.extraNames, to.extraNames);
+            }
+          } else {
+            b = moveId(b, start.functions, end.functions, to.functions);
+          }
+          break;
+        }
+        case ExprKind.Member:
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          b = moveId(b, start.extraNames, end.extraNames, to.extraNames);
+          break;
+        case ExprKind.Call:
+        case ExprKind.New: {
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          const tr = moveRange({ start: b, len: c }, start.extraIds, end.extraIds, to.extraIds);
+          for (let k: usize = 0; k < (tr.len as usize); k += 1) {
+            const idx = (tr.start as usize) + k;
+            this.extraIds[idx] = moveId(this.extraIds[idx], start.types, end.types, to.types);
+          }
+          const ar = moveRange({ start: d, len: ev }, start.extraArgs, end.extraArgs, to.extraArgs);
+          b = tr.start;
+          c = tr.len;
+          d = ar.start;
+          ev = ar.len;
+          break;
+        }
+        default:
+          break;
+      }
+      this.exprs.push({ kind: e.kind, op: e.op, flags: e.flags, a, b, c, d, e: ev });
+      this.exprSpans.push(this.exprSpans[i].clone());
+    }
+
+    // 3. Copy Types
+    for (let i = start.types; i < end.types; i += 1) {
+      const t = this.types[i];
+      let a = t.a;
+      let b = t.b;
+      let c = t.c;
+      let d = t.d;
+      switch (t.kind) {
+        case TypeKind.Name: {
+          const pr = moveRange({ start: a, len: b }, start.extraNames, end.extraNames, to.extraNames);
+          const ar = moveRange({ start: c, len: d }, start.extraIds, end.extraIds, to.extraIds);
+          for (let k: usize = 0; k < (ar.len as usize); k += 1) {
+            const idx = (ar.start as usize) + k;
+            this.extraIds[idx] = moveId(this.extraIds[idx], start.types, end.types, to.types);
+          }
+          a = pr.start;
+          b = pr.len;
+          c = ar.start;
+          d = ar.len;
+          break;
+        }
+        case TypeKind.Object: {
+          const mr = moveRange({ start: a, len: b }, start.extraTypeMembers, end.extraTypeMembers, to.extraTypeMembers);
+          a = mr.start;
+          b = mr.len;
+          break;
+        }
+        case TypeKind.Tuple:
+        case TypeKind.Union: {
+          const tr = moveRange({ start: a, len: b }, start.extraIds, end.extraIds, to.extraIds);
+          for (let k: usize = 0; k < (tr.len as usize); k += 1) {
+            const idx = (tr.start as usize) + k;
+            this.extraIds[idx] = moveId(this.extraIds[idx], start.types, end.types, to.types);
+          }
+          a = tr.start;
+          b = tr.len;
+          break;
+        }
+        case TypeKind.Array:
+        case TypeKind.Optional:
+          a = moveId(a, start.types, end.types, to.types);
+          break;
+        case TypeKind.FixedArray:
+          a = moveId(a, start.types, end.types, to.types);
+          if (t.flags === 1) {
+            b = moveId(b, start.extraNames, end.extraNames, to.extraNames);
+          }
+          break;
+        case TypeKind.Function: {
+          const pr = moveRange({ start: a, len: b }, start.extraParams, end.extraParams, to.extraParams);
+          a = pr.start;
+          b = pr.len;
+          c = moveId(c, start.types, end.types, to.types);
+          break;
+        }
+        default:
+          break;
+      }
+      this.types.push({ kind: t.kind, flags: t.flags, a, b, c, d });
+      this.typeSpans.push(this.typeSpans[i].clone());
+    }
+
+    // 4. Copy Patterns
+    for (let i = start.patterns; i < end.patterns; i += 1) {
+      const p = this.patterns[i];
+      let a = p.a;
+      let b = p.b;
+      let c = p.c;
+      let d = p.d;
+      switch (p.kind) {
+        case PatternKind.Name:
+          a = moveId(a, start.extraNames, end.extraNames, to.extraNames);
+          break;
+        case PatternKind.Object: {
+          const fr = moveRange({ start: a, len: b }, start.extraObjPatFields, end.extraObjPatFields, to.extraObjPatFields);
+          a = fr.start;
+          b = fr.len;
+          if (c !== NO_ID) {
+            c = moveId(c, start.extraNames, end.extraNames, to.extraNames);
+          }
+          break;
+        }
+        case PatternKind.Array: {
+          const er = moveRange({ start: a, len: b }, start.extraArrPatElems, end.extraArrPatElems, to.extraArrPatElems);
+          a = er.start;
+          b = er.len;
+          c = moveId(c, start.patterns, end.patterns, to.patterns);
+          break;
+        }
+        default:
+          break;
+      }
+      this.patterns.push({ kind: p.kind, a, b, c, d });
+      this.patternSpans.push(this.patternSpans[i].clone());
+    }
+
+    // 5. Copy Items
+    for (let i = start.items; i < end.items; i += 1) {
+      const it = this.items[i];
+      const attrs = moveRange(it.attributes, start.extraAttrs, end.extraAttrs, to.extraAttrs);
+      let a = it.a;
+      let b = it.b;
+      let c = it.c;
+      let d = it.d;
+      let e = it.e;
+      let f = it.f;
+      switch (it.kind) {
+        case ItemKind.Variable: {
+          const dr = moveRange({ start: a, len: b }, start.extraDeclarators, end.extraDeclarators, to.extraDeclarators);
+          a = dr.start;
+          b = dr.len;
+          break;
+        }
+        case ItemKind.Function:
+          a = moveId(a, start.functions, end.functions, to.functions);
+          break;
+        case ItemKind.Class: {
+          const tpr = moveRange({ start: a, len: b }, start.extraTypeParams, end.extraTypeParams, to.extraTypeParams);
+          const ir = moveRange({ start: c, len: d }, start.extraIds, end.extraIds, to.extraIds);
+          for (let k: usize = 0; k < (ir.len as usize); k += 1) {
+            const idx = (ir.start as usize) + k;
+            this.extraIds[idx] = moveId(this.extraIds[idx], start.types, end.types, to.types);
+          }
+          const mr = moveRange({ start: e, len: f }, start.extraClassMembers, end.extraClassMembers, to.extraClassMembers);
+          a = tpr.start;
+          b = tpr.len;
+          c = ir.start;
+          d = ir.len;
+          e = mr.start;
+          f = mr.len;
+          break;
+        }
+        case ItemKind.Interface: {
+          const tpr = moveRange({ start: a, len: b }, start.extraTypeParams, end.extraTypeParams, to.extraTypeParams);
+          const er = moveRange({ start: c, len: d }, start.extraIds, end.extraIds, to.extraIds);
+          for (let k: usize = 0; k < (er.len as usize); k += 1) {
+            const idx = (er.start as usize) + k;
+            this.extraIds[idx] = moveId(this.extraIds[idx], start.types, end.types, to.types);
+          }
+          const mr = moveRange({ start: e, len: f }, start.extraTypeMembers, end.extraTypeMembers, to.extraTypeMembers);
+          a = tpr.start;
+          b = tpr.len;
+          c = er.start;
+          d = er.len;
+          e = mr.start;
+          f = mr.len;
+          break;
+        }
+        case ItemKind.TypeAlias: {
+          const tpr = moveRange({ start: a, len: b }, start.extraTypeParams, end.extraTypeParams, to.extraTypeParams);
+          a = tpr.start;
+          b = tpr.len;
+          c = moveId(c, start.types, end.types, to.types);
+          break;
+        }
+        case ItemKind.Enum: {
+          a = moveId(a, start.types, end.types, to.types);
+          const mr = moveRange({ start: b, len: c }, start.extraEnumMembers, end.extraEnumMembers, to.extraEnumMembers);
+          b = mr.start;
+          c = mr.len;
+          break;
+        }
+      }
+      this.items.push({
+        kind: it.kind,
+        exported: it.exported,
+        flags: it.flags,
+        attributes: attrs,
+        name: it.name.clone(),
+        a,
+        b,
+        c,
+        d,
+        e,
+        f,
+      });
+    }
+
+    // 6. Copy Imports
+    for (let i = start.imports; i < end.imports; i += 1) {
+      const im = this.imports[i];
+      this.imports.push({
+        namesKind: im.namesKind,
+        namesRange: moveRange(im.namesRange, start.extraImportNames, end.extraImportNames, to.extraImportNames),
+        singleName: im.singleName.clone(),
+        source: im.source,
+        attrs: moveRange(im.attrs, start.extraImportAttrs, end.extraImportAttrs, to.extraImportAttrs),
+      });
+    }
+
+    // 7. Copy Stmts
+    for (let i = start.stmts; i < end.stmts; i += 1) {
+      const s = this.stmts[i];
+      let a = s.a;
+      let b = s.b;
+      let c = s.c;
+      let d = s.d;
+      switch (s.kind) {
+        case StmtKind.Expr:
+        case StmtKind.Return:
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          break;
+        case StmtKind.Block:
+        case StmtKind.Unsafe: {
+          const sr = moveRange({ start: a, len: b }, start.extraIds, end.extraIds, to.extraIds);
+          for (let k: usize = 0; k < (sr.len as usize); k += 1) {
+            const idx = (sr.start as usize) + k;
+            this.extraIds[idx] = moveId(this.extraIds[idx], start.stmts, end.stmts, to.stmts);
+          }
+          a = sr.start;
+          b = sr.len;
+          break;
+        }
+        case StmtKind.Item:
+          a = moveId(a, start.items, end.items, to.items);
+          break;
+        case StmtKind.If:
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          b = moveId(b, start.stmts, end.stmts, to.stmts);
+          c = moveId(c, start.stmts, end.stmts, to.stmts);
+          break;
+        case StmtKind.For:
+          a = moveId(a, start.stmts, end.stmts, to.stmts);
+          b = moveId(b, start.exprs, end.exprs, to.exprs);
+          c = moveId(c, start.exprs, end.exprs, to.exprs);
+          d = moveId(d, start.stmts, end.stmts, to.stmts);
+          break;
+        case StmtKind.ForOf:
+          a = moveId(a, start.patterns, end.patterns, to.patterns);
+          b = moveId(b, start.exprs, end.exprs, to.exprs);
+          c = moveId(c, start.stmts, end.stmts, to.stmts);
+          break;
+        case StmtKind.While:
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          b = moveId(b, start.stmts, end.stmts, to.stmts);
+          break;
+        case StmtKind.DoWhile:
+          a = moveId(a, start.stmts, end.stmts, to.stmts);
+          b = moveId(b, start.exprs, end.exprs, to.exprs);
+          break;
+        case StmtKind.Switch: {
+          a = moveId(a, start.exprs, end.exprs, to.exprs);
+          const cr = moveRange({ start: b, len: c }, start.extraCases, end.extraCases, to.extraCases);
+          b = cr.start;
+          c = cr.len;
+          break;
+        }
+        case StmtKind.Import:
+          a = moveId(a, start.imports, end.imports, to.imports);
+          break;
+        case StmtKind.ExportList: {
+          const nr = moveRange({ start: a, len: b }, start.extraImportNames, end.extraImportNames, to.extraImportNames);
+          a = nr.start;
+          b = nr.len;
+          break;
+        }
+        default:
+          break;
+      }
+      this.stmts.push({ kind: s.kind, flags: s.flags, a, b, c, d });
+      this.stmtSpans.push(this.stmtSpans[i].clone());
+    }
+
+    // 8. Copy Functions
+    for (let i = start.functions; i < end.functions; i += 1) {
+      const f = this.functions[i];
+      this.functions.push(remapFunctionNode(f, start, end, to));
+      this.fnExtents.push({
+        hasExtent: false,
+        start: zeroTreeLength(),
+        end: zeroTreeLength(),
+      });
+    }
+
+    return to;
+  }
+
+  instantiateFunction(of: FunctionId, types: string): FunctionId? {
+    const existing = this.fnInstanceFor(of, types);
+    if (existing !== null) {
+      return existing;
+    }
+    if (!this.hasReadFunctions) {
+      this.hasReadFunctions = true;
+      this.readFunctions = this.functions.length as usize;
+    }
+    const ext = this.fnExtents[of as usize].clone();
+    if (!ext.hasExtent) {
+      return null;
+    }
+    const to = this.copySlice(ext.start, ext.end);
+    const copied = remapFunctionNode(this.functions[of as usize], ext.start, ext.end, to);
+    const newId = this.addFunctionSince(copied, to);
+    this.fnInstances.push({ of, types: types.clone(), functionId: newId });
+    return newId;
+  }
+
+  instantiateClass(of: StmtId, types: string): StmtId? {
+    const existing = this.classInstanceFor(of, types);
+    if (existing !== null) {
+      return existing;
+    }
+    if (!this.hasReadFunctions) {
+      this.hasReadFunctions = true;
+      this.readFunctions = this.functions.length as usize;
+    }
+    const ext = this.classExtents.get(of);
+    if (ext === null) {
+      return null;
+    }
+    if (!ext.hasExtent) {
+      return null;
+    }
+    const extStart = ext.start.clone();
+    const extEnd = ext.end.clone();
+    const to = this.copySlice(extStart, extEnd);
+    const origStmt = this.stmts[of as usize].clone();
+    const origSpan = this.stmtSpans[of as usize].clone();
+    const movedItem = moveId(origStmt.a, extStart.items, extEnd.items, to.items);
+    const newStmtId = this.addClassStmt(
+      { kind: StmtKind.Item, flags: origStmt.flags, a: movedItem, b: 0, c: 0, d: 0 },
+      origSpan,
+      to,
+    );
+    this.classInstances.push({ of, types: types.clone(), classStmt: newStmtId });
+    return newStmtId;
+  }
+
+  sameShape(other: Tree): boolean {
+    if (
+      this.root.length !== other.root.length ||
+      this.symbols.length !== other.symbols.length ||
+      this.exprs.length !== other.exprs.length ||
+      this.types.length !== other.types.length ||
+      this.stmts.length !== other.stmts.length ||
+      this.patterns.length !== other.patterns.length ||
+      this.functions.length !== other.functions.length ||
+      this.items.length !== other.items.length ||
+      this.imports.length !== other.imports.length ||
+      this.extraIds.length !== other.extraIds.length ||
+      this.extraArgs.length !== other.extraArgs.length ||
+      this.extraProps.length !== other.extraProps.length ||
+      this.extraNames.length !== other.extraNames.length ||
+      this.extraTypeMembers.length !== other.extraTypeMembers.length ||
+      this.extraParams.length !== other.extraParams.length ||
+      this.extraTypeParams.length !== other.extraTypeParams.length ||
+      this.extraObjPatFields.length !== other.extraObjPatFields.length ||
+      this.extraArrPatElems.length !== other.extraArrPatElems.length ||
+      this.extraCases.length !== other.extraCases.length ||
+      this.extraAttrs.length !== other.extraAttrs.length ||
+      this.extraDeclarators.length !== other.extraDeclarators.length ||
+      this.extraClassMembers.length !== other.extraClassMembers.length ||
+      this.extraEnumMembers.length !== other.extraEnumMembers.length ||
+      this.extraImportNames.length !== other.extraImportNames.length ||
+      this.extraImportAttrs.length !== other.extraImportAttrs.length
+    ) {
+      return false;
+    }
+    for (let i: usize = 0; i < (this.root.length as usize); i += 1) {
+      if (this.root[i] !== other.root[i]) { return false; }
+    }
+    for (let i: usize = 0; i < (this.symbols.length as usize); i += 1) {
+      if (this.symbols[i] !== other.symbols[i]) { return false; }
+    }
+    for (let i: usize = 0; i < (this.exprs.length as usize); i += 1) {
+      const a = this.exprs[i];
+      const b = other.exprs[i];
+      if (a.kind !== b.kind || a.op !== b.op || a.flags !== b.flags || a.a !== b.a || a.b !== b.b || a.c !== b.c || a.d !== b.d || a.e !== b.e) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.types.length as usize); i += 1) {
+      const a = this.types[i];
+      const b = other.types[i];
+      if (a.kind !== b.kind || a.flags !== b.flags || a.a !== b.a || a.b !== b.b || a.c !== b.c || a.d !== b.d) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.stmts.length as usize); i += 1) {
+      const a = this.stmts[i];
+      const b = other.stmts[i];
+      if (a.kind !== b.kind || a.flags !== b.flags || a.a !== b.a || a.b !== b.b || a.c !== b.c || a.d !== b.d) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.patterns.length as usize); i += 1) {
+      const a = this.patterns[i];
+      const b = other.patterns[i];
+      if (a.kind !== b.kind || a.a !== b.a || a.b !== b.b || a.c !== b.c || a.d !== b.d) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.functions.length as usize); i += 1) {
+      const a = this.functions[i];
+      const b = other.functions[i];
+      if (
+        a.kind !== b.kind ||
+        a.hasName !== b.hasName ||
+        a.name.symbol !== b.name.symbol ||
+        a.isAsync !== b.isAsync ||
+        a.typeParams.start !== b.typeParams.start ||
+        a.typeParams.len !== b.typeParams.len ||
+        a.hasReceiver !== b.hasReceiver ||
+        a.receiverIndex !== b.receiverIndex ||
+        a.params.start !== b.params.start ||
+        a.params.len !== b.params.len ||
+        a.hasResult !== b.hasResult ||
+        a.resultIsRef !== b.resultIsRef ||
+        a.resultType !== b.resultType ||
+        a.bodyKind !== b.bodyKind ||
+        a.bodyId !== b.bodyId
+      ) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.items.length as usize); i += 1) {
+      const a = this.items[i];
+      const b = other.items[i];
+      if (
+        a.kind !== b.kind ||
+        a.exported !== b.exported ||
+        a.flags !== b.flags ||
+        a.attributes.start !== b.attributes.start ||
+        a.attributes.len !== b.attributes.len ||
+        a.name.symbol !== b.name.symbol ||
+        a.a !== b.a || a.b !== b.b || a.c !== b.c || a.d !== b.d || a.e !== b.e || a.f !== b.f
+      ) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.imports.length as usize); i += 1) {
+      const a = this.imports[i];
+      const b = other.imports[i];
+      if (
+        a.namesKind !== b.namesKind ||
+        a.namesRange.start !== b.namesRange.start ||
+        a.namesRange.len !== b.namesRange.len ||
+        a.singleName.symbol !== b.singleName.symbol ||
+        a.source !== b.source ||
+        a.attrs.start !== b.attrs.start ||
+        a.attrs.len !== b.attrs.len
+      ) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraIds.length as usize); i += 1) {
+      if (this.extraIds[i] !== other.extraIds[i]) { return false; }
+    }
+    for (let i: usize = 0; i < (this.extraArgs.length as usize); i += 1) {
+      if (this.extraArgs[i].spread !== other.extraArgs[i].spread || this.extraArgs[i].value !== other.extraArgs[i].value) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraProps.length as usize); i += 1) {
+      const a = this.extraProps[i];
+      const b = other.extraProps[i];
+      if (a.kind !== b.kind || a.name.kind !== b.name.kind || a.name.id !== b.name.id || a.value !== b.value) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraNames.length as usize); i += 1) {
+      if (this.extraNames[i].symbol !== other.extraNames[i].symbol) { return false; }
+    }
+    for (let i: usize = 0; i < (this.extraTypeMembers.length as usize); i += 1) {
+      const a = this.extraTypeMembers[i];
+      const b = other.extraTypeMembers[i];
+      if (a.kind !== b.kind || a.readonly !== b.readonly || a.name.kind !== b.name.kind || a.name.id !== b.name.id || a.id !== b.id) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraParams.length as usize); i += 1) {
+      const a = this.extraParams[i];
+      const b = other.extraParams[i];
+      if (
+        a.modifiers.visibility !== b.modifiers.visibility ||
+        a.modifiers.isStatic !== b.modifiers.isStatic ||
+        a.modifiers.readonly !== b.modifiers.readonly ||
+        a.mode !== b.mode ||
+        a.rest !== b.rest ||
+        a.pattern !== b.pattern ||
+        a.ty !== b.ty ||
+        a.defaultExpr !== b.defaultExpr
+      ) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraTypeParams.length as usize); i += 1) {
+      const a = this.extraTypeParams[i];
+      const b = other.extraTypeParams[i];
+      if (a.name.symbol !== b.name.symbol || a.constraint !== b.constraint || a.defaultType !== b.defaultType) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraObjPatFields.length as usize); i += 1) {
+      const a = this.extraObjPatFields[i];
+      const b = other.extraObjPatFields[i];
+      if (a.key.symbol !== b.key.symbol || a.value !== b.value || a.defaultExpr !== b.defaultExpr) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraArrPatElems.length as usize); i += 1) {
+      const a = this.extraArrPatElems[i];
+      const b = other.extraArrPatElems[i];
+      if (a.present !== b.present || a.pattern !== b.pattern || a.defaultExpr !== b.defaultExpr) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraCases.length as usize); i += 1) {
+      const a = this.extraCases[i];
+      const b = other.extraCases[i];
+      if (a.test !== b.test || a.body.start !== b.body.start || a.body.len !== b.body.len) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraAttrs.length as usize); i += 1) {
+      const a = this.extraAttrs[i];
+      const b = other.extraAttrs[i];
+      if (a.name.symbol !== b.name.symbol || a.args.start !== b.args.start || a.args.len !== b.args.len) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraDeclarators.length as usize); i += 1) {
+      const a = this.extraDeclarators[i];
+      const b = other.extraDeclarators[i];
+      if (a.pattern !== b.pattern || a.ty !== b.ty || a.init !== b.init) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraClassMembers.length as usize); i += 1) {
+      const a = this.extraClassMembers[i];
+      const b = other.extraClassMembers[i];
+      if (
+        a.kind !== b.kind ||
+        a.modifiers.visibility !== b.modifiers.visibility ||
+        a.modifiers.isStatic !== b.modifiers.isStatic ||
+        a.modifiers.readonly !== b.modifiers.readonly ||
+        a.name.kind !== b.name.kind ||
+        a.name.id !== b.name.id ||
+        a.a !== b.a ||
+        a.b !== b.b
+      ) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraEnumMembers.length as usize); i += 1) {
+      const a = this.extraEnumMembers[i];
+      const b = other.extraEnumMembers[i];
+      if (a.name.symbol !== b.name.symbol || a.value !== b.value) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraImportNames.length as usize); i += 1) {
+      const a = this.extraImportNames[i];
+      const b = other.extraImportNames[i];
+      if (a.name.symbol !== b.name.symbol || a.hasAlias !== b.hasAlias || a.alias.symbol !== b.alias.symbol) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (this.extraImportAttrs.length as usize); i += 1) {
+      const a = this.extraImportAttrs[i];
+      const b = other.extraImportAttrs[i];
+      if (a.key.symbol !== b.key.symbol || a.value !== b.value) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+function remapFunctionNode(
+  f: FunctionNode,
+  start: TreeLength,
+  end: TreeLength,
+  to: TreeLength,
+): FunctionNode {
+  let bodyId = f.bodyId;
+  if (f.bodyKind === FunctionBodyKind.Block) {
+    bodyId = moveId(bodyId, start.stmts, end.stmts, to.stmts);
+  } else if (f.bodyKind === FunctionBodyKind.Expr) {
+    bodyId = moveId(bodyId, start.exprs, end.exprs, to.exprs);
+  }
+  return {
+    kind: f.kind,
+    hasName: f.hasName,
+    name: f.name.clone(),
+    isAsync: f.isAsync,
+    typeParams: moveRange(f.typeParams, start.extraTypeParams, end.extraTypeParams, to.extraTypeParams),
+    hasReceiver: f.hasReceiver,
+    receiverIndex: moveId(f.receiverIndex, start.extraParams, end.extraParams, to.extraParams),
+    params: moveRange(f.params, start.extraParams, end.extraParams, to.extraParams),
+    hasResult: f.hasResult,
+    resultIsRef: f.resultIsRef,
+    resultType: moveId(f.resultType, start.types, end.types, to.types),
+    bodyKind: f.bodyKind,
+    bodyId,
+  };
+}

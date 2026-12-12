@@ -1,0 +1,2311 @@
+import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
+import { parse } from "../syntax/parser.jt";
+import { SourceFile, Span, createSourceFile, decodeUtf8At, makeSpan, utf8CharWidth } from "../syntax/source.jt";
+import {
+  Argument,
+  BinaryOp,
+  COMPARISON_PRECEDENCE,
+  CaseNode,
+  CatchKind,
+  ClassMember,
+  ClassMemberKind,
+  Declarator,
+  EnumMember,
+  ExprId,
+  ExprKind,
+  FunctionBodyKind,
+  FunctionId,
+  FunctionKind,
+  FunctionNode,
+  ImportName,
+  ImportNamesKind,
+  ImportNode,
+  ItemKind,
+  ItemNode,
+  Modifiers,
+  NO_ID,
+  Name,
+  Param,
+  ParamMode,
+  PatternId,
+  PatternKind,
+  PostfixOp,
+  Property,
+  PropertyKind,
+  PropertyName,
+  PropertyNameKind,
+  Range,
+  StmtId,
+  StmtKind,
+  SymbolId,
+  Tree,
+  TypeId,
+  TypeKind,
+  TypeMember,
+  TypeMemberKind,
+  TypeParam,
+  UnaryOp,
+  VariableKind,
+  Visibility,
+  binaryOpFromU8,
+  binaryOpText,
+  binaryPrecedence,
+  unaryOpFromU8,
+} from "../syntax/tree.jt";
+import { DocArena, DocId } from "./doc.jt";
+
+export enum FormatErrorKind {
+  Syntax,
+  Comment,
+  TooDeep,
+  ChangesMeaning,
+}
+
+export type FormatError = {
+  kind: FormatErrorKind;
+  diagnostics: Diagnostic[];
+};
+
+const LEVEL_UNION: u8 = 0;
+const LEVEL_FUNCTION: u8 = 1;
+const LEVEL_POSTFIX_TYPE: u8 = 2;
+const LEVEL_PRIMARY_TYPE: u8 = 3;
+
+const LEVEL_ASSIGNMENT: u8 = 0;
+const LEVEL_CONDITIONAL: u8 = 1;
+const LEVEL_AS: u8 = 1 + COMPARISON_PRECEDENCE;
+const LEVEL_CATCH: u8 = 14;
+const LEVEL_UNARY: u8 = 15;
+const LEVEL_POSTFIX: u8 = 16;
+const LEVEL_CALL: u8 = 17;
+const LEVEL_PRIMARY: u8 = 18;
+
+const CALLS_TO_BREAK_CHAIN: usize = 3;
+
+function binaryLevel(op: BinaryOp): u8 {
+  return 1 + binaryPrecedence(op);
+}
+
+function chains(op: BinaryOp): boolean {
+  return op !== BinaryOp.Power && binaryPrecedence(op) !== COMPARISON_PRECEDENCE;
+}
+
+function modifiersText(m: Modifiers): string {
+  let words = "";
+  if (m.visibility === Visibility.Public) {
+    words += "public ";
+  } else if (m.visibility === Visibility.Private) {
+    words += "private ";
+  } else if (m.visibility === Visibility.Protected) {
+    words += "protected ";
+  }
+  if (m.isStatic) {
+    words += "static ";
+  }
+  if (m.readonly) {
+    words += "readonly ";
+  }
+  return words;
+}
+
+function variableWord(isLet: boolean): string {
+  return isLet ? "let " : "const ";
+}
+
+function trimEndWhitespace(s: string): string {
+  let end = s.byteLength;
+  let lastGood: usize = 0;
+  let idx: usize = 0;
+  let hasNonWs = false;
+  for (const ch of s) {
+    idx += 1;
+    if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") {
+      lastGood = idx;
+      hasNonWs = true;
+    }
+  }
+  if (!hasNonWs) {
+    return "";
+  }
+  if (end === 0) {
+    return "";
+  }
+  let out = "";
+  let pos: usize = 0;
+  for (const ch of s) {
+    if (pos >= lastGood) {
+      break;
+    }
+    out += ch;
+    pos += 1;
+  }
+  return out;
+}
+
+type ChainLink = {
+  startsAtMember: boolean;
+  hasCall: boolean;
+  parts: DocId[];
+};
+
+type ChainPartResult = {
+  doc: DocId;
+  startsAtMember: boolean;
+  isCall: boolean;
+};
+
+type BinaryRight = {
+  op: BinaryOp;
+  right: ExprId;
+};
+
+class Formatter {
+  source: SourceFile;
+  tree: Tree;
+  arena: DocArena;
+  endsWithType: boolean;
+  nextComment: usize;
+  hasCommentNotKept: boolean;
+  commentNotKeptSpan: Span;
+
+  constructor(source: SourceFile, tree: Tree) {
+    this.source = source;
+    this.tree = tree;
+    this.arena = new DocArena();
+    this.endsWithType = false;
+    this.nextComment = 0;
+    this.hasCommentNotKept = false;
+    this.commentNotKeptSpan = makeSpan(0, 0);
+  }
+
+  file(): DocId {
+    const whole = makeSpan(0, this.source.text.byteLength as u32);
+    const rootIds: StmtId[] = [];
+    for (let i: usize = 0; i < (this.tree.root.length as usize); i += 1) {
+      rootIds.push(this.tree.root[i]);
+    }
+    const lines = this.stmtLines(rootIds, whole);
+    return this.arena.concat(lines);
+  }
+
+  lineOf(offset: u32): usize {
+    return this.source.position(offset).line;
+  }
+
+  symbol(sym: SymbolId): DocId {
+    return this.arena.text(this.tree.text(sym));
+  }
+
+  name(n: Name): DocId {
+    return this.symbol(n.symbol);
+  }
+
+  find(from: u32, bracketByte: u32): u32 {
+    const commentCount = this.tree.comments.length as usize;
+    let lo: usize = 0;
+    let hi: usize = commentCount;
+    while (lo < hi) {
+      const mid = lo + ((hi - lo) >> 1);
+      if (this.tree.comments[mid].end <= from) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    let nc = lo;
+    let offset = from;
+    const total = this.source.bytes.length as u32;
+    while (true) {
+      if (nc < commentCount && this.tree.comments[nc].start <= offset) {
+        offset = this.tree.comments[nc].end;
+        nc += 1;
+        continue;
+      }
+      if (offset >= total) {
+        return offset;
+      }
+      const cp = decodeUtf8At(this.source.bytes, offset as usize);
+      if (cp === bracketByte) {
+        return offset;
+      }
+      offset += utf8CharWidth(this.source.bytes[offset as usize]) as u32;
+    }
+  }
+
+  pendingComment(): Span? {
+    if (this.nextComment < (this.tree.comments.length as usize)) {
+      return this.tree.comments[this.nextComment].clone();
+    }
+    return null;
+  }
+
+  commentText(comment: Span): string {
+    return trimEndWhitespace(this.source.slice(comment));
+  }
+
+  skipCommentsIn(span: Span): void {
+    this.passOverCommentsBefore(span.start);
+    while (true) {
+      const c = this.pendingComment();
+      if (c === null || c.start >= span.end) {
+        break;
+      }
+      this.nextComment += 1;
+    }
+  }
+
+  commentBefore(offset: u32): boolean {
+    const c = this.pendingComment();
+    return c !== null && c.start < offset;
+  }
+
+  commentIn(span: Span): boolean {
+    const count = this.tree.comments.length as usize;
+    let lo: usize = 0;
+    let hi: usize = count;
+    while (lo < hi) {
+      const mid = lo + ((hi - lo) >> 1);
+      if (this.tree.comments[mid].start < span.start) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo < count && this.tree.comments[lo].start < span.end;
+  }
+
+  passOverCommentsBefore(offset: u32): void {
+    while (true) {
+      const c = this.pendingComment();
+      if (c === null || c.start >= offset) {
+        break;
+      }
+      if (!this.hasCommentNotKept) {
+        this.hasCommentNotKept = true;
+        this.commentNotKeptSpan = c;
+      }
+      this.nextComment += 1;
+    }
+  }
+
+  commentsBefore(offset: u32): DocId[] {
+    const parts: DocId[] = [];
+    while (true) {
+      const c = this.pendingComment();
+      if (c === null || c.start >= offset) {
+        break;
+      }
+      parts.push(this.arena.text(this.commentText(c)));
+      parts.push(this.arena.hardLine());
+      this.nextComment += 1;
+    }
+    return parts;
+  }
+
+  commentOnLineOf(end: u32, limit: u32): Span? {
+    const c = this.pendingComment();
+    if (c === null) {
+      return null;
+    }
+    if (c.start >= end && c.start < limit && this.lineOf(c.start) === this.lineOf(end)) {
+      return c;
+    }
+    return null;
+  }
+
+  trailingComment(end: u32, limit: u32): DocId? {
+    const c = this.commentOnLineOf(end, limit);
+    if (c === null) {
+      return null;
+    }
+    this.nextComment += 1;
+    return this.arena.trailingComment(this.commentText(c));
+  }
+
+  inlineComment(end: u32, limit: u32): DocId? {
+    const c = this.commentOnLineOf(end, limit);
+    if (c === null) {
+      return null;
+    }
+    const text = this.commentText(c);
+    if (!text.startsWith("/*") || text.includes("\n")) {
+      return null;
+    }
+    this.nextComment += 1;
+    return this.arena.text(` ${text}`);
+  }
+
+  separate(parts: DocId[], hasPrev: boolean, prevEnd: u32, nextStart: u32): void {
+    if (!hasPrev) {
+      return;
+    }
+    parts.push(this.arena.hardLine());
+    if (this.lineOf(nextStart) > this.lineOf(prevEnd) + 1) {
+      parts.push(this.arena.hardLine());
+    }
+  }
+
+  emitCommentLines(before: u32, lower: u32, prevState: PrevEnd, parts: DocId[]): void {
+    this.passOverCommentsBefore(lower);
+    while (true) {
+      const c = this.pendingComment();
+      if (c === null || c.start >= before) {
+        break;
+      }
+      this.separate(parts, prevState.has, prevState.end, c.start);
+      parts.push(this.arena.text(this.commentText(c.clone())));
+      prevState.has = true;
+      prevState.end = c.end;
+      this.nextComment += 1;
+    }
+  }
+
+  emitLeadingListComments(spanStart: u32, lower: u32, parts: DocId[]): void {
+    this.passOverCommentsBefore(lower);
+    while (true) {
+      const c = this.pendingComment();
+      if (c === null || c.start >= spanStart) {
+        break;
+      }
+      const text = this.commentText(c.clone());
+      const inline = text.startsWith("/*") && this.lineOf(c.start) === this.lineOf(spanStart);
+      parts.push(this.arena.text(text));
+      parts.push(inline ? this.arena.text(" ") : this.arena.hardLine());
+      this.nextComment += 1;
+    }
+  }
+
+  emitTrailingListComments(rangeEnd: u32, lower: u32, parts: DocId[]): void {
+    this.passOverCommentsBefore(lower);
+    while (true) {
+      const c = this.pendingComment();
+      if (c === null || c.start >= rangeEnd) {
+        break;
+      }
+      if (parts.length > 0) {
+        parts.push(this.arena.hardLine());
+      }
+      parts.push(this.arena.text(this.commentText(c)));
+      parts.push(this.arena.breakParent());
+      this.nextComment += 1;
+    }
+  }
+
+  braces(lines: DocId[]): DocId {
+    if (lines.length === 0) {
+      return this.arena.text("{}");
+    }
+    const inside: DocId[] = [this.arena.hardLine()];
+    for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+      inside.push(lines[i]);
+    }
+    return this.arena.concat([
+      this.arena.text("{"),
+      this.arena.indent(this.arena.concat(inside)),
+      this.arena.hardLine(),
+      this.arena.text("}"),
+    ]);
+  }
+
+  // --- Line collections ---
+
+  stmtLines(items: StmtId[], range: Span): DocId[] {
+    const parts: DocId[] = [];
+    const prev = new PrevEnd();
+    let lower = range.start;
+    const count = items.length as usize;
+    for (let i: usize = 0; i < count; i += 1) {
+      const id = items[i];
+      const span = this.tree.stmtSpan(id);
+      this.emitCommentLines(span.start, lower, prev, parts);
+      this.separate(parts, prev.has, prev.end, span.start);
+      parts.push(this.statement(id));
+      this.passOverCommentsBefore(span.end);
+      const limit = i + 1 < count ? this.tree.stmtSpan(items[i + 1]).start : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      prev.has = true;
+      prev.end = span.end;
+      lower = span.end;
+    }
+    this.emitCommentLines(range.end, lower, prev, parts);
+    return parts;
+  }
+
+  caseLines(casesRange: Range, range: Span): DocId[] {
+    const parts: DocId[] = [];
+    const prev = new PrevEnd();
+    let lower = range.start;
+    const count = casesRange.len;
+    for (let i: u32 = 0; i < count; i += 1) {
+      const c = this.tree.extraCases[(casesRange.start + i) as usize].clone();
+      const span = c.span.clone();
+      this.emitCommentLines(span.start, lower, prev, parts);
+      this.separate(parts, prev.has, prev.end, span.start);
+      parts.push(this.formatCase(c));
+      this.passOverCommentsBefore(span.end);
+      const limit = i + 1 < count
+        ? this.tree.extraCases[(casesRange.start + i + 1) as usize].span.start
+        : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      prev.has = true;
+      prev.end = span.end;
+      lower = span.end;
+    }
+    this.emitCommentLines(range.end, lower, prev, parts);
+    return parts;
+  }
+
+  interfaceMemberLines(membersRange: Range, range: Span): DocId[] {
+    const parts: DocId[] = [];
+    const prev = new PrevEnd();
+    let lower = range.start;
+    const count = membersRange.len;
+    for (let i: u32 = 0; i < count; i += 1) {
+      const m = this.tree.extraTypeMembers[(membersRange.start + i) as usize].clone();
+      const span = m.span.clone();
+      this.emitCommentLines(span.start, lower, prev, parts);
+      this.separate(parts, prev.has, prev.end, span.start);
+      parts.push(this.arena.concat([this.typeMember(m), this.arena.text(";")]));
+      this.passOverCommentsBefore(span.end);
+      const limit = i + 1 < count
+        ? this.tree.extraTypeMembers[(membersRange.start + i + 1) as usize].span.start
+        : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      prev.has = true;
+      prev.end = span.end;
+      lower = span.end;
+    }
+    this.emitCommentLines(range.end, lower, prev, parts);
+    return parts;
+  }
+
+  classMemberLines(membersRange: Range, range: Span): DocId[] {
+    const parts: DocId[] = [];
+    const prev = new PrevEnd();
+    let lower = range.start;
+    const count = membersRange.len;
+    for (let i: u32 = 0; i < count; i += 1) {
+      const m = this.tree.extraClassMembers[(membersRange.start + i) as usize].clone();
+      const span = m.span.clone();
+      this.emitCommentLines(span.start, lower, prev, parts);
+      this.separate(parts, prev.has, prev.end, span.start);
+      parts.push(this.classMember(m));
+      this.passOverCommentsBefore(span.end);
+      const limit = i + 1 < count
+        ? this.tree.extraClassMembers[(membersRange.start + i + 1) as usize].span.start
+        : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      prev.has = true;
+      prev.end = span.end;
+      lower = span.end;
+    }
+    this.emitCommentLines(range.end, lower, prev, parts);
+    return parts;
+  }
+
+  enumMemberLines(membersRange: Range, range: Span): DocId[] {
+    const parts: DocId[] = [];
+    const prev = new PrevEnd();
+    let lower = range.start;
+    const count = membersRange.len;
+    for (let i: u32 = 0; i < count; i += 1) {
+      const m = this.tree.extraEnumMembers[(membersRange.start + i) as usize].clone();
+      const span = m.span.clone();
+      this.emitCommentLines(span.start, lower, prev, parts);
+      this.separate(parts, prev.has, prev.end, span.start);
+      parts.push(this.enumMember(m));
+      this.passOverCommentsBefore(span.end);
+      const limit = i + 1 < count
+        ? this.tree.extraEnumMembers[(membersRange.start + i + 1) as usize].span.start
+        : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      prev.has = true;
+      prev.end = span.end;
+      lower = span.end;
+    }
+    this.emitCommentLines(range.end, lower, prev, parts);
+    return parts;
+  }
+
+  // --- List collections ---
+
+  paramList(items: Param[], range: Span, lastSep: boolean): DocId[] {
+    const parts: DocId[] = [];
+    let lower = range.start;
+    const count = items.length as usize;
+    for (let i: usize = 0; i < count; i += 1) {
+      const p = items[i].clone();
+      const span = this.paramSpan(p.clone());
+      this.emitLeadingListComments(span.start, lower, parts);
+      parts.push(this.param(p));
+      this.passOverCommentsBefore(span.end);
+      const hasNext = i + 1 < count;
+      const limit = hasNext ? this.paramSpan(items[i + 1].clone()).start : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      if (hasNext) {
+        parts.push(this.arena.text(","));
+      } else if (lastSep) {
+        parts.push(this.arena.ifBroken(","));
+      }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      if (hasNext) {
+        parts.push(this.arena.line());
+      }
+      lower = span.end;
+    }
+    this.emitTrailingListComments(range.end, lower, parts);
+    return parts;
+  }
+
+  typeMemberList(membersRange: Range, range: Span): DocId[] {
+    const parts: DocId[] = [];
+    let lower = range.start;
+    const count = membersRange.len;
+    for (let i: u32 = 0; i < count; i += 1) {
+      const m = this.tree.extraTypeMembers[(membersRange.start + i) as usize].clone();
+      const span = m.span.clone();
+      this.emitLeadingListComments(span.start, lower, parts);
+      parts.push(this.typeMember(m));
+      this.passOverCommentsBefore(span.end);
+      const hasNext = i + 1 < count;
+      const limit = hasNext
+        ? this.tree.extraTypeMembers[(membersRange.start + i + 1) as usize].span.start
+        : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      if (hasNext) {
+        parts.push(this.arena.text(";"));
+      } else {
+        parts.push(this.arena.ifBroken(";"));
+      }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      if (hasNext) {
+        parts.push(this.arena.line());
+      }
+      lower = span.end;
+    }
+    this.emitTrailingListComments(range.end, lower, parts);
+    return parts;
+  }
+
+  argumentsList(argsRange: Range, range: Span): DocId[] {
+    const parts: DocId[] = [];
+    let lower = range.start;
+    const count = argsRange.len;
+    for (let i: u32 = 0; i < count; i += 1) {
+      const a = this.tree.extraArgs[(argsRange.start + i) as usize].clone();
+      const span = this.tree.exprSpan(a.value);
+      this.emitLeadingListComments(span.start, lower, parts);
+      parts.push(this.argument(a));
+      this.passOverCommentsBefore(span.end);
+      const hasNext = i + 1 < count;
+      const limit = hasNext
+        ? this.tree.exprSpan(this.tree.extraArgs[(argsRange.start + i + 1) as usize].value).start
+        : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      if (hasNext) {
+        parts.push(this.arena.text(","));
+      } else {
+        parts.push(this.arena.ifBroken(","));
+      }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      if (hasNext) {
+        parts.push(this.arena.line());
+      }
+      lower = span.end;
+    }
+    this.emitTrailingListComments(range.end, lower, parts);
+    return parts;
+  }
+
+  propertyList(propsRange: Range, range: Span): DocId[] {
+    const parts: DocId[] = [];
+    let lower = range.start;
+    const count = propsRange.len;
+    for (let i: u32 = 0; i < count; i += 1) {
+      const p = this.tree.extraProps[(propsRange.start + i) as usize].clone();
+      const span = p.span.clone();
+      this.emitLeadingListComments(span.start, lower, parts);
+      parts.push(this.property(p));
+      this.passOverCommentsBefore(span.end);
+      const hasNext = i + 1 < count;
+      const limit = hasNext
+        ? this.tree.extraProps[(propsRange.start + i + 1) as usize].span.start
+        : range.end;
+      const inl = this.inlineComment(span.end, limit);
+      if (inl !== null) { parts.push(inl); }
+      if (hasNext) {
+        parts.push(this.arena.text(","));
+      } else {
+        parts.push(this.arena.ifBroken(","));
+      }
+      const tr = this.trailingComment(span.end, limit);
+      if (tr !== null) { parts.push(tr); }
+      if (hasNext) {
+        parts.push(this.arena.line());
+      }
+      lower = span.end;
+    }
+    this.emitTrailingListComments(range.end, lower, parts);
+    return parts;
+  }
+
+  // --- Statements ---
+
+  statement(id: StmtId): DocId {
+    const span = this.tree.stmtSpan(id);
+    const st = this.tree.stmt(id);
+    switch (st.kind) {
+      case StmtKind.Error:
+        return this.arena.text("");
+      case StmtKind.Empty:
+        return this.arena.text(";");
+      case StmtKind.Expr: {
+        const expr = this.statementExpr(st.a);
+        return this.arena.concat([expr, this.arena.text(";")]);
+      }
+      case StmtKind.Block: {
+        const stmts = this.readIds(st.a, st.b);
+        return this.block(stmts, makeSpan(span.start + 1, span.end - 1));
+      }
+      case StmtKind.Unsafe: {
+        const open = this.find(span.start, 123);
+        const stmts = this.readIds(st.a, st.b);
+        const blk = this.block(stmts, makeSpan(open + 1, span.end - 1));
+        return this.arena.concat([this.arena.text("unsafe "), blk]);
+      }
+      case StmtKind.Item: {
+        const it = this.tree.itemNode(st.a);
+        return this.item(it, span);
+      }
+      case StmtKind.If: {
+        const parts: DocId[] = [
+          this.arena.text("if "),
+          this.condition(st.a),
+          this.body(st.b),
+        ];
+        if (st.c !== NO_ID) {
+          if (this.tree.stmt(st.b).kind === StmtKind.Block) {
+            parts.push(this.arena.text(" else"));
+          } else {
+            parts.push(this.arena.hardLine());
+            parts.push(this.arena.text("else"));
+          }
+          if (this.tree.stmt(st.c).kind === StmtKind.If) {
+            parts.push(this.arena.text(" "));
+            parts.push(this.statement(st.c));
+          } else {
+            parts.push(this.body(st.c));
+          }
+        }
+        return this.arena.concat(parts);
+      }
+      case StmtKind.For: {
+        const clauses: DocId[] = [];
+        if (st.a !== NO_ID) {
+          const initSt = this.tree.stmt(st.a);
+          if (initSt.kind === StmtKind.Item) {
+            const it = this.tree.itemNode(initSt.a);
+            if (it.kind === ItemKind.Variable) {
+              clauses.push(this.variable(it.flags !== 0, { start: it.a, len: it.b }));
+            }
+          } else if (initSt.kind === StmtKind.Expr) {
+            clauses.push(this.expr(initSt.a));
+          }
+        }
+        clauses.push(this.arena.text(";"));
+        if (st.b !== NO_ID) {
+          clauses.push(this.arena.line());
+          clauses.push(this.expr(st.b));
+        }
+        clauses.push(this.arena.text(";"));
+        if (st.c !== NO_ID) {
+          clauses.push(this.arena.line());
+          clauses.push(this.expr(st.c));
+        }
+        const cls = this.arena.bracketed("(", clauses, ")", false);
+        return this.arena.concat([this.arena.text("for "), cls, this.body(st.d)]);
+      }
+      case StmtKind.ForOf: {
+        const isAwait = (st.flags & 2) !== 0;
+        const isLet = (st.flags & 1) !== 0;
+        return this.arena.concat([
+          this.arena.text(isAwait ? "for await (" : "for ("),
+          this.arena.text(variableWord(isLet)),
+          this.pattern(st.a),
+          this.arena.text(" of "),
+          this.expr(st.b),
+          this.arena.text(")"),
+          this.body(st.c),
+        ]);
+      }
+      case StmtKind.While: {
+        const cond = this.condition(st.a);
+        return this.arena.concat([this.arena.text("while "), cond, this.body(st.b)]);
+      }
+      case StmtKind.DoWhile: {
+        const b = this.statement(st.a);
+        const cond = this.condition(st.b);
+        return this.arena.concat([
+          this.arena.text("do "),
+          b,
+          this.arena.text(" while "),
+          cond,
+          this.arena.text(";"),
+        ]);
+      }
+      case StmtKind.Switch: {
+        const subjEnd = this.tree.exprSpan(st.a).end;
+        const subj = this.condition(st.a);
+        const open = this.find(subjEnd, 123);
+        const cases = this.caseLines({ start: st.b, len: st.c }, makeSpan(open + 1, span.end - 1));
+        return this.arena.concat([
+          this.arena.text("switch "),
+          subj,
+          this.arena.text(" "),
+          this.braces(cases),
+        ]);
+      }
+      case StmtKind.Return: {
+        if (st.a === NO_ID) {
+          return this.arena.text("return;");
+        }
+        const val = this.expr(st.a);
+        return this.arena.concat([this.arena.text("return "), val, this.arena.text(";")]);
+      }
+      case StmtKind.Break:
+        return this.arena.text("break;");
+      case StmtKind.Continue:
+        return this.arena.text("continue;");
+      case StmtKind.Import: {
+        const imp = this.tree.importNode(st.a);
+        return this.formatImport(imp);
+      }
+      case StmtKind.ExportList: {
+        const parts: DocId[] = [
+          this.arena.text("export "),
+          this.importNames({ start: st.a, len: st.b }),
+        ];
+        if (st.c !== NO_ID) {
+          parts.push(this.arena.text(" from "));
+          parts.push(this.symbol(st.c));
+        }
+        parts.push(this.arena.text(";"));
+        return this.arena.concat(parts);
+      }
+    }
+  }
+
+  readIds(start: u32, len: u32): u32[] {
+    const out: u32[] = [];
+    for (let i: u32 = 0; i < len; i += 1) {
+      out.push(this.tree.extraIds[(start + i) as usize]);
+    }
+    return out;
+  }
+
+  block(stmts: StmtId[], inside: Span): DocId {
+    const lines = this.stmtLines(stmts, inside);
+    return this.braces(lines);
+  }
+
+  body(id: StmtId): DocId {
+    const k = this.tree.stmt(id).kind;
+    if (k === StmtKind.Block) {
+      return this.arena.concat([this.arena.text(" "), this.statement(id)]);
+    }
+    if (k === StmtKind.Empty) {
+      return this.arena.text(";");
+    }
+    const st = this.statement(id);
+    return this.arena.group(this.arena.indent(this.arena.concat([this.arena.line(), st])));
+  }
+
+  formatCase(c: CaseNode): DocId {
+    const parts: DocId[] = [];
+    let lower = c.span.start;
+    if (c.test !== NO_ID) {
+      parts.push(this.arena.text("case "));
+      parts.push(this.expr(c.test));
+      parts.push(this.arena.text(":"));
+      lower = this.tree.exprSpan(c.test).end;
+    } else {
+      parts.push(this.arena.text("default:"));
+    }
+    const bodyIds = this.readIds(c.body.start, c.body.len);
+    if (
+      bodyIds.length === 1 &&
+      this.tree.stmt(bodyIds[0]).kind === StmtKind.Block &&
+      !this.commentBefore(this.tree.stmtSpan(bodyIds[0]).start)
+    ) {
+      parts.push(this.arena.text(" "));
+      parts.push(this.statement(bodyIds[0]));
+      return this.arena.concat(parts);
+    }
+    const lines = this.stmtLines(bodyIds, makeSpan(lower, c.span.end));
+    if (lines.length > 0) {
+      const inside: DocId[] = [this.arena.hardLine()];
+      for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+        inside.push(lines[i]);
+      }
+      parts.push(this.arena.indent(this.arena.concat(inside)));
+    }
+    return this.arena.concat(parts);
+  }
+
+  formatImport(imp: ImportNode): DocId {
+    const parts: DocId[] = [this.arena.text("import ")];
+    if (imp.namesKind === ImportNamesKind.Named) {
+      parts.push(this.importNames(imp.namesRange.clone()));
+    } else if (imp.namesKind === ImportNamesKind.Namespace) {
+      parts.push(this.arena.text("* as "));
+      parts.push(this.name(imp.singleName.clone()));
+    } else {
+      parts.push(this.name(imp.singleName.clone()));
+    }
+    parts.push(this.arena.text(" from "));
+    parts.push(this.symbol(imp.source));
+    if (imp.attrs.len > 0) {
+      const attrs: DocId[] = [];
+      for (let i: u32 = 0; i < imp.attrs.len; i += 1) {
+        const a = this.tree.extraImportAttrs[(imp.attrs.start + i) as usize].clone();
+        attrs.push(
+          this.arena.concat([
+            this.name(a.key),
+            this.arena.text(": "),
+            this.symbol(a.value),
+          ]),
+        );
+      }
+      parts.push(this.arena.text(" with "));
+      parts.push(this.arena.bracketed("{", this.arena.separated(attrs, ",", true), "}", true));
+    }
+    parts.push(this.arena.text(";"));
+    return this.arena.concat(parts);
+  }
+
+  importNames(namesRange: Range): DocId {
+    const items: DocId[] = [];
+    for (let i: u32 = 0; i < namesRange.len; i += 1) {
+      const n = this.tree.extraImportNames[(namesRange.start + i) as usize].clone();
+      const parts: DocId[] = [this.name(n.name)];
+      if (n.hasAlias) {
+        parts.push(this.arena.text(" as "));
+        parts.push(this.name(n.alias));
+      }
+      items.push(this.arena.concat(parts));
+    }
+    return this.arena.bracketed("{", this.arena.separated(items, ",", true), "}", true);
+  }
+
+  item(it: ItemNode, span: Span): DocId {
+    const parts: DocId[] = [];
+    let hasDeclStart = false;
+    let declStart: u32 = 0;
+    if (it.kind === ItemKind.Variable) {
+      if (it.b > 0) {
+        hasDeclStart = true;
+        declStart = this.tree.patternSpan(this.tree.extraDeclarators[it.a as usize].pattern).start;
+      }
+    } else if (it.kind === ItemKind.Function) {
+      const fn = this.tree.fnNode(it.a);
+      if (fn.hasName) {
+        hasDeclStart = true;
+        declStart = fn.name.span.start;
+      }
+    } else {
+      hasDeclStart = true;
+      declStart = it.name.span.start;
+    }
+
+    for (let i: u32 = 0; i < it.attributes.len; i += 1) {
+      const attr = this.tree.extraAttrs[(it.attributes.start + i) as usize].clone();
+      parts.push(this.arena.text("@"));
+      parts.push(this.name(attr.name.clone()));
+      let end = attr.name.span.end;
+      if (attr.args.len > 0) {
+        const last = this.tree.extraArgs[(attr.args.start + attr.args.len - 1) as usize].clone();
+        const open = this.find(end, 40);
+        const close = this.find(this.tree.exprSpan(last.value).end, 41);
+        parts.push(this.callArguments(attr.args, makeSpan(open + 1, close)));
+        end = close + 1;
+      }
+      const tr = this.trailingComment(end, span.end);
+      if (tr !== null) { parts.push(tr); }
+      parts.push(this.arena.hardLine());
+      let nextStart = end;
+      if (i + 1 < it.attributes.len) {
+        nextStart = this.tree.extraAttrs[(it.attributes.start + i + 1) as usize].name.span.start;
+      } else if (hasDeclStart) {
+        nextStart = declStart;
+      }
+      const cBefore = this.commentsBefore(nextStart);
+      for (let j: usize = 0; j < (cBefore.length as usize); j += 1) {
+        parts.push(cBefore[j]);
+      }
+    }
+
+    if (it.exported) {
+      parts.push(this.arena.text("export "));
+    }
+
+    switch (it.kind) {
+      case ItemKind.Variable: {
+        parts.push(this.variable(it.flags !== 0, { start: it.a, len: it.b }));
+        parts.push(this.arena.text(";"));
+        break;
+      }
+      case ItemKind.Function: {
+        const declared = it.flags !== 0;
+        const fn = this.tree.fnNode(it.a);
+        if (declared) {
+          parts.push(this.arena.text("declare "));
+        }
+        if (fn.isAsync) {
+          parts.push(this.arena.text("async "));
+        }
+        parts.push(this.arena.text("function "));
+        let lower = span.start;
+        if (fn.hasName) {
+          parts.push(this.name(fn.name.clone()));
+          lower = fn.name.span.end;
+        }
+        parts.push(this.functionRest(fn, lower));
+        if (declared) {
+          parts.push(this.arena.text(";"));
+        }
+        break;
+      }
+      case ItemKind.Class: {
+        parts.push(this.formatClass(it, span));
+        break;
+      }
+      case ItemKind.Interface: {
+        parts.push(this.arena.text("interface "));
+        parts.push(this.name(it.name.clone()));
+        const tpRange: Range = { start: it.a, len: it.b };
+        parts.push(this.typeParams(tpRange.clone()));
+        const tpEnd = this.typeParamsEnd(tpRange);
+        let headerEnd = tpEnd !== null ? tpEnd : it.name.span.end;
+        if (it.d > 0) {
+          const extIds = this.readIds(it.c, it.d);
+          parts.push(this.arena.text(" extends "));
+          parts.push(this.typeNames(extIds.clone()));
+          headerEnd = this.tree.typeSpan(extIds[(extIds.length as usize) - 1]).end;
+        }
+        const open = this.find(headerEnd, 123);
+        const members = this.interfaceMemberLines(
+          { start: it.e, len: it.f },
+          makeSpan(open + 1, span.end - 1),
+        );
+        parts.push(this.arena.text(" "));
+        parts.push(this.braces(members));
+        break;
+      }
+      case ItemKind.TypeAlias: {
+        parts.push(this.arena.text("type "));
+        parts.push(this.name(it.name.clone()));
+        parts.push(this.typeParams({ start: it.a, len: it.b }));
+        parts.push(this.aliasedType(it.c));
+        parts.push(this.arena.text(";"));
+        break;
+      }
+      case ItemKind.Enum: {
+        parts.push(this.arena.text("enum "));
+        parts.push(this.name(it.name.clone()));
+        let beforeOpen = it.name.span.end;
+        if (it.a !== NO_ID) {
+          parts.push(this.arena.text(": "));
+          parts.push(this.ty(it.a));
+          beforeOpen = this.tree.typeSpan(it.a).end;
+        }
+        parts.push(this.arena.text(" "));
+        const open = this.find(beforeOpen, 123);
+        const members = this.enumMemberLines(
+          { start: it.b, len: it.c },
+          makeSpan(open + 1, span.end - 1),
+        );
+        parts.push(this.braces(members));
+        break;
+      }
+    }
+    return this.arena.concat(parts);
+  }
+
+  variable(isLet: boolean, declRange: Range): DocId {
+    const items: DocId[] = [];
+    for (let i: u32 = 0; i < declRange.len; i += 1) {
+      const d = this.tree.extraDeclarators[(declRange.start + i) as usize].clone();
+      const parts: DocId[] = [this.pattern(d.pattern)];
+      if (d.ty !== NO_ID) {
+        parts.push(this.arena.text(": "));
+        parts.push(this.ty(d.ty));
+      }
+      if (d.init !== NO_ID) {
+        parts.push(this.arena.text(" ="));
+        parts.push(this.assigned(d.init));
+      }
+      items.push(this.arena.concat(parts));
+    }
+    const parts: DocId[] = [this.arena.text(variableWord(isLet))];
+    if (items.length > 0) {
+      parts.push(items[0]);
+    }
+    const rest: DocId[] = [];
+    for (let i: usize = 1; i < (items.length as usize); i += 1) {
+      rest.push(this.arena.text(","));
+      rest.push(this.arena.line());
+      rest.push(items[i]);
+    }
+    parts.push(this.arena.indent(this.arena.concat(rest)));
+    return this.arena.group(this.arena.concat(parts));
+  }
+
+  formatClass(it: ItemNode, span: Span): DocId {
+    const parts: DocId[] = [this.arena.text("class "), this.name(it.name.clone())];
+    const tpRange: Range = { start: it.a, len: it.b };
+    parts.push(this.typeParams(tpRange.clone()));
+    const tpEnd = this.typeParamsEnd(tpRange);
+    let headerEnd = tpEnd !== null ? tpEnd : it.name.span.end;
+    if (it.d > 0) {
+      const implIds = this.readIds(it.c, it.d);
+      parts.push(this.arena.text(" implements "));
+      parts.push(this.typeNames(implIds.clone()));
+      headerEnd = this.tree.typeSpan(implIds[(implIds.length as usize) - 1]).end;
+    }
+    const open = this.find(headerEnd, 123);
+    const members = this.classMemberLines(
+      { start: it.e, len: it.f },
+      makeSpan(open + 1, span.end - 1),
+    );
+    parts.push(this.arena.text(" "));
+    parts.push(this.braces(members));
+    return this.arena.concat(parts);
+  }
+
+  typeNames(types: TypeId[]): DocId {
+    const parts: DocId[] = [];
+    for (let i: usize = 0; i < (types.length as usize); i += 1) {
+      if (i > 0) {
+        parts.push(this.arena.text(", "));
+      }
+      parts.push(this.ty(types[i]));
+    }
+    return this.arena.concat(parts);
+  }
+
+  classMember(m: ClassMember): DocId {
+    if (m.kind === ClassMemberKind.Field) {
+      const parts: DocId[] = [this.arena.text(modifiersText(m.modifiers.clone()))];
+      parts.push(this.propertyName(m.name.clone()));
+      if (m.a !== NO_ID) {
+        parts.push(this.arena.text(": "));
+        parts.push(this.ty(m.a));
+      }
+      if (m.b !== NO_ID) {
+        parts.push(this.arena.text(" ="));
+        parts.push(this.assigned(m.b));
+      }
+      parts.push(this.arena.text(";"));
+      return this.arena.concat(parts);
+    }
+    const fn = this.tree.fnNode(m.a);
+    const parts: DocId[] = [this.arena.text(modifiersText(m.modifiers.clone()))];
+    if (fn.kind === FunctionKind.Getter) {
+      parts.push(this.arena.text("get "));
+    } else if (fn.kind === FunctionKind.Setter) {
+      parts.push(this.arena.text("set "));
+    } else if (fn.isAsync) {
+      parts.push(this.arena.text("async "));
+    }
+    const nameEnd = this.propertyNameEnd(m.name.clone());
+    const lower = nameEnd !== null ? nameEnd : m.span.start;
+    parts.push(this.propertyName(m.name));
+    parts.push(this.functionRest(fn, lower));
+    return this.arena.concat(parts);
+  }
+
+  enumMember(m: EnumMember): DocId {
+    const parts: DocId[] = [this.name(m.name)];
+    if (m.value !== NO_ID) {
+      parts.push(this.arena.text(" = "));
+      parts.push(this.expr(m.value));
+    }
+    parts.push(this.arena.text(","));
+    return this.arena.concat(parts);
+  }
+
+  // --- Functions & Patterns ---
+
+  functionRest(fn: FunctionNode, lowerIn: u32): DocId {
+    const parts: DocId[] = [this.typeParams(fn.typeParams.clone())];
+    const tpEnd = this.typeParamsEnd(fn.typeParams.clone());
+    const lower = tpEnd !== null ? tpEnd : lowerIn;
+    const recv: Param[] = [];
+    if (fn.hasReceiver) {
+      recv.push(this.tree.extraParams[fn.receiverIndex as usize].clone());
+    }
+    const ps = this.readParams(fn.params.clone());
+    parts.push(this.paramsAfter(recv, ps, lower));
+    if (fn.hasResult) {
+      parts.push(this.arena.text(": "));
+      parts.push(this.resultType(fn.resultIsRef, fn.resultType, false));
+    }
+    if (fn.bodyKind === FunctionBodyKind.Block) {
+      parts.push(this.arena.text(" "));
+      parts.push(this.statement(fn.bodyId));
+    }
+    return this.arena.concat(parts);
+  }
+
+  functionExpression(fn: FunctionNode, start: u32): DocId {
+    const afterAsync = fn.isAsync ? start + 5 : start;
+    if (fn.kind === FunctionKind.Arrow) {
+      return this.arrow(fn, afterAsync);
+    }
+    const parts: DocId[] = [];
+    if (fn.isAsync) {
+      parts.push(this.arena.text("async "));
+    }
+    parts.push(this.arena.text("function "));
+    let lower = afterAsync;
+    if (fn.hasName) {
+      parts.push(this.name(fn.name.clone()));
+      lower = fn.name.span.end;
+    }
+    parts.push(this.functionRest(fn, lower));
+    return this.arena.concat(parts);
+  }
+
+  arrow(fn: FunctionNode, lowerIn: u32): DocId {
+    const parts: DocId[] = [];
+    if (fn.isAsync) {
+      parts.push(this.arena.text("async "));
+    }
+    parts.push(this.typeParams(fn.typeParams.clone()));
+    const tpEnd = this.typeParamsEnd(fn.typeParams.clone());
+    const lower = tpEnd !== null ? tpEnd : lowerIn;
+    parts.push(this.arrowParams(fn.params.clone(), lower));
+    if (fn.hasResult) {
+      parts.push(this.arena.text(": "));
+      parts.push(this.resultType(fn.resultIsRef, fn.resultType, false));
+    }
+    parts.push(this.arena.text(" =>"));
+    if (fn.bodyKind === FunctionBodyKind.Block) {
+      parts.push(this.arena.text(" "));
+      parts.push(this.statement(fn.bodyId));
+    } else if (fn.bodyKind === FunctionBodyKind.Expr) {
+      parts.push(this.arrowBody(fn.bodyId));
+    }
+    return this.arena.concat(parts);
+  }
+
+  arrowParams(paramsRange: Range, lower: u32): DocId {
+    if (paramsRange.len === 1) {
+      const p = this.tree.extraParams[paramsRange.start as usize].clone();
+      if (this.find(lower, 40) > this.tree.patternSpan(p.pattern).start) {
+        const pd = this.param(p);
+        return this.arena.concat([this.arena.text("("), pd, this.arena.text(")")]);
+      }
+    }
+    return this.paramsAfter([], this.readParams(paramsRange), lower);
+  }
+
+  arrowBody(body: ExprId): DocId {
+    if (this.startsWithBrace(body)) {
+      const b = this.inBrackets(body);
+      return this.arena.concat([this.arena.text(" "), b]);
+    }
+    const staysOnLine = this.breaksInside(body);
+    const b = this.expr(body);
+    if (staysOnLine) {
+      return this.arena.concat([this.arena.text(" "), b]);
+    }
+    return this.arena.group(this.arena.indent(this.arena.concat([this.arena.line(), b])));
+  }
+
+  readParams(r: Range): Param[] {
+    const out: Param[] = [];
+    for (let i: u32 = 0; i < r.len; i += 1) {
+      out.push(this.tree.extraParams[(r.start + i) as usize].clone());
+    }
+    return out;
+  }
+
+  paramsAfter(receiver: Param[], params: Param[], lower: u32): DocId {
+    const open = this.find(lower, 40);
+    let lastEnd = open + 1;
+    if (params.length > 0) {
+      lastEnd = this.paramSpan(params[(params.length as usize) - 1].clone()).end;
+    } else if (receiver.length > 0) {
+      lastEnd = this.paramSpan(receiver[(receiver.length as usize) - 1].clone()).end;
+    }
+    const close = this.find(lastEnd, 41);
+    const firstStart = params.length > 0 ? this.paramSpan(params[0].clone()).start : close;
+    const afterReceiver = receiver.length > 0
+      ? this.paramSpan(receiver[(receiver.length as usize) - 1].clone()).end
+      : open + 1;
+    const inside = this.paramList(receiver.clone(), makeSpan(open + 1, firstStart), params.length === 0);
+    if (receiver.length > 0 && params.length > 0) {
+      inside.push(this.arena.text(","));
+      inside.push(this.arena.line());
+    }
+    const rest = this.paramList(params, makeSpan(afterReceiver, close), true);
+    for (let i: usize = 0; i < (rest.length as usize); i += 1) {
+      inside.push(rest[i]);
+    }
+    return this.arena.bracketed("(", inside, ")", false);
+  }
+
+  paramSpan(p: Param): Span {
+    const pat = this.tree.patternSpan(p.pattern);
+    let end = pat.end;
+    if (p.ty !== NO_ID) {
+      const te = this.tree.typeSpan(p.ty).end;
+      if (te > end) { end = te; }
+    }
+    if (p.defaultExpr !== NO_ID) {
+      const de = this.tree.exprSpan(p.defaultExpr).end;
+      if (de > end) { end = de; }
+    }
+    return makeSpan(pat.start, end);
+  }
+
+  param(p: Param): DocId {
+    const parts: DocId[] = [this.arena.text(modifiersText(p.modifiers.clone()))];
+    if (p.mode === ParamMode.Mut) {
+      parts.push(this.arena.text("mut "));
+    } else if (p.mode === ParamMode.Own) {
+      parts.push(this.arena.text("own "));
+    }
+    if (p.rest) {
+      parts.push(this.arena.text("..."));
+    }
+    parts.push(this.pattern(p.pattern));
+    if (p.ty !== NO_ID) {
+      parts.push(this.arena.text(": "));
+      parts.push(this.ty(p.ty));
+    }
+    if (p.defaultExpr !== NO_ID) {
+      parts.push(this.arena.text(" = "));
+      parts.push(this.expr(p.defaultExpr));
+    }
+    return this.arena.concat(parts);
+  }
+
+  pattern(id: PatternId): DocId {
+    const pat = this.tree.pattern(id);
+    switch (pat.kind) {
+      case PatternKind.Error:
+        return this.arena.text("");
+      case PatternKind.Name:
+        return this.name(this.tree.extraNames[pat.a as usize].clone());
+      case PatternKind.This:
+        return this.arena.text("this");
+      case PatternKind.Object: {
+        const items: DocId[] = [];
+        for (let i: u32 = 0; i < pat.b; i += 1) {
+          const f = this.tree.extraObjPatFields[(pat.a + i) as usize].clone();
+          const parts: DocId[] = [this.name(f.key)];
+          if (f.value !== NO_ID) {
+            parts.push(this.arena.text(": "));
+            parts.push(this.pattern(f.value));
+          }
+          if (f.defaultExpr !== NO_ID) {
+            parts.push(this.arena.text(" = "));
+            parts.push(this.expr(f.defaultExpr));
+          }
+          items.push(this.arena.concat(parts));
+        }
+        if (pat.c !== NO_ID) {
+          items.push(
+            this.arena.concat([
+              this.arena.text("..."),
+              this.name(this.tree.extraNames[pat.c as usize].clone()),
+            ]),
+          );
+        }
+        return this.arena.bracketed("{", this.arena.separated(items, ",", true), "}", true);
+      }
+      case PatternKind.Array: {
+        const parts: DocId[] = [];
+        const hasRest = pat.c !== NO_ID;
+        const count = pat.b + (hasRest ? 1 : 0);
+        for (let i: u32 = 0; i < pat.b; i += 1) {
+          const el = this.tree.extraArrPatElems[(pat.a + i) as usize].clone();
+          if (el.present) {
+            parts.push(this.pattern(el.pattern));
+            if (el.defaultExpr !== NO_ID) {
+              parts.push(this.arena.text(" = "));
+              parts.push(this.expr(el.defaultExpr));
+            }
+          }
+          if (i + 1 < count) {
+            parts.push(this.arena.text(","));
+            parts.push(this.arena.line());
+          } else if (!el.present) {
+            parts.push(this.arena.text(","));
+          } else {
+            parts.push(this.arena.ifBroken(","));
+          }
+        }
+        if (hasRest) {
+          parts.push(this.arena.text("..."));
+          parts.push(this.pattern(pat.c));
+          parts.push(this.arena.ifBroken(","));
+        }
+        return this.arena.bracketed("[", parts, "]", false);
+      }
+    }
+  }
+
+  // --- Types ---
+
+  ty(id: TypeId): DocId {
+    return this.typeAt(id, LEVEL_UNION, false);
+  }
+
+  typeAfterAs(id: TypeId): DocId {
+    return this.typeAt(id, LEVEL_UNION, true);
+  }
+
+  resultType(isRef: boolean, tyId: TypeId, afterAs: boolean): DocId {
+    const t = this.typeAt(tyId, LEVEL_UNION, afterAs);
+    if (isRef) {
+      return this.arena.concat([this.arena.text("ref "), t]);
+    }
+    return t;
+  }
+
+  typeAt(id: TypeId, level: u8, afterAs: boolean): DocId {
+    const t = this.tree.ty(id);
+    let ownLevel = LEVEL_PRIMARY_TYPE;
+    if (t.kind === TypeKind.Union) {
+      ownLevel = LEVEL_UNION;
+    } else if (t.kind === TypeKind.Function) {
+      ownLevel = LEVEL_FUNCTION;
+    } else if (
+      t.kind === TypeKind.Optional ||
+      t.kind === TypeKind.Array ||
+      t.kind === TypeKind.FixedArray
+    ) {
+      ownLevel = LEVEL_POSTFIX_TYPE;
+    }
+    if (ownLevel < level || (afterAs && t.kind === TypeKind.Optional)) {
+      const inner = this.typeAt(id, LEVEL_UNION, false);
+      return this.arena.concat([this.arena.text("("), inner, this.arena.text(")")]);
+    }
+    switch (t.kind) {
+      case TypeKind.Error:
+        return this.arena.text("");
+      case TypeKind.Name: {
+        const segs: string[] = [];
+        for (let i: u32 = 0; i < t.b; i += 1) {
+          segs.push(this.tree.text(this.tree.extraNames[(t.a + i) as usize].symbol));
+        }
+        const nameDoc = this.arena.text(segs.join("."));
+        if (t.d === 0) {
+          return nameDoc;
+        }
+        return this.arena.concat([nameDoc, this.typeArgs({ start: t.c, len: t.d })]);
+      }
+      case TypeKind.Null:
+        return this.arena.text("null");
+      case TypeKind.Bool:
+        return this.arena.text(t.flags !== 0 ? "true" : "false");
+      case TypeKind.Number:
+      case TypeKind.String:
+        return this.symbol(t.a);
+      case TypeKind.Object: {
+        const span = this.tree.typeSpan(id);
+        const inside = makeSpan(span.start + 1, span.end - 1);
+        let expanded = false;
+        if (t.b > 0) {
+          const firstSpan = this.tree.extraTypeMembers[t.a as usize].span.clone();
+          expanded = this.lineOf(span.start) !== this.lineOf(firstSpan.start);
+        }
+        const parts = this.typeMemberList({ start: t.a, len: t.b }, inside);
+        if (expanded) {
+          parts.push(this.arena.breakParent());
+        }
+        return this.arena.bracketed("{", parts, "}", true);
+      }
+      case TypeKind.Tuple: {
+        const items: DocId[] = [];
+        for (let i: u32 = 0; i < t.b; i += 1) {
+          items.push(this.ty(this.tree.extraIds[(t.a + i) as usize]));
+        }
+        return this.arena.bracketed("[", this.arena.separated(items, ",", true), "]", false);
+      }
+      case TypeKind.Array: {
+        const el = this.typeAt(t.a, LEVEL_POSTFIX_TYPE, afterAs);
+        return this.arena.concat([el, this.arena.text("[]")]);
+      }
+      case TypeKind.FixedArray: {
+        const el = this.typeAt(t.a, LEVEL_POSTFIX_TYPE, afterAs);
+        const lenDoc = t.flags === 0
+          ? this.symbol(t.b)
+          : this.name(this.tree.extraNames[t.b as usize].clone());
+        return this.arena.concat([el, this.arena.text("["), lenDoc, this.arena.text("]")]);
+      }
+      case TypeKind.Optional: {
+        const inner = this.typeAt(t.a, LEVEL_POSTFIX_TYPE, false);
+        return this.arena.concat([inner, this.arena.text("?")]);
+      }
+      case TypeKind.Union: {
+        const members = this.unionMembers({ start: t.a, len: t.b }, afterAs);
+        const parts: DocId[] = [];
+        if (members.length > 0) {
+          parts.push(members[0]);
+        }
+        const rest: DocId[] = [];
+        for (let i: usize = 1; i < (members.length as usize); i += 1) {
+          rest.push(this.arena.line());
+          rest.push(this.arena.text("| "));
+          rest.push(members[i]);
+        }
+        parts.push(this.arena.indent(this.arena.concat(rest)));
+        return this.arena.group(this.arena.concat(parts));
+      }
+      case TypeKind.Function: {
+        const modeVal = t.flags & 7;
+        let modeText = "";
+        if (modeVal === (ParamMode.Mut as u8)) {
+          modeText = "mut ";
+        } else if (modeVal === (ParamMode.Own as u8)) {
+          modeText = "own ";
+        }
+        const isRef = (t.flags & 8) !== 0;
+        const ps = this.paramsAfter(
+          [],
+          this.readParams({ start: t.a, len: t.b }),
+          this.tree.typeSpan(id).start,
+        );
+        const res = this.resultType(isRef, t.c, afterAs);
+        return this.arena.concat([this.arena.text(modeText), ps, this.arena.text(" => "), res]);
+      }
+    }
+  }
+
+  unionMembers(r: Range, afterAs: boolean): DocId[] {
+    const out: DocId[] = [];
+    for (let i: u32 = 0; i < r.len; i += 1) {
+      out.push(this.typeAt(this.tree.extraIds[(r.start + i) as usize], LEVEL_POSTFIX_TYPE, afterAs));
+    }
+    return out;
+  }
+
+  aliasedType(id: TypeId): DocId {
+    const t = this.tree.ty(id);
+    if (t.kind !== TypeKind.Union) {
+      return this.arena.concat([this.arena.text(" = "), this.ty(id)]);
+    }
+    const members = this.unionMembers({ start: t.a, len: t.b }, false);
+    const parts: DocId[] = [this.arena.line(), this.arena.ifBroken("| ")];
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      if (i > 0) {
+        parts.push(this.arena.line());
+        parts.push(this.arena.text("| "));
+      }
+      parts.push(members[i]);
+    }
+    return this.arena.concat([
+      this.arena.text(" ="),
+      this.arena.group(this.arena.indent(this.arena.concat(parts))),
+    ]);
+  }
+
+  typeArgs(r: Range): DocId {
+    const items: DocId[] = [];
+    for (let i: u32 = 0; i < r.len; i += 1) {
+      items.push(this.ty(this.tree.extraIds[(r.start + i) as usize]));
+    }
+    return this.arena.bracketed("<", this.arena.separated(items, ",", true), ">", false);
+  }
+
+  typeParams(r: Range): DocId {
+    if (r.len === 0) {
+      return this.arena.text("");
+    }
+    const items: DocId[] = [];
+    for (let i: u32 = 0; i < r.len; i += 1) {
+      const tp = this.tree.extraTypeParams[(r.start + i) as usize].clone();
+      const parts: DocId[] = [this.name(tp.name)];
+      if (tp.constraint !== NO_ID) {
+        parts.push(this.arena.text(" extends "));
+        parts.push(this.ty(tp.constraint));
+      }
+      if (tp.defaultType !== NO_ID) {
+        parts.push(this.arena.text(" = "));
+        parts.push(this.ty(tp.defaultType));
+      }
+      items.push(this.arena.concat(parts));
+    }
+    return this.arena.bracketed("<", this.arena.separated(items, ",", true), ">", false);
+  }
+
+  typeParamsEnd(r: Range): u32? {
+    if (r.len === 0) {
+      return null;
+    }
+    const last = this.tree.extraTypeParams[(r.start + r.len - 1) as usize].clone();
+    let end = last.name.span.end;
+    if (last.constraint !== NO_ID) {
+      const ce = this.tree.typeSpan(last.constraint).end;
+      if (ce > end) { end = ce; }
+    }
+    if (last.defaultType !== NO_ID) {
+      const de = this.tree.typeSpan(last.defaultType).end;
+      if (de > end) { end = de; }
+    }
+    return end;
+  }
+
+  typeMember(m: TypeMember): DocId {
+    if (m.kind === TypeMemberKind.Field) {
+      const ro = m.readonly ? "readonly " : "";
+      const n = this.propertyName(m.name);
+      const t = this.ty(m.id);
+      return this.arena.concat([this.arena.text(ro), n, this.arena.text(": "), t]);
+    }
+    const nameEnd = this.propertyNameEnd(m.name.clone());
+    const lower = nameEnd !== null ? nameEnd : m.span.start;
+    const n = this.propertyName(m.name);
+    const rest = this.functionRest(this.tree.fnNode(m.id), lower);
+    return this.arena.concat([n, rest]);
+  }
+
+  propertyName(n: PropertyName): DocId {
+    if (n.kind === PropertyNameKind.Name) {
+      return this.symbol(n.id);
+    }
+    if (n.kind === PropertyNameKind.String || n.kind === PropertyNameKind.Number) {
+      return this.symbol(n.id);
+    }
+    const e = this.expr(n.id);
+    return this.arena.concat([this.arena.text("["), e, this.arena.text("]")]);
+  }
+
+  propertyNameEnd(n: PropertyName): u32? {
+    if (n.kind === PropertyNameKind.Name) {
+      return n.span.end;
+    }
+    if (n.kind === PropertyNameKind.Computed) {
+      return this.tree.exprSpan(n.id).end;
+    }
+    return null;
+  }
+
+  // --- Expressions ---
+
+  expr(id: ExprId): DocId {
+    return this.exprAt(id, LEVEL_ASSIGNMENT);
+  }
+
+  exprAt(id: ExprId, level: u8): DocId {
+    if (this.level(id) < level) {
+      return this.inBrackets(id);
+    }
+    return this.exprBare(id);
+  }
+
+  inBrackets(id: ExprId): DocId {
+    const inner = this.exprBare(id);
+    this.endsWithType = false;
+    return this.arena.concat([this.arena.text("("), inner, this.arena.text(")")]);
+  }
+
+  level(id: ExprId): u8 {
+    const e = this.tree.expr(id);
+    switch (e.kind) {
+      case ExprKind.Assign:
+        return LEVEL_ASSIGNMENT;
+      case ExprKind.Function:
+        return this.tree.fnNode(e.a).kind === FunctionKind.Arrow ? LEVEL_ASSIGNMENT : LEVEL_PRIMARY;
+      case ExprKind.Catch: {
+        if (e.op === (CatchKind.Arrow as u8)) {
+          if (this.tree.fnNode(e.b).bodyKind === FunctionBodyKind.Expr) {
+            return LEVEL_ASSIGNMENT;
+          }
+        }
+        return LEVEL_CATCH;
+      }
+      case ExprKind.Conditional:
+        return LEVEL_CONDITIONAL;
+      case ExprKind.Binary:
+        return binaryLevel(binaryOpFromU8(e.op));
+      case ExprKind.As:
+        return LEVEL_AS;
+      case ExprKind.Unary:
+        return LEVEL_UNARY;
+      case ExprKind.Postfix:
+        return e.op === (PostfixOp.NonNull as u8) ? LEVEL_CALL : LEVEL_POSTFIX;
+      case ExprKind.Member:
+      case ExprKind.Index:
+      case ExprKind.Call:
+      case ExprKind.New:
+        return LEVEL_CALL;
+      default:
+        return LEVEL_PRIMARY;
+    }
+  }
+
+  leftmost(startId: ExprId): ExprId {
+    let id = startId;
+    while (true) {
+      const e = this.tree.expr(id);
+      switch (e.kind) {
+        case ExprKind.Binary:
+        case ExprKind.Assign:
+        case ExprKind.Conditional:
+        case ExprKind.As:
+        case ExprKind.Catch:
+        case ExprKind.Member:
+        case ExprKind.Index:
+        case ExprKind.Call:
+        case ExprKind.Postfix:
+          id = e.a;
+          break;
+        default:
+          return id;
+      }
+    }
+  }
+
+  startsWithBrace(id: ExprId): boolean {
+    return this.tree.expr(this.leftmost(id)).kind === ExprKind.Object;
+  }
+
+  statementExpr(id: ExprId): DocId {
+    const lm = this.tree.expr(this.leftmost(id));
+    const readAsStmt =
+      lm.kind === ExprKind.Object ||
+      (lm.kind === ExprKind.Function && this.tree.fnNode(lm.a).kind !== FunctionKind.Arrow);
+    if (readAsStmt) {
+      return this.inBrackets(id);
+    }
+    return this.expr(id);
+  }
+
+  assigned(id: ExprId): DocId {
+    if (this.tree.expr(id).kind === ExprKind.Binary) {
+      const v = this.binary(id, false);
+      return this.arena.group(this.arena.indent(this.arena.concat([this.arena.line(), v])));
+    }
+    return this.arena.concat([this.arena.text(" "), this.expr(id)]);
+  }
+
+  condition(id: ExprId): DocId {
+    const inner = this.tree.expr(id).kind === ExprKind.Binary ? this.binary(id, false) : this.expr(id);
+    return this.arena.bracketed("(", [inner], ")", false);
+  }
+
+  exprBare(id: ExprId): DocId {
+    const span = this.tree.exprSpan(id);
+    const e = this.tree.expr(id);
+    let doc: DocId = this.arena.text("");
+    switch (e.kind) {
+      case ExprKind.Error:
+        doc = this.arena.text("");
+        break;
+      case ExprKind.Name:
+      case ExprKind.Number:
+      case ExprKind.String:
+        doc = this.symbol(e.a);
+        break;
+      case ExprKind.This:
+        doc = this.arena.text("this");
+        break;
+      case ExprKind.Null:
+        doc = this.arena.text("null");
+        break;
+      case ExprKind.Bool:
+        doc = this.arena.text(e.flags !== 0 ? "true" : "false");
+        break;
+      case ExprKind.Template:
+        this.skipCommentsIn(span.clone());
+        doc = this.arena.text(this.source.slice(span));
+        break;
+      case ExprKind.Array: {
+        const inside = this.argumentsList({ start: e.a, len: e.b }, makeSpan(span.start + 1, span.end - 1));
+        doc = this.arena.bracketed("[", inside, "]", false);
+        break;
+      }
+      case ExprKind.Object:
+        doc = this.objectExpr({ start: e.a, len: e.b }, span);
+        break;
+      case ExprKind.Function:
+        doc = this.functionExpression(this.tree.fnNode(e.a), span.start);
+        break;
+      case ExprKind.Unary:
+        doc = this.unary(unaryOpFromU8(e.op), e.a);
+        break;
+      case ExprKind.Member:
+      case ExprKind.Index:
+      case ExprKind.Call:
+        doc = this.chain(id);
+        break;
+      case ExprKind.Postfix: {
+        if (e.op === (PostfixOp.NonNull as u8)) {
+          doc = this.chain(id);
+        } else {
+          const operand = this.exprAt(e.a, LEVEL_CALL);
+          const opText = e.op === (PostfixOp.Increment as u8) ? "++" : "--";
+          doc = this.arena.concat([operand, this.arena.text(opText)]);
+        }
+        break;
+      }
+      case ExprKind.Binary:
+        doc = this.binary(id, true);
+        break;
+      case ExprKind.Assign: {
+        const opStr = e.flags === 0 ? " =" : ` ${binaryOpText(binaryOpFromU8(e.op))}=`;
+        const target = this.exprAt(e.a, LEVEL_CONDITIONAL + 1);
+        const value = this.assigned(e.b);
+        doc = this.arena.concat([target, this.arena.text(opStr), value]);
+        break;
+      }
+      case ExprKind.Conditional: {
+        const cond = this.exprAt(e.a, LEVEL_CONDITIONAL + 1);
+        const thenB = this.expr(e.b);
+        const elseB = this.expr(e.c);
+        const branches: DocId[] = [
+          this.arena.line(),
+          this.arena.text("? "),
+          thenB,
+          this.arena.line(),
+          this.arena.text(": "),
+          elseB,
+        ];
+        doc = this.arena.group(
+          this.arena.concat([cond, this.arena.indent(this.arena.concat(branches))]),
+        );
+        break;
+      }
+      case ExprKind.As: {
+        const lvl = this.tree.expr(e.a).kind === ExprKind.As ? LEVEL_AS : LEVEL_CATCH;
+        const val = this.exprAt(e.a, lvl);
+        const t = this.typeAfterAs(e.b);
+        doc = this.arena.concat([val, this.arena.text(" as "), t]);
+        break;
+      }
+      case ExprKind.Catch:
+        doc = this.catchExpr(e.a, e.op, e.b, e.c);
+        break;
+      case ExprKind.New: {
+        const parts: DocId[] = [this.arena.text("new "), this.newCallee(e.a)];
+        let lower = this.tree.exprSpan(e.a).end;
+        if (e.c > 0) {
+          parts.push(this.typeArgs({ start: e.b, len: e.c }));
+          lower = this.tree.typeSpan(this.tree.extraIds[(e.b + e.c - 1) as usize]).end;
+        }
+        const open = this.find(lower, 40);
+        if (open < span.end) {
+          parts.push(this.callArguments({ start: e.d, len: e.e }, makeSpan(open + 1, span.end - 1)));
+        } else {
+          parts.push(this.arena.text("()"));
+        }
+        doc = this.arena.concat(parts);
+        break;
+      }
+    }
+
+    let endsWithLast = false;
+    if (
+      e.kind === ExprKind.Binary ||
+      e.kind === ExprKind.Assign ||
+      e.kind === ExprKind.Conditional ||
+      e.kind === ExprKind.Unary ||
+      (e.kind === ExprKind.Catch && e.op === (CatchKind.Fallback as u8))
+    ) {
+      endsWithLast = true;
+    } else if (e.kind === ExprKind.Function) {
+      const fn = this.tree.fnNode(e.a);
+      endsWithLast = fn.kind === FunctionKind.Arrow && fn.bodyKind === FunctionBodyKind.Expr;
+    } else if (e.kind === ExprKind.Catch && e.op === (CatchKind.Arrow as u8)) {
+      const fn = this.tree.fnNode(e.b);
+      endsWithLast = fn.kind === FunctionKind.Arrow && fn.bodyKind === FunctionBodyKind.Expr;
+    }
+    if (e.kind === ExprKind.As) {
+      this.endsWithType = true;
+    } else if (!endsWithLast) {
+      this.endsWithType = false;
+    }
+    return doc;
+  }
+
+  binary(id: ExprId, indented: boolean): DocId {
+    const rights: BinaryRight[] = [];
+    let first = id;
+    let hasTop = false;
+    let top = BinaryOp.Add;
+    while (true) {
+      const e = this.tree.expr(first);
+      if (e.kind !== ExprKind.Binary) {
+        break;
+      }
+      const op = binaryOpFromU8(e.op);
+      if (hasTop && !(chains(top) && binaryPrecedence(op) === binaryPrecedence(top))) {
+        break;
+      }
+      if (!hasTop) {
+        hasTop = true;
+        top = op;
+      }
+      rights.push({ op, right: e.b });
+      first = e.a;
+    }
+    if (!hasTop) {
+      return this.exprBare(id);
+    }
+    const lvl = binaryLevel(top);
+    let leftLevel = lvl + 1;
+    let rightLevel = lvl + 1;
+    if (top === BinaryOp.Power) {
+      leftLevel = lvl + 1;
+      rightLevel = lvl;
+    } else if (chains(top)) {
+      leftLevel = lvl;
+      rightLevel = lvl + 1;
+    }
+    const unaryBase = top === BinaryOp.Power && this.tree.expr(first).kind === ExprKind.Unary;
+    const firstIsAndInOr =
+      top === BinaryOp.Or &&
+      this.tree.expr(first).kind === ExprKind.Binary &&
+      this.tree.expr(first).op === (BinaryOp.And as u8);
+    let operand = unaryBase || firstIsAndInOr
+      ? this.inBrackets(first)
+      : this.exprAt(first, leftLevel);
+
+    let hasHead = false;
+    let headDoc: DocId = 0;
+    const tail: DocId[] = [];
+    let idx = rights.length as usize;
+    while (idx > 0) {
+      idx -= 1;
+      const item = rights[idx];
+      if (this.endsWithType && (item.op === BinaryOp.BitOr || item.op === BinaryOp.Less)) {
+        operand = this.arena.concat([this.arena.text("("), operand, this.arena.text(")")]);
+      }
+      if (!hasHead) {
+        hasHead = true;
+        headDoc = operand;
+      } else {
+        tail.push(operand);
+      }
+      tail.push(this.arena.text(` ${binaryOpText(item.op)}`));
+      tail.push(this.arena.line());
+      const rightIsAndInOr =
+        top === BinaryOp.Or &&
+        this.tree.expr(item.right).kind === ExprKind.Binary &&
+        this.tree.expr(item.right).op === (BinaryOp.And as u8);
+      operand = rightIsAndInOr ? this.inBrackets(item.right) : this.exprAt(item.right, rightLevel);
+    }
+    tail.push(operand);
+    let tailDoc = this.arena.concat(tail);
+    if (indented) {
+      tailDoc = this.arena.indent(tailDoc);
+    }
+    if (hasHead) {
+      return this.arena.group(this.arena.concat([headDoc, tailDoc]));
+    }
+    return this.arena.group(tailDoc);
+  }
+
+  unary(op: UnaryOp, operandId: ExprId): DocId {
+    let text = "";
+    switch (op) {
+      case UnaryOp.Not: text = "!"; break;
+      case UnaryOp.Negate: text = "-"; break;
+      case UnaryOp.Plus: text = "+"; break;
+      case UnaryOp.BitNot: text = "~"; break;
+      case UnaryOp.Typeof: text = "typeof "; break;
+      case UnaryOp.Increment: text = "++"; break;
+      case UnaryOp.Decrement: text = "--"; break;
+      case UnaryOp.Await: text = "await "; break;
+      case UnaryOp.Try: text = "try "; break;
+      case UnaryOp.Unsafe: text = "unsafe "; break;
+      case UnaryOp.Mut: text = "mut "; break;
+    }
+    const inner = this.tree.expr(operandId);
+    let runsTogether = false;
+    if (
+      op === UnaryOp.Negate &&
+      inner.kind === ExprKind.Unary &&
+      (inner.op === (UnaryOp.Negate as u8) || inner.op === (UnaryOp.Decrement as u8))
+    ) {
+      runsTogether = true;
+    } else if (
+      op === UnaryOp.Plus &&
+      inner.kind === ExprKind.Unary &&
+      (inner.op === (UnaryOp.Plus as u8) || inner.op === (UnaryOp.Increment as u8))
+    ) {
+      runsTogether = true;
+    } else if (op === UnaryOp.Unsafe) {
+      runsTogether = this.startsWithBrace(operandId);
+    }
+    const operand = runsTogether ? this.inBrackets(operandId) : this.exprAt(operandId, LEVEL_UNARY);
+    return this.arena.concat([this.arena.text(text), operand]);
+  }
+
+  catchExpr(callId: ExprId, kindByte: u8, target: u32, bindIdx: u32): DocId {
+    const parts: DocId[] = [this.exprAt(callId, LEVEL_CATCH), this.arena.text(" catch ")];
+    if (kindByte === (CatchKind.Fallback as u8)) {
+      if (this.startsWithBrace(target)) {
+        parts.push(this.inBrackets(target));
+      } else {
+        parts.push(this.exprAt(target, LEVEL_UNARY));
+      }
+    } else if (kindByte === (CatchKind.Block as u8)) {
+      if (bindIdx !== NO_ID) {
+        parts.push(this.arena.text("("));
+        parts.push(this.name(this.tree.extraNames[bindIdx as usize].clone()));
+        parts.push(this.arena.text(") "));
+      }
+      parts.push(this.statement(target));
+    } else {
+      parts.push(this.arrow(this.tree.fnNode(target), this.tree.exprSpan(callId).end));
+    }
+    return this.arena.concat(parts);
+  }
+
+  newCallee(id: ExprId): DocId {
+    const e = this.tree.expr(id);
+    if (e.kind === ExprKind.Name || e.kind === ExprKind.This) {
+      return this.exprBare(id);
+    }
+    if (e.kind === ExprKind.Member && e.flags === 0) {
+      const obj = this.newCallee(e.a);
+      return this.arena.concat([
+        obj,
+        this.arena.text("."),
+        this.name(this.tree.extraNames[e.b as usize].clone()),
+      ]);
+    }
+    return this.inBrackets(id);
+  }
+
+  chain(id: ExprId): DocId {
+    const nodes: ExprId[] = [];
+    let base = id;
+    while (true) {
+      const e = this.tree.expr(base);
+      if (
+        e.kind === ExprKind.Member ||
+        e.kind === ExprKind.Index ||
+        e.kind === ExprKind.Call ||
+        (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8))
+      ) {
+        nodes.push(base);
+        base = e.a;
+      } else {
+        break;
+      }
+    }
+
+    const head: DocId[] = [this.exprAt(base, LEVEL_CALL)];
+    const links: ChainLink[] = [];
+    let idx = nodes.length as usize;
+    while (idx > 0) {
+      idx -= 1;
+      const part = this.chainPart(nodes[idx]);
+      if (part.startsAtMember) {
+        links.push({ startsAtMember: true, hasCall: false, parts: [part.doc] });
+      } else if (links.length > 0) {
+        const last = (links.length as usize) - 1;
+        if (part.isCall) {
+          links[last].hasCall = true;
+        }
+        links[last].parts.push(part.doc);
+      } else {
+        head.push(part.doc);
+      }
+    }
+
+    let firstCall: usize = links.length as usize;
+    for (let i: usize = 0; i < (links.length as usize); i += 1) {
+      if (links[i].hasCall) {
+        firstCall = i;
+        break;
+      }
+    }
+    for (let i: usize = 0; i < firstCall; i += 1) {
+      const lp = links[i].parts;
+      for (let j: usize = 0; j < (lp.length as usize); j += 1) {
+        head.push(lp[j]);
+      }
+    }
+    let callCount: usize = 0;
+    for (let i: usize = firstCall; i < (links.length as usize); i += 1) {
+      if (links[i].hasCall) {
+        callCount += 1;
+      }
+    }
+    if (callCount < CALLS_TO_BREAK_CHAIN) {
+      for (let i: usize = firstCall; i < (links.length as usize); i += 1) {
+        const lp = links[i].parts;
+        for (let j: usize = 0; j < (lp.length as usize); j += 1) {
+          head.push(lp[j]);
+        }
+      }
+      return this.arena.concat(head);
+    }
+    const rest: DocId[] = [];
+    for (let i: usize = firstCall; i < (links.length as usize); i += 1) {
+      if (links[i].startsAtMember) {
+        rest.push(this.arena.softLine());
+      }
+      const lp = links[i].parts;
+      for (let j: usize = 0; j < (lp.length as usize); j += 1) {
+        rest.push(lp[j]);
+      }
+    }
+    return this.arena.group(
+      this.arena.concat([
+        this.arena.concat(head),
+        this.arena.indent(this.arena.concat(rest)),
+      ]),
+    );
+  }
+
+  chainPart(id: ExprId): ChainPartResult {
+    const e = this.tree.expr(id);
+    if (e.kind === ExprKind.Member) {
+      const dot = e.flags !== 0 ? "?." : ".";
+      return {
+        doc: this.arena.concat([
+          this.arena.text(dot),
+          this.name(this.tree.extraNames[e.b as usize].clone()),
+        ]),
+        startsAtMember: true,
+        isCall: false,
+      };
+    }
+    if (e.kind === ExprKind.Index) {
+      const open = e.flags !== 0 ? "?.[" : "[";
+      const idx = this.expr(e.b);
+      return {
+        doc: this.arena.concat([this.arena.text(open), idx, this.arena.text("]")]),
+        startsAtMember: false,
+        isCall: false,
+      };
+    }
+    if (e.kind === ExprKind.Call) {
+      const parts: DocId[] = [];
+      if (e.flags !== 0) {
+        parts.push(this.arena.text("?."));
+      }
+      let lower = this.tree.exprSpan(e.a).end;
+      if (e.c > 0) {
+        parts.push(this.typeArgs({ start: e.b, len: e.c }));
+        lower = this.tree.typeSpan(this.tree.extraIds[(e.b + e.c - 1) as usize]).end;
+      }
+      const open = this.find(lower, 40);
+      const close = this.tree.exprSpan(id).end - 1;
+      parts.push(this.callArguments({ start: e.d, len: e.e }, makeSpan(open + 1, close)));
+      return { doc: this.arena.concat(parts), startsAtMember: false, isCall: true };
+    }
+    return { doc: this.arena.text("!"), startsAtMember: false, isCall: false };
+  }
+
+  callArguments(argsRange: Range, inside: Span): DocId {
+    if (this.keepsLastArgumentOpen(argsRange.clone(), inside.clone())) {
+      const parts: DocId[] = [this.arena.text("(")];
+      for (let i: u32 = 0; i < argsRange.len; i += 1) {
+        if (i > 0) {
+          parts.push(this.arena.text(", "));
+        }
+        parts.push(this.argument(this.tree.extraArgs[(argsRange.start + i) as usize].clone()));
+      }
+      parts.push(this.arena.text(")"));
+      return this.arena.concat(parts);
+    }
+    const args = this.argumentsList(argsRange, inside);
+    return this.arena.bracketed("(", args, ")", false);
+  }
+
+  keepsLastArgumentOpen(argsRange: Range, inside: Span): boolean {
+    if (argsRange.len === 0) {
+      return false;
+    }
+    const last = this.tree.extraArgs[(argsRange.start + argsRange.len - 1) as usize].clone();
+    if (last.spread) {
+      return false;
+    }
+    const lastExpr = this.tree.expr(last.value);
+    let spreads = false;
+    if (lastExpr.kind === ExprKind.Object) {
+      spreads = lastExpr.b > 0;
+    } else if (lastExpr.kind === ExprKind.Array) {
+      spreads = lastExpr.b > 0;
+    } else if (lastExpr.kind === ExprKind.Function) {
+      const fn = this.tree.fnNode(lastExpr.a);
+      if (fn.bodyKind === FunctionBodyKind.Block) {
+        spreads = true;
+      } else if (fn.bodyKind === FunctionBodyKind.Expr) {
+        spreads = this.breaksInside(fn.bodyId);
+      }
+    }
+    if (!spreads) {
+      return false;
+    }
+    for (let i: u32 = 0; i + 1 < argsRange.len; i += 1) {
+      const a = this.tree.extraArgs[(argsRange.start + i) as usize].clone();
+      if (a.spread || !this.isShort(a.value)) {
+        return false;
+      }
+    }
+    const lastSpan = this.tree.exprSpan(last.value);
+    return !this.commentBefore(lastSpan.start) && !this.commentIn(makeSpan(lastSpan.end, inside.end));
+  }
+
+  breaksInside(id: ExprId): boolean {
+    const k = this.tree.expr(id).kind;
+    return (
+      k === ExprKind.Array ||
+      k === ExprKind.Object ||
+      k === ExprKind.Call ||
+      k === ExprKind.New ||
+      k === ExprKind.Function ||
+      k === ExprKind.Template
+    );
+  }
+
+  isShort(id: ExprId): boolean {
+    let cur = id;
+    while (true) {
+      const e = this.tree.expr(cur);
+      if (
+        e.kind === ExprKind.Name ||
+        e.kind === ExprKind.This ||
+        e.kind === ExprKind.Null ||
+        e.kind === ExprKind.Bool ||
+        e.kind === ExprKind.Number ||
+        e.kind === ExprKind.String
+      ) {
+        return true;
+      }
+      if (e.kind === ExprKind.Member) {
+        cur = e.a;
+        continue;
+      }
+      return false;
+    }
+  }
+
+  argument(a: Argument): DocId {
+    const val = this.expr(a.value);
+    if (a.spread) {
+      return this.arena.concat([this.arena.text("..."), val]);
+    }
+    return val;
+  }
+
+  objectExpr(propsRange: Range, span: Span): DocId {
+    let expanded = false;
+    if (propsRange.len > 0) {
+      const firstSpan = this.tree.extraProps[propsRange.start as usize].span.clone();
+      expanded = this.lineOf(span.start) !== this.lineOf(firstSpan.start);
+    }
+    const inside = this.propertyList(propsRange, makeSpan(span.start + 1, span.end - 1));
+    if (expanded) {
+      inside.push(this.arena.breakParent());
+    }
+    return this.arena.bracketed("{", inside, "}", true);
+  }
+
+  property(p: Property): DocId {
+    if (p.kind === PropertyKind.Field) {
+      const n = this.propertyName(p.name);
+      const v = this.expr(p.value);
+      return this.arena.concat([n, this.arena.text(": "), v]);
+    }
+    if (p.kind === PropertyKind.Shorthand) {
+      return this.symbol(p.name.id);
+    }
+    if (p.kind === PropertyKind.Spread) {
+      const v = this.expr(p.value);
+      return this.arena.concat([this.arena.text("..."), v]);
+    }
+    const fn = this.tree.fnNode(p.value);
+    const nameEnd = this.propertyNameEnd(p.name.clone());
+    const lower = nameEnd !== null ? nameEnd : p.span.start;
+    const parts: DocId[] = [];
+    if (fn.isAsync) {
+      parts.push(this.arena.text("async "));
+    }
+    parts.push(this.propertyName(p.name));
+    parts.push(this.functionRest(fn, lower));
+    return this.arena.concat(parts);
+  }
+}
+
+class PrevEnd {
+  has: boolean;
+  end: u32;
+
+  constructor() {
+    this.has = false;
+    this.end = 0;
+  }
+}
+
+export function formatSource(source: SourceFile): Result<string, FormatError> {
+  const parsed = parse(source);
+  if (parsed.diagnostics.length > 0) {
+    return Err({ kind: FormatErrorKind.Syntax, diagnostics: parsed.diagnostics });
+  }
+  const formatter = new Formatter(source.clone(), parsed.tree.clone());
+  const layout = formatter.file();
+  if (formatter.hasCommentNotKept) {
+    const diag = new Diagnostic(
+      ErrorName.CommentNotKept,
+      "the formatter cannot keep this comment where it is",
+      formatter.commentNotKeptSpan.clone(),
+      "the layout has no place for a comment here",
+    );
+    diag.setHelp("move it to a line of its own above the statement");
+    return Err({ kind: FormatErrorKind.Comment, diagnostics: [diag] });
+  }
+  const rendered = formatter.arena.render(layout);
+  const trimmed = trimEndWhitespace(rendered);
+  const text = trimmed === "" ? "" : `${trimmed}\n`;
+  const formatted = createSourceFile(source.path.clone(), text.clone());
+  if (formatted === null) {
+    return Err({ kind: FormatErrorKind.ChangesMeaning, diagnostics: [] });
+  }
+  const reparsed = parse(formatted);
+  for (let i: usize = 0; i < (reparsed.diagnostics.length as usize); i += 1) {
+    if (reparsed.diagnostics[i].name === ErrorName.NestedTooDeep) {
+      return Err({ kind: FormatErrorKind.TooDeep, diagnostics: [] });
+    }
+  }
+  const same =
+    reparsed.diagnostics.length === 0 &&
+    reparsed.tree.sameShape(parsed.tree) &&
+    reparsed.tree.comments.length === parsed.tree.comments.length;
+  if (same) {
+    return Ok(text);
+  }
+  return Err({ kind: FormatErrorKind.ChangesMeaning, diagnostics: [] });
+}

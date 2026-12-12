@@ -1,0 +1,29 @@
+export function libraryMember(objectName: string, memberName: string): number? {
+  if (objectName === "Math") {
+    switch (memberName) {
+      case "E": return Math.E;
+      case "LN10": return Math.LN10;
+      case "LN2": return Math.LN2;
+      case "LOG10E": return Math.LOG10E;
+      case "LOG2E": return Math.LOG2E;
+      case "PI": return Math.PI;
+      case "SQRT1_2": return Math.SQRT1_2;
+      case "SQRT2": return Math.SQRT2;
+      default: return null;
+    }
+  }
+  if (objectName === "Number") {
+    switch (memberName) {
+      case "EPSILON": return Number.EPSILON;
+      case "MAX_SAFE_INTEGER": return Number.MAX_SAFE_INTEGER;
+      case "MIN_SAFE_INTEGER": return Number.MIN_SAFE_INTEGER;
+      case "MAX_VALUE": return Number.MAX_VALUE;
+      case "MIN_VALUE": return Number.MIN_VALUE;
+      case "POSITIVE_INFINITY": return Number.POSITIVE_INFINITY;
+      case "NEGATIVE_INFINITY": return Number.NEGATIVE_INFINITY;
+      case "NaN": return Number.NaN;
+      default: return null;
+    }
+  }
+  return null;
+}
