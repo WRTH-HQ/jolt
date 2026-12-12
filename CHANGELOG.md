@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.23
+
+Networking in `std/net` is now fully non-blocking and async, backed by a
+`poll`-based I/O reactor integrated with the task scheduler, and `std/time`
+now exports `AbortController` and `AbortSignal` for cooperative cancellation.
+Programs can handle concurrent TCP connections without blocking worker threads,
+cancel pending socket operations cleanly with `timeout` or `Promise.race`, and
+propagate abort signals and reasons across spawned tasks via `signal.aborted`
+and `await signal.untilAborted()`.
+
+feat:
+- add async std/net reactor and AbortController (962a0b8)
+
+test:
+- update TCP tests for async std/net (3c063f2)
+
 ## v0.6.22
 
 Low-level and systems programming support in `std/mem` and `@extern("C")` is now
