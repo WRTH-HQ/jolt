@@ -3,6 +3,17 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.15
+
+`std/math` and `std/mem` now contain freestanding-safe pure-Jolt helpers
+alongside documented summaries of their compiler intrinsics. `std/math` exports
+`lerp`, `degToRad`, `radToDeg`, `gcd`, `lcm`, `isPowerOfTwo`, and
+`nextPowerOfTwo`; `std/mem` exports `isAligned`, `alignDown`, and `alignUp`.
+All helpers work in both default and `"runtime": "none"` freestanding builds.
+
+feat:
+- add pure-Jolt helpers to std/math and std/mem (4d0a5d2)
+
 ## v0.6.14
 
 The repository is now organized as a modular language workspace with clean
