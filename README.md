@@ -1,12 +1,11 @@
 # Jolt
 
-Status: early. Programs of one file or several, with objects, classes,
-generics, `Result`, arrays, strings, `Map`, `Set`, files and tests, are
-checked for types and ownership, compiled to native code and run. The
-library is [Jolt's own](docs/decisions.md#the-library-corrected).
-Concurrency is started: `async` functions, `spawn` and `Promise.all`
-run tasks, a `Channel` passes values between them and a `Shared` is one
-object they all reach. Tasks run on every core.
+Status: Steps 0–6 are built (`v0.6.x`). Programs of one file or many — with
+inferred ownership and borrowing, classes, generics, interfaces, `Result`,
+arrays, strings, `Map`, `Set`, multi-core `async`/`await`, `spawn`, `Channel`,
+`Shared`, `isolate` crash containment, `std/fs`, `std/json`, `std/net`,
+`std/time`, raw pointers, atomics, C FFI, and freestanding `"runtime": "none"`
+builds — compile to native code via LLVM 18 with zero garbage collector.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
@@ -143,12 +142,37 @@ those are already fully prevented there.
 Deadlocks and reference cycles between `Shared` objects are not prevented,
 as in Rust and Go.
 
-These are goals of a design that has been reviewed on paper three times.
-Only its syntax, the first type checks and the first code generation are built so far. Every review found holes, so more should be expected. See [what is still unproven](docs/decisions.md#still-unproven).
+## Repository layout
+
+```text
+compiler/          Modular compiler crates
+  jolt_syntax/     Lexer, parser, AST, spans, diagnostics, modules, jolt.json
+  jolt_fmt/        Code formatter (`jolt fmt`)
+  jolt_sema/       Names, control flow, types, ownership, const eval, freestanding
+  jolt_codegen/    LLVM 18 backend, runtime embedding, and linking
+  jolt_cli/        The `jolt` CLI binary and Rust integration tests
+runtime/           Native C-ABI static runtime library (`libjolt_runtime.a`)
+std/               Standard library written in Jolt (`std/core/`, `std/*.jolt`)
+tests/             Compiler-agnostic `.jolt` conformance and syntax test suite
+examples/          Runnable showcase programs
+editors/           VS Code extension (`editors/vscode`)
+docs/              Language specification and roadmap
+```
+
+## Examples
+
+| Example | Shows |
+| --- | --- |
+| [`examples/hello.jolt`](examples/hello.jolt) | Minimal CLI program with `std/os` arguments |
+| [`examples/words.jolt`](examples/words.jolt) | Word-frequency tool using `std/fs`, `Map`, views, and sorting |
+| [`examples/json_config.jolt`](examples/json_config.jolt) | Typed `parse<T>` / `stringify` in `std/json` and `std/time` clocks |
+| [`examples/tcp_echo.jolt`](examples/tcp_echo.jolt) | Loopback TCP server/client with `std/net`, `spawn`, and auto-dispose |
+| [`examples/isolate_workers.jolt`](examples/isolate_workers.jolt) | Callbacks in class fields and `isolate` crash containment |
+| [`examples/low_level_packet.jolt`](examples/low_level_packet.jolt) | `@layout("C")`, `Array<u8, 4>`, `.rodata` constants, `wrap`/`clamp`/`safe`, `Atomic`, `Pointer` & `volatile` |
 
 ## Building
 
-The compiler is a Rust project. It needs Rust, LLVM 18 and a C compiler.
+The compiler is a Rust workspace. It needs Rust, LLVM 18 and a C compiler.
 On Debian or Ubuntu, LLVM comes from:
 
 ```bash
@@ -159,33 +183,14 @@ Then:
 
 ```bash
 cargo build
-```
-
-```bash
-cargo test
-```
-
-```bash
-cargo run -- run path/to/file.jolt
-```
-
-```bash
-cargo run -- build --release path/to/file.jolt
-```
-
-```bash
+cargo test --workspace
+cargo run -- run examples/hello.jolt Jolt
+cargo run -- build --release examples/words.jolt
 cargo run -- check path/to/file.jolt
-```
-
-```bash
 cargo run -- fmt path/to/file.jolt
+cargo run -- test
 ```
 
 Syntax highlighting for VS Code is in [`editors/vscode`](editors/vscode).
-
-`run` builds one file and runs it; `build` writes the program next to you.
-`check` reports what is wrong in each file: syntax, names and types. The
-compiler handles `number`, the sized integers, `boolean`, string literals,
-functions and loops so far, and says so when a file uses more. The tests
-are the Jolt programs under [`tests/`](tests), one folder per rule of the
-docs.
+The conformance tests are the Jolt programs under [`tests/`](tests), one folder
+per rule of the docs.

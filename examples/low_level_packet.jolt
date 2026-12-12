@@ -1,0 +1,64 @@
+// Low-level systems features: C-compatible struct layout, fixed-size arrays,
+// compile-time `.rodata` constants, wrapping/clamping/safe integer math,
+// lock-free atomics, and volatile pointer I/O.
+//
+//   jolt run examples/low_level_packet.jolt
+
+import { clamp, safe, wrap } from "std/math";
+import { Atomic, Pointer, alignOf, sizeOf, volatile } from "std/mem";
+
+const MAGIC: Array<u8, 4> = [0x4a, 0x4f, 0x4c, 0x54];
+
+@layout("C")
+class PacketHeader {
+  magic: Array<u8, 4>;
+  version: u16;
+  flags: u16;
+  length: u32;
+
+  constructor(version: u16, flags: u16, length: u32) {
+    this.magic = MAGIC;
+    this.version = version;
+    this.flags = flags;
+    this.length = length;
+  }
+}
+
+function fnv1a(bytes: View<u8>): u32 {
+  let hash: u32 = 2166136261;
+  for (const byte of bytes) {
+    hash = wrap.mul(hash ^ byte as u32, 16777619);
+  }
+  return hash;
+}
+
+function duplicate<T extends Copy = u16>(value: T): [T, T] {
+  return [value, value];
+}
+
+function main() {
+  console.log(
+    `PacketHeader size=${sizeOf<PacketHeader>()} align=${alignOf<PacketHeader>()}`,
+  );
+
+  const saturated: u8 = clamp.add(240 as u8, 50 as u8);
+  const checked: u8? = safe.add(240 as u8, 50 as u8);
+  console.log("clamp:", saturated, "safe:", checked ?? 0);
+
+  const counter = new Atomic<u32>(0);
+  counter.add(1);
+  counter.compareExchange(1, 42);
+  console.log("atomic:", counter.load());
+
+  let register: u32 = 0;
+  unsafe {
+    const ptr: Pointer<u32> = Pointer.of(register);
+    volatile.write(ptr, 0xdeadbeef);
+    console.log("volatile:", volatile.read(ptr));
+  }
+
+  const header = new PacketHeader(1, 0, 128);
+  const pair = duplicate(header.version);
+  const payload: Bytes = [10, 20, 30, 40];
+  console.log("pair:", pair[0], pair[1], "hash:", fnv1a(payload.view(0, 4)));
+}

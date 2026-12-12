@@ -1,0 +1,36 @@
+// Runs a loopback TCP echo server on a worker task and connects a client.
+// Both sockets close automatically via `[Symbol.dispose]()` when leaving scope.
+//
+//   jolt run examples/tcp_echo.jolt
+
+import { NetError, TcpListener, TcpStream } from "std/net";
+
+function serveOne(listener: TcpListener): Result<string, NetError> {
+  const conn = try listener.accept();
+  const message = try conn.read(1024);
+  try conn.write("echo: " + message);
+  return Ok(message);
+}
+
+function talk(port: number): Result<string, NetError> {
+  const client = try TcpStream.connect("127.0.0.1", port);
+  try client.setReadTimeout(5000);
+  try client.write("hello from jolt");
+  const reply = try client.read(1024);
+  return Ok(reply);
+}
+
+async function main(): Promise<Result<void, NetError>> {
+  const listener = try TcpListener.bind("127.0.0.1", 0);
+  const port = listener.localPort();
+
+  const server = spawn(() => serveOne(listener));
+  const clientRes = talk(port);
+  const serverRes = await server;
+
+  const reply = try clientRes;
+  const received = try serverRes;
+  console.log("server received:", received);
+  console.log("client got:", reply);
+  return Ok();
+}

@@ -1,0 +1,13 @@
+[package]
+name = "jolt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Jolt compiler CLI"
+publish = false
+
+[dependencies]
+jolt_codegen = { path = "../jolt_codegen" }
+jolt_fmt = { path = "../jolt_fmt" }
+jolt_sema = { path = "../jolt_sema" }
+jolt_syntax = { path = "../jolt_syntax" }

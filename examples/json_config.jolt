@@ -1,0 +1,46 @@
+// Encodes and decodes typed configuration objects with `std/json` and
+// measures elapsed time with `std/time`.
+//
+//   jolt run examples/json_config.jolt
+
+import { JsonError, parse, stringify } from "std/json";
+import { monotonicMs } from "std/time";
+
+type Mode = "dev" | "prod";
+
+class Config {
+  name: string;
+  port: u16;
+  mode: Mode;
+  features: string[];
+  owner: string?;
+
+  constructor(
+    name: string,
+    port: u16,
+    mode: Mode,
+    features: string[],
+    owner: string?,
+  ) {
+    this.name = name;
+    this.port = port;
+    this.mode = mode;
+    this.features = features;
+    this.owner = owner;
+  }
+}
+
+function main(): Result<void, JsonError> {
+  const start = monotonicMs();
+
+  const initial = new Config("api", 8080, "prod", ["json", "tcp"], null);
+  const raw = stringify(initial);
+  console.log("encoded:", raw);
+
+  const decoded = try parse<Config>(raw);
+  console.log(
+    `service=${decoded.name} port=${decoded.port} mode=${decoded.mode} owner=${decoded.owner ?? "none"}`,
+  );
+  console.log(`elapsed: ${monotonicMs() - start} ms`);
+  return Ok();
+}

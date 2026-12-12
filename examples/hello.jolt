@@ -1,0 +1,10 @@
+// Prints a greeting to the caller or to the first command-line argument.
+//
+//   jolt run examples/hello.jolt Jolt
+
+import { args } from "std/os";
+
+function main() {
+  const name = args().at(0) ?? "world";
+  console.log(`hello, ${name}!`);
+}

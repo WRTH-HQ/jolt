@@ -56,15 +56,45 @@ dependencies = [
 
 [[package]]
 name = "jolt"
-version = "0.6.10"
+version = "0.6.13"
+dependencies = [
+ "jolt_codegen",
+ "jolt_fmt",
+ "jolt_sema",
+ "jolt_syntax",
+]
+
+[[package]]
+name = "jolt_codegen"
+version = "0.6.13"
 dependencies = [
  "inkwell",
- "jolt_runtime",
+ "jolt_sema",
+ "jolt_syntax",
+]
+
+[[package]]
+name = "jolt_fmt"
+version = "0.6.13"
+dependencies = [
+ "jolt_syntax",
 ]
 
 [[package]]
 name = "jolt_runtime"
 version = "0.0.0"
+
+[[package]]
+name = "jolt_sema"
+version = "0.6.13"
+dependencies = [
+ "jolt_runtime",
+ "jolt_syntax",
+]
+
+[[package]]
+name = "jolt_syntax"
+version = "0.6.13"
 
 [[package]]
 name = "lazy_static"

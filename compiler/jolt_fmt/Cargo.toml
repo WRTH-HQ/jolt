@@ -1,0 +1,10 @@
+[package]
+name = "jolt_fmt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Code formatter for Jolt"
+publish = false
+
+[dependencies]
+jolt_syntax = { path = "../jolt_syntax" }

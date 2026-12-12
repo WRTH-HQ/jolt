@@ -1,0 +1,33 @@
+// Stores plain callbacks in a class and isolates crashes to individual jobs
+// so one failing handler never brings down the process.
+//
+//   jolt run examples/isolate_workers.jolt
+
+class Job {
+  name: string;
+  run: () => number;
+
+  constructor(name: string, run: () => number) {
+    this.name = name;
+    this.run = run;
+  }
+}
+
+function main() {
+  const jobs: Job[] = [
+    new Job("ok-math", () => 21 * 2),
+    new Job("bad-job", (): number => {
+      panic("division by zero in worker");
+    }),
+    new Job("still-runs", () => 99),
+  ];
+
+  for (const job of jobs) {
+    const outcome = isolate(() => job.run());
+    if (outcome.ok) {
+      console.log(`${job.name}: ok (${outcome.value})`);
+    } else {
+      console.log(`${job.name}: recovered (${outcome.error.message})`);
+    }
+  }
+}
