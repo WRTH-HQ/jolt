@@ -830,6 +830,14 @@ impl Resolver<'_> {
                         self.names.clean_up_with(*function);
                     }
                     self.function(*function);
+                    let tree = self.tree;
+                    let copies = tree.instances().iter().filter(|copy| copy.of == *function);
+                    for copy in copies {
+                        if !modifiers.is_static {
+                            self.names.add_method(copy.function, stmt, None);
+                        }
+                        self.function(copy.function);
+                    }
                 }
             }
         }
@@ -1198,6 +1206,14 @@ impl Resolver<'_> {
                     self.names.write_local(*function);
                 }
                 self.function(*function);
+                let tree = self.tree;
+                let copies = tree.instances().iter().filter(|copy| copy.of == *function);
+                for copy in copies {
+                    if !self.functions.is_empty() {
+                        self.names.write_local(copy.function);
+                    }
+                    self.function(copy.function);
+                }
             }
             Expr::Unary { operand, op } => {
                 self.expr(*operand);

@@ -50,6 +50,8 @@ impl<'s> Formatter<'s> {
         if function.is_async {
             parts.push(doc::text("async "));
         }
+        parts.push(self.type_params(&function.type_params));
+        let lower = self.type_params_end(&function.type_params).unwrap_or(lower);
         parts.push(self.arrow_params(function, lower));
         if let Some(result) = &function.result {
             parts.extend([doc::text(": "), self.result_type(result)]);

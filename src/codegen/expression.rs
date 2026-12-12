@@ -874,8 +874,12 @@ impl<'ctx> Generator<'ctx, '_> {
         match self.tree.expr(callee) {
             Expr::Call { .. } => self.call_returned(callee, args),
             Expr::Member { .. } if self.names.function_called(callee).is_some() => {
-                let function = self.names.function_called(callee);
-                let function = function.expect("the arm is for a function");
+                let copy = self.types.methods_called().get(&callee).copied();
+                let function = copy.unwrap_or_else(|| {
+                    self.names
+                        .function_called(callee)
+                        .expect("the arm is for a function")
+                });
                 self.value_called(id, function, args, None)
             }
             Expr::Name(_) => {

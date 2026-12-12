@@ -1,0 +1,67 @@
+// objects #generics: generic methods, generic arrows, default type params, and generic interfaces
+class Tag {
+  prefix: string;
+
+  constructor(prefix: string) {
+    this.prefix = prefix;
+  }
+
+  wrap<T>(value: T): [string, T] {
+    return [this.prefix, value];
+  }
+}
+
+class Bucket<T = number> {
+  items: T[] = [];
+
+  add(item: T) {
+    this.items.push(item);
+  }
+}
+
+type SamePair<A, B = A> = [A, B];
+
+interface Mapper<In, Out> {
+  convert(value: In): Out;
+}
+
+class StrLen implements Mapper<string, number> {
+  convert(value: string): number {
+    return value.byteLength as number;
+  }
+}
+
+class Double implements Mapper<number, number> {
+  convert(value: number): number {
+    return value * 2;
+  }
+}
+
+function runMapper(m: Mapper<string, number>, text: string): number {
+  return m.convert(text);
+}
+
+function main() {
+  const tag = new Tag("ok");
+  const [k1, v1] = tag.wrap(42);
+  const [k2, v2] = tag.wrap("jolt");
+  // prints: ok 42 ok jolt
+  console.log(k1, v1, k2, v2);
+
+  const first = <T extends Copy>(items: T[]): T? => items.at(0);
+  // prints: 10 a
+  console.log(first([10, 20]) ?? 0, first(["a", "b"]) ?? "");
+
+  const nums = new Bucket();
+  nums.add(5);
+  const names = new Bucket<string>();
+  names.add("ada");
+  const pair: SamePair<number> = [1, 2];
+  // prints: 5 ada 1 2
+  console.log(nums.items[0], names.items[0], pair[0], pair[1]);
+
+  const len = new StrLen();
+  const dbl: Mapper<number, number> = new Double();
+  // prints: 4 14
+  console.log(runMapper(len, "jolt"), dbl.convert(7));
+}

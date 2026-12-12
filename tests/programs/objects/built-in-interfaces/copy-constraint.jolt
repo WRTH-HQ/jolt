@@ -1,0 +1,24 @@
+// objects #built-in-interfaces: `T extends Copy` allows copying without moving
+import { Pointer } from "std/mem";
+
+function pair<T extends Copy>(x: T): [T, T] {
+  const a = x;
+  const b = x;
+  return [a, b];
+}
+
+function main() {
+  const [n1, n2] = pair(7);
+  // prints: 7 7
+  console.log(n1, n2);
+
+  const [s1, s2] = pair("hi");
+  // prints: hi hi
+  console.log(s1, s2);
+
+  let byte: u8 = 42;
+  const p = Pointer.of(byte);
+  const [p1, p2] = pair(p);
+  // prints: true 42
+  console.log(p1 === p2, unsafe p2.read());
+}

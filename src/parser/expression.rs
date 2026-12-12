@@ -42,14 +42,29 @@ impl Parser<'_> {
             && !after_async.newline_before
             && matches!(
                 after_async.kind,
-                TokenKind::Ident | TokenKind::Punct(Punct::LParen)
+                TokenKind::Ident | TokenKind::Punct(Punct::LParen | Punct::Lt)
             );
         let offset = usize::from(is_async);
         let start = self.start();
+        let tree_start = self.tree.length();
 
         let one_name = self.peek_at(offset).kind == TokenKind::Ident;
         if one_name && self.is_punct(offset + 1, Punct::Arrow) {
             let function = self.parse_arrow(is_async);
+            return Some(
+                self.tree
+                    .add_expr(Expr::Function(function), self.span_from(start)),
+            );
+        }
+        if self.is_punct(offset, Punct::Lt) {
+            let checkpoint = self.checkpoint();
+            let head = self.parse_arrow_head(is_async);
+            if self.failed_since(&checkpoint) {
+                self.rewind(checkpoint);
+                return None;
+            }
+            self.commit(checkpoint);
+            let function = self.parse_arrow_body(head, tree_start);
             return Some(
                 self.tree
                     .add_expr(Expr::Function(function), self.span_from(start)),
@@ -79,7 +94,7 @@ impl Parser<'_> {
             return None;
         }
         self.commit(checkpoint);
-        let function = self.parse_arrow_body(head);
+        let function = self.parse_arrow_body(head, tree_start);
         Some(
             self.tree
                 .add_expr(Expr::Function(function), self.span_from(start)),
@@ -87,15 +102,21 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_arrow(&mut self, is_async: bool) -> FunctionId {
+        let tree_start = self.tree.length();
         let head = self.parse_arrow_head(is_async);
-        self.parse_arrow_body(head)
+        self.parse_arrow_body(head, tree_start)
     }
 
     fn parse_arrow_head(&mut self, is_async: bool) -> Function {
         if is_async {
             self.bump();
         }
-        let params = if self.peek().kind == TokenKind::Ident {
+        let type_params = if self.at(Punct::Lt) {
+            self.parse_type_params()
+        } else {
+            Vec::new()
+        };
+        let params = if type_params.is_empty() && self.peek().kind == TokenKind::Ident {
             let token = self.bump();
             let name = self.name_from(token);
             let pattern = self.tree.add_pattern(Pattern::Name(name), token.span);
@@ -116,7 +137,7 @@ impl Parser<'_> {
             kind: FunctionKind::Arrow,
             name: None,
             is_async,
-            type_params: Vec::new(),
+            type_params,
             receiver: None,
             params,
             result,
@@ -124,13 +145,17 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_arrow_body(&mut self, mut head: Function) -> FunctionId {
+    fn parse_arrow_body(
+        &mut self,
+        mut head: Function,
+        start: crate::syntax::TreeLength,
+    ) -> FunctionId {
         head.body = if self.at(Punct::LBrace) {
             FunctionBody::Block(self.parse_block())
         } else {
             FunctionBody::Expr(self.parse_assignment())
         };
-        self.tree.add_function(head)
+        self.tree.add_function_since(head, start)
     }
 
     fn parse_conditional(&mut self) -> ExprId {

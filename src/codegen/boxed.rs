@@ -510,7 +510,16 @@ impl<'ctx> Generator<'ctx, '_> {
             .enumerate()
             .find(|(_, (m, _))| m.symbol == name.symbol)
             .expect("the checker accepts only a method the interface declares");
-        let params: Vec<Type> = self.types.params(asked_fn).to_vec();
+        let (params, result_ty) = match self
+            .types
+            .interface_method_signature(interface, name.symbol)
+        {
+            Some((params, result)) => (params.clone(), *result),
+            None => (
+                self.types.params(asked_fn).to_vec(),
+                self.types.result(asked_fn),
+            ),
+        };
         let has_rest = self
             .tree
             .function(asked_fn)
@@ -548,7 +557,6 @@ impl<'ctx> Generator<'ctx, '_> {
         let mut llvm_params: Vec<BasicMetadataTypeEnum<'ctx>> =
             params.iter().map(|&ty| self.param_type(ty)).collect();
         llvm_params.push(pointer.into());
-        let result_ty = self.types.result(asked_fn);
         let fn_ty = match result_ty {
             Type::Void => self.context.void_type().fn_type(&llvm_params, false),
             ty => self.llvm_type(ty).fn_type(&llvm_params, false),

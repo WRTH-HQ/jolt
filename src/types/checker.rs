@@ -128,6 +128,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         bound: HashMap::new(),
         pointers: Vec::new(),
         atomics: Vec::new(),
+        copy_parameters: HashSet::new(),
         extern_functions: HashSet::new(),
         layout_queries: HashMap::new(),
         indirection_depth: 0,
@@ -273,6 +274,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         moved_param_patterns: checker.moved_param_patterns,
         pointers: checker.pointers,
         atomics: checker.atomics,
+        copy_parameters: checker.copy_parameters,
         extern_functions: checker.extern_functions,
         layout_queries: checker.layout_queries,
         boxed_interfaces: checker.boxed_interfaces,
@@ -343,6 +345,7 @@ pub struct Types {
     borrows_made: HashSet<ExprId>,
     pointers: Vec<Type>,
     atomics: Vec<Type>,
+    copy_parameters: HashSet<Object>,
     extern_functions: HashSet<FunctionId>,
     layout_queries: HashMap<ExprId, (bool, Type)>,
     boxed_interfaces: HashSet<(Object, Object)>,
@@ -400,6 +403,15 @@ impl Types {
     /// The inner element type of an `Atomic<T>`.
     pub fn atomic_inner(&self, atomic: Atomic) -> Type {
         self.atomics[atomic.index()]
+    }
+
+    /// Instantiated `(params, result)` signature of a generic interface's method, if any.
+    pub fn interface_method_signature(
+        &self,
+        object: Object,
+        name: Symbol,
+    ) -> Option<&(Vec<Type>, Type)> {
+        self.interfaces.method_signature(object, name)
     }
 
     /// Whether `function` is an `@extern("C") declare function`.
@@ -536,7 +548,7 @@ impl Types {
 
     /// Whether a value of the type can be an object.
     pub fn can_be_object(&self, ty: Type) -> bool {
-        optional::can_be_object(&self.optionals, &self.unions, ty)
+        optional::can_be_object(&self.optionals, &self.unions, &self.copy_parameters, ty)
     }
 
     /// The type of a union that a value of type `found` is held as.
@@ -948,6 +960,7 @@ pub(super) struct Checker<'t> {
     pub bound: HashMap<FunctionId, Vec<Type>>,
     pub pointers: Vec<Type>,
     pub atomics: Vec<Type>,
+    pub copy_parameters: HashSet<Object>,
     pub extern_functions: HashSet<FunctionId>,
     pub layout_queries: HashMap<ExprId, (bool, Type)>,
     pub indirection_depth: usize,

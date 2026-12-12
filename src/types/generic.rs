@@ -23,6 +23,7 @@ pub(super) enum BuiltIn {
     Equatable,
     Comparable,
     Clone,
+    Copy,
     Hashable,
 }
 
@@ -32,6 +33,7 @@ impl BuiltIn {
             "Equatable" => Some(Self::Equatable),
             "Comparable" => Some(Self::Comparable),
             "Clone" => Some(Self::Clone),
+            "Copy" => Some(Self::Copy),
             "Hashable" => Some(Self::Hashable),
             _ => None,
         }
@@ -42,6 +44,7 @@ impl BuiltIn {
             Self::Equatable => "Equatable",
             Self::Comparable => "Comparable",
             Self::Clone => "Clone",
+            Self::Copy => "Copy",
             Self::Hashable => "Hashable",
         }
     }
@@ -86,7 +89,7 @@ impl Checker<'_> {
     pub(super) fn is_not_cloned(&self, ty: Type) -> bool {
         match self.resolve(ty) {
             Type::Object(object) if self.is_type_parameter(object) => {
-                self.promised_of(ty) != Some(BuiltIn::Clone)
+                !matches!(self.promised_of(ty), Some(BuiltIn::Clone | BuiltIn::Copy))
             }
             _ => false,
         }
@@ -95,7 +98,9 @@ impl Checker<'_> {
     fn lacks_built_in(&self, to: Type, asked: BuiltIn) -> Option<&'static str> {
         // A type parameter has what it is written to extend.
         if let Some(promised) = self.promised_of(to) {
-            let has = promised == asked || (asked.compares() && promised.compares());
+            let has = promised == asked
+                || (asked.compares() && promised.compares())
+                || (asked == BuiltIn::Clone && promised == BuiltIn::Copy);
             return (!has).then_some("is a type parameter that does not extend it");
         }
         if let Type::Object(object) = self.resolve(to)
@@ -119,6 +124,9 @@ impl Checker<'_> {
             BuiltIn::Clone => self
                 .has_cleanup(to)
                 .then_some("holds an object with a cleanup, which is not copied"),
+            BuiltIn::Copy => self
+                .holds_object(to)
+                .then_some("is an owned type that moves rather than copies"),
         }
     }
 
@@ -214,6 +222,9 @@ impl Checker<'_> {
         self.parameter_types.insert(object);
         if let Some(promised) = promised {
             self.promised.insert(object, promised);
+            if promised == BuiltIn::Copy {
+                self.copy_parameters.insert(object);
+            }
         }
         if let Some(asked) = asked {
             self.extended.insert(object, asked);
@@ -348,21 +359,19 @@ impl Checker<'_> {
         let Some(first) = written.type_params.first() else {
             return true;
         };
-        let is_declared = written.kind == FunctionKind::Declaration;
-        if !is_declared || self.names.is_local(function) {
-            let what = "type parameters on anything but a function the module declares";
+        let allowed = matches!(
+            written.kind,
+            FunctionKind::Declaration
+                | FunctionKind::Method
+                | FunctionKind::Arrow
+                | FunctionKind::Expression
+        );
+        if !allowed {
+            let what = "type parameters on this kind of function";
             self.unbuilt(first.name.span, what);
             return false;
         }
-        let mut built = true;
-        for param in &written.type_params {
-            if let Some(written) = param.default {
-                let span = self.tree.type_span(written);
-                self.unbuilt(span, "a type parameter with a default");
-                built = false;
-            }
-        }
-        built
+        true
     }
 
     pub(super) fn mentions_type_parameter(&self, ty: Type) -> bool {
@@ -568,22 +577,27 @@ impl Checker<'_> {
         // elements is, and the call writes the other types.
         let mut bound = self.bound_by_array(id, of);
         if !type_args.is_empty() {
-            let is_open = |parameter: &&Type| {
-                let known = bound.iter();
-                !known
-                    .clone()
-                    .any(|(known, _)| *known == object_of(**parameter))
-            };
-            let open: Vec<Type> = parameters.iter().filter(is_open).copied().collect();
-            let count = open.len();
-            if type_args.len() != count {
+            let open_indices: Vec<usize> = (0..parameters.len())
+                .filter(|&index| {
+                    !bound
+                        .iter()
+                        .any(|(known, _)| *known == object_of(parameters[index]))
+                })
+                .collect();
+            let written_params = self.type_params_of(of).to_vec();
+            let required = open_indices
+                .iter()
+                .rposition(|&index| written_params[index].default.is_none())
+                .map_or(0, |last| last + 1);
+            let max = open_indices.len();
+            if type_args.len() < required || type_args.len() > max {
                 let span = self.tree.type_span(type_args[0]);
                 let span = span.to(self.tree.type_span(type_args[type_args.len() - 1]));
                 self.diagnostics.push(Diagnostic::new(
                     ErrorName::TypeArguments,
                     format!(
-                        "{name} takes {count} type argument{}, and {} {} given",
-                        if count == 1 { "" } else { "s" },
+                        "{name} takes {max} type argument{}, and {} {} given",
+                        if max == 1 { "" } else { "s" },
                         type_args.len(),
                         if type_args.len() == 1 { "is" } else { "are" }
                     ),
@@ -592,8 +606,15 @@ impl Checker<'_> {
                 ));
                 return None;
             }
-            for (&parameter, &written) in open.iter().zip(&type_args) {
-                bound.push((object_of(parameter), self.written_type(written)));
+            for (&index, &written) in open_indices.iter().zip(&type_args) {
+                bound.push((object_of(parameters[index]), self.written_type(written)));
+            }
+            for &index in open_indices.iter().skip(type_args.len()) {
+                if let Some(default_id) = written_params[index].default {
+                    let default_ty = self.written_type(default_id);
+                    let resolved = self.with_bound(default_ty, &bound).unwrap_or(default_ty);
+                    bound.push((object_of(parameters[index]), resolved));
+                }
             }
             let in_order = parameters.iter().map(|&parameter| {
                 let of = object_of(parameter);
@@ -796,6 +817,18 @@ impl Checker<'_> {
             };
             bound.push((result, gives));
         }
+        let written_params = self.type_params_of(of).to_vec();
+        for (index, &parameter) in parameters.iter().enumerate() {
+            let param_obj = object_of(parameter);
+            if bound.iter().any(|(known, _)| *known == param_obj) {
+                continue;
+            }
+            if let Some(default_id) = written_params[index].default {
+                let default_ty = self.written_type(default_id);
+                let resolved = self.with_bound(default_ty, &bound).unwrap_or(default_ty);
+                bound.push((param_obj, resolved));
+            }
+        }
         let unbound = parameters
             .iter()
             .position(|&parameter| !bound.iter().any(|(of, _)| *of == object_of(parameter)));
@@ -877,10 +910,19 @@ impl Checker<'_> {
         self.extended_types_fit(id, of, &bound).then_some(bound)
     }
 
-    pub(super) fn class_used_with(&mut self, class: StmtId, args: &[TypeId], span: Span) -> Type {
-        let of = Generic::Class(class);
-        let count = self.type_params_of(of).len();
-        if args.len() != count {
+    fn resolve_written_type_args(
+        &mut self,
+        of: Generic,
+        args: &[TypeId],
+        span: Span,
+    ) -> Option<Vec<Type>> {
+        let params = self.type_params_of(of).to_vec();
+        let count = params.len();
+        let required = params
+            .iter()
+            .rposition(|param| param.default.is_none())
+            .map_or(0, |last| last + 1);
+        if args.len() < required || args.len() > count {
             let name = self.generic_name(of);
             self.diagnostics.push(Diagnostic::new(
                 ErrorName::TypeArguments,
@@ -893,9 +935,36 @@ impl Checker<'_> {
                 span,
                 "one for each type parameter".to_owned(),
             ));
-            return Type::Error;
+            return None;
         }
-        let types: Vec<Type> = args.iter().map(|&arg| self.written_type(arg)).collect();
+        let mut types: Vec<Type> = args.iter().map(|&arg| self.written_type(arg)).collect();
+        if types.len() < count {
+            let mut bound: Vec<(Object, Type)> = types
+                .iter()
+                .enumerate()
+                .filter_map(|(index, &ty)| match self.type_parameter(of, index) {
+                    Type::Object(param) => Some((param, ty)),
+                    _ => None,
+                })
+                .collect();
+            for (index, param) in params.iter().enumerate().skip(types.len()) {
+                let default_ty = param
+                    .default
+                    .map_or(Type::Error, |default| self.written_type(default));
+                let resolved = self.with_bound(default_ty, &bound).unwrap_or(default_ty);
+                if let Type::Object(param_obj) = self.type_parameter(of, index) {
+                    bound.push((param_obj, resolved));
+                }
+                types.push(resolved);
+            }
+        }
+        Some(types)
+    }
+
+    pub(super) fn class_used_with(&mut self, class: StmtId, args: &[TypeId], span: Span) -> Type {
+        let Some(types) = self.resolve_written_type_args(Generic::Class(class), args, span) else {
+            return Type::Error;
+        };
         if !self.class_types_fit(class, &types, span) {
             return Type::Error;
         }
@@ -908,24 +977,10 @@ impl Checker<'_> {
     /// parameter standing for the type written. `span` is where the
     /// whole type is written.
     pub(super) fn type_used_with(&mut self, declared: StmtId, args: &[TypeId], span: Span) -> Type {
-        let of = Generic::Type(declared);
-        let count = self.type_params_of(of).len();
-        if args.len() != count {
-            let name = self.generic_name(of);
-            self.diagnostics.push(Diagnostic::new(
-                ErrorName::TypeArguments,
-                format!(
-                    "{name} takes {count} type argument{}, and {} {} given",
-                    if count == 1 { "" } else { "s" },
-                    args.len(),
-                    if args.len() == 1 { "is" } else { "are" }
-                ),
-                span,
-                "one for each type parameter".to_owned(),
-            ));
+        let Some(types) = self.resolve_written_type_args(Generic::Type(declared), args, span)
+        else {
             return Type::Error;
-        }
-        let types: Vec<Type> = args.iter().map(|&arg| self.written_type(arg)).collect();
+        };
         if types.contains(&Type::Error) {
             return Type::Error;
         }
@@ -948,16 +1003,11 @@ impl Checker<'_> {
             return Type::Error;
         };
         for param in self.type_params_of(Generic::Type(declared)).to_vec() {
-            for (written, what) in [
-                (
-                    param.constraint,
+            if let Some(written) = param.constraint {
+                return self.unbuilt(
+                    self.tree.type_span(written),
                     "a type parameter of a type with `extends`",
-                ),
-                (param.default, "a type parameter with a default"),
-            ] {
-                if let Some(written) = written {
-                    return self.unbuilt(self.tree.type_span(written), what);
-                }
+                );
             }
         }
         match &item.kind {
@@ -967,14 +1017,7 @@ impl Checker<'_> {
                 extends,
                 members,
                 ..
-            } => {
-                let made = self.interface_type(*name, extends, members);
-                if self.is_interface(made) {
-                    let what = "an interface with methods and type parameters";
-                    return self.unbuilt(name.span, what);
-                }
-                made
-            }
+            } => self.interface_type(*name, extends, members),
             _ => Type::Error,
         }
     }

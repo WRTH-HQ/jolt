@@ -917,7 +917,8 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 None => true,
             }
         });
-        let functions: Vec<FunctionId> = functions.collect();
+        let mut seen = std::collections::HashSet::new();
+        let functions: Vec<FunctionId> = functions.filter(|f| seen.insert(*f)).collect();
         // Every function is declared before any body is written, so a call
         // can name a function that comes later in the file.
         for &function in &functions {

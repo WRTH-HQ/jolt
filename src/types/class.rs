@@ -174,19 +174,17 @@ impl Checker<'_> {
     pub(super) fn class_type(&mut self, stmt: StmtId, class: &syntax::Class) -> Type {
         // objects #generics
         for param in &class.type_params {
-            for (written, what) in [
-                (
-                    param.constraint,
+            // objects #built-in-interfaces
+            // What a type parameter of a class extends is checked
+            // where the class is used with a type.
+            if let Some(written) = param
+                .constraint
+                .filter(|&written| self.built_in(written).is_none())
+            {
+                return self.unbuilt(
+                    self.tree.type_span(written),
                     "a type parameter of a class with `extends`",
-                ),
-                (param.default, "a type parameter with a default"),
-            ] {
-                // objects #built-in-interfaces
-                // What a type parameter of a class extends is checked
-                // where the class is used with a type.
-                if let Some(written) = written.filter(|&written| self.built_in(written).is_none()) {
-                    return self.unbuilt(self.tree.type_span(written), what);
-                }
+                );
             }
         }
         // objects #interfaces-with-methods
@@ -470,7 +468,12 @@ impl Checker<'_> {
             self.fields_without_constructor(class, object);
         }
         for method in self.names.methods() {
-            if self.names.class_of(method) == Some(stmt) {
+            let is_method_copy = self
+                .tree
+                .instances()
+                .iter()
+                .any(|copy| copy.function == method);
+            if self.names.class_of(method) == Some(stmt) && !is_method_copy {
                 self.function(method);
             }
         }

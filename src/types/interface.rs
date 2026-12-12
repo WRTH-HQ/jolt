@@ -8,7 +8,7 @@ use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::names::TypeDefinition;
 use crate::source::Span;
 use crate::syntax::{
-    Argument, ExprId, FunctionId, Name, Pattern, Placed, StmtId, TypeId, TypeMember,
+    Argument, ExprId, FunctionId, Name, Pattern, Placed, StmtId, Symbol, TypeId, TypeMember,
 };
 
 use super::checker::{Body, Checker};
@@ -21,11 +21,20 @@ use super::ty::{Object, Type};
 #[derive(Debug, Default)]
 pub struct Interfaces {
     by_object: HashMap<Object, Vec<(Name, FunctionId)>>,
+    method_signatures: HashMap<(Object, Symbol), (Vec<Type>, Type)>,
 }
 
 impl Interfaces {
     pub(super) fn methods(&self, object: Object) -> Option<&[(Name, FunctionId)]> {
         self.by_object.get(&object).map(Vec::as_slice)
+    }
+
+    pub(super) fn method_signature(
+        &self,
+        object: Object,
+        name: Symbol,
+    ) -> Option<&(Vec<Type>, Type)> {
+        self.method_signatures.get(&(object, name))
     }
 }
 
@@ -51,6 +60,7 @@ impl Checker<'_> {
     ) -> Type {
         let mut fields: Vec<Field> = Vec::new();
         let mut methods: Vec<(Name, FunctionId)> = Vec::new();
+        let mut inherited_sigs: Vec<(Symbol, (Vec<Type>, Type))> = Vec::new();
         for &extended in extends {
             self.interface_allowed = true;
             let asked = self.written_type(extended);
@@ -72,6 +82,13 @@ impl Checker<'_> {
             for (name, method) in inherited {
                 if !methods.iter().any(|(known, _)| known.symbol == name.symbol) {
                     methods.push((name, method));
+                    if let Some(sig) = self
+                        .interfaces
+                        .method_signature(asked, name.symbol)
+                        .cloned()
+                    {
+                        inherited_sigs.push((name.symbol, sig));
+                    }
                 }
             }
         }
@@ -85,7 +102,19 @@ impl Checker<'_> {
                 None => fields.push(field),
             }
         }
+        let mut own_sigs: Vec<(Symbol, (Vec<Type>, Type))> = Vec::new();
         for (name, method) in own_methods {
+            if !self.types_read.is_empty() {
+                let func = self.tree.function(method);
+                let param_ids: Vec<Option<TypeId>> = func.params.iter().map(|p| p.ty).collect();
+                let result_id = func.result.as_ref().map(|r| r.ty);
+                let params: Vec<Type> = param_ids
+                    .into_iter()
+                    .map(|ty| ty.map_or(Type::Error, |ty| self.written_type(ty)))
+                    .collect();
+                let result = result_id.map_or(Type::Void, |ty| self.written_type(ty));
+                own_sigs.push((name.symbol, (params, result)));
+            }
             match methods
                 .iter()
                 .position(|(known, _)| known.symbol == name.symbol)
@@ -99,6 +128,9 @@ impl Checker<'_> {
         }
         let object = self.objects.declare(fields, name.symbol);
         self.interfaces.by_object.insert(object, methods);
+        for (sym, sig) in inherited_sigs.into_iter().chain(own_sigs) {
+            self.interfaces.method_signatures.insert((object, sym), sig);
+        }
         Type::Object(object)
     }
 
@@ -106,6 +138,17 @@ impl Checker<'_> {
     pub(super) fn extends_interface(&mut self, parameter: Object, asked: Object) {
         if let Some(methods) = self.interfaces.methods(asked) {
             let methods = methods.to_vec();
+            for &(name, _) in &methods {
+                if let Some(sig) = self
+                    .interfaces
+                    .method_signature(asked, name.symbol)
+                    .cloned()
+                {
+                    self.interfaces
+                        .method_signatures
+                        .insert((parameter, name.symbol), sig);
+                }
+            }
             self.interfaces.by_object.insert(parameter, methods);
         }
     }
@@ -165,7 +208,17 @@ impl Checker<'_> {
                 });
             };
             let takes = self.signature(by).params.clone();
-            let wanted = self.signature(asked).params.clone();
+            let (wanted, gives) = match self
+                .interfaces
+                .method_signature(interface, name.symbol)
+                .cloned()
+            {
+                Some((params, result)) => (Some(params), self.resolve(result)),
+                None => (
+                    self.signature(asked).params.clone(),
+                    self.result(asked).map_or(Type::Void, |ty| self.resolve(ty)),
+                ),
+            };
             let resolved = |checker: &Self, types: Option<Vec<Type>>| {
                 types.map(|types| {
                     types
@@ -175,7 +228,6 @@ impl Checker<'_> {
                 })
             };
             let returns = self.result(by).map(|ty| self.resolve(ty));
-            let gives = self.result(asked).map_or(Type::Void, |ty| self.resolve(ty));
             if resolved(self, takes) != resolved(self, wanted)
                 || returns.is_some_and(|ty| ty != gives)
             {
@@ -343,6 +395,14 @@ impl Checker<'_> {
             }
             return Type::Error;
         };
+        if let Some((params, result)) = self
+            .interfaces
+            .method_signature(interface, name.symbol)
+            .cloned()
+        {
+            self.library_arguments(body, id, name, &params, 0, args);
+            return result;
+        }
         let call = Call {
             span: self.tree.expr_span(id),
             callee_span: name.span,
@@ -355,14 +415,14 @@ impl Checker<'_> {
 
     pub(super) fn implements(&mut self, class: StmtId, named: TypeId) {
         let span = self.tree.type_span(named);
-        let Some(TypeDefinition::Item(stmt)) = self.names.type_definition(named) else {
+        let Some(TypeDefinition::Item(_)) = self.names.type_definition(named) else {
             // A name that is not declared has its own error.
             if self.names.type_definition(named).is_some() {
                 self.not_an_interface(span);
             }
             return;
         };
-        let asked = self.declared_type(stmt, span);
+        let asked = self.written_type(named);
         match asked {
             Type::Object(interface) if self.classes.of(interface).is_none() => {
                 self.to_implement.push((class, interface, span));
@@ -460,10 +520,15 @@ impl Checker<'_> {
             asked,
             declared: declared_at,
         });
-        let (Some(takes), Some(wanted)) = (
-            self.signature(by).params.clone(),
-            self.signature(asked).params.clone(),
-        ) else {
+        let (wanted, wanted_result) = match self
+            .interfaces
+            .method_signature(interface, name.symbol)
+            .cloned()
+        {
+            Some((params, result)) => (Some(params), Some(result)),
+            None => (self.signature(asked).params.clone(), self.result(asked)),
+        };
+        let (Some(takes), Some(wanted)) = (self.signature(by).params.clone(), wanted) else {
             return;
         };
         let place = self.function_span(by);
@@ -497,7 +562,7 @@ impl Checker<'_> {
         };
         let wrong = wrong.or_else(|| {
             let returns = self.result(by)?;
-            let wanted = self.result(asked).unwrap_or(Type::Void);
+            let wanted = wanted_result.unwrap_or(Type::Void);
             let (returns, wanted) = (self.resolve(returns), self.resolve(wanted));
             (returns != wanted && returns != Type::Error && wanted != Type::Error).then(|| {
                 let describe = |ty| match ty {

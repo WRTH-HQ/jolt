@@ -1,0 +1,15 @@
+// objects #built-in-interfaces: owned types are rejected for `T extends Copy`
+function pair<T extends Copy>(x: T): [T, T] {
+  return [x, x];
+}
+
+type Boxed = { value: number };
+
+function main() {
+  const b: Boxed = { value: 1 };
+  // error: type-mismatch
+  const _p = pair(b);
+  const xs = [1, 2];
+  // error: type-mismatch
+  const _q = pair(xs);
+}

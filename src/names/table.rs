@@ -230,6 +230,7 @@ const GLOBAL_TYPES: &[(&str, GlobalType)] = &[
     ("Channel", GlobalType::Library),
     ("Clone", GlobalType::Library),
     ("Comparable", GlobalType::Library),
+    ("Copy", GlobalType::Library),
     ("Equatable", GlobalType::Library),
     ("Handle", GlobalType::Library),
     ("Hashable", GlobalType::Library),

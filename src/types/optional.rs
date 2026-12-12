@@ -1,7 +1,7 @@
 //! Optional types: `T?`, `null`, and the operators for a value that may be
 //! `null`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::flow::Effect;
@@ -12,7 +12,7 @@ use crate::syntax::{Argument, BinaryOp, Expr, ExprId, Name, TypeId};
 use super::checker::{Body, Checker};
 use super::expression::Side;
 use super::object::Taker;
-use super::ty::{Optional, Type, ViewKind};
+use super::ty::{Object, Optional, Type, ViewKind};
 use super::union::Unions;
 
 /// Every optional type of a program, each by the type it adds `null` to.
@@ -42,7 +42,12 @@ impl Optionals {
 /// object or a union that holds one, or either of those or `null`. A
 /// function is an object, which holds the variables it uses, and so is a
 /// promise, which holds its task.
-pub(super) fn can_be_object(optionals: &Optionals, unions: &Unions, ty: Type) -> bool {
+pub(super) fn can_be_object(
+    optionals: &Optionals,
+    unions: &Unions,
+    copy_parameters: &HashSet<Object>,
+    ty: Type,
+) -> bool {
     let ty = match ty {
         Type::Optional(optional) => optionals.inner(optional),
         ty => ty,
@@ -53,8 +58,8 @@ pub(super) fn can_be_object(optionals: &Optionals, unions: &Unions, ty: Type) ->
         // An array is owned as an object is.
         // types #a-part-of-an-array-is-a-view
         // A view borrows an array, as a second name borrows an object.
-        Type::Object(_)
-        | Type::Function(_)
+        Type::Object(object) => !copy_parameters.contains(&object),
+        Type::Function(_)
         | Type::Promise(_)
         | Type::Array(_)
         | Type::FixedArray(_)
@@ -81,7 +86,12 @@ impl Checker<'_> {
     }
 
     pub(super) fn holds_object(&self, ty: Type) -> bool {
-        can_be_object(&self.optionals, &self.unions, self.resolve(ty))
+        can_be_object(
+            &self.optionals,
+            &self.unions,
+            &self.copy_parameters,
+            self.resolve(ty),
+        )
     }
 
     // types #optional
