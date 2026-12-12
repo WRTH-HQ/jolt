@@ -29,6 +29,27 @@ impl<'ctx> Generator<'ctx, '_> {
             .const_int(value as u64, integer.is_signed())
     }
 
+    pub(super) fn expect_bool(
+        &self,
+        condition: IntValue<'ctx>,
+        likely: bool,
+    ) -> Built<IntValue<'ctx>> {
+        let bool_ty = self.context.bool_type();
+        let Some(expect) = Intrinsic::find("llvm.expect")
+            .and_then(|intrinsic| intrinsic.get_declaration(&self.module, &[bool_ty.into()]))
+        else {
+            return Ok(condition);
+        };
+        let expected = bool_ty.const_int(u64::from(likely), false);
+        let call =
+            self.builder
+                .build_call(expect, &[condition.into(), expected.into()], "likely")?;
+        Ok(call
+            .try_as_basic_value()
+            .expect_basic("llvm.expect returns i1")
+            .into_int_value())
+    }
+
     pub(super) fn guard(
         &mut self,
         fine: IntValue<'ctx>,
@@ -39,6 +60,7 @@ impl<'ctx> Generator<'ctx, '_> {
         let function = self.function();
         let stop = self.context.append_basic_block(function, "stop");
         let go = self.context.append_basic_block(function, "go");
+        let fine = self.expect_bool(fine, true)?;
         self.builder.build_conditional_branch(fine, go, stop)?;
 
         self.builder.position_at_end(stop);

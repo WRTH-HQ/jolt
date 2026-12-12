@@ -38,6 +38,14 @@ impl JoltString {
         }
     }
 
+    /// Releases a live string buffer held by this value.
+    pub(crate) fn release(self) {
+        if !self.buffer.is_null() {
+            // SAFETY: `self` is a live `JoltString` whose buffer is released here.
+            unsafe { jolt_string_release(self.buffer) };
+        }
+    }
+
     /// Which of two live strings comes first, the lower code point
     /// deciding.
     pub(crate) fn compare(&self, other: &Self) -> cmp::Ordering {
@@ -111,6 +119,23 @@ pub(crate) unsafe fn own(start: *const u8, length: usize, buffer: *const u8) -> 
         return unsafe { part(buffer, bytes) };
     }
     new(bytes)
+}
+
+/// Makes a non-owning string view over `bytes` backed by the static empty header
+/// (`count == 0`, so retain/release are no-ops).
+///
+/// # Safety
+///
+/// `bytes` must stay valid for the entire lifetime of the returned `JoltString`,
+/// and the returned value must not be retained past that lifetime.
+pub(crate) unsafe fn borrowed_static(bytes: &[u8]) -> JoltString {
+    // SAFETY: one past `EMPTY` has `count == 0`, so retain/release never free it.
+    let buffer = unsafe { ptr::from_ref(&EMPTY).add(1) }.cast();
+    JoltString {
+        start: bytes.as_ptr(),
+        length: bytes.len(),
+        buffer,
+    }
 }
 
 /// Makes a string that one place holds.
@@ -249,15 +274,17 @@ pub unsafe extern "C" fn jolt_string_release(buffer: *const u8) {
     let header = unsafe { header(buffer) };
     match header.count.load(Ordering::Relaxed) {
         0 => return,
+        1 => std::sync::atomic::fence(Ordering::Acquire),
         FREED => memory::used_after_free("string"),
-        _ => {}
+        _ => {
+            if header.count.fetch_sub(1, Ordering::Release) != 1 {
+                return;
+            }
+            // Another thread that let go just before must be done with the bytes
+            // before they are freed.
+            std::sync::atomic::fence(Ordering::Acquire);
+        }
     }
-    if header.count.fetch_sub(1, Ordering::Release) != 1 {
-        return;
-    }
-    // Another thread that let go just before must be done with the bytes
-    // before they are freed.
-    header.count.load(Ordering::Acquire);
     memory::freed();
     if memory::is_checked() {
         header.count.store(FREED, Ordering::Relaxed);
@@ -314,9 +341,30 @@ pub unsafe extern "C" fn jolt_string_compare(
 /// template string.
 pub struct Text(Vec<u8>);
 
+thread_local! {
+    static TEXT_POOL: std::cell::RefCell<Vec<Box<Text>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn return_text(mut text: Box<Text>) {
+    text.0.clear();
+    if text.0.capacity() <= 4096 {
+        let _ = TEXT_POOL.try_with(|pool| {
+            let mut pool = pool.borrow_mut();
+            if pool.len() < 8 {
+                pool.push(text);
+            }
+        });
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_text_new() -> *mut Text {
-    Box::into_raw(Box::new(Text(Vec::new())))
+    let text = TEXT_POOL
+        .try_with(|pool| pool.borrow_mut().pop())
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| Box::new(Text(Vec::with_capacity(128))));
+    Box::into_raw(text)
 }
 
 /// # Safety
@@ -335,7 +383,7 @@ pub unsafe extern "C" fn jolt_text_add_string(text: *mut Text, start: *const u8,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_text_add_number(text: *mut Text, value: f64) {
     // SAFETY: the caller promises `text` is live.
-    unsafe { (*text).0.extend_from_slice(number::text(value).as_bytes()) };
+    unsafe { number::push_f64(&mut (*text).0, value) };
 }
 
 /// # Safety
@@ -344,11 +392,7 @@ pub unsafe extern "C" fn jolt_text_add_number(text: *mut Text, value: f64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_text_add_f32(text: *mut Text, value: f32) {
     // SAFETY: the caller promises `text` is live.
-    unsafe {
-        (*text)
-            .0
-            .extend_from_slice(number::f32_text(value).as_bytes())
-    };
+    unsafe { number::push_f32(&mut (*text).0, value) };
 }
 
 /// # Safety
@@ -357,7 +401,7 @@ pub unsafe extern "C" fn jolt_text_add_f32(text: *mut Text, value: f32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_text_add_integer(text: *mut Text, value: i64) {
     // SAFETY: the caller promises `text` is live.
-    unsafe { (*text).0.extend_from_slice(value.to_string().as_bytes()) };
+    unsafe { number::push_i64(&mut (*text).0, value) };
 }
 
 /// # Safety
@@ -366,7 +410,7 @@ pub unsafe extern "C" fn jolt_text_add_integer(text: *mut Text, value: i64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_text_add_unsigned(text: *mut Text, value: u64) {
     // SAFETY: the caller promises `text` is live.
-    unsafe { (*text).0.extend_from_slice(value.to_string().as_bytes()) };
+    unsafe { number::push_u64(&mut (*text).0, value) };
 }
 
 /// `value` is 0 for `false` and 1 for `true`.
@@ -391,8 +435,10 @@ pub unsafe extern "C" fn jolt_text_add_boolean(text: *mut Text, value: u8) {
 pub unsafe extern "C" fn jolt_text_finish(text: *mut Text, result: *mut JoltString) {
     // SAFETY: the caller promises `text` is live and gives it up here.
     let text = unsafe { Box::from_raw(text) };
+    let made = new(&text.0);
+    return_text(text);
     // SAFETY: the caller promises `result` is writable.
-    unsafe { result.write(new(&text.0)) };
+    unsafe { result.write(made) };
 }
 
 /// Lets go of a text that will not be finished.
@@ -404,7 +450,7 @@ pub unsafe extern "C" fn jolt_text_finish(text: *mut Text, result: *mut JoltStri
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_text_drop(text: *mut Text) {
     // SAFETY: the caller promises `text` is live and gives it up here.
-    drop(unsafe { Box::from_raw(text) });
+    return_text(unsafe { Box::from_raw(text) });
 }
 
 #[cfg(test)]

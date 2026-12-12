@@ -8,8 +8,7 @@
 use std::env;
 use std::io::{self, Write};
 use std::process;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 
 use crate::test;
 
@@ -18,18 +17,36 @@ const EXIT_CODE: i32 = 71;
 /// How many strings and closures are made and not yet freed.
 static LIVE: AtomicIsize = AtomicIsize::new(0);
 static CRASHED: AtomicBool = AtomicBool::new(false);
+static CHECKED: AtomicU8 = AtomicU8::new(0);
 
+#[cold]
+fn init_checked() -> bool {
+    let enabled = env::var_os("JOLT_CHECK_MEMORY").is_some();
+    CHECKED.store(if enabled { 2 } else { 1 }, Ordering::Relaxed);
+    enabled
+}
+
+#[inline(always)]
 pub(crate) fn is_checked() -> bool {
-    static CHECKED: OnceLock<bool> = OnceLock::new();
-    *CHECKED.get_or_init(|| env::var_os("JOLT_CHECK_MEMORY").is_some())
+    match CHECKED.load(Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => init_checked(),
+    }
 }
 
+#[inline(always)]
 pub(crate) fn made() {
-    LIVE.fetch_add(1, Ordering::Relaxed);
+    if is_checked() {
+        LIVE.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
+#[inline(always)]
 pub(crate) fn freed() {
-    LIVE.fetch_sub(1, Ordering::Relaxed);
+    if is_checked() {
+        LIVE.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub(crate) fn note_crash() {

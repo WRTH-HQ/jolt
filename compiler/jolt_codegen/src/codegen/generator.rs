@@ -63,7 +63,7 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
     let triple = TargetMachine::get_default_triple();
     let target = Target::from_triple(&triple).map_err(|error| error.to_string())?;
     let level = if optimize {
-        OptimizationLevel::Default
+        OptimizationLevel::Aggressive
     } else {
         OptimizationLevel::None
     };
@@ -109,7 +109,7 @@ pub fn write_object(program: &Program, object: &Path, optimize: bool) -> Result<
     // pass over the functions that something calls, so one that nothing
     // calls is dropped first.
     let passes = match (optimize, has_tasks) {
-        (true, _) => Some("default<O2>"),
+        (true, _) => Some("default<O3>"),
         (false, true) => Some("coro-early,globaldce,cgscc(coro-split),coro-cleanup"),
         (false, false) => None,
     };
@@ -855,6 +855,53 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             failed: declare("jolt_failed", nothing.fn_type(&[], false)),
             end: declare("jolt_end", nothing.fn_type(&[], false)),
         };
+        let cold_id = inkwell::attributes::Attribute::get_named_enum_kind_id("cold");
+        let noreturn_id = inkwell::attributes::Attribute::get_named_enum_kind_id("noreturn");
+        let nocapture_id = inkwell::attributes::Attribute::get_named_enum_kind_id("nocapture");
+        let cold = context.create_enum_attribute(cold_id, 0);
+        let noreturn = context.create_enum_attribute(noreturn_id, 0);
+        let nocapture = context.create_enum_attribute(nocapture_id, 0);
+        for func in [runtime.bug, runtime.panic] {
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, cold);
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, noreturn);
+        }
+        for func in [runtime.array_grow, runtime.array_grow_front] {
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, cold);
+            func.add_attribute(inkwell::attributes::AttributeLoc::Param(0), nocapture);
+        }
+        for func in [
+            runtime.array_length,
+            runtime.array_elements,
+            runtime.array_emptied,
+            runtime.array_shrink,
+            runtime.array_reverse,
+            runtime.array_shift,
+            runtime.array_sort_strings,
+            runtime.array_reorder,
+            runtime.array_retain,
+            runtime.array_release,
+            runtime.string_retain,
+            runtime.string_release,
+            runtime.string_equal,
+            runtime.string_compare,
+            runtime.string_methods.includes,
+            runtime.string_methods.starts_with,
+            runtime.string_methods.ends_with,
+        ] {
+            func.add_attribute(inkwell::attributes::AttributeLoc::Param(0), nocapture);
+        }
+        for func in [
+            runtime.string_equal,
+            runtime.string_compare,
+            runtime.string_methods.includes,
+            runtime.string_methods.starts_with,
+            runtime.string_methods.ends_with,
+        ] {
+            func.add_attribute(inkwell::attributes::AttributeLoc::Param(2), nocapture);
+        }
+        runtime
+            .text_finish
+            .add_attribute(inkwell::attributes::AttributeLoc::Param(1), nocapture);
         Self {
             context,
             builder: context.create_builder(),

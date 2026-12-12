@@ -39,6 +39,8 @@ const ALIGNMENT: usize = 16;
 
 const ELEMENTS: usize = 48;
 
+const _: () = assert!(std::mem::size_of::<Header>() <= ELEMENTS);
+
 fn layout(element: usize, capacity: usize) -> Layout {
     let size = element
         .checked_mul(capacity)
@@ -191,31 +193,45 @@ pub unsafe extern "C" fn jolt_array_grow(
         } else {
             capacity
         };
-        grown = allocate(element, room, drop);
-        if length > 0 {
-            // SAFETY: both blocks have room for `length` elements, and
-            // the new one is not the old one.
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    block.add(ELEMENTS),
-                    grown.add(ELEMENTS),
-                    length * element,
-                );
+        if !shared && !block.is_null() && !memory::is_checked() {
+            let old_layout = layout(element, capacity);
+            let new_layout = layout(element, room);
+            // SAFETY: `block` was allocated with `old_layout`, no other place holds it,
+            // and `new_layout` has the same alignment and room for `room` elements.
+            let resized = unsafe { alloc::realloc(block, old_layout, new_layout.size()) };
+            if resized.is_null() {
+                alloc::handle_alloc_error(new_layout);
             }
-        }
-        if shared {
-            // The other place still holds the old block and what is in
-            // it, so the new block holds each element once more.
-            if let Some(retain) = retain {
-                // SAFETY: the new block holds `length` whole elements.
-                unsafe { retain(grown.add(ELEMENTS), length) };
+            // SAFETY: `resized` begins with the existing `Header`.
+            unsafe { (*resized.cast::<Header>()).capacity = room };
+            grown = resized;
+        } else {
+            grown = allocate(element, room, drop);
+            if length > 0 {
+                // SAFETY: both blocks have room for `length` elements, and
+                // the new one is not the old one.
+                unsafe {
+                    ptr::copy_nonoverlapping(
+                        block.add(ELEMENTS),
+                        grown.add(ELEMENTS),
+                        length * element,
+                    );
+                }
             }
-            // SAFETY: this place held the old block and lets go of it.
-            unsafe { jolt_array_release(block) };
-        } else if !block.is_null() {
-            // The elements have moved to the new block.
-            // SAFETY: no other place holds the old block.
-            unsafe { free(block) };
+            if shared {
+                // The other place still holds the old block and what is in
+                // it, so the new block holds each element once more.
+                if let Some(retain) = retain {
+                    // SAFETY: the new block holds `length` whole elements.
+                    unsafe { retain(grown.add(ELEMENTS), length) };
+                }
+                // SAFETY: this place held the old block and lets go of it.
+                unsafe { jolt_array_release(block) };
+            } else if !block.is_null() {
+                // The elements have moved to the new block.
+                // SAFETY: no other place holds the old block.
+                unsafe { free(block) };
+            }
         }
         // SAFETY: the caller promises that `place` can be written.
         unsafe { *place = grown };
@@ -466,10 +482,13 @@ pub unsafe extern "C" fn jolt_array_release(block: *mut u8) {
     let Some(header) = (unsafe { header(block) }) else {
         return;
     };
-    if header.count.fetch_sub(1, Ordering::Release) != 1 {
+    if header.count.load(Ordering::Relaxed) == 1 {
+        std::sync::atomic::fence(Ordering::Acquire);
+    } else if header.count.fetch_sub(1, Ordering::Release) != 1 {
         return;
+    } else {
+        std::sync::atomic::fence(Ordering::Acquire);
     }
-    header.count.load(Ordering::Acquire);
     if let Some(drop) = header.drop {
         // SAFETY: no place holds the array any more, and the compiler
         // gave this code for the elements it laid out.

@@ -6,7 +6,7 @@
 
 use inkwell::IntPredicate;
 use inkwell::module::Linkage;
-use inkwell::types::BasicType;
+use inkwell::types::{BasicType, StructType};
 use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 
 use jolt_sema::names::VariableId;
@@ -18,7 +18,49 @@ use super::bug::Bug;
 use super::generator::{Breakable, Built, Generator};
 use super::object::Kept;
 
+/// Byte offset from an array block header to element 0; matches `ELEMENTS` in `runtime/src/array.rs`.
+const ARRAY_ELEMENTS_OFFSET: u64 = 48;
+
 impl<'ctx> Generator<'ctx, '_> {
+    fn array_header_type(&self) -> StructType<'ctx> {
+        let size = self.size_type.into();
+        self.context.struct_type(&[size, size, size], false)
+    }
+
+    pub(super) fn array_elements_non_null(
+        &self,
+        block: BasicValueEnum<'ctx>,
+    ) -> Built<PointerValue<'ctx>> {
+        // SAFETY: caller verified `length > 0`, so `block` points to a live array header.
+        unsafe {
+            self.builder.build_in_bounds_gep(
+                self.context.i8_type(),
+                block.into_pointer_value(),
+                &[self.size_type.const_int(ARRAY_ELEMENTS_OFFSET, false)],
+                "elements",
+            )
+        }
+    }
+
+    pub(super) fn array_elements(&self, block: BasicValueEnum<'ctx>) -> Built<PointerValue<'ctx>> {
+        let block_ptr = block.into_pointer_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let is_null = self.builder.build_is_null(block_ptr, "empty")?;
+        // SAFETY: non-inbounds GEP is only dereferenced when `!is_null`.
+        let offset_ptr = unsafe {
+            self.builder.build_gep(
+                self.context.i8_type(),
+                block_ptr,
+                &[self.size_type.const_int(ARRAY_ELEMENTS_OFFSET, false)],
+                "elements_ptr",
+            )?
+        };
+        let chosen =
+            self.builder
+                .build_select(is_null, pointer.const_null(), offset_ptr, "elements")?;
+        Ok(chosen.into_pointer_value())
+    }
+
     pub(super) fn element(&self, ty: Type) -> (Array, Type) {
         let (Type::Array(array) | Type::View(array, _)) = ty else {
             unreachable!("the checker accepts only an array or a view here");
@@ -98,8 +140,8 @@ impl<'ctx> Generator<'ctx, '_> {
             return self.view_parts(value);
         }
         let length = self.length(value)?;
-        let first = self.array_call(self.runtime.array_elements, &[value])?;
-        Ok((first.into_pointer_value(), length))
+        let first = self.array_elements(value)?;
+        Ok((first, length))
     }
 
     // objects #equality
@@ -248,15 +290,89 @@ impl<'ctx> Generator<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
     ) -> Built<()> {
         let (array, element) = self.element(ty);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let header_ty = self.array_header_type();
+        let function = self.function();
+        let block = self
+            .builder
+            .build_load(pointer, place, "array")?
+            .into_pointer_value();
+        let non_null = self.builder.build_is_not_null(block, "has_block")?;
+        let non_null = self.expect_bool(non_null, true)?;
+        let check = self.context.append_basic_block(function, "push.check");
+        let fast = self.context.append_basic_block(function, "push.fast");
+        let slow = self.context.append_basic_block(function, "push.slow");
+        let done = self.context.append_basic_block(function, "push.done");
+        self.builder
+            .build_conditional_branch(non_null, check, slow)?;
+
+        self.builder.position_at_end(check);
+        let count_ptr = self
+            .builder
+            .build_struct_gep(header_ty, block, 0, "count_ptr")?;
+        let count = self
+            .builder
+            .build_load(self.size_type, count_ptr, "count")?
+            .into_int_value();
+        let unique = self.builder.build_int_compare(
+            IntPredicate::EQ,
+            count,
+            self.size_type.const_int(1, false),
+            "unique",
+        )?;
+        let len_ptr = self
+            .builder
+            .build_struct_gep(header_ty, block, 1, "len_ptr")?;
+        let len = self
+            .builder
+            .build_load(self.size_type, len_ptr, "len")?
+            .into_int_value();
+        let cap_ptr = self
+            .builder
+            .build_struct_gep(header_ty, block, 2, "cap_ptr")?;
+        let cap = self
+            .builder
+            .build_load(self.size_type, cap_ptr, "cap")?
+            .into_int_value();
+        let has_room = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, len, cap, "has_room")?;
+        let fast_ok = self.builder.build_and(unique, has_room, "fast_ok")?;
+        let fast_ok = self.expect_bool(fast_ok, true)?;
+        self.builder.build_conditional_branch(fast_ok, fast, slow)?;
+
+        self.builder.position_at_end(fast);
+        let next_len =
+            self.builder
+                .build_int_add(len, self.size_type.const_int(1, false), "next_len")?;
+        self.builder.build_store(len_ptr, next_len)?;
+        let elems = self.array_elements_non_null(block.into())?;
+        let llvm_elem = self.llvm_type(element);
+        // SAFETY: `len < cap`, so `elems + len` lies inside the allocated block.
+        let fast_slot = unsafe {
+            self.builder
+                .build_in_bounds_gep(llvm_elem, elems, &[len], "slot")?
+        };
+        self.builder.build_unconditional_branch(done)?;
+
+        self.builder.position_at_end(slow);
         let size = self.element_size(element);
         let dropped = self.for_each_element(array, false)?;
         let held = self.for_each_element(array, true)?;
         let grow = self.runtime.array_grow;
-        let at = self.array_call(
-            grow,
-            &[place.into(), size.into(), dropped.into(), held.into()],
-        )?;
-        self.builder.build_store(at.into_pointer_value(), value)?;
+        let slow_slot = self
+            .array_call(
+                grow,
+                &[place.into(), size.into(), dropped.into(), held.into()],
+            )?
+            .into_pointer_value();
+        self.builder.build_unconditional_branch(done)?;
+
+        self.builder.position_at_end(done);
+        let at = self.builder.build_phi(pointer, "at")?;
+        at.add_incoming(&[(&fast_slot, fast), (&slow_slot, slow)]);
+        self.builder
+            .build_store(at.as_basic_value().into_pointer_value(), value)?;
         Ok(())
     }
 
@@ -354,8 +470,30 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     pub(super) fn length(&mut self, block: BasicValueEnum<'ctx>) -> Built<IntValue<'ctx>> {
-        let length = self.array_call(self.runtime.array_length, &[block])?;
-        Ok(length.into_int_value())
+        let block_ptr = block.into_pointer_value();
+        let function = self.function();
+        let is_null = self.builder.build_is_null(block_ptr, "empty")?;
+        let entry = self.builder.get_insert_block().expect("inside a function");
+        let read = self.context.append_basic_block(function, "array.len");
+        let done = self.context.append_basic_block(function, "array.len.done");
+        self.builder.build_conditional_branch(is_null, done, read)?;
+
+        self.builder.position_at_end(read);
+        let header_ty = self.array_header_type();
+        let len_ptr = self
+            .builder
+            .build_struct_gep(header_ty, block_ptr, 1, "len_ptr")?;
+        let len = self
+            .builder
+            .build_load(self.size_type, len_ptr, "len")?
+            .into_int_value();
+        self.builder.build_unconditional_branch(done)?;
+
+        self.builder.position_at_end(done);
+        let phi = self.builder.build_phi(self.size_type, "length")?;
+        let zero = self.size_type.const_zero();
+        phi.add_incoming(&[(&zero, entry), (&len, read)]);
+        Ok(phi.as_basic_value().into_int_value())
     }
 
     pub(super) fn array_length(&mut self, object: ExprId) -> Built<BasicValueEnum<'ctx>> {
@@ -478,12 +616,12 @@ impl<'ctx> Generator<'ctx, '_> {
         let block = self.builder.build_load(pointer, place, "array")?;
         let length = self.length(block)?;
         let index = self.checked_index(index, length, self.tree.expr_span(id))?;
-        let elements = self.array_call(self.runtime.array_elements, &[block])?;
+        let elements = self.array_elements_non_null(block)?;
         let llvm = self.llvm_type(element);
         // SAFETY: the index was checked against the length of the array.
         let place = unsafe {
             self.builder
-                .build_gep(llvm, elements.into_pointer_value(), &[index], "element")?
+                .build_in_bounds_gep(llvm, elements, &[index], "element")?
         };
         Ok((place, element, temporary))
     }
@@ -638,12 +776,12 @@ impl<'ctx> Generator<'ctx, '_> {
             depth: self.scopes.len(),
         });
         self.enter();
-        let elements = self.array_call(self.runtime.array_elements, &[block])?;
+        let elements = self.array_elements_non_null(block)?;
         let llvm = self.llvm_type(element);
         // SAFETY: the index is below the length of the array.
         let current = unsafe {
             self.builder
-                .build_gep(llvm, elements.into_pointer_value(), &[index], "element")?
+                .build_in_bounds_gep(llvm, elements, &[index], "element")?
         };
         self.bind_pattern_from_place(pattern, current, element)?;
         self.stmt(body)?;
@@ -741,13 +879,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 .builder
                 .build_struct_gep(layout, place, number as u32, "kept_in")?;
             let block = self.builder.build_load(pointer, kept_in, "array")?;
-            let elements = self.array_call(self.runtime.array_elements, &[block])?;
+            let elements = self.array_elements_non_null(block)?;
             let llvm = self.llvm_type(element);
             // SAFETY: the arrays of a collection have one element for
             // each entry, and the index is below the number of entries.
             let current = unsafe {
                 self.builder
-                    .build_gep(llvm, elements.into_pointer_value(), &[index], "element")?
+                    .build_in_bounds_gep(llvm, elements, &[index], "element")?
             };
             self.element_named(variable, current, element)?;
         }
@@ -778,16 +916,11 @@ impl<'ctx> Generator<'ctx, '_> {
     ) -> Built<()> {
         let (_, element) = self.element(ty);
         let length = self.length(value)?;
-        let elements = self.array_call(self.runtime.array_elements, &[value])?;
-        self.over_elements(
-            elements.into_pointer_value(),
-            length,
-            element,
-            |generator, place| {
-                let llvm = generator.llvm_type(element);
-                let held = generator.builder.build_load(llvm, place, "held")?;
-                each(generator, held, element)
-            },
-        )
+        let elements = self.array_elements(value)?;
+        self.over_elements(elements, length, element, |generator, place| {
+            let llvm = generator.llvm_type(element);
+            let held = generator.builder.build_load(llvm, place, "held")?;
+            each(generator, held, element)
+        })
     }
 }

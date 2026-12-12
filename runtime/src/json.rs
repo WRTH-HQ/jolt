@@ -40,6 +40,70 @@ impl JsonReader {
         self.input.get(self.pos).copied()
     }
 
+    fn read_jolt_string(&mut self) -> Option<JoltString> {
+        self.skip_ws();
+        if self.input.get(self.pos) != Some(&b'"') {
+            self.fail("expected a JSON string");
+            return None;
+        }
+        let start = self.pos + 1;
+        let mut cursor = start;
+        let bytes = &self.input;
+        while cursor < bytes.len() {
+            let b = bytes[cursor];
+            if b == b'"' {
+                if std::str::from_utf8(&bytes[start..cursor]).is_err() {
+                    self.pos = cursor;
+                    self.fail("invalid UTF-8 in JSON string");
+                    return None;
+                }
+                self.pos = cursor + 1;
+                return Some(string::new(&bytes[start..cursor]));
+            }
+            if b == b'\\' || b < 0x20 {
+                return self.read_string_inner().map(|s| string::new(s.as_bytes()));
+            }
+            cursor += 1;
+        }
+        self.pos = bytes.len();
+        self.fail("unterminated JSON string");
+        None
+    }
+
+    /// Reads a JSON string returning a non-owning view into `self.input` when
+    /// unescaped. Caller must not let the returned string outlive `self`.
+    unsafe fn read_jolt_string_borrowed(&mut self) -> Option<JoltString> {
+        self.skip_ws();
+        if self.input.get(self.pos) != Some(&b'"') {
+            self.fail("expected a JSON string");
+            return None;
+        }
+        let start = self.pos + 1;
+        let mut cursor = start;
+        let bytes = &self.input;
+        while cursor < bytes.len() {
+            let b = bytes[cursor];
+            if b == b'"' {
+                if std::str::from_utf8(&bytes[start..cursor]).is_err() {
+                    self.pos = cursor;
+                    self.fail("invalid UTF-8 in JSON string");
+                    return None;
+                }
+                self.pos = cursor + 1;
+                // SAFETY: caller guarantees the returned key is only inspected before
+                // `self` is freed or mutated.
+                return Some(unsafe { string::borrowed_static(&bytes[start..cursor]) });
+            }
+            if b == b'\\' || b < 0x20 {
+                return self.read_string_inner().map(|s| string::new(s.as_bytes()));
+            }
+            cursor += 1;
+        }
+        self.pos = bytes.len();
+        self.fail("unterminated JSON string");
+        None
+    }
+
     fn read_string_inner(&mut self) -> Option<String> {
         self.skip_ws();
         if self.input.get(self.pos) != Some(&b'"') {
@@ -301,7 +365,10 @@ impl JsonReader {
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_json_writer_new() -> *mut u8 {
     memory::made();
-    Box::into_raw(Box::new(JsonWriter { buf: Vec::new() })).cast()
+    Box::into_raw(Box::new(JsonWriter {
+        buf: Vec::with_capacity(256),
+    }))
+    .cast()
 }
 
 /// # Safety
@@ -333,7 +400,7 @@ pub unsafe extern "C" fn jolt_json_write_number(writer: *mut u8, value: f64) {
     // SAFETY: caller guarantees live writer pointer.
     let writer = unsafe { &mut *writer.cast::<JsonWriter>() };
     if value.is_finite() {
-        writer.buf.extend_from_slice(number::text(value).as_bytes());
+        number::push_f64(&mut writer.buf, value);
     } else {
         writer.buf.extend_from_slice(b"null");
     }
@@ -345,8 +412,7 @@ pub unsafe extern "C" fn jolt_json_write_number(writer: *mut u8, value: f64) {
 pub unsafe extern "C" fn jolt_json_write_i64(writer: *mut u8, value: i64) {
     // SAFETY: caller guarantees live writer pointer.
     let writer = unsafe { &mut *writer.cast::<JsonWriter>() };
-    let text = value.to_string();
-    writer.buf.extend_from_slice(text.as_bytes());
+    number::push_i64(&mut writer.buf, value);
 }
 
 /// # Safety
@@ -355,8 +421,7 @@ pub unsafe extern "C" fn jolt_json_write_i64(writer: *mut u8, value: i64) {
 pub unsafe extern "C" fn jolt_json_write_u64(writer: *mut u8, value: u64) {
     // SAFETY: caller guarantees live writer pointer.
     let writer = unsafe { &mut *writer.cast::<JsonWriter>() };
-    let text = value.to_string();
-    writer.buf.extend_from_slice(text.as_bytes());
+    number::push_u64(&mut writer.buf, value);
 }
 
 /// # Safety
@@ -386,8 +451,16 @@ pub unsafe extern "C" fn jolt_json_write_string(writer: *mut u8, start: *const u
         // SAFETY: non-empty slice promised readable by caller.
         unsafe { slice::from_raw_parts(start, length) }
     };
+    writer.buf.reserve(bytes.len() + 2);
     writer.buf.push(b'"');
-    for &b in bytes {
+    let mut chunk_start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b >= 0x20 && b != b'"' && b != b'\\' {
+            continue;
+        }
+        if chunk_start < i {
+            writer.buf.extend_from_slice(&bytes[chunk_start..i]);
+        }
         match b {
             b'"' => writer.buf.extend_from_slice(b"\\\""),
             b'\\' => writer.buf.extend_from_slice(b"\\\\"),
@@ -396,13 +469,16 @@ pub unsafe extern "C" fn jolt_json_write_string(writer: *mut u8, start: *const u
             b'\n' => writer.buf.extend_from_slice(b"\\n"),
             b'\r' => writer.buf.extend_from_slice(b"\\r"),
             b'\t' => writer.buf.extend_from_slice(b"\\t"),
-            0x00..=0x1F => {
+            _ => {
                 let mut esc = String::new();
                 let _ = write!(&mut esc, "\\u{b:04x}");
                 writer.buf.extend_from_slice(esc.as_bytes());
             }
-            _ => writer.buf.push(b),
         }
+        chunk_start = i + 1;
+    }
+    if chunk_start < bytes.len() {
+        writer.buf.extend_from_slice(&bytes[chunk_start..]);
     }
     writer.buf.push(b'"');
 }
@@ -672,10 +748,9 @@ pub unsafe extern "C" fn jolt_json_read_u64(reader: *mut u8, out: *mut u64) -> u
 pub unsafe extern "C" fn jolt_json_read_string(reader: *mut u8, out: *mut JoltString) -> u8 {
     // SAFETY: caller guarantees live reader.
     let reader = unsafe { &mut *reader.cast::<JsonReader>() };
-    let Some(text) = reader.read_string_inner() else {
+    let Some(made) = reader.read_jolt_string() else {
         return 0;
     };
-    let made = string::new(text.as_bytes());
     // SAFETY: `out` is writable.
     unsafe { out.write(made) };
     1
@@ -751,16 +826,11 @@ pub unsafe extern "C" fn jolt_json_begin_object(reader: *mut u8) -> u8 {
     }
 }
 
-/// Returns 1 if a key was read into `key_out` (and `:` consumed), 0 if `}`
-/// closed the object, -1 on error.
-///
-/// # Safety
-/// `reader` must be live and `key_out` writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jolt_json_next_key(
+unsafe fn next_key_inner(
     reader: *mut u8,
     first: u8,
     key_out: *mut JoltString,
+    borrow: bool,
 ) -> f64 {
     // SAFETY: caller guarantees live reader.
     let reader = unsafe { &mut *reader.cast::<JsonReader>() };
@@ -782,29 +852,51 @@ pub unsafe extern "C" fn jolt_json_next_key(
             return -1.0;
         }
     }
-    let Some(key) = reader.read_string_inner() else {
+    let made = if borrow {
+        // SAFETY: `jolt_json_next_key` callers compare and immediately release the key.
+        unsafe { reader.read_jolt_string_borrowed() }
+    } else {
+        reader.read_jolt_string()
+    };
+    let Some(made) = made else {
         return -1.0;
     };
     if reader.peek() != Some(b':') {
+        made.release();
         reader.fail("expected `:` after JSON object key");
         return -1.0;
     }
     reader.pos += 1;
-    let made = string::new(key.as_bytes());
     // SAFETY: `key_out` is writable.
     unsafe { key_out.write(made) };
     1.0
 }
 
-/// Variant for Jolt code: returns `key` string, empty string when done? No,
-/// returns `string?` (`null` on end or error; check `has_error` to distinguish).
+/// Returns 1 if a key was read into `key_out` (and `:` consumed), 0 if `}`
+/// closed the object, -1 on error.
+///
+/// # Safety
+/// `reader` must be live, `key_out` writable, and the caller must not keep the
+/// key string alive past `reader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jolt_json_next_key(
+    reader: *mut u8,
+    first: u8,
+    key_out: *mut JoltString,
+) -> f64 {
+    // SAFETY: caller meets `next_key_inner` preconditions.
+    unsafe { next_key_inner(reader, first, key_out, true) }
+}
+
+/// Variant for Jolt code: returns an owned `string?` (`null` on end or error;
+/// check `has_error` to distinguish).
 ///
 /// # Safety
 /// `reader` must be live and `out` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jolt_json_next_key_opt(reader: *mut u8, first: u8, out: *mut JoltString) {
     // SAFETY: caller guarantees live reader and writable `out`.
-    let status = unsafe { jolt_json_next_key(reader, first, out) };
+    let status = unsafe { next_key_inner(reader, first, out, false) };
     if status <= 0.0 {
         unsafe { out.write(JoltString::null()) };
     }
