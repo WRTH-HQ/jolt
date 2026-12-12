@@ -1765,6 +1765,9 @@ impl Checker<'_> {
         }
         match self.tree.expr(id) {
             Expr::Call { .. } => !self.borrowed_calls.contains(&id),
+            Expr::Member { .. } if self.methods_called.contains_key(&id) => {
+                !self.borrowed_calls.contains(&id)
+            }
             Expr::Object(_)
             | Expr::Array(_)
             | Expr::Null

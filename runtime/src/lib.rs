@@ -77,10 +77,12 @@ pub use math::{
     jolt_math_hypot, jolt_math_round, jolt_math_sign, jolt_math_tan,
 };
 pub use net::{
-    jolt_net_accept, jolt_net_connect, jolt_net_error, jolt_net_error_kind, jolt_net_listen,
-    jolt_net_listener_close, jolt_net_listener_port, jolt_net_peer_addr, jolt_net_read,
-    jolt_net_read_bytes, jolt_net_set_read_timeout, jolt_net_set_write_timeout,
-    jolt_net_stream_close, jolt_net_write, jolt_net_write_bytes,
+    jolt_net_accept_async, jolt_net_connect_async, jolt_net_listen_async, jolt_net_listener_close,
+    jolt_net_listener_error, jolt_net_listener_error_kind, jolt_net_listener_ok,
+    jolt_net_listener_port, jolt_net_peer_addr, jolt_net_read_async, jolt_net_read_bytes_async,
+    jolt_net_set_read_timeout, jolt_net_set_write_timeout, jolt_net_stream_close,
+    jolt_net_stream_error, jolt_net_stream_error_kind, jolt_net_stream_ok, jolt_net_write_async,
+    jolt_net_write_bytes_async,
 };
 pub use number_text::{
     jolt_f32_parse, jolt_integer_parse, jolt_number_fixed, jolt_number_is_integer,
@@ -116,11 +118,13 @@ pub use string_method::{
     jolt_string_split_next, jolt_string_starts_with, jolt_string_step, jolt_string_trim,
 };
 pub use task::{
-    jolt_channel_close, jolt_channel_closed, jolt_channel_new, jolt_channel_receive,
-    jolt_channel_release, jolt_channel_retain, jolt_channel_send, jolt_task_await, jolt_task_begin,
-    jolt_task_done, jolt_task_finished, jolt_task_free, jolt_task_holds_value, jolt_task_isolate,
-    jolt_task_later, jolt_task_release, jolt_task_room, jolt_task_take, jolt_tasks_code,
-    jolt_tasks_group, jolt_tasks_run, jolt_taskset_add, jolt_taskset_join, jolt_taskset_new,
-    jolt_taskset_release, jolt_time_monotonic_ms, jolt_time_now_ms, jolt_time_sleep,
+    jolt_abort_aborted, jolt_abort_new, jolt_abort_reason, jolt_abort_release, jolt_abort_retain,
+    jolt_abort_trigger, jolt_abort_wait, jolt_channel_close, jolt_channel_closed, jolt_channel_new,
+    jolt_channel_receive, jolt_channel_release, jolt_channel_retain, jolt_channel_send,
+    jolt_task_await, jolt_task_begin, jolt_task_done, jolt_task_finished, jolt_task_free,
+    jolt_task_holds_value, jolt_task_isolate, jolt_task_later, jolt_task_release, jolt_task_room,
+    jolt_task_take, jolt_tasks_code, jolt_tasks_group, jolt_tasks_run, jolt_taskset_add,
+    jolt_taskset_join, jolt_taskset_new, jolt_taskset_release, jolt_time_monotonic_ms,
+    jolt_time_now_ms, jolt_time_sleep,
 };
 pub use test::{jolt_test_end, jolt_test_fail, jolt_test_start};

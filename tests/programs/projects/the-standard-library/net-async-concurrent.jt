@@ -1,0 +1,63 @@
+// projects #the-standard-library: async `std/net` handles concurrent clients and cancels pending reads with `timeout`
+import { NetError, TcpListener, TcpStream } from "std/net";
+import { sleep, timeout } from "std/time";
+
+async function serveOne(conn: TcpStream): Promise<void> {
+  const msgRes = await conn.read(1024);
+  if (!msgRes.ok) {
+    return;
+  }
+  const _ = await conn.write("ok:" + msgRes.value);
+}
+
+async function serveMany(listener: TcpListener, count: number): Promise<Result<number, NetError>> {
+  const group = new TaskGroup();
+  for (let i = 0; i < count; i += 1) {
+    const conn = try await listener.accept();
+    group.add(serveOne(conn));
+  }
+  await group.join();
+  return Ok(count);
+}
+
+async function roundTrip(port: number, label: string): Promise<Result<string, NetError>> {
+  const client = try await TcpStream.connect("127.0.0.1", port);
+  try await client.write(label);
+  return await client.read(1024);
+}
+
+async function holdIdle(listener: TcpListener): Promise<Result<boolean, NetError>> {
+  const conn = try await listener.accept();
+  const waited = await timeout(30, conn.read(1024));
+  return Ok(!waited.ok);
+}
+
+async function main(): Promise<Result<void, NetError>> {
+  const listener = try await TcpListener.bind("127.0.0.1", 0);
+  const port = listener.localPort();
+
+  const server = serveMany(listener, 3);
+  const repliesRes = await Promise.all([
+    roundTrip(port, "a"),
+    roundTrip(port, "b"),
+    roundTrip(port, "c"),
+  ]);
+  const serverRes = await server;
+  const replies = try repliesRes;
+  const served = try serverRes;
+  // prints: 3 ok:a ok:b ok:c
+  console.log(served, replies[0], replies[1], replies[2]);
+
+  const idleListener = try await TcpListener.bind("127.0.0.1", 0);
+  const idlePort = idleListener.localPort();
+  const idleServer = holdIdle(idleListener);
+  const silentRes = await TcpStream.connect("127.0.0.1", idlePort);
+  const idleRes = await idleServer;
+  const silentClient = try silentRes;
+  const timedOut = try idleRes;
+  await sleep(1);
+  silentClient.close();
+  // prints: true
+  console.log(timedOut);
+  return Ok();
+}

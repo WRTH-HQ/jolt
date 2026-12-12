@@ -1,0 +1,48 @@
+// concurrency #starting-tasks: `AbortController` and `AbortSignal` cancel tasks cooperatively and wake `untilAborted`
+import { AbortController, AbortSignal, sleep } from "std/time";
+
+async function pollWorker(signal: AbortSignal): Promise<string> {
+  while (!signal.aborted) {
+    await sleep(5);
+  }
+  return signal.reason ?? "none";
+}
+
+async function waitWorker(signal: AbortSignal): Promise<string> {
+  await signal.untilAborted();
+  return signal.reason ?? "none";
+}
+
+async function sleepDone(): Promise<string> {
+  await sleep(5);
+  return "done";
+}
+
+async function waitAborted(signal: AbortSignal): Promise<string> {
+  await signal.untilAborted();
+  return "aborted";
+}
+
+async function main() {
+  const controller = new AbortController();
+  const s1 = controller.signal;
+  const s2 = controller.signal;
+  // prints: false null
+  console.log(s1.aborted, s1.reason);
+
+  const polled = spawn(async () => await pollWorker(s1));
+  const waited = spawn(async () => await waitWorker(s2));
+
+  await sleep(15);
+  controller.abort("shutdown");
+
+  const r1 = await polled;
+  const r2 = await waited;
+  // prints: shutdown shutdown true
+  console.log(r1, r2, controller.signal.aborted);
+
+  const unused = new AbortController();
+  const winner = await Promise.race([sleepDone(), waitAborted(unused.signal)]);
+  // prints: done false
+  console.log(winner, unused.signal.aborted);
+}

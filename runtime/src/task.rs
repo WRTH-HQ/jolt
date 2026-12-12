@@ -22,7 +22,7 @@
 
 use std::alloc::{self, Layout};
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io::Write;
 use std::process;
 use std::sync::{Condvar, Mutex, MutexGuard, Once};
 use std::thread;
@@ -30,10 +30,16 @@ use std::time::{Duration, Instant};
 
 use crate::memory;
 
+mod abort;
 mod channel;
 mod group;
+pub(crate) mod io;
 mod set;
 
+pub use abort::{
+    jolt_abort_aborted, jolt_abort_new, jolt_abort_reason, jolt_abort_release, jolt_abort_retain,
+    jolt_abort_trigger, jolt_abort_wait,
+};
 pub use channel::{
     jolt_channel_close, jolt_channel_closed, jolt_channel_new, jolt_channel_receive,
     jolt_channel_release, jolt_channel_retain, jolt_channel_send,
@@ -110,6 +116,10 @@ enum Kind {
     Join = 6,
     /// A coroutine that unwound from a crash inside `isolate`.
     Crashed = 7,
+    /// An async I/O operation waiting on the reactor or a connect worker.
+    Io = 8,
+    /// A task waiting for an `AbortController` to abort.
+    Abort = 9,
 }
 
 type CrashHandler = unsafe extern "C" fn(*mut u8, *const crate::string::JoltString);
@@ -138,6 +148,8 @@ struct Tasks {
     isolated: Vec<(usize, CrashHandler)>,
     /// How many threads are running a task.
     busy: usize,
+    /// How many async I/O operations are currently in flight outside the ready queue.
+    io_pending: usize,
 }
 
 static SCHEDULER: Mutex<Tasks> = Mutex::new(Tasks {
@@ -146,6 +158,7 @@ static SCHEDULER: Mutex<Tasks> = Mutex::new(Tasks {
     timers: Vec::new(),
     isolated: Vec::new(),
     busy: 0,
+    io_pending: 0,
 });
 
 /// Woken whenever a task changes where it is, for the threads that wait
@@ -450,6 +463,8 @@ pub unsafe extern "C" fn jolt_task_release(task: *mut u8) {
             Kind::Send | Kind::Receive => return channel::release(task),
             Kind::Set => return set::jolt_taskset_release(task),
             Kind::Join => return set::release_join(task),
+            Kind::Io => return io::release(task),
+            Kind::Abort => return abort::release(task),
             Kind::Crashed => {
                 let mut tasks = when_stopped(task);
                 tasks.ready.retain(|&ready| ready != Task(task));
@@ -607,7 +622,7 @@ fn work(until: *mut u8) {
                 unsafe { finished_in(&mut tasks, timer) };
             }
             Some(due) => tasks = wait(tasks, Some(Duration::from_nanos(due - now))),
-            None if tasks.busy == 0 && !until.is_null() => stuck(),
+            None if tasks.busy == 0 && tasks.io_pending == 0 && !until.is_null() => stuck(),
             None => tasks = wait(tasks, None),
         }
     }
@@ -620,7 +635,7 @@ fn now() -> u64 {
 fn stuck() -> ! {
     crate::console::stopping();
     let message = "bug[stuck]: every task is waiting, and nothing is left to wake one\n";
-    let _ = io::stderr().write_all(message.as_bytes());
+    let _ = std::io::stderr().write_all(message.as_bytes());
     process::exit(BUG)
 }
 

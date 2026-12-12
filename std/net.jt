@@ -1,20 +1,25 @@
-// `std/net`: TCP listeners and streams with deterministic cleanup.
+// `std/net`: non-blocking async TCP listeners and streams with deterministic cleanup.
 
-declare function jolt_net_listen(host: string, port: number): usize;
+declare function jolt_net_listen_async(host: string, port: number): Promise<usize>;
+declare function jolt_net_listener_ok(handle: usize): boolean;
 declare function jolt_net_listener_port(handle: usize): number;
-declare function jolt_net_accept(handle: usize): usize;
+declare function jolt_net_accept_async(handle: usize): Promise<usize>;
 declare function jolt_net_listener_close(handle: usize): void;
-declare function jolt_net_connect(host: string, port: number): usize;
-declare function jolt_net_read(handle: usize, maxBytes: number): string?;
-declare function jolt_net_write(handle: usize, data: string): number;
-declare function jolt_net_read_bytes(handle: usize, maxBytes: number): Bytes;
-declare function jolt_net_write_bytes(handle: usize, data: Bytes): number;
+declare function jolt_net_listener_error(handle: usize): string;
+declare function jolt_net_listener_error_kind(handle: usize): number;
+
+declare function jolt_net_connect_async(host: string, port: number): Promise<usize>;
+declare function jolt_net_stream_ok(handle: usize): boolean;
+declare function jolt_net_read_async(handle: usize, maxBytes: number): Promise<string?>;
+declare function jolt_net_write_async(handle: usize, data: string): Promise<number>;
+declare function jolt_net_read_bytes_async(handle: usize, maxBytes: number): Promise<Bytes>;
+declare function jolt_net_write_bytes_async(handle: usize, data: Bytes): Promise<number>;
 declare function jolt_net_set_read_timeout(handle: usize, ms: number): boolean;
 declare function jolt_net_set_write_timeout(handle: usize, ms: number): boolean;
 declare function jolt_net_peer_addr(handle: usize): string;
 declare function jolt_net_stream_close(handle: usize): void;
-declare function jolt_net_error(): string;
-declare function jolt_net_error_kind(): number;
+declare function jolt_net_stream_error(handle: usize): string;
+declare function jolt_net_stream_error_kind(handle: usize): number;
 
 export class NetError {
   constructor(
@@ -23,9 +28,7 @@ export class NetError {
   ) {}
 }
 
-function lastError(): NetError {
-  const kind = jolt_net_error_kind();
-  const message = jolt_net_error();
+function makeNetError(kind: number, message: string): NetError {
   if (kind === 1) {
     return new NetError("refused", message);
   }
@@ -41,6 +44,46 @@ function lastError(): NetError {
   return new NetError("other", message);
 }
 
+function listenerError(handle: usize): NetError {
+  return makeNetError(jolt_net_listener_error_kind(handle), jolt_net_listener_error(handle));
+}
+
+function streamError(handle: usize): NetError {
+  return makeNetError(jolt_net_stream_error_kind(handle), jolt_net_stream_error(handle));
+}
+
+async function finishRead(handle: usize, task: Promise<string?>): Promise<Result<string, NetError>> {
+  const chunk = await task;
+  if (chunk === null) {
+    return Err(streamError(handle));
+  }
+  return Ok(chunk);
+}
+
+async function finishWrite(handle: usize, task: Promise<number>): Promise<Result<number, NetError>> {
+  const written = await task;
+  if (written < 0) {
+    return Err(streamError(handle));
+  }
+  return Ok(written);
+}
+
+async function finishReadBytes(handle: usize, task: Promise<Bytes>): Promise<Result<Bytes, NetError>> {
+  const chunk = await task;
+  if (jolt_net_stream_error_kind(handle) !== 0) {
+    return Err(streamError(handle));
+  }
+  return Ok(chunk);
+}
+
+async function finishAccept(handle: usize, task: Promise<usize>): Promise<Result<TcpStream, NetError>> {
+  const stream = await task;
+  if (stream === 0) {
+    return Err(listenerError(handle));
+  }
+  return Ok(new TcpStream(stream));
+}
+
 export class TcpStream {
   private handle: usize;
 
@@ -48,56 +91,42 @@ export class TcpStream {
     this.handle = handle;
   }
 
-  static connect(host: string, port: number): Result<TcpStream, NetError> {
-    const handle = jolt_net_connect(host, port);
-    if (handle === 0) {
-      return Err(lastError());
+  static async connect(host: string, port: number): Promise<Result<TcpStream, NetError>> {
+    const handle = await jolt_net_connect_async(host, port);
+    if (!jolt_net_stream_ok(handle)) {
+      const err = streamError(handle);
+      jolt_net_stream_close(handle);
+      return Err(err);
     }
     return Ok(new TcpStream(handle));
   }
 
-  read(maxBytes: number): Result<string, NetError> {
-    const chunk = jolt_net_read(this.handle, maxBytes);
-    if (chunk === null) {
-      return Err(lastError());
-    }
-    return Ok(chunk);
+  read(maxBytes: number): Promise<Result<string, NetError>> {
+    return finishRead(this.handle, jolt_net_read_async(this.handle, maxBytes));
   }
 
-  write(data: string): Result<number, NetError> {
-    const written = jolt_net_write(this.handle, data);
-    if (written < 0) {
-      return Err(lastError());
-    }
-    return Ok(written);
+  write(data: string): Promise<Result<number, NetError>> {
+    return finishWrite(this.handle, jolt_net_write_async(this.handle, data));
   }
 
-  readBytes(maxBytes: number): Result<Bytes, NetError> {
-    const chunk = jolt_net_read_bytes(this.handle, maxBytes);
-    if (jolt_net_error_kind() !== 0) {
-      return Err(lastError());
-    }
-    return Ok(chunk);
+  readBytes(maxBytes: number): Promise<Result<Bytes, NetError>> {
+    return finishReadBytes(this.handle, jolt_net_read_bytes_async(this.handle, maxBytes));
   }
 
-  writeBytes(data: Bytes): Result<number, NetError> {
-    const written = jolt_net_write_bytes(this.handle, data);
-    if (written < 0) {
-      return Err(lastError());
-    }
-    return Ok(written);
+  writeBytes(data: Bytes): Promise<Result<number, NetError>> {
+    return finishWrite(this.handle, jolt_net_write_bytes_async(this.handle, data));
   }
 
   setReadTimeout(ms: number): Result<void, NetError> {
     if (!jolt_net_set_read_timeout(this.handle, ms)) {
-      return Err(lastError());
+      return Err(streamError(this.handle));
     }
     return Ok();
   }
 
   setWriteTimeout(ms: number): Result<void, NetError> {
     if (!jolt_net_set_write_timeout(this.handle, ms)) {
-      return Err(lastError());
+      return Err(streamError(this.handle));
     }
     return Ok();
   }
@@ -126,10 +155,12 @@ export class TcpListener {
     this.handle = handle;
   }
 
-  static bind(host: string, port: number): Result<TcpListener, NetError> {
-    const handle = jolt_net_listen(host, port);
-    if (handle === 0) {
-      return Err(lastError());
+  static async bind(host: string, port: number): Promise<Result<TcpListener, NetError>> {
+    const handle = await jolt_net_listen_async(host, port);
+    if (!jolt_net_listener_ok(handle)) {
+      const err = listenerError(handle);
+      jolt_net_listener_close(handle);
+      return Err(err);
     }
     return Ok(new TcpListener(handle));
   }
@@ -138,12 +169,8 @@ export class TcpListener {
     return jolt_net_listener_port(this.handle);
   }
 
-  accept(): Result<TcpStream, NetError> {
-    const stream = jolt_net_accept(this.handle);
-    if (stream === 0) {
-      return Err(lastError());
-    }
-    return Ok(new TcpStream(stream));
+  accept(): Promise<Result<TcpStream, NetError>> {
+    return finishAccept(this.handle, jolt_net_accept_async(this.handle));
   }
 
   close(): void {

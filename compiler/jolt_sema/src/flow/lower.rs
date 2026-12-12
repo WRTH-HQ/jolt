@@ -758,7 +758,7 @@ impl Lowering<'_> {
                 op: UnaryOp::Try,
                 operand,
             } => {
-                self.value(*operand);
+                self.taken(*operand, Taker::Object);
                 let returns = self.block();
                 self.goes_to(returns);
                 self.next_block();

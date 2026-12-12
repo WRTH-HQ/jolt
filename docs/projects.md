@@ -360,17 +360,20 @@ FAIL rejects text
 | -------------- | ---------------------------------------------------------- |
 | built in       | `string`, arrays, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `Pool`, `Handle`, `isolate`, `StringPos`, `View` |
 | `std/fs`       | Files and directories                                      |
-| `std/net`      | TCP and UDP sockets                                        |
-| `std/time`     | Clocks, durations, `sleep`, `timeout`                      |
+| `std/net`      | Non-blocking async TCP listeners and streams               |
+| `std/time`     | Clocks, `sleep`, `timeout`, `AbortController`, `AbortSignal` |
 | `std/os`       | Arguments, environment, exit, signals, child processes     |
 | `std/random`   | [`random`](types.md#numbers)                               |
 | `std/json`     | Parse into and print from typed values                     |
 | `std/test`     | `test`, `expect`                                           |
-| `std/mem`      | `Ptr`, allocators (`unsafe` packages only)                 |
+| `std/mem`      | `Pointer`, `Arena`, allocators, `asm` (`unsafe` packages only) |
 
 `std/fs` reads and writes a file whole, as text, and waits for the system
-while it does: its functions are called with no `await`. Of `std/time`,
-`sleep`, `timeout` and `TimeoutError` are built.
+while it does: its functions are called with no `await`. `std/net` is
+non-blocking and async: `TcpListener.bind`, `accept`, `TcpStream.connect`,
+`read`, `write`, `readBytes`, and `writeBytes` return promises and are
+called with `await`. Of `std/time`, `sleep`, `timeout`, `TimeoutError`,
+`nowMs`, `monotonicMs`, `AbortController`, and `AbortSignal` are built.
 
 ```ts
 import { readText, writeText, exists, IoError } from "std/fs";
