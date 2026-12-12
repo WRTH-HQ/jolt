@@ -98,6 +98,22 @@ impl<'ctx> Generator<'ctx, '_> {
                 let code = self.hash_code_of(array)?;
                 self.hashed(code, &[first.into(), length.into()])
             }
+            Type::FixedArray(fixed) => {
+                let acc = self.room_of(word)?;
+                self.builder.build_store(acc, word.const_zero())?;
+                self.show_fixed_elements(value, fixed, |generator, inside, elem| {
+                    let prev = generator
+                        .builder
+                        .build_load(word, acc, "h")?
+                        .into_int_value();
+                    let part = generator.hash_of(elem, inside)?;
+                    let next = generator
+                        .hashed(generator.runtime.hash_both, &[prev.into(), part.into()])?;
+                    generator.builder.build_store(acc, next)?;
+                    Ok(())
+                })?;
+                Ok(self.builder.build_load(word, acc, "hash")?.into_int_value())
+            }
             Type::Function(_)
             | Type::View(..)
             | Type::Promise(_)

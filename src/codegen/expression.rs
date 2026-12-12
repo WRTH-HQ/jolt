@@ -28,7 +28,9 @@ pub(super) type Passed<'ctx> = (
 impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn expr(&mut self, id: ExprId) -> Built<Option<BasicValueEnum<'ctx>>> {
         // types #a-part-of-an-array-is-a-view
-        if let (Type::Array(_), Type::View(..)) = (self.types.of(id), self.types.used_as(id)) {
+        if let (Type::Array(_) | Type::FixedArray(_), Type::View(..)) =
+            (self.types.of(id), self.types.used_as(id))
+        {
             return Ok(Some(self.view_of_all(id)?));
         }
         let Some(value) = self.own_value(id)? else {
@@ -137,7 +139,7 @@ impl<'ctx> Generator<'ctx, '_> {
             },
             Expr::Unary { op, operand } => match op {
                 UnaryOp::Mut => match self.types.of(*operand) {
-                    Type::Array(_) => self.view_of_all(*operand)?,
+                    Type::Array(_) | Type::FixedArray(_) => self.view_of_all(*operand)?,
                     _ => self.value(*operand)?,
                 },
                 UnaryOp::Not => {
@@ -249,6 +251,17 @@ impl<'ctx> Generator<'ctx, '_> {
             // types #arrays-map-and-set
             Expr::Member { object, .. } if matches!(self.types.of(*object), Type::Array(_)) => {
                 self.array_length(*object)?
+            }
+            Expr::Member { object, .. }
+                if matches!(self.types.of(*object), Type::FixedArray(_)) =>
+            {
+                let Type::FixedArray(fixed) = self.types.of(*object) else {
+                    unreachable!();
+                };
+                let len = self.types.fixed_length(fixed) as f64;
+                let (_, temporary) = self.object_place(*object)?;
+                self.release_temporary(temporary)?;
+                self.context.f64_type().const_float(len).into()
             }
             Expr::Member { object, .. } if matches!(self.types.of(*object), Type::View(..)) => {
                 self.view_length(*object)?
@@ -640,6 +653,14 @@ impl<'ctx> Generator<'ctx, '_> {
                     self.builder.build_not(same, "differ")
                 }
             }
+            Type::FixedArray(fixed) => {
+                let same = self.fixed_arrays_equal(fixed, left, right)?;
+                if equal {
+                    Ok(same)
+                } else {
+                    self.builder.build_not(same, "differ")
+                }
+            }
             Type::Function(_)
             | Type::Promise(_)
             | Type::Channel(_)
@@ -820,6 +841,7 @@ impl<'ctx> Generator<'ctx, '_> {
             None => {}
         }
         match self.names.library_member(self.tree, callee) {
+            Some(("Array", _)) => return Ok(Some(self.fixed_array_fill(id, args)?)),
             Some(("Number", name)) => return Ok(Some(self.number_asked(name, args)?)),
             Some(("Math", name)) => return Ok(Some(self.math_called(name, args)?)),
             // A number type has `parse` and nothing else.
@@ -908,6 +930,13 @@ impl<'ctx> Generator<'ctx, '_> {
                     && !self.types.methods_called().contains_key(&callee) =>
             {
                 self.array_method(id, *object, *name, args)
+            }
+            Expr::Member { object, name, .. }
+                if matches!(self.types.of(*object), Type::FixedArray(_))
+                    && self.tree.text(name.symbol) != "clone"
+                    && !self.types.methods_called().contains_key(&callee) =>
+            {
+                self.fixed_array_method(id, *object, *name, args)
             }
             Expr::Member { object, name, .. }
                 if matches!(self.types.of(*object), Type::View(..))
@@ -1487,7 +1516,9 @@ impl<'ctx> Generator<'ctx, '_> {
         ty: Type,
     ) -> Built<()> {
         match ty {
-            Type::Object(_) | Type::Array(_) | Type::View(..) => self.log_object(stream, value, ty),
+            Type::Object(_) | Type::Array(_) | Type::FixedArray(_) | Type::View(..) => {
+                self.log_object(stream, value, ty)
+            }
             // errors #returning-a-result
             Type::Union(_) if self.types.outcome(ty).is_some() => {
                 self.log_object(stream, value, ty)

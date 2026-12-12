@@ -35,6 +35,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 let mut fields = self.types.fields(object).iter();
                 fields.any(|field| self.holds_counted(field.ty))
             }
+            Type::FixedArray(fixed) => self.holds_counted(self.types.fixed_element(fixed)),
             Type::Optional(optional) => self.holds_counted(self.types.inner(optional)),
             Type::Union(union) => {
                 let mut members = self.types.members(union).iter();
@@ -99,6 +100,9 @@ impl<'ctx> Generator<'ctx, '_> {
                     nothing = with_part.into_struct_value();
                 }
                 Some(nothing.into())
+            }
+            Type::FixedArray(fixed) if !self.holds_counted(self.types.fixed_element(fixed)) => {
+                Some(self.llvm_type(ty).const_zero())
             }
             _ => None,
         })
@@ -219,6 +223,14 @@ impl<'ctx> Generator<'ctx, '_> {
                 };
                 self.builder.build_call(change, &[value.into()], "")?;
                 Ok(())
+            }
+            Type::FixedArray(fixed) => {
+                if !self.counts(count, self.types.fixed_element(fixed)) {
+                    return Ok(());
+                }
+                self.show_fixed_elements(value, fixed, |generator, inside, elem| {
+                    generator.count(count, inside, elem)
+                })
             }
             Type::Function(_) => {
                 let function = value.into_struct_value();

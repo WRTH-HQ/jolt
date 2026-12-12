@@ -13,6 +13,7 @@ mod coroutine;
 mod count;
 mod expression;
 mod failure;
+mod fixed_array;
 mod generator;
 mod hash;
 mod lent;

@@ -66,6 +66,8 @@ impl Checker<'_> {
                         Some(integer) => Type::Integer(integer),
                         None => Type::F32,
                     },
+                    // low-level #fixed-size-arrays
+                    GlobalType::Library if text == "Array" => return self.array_generic_type(id),
                     // low-level #bytes-and-views
                     GlobalType::Library if text == "Bytes" => {
                         self.array_of(Type::Integer(Integer::U8))
@@ -101,7 +103,9 @@ impl Checker<'_> {
             syntax::Type::Tuple(members) => return self.tuple_type(members),
             // types #arrays-map-and-set
             syntax::Type::Array(element) => return self.array_type(*element),
-            syntax::Type::FixedArray { .. } => "fixed-size arrays",
+            syntax::Type::FixedArray { element, length } => {
+                return self.fixed_array_suffix_type(id, *element, length);
+            }
             syntax::Type::Union(members) => return self.union_type(span, members),
             syntax::Type::Function { .. } => "function types",
         };

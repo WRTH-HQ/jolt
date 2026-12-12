@@ -547,6 +547,10 @@ impl Types {
                     .map_or(natural_align, |a| natural_align.max(u64::from(a)));
                 (align_up(offset, align), align)
             }
+            Type::FixedArray(fixed) => {
+                let (size, align) = self.type_layout(self.fixed_element(fixed));
+                (size * self.fixed_length(fixed) as u64, align)
+            }
             Type::Void | Type::Error | Type::Undecided(_) => (0, 1),
         }
     }

@@ -976,8 +976,27 @@ impl Resolver<'_> {
             Type::Error | Type::Null | Type::Bool(_) | Type::Number(_) | Type::String(_) => {}
             Type::Name { path, args } => {
                 self.type_name(id, path);
-                for &arg in args {
-                    self.ty(arg);
+                let is_fixed_array = self.names.type_definition(id)
+                    == Some(TypeDefinition::Global(GlobalType::Library))
+                    && path.len() == 1
+                    && self.tree.text(path[0].symbol) == "Array"
+                    && args.len() == 2;
+                for (index, &arg) in args.iter().enumerate() {
+                    if is_fixed_array
+                        && index == 1
+                        && let Type::Name {
+                            path: len_path,
+                            args: len_args,
+                        } = self.tree.ty(arg)
+                        && len_path.len() == 1
+                        && len_args.is_empty()
+                    {
+                        if let Some(Definition::Variable(var)) = self.value(len_path[0]) {
+                            self.names.record_array_length(arg, var);
+                        }
+                    } else {
+                        self.ty(arg);
+                    }
                 }
             }
             Type::Object(members) => self.type_members(members),
@@ -989,8 +1008,10 @@ impl Resolver<'_> {
             Type::Array(element) | Type::Optional(element) => self.ty(*element),
             Type::FixedArray { element, length } => {
                 self.ty(*element);
-                if let ArrayLength::Name(name) = length {
-                    self.value(*name);
+                if let ArrayLength::Name(name) = length
+                    && let Some(Definition::Variable(var)) = self.value(*name)
+                {
+                    self.names.record_array_length(id, var);
                 }
             }
             Type::Function { params, result, .. } => {

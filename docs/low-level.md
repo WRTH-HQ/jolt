@@ -8,25 +8,30 @@ features. Everything in the first half is safe; the second half is `unsafe`.
 
 ## Fixed-size arrays
 
-`T[N]` is an array of exactly `N` elements. It is stored inline, on the stack
-or inside its parent object, with no heap allocation.
+`Array<T, N>` is an array of exactly `N` elements of type `T`. It is stored
+inline, on the stack or inside its parent object, with no heap allocation.
 
 ```ts
-const key: u8[32] = loadKey();
-const grid: number[3][3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const key: Array<u8, 32> = loadKey();
+const zeros: Array<u8, 16> = Array.fill(0);
+const grid: Array<Array<number, 3>, 3> = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
 type Packet = {
-  header: u8[4];        // 4 bytes, inside the Packet
+  header: Array<u8, 4>; // 4 bytes, inside the Packet
   payload: u8[];        // growable, on the heap
 };
 ```
 
-`T[]` is the growable array TypeScript developers know. `T[N]` is for when
-the size is known and allocation matters.
+`T[]` is the growable array TypeScript developers know, and `[A, B]` is a tuple
+whose positions can have different types. `Array<T, N>` is for when all `N`
+elements share one type, the size is known at compile time, and allocation
+matters.
 
-Sizes read left to right, the same way `T[][]` does: `number[3][3]` is three
-rows of three, and `u8[4][2]` is two rows of four bytes each. `grid[1]` is a
-row, `grid[1][2]` is one number.
+`Array.fill(value)` fills every slot with `value`, inferring the element type
+and length from the context (or written explicitly as `Array.fill<u8, 16>(0)`).
+Fixed-size arrays support indexing, `.length`, `for...of`, `.view()`,
+`.slice()`, `.pointer()`, `.clone()`, and passing directly to functions taking
+`View<T>`.
 
 ## Bytes and views
 

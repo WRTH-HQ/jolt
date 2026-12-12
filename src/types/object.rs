@@ -780,6 +780,9 @@ impl Checker<'_> {
             (Type::StringSet(_), Type::String) => true,
             (Type::Union(part), Type::Union(whole)) => self.is_part_of_union(part, whole),
             (Type::View(from, ViewKind::Writes), Type::View(to, ViewKind::Reads)) => from == to,
+            (Type::FixedArray(fixed), Type::View(to, ViewKind::Reads)) => {
+                self.fixed_arrays.element(fixed) == self.arrays.element(to)
+            }
             (Type::Optional(from), Type::Optional(to)) => {
                 self.type_fits(self.optionals.inner(from), self.optionals.inner(to))
             }
@@ -1860,6 +1863,11 @@ impl Checker<'_> {
                 } else {
                     format!("{text}[]")
                 }
+            }
+            Type::FixedArray(fixed) => {
+                let element = self.type_text(self.fixed_arrays.element(fixed));
+                let length = self.fixed_arrays.length(fixed);
+                format!("Array<{element}, {length}>")
             }
             Type::Function(callable) => self.callable_text(callable),
             Type::Promise(promise) => {

@@ -713,6 +713,7 @@ impl<'ctx> Generator<'ctx, '_> {
             }
             Type::Object(_)
             | Type::Array(_)
+            | Type::FixedArray(_)
             | Type::View(..)
             | Type::Function(_)
             | Type::Promise(_)

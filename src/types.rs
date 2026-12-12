@@ -15,6 +15,7 @@ mod conversion;
 mod enums;
 mod expression;
 mod failure;
+mod fixed_array;
 mod generic;
 mod interface;
 mod lazy;
@@ -43,5 +44,7 @@ pub use conversion::number_type_named;
 pub use enums::EnumValue;
 pub use failure::Outcome;
 pub use interface::Implemented;
-pub use ty::{Array, Callable, Channel, Integer, Object, Optional, Type, Union, ViewKind};
+pub use ty::{
+    Array, Callable, Channel, FixedArray, Integer, Object, Optional, Type, Union, ViewKind,
+};
 pub use union::Kind;

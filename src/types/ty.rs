@@ -24,6 +24,12 @@ pub enum Type {
     /// elements.
     // types #arrays-map-and-set
     Array(Array),
+    /// A fixed-size inline array, `Array<T, N>`.
+    /// [`Types::fixed_element`](super::Types::fixed_element) and
+    /// [`Types::fixed_length`](super::Types::fixed_length) give its element
+    /// type and length.
+    // low-level #fixed-size-arrays
+    FixedArray(FixedArray),
     /// A part of an array where it is, `View<T>`: a borrow of the array.
     /// It is a view of arrays of the type it holds, of one of three
     /// kinds.
@@ -73,6 +79,7 @@ impl Type {
             Self::Object(_) => "an object",
             Self::Optional(_) => "a value that may be `null`",
             Self::Array(_) => "an array",
+            Self::FixedArray(_) => "a fixed-size array",
             Self::View(_, ViewKind::Reads) => "a view",
             Self::View(_, ViewKind::Writes) => "a `mut` view",
             Self::View(_, ViewKind::Picks) => "a lazy view",
@@ -144,6 +151,20 @@ impl Enum {
 pub struct Array(u32);
 
 impl Array {
+    pub(super) fn new(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A fixed-size array type, as the checker's table of them knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FixedArray(u32);
+
+impl FixedArray {
     pub(super) fn new(index: usize) -> Self {
         Self(index as u32)
     }

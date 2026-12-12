@@ -49,7 +49,6 @@ impl<'ctx> Generator<'ctx, '_> {
             let view = self.value(id)?;
             return self.view_parts(view);
         }
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let place = if self.has_place(id) {
             let (place, temporary) = self.object_place(id)?;
             if let Some((place, ty)) = temporary {
@@ -67,6 +66,13 @@ impl<'ctx> Generator<'ctx, '_> {
             self.held_arrays.insert(id, place);
             place
         };
+        if let Type::FixedArray(fixed) = self.types.of(id) {
+            let count = self
+                .size_type
+                .const_int(self.types.fixed_length(fixed) as u64, false);
+            return Ok((place, count));
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let block = self.builder.build_load(pointer, place, "array")?;
         let count = self.length(block)?;
         let first = self.array_call(self.runtime.array_elements, &[block])?;
@@ -346,7 +352,10 @@ impl<'ctx> Generator<'ctx, '_> {
         iterable: ExprId,
         body: StmtId,
     ) -> Built<()> {
-        let (_, element) = self.element(self.types.of(iterable));
+        let element = match self.types.of(iterable) {
+            Type::FixedArray(fixed) => self.types.fixed_element(fixed),
+            ty => self.element(ty).1,
+        };
         let size = self.size_type;
         self.enter();
         let picked = self.types.effects().get(&iterable);

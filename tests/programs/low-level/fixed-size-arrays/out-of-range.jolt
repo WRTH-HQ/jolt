@@ -1,0 +1,7 @@
+// low-level #fixed-size-arrays: out-of-range index stops at runtime
+function main() {
+  const a: Array<u8, 3> = [1, 2, 3];
+  const i = 3;
+  // stops: index-out-of-range
+  console.log(a[i]);
+}

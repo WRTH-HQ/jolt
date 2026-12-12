@@ -1,0 +1,69 @@
+// low-level #fixed-size-arrays: Array<T, N>, Array.fill, inline layout, views, and pointers
+import { alignOf, sizeOf } from "std/mem";
+
+const HEADER_LEN = 4;
+
+type Packet = {
+  header: Array<u8, HEADER_LEN>;
+  payload: Bytes;
+};
+
+function sumView(data: View<u8>): number {
+  let total = 0;
+  for (const byte of data) {
+    total += byte;
+  }
+  return total;
+}
+
+function main() {
+  // prints: 4
+  console.log(sizeOf<Array<u8, 4>>());
+  // prints: 1
+  console.log(alignOf<Array<u8, 4>>());
+  // prints: 24
+  console.log(sizeOf<Array<i64, 3>>());
+
+  let h: Array<u8, 4> = [1, 2, 3, 4];
+  h[1] = 20;
+  // prints: 4
+  console.log(h.length);
+  // prints: [1, 20, 3, 4]
+  console.log(h);
+  // prints: 28
+  console.log(sumView(h));
+
+  const sub = mut h.view(1, 3);
+  sub[0] = 50;
+  // prints: 50
+  console.log(h[1]);
+
+  const ptr = h.pointer();
+  // prints: 50
+  console.log(unsafe ptr[1]);
+
+  let zeros: Array<u8, 4> = Array.fill(0);
+  zeros[3] = 9;
+  // prints: [0, 0, 0, 9]
+  console.log(zeros);
+
+  const sevens = Array.fill<u8, 3>(7);
+  // prints: [7, 7, 7]
+  console.log(sevens);
+
+  const copy = sevens.clone();
+  // prints: true
+  console.log(copy === sevens);
+
+  const grid: Array<Array<number, 2>, 2> = [[1, 2], [3, 4]];
+  // prints: 4
+  console.log(grid[1][1]);
+
+  const pkt: Packet = { header: [10, 20, 30, 40], payload: [99] };
+  let sum = 0;
+  for (const b of pkt.header) {
+    sum += b;
+  }
+  // prints: 100
+  console.log(sum);
+}

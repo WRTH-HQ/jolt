@@ -21,6 +21,7 @@ use super::class::{Classes, Start};
 use super::cleanup;
 use super::enums::{EnumValue, Enums};
 use super::failure::{Outcome, Outcomes};
+use super::fixed_array::FixedArrays;
 use super::generic::BuiltIn;
 use super::interface::{Implemented, Interfaces};
 use super::narrowing::{Known, Shown};
@@ -31,8 +32,8 @@ use super::result::Returns;
 use super::shared::{SharedCall, Shareds};
 use super::string_set::StringSets;
 use super::ty::{
-    Array, Callable, Channel, Enum, Object, Optional, Pointer, Promise, Shared, Type, Union,
-    ViewKind,
+    Array, Callable, Channel, Enum, FixedArray, Object, Optional, Pointer, Promise, Shared, Type,
+    Union, ViewKind,
 };
 use super::undecided::Decisions;
 use super::union::Unions;
@@ -97,6 +98,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         contextual: HashMap::new(),
         wanted_by: HashMap::new(),
         arrays: Arrays::default(),
+        fixed_arrays: FixedArrays::default(),
         effects: Effects::new(),
         lazy_views: HashMap::new(),
         lazy_names: HashMap::new(),
@@ -251,6 +253,7 @@ pub fn check(tree: &Tree, names: &Names, flows: &Flows) -> Types {
         class_instances_wanted: checker.class_instances_wanted,
         class_patterns: patterns,
         arrays: checker.arrays,
+        fixed_arrays: checker.fixed_arrays,
         effects: checker.effects,
         lazy_tests: checker.lazy_tests,
         hashes: checker.hashes,
@@ -310,6 +313,7 @@ pub struct Types {
     class_instances_wanted: Vec<(StmtId, String)>,
     class_patterns: HashSet<StmtId>,
     arrays: Arrays,
+    fixed_arrays: FixedArrays,
     effects: Effects,
     // types #a-part-of-an-array-is-a-view
     lazy_tests: HashMap<ExprId, Callable>,
@@ -337,6 +341,16 @@ pub struct Types {
 }
 
 impl Types {
+    /// The element type of a fixed-size array `Array<T, N>`.
+    pub fn fixed_element(&self, fixed: FixedArray) -> Type {
+        self.fixed_arrays.element(fixed)
+    }
+
+    /// The constant length of a fixed-size array `Array<T, N>`.
+    pub fn fixed_length(&self, fixed: FixedArray) -> usize {
+        self.fixed_arrays.length(fixed)
+    }
+
     /// The target type of a `Pointer<T>`.
     pub fn pointee(&self, pointer: Pointer) -> Type {
         self.pointers[pointer.index()]
@@ -581,6 +595,7 @@ impl Types {
     pub fn holds_array(&self, ty: Type) -> bool {
         match ty {
             Type::Array(_) => true,
+            Type::FixedArray(fixed) => self.holds_array(self.fixed_element(fixed)),
             Type::Object(object) => {
                 let mut fields = self.fields(object).iter();
                 fields.any(|field| self.holds_array(field.ty))
@@ -830,6 +845,7 @@ pub(super) struct Checker<'t> {
     pub contextual: HashMap<FunctionId, Vec<Type>>,
     pub wanted_by: HashMap<FunctionId, Span>,
     pub arrays: Arrays,
+    pub fixed_arrays: FixedArrays,
     pub effects: Effects,
     pub lazy_views: HashMap<ExprId, (ExprId, ExprId)>,
     pub lazy_names: HashMap<VariableId, ExprId>,

@@ -301,6 +301,9 @@ impl<'ctx> Generator<'ctx, '_> {
         elements: &[Argument],
     ) -> Built<BasicValueEnum<'ctx>> {
         let ty = self.types.of(id);
+        if let Type::FixedArray(fixed) = ty {
+            return self.fixed_array_literal(fixed, elements);
+        }
         if let Type::Object(tuple) = ty {
             let fields = self.types.fields(tuple).to_vec();
             let mut made = self.object_type(tuple).get_undef();
@@ -441,6 +444,9 @@ impl<'ctx> Generator<'ctx, '_> {
         object: ExprId,
         index: ExprId,
     ) -> Built<Kept<'ctx>> {
+        if let Type::FixedArray(fixed) = self.types.of(object) {
+            return self.fixed_array_place(id, object, index, fixed);
+        }
         if let Type::Object(tuple) = self.types.of(object) {
             let crate::syntax::Expr::Number(symbol) = self.tree.expr(index) else {
                 unreachable!("the checker accepts only a literal index on a tuple");
@@ -484,6 +490,7 @@ impl<'ctx> Generator<'ctx, '_> {
     pub(super) fn holds_array(&self, ty: Type) -> bool {
         match ty {
             Type::Array(_) => true,
+            Type::FixedArray(fixed) => self.holds_array(self.types.fixed_element(fixed)),
             Type::Object(object) => {
                 let mut fields = self.types.fields(object).iter();
                 fields.any(|field| self.holds_array(field.ty))
@@ -511,6 +518,7 @@ impl<'ctx> Generator<'ctx, '_> {
                 self.release(value, ty)?;
                 self.builder.build_load(pointer, copy, "copy")
             }
+            Type::FixedArray(fixed) => self.copy_fixed_array(value, fixed),
             Type::Object(object) if self.holds_array(ty) => {
                 let mut made = value.into_struct_value();
                 for (index, field) in self.types.fields(object).to_vec().iter().enumerate() {
@@ -541,7 +549,10 @@ impl<'ctx> Generator<'ctx, '_> {
         if self.types.used_as(iterable) == Type::String {
             return self.for_of_string(pattern, iterable, body);
         }
-        if let Type::View(..) = self.types.of(iterable) {
+        if matches!(
+            self.types.of(iterable),
+            Type::View(..) | Type::FixedArray(_)
+        ) {
             return self.for_of_view(pattern, iterable, body);
         }
         if let Type::Object(collection) = self.types.of(iterable) {

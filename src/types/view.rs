@@ -34,6 +34,7 @@ impl Checker<'_> {
     pub(super) fn elements_of(&self, ty: Type) -> Option<Type> {
         match self.resolve(ty) {
             Type::Array(array) | Type::View(array, _) => Some(self.arrays.element(array)),
+            Type::FixedArray(fixed) => Some(self.fixed_arrays.element(fixed)),
             _ => None,
         }
     }
@@ -202,6 +203,11 @@ impl Checker<'_> {
         match self.resolve(found) {
             Type::Error => Type::Error,
             Type::Array(array) => Type::View(array, ViewKind::Writes),
+            Type::FixedArray(fixed) => {
+                let elem = self.fixed_arrays.element(fixed);
+                let array = self.array_of(elem);
+                self.view_of(array, ViewKind::Writes)
+            }
             Type::View(_, ViewKind::Writes) => found,
             Type::View(array, ViewKind::Reads) if self.makes_mut_view(operand) => {
                 let view = Type::View(array, ViewKind::Writes);
@@ -249,14 +255,17 @@ impl Checker<'_> {
         };
         let on = self.exprs.get(object).map(|&on| self.resolve(on));
         matches!(self.tree.text(name.symbol), "slice" | "view")
-            && matches!(on, Some(Type::Array(_) | Type::View(_, ViewKind::Writes)))
+            && matches!(
+                on,
+                Some(Type::Array(_) | Type::FixedArray(_) | Type::View(_, ViewKind::Writes))
+            )
     }
 
     pub(super) fn mut_view_wanted(&mut self, id: ExprId, found: Type) {
         let span = self.tree.expr_span(id);
         let described = self.described(found);
         let help = match self.resolve(found) {
-            Type::Array(_) => {
+            Type::Array(_) | Type::FixedArray(_) => {
                 "put `mut` in front of the array, which gives a `mut` view of all of it"
             }
             _ => "put `mut` where the view is made, as in `mut numbers.slice(1, 3)`",

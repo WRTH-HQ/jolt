@@ -1,0 +1,15 @@
+// low-level #fixed-size-arrays: compile errors for wrong lengths and invalid operations
+function main() {
+  // error: type-arguments
+  const bad1: Array<u8> = [1, 2];
+
+  // error: type-mismatch
+  const bad2: Array<u8, 4> = [1, 2, 3];
+
+  // error: variable-needs-type
+  const bad3 = Array.fill(0);
+
+  let fixed: Array<u8, 2> = [1, 2];
+  // error: unknown-member
+  fixed.push(3);
+}

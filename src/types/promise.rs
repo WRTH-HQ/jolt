@@ -52,6 +52,7 @@ impl Checker<'_> {
             Type::Promise(_) => true,
             Type::Optional(optional) => self.holds_promise(self.optionals.inner(optional)),
             Type::Array(array) => self.holds_promise(self.arrays.element(array)),
+            Type::FixedArray(fixed) => self.holds_promise(self.fixed_arrays.element(fixed)),
             _ => false,
         }
     }

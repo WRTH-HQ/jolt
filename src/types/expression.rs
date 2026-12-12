@@ -182,10 +182,10 @@ impl Checker<'_> {
     pub(super) fn unused(&mut self, body: &mut Body, id: ExprId) {
         match self.tree.expr(id) {
             Expr::Call { .. } => {
-                let ty = match self.outcome_made(body, id, None) {
-                    Some(made) => made,
-                    None => self.call(body, id, false),
-                };
+                let ty = self
+                    .outcome_made(body, id, None)
+                    .or_else(|| self.array_fill_called(body, id, None))
+                    .unwrap_or_else(|| self.call(body, id, false));
                 self.exprs.insert(id, ty);
                 self.unused_promise(body.function, id, ty);
                 self.unused_result(id, ty);
@@ -210,10 +210,10 @@ impl Checker<'_> {
     fn expr_for(&mut self, body: &mut Body, id: ExprId, expected: Option<Type>) -> Type {
         let ty = match self.tree.expr(id) {
             // errors #returning-a-result
-            Expr::Call { .. } => match self.outcome_made(body, id, expected) {
-                Some(made) => made,
-                None => self.call(body, id, true),
-            },
+            Expr::Call { .. } => self
+                .outcome_made(body, id, expected)
+                .or_else(|| self.array_fill_called(body, id, expected))
+                .unwrap_or_else(|| self.call(body, id, true)),
             // types #arrays-map-and-set
             Expr::Array(elements) => self.array_written(body, id, elements, expected),
             Expr::Object(properties) => {
@@ -725,6 +725,7 @@ impl Checker<'_> {
             | Type::StringPos
             | Type::Object(_)
             | Type::Array(_)
+            | Type::FixedArray(_)
             | Type::View(..)
             | Type::StringSet(_)
             | Type::Union(_)
@@ -1025,7 +1026,10 @@ impl Checker<'_> {
                     return (self.objects.fields(tuple)[slot].ty, None);
                 }
                 self.array_index(body, *index);
-                let mut element = self.element_of(found);
+                let mut element = match self.resolve(found) {
+                    Type::FixedArray(fixed) => Some(self.fixed_arrays.element(fixed)),
+                    _ => self.element_of(found),
+                };
                 if let Type::View(_, writes) = self.resolve(found) {
                     match writes {
                         ViewKind::Writes => element = self.elements_of(found),
@@ -1455,29 +1459,44 @@ impl Checker<'_> {
                         match self.pointer_method_call(body, id, (*object, *name), type_args, args)
                         {
                             Some(ty) => ty,
-                            None => match self.array_method_call(
+                            None => match self.fixed_array_method_call(
                                 body,
                                 id,
+                                callee,
                                 (*object, *name),
-                                (callee, used),
                                 args,
                             ) {
                                 Some(ty) => ty,
-                                None => {
-                                    match self.string_method_call(body, id, (*object, *name), args)
-                                    {
-                                        Some(ty) => ty,
-                                        None => match self.text_method_call(
+                                None => match self.array_method_call(
+                                    body,
+                                    id,
+                                    (*object, *name),
+                                    (callee, used),
+                                    args,
+                                ) {
+                                    Some(ty) => ty,
+                                    None => {
+                                        match self.string_method_call(
                                             body,
                                             id,
                                             (*object, *name),
                                             args,
                                         ) {
                                             Some(ty) => ty,
-                                            None => self.unbuilt(name.span, "fields and methods"),
-                                        },
+                                            None => match self.text_method_call(
+                                                body,
+                                                id,
+                                                (*object, *name),
+                                                args,
+                                            ) {
+                                                Some(ty) => ty,
+                                                None => {
+                                                    self.unbuilt(name.span, "fields and methods")
+                                                }
+                                            },
+                                        }
                                     }
-                                }
+                                },
                             },
                         }
                     }

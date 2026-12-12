@@ -387,6 +387,9 @@ impl Checker<'_> {
             Type::Array(array) | Type::View(array, _) => {
                 self.mentions_type_parameter(self.arrays.element(array))
             }
+            Type::FixedArray(fixed) => {
+                self.mentions_type_parameter(self.fixed_arrays.element(fixed))
+            }
             Type::Pointer(pointer) => self.mentions_type_parameter(self.pointee(pointer)),
             Type::Union(union) => {
                 let mut members = self.unions.members(union).iter();
@@ -426,6 +429,11 @@ impl Checker<'_> {
             Type::Array(array) => {
                 let element = self.with_bound(self.arrays.element(array), bound)?;
                 Some(self.array_of(element))
+            }
+            Type::FixedArray(fixed) => {
+                let length = self.fixed_arrays.length(fixed);
+                let element = self.with_bound(self.fixed_arrays.element(fixed), bound)?;
+                Some(self.fixed_array_of(element, length))
             }
             // types #a-part-of-an-array-is-a-view
             Type::View(array, kind) => {
@@ -1001,6 +1009,7 @@ impl Checker<'_> {
             Type::Array(array) | Type::View(array, _) => {
                 self.parameters_in(self.arrays.element(array), found)
             }
+            Type::FixedArray(fixed) => self.parameters_in(self.fixed_arrays.element(fixed), found),
             Type::Union(union) => {
                 for &member in self.unions.members(union) {
                     self.parameters_in(member, found);

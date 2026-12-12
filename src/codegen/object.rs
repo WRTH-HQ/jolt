@@ -897,6 +897,13 @@ impl<'ctx> Generator<'ctx, '_> {
                 })?;
                 tell(self, self.runtime.shown_close)
             }
+            Type::FixedArray(fixed) => {
+                tell(self, self.runtime.shown_open_array)?;
+                self.show_fixed_elements(value, fixed, |generator, inside, element| {
+                    generator.show(shown, inside, element)
+                })?;
+                tell(self, self.runtime.shown_close)
+            }
             Type::View(..) => {
                 tell(self, self.runtime.shown_open_array)?;
                 self.show_viewed(value, ty, |generator, inside, element| {

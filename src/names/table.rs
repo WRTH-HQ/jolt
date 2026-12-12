@@ -94,6 +94,7 @@ pub enum Global {
 
 const GLOBALS: &[(&str, Global)] = &[
     ("console", Global::Console),
+    ("Array", Global::Library),
     ("Box", Global::Library),
     ("Channel", Global::Library),
     ("Err", Global::Library),
@@ -218,6 +219,7 @@ const GLOBAL_TYPES: &[(&str, GlobalType)] = &[
     ("u8", GlobalType::SizedNumber),
     ("usize", GlobalType::SizedNumber),
     ("void", GlobalType::Void),
+    ("Array", GlobalType::Library),
     ("Box", GlobalType::Library),
     ("Bytes", GlobalType::Library),
     ("Channel", GlobalType::Library),
@@ -257,6 +259,7 @@ pub struct Names {
     variables: Vec<Variable>,
     uses: HashMap<ExprId, Definition>,
     type_uses: HashMap<TypeId, TypeDefinition>,
+    array_lengths: HashMap<TypeId, VariableId>,
     bindings: HashMap<PatternId, VariableId>,
     name_bindings: HashMap<(PatternId, Span), VariableId>,
     results: HashMap<ExprId, VariableId>,
@@ -930,6 +933,14 @@ impl Names {
 
     pub(super) fn record_type(&mut self, ty: TypeId, definition: TypeDefinition) {
         self.type_uses.insert(ty, definition);
+    }
+
+    pub(super) fn record_array_length(&mut self, ty: TypeId, variable: VariableId) {
+        self.array_lengths.insert(ty, variable);
+    }
+
+    pub fn array_length(&self, ty: TypeId) -> Option<VariableId> {
+        self.array_lengths.get(&ty).copied()
     }
 }
 

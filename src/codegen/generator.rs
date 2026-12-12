@@ -916,6 +916,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             Type::StringPos => self.size_type.into(),
             Type::Object(object) => self.object_type(object).into(),
             Type::Array(_) => self.context.ptr_type(AddressSpace::default()).into(),
+            Type::FixedArray(fixed) => self.fixed_array_type(fixed).into(),
             Type::View(..) => self.view_type.into(),
             Type::Optional(optional) => self.optional_type(optional),
             // types #union-types
@@ -968,7 +969,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
 
     pub(super) fn is_lent(&self, ty: Type) -> bool {
         match ty {
-            Type::Object(_) | Type::Function(_) | Type::Array(_) => true,
+            Type::Object(_) | Type::Function(_) | Type::Array(_) | Type::FixedArray(_) => true,
             Type::Union(union) => self.types.holds_object(union),
             Type::Optional(optional) => self.is_lent(self.types.inner(optional)),
             _ => false,

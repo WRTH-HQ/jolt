@@ -341,6 +341,7 @@ impl Checker<'_> {
         match self.tree.expr(target) {
             Expr::Index { object, .. } => match types.of(*object) {
                 Type::Array(array) | Type::View(array, _) => types.element(array),
+                Type::FixedArray(fixed) => types.fixed_element(fixed),
                 _ => Type::Error,
             },
             Expr::Member { object, name, .. } => match types.of(*object) {

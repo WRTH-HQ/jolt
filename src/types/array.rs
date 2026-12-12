@@ -68,6 +68,9 @@ impl Checker<'_> {
             Type::Array(array) => {
                 in_choice || self.array_in_choice(self.arrays.element(array), false)
             }
+            Type::FixedArray(fixed) => {
+                self.array_in_choice(self.fixed_arrays.element(fixed), in_choice)
+            }
             Type::Object(object) => {
                 let mut fields = self.objects.fields(object).iter();
                 fields.any(|field| self.array_in_choice(field.ty, in_choice))
@@ -91,7 +94,8 @@ impl Checker<'_> {
             self.resolve(compared),
             Type::Object(object) if self.objects.is_tuple(object)
         );
-        (matches!(self.resolve(compared), Type::Array(_)) || is_tuple).then_some(compared)
+        (matches!(self.resolve(compared), Type::Array(_) | Type::FixedArray(_)) || is_tuple)
+            .then_some(compared)
     }
 
     pub(super) fn array_type(&mut self, element: TypeId) -> Type {
@@ -119,6 +123,9 @@ impl Checker<'_> {
             && self.objects.is_tuple(tuple)
         {
             return self.tuple_written(body, span, elements, tuple);
+        }
+        if let Some(Type::FixedArray(fixed)) = expected.map(|expected| self.resolve(expected)) {
+            return self.fixed_array_written(body, span, elements, fixed);
         }
         let mut holds = expected.and_then(|expected| self.element_of(expected));
         let Some(first) = elements.first() else {

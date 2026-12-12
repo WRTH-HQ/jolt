@@ -57,6 +57,7 @@ pub(super) fn can_be_object(optionals: &Optionals, unions: &Unions, ty: Type) ->
         | Type::Function(_)
         | Type::Promise(_)
         | Type::Array(_)
+        | Type::FixedArray(_)
         | Type::View(..) => true,
         Type::Union(union) => unions.holds_object(union),
         _ => false,
@@ -706,7 +707,9 @@ impl Checker<'_> {
                     .map(|&ty| self.resolve(ty))
                     .unwrap_or(Type::Error);
                 match array_ty {
-                    Type::Array(_) | Type::View(_, ViewKind::Writes) if self.is_place(*array) => {
+                    Type::Array(_) | Type::FixedArray(_) | Type::View(_, ViewKind::Writes)
+                        if self.is_place(*array) =>
+                    {
                         true
                     }
                     _ => {
