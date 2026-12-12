@@ -2,7 +2,9 @@
 //! made of.
 
 use crate::names::{Builtin, Definition};
-use crate::syntax::{BinaryOp, Declarator, Expr, ExprId, ItemKind, PostfixOp, Stmt, VariableKind};
+use crate::syntax::{
+    BinaryOp, Declarator, Expr, ExprId, ItemKind, PostfixOp, Property, Stmt, VariableKind,
+};
 
 use super::checker::{Body, Checker};
 use super::ty::Type;
@@ -49,12 +51,71 @@ impl Checker<'_> {
         self.variables.insert(variable, ty);
         self.works_out = false;
         let value = declarator.init.filter(|&init| {
-            self.diagnostics.len() == first_error && self.is_known_while_compiling(init)
+            self.diagnostics.len() == first_error
+                && self.is_known_while_compiling(init)
+                && self.is_constant_type(ty, self.tree.expr_span(init))
         });
         if value.is_some() && self.works_out {
             self.worked_out.insert(variable);
         }
         self.constants.insert(variable, value);
+    }
+
+    fn is_constant_type(&mut self, ty: Type, span: crate::source::Span) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        if self.type_is_compile_time(ty, &mut seen) {
+            return true;
+        }
+        self.unbuilt(
+            span,
+            "a module-level constant of a type that needs the heap or runtime",
+        );
+        false
+    }
+
+    fn type_is_compile_time(
+        &self,
+        ty: Type,
+        seen: &mut std::collections::HashSet<super::ty::Object>,
+    ) -> bool {
+        match self.resolve(ty) {
+            Type::Number
+            | Type::F32
+            | Type::Integer(_)
+            | Type::Boolean
+            | Type::String
+            | Type::StringSet(_)
+            | Type::Enum(_)
+            | Type::Null
+            | Type::Error => true,
+            Type::FixedArray(fixed) => {
+                self.type_is_compile_time(self.fixed_arrays.element(fixed), seen)
+            }
+            Type::Optional(optional) => {
+                self.type_is_compile_time(self.optionals.inner(optional), seen)
+            }
+            Type::Union(union) => self
+                .unions
+                .members(union)
+                .iter()
+                .all(|&member| self.type_is_compile_time(member, seen)),
+            Type::Object(object) => {
+                if self.objects.is_recursive(object)
+                    || self.interfaces.methods(object).is_some()
+                    || self.collection_of(Type::Object(object)).is_some()
+                {
+                    return false;
+                }
+                if !seen.insert(object) {
+                    return true;
+                }
+                self.objects
+                    .fields(object)
+                    .iter()
+                    .all(|field| self.type_is_compile_time(field.ty, seen))
+            }
+            _ => false,
+        }
     }
 
     fn is_known_while_compiling(&mut self, id: ExprId) -> bool {
@@ -74,6 +135,23 @@ impl Checker<'_> {
                 if matches!(self.names.definition(id), Some(Definition::Variable(_))) =>
             {
                 return true;
+            }
+            Expr::Member {
+                object,
+                optional: false,
+                ..
+            } => {
+                self.works_out = true;
+                return self.is_known_while_compiling(*object);
+            }
+            Expr::Index {
+                object,
+                index,
+                optional: false,
+            } => {
+                self.works_out = true;
+                return self.is_known_while_compiling(*object)
+                    && self.is_known_while_compiling(*index);
             }
             Expr::Unary { operand, .. }
             | Expr::Postfix {
@@ -108,6 +186,34 @@ impl Checker<'_> {
                 let mut values = values.iter();
                 return values.all(|value| self.is_known_while_compiling(*value));
             }
+            Expr::Object(properties) => {
+                self.works_out = true;
+                let values: Vec<ExprId> = properties
+                    .iter()
+                    .filter_map(|prop| match &prop.node {
+                        Property::Field { value, .. }
+                        | Property::Shorthand { value, .. }
+                        | Property::Spread(value) => Some(*value),
+                        Property::Method { .. } => None,
+                    })
+                    .collect();
+                if values.len() == properties.len() {
+                    return values
+                        .into_iter()
+                        .all(|value| self.is_known_while_compiling(value));
+                }
+                "an object with methods as a module-level constant"
+            }
+            Expr::Array(elements)
+                if matches!(
+                    self.exprs.get(&id).map(|&ty| self.resolve(ty)),
+                    Some(Type::FixedArray(_) | Type::Object(_))
+                ) =>
+            {
+                self.works_out = true;
+                let mut elements = elements.iter();
+                return elements.all(|element| self.is_known_while_compiling(element.value));
+            }
             // A function of the file is run while compiling.
             Expr::Call { callee, args, .. }
                 if matches!(
@@ -128,8 +234,26 @@ impl Checker<'_> {
                 self.works_out = true;
                 return true;
             }
+            Expr::Call { callee, args, .. }
+                if matches!(
+                    self.tree.expr(*callee),
+                    Expr::Member { object, .. }
+                        if matches!(
+                            self.names.definition(*object),
+                            Some(Definition::Builtin(
+                                Builtin::Wrap | Builtin::Clamp | Builtin::Safe
+                            ))
+                        )
+                ) || matches!(
+                    self.names.library_member(self.tree, *callee),
+                    Some(("Array", name)) if self.tree.text(name.symbol) == "fill"
+                ) =>
+            {
+                self.works_out = true;
+                let mut args = args.iter();
+                return args.all(|argument| self.is_known_while_compiling(argument.value));
+            }
             Expr::Call { .. } => "a module-level constant worked out by a call of this kind",
-            Expr::Object(_) => "an object as a module-level constant",
             _ => "a module-level constant made of more than literals and operators",
         };
         self.unbuilt(self.tree.expr_span(id), what);

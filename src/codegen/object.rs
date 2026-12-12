@@ -572,6 +572,12 @@ impl<'ctx> Generator<'ctx, '_> {
                 let (place, declared) = self.variable_place(id);
                 Ok(Some((place, declared, None)))
             }
+            Expr::Name(_) | Expr::Member { .. } if self.constant_value(id).is_some() => {
+                if let Some((place, declared)) = self.constant_global_place(id) {
+                    return Ok(Some((place, declared, None)));
+                }
+                Ok(None)
+            }
             Expr::Member {
                 object,
                 name,
@@ -685,7 +691,7 @@ impl<'ctx> Generator<'ctx, '_> {
             let temporary = None;
             return Ok((place, Lent { temporary, moved }));
         }
-        if ty != wider && !self.has_place(id) {
+        if ty != wider && (!self.has_place(id) || self.is_module_const_place(id)) {
             let value = self.value(id)?;
             let place = self.room(wider)?;
             self.builder.build_store(place, value)?;
@@ -707,6 +713,22 @@ impl<'ctx> Generator<'ctx, '_> {
             ty,
         });
         Ok((place, Lent { temporary, moved }))
+    }
+
+    fn is_module_const_place(&self, mut id: ExprId) -> bool {
+        loop {
+            if self.constant_value(id).is_some() {
+                return true;
+            }
+            match self.tree.expr(id) {
+                Expr::Member { object, .. } | Expr::Index { object, .. } => id = *object,
+                Expr::Postfix {
+                    op: PostfixOp::NonNull,
+                    operand,
+                } => id = *operand,
+                _ => return false,
+            }
+        }
     }
 
     pub(super) fn take_back_later(&mut self, lent: Lent<'ctx>) -> Built<()> {

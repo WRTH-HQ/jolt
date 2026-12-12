@@ -368,10 +368,54 @@ impl<'ctx> Generator<'ctx, '_> {
         let Some(value) = self.constants.value(variable) else {
             return Ok(None);
         };
-        Ok(match (value, self.types.used_as(constant)) {
+        let ty = self.types.variable(variable);
+        let ty = if ty == Type::Error {
+            self.types.used_as(constant)
+        } else {
+            ty
+        };
+        Ok(self.const_llvm_value(value, ty))
+    }
+
+    pub(super) fn constant_global_place(
+        &mut self,
+        name: ExprId,
+    ) -> Option<(PointerValue<'ctx>, Type)> {
+        let Some(Definition::Variable(variable)) = self.names.definition(name) else {
+            return None;
+        };
+        let ty = self.types.variable(variable);
+        if let Some(&global) = self.constant_globals.get(&variable) {
+            return Some((global, ty));
+        }
+        let value = self.constants.value(variable)?;
+        let init = self.const_llvm_value(value, ty)?;
+        let global = self.module.add_global(init.get_type(), None, "const");
+        global.set_initializer(&init);
+        global.set_constant(true);
+        global.set_linkage(inkwell::module::Linkage::Private);
+        global.set_unnamed_addr(true);
+        if let Type::Object(object) = ty
+            && let Some(align) = self.types.layout(object).align
+        {
+            global.set_alignment(align);
+        }
+        let ptr = global.as_pointer_value();
+        self.constant_globals.insert(variable, ptr);
+        Some((ptr, ty))
+    }
+
+    pub(super) fn const_llvm_value(&self, value: &Value, ty: Type) -> Option<BasicValueEnum<'ctx>> {
+        match (value, ty) {
             (Value::Number(value), Type::Number) => {
                 Some(self.context.f64_type().const_float(*value).into())
             }
+            (Value::F32(value), Type::F32) => Some(
+                self.context
+                    .f32_type()
+                    .const_float(f64::from(*value))
+                    .into(),
+            ),
             (Value::Integer(value), Type::Integer(integer)) => {
                 Some(self.integer_constant(integer, *value).into())
             }
@@ -379,12 +423,71 @@ impl<'ctx> Generator<'ctx, '_> {
                 let value = u64::from(*value);
                 Some(self.context.bool_type().const_int(value, false).into())
             }
-            (Value::String(text), Type::String) => {
-                let text = text.clone();
-                Some(self.string_constant(&text)?)
+            (Value::String(text), Type::String) => Some(self.string_constant_value(text)),
+            (Value::String(text), Type::StringSet(_)) => {
+                let number = self.types.string_number(text)?;
+                Some(
+                    self.context
+                        .i32_type()
+                        .const_int(u64::from(number), false)
+                        .into(),
+                )
+            }
+            (value, Type::Enum(of)) => self.const_llvm_value(value, self.types.kept_as(of)),
+            (Value::Null, Type::Optional(_)) => Some(self.null(ty)),
+            (value, Type::Optional(optional)) => {
+                let inner = self.types.inner(optional);
+                if inner == Type::String {
+                    return self.const_llvm_value(value, Type::String);
+                }
+                let inner_val = self.const_llvm_value(value, inner)?;
+                let present = self.context.bool_type().const_all_ones();
+                Some(
+                    self.context
+                        .const_struct(&[present.into(), inner_val], false)
+                        .into(),
+                )
+            }
+            (Value::Array(items), Type::FixedArray(fixed)) => {
+                let elem_ty = self.types.fixed_element(fixed);
+                let llvm_elem = self.llvm_type(elem_ty);
+                let mut elems = Vec::with_capacity(items.len());
+                for item in items {
+                    elems.push(self.const_llvm_value(item, elem_ty)?);
+                }
+                Some(const_array_of(llvm_elem, &elems))
+            }
+            (Value::Object(held), Type::Object(object)) => {
+                let layout = self.types.layout(object);
+                let fields = self.types.fields(object);
+                let mut llvm_fields = Vec::with_capacity(fields.len() + 1);
+                for field in fields {
+                    let val = held
+                        .iter()
+                        .find(|(sym, _)| *sym == field.name)
+                        .map(|(_, v)| v);
+                    let llvm_val = match val {
+                        Some(v) => self.const_llvm_value(v, field.ty)?,
+                        None if matches!(field.ty, Type::Optional(_)) => self.null(field.ty),
+                        None => return None,
+                    };
+                    llvm_fields.push(llvm_val);
+                }
+                let struct_ty = self.object_type(object);
+                if struct_ty.count_fields() as usize > llvm_fields.len() {
+                    let pad_ty = struct_ty
+                        .get_field_type_at_index(llvm_fields.len() as u32)
+                        .expect("padding field exists");
+                    llvm_fields.push(pad_ty.const_zero());
+                }
+                Some(
+                    self.context
+                        .const_struct(&llvm_fields, layout.packed)
+                        .into(),
+                )
             }
             _ => None,
-        })
+        }
     }
 
     pub(super) fn value(&mut self, id: ExprId) -> Built<BasicValueEnum<'ctx>> {
@@ -1567,6 +1670,38 @@ impl<'ctx> Generator<'ctx, '_> {
                 |generator| generator.log(stream, value, Type::Null),
             ),
             _ => self.write(self.runtime.console_log, &[stream.into()], value, ty),
+        }
+    }
+}
+
+fn const_array_of<'ctx>(
+    elem_ty: inkwell::types::BasicTypeEnum<'ctx>,
+    elems: &[BasicValueEnum<'ctx>],
+) -> BasicValueEnum<'ctx> {
+    use inkwell::types::BasicTypeEnum;
+    match elem_ty {
+        BasicTypeEnum::IntType(t) => {
+            let vals: Vec<_> = elems.iter().map(|v| v.into_int_value()).collect();
+            t.const_array(&vals).into()
+        }
+        BasicTypeEnum::FloatType(t) => {
+            let vals: Vec<_> = elems.iter().map(|v| v.into_float_value()).collect();
+            t.const_array(&vals).into()
+        }
+        BasicTypeEnum::PointerType(t) => {
+            let vals: Vec<_> = elems.iter().map(|v| v.into_pointer_value()).collect();
+            t.const_array(&vals).into()
+        }
+        BasicTypeEnum::StructType(t) => {
+            let vals: Vec<_> = elems.iter().map(|v| v.into_struct_value()).collect();
+            t.const_array(&vals).into()
+        }
+        BasicTypeEnum::ArrayType(t) => {
+            let vals: Vec<_> = elems.iter().map(|v| v.into_array_value()).collect();
+            t.const_array(&vals).into()
+        }
+        BasicTypeEnum::VectorType(_) | BasicTypeEnum::ScalableVectorType(_) => {
+            unreachable!("vector types are not produced by Jolt")
         }
     }
 }

@@ -335,3 +335,49 @@ fn jolt_check_respects_jolt_json_runtime_none() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+// projects #modules
+#[test]
+fn freestanding_const_lookup_table_works() {
+    let dir = temp_project("const_table");
+    fs::write(
+        dir.join("jolt.json"),
+        r#"{ "entry": "src/main.jolt", "runtime": "none" }"#,
+    )
+    .expect("write jolt.json");
+    fs::write(
+        dir.join("src/main.jolt"),
+        r#"function build(): Array<u32, 8> {
+  let out: Array<u32, 8> = Array.fill(0);
+  for (let i: u32 = 0; i < 8; i += 1) {
+    out[i as usize] = i * i;
+  }
+  return out;
+}
+
+const SQUARES: Array<u32, 8> = build();
+const HEADER = { magic: 7 as u32, count: 8 as u32 };
+
+function main(): Result<void, i32> {
+  if (SQUARES[5] !== 25 || HEADER.magic !== 7) {
+    return Err(1);
+  }
+  return Ok();
+}
+"#,
+    )
+    .expect("write main.jolt");
+
+    let run = Command::new(jolt_bin())
+        .current_dir(&dir)
+        .arg("run")
+        .output()
+        .expect("run freestanding const table");
+    assert!(
+        run.status.success(),
+        "freestanding const table failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

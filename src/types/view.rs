@@ -200,6 +200,17 @@ impl Checker<'_> {
     pub(super) fn mut_view(&mut self, body: &mut Body, id: ExprId, operand: ExprId) -> Type {
         let found = self.expr(body, operand);
         let span = self.tree.expr_span(id);
+        let source = match self.tree.expr(operand) {
+            Expr::Call { callee, .. } => match self.tree.expr(*callee) {
+                Expr::Member { object, .. } => *object,
+                _ => operand,
+            },
+            _ => operand,
+        };
+        if self.module_const_root(source).is_some() {
+            self.reject_module_const_mutation(id, source);
+            return Type::Error;
+        }
         match self.resolve(found) {
             Type::Error => Type::Error,
             Type::Array(array) => Type::View(array, ViewKind::Writes),

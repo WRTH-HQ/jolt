@@ -1,0 +1,60 @@
+// projects #modules: compile-time const objects, tuples, and fixed arrays
+import { wrap } from "std/math";
+
+interface Config {
+  host: string;
+  port: u16;
+  retries: u8;
+}
+
+function buildTable(): Array<u32, 16> {
+  let table: Array<u32, 16> = Array.fill(0);
+  for (let i: u32 = 0; i < 16; i += 1) {
+    let v: u32 = i;
+    for (let bit: u32 = 0; bit < 4; bit += 1) {
+      if ((v & 1) === 1) {
+        v = (v >> 1) ^ 0xedb88320;
+      } else {
+        v = v >> 1;
+      }
+    }
+    table[i as usize] = wrap.mul(v, 3);
+  }
+  return table;
+}
+
+function classify(port: u16): string {
+  switch (port) {
+    case 80:
+      return "http";
+    case 443:
+      return "https";
+    default:
+      return "custom";
+  }
+}
+
+const CONFIG: Config = { host: "127.0.0.1", port: 8080, retries: 3 };
+const KIND = classify(CONFIG.port);
+const TABLE: Array<u32, 16> = buildTable();
+const PAIR: [u16, string] = [42, "ok"];
+
+function describe(cfg: Config): string {
+  return `${cfg.host}:${cfg.port}`;
+}
+
+function main() {
+  // prints: 127.0.0.1:8080
+  console.log(describe(CONFIG));
+  // prints: custom
+  console.log(KIND);
+  // prints: 0
+  console.log(TABLE[0]);
+  // prints: 42 ok
+  console.log(PAIR[0], PAIR[1]);
+
+  let local = CONFIG;
+  local.port = 9090;
+  // prints: 9090 8080
+  console.log(local.port, CONFIG.port);
+}

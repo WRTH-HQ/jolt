@@ -1,0 +1,17 @@
+// projects #modules: direct mutation of module-level const object or array is rejected
+interface Config {
+  port: u16;
+}
+
+const CONFIG: Config = { port: 8080 };
+const TABLE: Array<u32, 4> = [1, 2, 3, 4];
+
+function main() {
+  // error: assign-to-const
+  CONFIG.port = 9000;
+  // error: assign-to-const
+  TABLE[0] = 99;
+  // error: assign-to-const
+  const v = mut TABLE;
+  console.log(v.length);
+}

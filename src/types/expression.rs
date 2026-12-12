@@ -1026,6 +1026,8 @@ impl Checker<'_> {
                             self.tree.expr_span(*object),
                             "nothing holds this tuple, so the change would be lost".to_owned(),
                         ));
+                    } else {
+                        self.reject_module_const_mutation(target, *object);
                     }
                     return (self.objects.fields(tuple)[slot].ty, None);
                 }
@@ -1045,6 +1047,8 @@ impl Checker<'_> {
                 } else if element.is_none() && self.resolve(found) != Type::Error {
                     self.diagnostics
                         .push(not_assignable("an element of this".to_owned()));
+                } else {
+                    self.reject_module_const_mutation(target, *object);
                 }
                 return (element.unwrap_or(Type::Error), None);
             }
@@ -1094,8 +1098,61 @@ impl Checker<'_> {
                 self.tree.expr_span(object),
                 "nothing holds this object, so the change would be lost".to_owned(),
             ));
+        } else {
+            self.reject_module_const_mutation(target, object);
         }
         field.ty
+    }
+
+    pub(super) fn module_const_root(&self, mut id: ExprId) -> Option<VariableId> {
+        loop {
+            match self.tree.expr(id) {
+                Expr::Name(_) => {
+                    return match self.names.definition(id) {
+                        Some(Definition::Variable(variable))
+                            if self.constants.contains_key(&variable) =>
+                        {
+                            Some(variable)
+                        }
+                        _ => None,
+                    };
+                }
+                Expr::Member { object, .. } => {
+                    if let Some(Definition::Variable(variable)) = self.names.definition(id)
+                        && self.constants.contains_key(&variable)
+                    {
+                        return Some(variable);
+                    }
+                    id = *object;
+                }
+                Expr::Index { object, .. } => id = *object,
+                Expr::Postfix {
+                    op: PostfixOp::NonNull,
+                    operand,
+                } => id = *operand,
+                _ => return None,
+            }
+        }
+    }
+
+    pub(super) fn reject_module_const_mutation(&mut self, target: ExprId, object: ExprId) {
+        let Some(variable) = self.module_const_root(object) else {
+            return;
+        };
+        let declared = self.names.variable(variable);
+        let text = self.tree.text(declared.name.symbol);
+        self.diagnostics.push(
+            Diagnostic::new(
+                ErrorName::AssignToConst,
+                format!("`{text}` is a module-level constant and cannot be changed"),
+                self.tree.expr_span(target),
+                "changed here".to_owned(),
+            )
+            .with_secondary(declared.name.span, "declared with `const`".to_owned())
+            .with_help(
+                "copy the constant into a local `let` variable if you need to change it".to_owned(),
+            ),
+        );
     }
 
     pub(super) fn is_place(&self, id: ExprId) -> bool {

@@ -22,6 +22,10 @@ impl<'ctx> Generator<'ctx, '_> {
     }
 
     pub(super) fn string_constant(&mut self, text: &str) -> Built<BasicValueEnum<'ctx>> {
+        Ok(self.string_constant_value(text))
+    }
+
+    pub(super) fn string_constant_value(&self, text: &str) -> BasicValueEnum<'ctx> {
         let length = self.size_type.const_int(text.len() as u64, false);
         // The runtime looks for a count and a size in front of the bytes of
         // every string. A count of zero marks one that is never freed.
@@ -35,15 +39,17 @@ impl<'ctx> Generator<'ctx, '_> {
         global.set_constant(true);
         global.set_linkage(Linkage::Private);
         global.set_unnamed_addr(true);
-        let start = self.builder.build_struct_gep(
-            counted.get_type(),
-            global.as_pointer_value(),
-            2,
-            "start",
-        )?;
+        let zero = self.context.i32_type().const_zero();
+        let two = self.context.i32_type().const_int(2, false);
+        // SAFETY: field 2 is the byte array inside the 3-field `counted` struct global.
+        let start = unsafe {
+            global
+                .as_pointer_value()
+                .const_in_bounds_gep(counted.get_type(), &[zero, two])
+        };
         // The string is all of its buffer.
         let fields = [start.into(), length.into(), start.into()];
-        Ok(self.string_type.const_named_struct(&fields).into())
+        self.string_type.const_named_struct(&fields).into()
     }
 
     // types #union-types

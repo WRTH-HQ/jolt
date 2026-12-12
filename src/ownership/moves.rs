@@ -296,6 +296,9 @@ impl<'a> Tracker<'a> {
                         (path, *at, Into::Function(function, kept))
                     }
                 };
+                if modes.types.constant(path.root).is_some() {
+                    continue;
+                }
                 let (step, path) = ((block, index), path.clone());
                 let site = Site {
                     step,

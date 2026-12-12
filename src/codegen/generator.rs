@@ -333,6 +333,7 @@ pub(super) struct Generator<'ctx, 'p> {
     pub recursive_eqs: HashMap<crate::types::Object, FunctionValue<'ctx>>,
     pub recursive_shows: HashMap<crate::types::Object, FunctionValue<'ctx>>,
     pub vtables: HashMap<(crate::types::Object, crate::types::Object), PointerValue<'ctx>>,
+    pub constant_globals: HashMap<VariableId, PointerValue<'ctx>>,
     pub returning: Type,
     pub making: Option<(PointerValue<'ctx>, Type)>,
 }
@@ -846,6 +847,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             recursive_eqs: HashMap::new(),
             recursive_shows: HashMap::new(),
             vtables: HashMap::new(),
+            constant_globals: HashMap::new(),
             returning: Type::Void,
             making: None,
             module,

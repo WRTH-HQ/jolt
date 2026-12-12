@@ -1,0 +1,15 @@
+// projects #modules: passing module-level const to a mutating function is rejected
+interface Config {
+  port: u16;
+}
+
+const CONFIG: Config = { port: 8080 };
+
+function bump(cfg: Config) {
+  cfg.port += 1;
+}
+
+function main() {
+  // error: assign-to-const
+  bump(CONFIG);
+}

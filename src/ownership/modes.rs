@@ -24,6 +24,8 @@ pub(super) struct Modes<'a> {
     given_again: HashSet<VariableId>,
     // types #arrays-map-and-set
     key_changes: Vec<(Span, Option<Span>)>,
+    // projects #modules
+    constant_changes: Vec<(Span, VariableId, Option<Span>)>,
 }
 
 /// What a `const` declared with a path or with the result of a call is.
@@ -48,6 +50,7 @@ impl<'a> Modes<'a> {
             given_again: HashSet::new(),
             of_made: HashSet::new(),
             key_changes: Vec::new(),
+            constant_changes: Vec::new(),
         };
         let key_views: HashSet<VariableId> = flows
             .steps()
@@ -96,6 +99,11 @@ impl<'a> Modes<'a> {
                     if names.iter().any(is_key) {
                         modes.key_changes.push((tree.expr_span(*at), None));
                     }
+                    if let Some(&constant) = names.iter().find(|n| types.constant(**n).is_some()) {
+                        modes
+                            .constant_changes
+                            .push((tree.expr_span(*at), constant, None));
+                    }
                     modes.changing.extend(names);
                 }
                 // ownership #6
@@ -140,17 +148,48 @@ impl<'a> Modes<'a> {
                 for name in modes.names_moved_with(path.root) {
                     modes.owns(name, tree.expr_span(*at));
                 }
-            } else if modes.changed_by(*at, *to).is_some() {
+            } else if let Some(changed) = modes.changed_by(*at, *to) {
                 let names = modes.names_before(path.root);
                 // What a function does with a key it is handed is found
                 // where the function is passed.
                 if matches!(to, To::Parameter(..)) && names.iter().any(is_key) {
                     modes.key_changes.push((tree.expr_span(*at), None));
                 }
+                if let Some(&constant) = names.iter().find(|n| types.constant(**n).is_some()) {
+                    modes
+                        .constant_changes
+                        .push((tree.expr_span(*at), constant, Some(changed.at)));
+                }
                 modes.changing.extend(names);
             }
         }
         modes
+    }
+
+    pub(super) fn constants_changed(&self, names: &Names) -> Vec<Diagnostic> {
+        let report = |&(at, constant, by): &(Span, VariableId, Option<Span>)| {
+            let declared = names.variable(constant);
+            let text = self.tree.text(declared.name.symbol);
+            let label = match by {
+                Some(_) => "passed to a function that changes it",
+                None => "changed here",
+            };
+            let diagnostic = Diagnostic::new(
+                ErrorName::AssignToConst,
+                format!("`{text}` is a module-level constant and cannot be changed"),
+                at,
+                label.to_owned(),
+            )
+            .with_secondary(declared.name.span, "declared with `const`".to_owned())
+            .with_help(
+                "copy the constant into a local `let` variable if you need to change it".to_owned(),
+            );
+            match by {
+                Some(by) => diagnostic.with_secondary(by, "changed here".to_owned()),
+                None => diagnostic,
+            }
+        };
+        self.constant_changes.iter().map(report).collect()
     }
 
     pub(super) fn keys_changed(&self) -> Vec<Diagnostic> {
