@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.25
+
+Compiler ergonomics and `std/http` TLS support are now in place. Programs can
+pass functions and closures directly to unawaited `async` tasks (automatically
+heap-allocating captured environments), call inline arrow expressions,
+ternaries, and nullish-coalesced functions directly, use `instanceof` with
+narrowing on nullable classes and unions, and make `https://` requests with
+`fetch` using on-demand OpenSSL loading (`libssl`) with SNI and certificate
+verification.
+
+feat:
+- enable callable exprs, async fn args, nullable instanceof, and HTTPS (0234a10)
+
 ## v0.6.24
 
 The standard library now includes five new modules: `std/io`, `std/http`,
