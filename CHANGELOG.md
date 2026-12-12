@@ -3,6 +3,20 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.11
+
+Crash containment with `isolate` and `CrashError` is now built. Calling
+`isolate(() => ...)` on a synchronous function returns `Result<T, CrashError>`
+directly, while calling `isolate(async () => ...)` returns
+`Promise<Result<T, CrashError>>`, catching runtime bugs and `panic(...)` calls
+(including across nested `await` points) instead of aborting the process.
+Mutating borrowed outer variables inside `isolate` is rejected at compile time,
+and any `Shared` value being updated during a crash is poisoned so half-finished
+updates are never read.
+
+feat:
+- add isolate crash containment and CrashError (0613106)
+
 ## v0.6.10
 
 Functions (`(x: T) => U`), `Promise<T>`, and objects with `[Symbol.dispose]()`
