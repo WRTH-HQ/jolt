@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.5
+
+Automatic heap boxing for recursive types and dynamic interface values is now
+built without needing any `Box<T>` wrapper. Programs can write recursive
+optional or array types like `type Tree = { value: number; left: Tree?; right: Tree? }`
+and store heterogeneous classes behind interfaces in variables, fields, arrays
+(`Shape[]`), optionals, and return values with deterministic cleanup, cloning,
+field access, and dynamic method dispatch.
+
+feat:
+- auto-box recursive types and interfaces (3c9ecc0)
+
 ## v0.6.4
 
 Fixed-size inline arrays (`Array<T, N>` and `Array.fill(value)`) are now built.
