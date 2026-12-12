@@ -8,5 +8,6 @@ pub mod freestanding;
 pub mod names;
 pub mod ownership;
 pub mod path;
+pub mod permissions;
 pub mod pipeline;
 pub mod types;

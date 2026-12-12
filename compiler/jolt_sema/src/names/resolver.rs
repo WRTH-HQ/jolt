@@ -100,7 +100,7 @@ impl Resolver<'_> {
         let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
         let library = self.tree.libraries().find(|&library| library == source);
         let importer = self.tree.file_at(self.tree.stmt_span(stmt).start);
-        let file = modules::named_by(importer.unwrap_or(modules::ENTRY), source);
+        let file = modules::resolve_module_name(importer.unwrap_or(modules::ENTRY), source);
         let file = file.filter(|name| self.tree.files().any(|file| file == name));
         let module = library.map(str::to_owned).or(file);
         (library, module, source.to_owned())

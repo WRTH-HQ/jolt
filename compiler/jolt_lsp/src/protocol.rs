@@ -65,9 +65,8 @@ pub(crate) fn offset_to_position(text: &str, offset: u32) -> (u32, u32) {
 
 /// Converts an LSP 0-based `(line, utf16_col)` to a UTF-8 byte offset in `text`.
 pub(crate) fn position_to_offset(text: &str, target_line: u32, target_col: u32) -> u32 {
-    let mut line: u32 = 0;
     let mut idx: usize = 0;
-    for segment in text.split_inclusive('\n') {
+    for (line, segment) in (0_u32..).zip(text.split_inclusive('\n')) {
         if line == target_line {
             let mut col: u32 = 0;
             for (rel, ch) in segment.char_indices() {
@@ -79,7 +78,6 @@ pub(crate) fn position_to_offset(text: &str, target_line: u32, target_col: u32) 
             return (idx + segment.trim_end_matches(['\r', '\n']).len()) as u32;
         }
         idx += segment.len();
-        line += 1;
     }
     text.len() as u32
 }

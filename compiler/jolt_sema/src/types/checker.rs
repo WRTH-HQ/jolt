@@ -1341,7 +1341,7 @@ impl Checker<'_> {
         let source = self.tree.text(source);
         let source = source.trim_matches(|quote| quote == '"' || quote == '\'');
         let importer = self.tree.file_at(self.tree.stmt_span(stmt).start);
-        let file = modules::named_by(importer.unwrap_or(modules::ENTRY), source);
+        let file = modules::resolve_module_name(importer.unwrap_or(modules::ENTRY), source);
         let is_file = file.is_some_and(|name| self.tree.files().any(|file| file == name));
         is_file || self.tree.libraries().any(|library| library == source)
     }

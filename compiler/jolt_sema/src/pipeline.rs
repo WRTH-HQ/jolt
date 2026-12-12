@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use jolt_syntax::diagnostic::Diagnostic;
-use jolt_syntax::modules;
+use jolt_syntax::modules::{self, PackageInfo};
 use jolt_syntax::nesting;
 use jolt_syntax::parser;
 use jolt_syntax::project::RuntimeMode;
@@ -17,6 +17,7 @@ use crate::flow;
 use crate::freestanding;
 use crate::names::{self, Names};
 use crate::ownership::{self, Ownership};
+use crate::permissions;
 use crate::types::{self, Types};
 
 /// The standard library modules written in Jolt, loaded after every program.
@@ -70,6 +71,7 @@ pub struct Parts {
     pub files: Vec<(u32, Arc<SourceFile>)>,
     pub names: Vec<(String, u32)>,
     pub modules: Vec<(&'static str, u32)>,
+    pub packages: Vec<(u32, u32, PackageInfo)>,
 }
 
 impl Parts {
@@ -129,11 +131,15 @@ pub fn whole_program(source: &SourceFile) -> Result<(SourceFile, Parts), Vec<Dia
     })?;
     let mut whole = source.text().to_owned();
     let file_end = whole.len() as u32;
-    let (mut files, mut names) = (Vec::new(), Vec::new());
+    let (mut files, mut names, mut packages) = (Vec::new(), Vec::new(), Vec::new());
     for other in others {
         whole.push('\n');
         let start = whole.len() as u32;
         whole.push_str(other.source.text());
+        let end = whole.len() as u32;
+        if let Some(pkg) = other.package {
+            packages.push((start, end, pkg));
+        }
         names.push((other.name, start));
         files.push((start, Arc::new(other.source)));
     }
@@ -150,6 +156,7 @@ pub fn whole_program(source: &SourceFile) -> Result<(SourceFile, Parts), Vec<Dia
         files,
         names,
         modules,
+        packages,
     };
     Ok((whole, parts))
 }
@@ -192,6 +199,10 @@ pub fn checked(
     if !diagnostics.is_empty() {
         return Err(in_order(diagnostics));
     }
+    let perm_errors = permissions::check(&parsed.tree, &names, parts);
+    if !perm_errors.is_empty() {
+        return Err(in_order(perm_errors));
+    }
     if runtime == RuntimeMode::None {
         let runtime_errors = freestanding::check(&parsed.tree, &names, &types);
         if !runtime_errors.is_empty() {
@@ -219,6 +230,7 @@ pub fn analyze(source: &SourceFile, runtime: RuntimeMode) -> Analysis {
                     files: Vec::new(),
                     names: Vec::new(),
                     modules: Vec::new(),
+                    packages: Vec::new(),
                 };
                 return Analysis {
                     whole: SourceFile::new(source.path().to_owned(), source.text().to_owned())
@@ -253,6 +265,18 @@ pub fn analyze(source: &SourceFile, runtime: RuntimeMode) -> Analysis {
         diagnostics.append(&mut names.diagnostics);
         if !diagnostics.is_empty() {
             let diagnostics = of_files(in_order(diagnostics), &parts);
+            return Analysis {
+                whole,
+                parts,
+                tree: Some(parsed.tree),
+                names: Some(names),
+                types: Some(types),
+                diagnostics,
+            };
+        }
+        let perm_errors = permissions::check(&parsed.tree, &names, &parts);
+        if !perm_errors.is_empty() {
+            let diagnostics = of_files(in_order(perm_errors), &parts);
             return Analysis {
                 whole,
                 parts,

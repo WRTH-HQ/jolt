@@ -94,6 +94,10 @@ impl Server {
                             ("textDocumentSync", Json::Number(1.0)),
                             ("hoverProvider", Json::Bool(true)),
                             ("definitionProvider", Json::Bool(true)),
+                            ("referencesProvider", Json::Bool(true)),
+                            ("renameProvider", Json::Bool(true)),
+                            ("codeActionProvider", Json::Bool(true)),
+                            ("documentSymbolProvider", Json::Bool(true)),
                             ("documentFormattingProvider", Json::Bool(true)),
                             (
                                 "completionProvider",
@@ -229,6 +233,89 @@ impl Server {
                     .unwrap_or(Json::Null);
                 if let Some(id) = id {
                     write_response(writer, id, result)?;
+                }
+            }
+            "textDocument/references" => {
+                let include_decl = params
+                    .and_then(|p| p.get("context"))
+                    .and_then(|c| c.get("includeDeclaration"))
+                    .and_then(|v| match v {
+                        Json::Bool(b) => Some(*b),
+                        _ => None,
+                    })
+                    .unwrap_or(true);
+                let locations = params
+                    .and_then(|p| self.doc_position(p))
+                    .and_then(|(doc, offset)| {
+                        let analyzed = doc.analysis.as_ref()?;
+                        Some(analysis::references(
+                            &doc.path,
+                            &doc.text,
+                            analyzed,
+                            offset,
+                            include_decl,
+                        ))
+                    })
+                    .unwrap_or_default();
+                if let Some(id) = id {
+                    write_response(writer, id, Json::Array(locations))?;
+                }
+            }
+            "textDocument/rename" => {
+                let new_name = params
+                    .and_then(|p| p.get("newName"))
+                    .and_then(Json::as_str)
+                    .unwrap_or("");
+                let result = params
+                    .and_then(|p| self.doc_position(p))
+                    .and_then(|(doc, offset)| {
+                        let analyzed = doc.analysis.as_ref()?;
+                        analysis::rename(&doc.path, &doc.text, analyzed, offset, new_name)
+                    })
+                    .unwrap_or(Json::Null);
+                if let Some(id) = id {
+                    write_response(writer, id, result)?;
+                }
+            }
+            "textDocument/codeAction" => {
+                let actions = params
+                    .and_then(|p| {
+                        let uri = p.get("textDocument")?.get("uri")?.as_str()?;
+                        let doc = self.documents.get(uri)?;
+                        let analyzed = doc.analysis.as_ref()?;
+                        let range = p.get("range")?;
+                        let start = range.get("start")?;
+                        let end = range.get("end")?;
+                        let start_off = position_to_offset(
+                            &doc.text,
+                            start.get("line")?.as_u64()? as u32,
+                            start.get("character")?.as_u64()? as u32,
+                        );
+                        let end_off = position_to_offset(
+                            &doc.text,
+                            end.get("line")?.as_u64()? as u32,
+                            end.get("character")?.as_u64()? as u32,
+                        );
+                        Some(analysis::code_actions(
+                            uri, &doc.text, analyzed, start_off, end_off,
+                        ))
+                    })
+                    .unwrap_or_default();
+                if let Some(id) = id {
+                    write_response(writer, id, Json::Array(actions))?;
+                }
+            }
+            "textDocument/documentSymbol" => {
+                let symbols = params
+                    .and_then(|p| p.get("textDocument")?.get("uri")?.as_str())
+                    .and_then(|uri| self.documents.get(uri))
+                    .and_then(|doc| {
+                        let analyzed = doc.analysis.as_ref()?;
+                        Some(analysis::document_symbols(&doc.text, analyzed))
+                    })
+                    .unwrap_or_default();
+                if let Some(id) = id {
+                    write_response(writer, id, Json::Array(symbols))?;
                 }
             }
             "textDocument/completion" => {
@@ -572,6 +659,215 @@ mod tests {
             items
                 .iter()
                 .any(|i| i.get("label").and_then(Json::as_str) == Some("std/net"))
+        );
+    }
+
+    #[test]
+    fn lsp_references_rename_symbols_and_code_actions() {
+        let mut input = Vec::new();
+        let uri = "file:///tmp/jolt_lsp_refs.jt";
+        let source = "function double(n: number): number {\n  return n * 2;\n}\n\nfunction main() {\n  const a = double(3);\n  const b = double(4);\n  console.log(a + b);\n}\n";
+
+        let mut push = |msg: Json| write_message(&mut input, &msg).expect("write");
+        push(Json::obj(vec![
+            ("jsonrpc", Json::String("2.0".to_owned())),
+            ("id", Json::Number(1.0)),
+            ("method", Json::String("initialize".to_owned())),
+            ("params", Json::obj(vec![])),
+        ]));
+        push(Json::obj(vec![
+            ("jsonrpc", Json::String("2.0".to_owned())),
+            ("method", Json::String("textDocument/didOpen".to_owned())),
+            (
+                "params",
+                Json::obj(vec![(
+                    "textDocument",
+                    Json::obj(vec![
+                        ("uri", Json::String(uri.to_owned())),
+                        ("languageId", Json::String("jolt".to_owned())),
+                        ("version", Json::Number(1.0)),
+                        ("text", Json::String(source.to_owned())),
+                    ]),
+                )]),
+            ),
+        ]));
+        // References for `double` on line 0, col 10 (declaration + 2 calls = 3)
+        push(Json::obj(vec![
+            ("jsonrpc", Json::String("2.0".to_owned())),
+            ("id", Json::Number(2.0)),
+            ("method", Json::String("textDocument/references".to_owned())),
+            (
+                "params",
+                Json::obj(vec![
+                    (
+                        "textDocument",
+                        Json::obj(vec![("uri", Json::String(uri.to_owned()))]),
+                    ),
+                    (
+                        "position",
+                        Json::obj(vec![
+                            ("line", Json::Number(0.0)),
+                            ("character", Json::Number(10.0)),
+                        ]),
+                    ),
+                    (
+                        "context",
+                        Json::obj(vec![("includeDeclaration", Json::Bool(true))]),
+                    ),
+                ]),
+            ),
+        ]));
+        // Rename `double` -> `twice`
+        push(Json::obj(vec![
+            ("jsonrpc", Json::String("2.0".to_owned())),
+            ("id", Json::Number(3.0)),
+            ("method", Json::String("textDocument/rename".to_owned())),
+            (
+                "params",
+                Json::obj(vec![
+                    (
+                        "textDocument",
+                        Json::obj(vec![("uri", Json::String(uri.to_owned()))]),
+                    ),
+                    (
+                        "position",
+                        Json::obj(vec![
+                            ("line", Json::Number(5.0)),
+                            ("character", Json::Number(13.0)),
+                        ]),
+                    ),
+                    ("newName", Json::String("twice".to_owned())),
+                ]),
+            ),
+        ]));
+        // Document symbols
+        push(Json::obj(vec![
+            ("jsonrpc", Json::String("2.0".to_owned())),
+            ("id", Json::Number(4.0)),
+            (
+                "method",
+                Json::String("textDocument/documentSymbol".to_owned()),
+            ),
+            (
+                "params",
+                Json::obj(vec![(
+                    "textDocument",
+                    Json::obj(vec![("uri", Json::String(uri.to_owned()))]),
+                )]),
+            ),
+        ]));
+        // Trigger a quick-fix diagnostic (used-after-move offers `.clone()` edit)
+        let moved_src = "type User = { name: string };\nfunction main() {\n  const u: User = { name: \"a\" };\n  const users: User[] = [];\n  users.push(u);\n  console.log(u.name);\n}\n";
+        push(Json::obj(vec![
+            ("jsonrpc", Json::String("2.0".to_owned())),
+            ("method", Json::String("textDocument/didChange".to_owned())),
+            (
+                "params",
+                Json::obj(vec![
+                    (
+                        "textDocument",
+                        Json::obj(vec![
+                            ("uri", Json::String(uri.to_owned())),
+                            ("version", Json::Number(2.0)),
+                        ]),
+                    ),
+                    (
+                        "contentChanges",
+                        Json::Array(vec![Json::obj(vec![(
+                            "text",
+                            Json::String(moved_src.to_owned()),
+                        )])]),
+                    ),
+                ]),
+            ),
+        ]));
+        push(Json::obj(vec![
+            ("jsonrpc", Json::String("2.0".to_owned())),
+            ("id", Json::Number(5.0)),
+            ("method", Json::String("textDocument/codeAction".to_owned())),
+            (
+                "params",
+                Json::obj(vec![
+                    (
+                        "textDocument",
+                        Json::obj(vec![("uri", Json::String(uri.to_owned()))]),
+                    ),
+                    (
+                        "range",
+                        Json::obj(vec![
+                            (
+                                "start",
+                                Json::obj(vec![
+                                    ("line", Json::Number(5.0)),
+                                    ("character", Json::Number(0.0)),
+                                ]),
+                            ),
+                            (
+                                "end",
+                                Json::obj(vec![
+                                    ("line", Json::Number(5.0)),
+                                    ("character", Json::Number(25.0)),
+                                ]),
+                            ),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]));
+        push(Json::obj(vec![
+            ("jsonrpc", Json::String("2.0".to_owned())),
+            ("method", Json::String("exit".to_owned())),
+        ]));
+
+        let mut reader = std::io::BufReader::new(Cursor::new(input));
+        let mut output = Vec::new();
+        serve(&mut reader, &mut output).expect("serve");
+        let messages = collect_messages(&output);
+
+        let refs = messages
+            .iter()
+            .find(|m| m.get("id") == Some(&Json::Number(2.0)))
+            .expect("refs")
+            .get("result")
+            .and_then(Json::as_array)
+            .expect("ref list");
+        assert_eq!(refs.len(), 3, "expected decl + 2 calls for `double`");
+
+        let renamed = messages
+            .iter()
+            .find(|m| m.get("id") == Some(&Json::Number(3.0)))
+            .expect("rename")
+            .get("result")
+            .and_then(|r| r.get("changes"))
+            .and_then(|c| c.get(uri))
+            .and_then(Json::as_array)
+            .expect("rename edits");
+        assert_eq!(renamed.len(), 3);
+        assert!(
+            renamed
+                .iter()
+                .all(|e| e.get("newText").and_then(Json::as_str) == Some("twice"))
+        );
+
+        let syms = messages
+            .iter()
+            .find(|m| m.get("id") == Some(&Json::Number(4.0)))
+            .expect("symbols")
+            .get("result")
+            .and_then(Json::as_array)
+            .expect("symbol list");
+        assert_eq!(syms.len(), 2);
+
+        let actions = messages
+            .iter()
+            .find(|m| m.get("id") == Some(&Json::Number(5.0)))
+            .expect("codeAction")
+            .get("result")
+            .and_then(Json::as_array)
+            .expect("actions");
+        assert!(
+            !actions.is_empty(),
+            "expected quick-fix codeAction for used-after-move"
         );
     }
 }

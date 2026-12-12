@@ -262,6 +262,16 @@ impl Tree {
         self.libraries.iter().map(|&(name, _)| name)
     }
 
+    /// Every statement ID stored in this syntax tree.
+    pub fn all_stmts(&self) -> impl Iterator<Item = StmtId> {
+        (0..self.stmts.nodes.len() as u32).map(StmtId)
+    }
+
+    /// Every expression ID stored in this syntax tree.
+    pub fn all_exprs(&self) -> impl Iterator<Item = ExprId> {
+        (0..self.exprs.nodes.len() as u32).map(ExprId)
+    }
+
     /// Top-level statements in dependency order: library modules first,
     /// then imported files in dependency order, then the entry file.
     pub fn root_in_order(&self) -> Vec<StmtId> {

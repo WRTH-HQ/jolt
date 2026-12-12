@@ -10,8 +10,14 @@ use jolt::format::{self, FormatError};
 use jolt::project::{self, RuntimeMode};
 use jolt::source::SourceFile;
 
+mod package;
+
 const USAGE: &str = "\
-usage: jolt run [--runtime none] [<file>] [argument]...
+usage: jolt init [<name>]                     create a new `jolt.json` project
+       jolt add <name> (--path <dir> | --git <url> [--tag <ref>]) [--allow <perms>]
+                                              add a dependency to `jolt.json`
+       jolt install                           install dependencies and update `jolt.lock`
+       jolt run [--runtime none] [<file>] [argument]...
                                               build the program and run it
        jolt build [--release] [--runtime none] [<file>] [-o <program>]
                                               build the program
@@ -31,6 +37,9 @@ fn main() -> ExitCode {
             println!("jolt {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        ["init", rest @ ..] => package::init_command(rest),
+        ["add", rest @ ..] => package::add_command(rest),
+        ["install", rest @ ..] => package::install_command(rest),
         ["run", rest @ ..] => run_command(rest),
         ["build", rest @ ..] => build_command(rest),
         ["test", paths @ ..] => test(paths),

@@ -54,6 +54,7 @@ pub enum ErrorName {
     KeyChanged,
     ImportCycle,
     UnknownModule,
+    PermissionDenied,
     NestedTooDeep,
     NeverNull,
     NoMain,
@@ -144,6 +145,7 @@ impl ErrorName {
             Self::KeyChanged => "key-changed",
             Self::ImportCycle => "import-cycle",
             Self::UnknownModule => "unknown-module",
+            Self::PermissionDenied => "permission-denied",
             Self::ModuleLevelLet => "module-level-let",
             Self::NestedTooDeep => "nested-too-deep",
             Self::NeverNull => "never-null",
@@ -229,6 +231,13 @@ impl Diagnostic {
 
     pub fn help_text(&self) -> Option<&str> {
         self.help.as_ref().map(|h| h.text.as_str())
+    }
+
+    pub fn fix_edits(&self) -> Option<(&str, &[Edit])> {
+        self.help
+            .as_ref()
+            .filter(|h| !h.edits.is_empty())
+            .map(|h| (h.text.as_str(), h.edits.as_slice()))
     }
 
     pub fn file(&self) -> Option<&SourceFile> {

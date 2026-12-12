@@ -33,7 +33,7 @@ pub(crate) fn diagnostics_json(text: &str, analysis: &Analysis) -> Vec<Json> {
         }
         let mut msg = diag.message().to_owned();
         if !diag.primary.text.is_empty() && diag.primary.text != msg {
-            msg.push_str("\n");
+            msg.push('\n');
             msg.push_str(&diag.primary.text);
         }
         if let Some(help) = diag.help_text() {
@@ -511,4 +511,314 @@ fn dot_before_cursor(prefix: &str) -> Option<u32> {
 
 fn span_len(span: Span) -> u32 {
     span.end.saturating_sub(span.start)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SymbolTarget {
+    Variable(jolt_sema::names::VariableId),
+    Function(jolt_syntax::syntax::FunctionId),
+    Item(StmtId),
+}
+
+fn target_at_offset(analysis: &Analysis, offset: u32) -> Option<SymbolTarget> {
+    let tree = analysis.tree.as_ref()?;
+    let names = analysis.names.as_ref()?;
+
+    // 1. Check variable declaration names.
+    for (var_id, var) in names.variables() {
+        if var.is_result {
+            continue;
+        }
+        let span = var.name.span;
+        if span.start < analysis.parts.file_end && offset >= span.start && offset <= span.end {
+            return Some(SymbolTarget::Variable(var_id));
+        }
+    }
+
+    // 2. Check top-level item declarations.
+    for &stmt in tree.root() {
+        if let Some(span) = item_name_span(tree, stmt)
+            && span.start < analysis.parts.file_end
+            && offset >= span.start
+            && offset <= span.end
+        {
+            if let Stmt::Item(item) = tree.stmt(stmt)
+                && let ItemKind::Function { function, .. } = item.kind
+            {
+                return Some(SymbolTarget::Function(function));
+            }
+            return Some(SymbolTarget::Item(stmt));
+        }
+    }
+
+    // 3. Tightest expression use under cursor.
+    let mut best_expr: Option<(Span, Definition)> = None;
+    for (expr_id, def) in names.expr_uses() {
+        let span = tree.expr_span(expr_id);
+        if span.start < analysis.parts.file_end
+            && offset >= span.start
+            && offset <= span.end
+            && best_expr.is_none_or(|(best, _)| span_len(span) < span_len(best))
+        {
+            best_expr = Some((span, def));
+        }
+    }
+    if let Some((_, def)) = best_expr {
+        return match def {
+            Definition::Variable(var_id) => Some(SymbolTarget::Variable(var_id)),
+            Definition::Function(func_id) => Some(SymbolTarget::Function(func_id)),
+            Definition::Item(stmt) => Some(SymbolTarget::Item(stmt)),
+            Definition::Global(_) | Definition::Builtin(_) => None,
+        };
+    }
+
+    // 4. Tightest type use under cursor.
+    let mut best_type: Option<(Span, TypeDefinition)> = None;
+    for (ty_id, def) in names.type_uses() {
+        let span = tree.type_span(ty_id);
+        if span.start < analysis.parts.file_end
+            && offset >= span.start
+            && offset <= span.end
+            && best_type.is_none_or(|(best, _)| span_len(span) < span_len(best))
+        {
+            best_type = Some((span, def));
+        }
+    }
+    match best_type {
+        Some((_, TypeDefinition::Item(stmt))) => Some(SymbolTarget::Item(stmt)),
+        _ => None,
+    }
+}
+
+fn collect_target_spans(
+    analysis: &Analysis,
+    target: SymbolTarget,
+    include_declaration: bool,
+) -> Vec<Span> {
+    let Some(tree) = analysis.tree.as_ref() else {
+        return Vec::new();
+    };
+    let Some(names) = analysis.names.as_ref() else {
+        return Vec::new();
+    };
+    let library_start = analysis.parts.library_start();
+    let mut spans = Vec::new();
+    let mut push_unique = |span: Span| {
+        if span.start < library_start && !spans.contains(&span) {
+            spans.push(span);
+        }
+    };
+
+    if include_declaration {
+        match target {
+            SymbolTarget::Variable(var_id) => push_unique(names.variable(var_id).name.span),
+            SymbolTarget::Function(func_id) => {
+                if let Some(name) = tree.function(func_id).name {
+                    push_unique(name.span);
+                }
+            }
+            SymbolTarget::Item(stmt) => {
+                if let Some(span) = item_name_span(tree, stmt) {
+                    push_unique(span);
+                }
+            }
+        }
+    }
+
+    for (expr_id, def) in names.expr_uses() {
+        let matches = match (target, def) {
+            (SymbolTarget::Variable(a), Definition::Variable(b)) => a == b,
+            (SymbolTarget::Function(a), Definition::Function(b)) => a == b,
+            (SymbolTarget::Item(a), Definition::Item(b)) => a == b,
+            _ => false,
+        };
+        if matches {
+            push_unique(tree.expr_span(expr_id));
+        }
+    }
+
+    if let SymbolTarget::Item(stmt) = target {
+        for (ty_id, def) in names.type_uses() {
+            if matches!(def, TypeDefinition::Item(used) if used == stmt) {
+                push_unique(tree.type_span(ty_id));
+            }
+        }
+    }
+
+    spans.sort_by_key(|s| (s.start, s.end));
+    spans
+}
+
+fn locate_span_range(
+    entry_path: &Path,
+    entry_text: &str,
+    analysis: &Analysis,
+    span: Span,
+) -> Option<(String, Json)> {
+    let entry_str = entry_path.to_string_lossy();
+    let (file_path, local_start) = analysis.parts.locate(&entry_str, span.start)?;
+    let local_end = local_start + span.end.saturating_sub(span.start);
+    let text = if file_path == entry_str {
+        entry_text.to_owned()
+    } else {
+        std::fs::read_to_string(&file_path).ok()?
+    };
+    let uri = path_to_uri(Path::new(&file_path));
+    Some((uri, span_to_range(&text, Span::new(local_start, local_end))))
+}
+
+pub(crate) fn references(
+    entry_path: &Path,
+    entry_text: &str,
+    analysis: &Analysis,
+    offset: u32,
+    include_declaration: bool,
+) -> Vec<Json> {
+    let Some(target) = target_at_offset(analysis, offset) else {
+        return Vec::new();
+    };
+    let mut locations = Vec::new();
+    for span in collect_target_spans(analysis, target, include_declaration) {
+        if let Some((uri, range)) = locate_span_range(entry_path, entry_text, analysis, span) {
+            locations.push(Json::obj(vec![
+                ("uri", Json::String(uri)),
+                ("range", range),
+            ]));
+        }
+    }
+    locations
+}
+
+pub(crate) fn rename(
+    entry_path: &Path,
+    entry_text: &str,
+    analysis: &Analysis,
+    offset: u32,
+    new_name: &str,
+) -> Option<Json> {
+    if new_name.is_empty() {
+        return None;
+    }
+    let target = target_at_offset(analysis, offset)?;
+    let spans = collect_target_spans(analysis, target, true);
+    if spans.is_empty() {
+        return None;
+    }
+    let mut by_uri: Vec<(String, Vec<Json>)> = Vec::new();
+    for span in spans {
+        let Some((uri, range)) = locate_span_range(entry_path, entry_text, analysis, span) else {
+            continue;
+        };
+        let edit = Json::obj(vec![
+            ("range", range),
+            ("newText", Json::String(new_name.to_owned())),
+        ]);
+        if let Some((_, list)) = by_uri.iter_mut().find(|(u, _)| u == &uri) {
+            list.push(edit);
+        } else {
+            by_uri.push((uri, vec![edit]));
+        }
+    }
+    let changes = Json::Object(
+        by_uri
+            .into_iter()
+            .map(|(uri, edits)| (uri, Json::Array(edits)))
+            .collect(),
+    );
+    Some(Json::obj(vec![("changes", changes)]))
+}
+
+pub(crate) fn code_actions(
+    uri: &str,
+    text: &str,
+    analysis: &Analysis,
+    start_offset: u32,
+    end_offset: u32,
+) -> Vec<Json> {
+    let mut actions = Vec::new();
+    for diag in &analysis.diagnostics {
+        if diag.file().is_some() {
+            continue;
+        }
+        let dspan = diag.primary.span;
+        if dspan.end < start_offset || dspan.start > end_offset {
+            continue;
+        }
+        let Some((title, edits)) = diag.fix_edits() else {
+            continue;
+        };
+        let text_edits: Vec<Json> = edits
+            .iter()
+            .map(|e| {
+                Json::obj(vec![
+                    ("range", span_to_range(text, e.span)),
+                    ("newText", Json::String(e.replacement.clone())),
+                ])
+            })
+            .collect();
+        let edit = Json::obj(vec![(
+            "changes",
+            Json::Object(vec![(uri.to_owned(), Json::Array(text_edits))]),
+        )]);
+        actions.push(Json::obj(vec![
+            ("title", Json::String(title.to_owned())),
+            ("kind", Json::String("quickfix".to_owned())),
+            ("edit", edit),
+        ]));
+    }
+    actions
+}
+
+pub(crate) fn document_symbols(text: &str, analysis: &Analysis) -> Vec<Json> {
+    let Some(tree) = analysis.tree.as_ref() else {
+        return Vec::new();
+    };
+    let mut symbols = Vec::new();
+    for &stmt in tree.root() {
+        let full_span = tree.stmt_span(stmt);
+        if full_span.start >= analysis.parts.file_end {
+            break;
+        }
+        let Stmt::Item(item) = tree.stmt(stmt) else {
+            continue;
+        };
+        let (name_text, sel_span, kind) = match &item.kind {
+            ItemKind::Function { function, .. } => {
+                let Some(name) = tree.function(*function).name else {
+                    continue;
+                };
+                (tree.text(name.symbol).to_owned(), name.span, 12.0)
+            }
+            ItemKind::Class(Class { name, .. }) => {
+                (tree.text(name.symbol).to_owned(), name.span, 5.0)
+            }
+            ItemKind::Interface { name, .. } => {
+                (tree.text(name.symbol).to_owned(), name.span, 11.0)
+            }
+            ItemKind::Enum { name, .. } => (tree.text(name.symbol).to_owned(), name.span, 10.0),
+            ItemKind::TypeAlias { name, .. } => {
+                (tree.text(name.symbol).to_owned(), name.span, 26.0)
+            }
+            ItemKind::Variable { declarators, .. } => {
+                for decl in declarators {
+                    if let jolt_syntax::syntax::Pattern::Name(name) = tree.pattern(decl.pattern) {
+                        symbols.push(Json::obj(vec![
+                            ("name", Json::String(tree.text(name.symbol).to_owned())),
+                            ("kind", Json::Number(14.0)),
+                            ("range", span_to_range(text, full_span)),
+                            ("selectionRange", span_to_range(text, name.span)),
+                        ]));
+                    }
+                }
+                continue;
+            }
+        };
+        symbols.push(Json::obj(vec![
+            ("name", Json::String(name_text)),
+            ("kind", Json::Number(kind)),
+            ("range", span_to_range(text, full_span)),
+            ("selectionRange", span_to_range(text, sel_span)),
+        ]));
+    }
+    symbols
 }
