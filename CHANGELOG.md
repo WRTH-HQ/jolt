@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.9
+
+Compile-time evaluation for module-level `const` objects, tuples, and fixed-size
+arrays (`Array<T, N>`) is now built. Lookup tables and configuration records
+computed with `Array.fill`, loops, `switch`, bitwise operations, and
+`wrap`/`clamp`/`safe` arithmetic are evaluated at compile time and emitted into
+read-only `.rodata` globals in both regular and `"runtime": "none"` builds,
+while mutating a module-level constant directly, via a `mut` view, or through a
+mutating function call is rejected at compile time.
+
+feat:
+- evaluate const objects and fixed arrays (9e40859)
+
 ## v0.6.8
 
 The `Copy` built-in generic constraint (`T extends Copy`), default type
