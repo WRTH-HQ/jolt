@@ -11,6 +11,6 @@ members = [
 default-members = ["compiler/jolt_cli"]
 
 [workspace.package]
-version = "0.6.15"
+version = "0.6.16"
 edition = "2024"
 license = "MIT"

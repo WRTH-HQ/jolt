@@ -3,6 +3,16 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.16
+
+Jolt source files now use the `.jt` extension (and `.test.jt` for test files)
+instead of `.jolt`. Module resolution, `jolt test`, `jolt fmt`, the VS Code
+extension, the standard library under `std/`, all showcase examples, and the
+entire conformance test suite have been updated to `.jt`.
+
+feat:
+- switch source file extension from .jolt to .jt (b632387)
+
 ## v0.6.15
 
 `std/math` and `std/mem` now contain freestanding-safe pure-Jolt helpers
