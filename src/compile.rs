@@ -11,15 +11,24 @@ use crate::codegen::{self, Program};
 use crate::diagnostic::{Diagnostic, ErrorName};
 use crate::evaluate::{self, Constants};
 use crate::flow;
+use crate::freestanding;
 use crate::link;
 use crate::modules;
 use crate::names::{self, Names};
 use crate::nesting;
 use crate::ownership::{self, Ownership};
 use crate::parser;
+use crate::project::RuntimeMode;
 use crate::source::{SourceFile, Span};
 use crate::syntax::Tree;
 use crate::types::{self, Types};
+
+/// Build settings for compiling one program.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    pub optimize: bool,
+    pub runtime: RuntimeMode,
+}
 
 /// Why a file did not become a program.
 #[derive(Debug)]
@@ -116,12 +125,17 @@ fn whole_program(source: &SourceFile) -> Result<(SourceFile, Parts), Vec<Diagnos
 /// Everything wrong with `source`, in the order it is written. A file that
 /// cannot be read as Jolt gets its syntax errors only.
 pub fn check(source: &SourceFile) -> Vec<Diagnostic> {
+    check_with(source, RuntimeMode::Default)
+}
+
+/// Everything wrong with `source` under `runtime`, in the order it is written.
+pub fn check_with(source: &SourceFile, runtime: RuntimeMode) -> Vec<Diagnostic> {
     nesting::with_room(|| {
         let (whole, parts) = match whole_program(source) {
             Ok(read) => read,
             Err(diagnostics) => return diagnostics,
         };
-        match checked(&whole, &parts) {
+        match checked(&whole, &parts, runtime) {
             Ok(_) => Vec::new(),
             Err(diagnostics) => of_files(diagnostics, &parts),
         }
@@ -130,16 +144,29 @@ pub fn check(source: &SourceFile) -> Vec<Diagnostic> {
 
 /// Compiles `source` into the program at `output`.
 pub fn build(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
-    nesting::with_room(|| write_program(source, output, optimize))
+    build_with(
+        source,
+        output,
+        Options {
+            optimize,
+            runtime: RuntimeMode::Default,
+        },
+    )
 }
 
-fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(), BuildError> {
+/// Compiles `source` into the program at `output` with `options`.
+pub fn build_with(source: &SourceFile, output: &Path, options: Options) -> Result<(), BuildError> {
+    nesting::with_room(|| write_program(source, output, options))
+}
+
+fn write_program(source: &SourceFile, output: &Path, options: Options) -> Result<(), BuildError> {
     let (whole, parts) = whole_program(source).map_err(BuildError::Rejected)?;
-    let (tree, names, types, ownership, constants) = checked(&whole, &parts)
+    let (tree, names, types, ownership, constants) = checked(&whole, &parts, options.runtime)
         .map_err(|diagnostics| BuildError::Rejected(of_files(diagnostics, &parts)))?;
     let Some(main) = types.main() else {
         return Err(BuildError::Rejected(vec![no_main(source)]));
     };
+    let no_runtime = options.runtime == RuntimeMode::None;
     let source = &whole;
     let program = Program {
         source,
@@ -149,12 +176,18 @@ fn write_program(source: &SourceFile, output: &Path, optimize: bool) -> Result<(
         ownership: &ownership,
         constants: &constants,
         main,
+        no_runtime,
     };
 
     let directory = scratch_directory().map_err(BuildError::Failed)?;
     let object = directory.join("program.o");
-    let built = codegen::write_object(&program, &object, optimize)
-        .and_then(|()| link::link(&object, &directory, output));
+    let built = codegen::write_object(&program, &object, options.optimize).and_then(|()| {
+        if no_runtime {
+            link::link_freestanding(&object, output)
+        } else {
+            link::link(&object, &directory, output)
+        }
+    });
     let _ = fs::remove_dir_all(&directory);
     built.map_err(BuildError::Failed)
 }
@@ -177,7 +210,11 @@ fn of_files(diagnostics: Vec<Diagnostic>, parts: &Parts) -> Vec<Diagnostic> {
     diagnostics.into_iter().map(shown).collect()
 }
 
-fn checked(source: &SourceFile, parts: &Parts) -> Result<Checked, Vec<Diagnostic>> {
+fn checked(
+    source: &SourceFile,
+    parts: &Parts,
+    runtime: RuntimeMode,
+) -> Result<Checked, Vec<Diagnostic>> {
     let mut parsed = parser::parse(source);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
@@ -229,6 +266,12 @@ fn checked(source: &SourceFile, parts: &Parts) -> Result<Checked, Vec<Diagnostic
     diagnostics.append(&mut names.diagnostics);
     if !diagnostics.is_empty() {
         return Err(in_order(diagnostics));
+    }
+    if runtime == RuntimeMode::None {
+        let runtime_errors = freestanding::check(&parsed.tree, &names, &types);
+        if !runtime_errors.is_empty() {
+            return Err(in_order(runtime_errors));
+        }
     }
     flows.without_unmatched(|subject| types.covers_every_value(subject));
     // The ownership rules are checked against types that have no errors.

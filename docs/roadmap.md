@@ -193,7 +193,7 @@ Each milestone has its own range of version numbers; see
 | **3. Abstraction** | `0.3.x` | Generics, interfaces, classes, `Result` with `try` and `catch`, automatic dispose, compile-time constants | Real programs can be structured |
 | **4. Library** | `0.4.x` | Arrays, `Map`, `Set`, strings, `std/fs`, `std/test`, `jolt test` | A useful command-line tool can be written |
 | **5. Concurrency** | `0.5.x` | Task runtime, `async`/`await`, `spawn`, `Channel`, `Shared`, cancellation | The task borrowing rules hold |
-| **6. Low level** | `0.6.x` | `unsafe`, `Ptr`, `declare function`, layout attributes, `"runtime": "none"` | The standard library can be written in Jolt |
+| **6. Low level** | `0.6.x` | `unsafe`, `Pointer<T>`, `declare function`, layout attributes, `Array<T, N>`, heap boxing, `"runtime": "none"` | The standard library can be written in Jolt |
 | **7. Self-hosting** | `0.7.x` | The compiler rewritten in Jolt, built once by the Rust compiler and then by itself | Jolt can build a large real program: its own compiler |
 
 Compile-time constants need the compiler to run Jolt code itself, which is a
@@ -232,7 +232,17 @@ and `update`, with `Weak<T>` for back links; and a `TaskGroup` keeps a
 changing set of tasks. `sleep` and `timeout` come from `std/time`. Tasks
 run on every core, and a program in which every task waits stops with the
 bug `stuck`. What step 5 leaves, and which step builds it, is listed under
-[what step 5 leaves](#what-step-5-leaves). The next release starts step 6.
+[what step 5 leaves](#what-step-5-leaves).
+
+Step 6, low level, is built. `Bytes` and checked `view(start?, end?)` slices,
+wrapping/clamping/safe integer math (`import { wrap, clamp, safe } from "std/math"`),
+`unsafe` blocks and expressions, `@extern("C") declare function`, raw pointers
+(`import { Pointer } from "std/mem"`), layout attributes (`@layout("C")`,
+`@packed`, `@align(N)`) with compile-time `sizeOf<T>()` and `alignOf<T>()`,
+inline fixed-size arrays (`Array<T, N>` and `Array.fill`), automatic heap
+boxing for recursive types and dynamic interface values, and `"runtime": "none"`
+freestanding builds via `jolt.json` or `--runtime none` are all implemented.
+The next milestone is step 7, self-hosting.
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is

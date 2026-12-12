@@ -5,16 +5,19 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitCode, ExitStatus};
 
-use jolt::compile::{self, BuildError};
+use jolt::compile::{self, BuildError, Options};
 use jolt::format::{self, FormatError};
+use jolt::project::{self, RuntimeMode};
 use jolt::source::SourceFile;
 
 const USAGE: &str = "\
-usage: jolt run <file> [argument]...          build the program and run it
-       jolt build [--release] <file> [-o <program>]
+usage: jolt run [--runtime none] [<file>] [argument]...
+                                              build the program and run it
+       jolt build [--release] [--runtime none] [<file>] [-o <program>]
                                               build the program
        jolt test [path]...                    run the tests of each `*.test.jolt` file
-       jolt check <file>...                   report the errors in each file
+       jolt check [--runtime none] [<file>...]
+                                              report the errors in each file
        jolt fmt <file>...                     rewrite each file in the standard layout
        jolt fmt --check <file>...             list the files that `jolt fmt` would change
        jolt --version                         print the version";
@@ -27,23 +30,189 @@ fn main() -> ExitCode {
             println!("jolt {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        ["run", path, arguments @ ..] => run(path, arguments),
-        ["build", "--release", path] => build(path, None, true),
-        ["build", "--release", path, "-o", program] => build(path, Some(program), true),
-        ["build", path] => build(path, None, false),
-        ["build", path, "-o", program] => build(path, Some(program), false),
+        ["run", rest @ ..] => run_command(rest),
+        ["build", rest @ ..] => build_command(rest),
         ["test", paths @ ..] => test(paths),
-        ["check", paths @ ..] if !paths.is_empty() => check(paths),
+        ["check", rest @ ..] => check_command(rest),
         ["fmt", "--check", paths @ ..] if !paths.is_empty() => format_files(paths, false),
         ["fmt", paths @ ..] if !paths.is_empty() => format_files(paths, true),
+        _ => usage(),
+    }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+fn parse_runtime_flag(value: &str) -> Result<RuntimeMode, ExitCode> {
+    match value {
+        "default" => Ok(RuntimeMode::Default),
+        "none" => Ok(RuntimeMode::None),
         _ => {
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
+            eprintln!("error: `--runtime` must be `default` or `none`, not `{value}`");
+            Err(ExitCode::from(2))
         }
     }
 }
 
-fn build(path: &str, program: Option<&str>, optimize: bool) -> ExitCode {
+fn run_command(mut args: &[&str]) -> ExitCode {
+    let mut runtime = None;
+    while let Some(&first) = args.first() {
+        if first == "--runtime" {
+            let Some(&mode) = args.get(1) else {
+                return usage();
+            };
+            match parse_runtime_flag(mode) {
+                Ok(parsed) => runtime = Some(parsed),
+                Err(code) => return code,
+            }
+            args = &args[2..];
+        } else {
+            break;
+        }
+    }
+    let (path, arguments) = match args {
+        [] => match project_entry() {
+            Ok((entry, config_runtime)) => {
+                return run(
+                    &entry.to_string_lossy(),
+                    &[],
+                    runtime.unwrap_or(config_runtime),
+                );
+            }
+            Err(code) => return code,
+        },
+        [path, arguments @ ..] => (*path, arguments),
+    };
+    let runtime = match resolve_runtime(Path::new(path), runtime) {
+        Ok(mode) => mode,
+        Err(code) => return code,
+    };
+    run(path, arguments, runtime)
+}
+
+fn build_command(args: &[&str]) -> ExitCode {
+    let mut optimize = false;
+    let mut runtime = None;
+    let mut output = None;
+    let mut path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index] {
+            "--release" => {
+                optimize = true;
+                index += 1;
+            }
+            "--runtime" => {
+                let Some(&mode) = args.get(index + 1) else {
+                    return usage();
+                };
+                match parse_runtime_flag(mode) {
+                    Ok(parsed) => runtime = Some(parsed),
+                    Err(code) => return code,
+                }
+                index += 2;
+            }
+            "-o" => {
+                let Some(&program) = args.get(index + 1) else {
+                    return usage();
+                };
+                output = Some(program);
+                index += 2;
+            }
+            arg if arg.starts_with('-') => return usage(),
+            arg => {
+                if path.is_some() {
+                    return usage();
+                }
+                path = Some(arg);
+                index += 1;
+            }
+        }
+    }
+    let (path_buf, runtime) = match path {
+        Some(path) => match resolve_runtime(Path::new(path), runtime) {
+            Ok(mode) => (PathBuf::from(path), mode),
+            Err(code) => return code,
+        },
+        None => match project_entry() {
+            Ok((entry, config_runtime)) => (entry, runtime.unwrap_or(config_runtime)),
+            Err(code) => return code,
+        },
+    };
+    let path = path_buf.to_string_lossy();
+    build(&path, output, Options { optimize, runtime })
+}
+
+fn check_command(mut args: &[&str]) -> ExitCode {
+    let mut runtime = None;
+    while let Some(&first) = args.first() {
+        if first == "--runtime" {
+            let Some(&mode) = args.get(1) else {
+                return usage();
+            };
+            match parse_runtime_flag(mode) {
+                Ok(parsed) => runtime = Some(parsed),
+                Err(code) => return code,
+            }
+            args = &args[2..];
+        } else if first.starts_with('-') {
+            return usage();
+        } else {
+            break;
+        }
+    }
+    if args.is_empty() {
+        return match project_entry() {
+            Ok((entry, config_runtime)) => {
+                let path = entry.to_string_lossy();
+                check(&[path.as_ref()], Some(runtime.unwrap_or(config_runtime)))
+            }
+            Err(code) => code,
+        };
+    }
+    check(args, runtime)
+}
+
+fn project_entry() -> Result<(PathBuf, RuntimeMode), ExitCode> {
+    match project::find(Path::new(".")) {
+        Ok(Some((_, config))) => match config.entry {
+            Some(entry) => Ok((entry, config.runtime)),
+            None => {
+                eprintln!("error: `jolt.json` has no `entry` field");
+                Err(ExitCode::FAILURE)
+            }
+        },
+        Ok(None) => {
+            eprintln!("error: no file given and no `jolt.json` found");
+            Err(ExitCode::FAILURE)
+        }
+        Err(reason) => {
+            eprintln!("error: {reason}");
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
+fn resolve_runtime(
+    path: &Path,
+    override_mode: Option<RuntimeMode>,
+) -> Result<RuntimeMode, ExitCode> {
+    if let Some(mode) = override_mode {
+        return Ok(mode);
+    }
+    match project::find(path) {
+        Ok(Some((_, config))) => Ok(config.runtime),
+        Ok(None) => Ok(RuntimeMode::Default),
+        Err(reason) => {
+            eprintln!("error: {reason}");
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
+fn build(path: &str, program: Option<&str>, options: Options) -> ExitCode {
     let program = match program {
         Some(program) => PathBuf::from(program),
         None => {
@@ -51,13 +220,13 @@ fn build(path: &str, program: Option<&str>, optimize: bool) -> ExitCode {
             PathBuf::from(name).with_extension(env::consts::EXE_EXTENSION)
         }
     };
-    match build_to(path, &program, optimize) {
+    match build_to(path, &program, options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(code) => code,
     }
 }
 
-fn run(path: &str, arguments: &[&str]) -> ExitCode {
+fn run(path: &str, arguments: &[&str], runtime: RuntimeMode) -> ExitCode {
     let directory = env::temp_dir().join(format!("jolt-run-{}", process::id()));
     if let Err(error) = fs::create_dir_all(&directory) {
         eprintln!("error: cannot make `{}`: {error}", directory.display());
@@ -67,7 +236,11 @@ fn run(path: &str, arguments: &[&str]) -> ExitCode {
     let program = directory
         .join(name)
         .with_extension(env::consts::EXE_EXTENSION);
-    let code = match build_to(path, &program, false) {
+    let options = Options {
+        optimize: false,
+        runtime,
+    };
+    let code = match build_to(path, &program, options) {
         Ok(()) => match Command::new(&program).args(arguments).status() {
             Ok(status) => ExitCode::from(code_of(status)),
             Err(error) => {
@@ -94,11 +267,11 @@ fn code_of(status: ExitStatus) -> u8 {
     1
 }
 
-fn build_to(path: &str, program: &Path, optimize: bool) -> Result<(), ExitCode> {
+fn build_to(path: &str, program: &Path, options: Options) -> Result<(), ExitCode> {
     let Some(source) = read(path) else {
         return Err(finish(1));
     };
-    match compile::build(&source, program, optimize) {
+    match compile::build_with(&source, program, options) {
         Ok(()) => Ok(()),
         Err(BuildError::Rejected(diagnostics)) => {
             for diagnostic in &diagnostics {
@@ -149,7 +322,7 @@ fn test(paths: &[&str]) -> ExitCode {
         let path = file.to_string_lossy();
         let path = path.strip_prefix("./").unwrap_or(&path);
         println!("{path}");
-        if run(path, &[]) != ExitCode::SUCCESS {
+        if run(path, &[], RuntimeMode::Default) != ExitCode::SUCCESS {
             failed += 1;
         }
     }
@@ -193,14 +366,17 @@ fn finish(error_count: usize) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn check(paths: &[&str]) -> ExitCode {
+fn check(paths: &[&str], runtime_override: Option<RuntimeMode>) -> ExitCode {
     let mut error_count = 0;
     for path in paths {
+        let Ok(runtime) = resolve_runtime(Path::new(path), runtime_override) else {
+            return ExitCode::FAILURE;
+        };
         let Some(source) = read(path) else {
             error_count += 1;
             continue;
         };
-        for diagnostic in compile::check(&source) {
+        for diagnostic in compile::check_with(&source, runtime) {
             eprintln!("{}", diagnostic.render(&source));
             error_count += 1;
         }

@@ -42,10 +42,17 @@ impl<'ctx> Generator<'ctx, '_> {
         self.builder.build_conditional_branch(fine, go, stop)?;
 
         self.builder.position_at_end(stop);
-        let message = bug.message(self.source, span, what);
-        let message = self.string_constant(&message)?;
-        let parts = self.string_parts(message)?;
-        self.builder.build_call(self.runtime.bug, &parts, "")?;
+        if self.no_runtime {
+            let trap = Intrinsic::find("llvm.trap")
+                .and_then(|intrinsic| intrinsic.get_declaration(&self.module, &[]))
+                .expect("LLVM provides `llvm.trap`");
+            self.builder.build_call(trap, &[], "")?;
+        } else {
+            let message = bug.message(self.source, span, what);
+            let message = self.string_constant(&message)?;
+            let parts = self.string_parts(message)?;
+            self.builder.build_call(self.runtime.bug, &parts, "")?;
+        }
         self.builder.build_unreachable()?;
 
         self.builder.position_at_end(go);

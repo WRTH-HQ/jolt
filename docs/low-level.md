@@ -1,6 +1,8 @@
 # Low-level programming in Jolt
 
-Status: design sketch. Nothing here is implemented yet.
+Status: built. Fixed-size arrays, views, overflow math, layout attributes,
+automatic heap boxing, `unsafe`, `@extern("C")`, `Pointer<T>`, and
+`"runtime": "none"` are implemented.
 
 System software needs control over memory layout, exact integer behaviour,
 and a way to talk to C and the operating system. This document covers those
@@ -253,14 +255,19 @@ Callers of `writeAll` need no `unsafe` and cannot misuse it: the borrow of
 ## Without an operating system
 
 Kernels, bootloaders and microcontrollers have no heap and no thread pool
-until they build their own. Setting `"runtime": "none"` in `jolt.json`
-selects this mode:
+until they build their own. Setting `"runtime": "none"` in `jolt.json` (or
+passing `--runtime none` to `jolt build`, `jolt run`, or `jolt check`) selects
+this mode:
 
-- The heap types (`T[]`, `Map`, `Set`, `Box`, `Shared`, and building new
-  strings) are unavailable until the program registers an allocator.
-- Fixed-size arrays, objects, numbers, borrows, `Result` and generics all
-  work, since none of them allocate.
-- `async` and `spawn` need a scheduler supplied by the program.
+- The heap types (`T[]`, `Bytes`, `Map`, `Set`, recursive and interface heap
+  boxes, `Shared`, and building new strings) are rejected at compile time with
+  `runtime-required`.
+- Fixed-size arrays (`Array<T, N>`), views, objects, classes, layout attributes,
+  numbers, `std/math`, `std/mem`, `unsafe`, `@extern("C")`, borrows, `Result`
+  and generics all work without linking `libjolt_runtime.a`.
+- `async`, `await`, `spawn`, `Channel`, `TaskGroup`, `console`, `panic`, and
+  OS standard library modules (`std/fs`, `std/os`, `std/random`, `std/test`,
+  `std/time`) are unavailable in this mode.
 
 ## Later
 

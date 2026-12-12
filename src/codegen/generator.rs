@@ -41,6 +41,7 @@ pub struct Program<'p> {
     pub ownership: &'p Ownership,
     pub constants: &'p Constants,
     pub main: FunctionId,
+    pub no_runtime: bool,
 }
 
 /// What building an instruction gives. An error is a mistake in the
@@ -273,6 +274,7 @@ pub(super) struct Generator<'ctx, 'p> {
     pub ownership: &'p Ownership,
     pub(super) constants: &'p Constants,
     main: FunctionId,
+    pub no_runtime: bool,
     pub runtime: Runtime<'ctx>,
     pub target: TargetData,
     pub size_type: IntType<'ctx>,
@@ -806,6 +808,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             ownership: program.ownership,
             constants: program.constants,
             main: program.main,
+            no_runtime: program.no_runtime,
             runtime,
             target,
             size_type,
@@ -902,6 +905,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         // projects #the-standard-library
         // A function of the runtime has no body to compile, and a module
         // of the library that the file does not import is left out.
+        let no_runtime = self.no_runtime;
         let functions = functions.filter(|&function| {
             let body_at = match tree.function(function).body {
                 FunctionBody::None => return false,
@@ -909,7 +913,7 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
                 FunctionBody::Expr(body) => tree.expr_span(body).start,
             };
             match tree.library_at(body_at) {
-                Some(library) => library.is_empty() || self.names.imports(library),
+                Some(library) => (!no_runtime && library.is_empty()) || self.names.imports(library),
                 None => true,
             }
         });
@@ -920,7 +924,9 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
             self.declare(function);
         }
         self.define_string_of_set()?;
-        self.define_boxed_helpers()?;
+        if !self.no_runtime {
+            self.define_boxed_helpers()?;
+        }
         for &function in &functions {
             self.define(function)?;
         }
@@ -1266,7 +1272,9 @@ impl<'ctx, 'p> Generator<'ctx, 'p> {
         if let Some(result) = result {
             self.main_returned(result, self.returned_by(self.main))?;
         }
-        self.builder.build_call(self.runtime.end, &[], "")?;
+        if !self.no_runtime {
+            self.builder.build_call(self.runtime.end, &[], "")?;
+        }
         self.builder.build_return(Some(&int.const_zero()))?;
         Ok(())
     }

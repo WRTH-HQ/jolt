@@ -37,3 +37,20 @@ pub fn link(object: &Path, directory: &Path, output: &Path) -> Result<(), String
     let messages = String::from_utf8_lossy(&linked.stderr);
     Err(format!("the linker `cc` failed:\n{messages}"))
 }
+
+/// Links `object` without the Jolt runtime into the program at `output`.
+pub fn link_freestanding(object: &Path, output: &Path) -> Result<(), String> {
+    let linked = Command::new("cc")
+        .arg(object)
+        .arg("-lm")
+        .args(TRIM)
+        .arg("-o")
+        .arg(output)
+        .output()
+        .map_err(|error| format!("cannot run the linker `cc`: {error}"))?;
+    if linked.status.success() {
+        return Ok(());
+    }
+    let messages = String::from_utf8_lossy(&linked.stderr);
+    Err(format!("the linker `cc` failed:\n{messages}"))
+}

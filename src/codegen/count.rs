@@ -33,7 +33,8 @@ impl<'ctx> Generator<'ctx, '_> {
         }
         match ty {
             // ownership #6
-            Type::String | Type::Function(_) | Type::Array(_) => true,
+            Type::String | Type::Function(_) => !self.no_runtime,
+            Type::Array(_) => true,
             // concurrency #tasks-cannot-outlive-their-owner
             // A promise is let go of by the one place that holds it.
             Type::Promise(_) => true,
@@ -206,6 +207,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 })
             }
             Type::String => {
+                if self.no_runtime {
+                    return Ok(());
+                }
                 let string = value.into_struct_value();
                 // A string that is part of the program has no count to
                 // change.
@@ -272,6 +276,9 @@ impl<'ctx> Generator<'ctx, '_> {
                 })
             }
             Type::Function(_) => {
+                if self.no_runtime {
+                    return Ok(());
+                }
                 let function = value.into_struct_value();
                 let kept = self.builder.build_extract_value(function, 1, "kept")?;
                 let change = match count {

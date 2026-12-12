@@ -292,6 +292,12 @@ impl<'ctx> Generator<'ctx, '_> {
             .build_conditional_branch(worked, went_on, failed)?;
 
         self.builder.position_at_end(failed);
+        if self.no_runtime {
+            self.builder
+                .build_return(Some(&self.context.i32_type().const_int(1, false)))?;
+            self.builder.position_at_end(went_on);
+            return Ok(());
+        }
         let stream = self.context.i32_type().const_int(2, false);
         let field = self.tree.result_field("error");
         let error = self.held_in(result, ty, outcome.err, field)?;
