@@ -1,1 +1,55 @@
-// `std/math`: wrapping, clamping, and checked integer arithmetic.
+// `std/math`: integer arithmetic intrinsics and numeric helpers.
+//
+// Compiler-provided intrinsic namespaces (lowered directly to CPU/LLVM ops,
+// available in freestanding `"runtime": "none"` builds):
+//   wrap.add(a, b) / wrap.sub(a, b) / wrap.mul(a, b)  — wrapping integer math
+//   clamp.add(a, b) / clamp.sub(a, b)                 — saturating integer math
+//   safe.add(a, b) / safe.sub(a, b) / safe.mul(a, b)  — checked math returning `T?`
+
+export function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function degToRad(degrees: number): number {
+  return degrees * (Math.PI / 180);
+}
+
+export function radToDeg(radians: number): number {
+  return radians * (180 / Math.PI);
+}
+
+export function gcd(a: u64, b: u64): u64 {
+  let x = a;
+  let y = b;
+  while (y !== 0) {
+    const r = x % y;
+    x = y;
+    y = r;
+  }
+  return x;
+}
+
+export function lcm(a: u64, b: u64): u64 {
+  if (a === 0 || b === 0) {
+    return 0;
+  }
+  return a.div(gcd(a, b)) * b;
+}
+
+export function isPowerOfTwo(n: u64): boolean {
+  return n !== 0 && (n & (n - 1)) === 0;
+}
+
+export function nextPowerOfTwo(n: u64): u64 {
+  if (n <= 1) {
+    return 1;
+  }
+  let v: u64 = n - 1;
+  v = v | (v >> 1);
+  v = v | (v >> 2);
+  v = v | (v >> 4);
+  v = v | (v >> 8);
+  v = v | (v >> 16);
+  v = v | (v >> 32);
+  return v + 1;
+}

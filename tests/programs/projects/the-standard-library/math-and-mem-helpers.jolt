@@ -1,0 +1,41 @@
+// projects #the-standard-library: `std/math` and `std/mem` export numeric and alignment helpers alongside intrinsics
+import {
+  degToRad,
+  gcd,
+  isPowerOfTwo,
+  lcm,
+  lerp,
+  nextPowerOfTwo,
+  radToDeg,
+  wrap,
+} from "std/math";
+import { alignDown, alignUp, isAligned, sizeOf } from "std/mem";
+
+function main() {
+  // prints: 15 180 6 12
+  console.log(
+    lerp(10, 20, 0.5),
+    Math.round(radToDeg(degToRad(180))),
+    gcd(18, 24),
+    lcm(4, 6),
+  );
+  // prints: true false true 16 1
+  console.log(
+    isPowerOfTwo(16),
+    isPowerOfTwo(18),
+    isPowerOfTwo(1),
+    nextPowerOfTwo(9),
+    nextPowerOfTwo(0),
+  );
+  // prints: 0
+  console.log(wrap.add(255 as u8, 1 as u8));
+
+  // prints: true false 16 32 4
+  console.log(
+    isAligned(32, 16),
+    isAligned(34, 16),
+    alignDown(29, 16),
+    alignUp(29, 16),
+    sizeOf<u32>(),
+  );
+}

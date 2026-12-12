@@ -1,1 +1,30 @@
-// `std/mem`: raw pointers, memory layout queries, and low-level memory helpers.
+// `std/mem`: raw pointers, atomics, layout queries, and alignment helpers.
+//
+// Compiler-provided intrinsics (available in freestanding `"runtime": "none"` builds):
+//   Pointer<T>     — raw memory address (`Pointer.of`, `read`, `write`, `add`, `sub`, `cast`, `isNull`)
+//   volatile       — `volatile.read(ptr)` and `volatile.write(ptr, value)` inside `unsafe`
+//   Atomic<T>      — lock-free atomic values (`load`, `store`, `exchange`, `compareExchange`, `add`, `sub`, `and`, `or`, `xor`)
+//   sizeOf<T>()    — compile-time size of `T` in bytes (`usize`)
+//   alignOf<T>()   — compile-time alignment of `T` in bytes (`usize`)
+
+export function isAligned(address: usize, align: usize): boolean {
+  if (align === 0 || (align & (align - 1)) !== 0) {
+    return false;
+  }
+  return (address & (align - 1)) === 0;
+}
+
+export function alignDown(address: usize, align: usize): usize {
+  if (align <= 1) {
+    return address;
+  }
+  return address & ~(align - 1);
+}
+
+export function alignUp(address: usize, align: usize): usize {
+  if (align <= 1) {
+    return address;
+  }
+  const mask: usize = align - 1;
+  return (address + mask) & ~mask;
+}

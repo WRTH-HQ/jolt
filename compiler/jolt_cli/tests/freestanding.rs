@@ -381,3 +381,43 @@ function main(): Result<void, i32> {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn freestanding_std_math_and_mem_helpers_work() {
+    let dir = temp_project("std_math_mem");
+    fs::write(
+        dir.join("jolt.json"),
+        r#"{ "entry": "src/main.jolt", "runtime": "none" }"#,
+    )
+    .expect("write jolt.json");
+    fs::write(
+        dir.join("src/main.jolt"),
+        r#"import { gcd, isPowerOfTwo, nextPowerOfTwo } from "std/math";
+import { alignDown, alignUp, isAligned } from "std/mem";
+
+function main(): Result<void, i32> {
+  if (gcd(18, 24) !== 6 || !isPowerOfTwo(16) || nextPowerOfTwo(9) !== 16) {
+    return Err(1);
+  }
+  if (!isAligned(32, 16) || alignDown(29, 16) !== 16 || alignUp(29, 16) !== 32) {
+    return Err(2);
+  }
+  return Ok();
+}
+"#,
+    )
+    .expect("write main.jolt");
+
+    let run = Command::new(jolt_bin())
+        .current_dir(&dir)
+        .arg("run")
+        .output()
+        .expect("run freestanding math/mem helpers");
+    assert!(
+        run.status.success(),
+        "freestanding math/mem helpers failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
