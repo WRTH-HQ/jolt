@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.6.22
+
+Low-level and systems programming support in `std/mem` and `@extern("C")` is now
+complete. Programs can use `Arena` (`new Arena(bytes)` with automatic cleanup,
+or `Arena.fromBuffer(ptr, bytes)` in freestanding `"runtime": "none"` builds)
+and `unsafe alloc<T>` / `realloc` / `free` for manual memory management, emit
+inline assembly inside `unsafe` using `asm` with named `{name}` operands and
+clobbers, and pass or return plain C-compatible structs directly by value across
+`@extern("C")` boundaries.
+
+feat:
+- add Arena, raw alloc/free, inline asm, and C struct ABI (1ede953)
+
 ## v0.6.21
 
 Jolt now matches or beats C (`clang -O2`) and Rust (`rustc -O`) across CPU,
