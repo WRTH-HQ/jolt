@@ -152,8 +152,8 @@ compiler/          Modular compiler crates
   jolt_codegen/    LLVM 18 backend, runtime embedding, and linking
   jolt_cli/        The `jolt` CLI binary and Rust integration tests
 runtime/           Native C-ABI static runtime library (`libjolt_runtime.a`)
-std/               Standard library written in Jolt (`std/core/`, `std/*.jolt`)
-tests/             Compiler-agnostic `.jolt` conformance and syntax test suite
+std/               Standard library written in Jolt (`std/core/`, `std/*.jt`)
+tests/             Compiler-agnostic `.jt` conformance and syntax test suite
 examples/          Runnable showcase programs
 editors/           VS Code extension (`editors/vscode`)
 docs/              Language specification and roadmap
@@ -163,12 +163,12 @@ docs/              Language specification and roadmap
 
 | Example | Shows |
 | --- | --- |
-| [`examples/hello.jolt`](examples/hello.jolt) | Minimal CLI program with `std/os` arguments |
-| [`examples/words.jolt`](examples/words.jolt) | Word-frequency tool using `std/fs`, `Map`, views, and sorting |
-| [`examples/json_config.jolt`](examples/json_config.jolt) | Typed `parse<T>` / `stringify` in `std/json` and `std/time` clocks |
-| [`examples/tcp_echo.jolt`](examples/tcp_echo.jolt) | Loopback TCP server/client with `std/net`, `spawn`, and auto-dispose |
-| [`examples/isolate_workers.jolt`](examples/isolate_workers.jolt) | Callbacks in class fields and `isolate` crash containment |
-| [`examples/low_level_packet.jolt`](examples/low_level_packet.jolt) | `@layout("C")`, `Array<u8, 4>`, `.rodata` constants, `wrap`/`clamp`/`safe`, `Atomic`, `Pointer` & `volatile` |
+| [`examples/hello.jt`](examples/hello.jt) | Minimal CLI program with `std/os` arguments |
+| [`examples/words.jt`](examples/words.jt) | Word-frequency tool using `std/fs`, `Map`, views, and sorting |
+| [`examples/json_config.jt`](examples/json_config.jt) | Typed `parse<T>` / `stringify` in `std/json` and `std/time` clocks |
+| [`examples/tcp_echo.jt`](examples/tcp_echo.jt) | Loopback TCP server/client with `std/net`, `spawn`, and auto-dispose |
+| [`examples/isolate_workers.jt`](examples/isolate_workers.jt) | Callbacks in class fields and `isolate` crash containment |
+| [`examples/low_level_packet.jt`](examples/low_level_packet.jt) | `@layout("C")`, `Array<u8, 4>`, `.rodata` constants, `wrap`/`clamp`/`safe`, `Atomic`, `Pointer` & `volatile` |
 
 ## Building
 
@@ -184,10 +184,10 @@ Then:
 ```bash
 cargo build
 cargo test --workspace
-cargo run -- run examples/hello.jolt Jolt
-cargo run -- build --release examples/words.jolt
-cargo run -- check path/to/file.jolt
-cargo run -- fmt path/to/file.jolt
+cargo run -- run examples/hello.jt Jolt
+cargo run -- build --release examples/words.jt
+cargo run -- check path/to/file.jt
+cargo run -- fmt path/to/file.jt
 cargo run -- test
 ```
 

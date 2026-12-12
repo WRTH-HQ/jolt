@@ -1,6 +1,6 @@
 // Counts the words of a text file and prints the most frequent ones.
 //
-//   jolt run examples/words.jolt README.md 5
+//   jolt run examples/words.jt README.md 5
 
 import { readText, IoError } from "std/fs";
 import { args, exit } from "std/os";

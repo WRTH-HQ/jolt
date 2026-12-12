@@ -1,7 +1,7 @@
 // Runs a loopback TCP echo server on a worker task and connects a client.
 // Both sockets close automatically via `[Symbol.dispose]()` when leaving scope.
 //
-//   jolt run examples/tcp_echo.jolt
+//   jolt run examples/tcp_echo.jt
 
 import { NetError, TcpListener, TcpStream } from "std/net";
 

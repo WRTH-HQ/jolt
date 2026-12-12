@@ -61,18 +61,18 @@ fn every_test_file_under_the_folder_is_run() {
     let folder = project(
         "testing-passes",
         &[
-            ("add.test.jolt", PASSING),
-            ("deep/er/add.test.jolt", PASSING),
-            ("add.jolt", "function main() {}\n"),
-            ("target/skipped.test.jolt", FAILING),
+            ("add.test.jt", PASSING),
+            ("deep/er/add.test.jt", PASSING),
+            ("add.jt", "function main() {}\n"),
+            ("target/skipped.test.jt", FAILING),
         ],
     );
     let (output, code) = jolt_test(&folder, &[]);
     let expected = "\
-add.test.jolt
+add.test.jt
 ok   adds
 1 test, 0 failed
-deep/er/add.test.jolt
+deep/er/add.test.jt
 ok   adds
 1 test, 0 failed
 2 files, 0 failed
@@ -86,14 +86,14 @@ ok   adds
 fn a_failing_test_says_what_it_expected_and_fails_the_run() {
     let folder = project(
         "testing-fails",
-        &[("ok.test.jolt", PASSING), ("wrong.test.jolt", FAILING)],
+        &[("ok.test.jt", PASSING), ("wrong.test.jt", FAILING)],
     );
-    let (output, code) = jolt_test(&folder, &["wrong.test.jolt", "ok.test.jolt"]);
+    let (output, code) = jolt_test(&folder, &["wrong.test.jt", "ok.test.jt"]);
     let expected = "\
-ok.test.jolt
+ok.test.jt
 ok   adds
 1 test, 0 failed
-wrong.test.jolt
+wrong.test.jt
 FAIL adds
   expected: 3
   received: 2
@@ -110,7 +110,7 @@ ok   joins
 // projects #tests
 #[test]
 fn a_folder_with_no_test_file_fails_the_run() {
-    let folder = project("testing-none", &[("add.jolt", "function main() {}\n")]);
+    let folder = project("testing-none", &[("add.jt", "function main() {}\n")]);
     let (output, code) = jolt_test(&folder, &[]);
     assert_eq!(output, "");
     assert_eq!(code, Some(1));
@@ -124,7 +124,7 @@ fn the_example_programs_are_accepted() {
     let mut checked = 0;
     for entry in entries {
         let path = entry.expect("an example can be read").path();
-        if path.extension().is_none_or(|extension| extension != "jolt") {
+        if path.extension().is_none_or(|extension| extension != "jt") {
             continue;
         }
         let ran = Command::new(env!("CARGO_BIN_EXE_jolt"))
@@ -145,13 +145,13 @@ fn a_program_is_given_its_arguments_alone() {
     let folder = project(
         "testing-arguments",
         &[(
-            "show.jolt",
+            "show.jt",
             "import { args } from \"std/os\";\n\nfunction main() {\n  const given = args();\n  \
              console.log(given.length, given[0], given[1]);\n}\n",
         )],
     );
     let ran = Command::new(env!("CARGO_BIN_EXE_jolt"))
-        .args(["run", "show.jolt", "first", "second one"])
+        .args(["run", "show.jt", "first", "second one"])
         .current_dir(&folder)
         .output()
         .expect("`jolt` can be run");
@@ -165,13 +165,13 @@ fn exit_ends_a_program_with_its_code() {
     let folder = project(
         "testing-exit",
         &[(
-            "leave.jolt",
+            "leave.jt",
             "import { env, exit } from \"std/os\";\n\nfunction main() {\n  \
              console.log(env(\"JOLT_TESTING_EXIT\") ?? \"unset\");\n  exit(3);\n}\n",
         )],
     );
     let ran = Command::new(env!("CARGO_BIN_EXE_jolt"))
-        .args(["run", "leave.jolt"])
+        .args(["run", "leave.jt"])
         .env("JOLT_TESTING_EXIT", "set here")
         .current_dir(&folder)
         .output()
@@ -199,9 +199,9 @@ function main() {
 /// output, run in a folder named `name` with `JOLT_LOG` set to `level`,
 /// or not set.
 fn logged(name: &str, level: Option<&str>) -> (String, String) {
-    let folder = project(name, &[("log.jolt", LOGGING)]);
+    let folder = project(name, &[("log.jt", LOGGING)]);
     let mut jolt = Command::new(env!("CARGO_BIN_EXE_jolt"));
-    jolt.args(["run", "log.jolt"])
+    jolt.args(["run", "log.jt"])
         .env_remove("JOLT_LOG")
         .current_dir(&folder);
     if let Some(level) = level {

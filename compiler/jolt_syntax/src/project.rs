@@ -313,7 +313,7 @@ mod tests {
                 "name": "kernel",
                 "version": "0.1.0",
                 "edition": 1,
-                "entry": "src/main.jolt",
+                "entry": "src/main.jt",
                 "runtime": "none",
                 "unsafe": true,
                 "dependencies": { "boot": { "allow": ["unsafe"] } }
@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(
             config,
             Config {
-                entry: Some(Path::new("/proj/src/main.jolt").to_path_buf()),
+                entry: Some(Path::new("/proj/src/main.jt").to_path_buf()),
                 runtime: RuntimeMode::None,
             }
         );

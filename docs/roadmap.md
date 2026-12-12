@@ -154,7 +154,7 @@ A message has four parts:
 
 ```
 error[borrowed-while-changed]: `users` is changed while `first` still borrows from it
- --> src/main.jolt:2:1
+ --> src/main.jt:2:1
   |
 1 | const first = users[0];
   |               -------- `first` borrows from `users` here
@@ -207,7 +207,7 @@ library and runtime exist. Steps 0 and 1 are kept small for that reason.
 ## Where the work stands
 
 Step 0, syntax, step 1, core, step 2, ownership, step 3, abstraction, and
-step 4, the library, are built. `examples/words.jolt` is the command-line
+step 4, the library, are built. `examples/words.jt` is the command-line
 tool the row of step 4 asks for: it reads a file named on the command
 line, counts its words in a `Map`, sorts them and prints the most
 frequent. What each part still lacks is said where the part is described,
@@ -279,7 +279,7 @@ makes the view, writes to its array with `[i] = value`, `reverse` and
 `sort`, and is exclusive. A function gives back a view of what it was
 passed, and `keys` and `values` of a `Map` and a `Set` are such views.
 A `mut` view as a result is not built. The methods that take a
-function are written in Jolt, in `library/array.jolt`: `forEach`, `map`,
+function are written in Jolt, in `library/array.jt`: `forEach`, `map`,
 `some`, `every`, `findIndex`, `reduce`, `find` and `at`. `find`, `at`
 and `Map.get` give an object where it is, as a borrow that may be
 `null`. `filter` gives a lazy view, which is gone through with
@@ -303,7 +303,7 @@ import from each other by a relative path, with what is wrong in a
 file shown in that file; `import * as`, export lists, a dependency
 under a bare name and `jolt.json` are not built. `std/test` has
 `test` and `expect` with `toBe` and `toEqual`, and `jolt test` runs the
-`*.test.jolt` files it finds: a test that is `async` waits for tasks.
+`*.test.jt` files it finds: a test that is `async` waits for tasks.
 `expect` borrows the value it is passed, and its `Expectation` is that
 value where it is kept. A function with type parameters takes a
 `View<T>`, and a type parameter cannot stand for a view.
@@ -336,11 +336,11 @@ under [what step 4 leaves](#what-step-4-leaves).
 | LLVM output | Done for everything the type checker handles. A `number` is an `f64`, and an `f32` is LLVM's `float`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. An object is its fields side by side, and a function is passed a pointer to it. A variable whose object or array moves on holds nothing from there, so an array has one holder and is never copied because two places count it. A borrowed result is a pointer to where the object is kept. A function value is the address of its code and of a block: the places of the variables a closure uses while it is only passed, and the variables themselves, counted like a string, once it is kept. A `T?` is a `T` with a bit in front that says whether it is there, and a `string?` is a string whose address is zero for `null`. A value of a fixed set of strings is a number that stands for its string. A union is a number that says which type it holds, and then room for the largest of them. Integer arithmetic, `as` and `!` are checked, and a bug stops the program with a message that names the place; the stack trace is not built. An `async` function is an LLVM coroutine: its task is one block that holds its variables and its value, and a promise is the address of that block. A function that `spawn` runs and that is not `async` gets a coroutine of its own that calls it |
 | Runtime | Started, in `runtime/`: writing to the output, a number as text, `**`, strings, their counts and their methods, joining, arrays, stopping on a bug, tasks with their queue and timers on every core, the groups that wait for several tasks, channels, shared objects, task groups, and the [memory check](decisions.md#designer-decisions) the tests run with |
 | `jolt build <file>`, `jolt run <file>` | Build a file, with the files it imports from, into a native program, with `--release` to optimize; `run` builds and runs it. There is no `jolt.json` yet, so the file to start in is named |
-| `jolt test [path]` | Runs the tests of the `*.test.jolt` files it is given or finds, and ends with 0 when all pass |
+| `jolt test [path]` | Runs the tests of the `*.test.jt` files it is given or finds, and ends with 0 when all pass |
 | `jolt check <file>` | Reports syntax, name, type and ownership errors |
 | Tests | Jolt programs under `tests/`, one folder per rule: pieces of code that are only read in `tests/syntax/`, whole programs that go through every check in `tests/programs/` and are built and run when they say what they print or where they stop. The reading rules are in `tests/reading.rs`, the formatter's layout in `tests/formatting.rs`, whole messages in `tests/messages.rs`, and the `jolt test` command and the examples in `tests/testing.rs` |
 | Formatter (`jolt fmt`) | Done, with the layout described under [formatting](projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
-| Syntax highlighting | Done: a TextMate grammar and a VS Code extension in `editors/vscode/`. On GitHub, `.jolt` files are coloured as TypeScript |
+| Syntax highlighting | Done: a TextMate grammar and a VS Code extension in `editors/vscode/`. On GitHub, `.jt` files are coloured as TypeScript |
 | Code samples in `docs/` as tests | Done for syntax: every `ts` block in `README.md` and `docs/` is read and formatted by `tests/doc_samples.rs`. `...` stands for left-out code |
 
 What the parser does not read, because these documents do not describe it:

@@ -1,7 +1,7 @@
 // Encodes and decodes typed configuration objects with `std/json` and
 // measures elapsed time with `std/time`.
 //
-//   jolt run examples/json_config.jolt
+//   jolt run examples/json_config.jt
 
 import { JsonError, parse, stringify } from "std/json";
 import { monotonicMs } from "std/time";

@@ -18,7 +18,7 @@
           "Jolt"
         ],
         "extensions": [
-          ".jolt"
+          ".jt"
         ],
         "configuration": "./language-configuration.json"
       }
@@ -26,7 +26,7 @@
     "grammars": [
       {
         "language": "jolt",
-        "scopeName": "source.jolt",
+        "scopeName": "source.jt",
         "path": "./syntaxes/jolt.tmLanguage.json"
       }
     ]

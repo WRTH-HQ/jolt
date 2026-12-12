@@ -7,7 +7,7 @@ use jolt::syntax::Tree;
 
 fn tree(text: &str) -> Tree {
     let source =
-        SourceFile::new("reading.jolt".to_owned(), text.to_owned()).expect("a test line is small");
+        SourceFile::new("reading.jt".to_owned(), text.to_owned()).expect("a test line is small");
     let parsed = parser::parse(&source);
     let errors: Vec<String> = parsed
         .diagnostics

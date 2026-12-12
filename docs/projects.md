@@ -12,9 +12,9 @@ bundler, test runner, linter configuration or type-check step to set up.
 my-app/
   jolt.json
   src/
-    main.jolt
-    config.jolt
-    config.test.jolt
+    main.jt
+    config.jt
+    config.test.jt
 ```
 
 ```json
@@ -22,7 +22,7 @@ my-app/
   "name": "my-app",
   "version": "0.1.0",
   "edition": 1,
-  "entry": "src/main.jolt",
+  "entry": "src/main.jt",
   "dependencies": {
     "http": { "git": "https://example.com/acme/http.git", "version": "1.2.0", "allow": ["net"] },
     "yaml": { "git": "https://example.com/acme/yaml.git", "version": "0.4.0" }
@@ -48,7 +48,7 @@ my-app/
 | `jolt run`         | Build and run                                           |
 | `jolt build`       | Build one native executable (`--release` to optimize, `--target linux-arm64` to build for another system) |
 | `jolt check`       | Type-check and ownership-check without building         |
-| `jolt test`        | Run every `*.test.jolt` file                            |
+| `jolt test`        | Run every `*.test.jt` file                            |
 | `jolt fmt`         | Format the code; there are no style options             |
 | `jolt add <pkg>`   | Add a dependency                                        |
 
@@ -120,14 +120,14 @@ change, and fails when there is one.
 Modules are ES modules.
 
 ```ts
-// config.jolt
+// config.jt
 export type Config = { port: u16; root: string };
 
 export function parsePort(text: string): Result<u16, ParseError> { ... }
 ```
 
 ```ts
-// main.jolt
+// main.jt
 import { Config, parsePort } from "./config";
 import { readText, IoError } from "std/fs";
 import { Server } from "http";
@@ -136,9 +136,9 @@ import { Server } from "http";
 - **Relative paths** import from the same package, **`std/...`** from the
   standard library, and **a bare name** from a dependency.
 - **A relative path names a file beside the one the import is in.**
-  `"./config"` is `config.jolt` in the same folder, `"./lib/text"` is
-  `text.jolt` in the folder `lib`, and `"../config"` is one folder up.
-  `.jolt` may be written and need not be. A path to a file that is not
+  `"./config"` is `config.jt` in the same folder, `"./lib/text"` is
+  `text.jt` in the folder `lib`, and `"../config"` is one folder up.
+  `.jt` may be written and need not be. A path to a file that is not
   there is the compile error `unknown-module`.
 - **A name is imported only where its file exports it.** A declaration
   without `export` belongs to its file alone, so two files can each
@@ -291,7 +291,7 @@ function main() {
 
 ## Tests
 
-Tests live next to the code in `*.test.jolt` files and are never part of a
+Tests live next to the code in `*.test.jt` files and are never part of a
 normal build.
 
 ```ts
@@ -345,7 +345,7 @@ test("gives up after the time limit", async () => {
 
 ```
 $ jolt test
-config.test.jolt
+config.test.jt
 ok   accepts a valid port
 FAIL rejects text
   expected: false

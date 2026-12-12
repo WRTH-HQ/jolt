@@ -7,7 +7,7 @@ use jolt::compile::{self, BuildError};
 use jolt::source::SourceFile;
 
 fn messages(text: &str) -> String {
-    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
+    let source = SourceFile::new("main.jt".to_owned(), text.to_owned()).expect("a test is small");
     let rendered: Vec<String> = compile::check(&source)
         .iter()
         .map(|diagnostic| diagnostic.render(&source))
@@ -28,7 +28,7 @@ function main() {
     );
     let expected = "\
 error[not-a-condition]: a condition is a `boolean`, and this is a `number`
- --> main.jolt:3:7
+ --> main.jt:3:7
   |
 3 |   if (count) {}
   |       ^^^^^ this is a `number`
@@ -56,7 +56,7 @@ function main() {
     );
     let expected = "\
 error[type-mismatch]: expected a `number`, found a `string`
- --> main.jolt:6:22
+ --> main.jt:6:22
   |
 1 | function add(a: number, b: number): number {
   |                            ------ `add` takes a `number` here
@@ -80,7 +80,7 @@ function main() {
     );
     let expected = "\
 error[unknown-name]: `totl` is not declared
- --> main.jolt:3:15
+ --> main.jt:3:15
   |
 3 |   console.log(totl);
   |               ^^^^ no variable, function or import has this name here
@@ -127,7 +127,7 @@ function double(n: number): number {
   return n * 2;
 }
 ";
-    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
+    let source = SourceFile::new("main.jt".to_owned(), text.to_owned()).expect("a test is small");
     let output = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-main");
     let Err(BuildError::Rejected(diagnostics)) = compile::build(&source, &output, false) else {
         panic!("a file with no `main` was built");
@@ -138,7 +138,7 @@ function double(n: number): number {
         .collect();
     let expected = "\
 error[no-main]: a program starts in `main`, and this file has no `main`
- --> main.jolt:4:1
+ --> main.jt:4:1
   |
 4 | 
   | ^ the file ends with no `main` declared
@@ -162,7 +162,7 @@ function main() {
     );
     let expected = "\
 error[type-mismatch]: `+` works on two numbers of one type, and these are an `i32` and a `u32`
- --> main.jolt:4:23
+ --> main.jt:4:23
   |
 4 |   console.log(count + size);
   |               ----- this is an `i32`
@@ -182,13 +182,13 @@ function main() {
   level += 10;
 }
 ";
-    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
+    let source = SourceFile::new("main.jt".to_owned(), text.to_owned()).expect("a test is small");
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("a-bug");
     compile::build(&source, &program, false).expect("the program is correct");
     let ran = Command::new(&program).output().expect("the program runs");
     let expected = "\
 bug[integer-overflow]: `+=` gave a number that does not fit in a `u8`
- --> main.jolt:3:3
+ --> main.jt:3:3
 ";
     assert_eq!(String::from_utf8_lossy(&ran.stderr), expected);
     assert_eq!(ran.status.code(), Some(70));
@@ -210,7 +210,7 @@ function main() {}
     );
     let expected = "\
 error[ambiguous-union]: `i32` and `number` cannot be told apart in a union
- --> main.jolt:1:19
+ --> main.jt:1:19
   |
 1 | type Size = i32 | number;
   |             --- `typeof` says `\"number\"` for this
@@ -219,7 +219,7 @@ error[ambiguous-union]: `i32` and `number` cannot be told apart in a union
 help: a union holds one number type at most
 
 error[invalid-operand]: `*` works on numbers, and this is a `string | number`
- --> main.jolt:4:10
+ --> main.jt:4:10
   |
 4 |   return x * 2;
   |          ^ this is a `string | number`
@@ -252,7 +252,7 @@ function main() {}
     );
     let expected = "\
 error[missing-case]: this `switch` has no case for `Level.Middle` and `Level.High`
- --> main.jolt:8:11
+ --> main.jt:8:11
   |
 8 |   switch (level) {
   |           ^^^^^ this is a `Level`
@@ -268,7 +268,7 @@ fn code_nested_too_deep_is_one_error_at_the_place() {
     let found = messages(&format!("function main() {{\n{}", "{\n".repeat(5000)));
     let expected = "\
 error[nested-too-deep]: the code is nested too deep here
-    --> main.jolt:5001:1
+    --> main.jt:5001:1
      |
 5001 | {
      | ^ the compiler reads no deeper than this
@@ -283,7 +283,7 @@ help: give a part of it a name of its own: a variable for a part of an expressio
 fn a_chain_of_thousands_of_operators_is_built() {
     let chain = ["1"; 4000].join(" + ");
     let text = format!("function main() {{\n  console.log({chain});\n}}\n");
-    let source = SourceFile::new("main.jolt".to_owned(), text).expect("a test is small");
+    let source = SourceFile::new("main.jt".to_owned(), text).expect("a test is small");
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("a-long-chain");
     compile::build(&source, &program, false).expect("the program is correct");
     let ran = Command::new(&program).output().expect("the program runs");
@@ -300,7 +300,7 @@ function main() {
   console.warn(\"careful\", { code: 2 });
 }
 ";
-    let source = SourceFile::new("main.jolt".to_owned(), text.to_owned()).expect("a test is small");
+    let source = SourceFile::new("main.jt".to_owned(), text.to_owned()).expect("a test is small");
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("console-error");
     compile::build(&source, &program, false).expect("the program is correct");
     let ran = Command::new(&program)
@@ -354,7 +354,7 @@ function main() {
     );
     let expected = "\
 error[used-after-move]: `user` is used after it moved into `remember`
-  --> main.jolt:12:15
+  --> main.jt:12:15
    |
  5 |   cache.latest = user;
    |                  ---- `remember` keeps it here
@@ -389,7 +389,7 @@ function main() {
     );
     let expected = "\
 error[borrowed-while-changed]: `user.home` is changed while `home` borrows it
- --> main.jolt:7:3
+ --> main.jt:7:3
   |
 6 |   const home = user.home;
   |                --------- `home` borrows `user.home` here
@@ -424,7 +424,7 @@ function main() {
     );
     let expected = "\
 error[used-after-move]: `inbox` is used after `inbox.waiting` moved into `next`
- --> main.jolt:9:15
+ --> main.jt:9:15
   |
 7 |   const next = inbox.waiting;
   |                ------------- this uses up `inbox`
@@ -460,7 +460,7 @@ function main() {
     );
     let expected = "\
 error[moved-while-borrowed]: `pair` is moved while `b` borrows `pair.first`
-  --> main.jolt:9:14
+  --> main.jt:9:14
    |
  8 |   const b = pair.first;
    |             ---------- `b` borrows `pair.first` here
@@ -498,7 +498,7 @@ function main() {
     );
     let expected = "\
 error[passed-twice]: `bank.checking` and `b` name one object, and `transfer` is passed both and changes both
-  --> main.jolt:12:27
+  --> main.jt:12:27
    |
  5 |   from.balance -= amount;
    |   ------------ `transfer` changes it here
@@ -536,7 +536,7 @@ function main() {
     );
     let expected = "\
 error[moved-out-of-borrow]: what `older` returns is borrowed, and a borrowed object cannot be kept
-  --> main.jolt:15:18
+  --> main.jt:15:18
    |
  6 |     return a;
    |            - `older` returns a part of what it is passed
@@ -573,7 +573,7 @@ function main() {
     );
     let expected = "\
 error[mixed-result]: `orGuest` returns a borrow on one path and an object of its own on another
- --> main.jolt:7:10
+ --> main.jt:7:10
   |
 5 |     return user;
   |            ---- this stays where it is: `orGuest` was passed it
@@ -609,7 +609,7 @@ function main() {
     );
     let expected = "\
 error[moved-out-of-borrow]: `user` is written `mut`, so `adopt` borrows it, and a borrowed object cannot be kept
- --> main.jolt:5:18
+ --> main.jt:5:18
   |
 4 | function adopt(cache: Cache, mut user: User): void {
   |                              --- `user` is written `mut` here
@@ -642,7 +642,7 @@ function main() {
     );
     let expected = "\
 error[used-after-move]: `user` is used after it moved into `team.lead`
- --> main.jolt:9:3
+ --> main.jt:9:3
   |
 7 |   const greet = () => console.log(user.name);
   |                                   ---- `greet` uses `user` here
@@ -684,7 +684,7 @@ function main() {
     );
     let expected = "\
 error[borrowed-while-changed]: `team.lead` is passed to `each` with a function that changes what it is passed, while `same` borrows it
-  --> main.jolt:13:8
+  --> main.jt:13:8
    |
 12 |   const same = team.lead;
    |                --------- `same` borrows `team.lead` here
@@ -722,7 +722,7 @@ async function main() {
     );
     let expected = "\
 error[used-after-move]: `user` is used after it moved into the task that `save` starts
-  --> main.jolt:10:15
+  --> main.jt:10:15
    |
  9 |   const saving = save(user);
    |                  ---- no `await` stands before this call, so its task keeps what it is passed
@@ -754,7 +754,7 @@ async function main() {
     );
     let expected = "\
 error[unused-promise]: `waiting` is never awaited or kept, so its task would be cancelled
- --> main.jolt:6:9
+ --> main.jt:6:9
   |
 6 |   const waiting = double(2);
   |         ^^^^^^^ `waiting` holds a promise from here
@@ -782,7 +782,7 @@ function main() {
     );
     let expected = "\
 error[used-after-move]: `order` is used after `order.customer` moved into `maybe`
- --> main.jolt:7:15
+ --> main.jt:7:15
   |
 6 |   const maybe: User? = order.customer;
   |                        -------------- `order` moves here: `maybe` has a wider type, so it owns the object
@@ -811,7 +811,7 @@ function main() {
     );
     let expected = "\
 error[used-after-move]: `a` is used after it moved into `b`
- --> main.jolt:5:15
+ --> main.jt:5:15
   |
 3 |   const b = a;
   |             - `a` moves here
@@ -850,7 +850,7 @@ function main() {
     );
     let expected = "\
 error[type-mismatch]: this call fails with a `string`, and `twice` returns an error that is a `number`
- --> main.jolt:9:17
+ --> main.jt:9:17
   |
 8 | function twice(text: string): Result<number, number> {
   |                               ---------------------- the error of `twice` is a `number`
@@ -881,7 +881,7 @@ function main() {
     );
     let expected = "\
 error[unused-result]: this can fail, and nothing looks at whether it did
- --> main.jolt:9:3
+ --> main.jt:9:3
   |
 9 |   parse(\"one\");
   |   ^^^^^^^^^^^^ the `Result` is dropped here
@@ -924,7 +924,7 @@ function main() {
     );
     let expected = "\
 error[moved-out-of-borrow]: the cleanup of `Session` gives away what it cleans up, and a cleanup leaves its object whole
-  --> main.jolt:17:22
+  --> main.jt:17:22
    |
 17 |     this.keeper.keep(this.log);
    |                      ^^^^^^^^ the cleanup of `Session` passes it on here, to a function that keeps it
@@ -979,7 +979,7 @@ function main() {
     );
     let expected = "\
 error[type-mismatch]: expected a `Shape`, found a `Dot`
-  --> main.jolt:35:24
+  --> main.jt:35:24
    |
 30 | function describe(shape: Shape): string {
    |                          ----- `describe` takes a `Shape` here
@@ -1027,7 +1027,7 @@ function main() {
     );
     let expected = "\
 error[type-mismatch]: `T` of `describe` extends `Shape`, and this call uses it with a `Dot`
-  --> main.jolt:25:15
+  --> main.jt:25:15
    |
 25 |   console.log(describe(new Dot()));
    |               ^^^^^^^^ `T` is `Dot` in this call
@@ -1051,7 +1051,7 @@ function main() {
     );
     let expected = "\
 error[constant-fails]: the value of `BIG` cannot be worked out: 300 does not fit a `u8`
- --> main.jolt:1:17
+ --> main.jt:1:17
   |
 1 | const BIG: u8 = 200 + 100;
   |       --- worked out for `BIG`
@@ -1075,7 +1075,7 @@ function main() {
     );
     let expected = "\
 error[borrowed-while-changed]: `numbers[…]` is changed while `tail` borrows `numbers`
- --> main.jolt:4:3
+ --> main.jt:4:3
   |
 3 |   const tail = numbers.slice(1);
   |                ---------------- `tail` borrows `numbers` here
@@ -1106,7 +1106,7 @@ function main() {
     );
     let expected = "\
 error[used-while-borrowed]: `numbers[…]` is used while `tail` borrows `numbers` to change it
- --> main.jolt:4:15
+ --> main.jt:4:15
   |
 3 |   const tail = mut numbers.slice(1);
   |                -------------------- `tail` borrows `numbers` here
@@ -1141,7 +1141,7 @@ function main() {
     );
     let expected = "\
 error[key-changed]: a key is changed while its `Map` or `Set` holds it
- --> main.jolt:7:5
+ --> main.jt:7:5
   |
 7 |     point.x = 9;
   |     ^^^^^^^ this changes the key where the collection keeps it
@@ -1174,7 +1174,7 @@ async function main() {
     );
     let expected = "\
 error[changed-by-tasks]: `ann` is changed by a task while another task that runs at the same time uses it
-  --> main.jolt:13:38
+  --> main.jt:13:38
    |
  7 |   user.tags.push(tag);
    |   -------------- `tag` changes it here
@@ -1205,7 +1205,7 @@ async function main() {
     );
     let expected = "\
 error[used-after-move]: `job` is used after it moved into the channel `jobs`
- --> main.jolt:7:15
+ --> main.jt:7:15
   |
 6 |   await jobs.send(job);
   |                   --- `job` moves here
@@ -1236,7 +1236,7 @@ function main() {
     );
     let expected = "\
 error[not-assignable]: a shared object that is reached with `read` cannot be changed
- --> main.jolt:6:5
+ --> main.jt:6:5
   |
 6 |     c.tags.push(\"x\");
   |     ^^^^^^^^^^^ this changes the object

@@ -18,7 +18,7 @@ pub const ENTRY: &str = "./";
 #[derive(Debug)]
 pub struct File {
     /// The path of the file from the folder of the file the program
-    /// starts in, with `./` before it and no `.jolt` after it: the name
+    /// starts in, with `./` before it and no `.jt` after it: the name
     /// an import of that file gives.
     pub name: String,
     pub source: SourceFile,
@@ -41,7 +41,7 @@ pub fn named_by(importer: &str, source: &str) -> Option<String> {
     }
     let folder = importer.rsplit_once('/').map_or("", |(folder, _)| folder);
     let mut parts: Vec<&str> = folder.split('/').filter(|part| *part != ".").collect();
-    let source = source.strip_suffix(".jolt").unwrap_or(source);
+    let source = source.strip_suffix(".jt").unwrap_or(source);
     for part in source.split('/') {
         match part {
             "." | "" => {}
@@ -134,7 +134,7 @@ impl Reader<'_> {
                 return Err((vec![cycle], None));
             }
             let beside = name.strip_prefix("./").unwrap_or(&name);
-            let path = self.folder.join(format!("{beside}.jolt"));
+            let path = self.folder.join(format!("{beside}.jt"));
             let shown = path.to_string_lossy().into_owned();
             let read = fs::read_to_string(&path).ok();
             let read = read.and_then(|text| SourceFile::new(shown.clone(), text));
@@ -174,7 +174,7 @@ mod tests {
     fn an_import_names_a_file_from_the_folder_of_the_file_it_is_in() {
         assert_eq!(named_by("./", "./config").as_deref(), Some("./config"));
         assert_eq!(
-            named_by("./", "./lib/util.jolt").as_deref(),
+            named_by("./", "./lib/util.jt").as_deref(),
             Some("./lib/util")
         );
         assert_eq!(

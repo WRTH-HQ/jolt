@@ -11,7 +11,7 @@ use jolt::source::SourceFile;
 
 fn format(text: &str) -> Result<String, FormatError> {
     let source =
-        SourceFile::new("formatting.jolt".to_owned(), text.to_owned()).expect("a test is small");
+        SourceFile::new("formatting.jt".to_owned(), text.to_owned()).expect("a test is small");
     format::format(&source)
 }
 
@@ -271,10 +271,7 @@ fn collect_programs(directory: &Path, files: &mut Vec<PathBuf>) {
         let path = entry.expect("a directory entry can be read").path();
         if path.is_dir() {
             collect_programs(&path, files);
-        } else if path
-            .extension()
-            .is_some_and(|extension| extension == "jolt")
-        {
+        } else if path.extension().is_some_and(|extension| extension == "jt") {
             files.push(path);
         }
     }

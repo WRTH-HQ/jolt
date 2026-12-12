@@ -240,7 +240,7 @@ ends with exit code 70:
 
 ```text
 bug[integer-overflow]: `+` gave a number that does not fit in a `u8`
- --> src/main.jolt:4:3
+ --> src/main.jt:4:3
 ```
 
 ### Containing a bug to one task

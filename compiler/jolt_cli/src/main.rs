@@ -15,7 +15,7 @@ usage: jolt run [--runtime none] [<file>] [argument]...
                                               build the program and run it
        jolt build [--release] [--runtime none] [<file>] [-o <program>]
                                               build the program
-       jolt test [path]...                    run the tests of each `*.test.jolt` file
+       jolt test [path]...                    run the tests of each `*.test.jt` file
        jolt check [--runtime none] [<file>...]
                                               report the errors in each file
        jolt fmt <file>...                     rewrite each file in the standard layout
@@ -314,7 +314,7 @@ fn test(paths: &[&str]) -> ExitCode {
     }
     files.sort();
     if files.is_empty() {
-        eprintln!("error: no file named `*.test.jolt` was found");
+        eprintln!("error: no file named `*.test.jt` was found");
         return ExitCode::FAILURE;
     }
     let mut failed = 0;

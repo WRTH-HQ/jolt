@@ -34,7 +34,7 @@ fn jolt_programs() {
     files.sort();
     assert!(
         !files.is_empty(),
-        "no `.jolt` programs found under {}",
+        "no `.jt` programs found under {}",
         root.display()
     );
 
@@ -93,24 +93,21 @@ fn collect_programs(directory: &Path, files: &mut Vec<PathBuf>) {
         }
         if path.is_dir() {
             collect_programs(&path, files);
-        } else if path
-            .extension()
-            .is_some_and(|extension| extension == "jolt")
-        {
+        } else if path.extension().is_some_and(|extension| extension == "jt") {
             files.push(path);
         }
     }
 }
 
 /// `name` is the program's path under `tests/`:
-/// `<syntax or programs>/<doc>/<rule>/<file>.jolt`.
+/// `<syntax or programs>/<doc>/<rule>/<file>.jt`.
 fn run_program(file: &Path, name: &str) -> Result<(), String> {
     let text = fs::read_to_string(file).map_err(|error| format!("  cannot be read: {error}"))?;
 
     let parts: Vec<&str> = name.split('/').collect();
     let [stage @ ("syntax" | "programs"), doc, rule, _] = parts[..] else {
-        return Err("  must be at tests/syntax/<doc>/<rule>/<file>.jolt or \
-             tests/programs/<doc>/<rule>/<file>.jolt"
+        return Err("  must be at tests/syntax/<doc>/<rule>/<file>.jt or \
+             tests/programs/<doc>/<rule>/<file>.jt"
             .to_owned());
     };
     let header = format!("// {doc} #{rule}: ");

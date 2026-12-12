@@ -1,6 +1,6 @@
 // Prints a greeting to the caller or to the first command-line argument.
 //
-//   jolt run examples/hello.jolt Jolt
+//   jolt run examples/hello.jt Jolt
 
 import { args } from "std/os";
 

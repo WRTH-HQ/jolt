@@ -1,6 +1,6 @@
 # Jolt for VS Code
 
-Syntax highlighting for `.jolt` files. It is not published yet. To use it,
+Syntax highlighting for `.jt` files. It is not published yet. To use it,
 link this folder into the VS Code extensions folder and restart VS Code:
 
 ```bash

@@ -1,7 +1,7 @@
 // Stores plain callbacks in a class and isolates crashes to individual jobs
 // so one failing handler never brings down the process.
 //
-//   jolt run examples/isolate_workers.jolt
+//   jolt run examples/isolate_workers.jt
 
 class Job {
   name: string;

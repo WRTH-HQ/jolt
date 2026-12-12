@@ -32,7 +32,7 @@ fn freestanding_project_builds_and_runs_without_runtime() {
         dir.join("jolt.json"),
         r#"{
   "name": "bare",
-  "entry": "src/main.jolt",
+  "entry": "src/main.jt",
   "runtime": "none"
 }
 "#,
@@ -40,7 +40,7 @@ fn freestanding_project_builds_and_runs_without_runtime() {
     .expect("write jolt.json");
 
     fs::write(
-        dir.join("src/main.jolt"),
+        dir.join("src/main.jt"),
         r#"import { wrap, clamp, safe } from "std/math";
 import { Pointer, volatile, Atomic, sizeOf, alignOf } from "std/mem";
 
@@ -96,7 +96,7 @@ function main(): Result<void, i32> {
 }
 "#,
     )
-    .expect("write main.jolt");
+    .expect("write main.jt");
 
     let binary = dir.join("bare");
     let build = Command::new(jolt_bin())
@@ -146,7 +146,7 @@ function main(): Result<void, i32> {
 #[test]
 fn freestanding_main_err_exits_with_code_1_without_runtime() {
     let dir = temp_project("err");
-    let source_path = dir.join("src/main.jolt");
+    let source_path = dir.join("src/main.jt");
     fs::write(
         &source_path,
         r#"function main(): Result<void, i32> {
@@ -154,7 +154,7 @@ fn freestanding_main_err_exits_with_code_1_without_runtime() {
 }
 "#,
     )
-    .expect("write main.jolt");
+    .expect("write main.jt");
 
     let status = Command::new(jolt_bin())
         .args(["run", "--runtime", "none"])
@@ -281,7 +281,7 @@ function main() {
     ];
 
     for &(label, code) in cases {
-        let source = SourceFile::new("main.jolt".to_owned(), code.to_owned()).expect("small test");
+        let source = SourceFile::new("main.jt".to_owned(), code.to_owned()).expect("small test");
         let default_errors = compile::check(&source);
         assert!(
             default_errors.is_empty(),
@@ -309,17 +309,17 @@ fn jolt_check_respects_jolt_json_runtime_none() {
     let dir = temp_project("check");
     fs::write(
         dir.join("jolt.json"),
-        r#"{ "entry": "src/main.jolt", "runtime": "none" }"#,
+        r#"{ "entry": "src/main.jt", "runtime": "none" }"#,
     )
     .expect("write jolt.json");
     fs::write(
-        dir.join("src/main.jolt"),
+        dir.join("src/main.jt"),
         r#"function main() {
   console.log(1);
 }
 "#,
     )
-    .expect("write main.jolt");
+    .expect("write main.jt");
 
     let check = Command::new(jolt_bin())
         .current_dir(&dir)
@@ -342,11 +342,11 @@ fn freestanding_const_lookup_table_works() {
     let dir = temp_project("const_table");
     fs::write(
         dir.join("jolt.json"),
-        r#"{ "entry": "src/main.jolt", "runtime": "none" }"#,
+        r#"{ "entry": "src/main.jt", "runtime": "none" }"#,
     )
     .expect("write jolt.json");
     fs::write(
-        dir.join("src/main.jolt"),
+        dir.join("src/main.jt"),
         r#"function build(): Array<u32, 8> {
   let out: Array<u32, 8> = Array.fill(0);
   for (let i: u32 = 0; i < 8; i += 1) {
@@ -366,7 +366,7 @@ function main(): Result<void, i32> {
 }
 "#,
     )
-    .expect("write main.jolt");
+    .expect("write main.jt");
 
     let run = Command::new(jolt_bin())
         .current_dir(&dir)
@@ -387,11 +387,11 @@ fn freestanding_std_math_and_mem_helpers_work() {
     let dir = temp_project("std_math_mem");
     fs::write(
         dir.join("jolt.json"),
-        r#"{ "entry": "src/main.jolt", "runtime": "none" }"#,
+        r#"{ "entry": "src/main.jt", "runtime": "none" }"#,
     )
     .expect("write jolt.json");
     fs::write(
-        dir.join("src/main.jolt"),
+        dir.join("src/main.jt"),
         r#"import { gcd, isPowerOfTwo, nextPowerOfTwo } from "std/math";
 import { alignDown, alignUp, isAligned } from "std/mem";
 
@@ -406,7 +406,7 @@ function main(): Result<void, i32> {
 }
 "#,
     )
-    .expect("write main.jolt");
+    .expect("write main.jt");
 
     let run = Command::new(jolt_bin())
         .current_dir(&dir)

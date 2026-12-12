@@ -46,26 +46,26 @@ const LIBRARY: &[(&str, &str)] = &[
     (
         "",
         concat!(
-            include_str!("../../../std/core/array.jolt"),
+            include_str!("../../../std/core/array.jt"),
             "\n",
-            include_str!("../../../std/core/collection.jolt")
+            include_str!("../../../std/core/collection.jt")
         ),
     ),
-    ("std/fs", include_str!("../../../std/fs.jolt")),
-    ("std/json", include_str!("../../../std/json.jolt")),
-    ("std/math", include_str!("../../../std/math.jolt")),
-    ("std/mem", include_str!("../../../std/mem.jolt")),
-    ("std/net", include_str!("../../../std/net.jolt")),
-    ("std/os", include_str!("../../../std/os.jolt")),
-    ("std/random", include_str!("../../../std/random.jolt")),
-    ("std/test", include_str!("../../../std/test.jolt")),
-    ("std/time", include_str!("../../../std/time.jolt")),
+    ("std/fs", include_str!("../../../std/fs.jt")),
+    ("std/json", include_str!("../../../std/json.jt")),
+    ("std/math", include_str!("../../../std/math.jt")),
+    ("std/mem", include_str!("../../../std/mem.jt")),
+    ("std/net", include_str!("../../../std/net.jt")),
+    ("std/os", include_str!("../../../std/os.jt")),
+    ("std/random", include_str!("../../../std/random.jt")),
+    ("std/test", include_str!("../../../std/test.jt")),
+    ("std/time", include_str!("../../../std/time.jt")),
 ];
 
-/// Whether the file at `path` holds tests: its name ends in `.test.jolt`.
+/// Whether the file at `path` holds tests: its name ends in `.test.jt`.
 // projects #tests
 pub fn is_test_file(path: &str) -> bool {
-    path.ends_with(".test.jolt")
+    path.ends_with(".test.jt")
 }
 
 struct Parts {

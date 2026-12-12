@@ -40,20 +40,20 @@ fn an_error_in_an_imported_file_is_shown_in_that_file() {
         "error_in_imported_file",
         &[
             (
-                "main.jolt",
+                "main.jt",
                 "import { half } from \"./lib/numbers\";\n\nfunction main() {\n  \
                  console.log(half(4));\n}\n",
             ),
             (
-                "lib/numbers.jolt",
+                "lib/numbers.jt",
                 "export function half(n: number): number {\n  return \"two\";\n}\n",
             ),
         ],
     );
-    let (_, errors, code) = jolt(&folder, &["check", "main.jolt"]);
+    let (_, errors, code) = jolt(&folder, &["check", "main.jt"]);
     let expected = "\
 error[type-mismatch]: expected a `number`, found a `string`
- --> lib/numbers.jolt:2:10
+ --> lib/numbers.jt:2:10
   |
 1 | export function half(n: number): number {
   |                                  ------ `half` is declared to return a `number`
@@ -72,25 +72,25 @@ fn two_files_that_import_each_other_are_reported_where_the_circle_closes() {
         "import_cycle",
         &[
             (
-                "main.jolt",
+                "main.jt",
                 "import { one } from \"./one\";\n\nfunction main() {\n  console.log(one());\n}\n",
             ),
             (
-                "one.jolt",
+                "one.jt",
                 "import { two } from \"./two\";\n\nexport function one(): number {\n  \
                  return two();\n}\n",
             ),
             (
-                "two.jolt",
+                "two.jt",
                 "import { one } from \"./one\";\n\nexport function two(): number {\n  \
                  return one();\n}\n",
             ),
         ],
     );
-    let (_, errors, code) = jolt(&folder, &["check", "main.jolt"]);
+    let (_, errors, code) = jolt(&folder, &["check", "main.jt"]);
     let expected = "\
 error[import-cycle]: `./one` is imported by a file that it imports from itself
- --> two.jolt:1:1
+ --> two.jt:1:1
   |
 1 | import { one } from \"./one\";
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this import closes a circle of files
@@ -109,21 +109,21 @@ fn a_program_starts_in_the_main_of_the_file_it_is_built_from() {
         "main_of_the_entry",
         &[
             (
-                "main.jolt",
+                "main.jt",
                 "import { name } from \"./other\";\n\nfunction main() {\n  \
                  console.log(\"main\", name());\n}\n",
             ),
             (
-                "other.jolt",
+                "other.jt",
                 "export function name(): string {\n  return \"other\";\n}\n\nfunction main() {\n  \
                  console.log(\"not run\");\n}\n",
             ),
         ],
     );
-    let (printed, errors, code) = jolt(&folder, &["run", "main.jolt"]);
+    let (printed, errors, code) = jolt(&folder, &["run", "main.jt"]);
     assert_eq!((printed.as_str(), errors.as_str()), ("main other\n", ""));
     assert_eq!(code, Some(0));
-    let (printed, _, _) = jolt(&folder, &["run", "other.jolt"]);
+    let (printed, _, _) = jolt(&folder, &["run", "other.jt"]);
     assert_eq!(printed, "not run\n");
 }
 
@@ -133,11 +133,11 @@ fn a_test_file_imports_from_the_file_it_tests() {
         "test_file_imports",
         &[
             (
-                "config.jolt",
+                "config.jt",
                 "export function double(n: number): number {\n  return n * 2;\n}\n",
             ),
             (
-                "config.test.jolt",
+                "config.test.jt",
                 "import { test, expect } from \"std/test\";\nimport { double } from \
                  \"./config\";\n\ntest(\"doubles\", () => {\n  expect(double(4)).toBe(8);\n});\n",
             ),
@@ -145,7 +145,7 @@ fn a_test_file_imports_from_the_file_it_tests() {
     );
     let (printed, _, code) = jolt(&folder, &["test"]);
     let expected = "\
-config.test.jolt
+config.test.jt
 ok   doubles
 1 test, 0 failed
 1 file, 0 failed
@@ -160,7 +160,7 @@ fn export_lists_and_reexports_expose_values_and_types() {
         "export_lists_and_reexports",
         &[
             (
-                "math.jolt",
+                "math.jt",
                 "\
 export { add, SCALE as FACTOR, Point, Counter, Color };
 
@@ -192,11 +192,11 @@ enum Color {
 ",
             ),
             (
-                "barrel.jolt",
+                "barrel.jt",
                 "export { add as sum, FACTOR, Point, Counter, Color } from \"./math\";\n",
             ),
             (
-                "main.jolt",
+                "main.jt",
                 "\
 import { sum, FACTOR, Point, Counter, Color } from \"./barrel\";
 
@@ -212,7 +212,7 @@ function main() {
             ),
         ],
     );
-    let (printed, errors, code) = jolt(&folder, &["run", "main.jolt"]);
+    let (printed, errors, code) = jolt(&folder, &["run", "main.jt"]);
     assert_eq!((printed.as_str(), errors.as_str()), ("33 0 true\n", ""));
     assert_eq!(code, Some(0));
 }
@@ -223,7 +223,7 @@ fn namespace_imports_reach_values_types_classes_enums_and_stdlib() {
         "namespace_imports",
         &[
             (
-                "math.jolt",
+                "math.jt",
                 "\
 export const SCALE = 5;
 
@@ -257,7 +257,7 @@ export enum Color {
 ",
             ),
             (
-                "main.jolt",
+                "main.jt",
                 "\
 import * as math from \"./math\";
 import * as os from \"std/os\";
@@ -276,7 +276,7 @@ function main() {
             ),
         ],
     );
-    let (printed, errors, code) = jolt(&folder, &["run", "main.jolt"]);
+    let (printed, errors, code) = jolt(&folder, &["run", "main.jt"]);
     assert_eq!(
         (printed.as_str(), errors.as_str()),
         ("15 0 true [2, 4, 6] unset\n", "")
@@ -290,7 +290,7 @@ fn namespace_and_export_list_errors_are_reported() {
         "namespace_and_export_errors",
         &[
             (
-                "math.jolt",
+                "math.jt",
                 "\
 export const SCALE = 5;
 export type Point = {
@@ -299,7 +299,7 @@ export type Point = {
 ",
             ),
             (
-                "bad.jolt",
+                "bad.jt",
                 "\
 import * as math from \"./math\";
 export { nope } from \"./math\";
@@ -313,7 +313,7 @@ function main() {
 ",
             ),
             (
-                "assign.jolt",
+                "assign.jt",
                 "\
 import * as math from \"./math\";
 
@@ -324,7 +324,7 @@ function main() {
             ),
         ],
     );
-    let (_, errors, code) = jolt(&folder, &["check", "bad.jolt"]);
+    let (_, errors, code) = jolt(&folder, &["check", "bad.jt"]);
     assert_eq!(code, Some(1));
     assert!(
         errors.contains("error[unknown-name]: `./math` has no `nope`"),
@@ -343,7 +343,7 @@ function main() {
         "{errors}"
     );
 
-    let (_, errors, code) = jolt(&folder, &["check", "assign.jolt"]);
+    let (_, errors, code) = jolt(&folder, &["check", "assign.jt"]);
     assert_eq!(code, Some(1));
     assert!(
         errors.contains("error[not-assignable]: an exported constant cannot be assigned"),
