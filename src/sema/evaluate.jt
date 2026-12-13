@@ -693,7 +693,6 @@ function alignUp(offset: u64, align: u64): u64 {
   return offset + (align - rem);
 }
 
-// Mirrors `Types::type_layout` in `compiler/jolt_sema/src/types/pointer.rs`.
 function typeLayout(types: Types, ty: Ty): TypeLayout {
   switch (ty.kind) {
     case TypeKind.Boolean:

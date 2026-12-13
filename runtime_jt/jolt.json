@@ -1,7 +1,0 @@
-{
-  "name": "jolt_runtime",
-  "version": "0.7.0",
-  "entry": "mod.jt",
-  "runtime": "none",
-  "unsafe": true
-}

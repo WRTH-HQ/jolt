@@ -1,11 +1,16 @@
 # Jolt
 
-Status: Steps 0–6 are built (`v0.6.x`). Programs of one file or many — with
-inferred ownership and borrowing, classes, generics, interfaces, `Result`,
-arrays, strings, `Map`, `Set`, multi-core `async`/`await`, `spawn`, `Channel`,
-`Shared`, `isolate` crash containment, `std/fs`, `std/json`, `std/net`,
-`std/time`, raw pointers, atomics, C FFI, and freestanding `"runtime": "none"`
-builds — compile to native code via LLVM 18 with zero garbage collector.
+Status: Steps 0–7 are built (`v0.7.0`). Jolt is fully self-hosted: the
+compiler, runtime, standard library, formatter, LSP, and package manager are
+written entirely in Jolt (`.jt`) and compile themselves to native code via
+LLVM 18 with zero garbage collector and zero Rust dependency. Programs of one
+file or many — with inferred ownership and borrowing, classes, generics,
+interfaces, `Result`, arrays, strings, `Map`, `Set`, multi-core
+`async`/`await`, `spawn`, `Channel`, `Shared`, `isolate` crash containment,
+`std/fs`, `std/io`, `std/json`, `std/net`, `std/http` (with HTTPS/TLS),
+`std/crypto`, `std/regex`, `std/collections`, `std/time`, raw pointers,
+atomics, C FFI, and freestanding `"runtime": "none"` builds — compile to
+native executables.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
@@ -145,15 +150,16 @@ as in Rust and Go.
 ## Repository layout
 
 ```text
-compiler/          Modular compiler crates
-  jolt_syntax/     Lexer, parser, AST, spans, diagnostics, modules, jolt.json
-  jolt_fmt/        Code formatter (`jolt fmt`)
-  jolt_sema/       Names, control flow, types, ownership, const eval, freestanding
-  jolt_lsp/        Language Server (`jolt lsp`, zero LLVM dependency)
-  jolt_codegen/    LLVM 18 backend, runtime embedding, and linking
-  jolt_cli/        The `jolt` CLI binary and Rust integration tests
-runtime/           Native C-ABI static runtime library (`libjolt_runtime.a`)
+src/               Self-hosted Jolt compiler (pure `.jt`)
+  syntax/          Lexer, parser, AST, spans, diagnostics, modules, jolt.json
+  fmt/             Code formatter (`jolt fmt`)
+  sema/            Names, control flow, types, ownership, const eval, permissions
+  lsp/             Language Server (`jolt lsp`)
+  codegen/         LLVM 18 C-API backend, DWARF debug info, and linking
+  cli/             The `jolt` CLI and package manager (`init`, `add`, `install`)
+runtime/           Native C-ABI runtime library written in pure Jolt (`libjolt_runtime.a`)
 std/               Standard library written in Jolt (`std/core/`, `std/*.jt`)
+scripts/           Self-hosted test runner (`test.py`) and stdlib sync (`sync_std.py`)
 tests/             Compiler-agnostic `.jt` conformance and syntax test suite
 examples/          Runnable showcase programs
 editors/           VS Code extension (`editors/vscode`)
@@ -170,28 +176,32 @@ docs/              Language specification and roadmap
 | [`examples/tcp_echo.jt`](examples/tcp_echo.jt) | Loopback TCP server/client with `std/net`, `spawn`, and auto-dispose |
 | [`examples/isolate_workers.jt`](examples/isolate_workers.jt) | Callbacks in class fields and `isolate` crash containment |
 | [`examples/low_level_packet.jt`](examples/low_level_packet.jt) | `@layout("C")`, `Array<u8, 4>`, `.rodata` constants, `wrap`/`clamp`/`safe`, `Atomic`, `Pointer` & `volatile` |
+| [`examples/api_server.jt`](examples/api_server.jt) | Concurrent JSON REST API server with auth and `std/http` |
+| [`examples/jgrep.jt`](examples/jgrep.jt) | Recursive regex file search CLI using `std/regex` and `std/fs` |
+| [`examples/job_scheduler.jt`](examples/job_scheduler.jt) | Multi-core priority job scheduler using `PriorityQueue`, `Pool`, and `Arena` |
 
 ## Building
 
-The compiler is a Rust workspace. It needs Rust, LLVM 18 and a C compiler.
-On Debian or Ubuntu, LLVM comes from:
+Jolt compiles itself with LLVM 18 and a system C linker (`cc`). On Debian or
+Ubuntu, install LLVM 18:
 
 ```bash
 sudo apt-get install llvm-18-dev libpolly-18-dev libzstd-dev
 ```
 
-Then:
+With an existing `jolt` binary (in `build/jolt` or passed via `JOLT=/path/to/jolt`):
 
 ```bash
-cargo build
-cargo test --workspace
-cargo run -- run examples/hello.jt Jolt
-cargo run -- build --release examples/words.jt
-cargo run -- check path/to/file.jt
-cargo run -- fmt path/to/file.jt
-cargo run -- test
+make build                          # rebuild build/libjolt_runtime.a and build/jolt
+make bootstrap                      # verify Stage 2 == Stage 3 byte-for-byte fixed point
+make test                           # run conformance, doc samples, freestanding, showcase, LSP, etc.
+./build/jolt run examples/hello.jt Jolt
+./build/jolt build --release examples/words.jt
+./build/jolt check path/to/file.jt
+./build/jolt fmt path/to/file.jt
+./build/jolt test
 ```
 
-Syntax highlighting for VS Code is in [`editors/vscode`](editors/vscode).
-The conformance tests are the Jolt programs under [`tests/`](tests), one folder
-per rule of the docs.
+Syntax highlighting and LSP integration for VS Code are in
+[`editors/vscode`](editors/vscode). The conformance tests are the Jolt programs
+under [`tests/`](tests), one folder per rule of the docs.

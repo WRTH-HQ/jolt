@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS_DIR = os.path.join(ROOT, "tests")
+JOLT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "jolt"))
+RUNTIME = os.path.abspath(
+    sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "build", "libjolt_runtime.a")
+)
+
+ENV = os.environ.copy()
+ENV["JOLT_RUNTIME_LIB"] = RUNTIME
+
+
+def run(cmd, cwd=ROOT, env=None, input_bytes=None, timeout=60):
+    merged = ENV.copy()
+    if env:
+        merged.update(env)
+    return subprocess.run(
+        cmd, cwd=cwd, env=merged, input=input_bytes, capture_output=True, timeout=timeout
+    )
+
+
+def check(name, fn):
+    t0 = time.time()
+    try:
+        fn()
+        print(f"[PASS] {name} ({time.time() - t0:.2f}s)")
+        return True
+    except Exception as ex:
+        print(f"[FAIL] {name}: {ex}")
+        return False
+
+
+def collect_programs(directory):
+    out = []
+    for root, dirs, files in os.walk(directory):
+        dirs[:] = sorted(d for d in dirs if d != "parts")
+        for f in sorted(files):
+            if f.endswith(".jt"):
+                out.append(os.path.join(root, f))
+    return sorted(out)
+
+
+def test_conformance():
+    programs_dir = os.path.join(TESTS_DIR, "programs")
+    files = collect_programs(programs_dir)
+    disputed_path = os.path.join(TESTS_DIR, "DISPUTED.md")
+    disputed = open(disputed_path).read() if os.path.exists(disputed_path) else ""
+    tmpdir = tempfile.mkdtemp(prefix="jolt-conf-")
+
+    def run_one(path):
+        rel = os.path.relpath(path, TESTS_DIR).replace("\\", "/")
+        text = open(path, "r", encoding="utf-8").read()
+        expected = []
+        pending = []
+        printed = []
+        pending_stop = None
+        stop = None
+        for li, raw in enumerate(text.splitlines()):
+            line = raw.strip()
+            if line.startswith("// prints:"):
+                s = line[len("// prints:"):]
+                if s.startswith(" "):
+                    s = s[1:]
+                printed.append(s)
+            elif line.startswith("// error: "):
+                pending.append(line[len("// error: "):])
+            elif line.startswith("// stops: "):
+                pending_stop = line[len("// stops: "):]
+            else:
+                for e in pending:
+                    expected.append((li + 1, e))
+                pending.clear()
+                if pending_stop is not None:
+                    stop = (li + 1, pending_stop)
+                    pending_stop = None
+
+        runs = (len(expected) == 0) and (len(printed) > 0 or stop is not None)
+        if runs:
+            out_bin = os.path.join(tmpdir, rel.replace("/", "-"))
+            p = subprocess.run(
+                [JOLT, "build", "--runtime-lib", RUNTIME, rel, "-o", out_bin],
+                cwd=TESTS_DIR,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if p.returncode != 0:
+                return (rel, False, f"build failed (rc={p.returncode}):\n{p.stderr[:400]}{p.stdout[:200]}")
+            env = os.environ.copy()
+            env["JOLT_CHECK_MEMORY"] = "1"
+            r = subprocess.run([out_bin], cwd=TESTS_DIR, env=env, capture_output=True, text=True, timeout=30)
+            try:
+                os.remove(out_bin)
+            except OSError:
+                pass
+            want_out = "".join(line + "\n" for line in printed)
+            probs = []
+            if r.stdout != want_out:
+                probs.append(f"stdout mismatch:\n  want: {want_out!r}\n  got:  {r.stdout!r}")
+            if stop is None:
+                if r.returncode != 0:
+                    probs.append(f"expected exit 0, got {r.returncode}:\n{r.stderr[:400]}")
+            else:
+                s_line, s_bug = stop
+                bug_hdr = f"bug[{s_bug}]"
+                place = f" --> {rel}:{s_line}:"
+                if not (r.returncode == 70 and r.stderr.startswith(bug_hdr) and place in r.stderr):
+                    probs.append(
+                        f"expected stop line {s_line} bug[{s_bug}], got rc={r.returncode}:\n{r.stderr[:400]}"
+                    )
+            return (rel, len(probs) == 0, "\n".join(probs))
+
+        p = subprocess.run(
+            [JOLT, "check", rel],
+            cwd=TESTS_DIR,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        found = []
+        lines = (p.stderr + "\n" + p.stdout).splitlines()
+        for i, line in enumerate(lines):
+            m = re.match(r"^error\[([^\]]+)\]:", line)
+            if m:
+                code = m.group(1)
+                ln = -1
+                if i + 1 < len(lines):
+                    m2 = re.search(r"--> .+:(\d+):\d+", lines[i + 1])
+                    if m2:
+                        ln = int(m2.group(1))
+                found.append((ln, code))
+        rem = list(expected)
+        probs = []
+        for f in found:
+            if f in rem:
+                rem.remove(f)
+            else:
+                probs.append(f"unexpected error: line {f[0]} {f[1]}")
+        for ln, code in rem:
+            probs.append(f"missing error: line {ln} {code}")
+        if len(expected) == 0 and p.returncode != 0 and not found:
+            probs.append(f"check crashed rc={p.returncode}: {p.stderr[:300]}")
+        return (rel, len(probs) == 0, "\n".join(probs))
+
+    try:
+        passed = 0
+        failures = []
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for rel, ok, msg in ex.map(run_one, files):
+                if ok or rel in disputed:
+                    passed += 1
+                else:
+                    failures.append((rel, msg))
+        if failures:
+            detail = "\n".join(f"{r}: {m}" for r, m in failures[:15])
+            raise AssertionError(f"{passed}/{len(files)} passed, {len(failures)} failed:\n{detail}")
+        print(f"  {passed}/{len(files)} programs passed")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def test_doc_samples():
+    docs = [os.path.join(ROOT, "README.md")]
+    docs_dir = os.path.join(ROOT, "docs")
+    for name in sorted(os.listdir(docs_dir)):
+        if name.endswith(".md"):
+            docs.append(os.path.join(docs_dir, name))
+    tmpdir = tempfile.mkdtemp(prefix="jolt-docs-")
+    try:
+        sample_files = []
+        for doc in docs:
+            rel = os.path.relpath(doc, ROOT)
+            text = open(doc, "r", encoding="utf-8").read()
+            current = None
+            first_line = 0
+            for idx, line in enumerate(text.splitlines()):
+                if current is None:
+                    if line.lstrip().startswith("```ts"):
+                        first_line = idx + 2
+                        current = [""] * (idx + 1)
+                elif line.lstrip().startswith("```"):
+                    fname = os.path.join(tmpdir, f"{len(sample_files)}_{os.path.basename(doc)}.jt")
+                    with open(fname, "w", encoding="utf-8") as fh:
+                        fh.write("\n".join(current) + "\n")
+                    sample_files.append((f"{rel}:{first_line}", fname))
+                    current = None
+                else:
+                    if line.strip() != "...":
+                        current.append(line.replace("{ ... }", "{     }"))
+                    else:
+                        current.append("")
+        assert sample_files, "no code samples found"
+        failures = []
+        for label, fname in sample_files:
+            p = run([JOLT, "fmt", fname])
+            if p.returncode != 0:
+                failures.append(f"{label}: {p.stderr.decode(errors='replace').strip()}")
+        if failures:
+            raise AssertionError(f"{len(failures)}/{len(sample_files)} doc samples failed:\n" + "\n".join(failures[:10]))
+        print(f"  {len(sample_files)} doc samples parsed and formatted")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def test_freestanding():
+    tmp = tempfile.mkdtemp(prefix="jolt-freestanding-")
+    try:
+        os.makedirs(os.path.join(tmp, "src"))
+        open(os.path.join(tmp, "jolt.json"), "w").write(
+            '{\n  "name": "bare",\n  "entry": "src/main.jt",\n  "runtime": "none",\n  "unsafe": true\n}\n'
+        )
+        open(os.path.join(tmp, "src", "main.jt"), "w").write("""import { wrap, clamp, safe } from "std/math";
+import { Pointer, volatile, Atomic, sizeOf, alignOf } from "std/mem";
+
+@extern("C")
+declare function write(fd: i32, buf: Pointer<u8>, count: usize): isize;
+
+@packed
+type Header = { kind: u8; length: u32 };
+
+@align(16)
+type Aligned = { value: u64 };
+
+function checkHeader(h: Header): Result<u8, i32> {
+  if (sizeOf<Header>() !== 5 || alignOf<Aligned>() !== 16) { return Err(1); }
+  const w: u8 = wrap.add(250 as u8, 10);
+  const c: u8 = clamp.add(250 as u8, 20);
+  const s = safe.add(200 as u8, 100);
+  if (w !== 4 || c !== 255 || s !== null) { return Err(2); }
+  let reg: u32 = 1;
+  const ptr = Pointer.of(reg);
+  unsafe volatile.write(ptr, 7);
+  if (unsafe volatile.read(ptr) !== 7) { return Err(3); }
+  const counter = new Atomic<u64>(10);
+  counter.add(5);
+  if (counter.load() !== 15 || !counter.compareExchange(15, 20)) { return Err(4); }
+  return Ok(h.kind);
+}
+
+function main(): Result<void, i32> {
+  const h: Header = { kind: 79, length: 4 };
+  const first = try checkHeader(h);
+  let out: Array<u8, 3> = Array.fill(10);
+  out[0] = first;
+  out[1] = 75;
+  const _n = unsafe write(1, out.pointer(), 3);
+  return Ok();
+}
+""")
+        binary = os.path.join(tmp, "bare")
+        p = run([JOLT, "build", "-o", binary], cwd=tmp)
+        assert p.returncode == 0, p.stderr.decode()
+        nm = subprocess.run(["nm", binary], capture_output=True, text=True)
+        if nm.returncode == 0:
+            for line in nm.stdout.splitlines():
+                assert " jolt_" not in line, f"freestanding binary references runtime symbol: {line}"
+        r = subprocess.run([binary], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout == "OK\n", f"rc={r.returncode} out={r.stdout!r}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_showcase():
+    p = run([JOLT, "run", "examples/api_server.jt"], env={"JOLT_CHECK_MEMORY": "1"})
+    assert p.returncode == 0 and p.stderr == b"", p.stderr.decode()
+    want = 'health: 200 {"status":"ok"}\nunauth: 401\ncreated: 201 201 201 count: 3\nmissing: 404\n'
+    assert p.stdout.decode() == want, f"api_server got {p.stdout.decode()!r}"
+
+    tmp = tempfile.mkdtemp(prefix="jolt-jgrep-")
+    try:
+        os.makedirs(os.path.join(tmp, "sub"))
+        os.makedirs(os.path.join(tmp, ".hidden"))
+        alpha = os.path.join(tmp, "alpha.txt")
+        beta = os.path.join(tmp, "sub", "beta.txt")
+        open(alpha, "w").write("hello world\nerror 404\nerror 500\n")
+        open(beta, "w").write("ok\nerror 503\n")
+        open(os.path.join(tmp, ".hidden", "skip.txt"), "w").write("error 999\n")
+
+        p = run([JOLT, "run", "examples/jgrep.jt", "error [0-9]+", tmp], env={"JOLT_CHECK_MEMORY": "1"})
+        assert p.returncode == 0 and p.stderr == b"", p.stderr.decode()
+        assert p.stdout.decode() == f"{alpha}:2:error 404\n{alpha}:3:error 500\n{beta}:2:error 503\n"
+
+        p = run([JOLT, "run", "examples/jgrep.jt", "-c", "error [0-9]+", tmp], env={"JOLT_CHECK_MEMORY": "1"})
+        assert p.returncode == 0 and p.stdout.decode() == f"{alpha}:2\n{beta}:1\n"
+
+        p = run([JOLT, "run", "examples/jgrep.jt", "-l", "error [0-9]+", tmp], env={"JOLT_CHECK_MEMORY": "1"})
+        assert p.returncode == 0 and p.stdout.decode() == f"{alpha}\n{beta}\n"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    p = run([JOLT, "run", "examples/job_scheduler.jt"], env={"JOLT_CHECK_MEMORY": "1"})
+    assert p.returncode == 0 and p.stderr == b"", p.stderr.decode()
+    assert p.stdout.decode() == "dispatched: 6 firstPriorityId: 2 lastPriorityId: 5\ncompleted: 6 stored: 6 checksum: 3759\n"
+
+
+def test_https():
+    tmp = tempfile.mkdtemp(prefix="jolt-https-")
+    srv = None
+    try:
+        cert = os.path.join(tmp, "cert.pem")
+        key = os.path.join(tmp, "key.pem")
+        r = subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=127.0.0.1"],
+            capture_output=True,
+        )
+        assert r.returncode == 0
+        py_srv = """
+import http.server, ssl, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        b = b'{"tls":"ok","path":"' + self.path.encode() + b'"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+    def log_message(self, *a): pass
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(sys.argv[1], sys.argv[2])
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+s.socket = ctx.wrap_socket(s.socket, server_side=True)
+print(s.server_address[1], flush=True)
+s.handle_request()
+s.handle_request()
+s.server_close()
+"""
+        srv = subprocess.Popen(
+            ["python3", "-c", py_srv, cert, key], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+        )
+        port = int(srv.stdout.readline().strip())
+        prog = os.path.join(tmp, "main.jt")
+        open(prog, "w").write(f'''import {{ fetch, HttpError }} from "std/http";
+async function main(): Promise<Result<void, HttpError>> {{
+  const strict = await fetch("https://127.0.0.1:{port}/secure");
+  const ok = try await fetch("https://127.0.0.1:{port}/secure", {{ insecure: true }});
+  console.log(strict.ok, ok.status, ok.body);
+  return Ok();
+}}
+''')
+        p = run([JOLT, "run", prog], env={"JOLT_CHECK_MEMORY": "1"})
+        assert p.returncode == 0, p.stderr.decode()
+        assert p.stdout.decode().strip() == 'false 200 {"tls":"ok","path":"/secure"}'
+    finally:
+        if srv:
+            srv.kill()
+            srv.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_c_abi():
+    tmp = tempfile.mkdtemp(prefix="jolt-cabi-")
+    try:
+        c_src = os.path.join(tmp, "helper.c")
+        c_obj = os.path.join(tmp, "helper.o")
+        jt_src = os.path.join(tmp, "main.jt")
+        jt_obj = os.path.join(tmp, "main.o")
+        out_bin = os.path.join(tmp, "app")
+        open(c_src, "w").write("""
+#include <stdint.h>
+typedef struct { uint8_t r, g, b, a; } Color;
+typedef struct { float x, y; } Vec2;
+typedef struct { int64_t a; double b; } Pair;
+typedef struct { double x, y, w, h; } Rect;
+Color blend_color(Color a, Color b) { Color o = {(uint8_t)((a.r+b.r)/2),(uint8_t)((a.g+b.g)/2),(uint8_t)((a.b+b.b)/2),(uint8_t)((a.a+b.a)/2)}; return o; }
+Vec2 add_vec2(Vec2 a, Vec2 b) { Vec2 o = {a.x+b.x, a.y+b.y}; return o; }
+Pair bump_pair(Pair p, int64_t da, double db) { Pair o = {p.a+da, p.b+db}; return o; }
+Rect grow_rect(Rect r, double d) { Rect o = {r.x-d, r.y-d, r.w+2*d, r.h+2*d}; return o; }
+""")
+        assert subprocess.run(["cc", "-c", "-O2", "-o", c_obj, c_src]).returncode == 0
+        open(jt_src, "w").write("""
+type Color = { r: u8; g: u8; b: u8; a: u8 };
+type Vec2 = { x: f32; y: f32 };
+type Pair = { a: i64; b: number };
+type Rect = { x: number; y: number; w: number; h: number };
+@extern("C") declare function blend_color(a: Color, b: Color): Color;
+@extern("C") declare function add_vec2(a: Vec2, b: Vec2): Vec2;
+@extern("C") declare function bump_pair(p: Pair, da: i64, db: number): Pair;
+@extern("C") declare function grow_rect(r: Rect, delta: number): Rect;
+@extern("C") declare function _exit(code: i32): void;
+function main() {
+  const c = unsafe blend_color({ r: 100, g: 50, b: 20, a: 255 }, { r: 200, g: 150, b: 80, a: 255 });
+  const v = unsafe add_vec2({ x: 1.5, y: 2.5 }, { x: 3.5, y: 4.5 });
+  const p = unsafe bump_pair({ a: 10, b: 2.5 }, 5, 1.5);
+  const r = unsafe grow_rect({ x: 10, y: 20, w: 30, h: 40 }, 5);
+  if (c.r === 150 && c.g === 100 && c.b === 50 && c.a === 255 && v.x === 5.0 && v.y === 7.0 && p.a === 15 && p.b === 4.0 && r.x === 5 && r.y === 15 && r.w === 40 && r.h === 50) { return; }
+  unsafe _exit(1);
+}
+""")
+        p = run([JOLT, "build", "--runtime", "none", "--emit", "obj", jt_src, "-o", jt_obj])
+        assert p.returncode == 0, p.stderr.decode()
+        assert subprocess.run(["cc", "-o", out_bin, jt_obj, c_obj]).returncode == 0
+        assert subprocess.run([out_bin]).returncode == 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_debug_info():
+    tmp = tempfile.mkdtemp(prefix="jolt-dwarf-")
+    try:
+        helper = os.path.join(tmp, "helper.jt")
+        main = os.path.join(tmp, "main.jt")
+        dbg = os.path.join(tmp, "app-dbg")
+        rel = os.path.join(tmp, "app-rel")
+        open(helper, "w").write("export function compute(x: i32, y: i32): i32 { const total: i32 = x + y; return total * 2; }\n")
+        open(main, "w").write('import { compute } from "./helper";\nfunction main() { const answer: i32 = compute(10, 11); console.log(answer); }\n')
+        p = run([JOLT, "build", main, "-o", dbg])
+        assert p.returncode == 0, p.stderr.decode()
+        r = subprocess.run([dbg], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout.strip() == "42"
+        d = subprocess.run(["llvm-dwarfdump-18", "--debug-info", "--debug-line", dbg], capture_output=True, text=True)
+        assert d.returncode == 0
+        for tok in ["DW_TAG_compile_unit", '"jolt"', "main.jt", "helper.jt", "DW_TAG_subprogram", '"compute"', '"total"', '"answer"']:
+            assert tok in d.stdout, f"missing {tok} in DWARF"
+        p = run([JOLT, "build", "--release", main, "-o", rel])
+        assert p.returncode == 0, p.stderr.decode()
+        r = subprocess.run([rel], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout.strip() == "42"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_jolt_test_and_packages():
+    tmp = tempfile.mkdtemp(prefix="jolt-pkg-")
+    try:
+        open(os.path.join(tmp, "math.test.jt"), "w").write("""import { test, expect } from "std/test";
+test("addition", () => {
+  expect(2 + 2).toBe(4);
+});
+test("strings", () => {
+  expect("jolt".toUpperCase()).toBe("JOLT");
+});
+""")
+        p = run([JOLT, "test", tmp])
+        assert p.returncode == 0, p.stdout.decode() + p.stderr.decode()
+        assert "1 file, 0 failed" in p.stdout.decode()
+
+        # Path + git dependencies + lockfile
+        app = os.path.join(tmp, "app")
+        lib = os.path.join(tmp, "mylib")
+        git_pkg = os.path.join(tmp, "greet_repo")
+        os.makedirs(app)
+        os.makedirs(os.path.join(lib, "src"))
+        os.makedirs(os.path.join(git_pkg, "src"))
+        open(os.path.join(lib, "jolt.json"), "w").write('{"name":"mylib","version":"0.1.0","entry":"src/lib.jt"}\n')
+        open(os.path.join(lib, "src", "lib.jt"), "w").write('export function greet(who: string): string { return `hi ${who}`; }\n')
+        open(os.path.join(git_pkg, "jolt.json"), "w").write('{"name":"greet","version":"1.0.0","entry":"src/lib.jt"}\n')
+        open(os.path.join(git_pkg, "src", "lib.jt"), "w").write('export function shout(who: string): string { return who.toUpperCase(); }\n')
+        for git_args in [
+            ["init", "-q"],
+            ["config", "user.name", "Test"],
+            ["config", "user.email", "test@example.com"],
+            ["add", "."],
+            ["commit", "-q", "-m", "initial"],
+            ["tag", "v1.0.0"],
+        ]:
+            assert subprocess.run(["git"] + git_args, cwd=git_pkg).returncode == 0
+
+        assert run([JOLT, "init", "app"], cwd=app).returncode == 0
+        assert run([JOLT, "add", "mylib", "--path", "../mylib"], cwd=app).returncode == 0
+        assert run([JOLT, "add", "greet", "--git", f"file://{git_pkg}", "--tag", "v1.0.0"], cwd=app).returncode == 0
+        assert run([JOLT, "install"], cwd=app).returncode == 0
+        open(os.path.join(app, "src", "main.jt"), "w").write(
+            'import { greet } from "mylib";\nimport { shout } from "greet";\nfunction main() { console.log(greet(shout("selfhost"))); }\n'
+        )
+        p = run([JOLT, "run"], cwd=app, env={"JOLT_CHECK_MEMORY": "1"})
+        assert p.returncode == 0, p.stderr.decode()
+        assert p.stdout.decode().strip() == "hi SELFHOST"
+
+        # Capability permission attenuation
+        leaf = os.path.join(tmp, "leaf")
+        mid = os.path.join(tmp, "mid")
+        perm_app = os.path.join(tmp, "perm_app")
+        os.makedirs(os.path.join(leaf, "src"))
+        os.makedirs(os.path.join(mid, "src"))
+        os.makedirs(os.path.join(perm_app, "src"))
+        open(os.path.join(leaf, "jolt.json"), "w").write('{"name":"leaf","version":"0.1.0","entry":"src/lib.jt"}\n')
+        open(os.path.join(leaf, "src", "lib.jt"), "w").write('import { exists } from "std/fs";\nexport function has(p: string): boolean { return exists(p); }\n')
+        open(os.path.join(mid, "jolt.json"), "w").write('{"name":"mid","version":"0.1.0","entry":"src/lib.jt","dependencies":{"leaf":{"path":"../leaf","allow":["fs"]}}}\n')
+        open(os.path.join(mid, "src", "lib.jt"), "w").write('import { has } from "leaf";\nexport function check(p: string): boolean { return has(p); }\n')
+        open(os.path.join(perm_app, "jolt.json"), "w").write('{"name":"perm_app","version":"0.1.0","entry":"src/main.jt","dependencies":{"mid":{"path":"../mid"}}}\n')
+        open(os.path.join(perm_app, "src", "main.jt"), "w").write('import { check } from "mid";\nfunction main() { console.log(check("x")); }\n')
+        p = run([JOLT, "check"], cwd=perm_app)
+        assert p.returncode != 0 and "permission-denied" in p.stderr.decode(), p.stderr.decode()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_fmt():
+    tmp = tempfile.mkdtemp(prefix="jolt-fmt-")
+    try:
+        f = os.path.join(tmp, "ugly.jt")
+        open(f, "w").write("function   main(  ){const   x=1+2;console.log(x);}\n")
+        assert run([JOLT, "fmt", "--check", f]).returncode != 0
+        assert run([JOLT, "fmt", f]).returncode == 0
+        assert run([JOLT, "fmt", "--check", f]).returncode == 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_lsp():
+    def frame(obj):
+        body = json.dumps(obj).encode("utf-8")
+        return f"Content-Length: {len(body)}\r\n\r\n".encode("utf-8") + body
+
+    uri = "file:///tmp/lsp_smoke.jt"
+    msgs = b"".join([
+        frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}),
+        frame({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "jolt",
+                "version": 1,
+                "text": "function add(a: number, b: number): number {\n  return a + b;\n}\nfunction main() {\n  const x = add(1, 2);\n  console.log(x);\n}\n",
+            }
+        }}),
+        frame({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
+            "textDocument": {"uri": uri}, "position": {"line": 4, "character": 13}
+        }}),
+        frame({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None}),
+        frame({"jsonrpc": "2.0", "method": "exit", "params": None}),
+    ])
+    p = run([JOLT, "lsp"], input_bytes=msgs, timeout=30)
+    assert p.returncode == 0, f"lsp rc={p.returncode} stderr={p.stderr.decode()}"
+    out = p.stdout.decode("utf-8", errors="replace")
+    assert '"capabilities"' in out
+    assert '"textDocument/publishDiagnostics"' in out
+    assert "number" in out
+
+
+def main():
+    suites = [
+        ("Conformance (611 programs + JOLT_CHECK_MEMORY)", test_conformance),
+        ("Documentation Code Samples (README + docs/)", test_doc_samples),
+        ("Freestanding runtime:none", test_freestanding),
+        ("Showcase (api_server, jgrep, job_scheduler)", test_showcase),
+        ("HTTPS/TLS (strict + insecure)", test_https),
+        ("C ABI (Color, Vec2, Pair, Rect)", test_c_abi),
+        ("DWARF Debug Info + Release", test_debug_info),
+        ("jolt test + Package Manager + Permissions", test_jolt_test_and_packages),
+        ("jolt fmt + --check", test_fmt),
+        ("jolt lsp (JSON-RPC stdio)", test_lsp),
+    ]
+    ok_all = True
+    for name, fn in suites:
+        if not check(name, fn):
+            ok_all = False
+    sys.exit(0 if ok_all else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -16,11 +16,24 @@ git log --reverse --format='%H %s' | while read -r commit subject; do
 
   # Each filter reads its input to the end: one that stops early ends
   # `git show` with a broken pipe once the file outgrows the pipe.
-  built_version=$(git show "$commit:Cargo.toml" | awk -F'"' '
-    /^version = "/ && !found { print $2; found = 1 }
-  ')
+  if git cat-file -e "$commit:src/jolt.json" 2>/dev/null; then
+    version_source="src/jolt.json"
+    built_version=$(git show "$commit:src/jolt.json" | awk -F'"' '
+      /"version"[[:space:]]*:/ && !found { print $4; found = 1 }
+    ')
+  elif git cat-file -e "$commit:jolt.json" 2>/dev/null; then
+    version_source="jolt.json"
+    built_version=$(git show "$commit:jolt.json" | awk -F'"' '
+      /"version"[[:space:]]*:/ && !found { print $4; found = 1 }
+    ')
+  else
+    version_source="Cargo.toml"
+    built_version=$(git show "$commit:Cargo.toml" | awk -F'"' '
+      /^version = "/ && !found { print $2; found = 1 }
+    ')
+  fi
   if [[ "v$built_version" != "$tag" ]]; then
-    echo "error: $commit is named $tag, and its Cargo.toml says $built_version" >&2
+    echo "error: $commit is named $tag, and its $version_source says $built_version" >&2
     exit 1
   fi
 

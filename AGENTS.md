@@ -1,10 +1,13 @@
 # Instructions for agents
 
-## Rust
+## Jolt style
 
-Before writing, changing or reviewing any Rust code, read
-[`.agents/skills/rust-guide/SKILL.md`](.agents/skills/rust-guide/SKILL.md)
-and follow it. It holds the Rust style rules for this repository.
+The compiler, runtime, and standard library are written in Jolt (`.jt`):
+
+- Functions, methods, and variables use `camelCase`.
+- Types, classes, interfaces, and enums use `PascalCase`.
+- `snake_case` is reserved for `@extern("C")` C-ABI boundary symbols
+  (`jolt_*`, POSIX, and LLVM C API names) and C-ABI string literals.
 
 ## Design
 
@@ -41,15 +44,16 @@ and follow its message rules. In this repository:
     (for example, before starting a large change).
   - The project owner explicitly asks for a release.
 - When cutting a release, follow four steps:
-  1. Raise the version in `Cargo.toml` to the next `0.M.R` (see
-     `docs/roadmap.md`).
+  1. Raise the version in `src/jolt.json` and `runtime/jolt.json` (and
+     `VERSION` in `src/cli/main.jt` / `SERVER_VERSION` in `src/lsp/server.jt`)
+     to the next `0.M.R` (see `docs/roadmap.md`).
   2. Add the release notes at the top of `CHANGELOG.md`, in two parts:
      - A description: two or three plain sentences on what the release
        adds and what can be done with it that could not be done before.
      - Every commit since the last release, one line each in the same
        style, grouped by type, with the commit's short ref at the end:
        `- add jolt fmt (ec60822)`. No commit is left out.
-  3. Commit both as `chore(release): v0.M.R`.
+  3. Commit as `chore(release): v0.M.R`.
   4. Push to `main`. The `Tag releases` workflow
      (`.github/workflows/tag-releases.yml`) then tags that commit
      `v0.M.R`, with the notes as the tag's message. Do not make the tag
