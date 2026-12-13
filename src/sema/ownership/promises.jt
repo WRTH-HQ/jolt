@@ -1,0 +1,297 @@
+import { Diagnostic, ErrorName, sortDiagnosticsByStart } from "../../syntax/diagnostic.jt";
+import { ExprId, FunctionId, NO_ID, Tree } from "../../syntax/tree.jt";
+import { Names, VariableId } from "../names.jt";
+import { Flow, StepKind } from "../flowGraph.jt";
+import { Flows } from "../flow.jt";
+import { Ty, TypeKind } from "../types/ty.jt";
+import { Types } from "../types/tables.jt";
+import { Bits } from "./bits.jt";
+import { Modes, SecondNameKind, capturedParameters } from "./modes.jt";
+
+export function stepKey(block: usize, step: usize): u64 {
+  return ((block as u64) << 32) | (step as u64);
+}
+
+export class PromiseMoves {
+  stepMovesWhole: Map<u64, VariableId>;
+  firstMoveAt: Map<VariableId, ExprId>;
+  firstMoveIsAwait: Set<VariableId>;
+
+  constructor() {
+    this.stepMovesWhole = new Map<u64, VariableId>();
+    this.firstMoveAt = new Map<VariableId, ExprId>();
+    this.firstMoveIsAwait = new Set<VariableId>();
+  }
+}
+
+enum HolderKind {
+  Variable,
+  Parameter,
+  Call,
+}
+
+type PromiseHolder = {
+  variable: VariableId;
+  kind: HolderKind;
+  callExpr: ExprId;
+};
+
+function isPromiseType(types: Types, ty: Ty): boolean {
+  if (ty.kind === TypeKind.Promise) {
+    return true;
+  }
+  if (ty.kind === TypeKind.Optional) {
+    return types.optionals.inner(ty.id).kind === TypeKind.Promise;
+  }
+  if (ty.kind === TypeKind.Array) {
+    return types.arrays.element(ty.id).kind === TypeKind.Promise;
+  }
+  return false;
+}
+
+function addHolder(
+  holders: PromiseHolder[],
+  seen: Set<VariableId>,
+  variable: VariableId,
+  kind: HolderKind,
+  callExpr: ExprId,
+): void {
+  if (!seen.has(variable)) {
+    seen.add(variable);
+    holders.push({ variable, kind, callExpr });
+  }
+}
+
+function collectPromiseHolders(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  fnId: FunctionId,
+  flow: Flow,
+): PromiseHolder[] {
+  const holders: PromiseHolder[] = [];
+  const seen = new Set<VariableId>();
+
+  for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+    const steps = flow.blocks[bi].steps;
+    for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+      const s = steps[si];
+      if (s.kind === StepKind.Set && !names.variable(s.variable).isResult) {
+        const sn = modes.secondName(types, flows, s.variable);
+        const owns = sn.kind === SecondNameKind.Apart || sn.kind === SecondNameKind.Owner;
+        const param = flows.parameterIn(fnId, s.variable);
+        if (owns && param === null && isPromiseType(types, types.variable(s.variable))) {
+          addHolder(holders, seen, s.variable, HolderKind.Variable, NO_ID);
+        }
+      } else if (
+        s.kind === StepKind.Read ||
+        s.kind === StepKind.Take ||
+        s.kind === StepKind.Pass
+      ) {
+        const res = names.result(s.at);
+        if (res !== null && res === s.path.root) {
+          const borrowed = modes.borrowedResultName(types, flows, s.path.root) !== null;
+          if (!borrowed && isPromiseType(types, types.of(s.at))) {
+            addHolder(holders, seen, s.path.root, HolderKind.Call, s.at);
+          }
+        }
+      }
+    }
+  }
+
+  const fn = tree.fnNode(fnId);
+  for (let index: usize = 0; index < (fn.params.len as usize); index += 1) {
+    const param = tree.extraParams[(fn.params.start as usize) + index];
+    const variable = names.binding(param.pattern);
+    if (variable === null) {
+      continue;
+    }
+    if (
+      modes.keptAt(flows, fnId, index) !== null &&
+      isPromiseType(types, types.variable(variable))
+    ) {
+      addHolder(holders, seen, variable, HolderKind.Parameter, NO_ID);
+    }
+  }
+
+  const caps = capturedParameters(tree, names, fnId);
+  for (let ci: usize = 0; ci < (caps.length as usize); ci += 1) {
+    const cap = caps[ci];
+    if (
+      modes.keptAt(flows, fnId, cap.param) !== null &&
+      isPromiseType(types, types.variable(cap.variable))
+    ) {
+      addHolder(holders, seen, cap.variable, HolderKind.Parameter, NO_ID);
+    }
+  }
+
+  return holders;
+}
+
+function promiseNotUsedDiagnostic(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  fnId: FunctionId,
+  holder: PromiseHolder,
+  promiseMoves: PromiseMoves,
+): Diagnostic {
+  if (holder.kind === HolderKind.Call) {
+    const d = new Diagnostic(
+      ErrorName.UnusedPromise,
+      "this promise is only lent, so its task would be cancelled once the code moves on",
+      tree.exprSpan(holder.callExpr),
+      "nothing waits for this task or keeps it",
+    );
+    d.setHelp("`await` it, or give it a name and `await` that");
+    return d;
+  }
+
+  const v = names.variable(holder.variable);
+  const name = tree.text(v.name.symbol);
+  const inside = names.functionName(tree, fnId);
+  const firstMoveAt = promiseMoves.firstMoveAt.get(holder.variable);
+  const varTy = types.variable(holder.variable);
+  const isArray = varTy.kind === TypeKind.Array;
+  const tasks = isArray ? "tasks" : "task";
+
+  const message =
+    firstMoveAt !== null
+      ? `\`${name}\` is not awaited or kept on every way through ${inside}, so its ${tasks} could be cancelled`
+      : `\`${name}\` is never awaited or kept, so its ${tasks} would be cancelled`;
+
+  const mayBeNull = varTy.kind === TypeKind.Optional;
+  let label = `\`${name}\` holds a promise from here`;
+  if (holder.kind === HolderKind.Parameter) {
+    label = `${inside} takes over a promise here`;
+  } else if (mayBeNull) {
+    label = `\`${name}\` can hold a promise`;
+  } else if (isArray) {
+    label = `\`${name}\` holds promises from here`;
+  }
+
+  const help = isArray
+    ? "wait for them with a function of `Promise`, as in `await Promise.all(...)`, on every way through the code"
+    : "`await` it, return it or store it, on every way through the code";
+
+  const d = new Diagnostic(ErrorName.UnusedPromise, message, v.name.span.clone(), label);
+  d.setHelp(help);
+  if (firstMoveAt !== null) {
+    const does = promiseMoves.firstMoveIsAwait.has(holder.variable)
+      ? "is awaited"
+      : "is handed on";
+    d.addSecondary(tree.exprSpan(firstMoveAt), `\`${name}\` ${does} here, on some ways only`);
+  }
+  return d;
+}
+
+// concurrency #tasks-cannot-outlive-their-owner
+export function promisesNotUsed(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  fnId: FunctionId,
+  flow: Flow,
+  promiseMoves: PromiseMoves,
+): Diagnostic[] {
+  const holders = collectPromiseHolders(tree, names, types, flows, modes, fnId, flow);
+  const holderCount = holders.length as usize;
+  if (holderCount === 0 || flow.blocks.length === 0) {
+    return [];
+  }
+
+  const place = new Map<VariableId, usize>();
+  const initialHeld = new Bits(holderCount);
+  for (let i: usize = 0; i < holderCount; i += 1) {
+    place.set(holders[i].variable, i);
+    if (holders[i].kind === HolderKind.Parameter) {
+      initialHeld.set(i, true);
+    }
+  }
+
+  const givenNullSet = new Set<u64>();
+  for (let i: usize = 0; i < (flow.givenNull.length as usize); i += 1) {
+    givenNullSet.add(stepKey(flow.givenNull[i].block, flow.givenNull[i].step));
+  }
+
+  const blockCount = flow.blocks.length as usize;
+  const hasBefore: boolean[] = [];
+  const beforeBits: Bits[] = [];
+  for (let b: usize = 0; b < blockCount; b += 1) {
+    hasBefore.push(false);
+    beforeBits.push(new Bits(holderCount));
+  }
+  hasBefore[0] = true;
+  beforeBits[0] = initialHeld;
+
+  const dropped = new Bits(holderCount);
+  const unfinished: usize[] = [0];
+
+  while (unfinished.length > 0) {
+    const block = unfinished.pop();
+    if (block === null) {
+      break;
+    }
+    const held = beforeBits[block].cloneBits();
+
+    // types #optional
+    for (let ni: usize = 0; ni < (flow.nullIn.length as usize); ni += 1) {
+      if (flow.nullIn[ni].block === block) {
+        const p = place.get(flow.nullIn[ni].variable);
+        if (p !== null) {
+          held.set(p, false);
+        }
+      }
+    }
+
+    const steps = flow.blocks[block].steps;
+    for (let index: usize = 0; index < (steps.length as usize); index += 1) {
+      const s = steps[index];
+      if (s.kind === StepKind.Set) {
+        const p = place.get(s.variable);
+        if (p !== null) {
+          if (s.at === NO_ID && held.has(p)) {
+            dropped.set(p, true);
+          }
+          held.set(p, !givenNullSet.has(stepKey(block, index)));
+        }
+      }
+      const movedRoot = promiseMoves.stepMovesWhole.get(stepKey(block, index));
+      if (movedRoot !== null) {
+        const p = place.get(movedRoot);
+        if (p !== null) {
+          held.set(p, false);
+        }
+      }
+    }
+
+    const nexts = flow.blocks[block].next;
+    if (nexts.length === 0 && flow.blocks[block].runs) {
+      dropped.addAll(held);
+    }
+    for (let ni: usize = 0; ni < (nexts.length as usize); ni += 1) {
+      const nxt = nexts[ni];
+      if (!hasBefore[nxt]) {
+        hasBefore[nxt] = true;
+        beforeBits[nxt] = held.cloneBits();
+        unfinished.push(nxt);
+      } else if (beforeBits[nxt].addAll(held)) {
+        unfinished.push(nxt);
+      }
+    }
+  }
+
+  const droppedPlaces = dropped.setIndices();
+  const diagnostics: Diagnostic[] = [];
+  for (let i: usize = 0; i < (droppedPlaces.length as usize); i += 1) {
+    diagnostics.push(
+      promiseNotUsedDiagnostic(tree, names, types, fnId, holders[droppedPlaces[i]], promiseMoves),
+    );
+  }
+  sortDiagnosticsByStart(diagnostics);
+  return diagnostics;
+}

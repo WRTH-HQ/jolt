@@ -1,0 +1,143 @@
+function trailingZeros64(xIn: u64): usize {
+  if (xIn === 0) {
+    return 64;
+  }
+  let x = xIn;
+  let n: usize = 0;
+  if ((x & 0x0000_0000_ffff_ffff) === 0) {
+    n += 32;
+    x >>= 32;
+  }
+  if ((x & 0x0000_0000_0000_ffff) === 0) {
+    n += 16;
+    x >>= 16;
+  }
+  if ((x & 0x0000_0000_0000_00ff) === 0) {
+    n += 8;
+    x >>= 8;
+  }
+  if ((x & 0x0000_0000_0000_000f) === 0) {
+    n += 4;
+    x >>= 4;
+  }
+  if ((x & 0x0000_0000_0000_0003) === 0) {
+    n += 2;
+    x >>= 2;
+  }
+  if ((x & 0x0000_0000_0000_0001) === 0) {
+    n += 1;
+  }
+  return n;
+}
+
+export class Bits {
+  words: u64[];
+
+  constructor(length: usize) {
+    const count = (length + 63) >> 6;
+    this.words = [];
+    for (let i: usize = 0; i < count; i += 1) {
+      this.words.push(0 as u64);
+    }
+  }
+
+  cloneBits(): Bits {
+    const out = new Bits(0);
+    out.words = this.words.clone();
+    return out;
+  }
+
+  has(index: usize): boolean {
+    const bit: u64 = (1 as u64) << ((index & 63) as u32);
+    return (this.words[index >> 6] & bit) !== 0;
+  }
+
+  set(index: usize, to: boolean): void {
+    const bit: u64 = (1 as u64) << ((index & 63) as u32);
+    if (to) {
+      this.words[index >> 6] |= bit;
+    } else {
+      this.words[index >> 6] &= ~bit;
+    }
+  }
+
+  setIndices(): usize[] {
+    const out: usize[] = [];
+    const len = this.words.length as usize;
+    for (let w: usize = 0; w < len; w += 1) {
+      let bits = this.words[w];
+      while (bits !== 0) {
+        const tz = trailingZeros64(bits);
+        out.push((w << 6) + tz);
+        bits &= bits - 1;
+      }
+    }
+    return out;
+  }
+
+  firstIn(start: usize, end: usize): usize? {
+    let from = start;
+    while (from < end) {
+      const rest = this.words[from >> 6] >> ((from & 63) as u32);
+      if (rest !== 0) {
+        const found = from + trailingZeros64(rest);
+        return found < end ? found : null;
+      }
+      from = ((from >> 6) + 1) << 6;
+    }
+    return null;
+  }
+
+  clear(start: usize, end: usize): void {
+    let from = start;
+    while (from < end) {
+      const nextWord = ((from >> 6) + 1) << 6;
+      const to = end < nextWord ? end : nextWord;
+      const width = to - from;
+      const ones: u64 = width === 64 ? 0xffff_ffff_ffff_ffff : (((1 as u64) << (width as u32)) - 1);
+      this.words[from >> 6] &= ~(ones << ((from & 63) as u32));
+      from = to;
+    }
+  }
+
+  addAll(other: Bits): boolean {
+    let changed = false;
+    const len = this.words.length as usize;
+    for (let i: usize = 0; i < len; i += 1) {
+      const prev = this.words[i];
+      const next = prev | other.words[i];
+      if (next !== prev) {
+        changed = true;
+        this.words[i] = next;
+      }
+    }
+    return changed;
+  }
+
+  andAll(other: Bits): boolean {
+    let changed = false;
+    const len = this.words.length as usize;
+    for (let i: usize = 0; i < len; i += 1) {
+      const prev = this.words[i];
+      const next = prev & other.words[i];
+      if (next !== prev) {
+        changed = true;
+        this.words[i] = next;
+      }
+    }
+    return changed;
+  }
+
+  equals(other: Bits): boolean {
+    const len = this.words.length as usize;
+    if (len !== (other.words.length as usize)) {
+      return false;
+    }
+    for (let i: usize = 0; i < len; i += 1) {
+      if (this.words[i] !== other.words[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+}

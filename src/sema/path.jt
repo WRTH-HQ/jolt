@@ -1,0 +1,152 @@
+import { ExprId, ExprKind, FunctionId, PostfixOp, SymbolId, Tree, UnaryOp } from "../syntax/tree.jt";
+import { DefKind, Names, VariableId } from "./names.jt";
+
+export type Path = {
+  root: VariableId;
+  fields: SymbolId[];
+};
+
+export function pathVariable(root: VariableId): Path {
+  return { root, fields: [] };
+}
+
+export function pathEquals(a: Path, b: Path): boolean {
+  if (a.root !== b.root || a.fields.length !== b.fields.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < (a.fields.length as usize); i += 1) {
+    if (a.fields[i] !== b.fields[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function pathKey(p: Path): string {
+  let out = `${p.root}`;
+  for (let i: usize = 0; i < (p.fields.length as usize); i += 1) {
+    out += `:${p.fields[i]}`;
+  }
+  return out;
+}
+
+export function pathIsWithin(inner: Path, outer: Path): boolean {
+  if (inner.root !== outer.root || inner.fields.length < outer.fields.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < (outer.fields.length as usize); i += 1) {
+    if (inner.fields[i] !== outer.fields[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function pathOverlaps(a: Path, b: Path): boolean {
+  return pathIsWithin(a, b) || pathIsWithin(b, a);
+}
+
+export function pathText(p: Path, tree: Tree, names: Names): string {
+  const root = names.variable(p.root);
+  let text = tree.text(root.name.symbol);
+  if (root.isResult) {
+    text += "(…)";
+  }
+  for (let i: usize = 0; i < (p.fields.length as usize); i += 1) {
+    const fText = tree.text(p.fields[i]);
+    if (!fText.startsWith("[")) {
+      text += ".";
+    }
+    text += fText;
+  }
+  return text;
+}
+
+export function pathNamedBy(
+  tree: Tree,
+  names: Names,
+  calls: Map<ExprId, FunctionId>,
+  id: ExprId,
+): Path? {
+  const e = tree.expr(id);
+  if (e.kind === ExprKind.Member && calls.get(id) !== null) {
+    return null;
+  }
+  if (e.kind === ExprKind.Name || e.kind === ExprKind.This) {
+    const def = names.definition(id);
+    if (def !== null && def.kind === DefKind.Variable) {
+      return pathVariable(def.id);
+    }
+    return null;
+  }
+  if (e.kind === ExprKind.Member && e.flags === 0) {
+    const base = pathNamedBy(tree, names, calls, e.a);
+    if (base === null) { return null; }
+    base.fields.push(tree.extraNames[e.b as usize].symbol);
+    return base;
+  }
+  if (e.kind === ExprKind.Index && e.flags === 0) {
+    const base = pathNamedBy(tree, names, calls, e.a);
+    if (base === null) { return null; }
+    base.fields.push(tree.elementSymbol());
+    return base;
+  }
+  return null;
+}
+
+export function pathHeldBy(
+  tree: Tree,
+  names: Names,
+  calls: Map<ExprId, FunctionId>,
+  id: ExprId,
+): Path? {
+  return pathReachedBy(tree, names, calls, id, false);
+}
+
+export function pathReadBy(
+  tree: Tree,
+  names: Names,
+  calls: Map<ExprId, FunctionId>,
+  id: ExprId,
+): Path? {
+  return pathReachedBy(tree, names, calls, id, true);
+}
+
+function pathReachedBy(
+  tree: Tree,
+  names: Names,
+  calls: Map<ExprId, FunctionId>,
+  id: ExprId,
+  inResults: boolean,
+): Path? {
+  const e = tree.expr(id);
+  if (e.kind === ExprKind.Member && calls.get(id) !== null) {
+    return null;
+  }
+  if (e.kind === ExprKind.Call && inResults) {
+    const r = names.result(id);
+    return r !== null ? pathVariable(r) : null;
+  }
+  if (e.kind === ExprKind.Unary && e.op === (UnaryOp.Mut as u8)) {
+    return pathReachedBy(tree, names, calls, e.a, inResults);
+  }
+  if (
+    (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) ||
+    e.kind === ExprKind.Assign
+  ) {
+    return pathReachedBy(tree, names, calls, e.a, inResults);
+  }
+  if (e.kind === ExprKind.Member && e.flags === 0) {
+    const base = pathReachedBy(tree, names, calls, e.a, inResults);
+    if (base === null) { return null; }
+    base.fields.push(tree.extraNames[e.b as usize].symbol);
+    return base;
+  }
+  if (e.kind === ExprKind.Index && e.flags === 0) {
+    const base = pathReachedBy(tree, names, calls, e.a, inResults);
+    if (base === null) { return null; }
+    base.fields.push(tree.elementSymbol());
+    return base;
+  }
+  return pathNamedBy(tree, names, calls, id);
+}

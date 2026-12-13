@@ -1,0 +1,261 @@
+import {
+  Diagnostic,
+  cloneDiagnostic,
+  sortDiagnosticsByStart,
+} from "../syntax/diagnostic.jt";
+import { ExprId, FunctionId, Tree } from "../syntax/tree.jt";
+import { Names, VariableId } from "./names.jt";
+import { StepKind } from "./flowGraph.jt";
+import { Flows, paramKey } from "./flow.jt";
+import { TypeKind } from "./types/ty.jt";
+import { Types } from "./types/tables.jt";
+import { computeModes } from "./ownership/modes.jt";
+import { givenAwayByCleanup, movedWithCleanup } from "./ownership/cleanup.jt";
+import { doesMoreThanAsked } from "./ownership/interfaces.jt";
+import { changedByTasksOfMap, changedTogether, passedTwice } from "./ownership/calls.jt";
+import { protectedBorrows } from "./ownership/borrows.jt";
+import { wrongMoves } from "./ownership/moves.jt";
+
+export enum ParamModeInferred {
+  Borrow,
+  Mut,
+  Own,
+}
+
+function pairKey(a: u32, b: u32): u64 {
+  return ((a as u64) << 32) | (b as u64);
+}
+
+function appendDiagnostics(mut dest: Diagnostic[], src: Diagnostic[]): void {
+  for (let i: usize = 0; i < (src.length as usize); i += 1) {
+    dest.push(cloneDiagnostic(src[i]));
+  }
+}
+
+// ownership #3
+function lentOrNull(
+  types: Types,
+  flows: Flows,
+  borrowing: Set<VariableId>,
+): Set<VariableId> {
+  const found = new Set<VariableId>();
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const flow = flows.functions[fi].flow;
+    for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+      const steps = flow.blocks[bi].steps;
+      for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+        const s = steps[si];
+        if (s.kind !== StepKind.NamedResult) {
+          continue;
+        }
+        const call = flow.calls[s.callIndex];
+        const lends = call.hasFn && types.lendsOrNull(call.fnId);
+        if (
+          lends &&
+          borrowing.has(s.variable) &&
+          types.variable(s.variable).kind === TypeKind.Optional
+        ) {
+          found.add(s.variable);
+        }
+      }
+    }
+  }
+  while (true) {
+    let added = false;
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      const blocks = flows.functions[fi].flow.blocks;
+      for (let bi: usize = 0; bi < (blocks.length as usize); bi += 1) {
+        if (!blocks[bi].runs) {
+          continue;
+        }
+        const steps = blocks[bi].steps;
+        for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+          const s = steps[si];
+          if (s.kind !== StepKind.Named) {
+            continue;
+          }
+          const ofLent = s.path.fields.length === 0 && found.has(s.path.root);
+          if (
+            ofLent &&
+            borrowing.has(s.variable) &&
+            types.variable(s.variable).kind === TypeKind.Optional &&
+            !found.has(s.variable)
+          ) {
+            found.add(s.variable);
+            added = true;
+          }
+        }
+      }
+    }
+    if (!added) {
+      return found;
+    }
+  }
+}
+
+export class Ownership {
+  diagnostics: Diagnostic[];
+  borrowing: Set<VariableId>;
+  handedOn: Set<ExprId>;
+  emptied: Set<ExprId>;
+  givenUp: Set<u64>;
+  kept: Set<u64>;
+  lentOrNullSet: Set<VariableId>;
+
+  constructor(
+    diagnostics: Diagnostic[],
+    borrowing: Set<VariableId>,
+    handedOn: Set<ExprId>,
+    emptied: Set<ExprId>,
+    givenUp: Set<u64>,
+    kept: Set<u64>,
+    lentOrNullSet: Set<VariableId>,
+  ) {
+    this.diagnostics = diagnostics;
+    this.borrowing = borrowing;
+    this.handedOn = handedOn;
+    this.emptied = emptied;
+    this.givenUp = givenUp;
+    this.kept = kept;
+    this.lentOrNullSet = lentOrNullSet;
+  }
+
+  // ownership #1
+  borrows(name: VariableId): boolean {
+    return this.borrowing.has(name);
+  }
+
+  borrowsOrNull(name: VariableId): boolean {
+    return this.lentOrNullSet.has(name);
+  }
+
+  handsOn(expr: ExprId): boolean {
+    return this.handedOn.has(expr);
+  }
+
+  empties(expr: ExprId): boolean {
+    return this.emptied.has(expr);
+  }
+
+  // concurrency #A
+  givesUp(expr: ExprId, variable: VariableId): boolean {
+    return this.givenUp.has(pairKey(expr, variable));
+  }
+
+  keeps(fnId: FunctionId, param: usize): boolean {
+    return this.kept.has(paramKey({ fnId, index: param }));
+  }
+
+  paramMode(flows: Flows, fnId: FunctionId, param: usize): ParamModeInferred {
+    if (this.keeps(fnId, param)) {
+      return ParamModeInferred.Own;
+    }
+    if (flows.changes({ fnId, index: param }) !== null) {
+      return ParamModeInferred.Mut;
+    }
+    return ParamModeInferred.Borrow;
+  }
+}
+
+export function checkOwnership(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+): Ownership {
+  const modes = computeModes(tree, types, flows);
+  let diagnostics: Diagnostic[] = [];
+  appendDiagnostics(diagnostics, modes.keptThoughLent(tree, names, flows));
+  appendDiagnostics(diagnostics, modes.keptByPassed(tree, names, types, flows));
+  appendDiagnostics(diagnostics, modes.keptClosuresNotBuilt(tree, names, types, flows));
+  // types #a-part-of-an-array-is-a-view
+  appendDiagnostics(diagnostics, modes.viewsKept(tree, names, types, flows));
+  // concurrency #two-ways-for-tasks-to-exchange-data
+  appendDiagnostics(diagnostics, modes.changedThroughRead(types, flows));
+  // types #arrays-map-and-set
+  appendDiagnostics(diagnostics, modes.keysChanged());
+  // projects #modules
+  appendDiagnostics(diagnostics, modes.constantsChanged(tree, names));
+  // errors #containing-a-bug-to-one-task
+  appendDiagnostics(diagnostics, modes.isolatedChanges(tree, names, flows));
+  appendDiagnostics(diagnostics, givenAwayByCleanup(tree, names, flows, modes));
+  // objects #interfaces-with-methods
+  appendDiagnostics(diagnostics, doesMoreThanAsked(tree, names, types, flows, modes));
+
+  const borrowing = modes.borrowing(types, flows);
+  let inCopies: Diagnostic[] = [];
+  const handedOn = new Set<ExprId>();
+  const emptied = new Set<ExprId>();
+  const givenUp = new Set<u64>();
+  const kept = new Set<u64>();
+
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const fnId = flows.functions[fi].fnId;
+    const paramCount =
+      (tree.fnNode(fnId).params.len as usize) + 1 + (names.captures(fnId).length as usize);
+    for (let param: usize = 0; param < paramCount; param += 1) {
+      if (modes.keptAt(flows, fnId, param) !== null) {
+        kept.add(paramKey({ fnId, index: param }));
+      }
+    }
+  }
+
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const fnId = flows.functions[fi].fnId;
+    const flow = flows.functions[fi].flow;
+    const isCopy = tree.isCopy(fnId);
+
+    const moved = movedWithCleanup(tree, names, types, flows, modes, borrowing, fnId, flow);
+    for (let i: usize = 0; i < (moved.handedOn.length as usize); i += 1) {
+      handedOn.add(moved.handedOn[i]);
+    }
+    for (let i: usize = 0; i < (moved.emptied.length as usize); i += 1) {
+      emptied.add(moved.emptied[i]);
+    }
+    for (let i: usize = 0; i < (moved.givenUp.length as usize); i += 1) {
+      givenUp.add(pairKey(moved.givenUp[i].expr, moved.givenUp[i].variable));
+    }
+
+    const moveDiags = wrongMoves(tree, names, types, flows, modes, fnId, flow);
+    const passedDiags = passedTwice(tree, names, types, flows, modes, fnId, flow);
+    // concurrency #B
+    const togetherDiags = changedTogether(tree, names, types, flows, modes, flow);
+    const mapDiags = changedByTasksOfMap(tree, names, types, flows, modes, fnId, flow);
+    const borrowDiags = protectedBorrows(tree, names, types, flows, modes, flow);
+
+    if (isCopy) {
+      appendDiagnostics(inCopies, moved.diagnostics);
+      appendDiagnostics(inCopies, moveDiags);
+      appendDiagnostics(inCopies, passedDiags);
+      appendDiagnostics(inCopies, togetherDiags);
+      appendDiagnostics(inCopies, mapDiags);
+      appendDiagnostics(inCopies, borrowDiags);
+    } else {
+      appendDiagnostics(diagnostics, moved.diagnostics);
+      appendDiagnostics(diagnostics, moveDiags);
+      appendDiagnostics(diagnostics, passedDiags);
+      appendDiagnostics(diagnostics, togetherDiags);
+      appendDiagnostics(diagnostics, mapDiags);
+      appendDiagnostics(diagnostics, borrowDiags);
+    }
+  }
+
+  // What is wrong in a function is wrong in each copy of it, and is reported for the function as
+  // it is written.
+  for (let i: usize = 0; i < (inCopies.length as usize); i += 1) {
+    let dup = false;
+    for (let j: usize = 0; j < (diagnostics.length as usize); j += 1) {
+      if (diagnostics[j].isAtPlaceOf(inCopies[i])) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      diagnostics.push(cloneDiagnostic(inCopies[i]));
+    }
+  }
+
+  sortDiagnosticsByStart(diagnostics);
+  const lentOrNullSet = lentOrNull(types, flows, borrowing);
+  return new Ownership(diagnostics, borrowing, handedOn, emptied, givenUp, kept, lentOrNullSet);
+}

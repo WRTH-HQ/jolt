@@ -1,0 +1,1460 @@
+import { Diagnostic } from "../../syntax/diagnostic.jt";
+import { Span } from "../../syntax/source.jt";
+import { ExprId, FunctionId, NO_ID, Name, StmtId, SymbolId, Tree } from "../../syntax/tree.jt";
+import { VariableId } from "../names.jt";
+import { Effect } from "../flowGraph.jt";
+import {
+  IntLiteral,
+  Ty,
+  TypeKind,
+  ViewKind,
+  integerFromId,
+  integerName,
+  tyBoolean,
+  tyError,
+  tyNumber,
+  tyString,
+  tyEquals,
+  tyKey,
+  viewKindFromExtra,
+} from "./ty.jt";
+
+export enum AlwaysKind {
+  None,
+  Boolean,
+  Number,
+}
+
+export type Always = {
+  kind: AlwaysKind;
+  boolVal: boolean;
+  numVal: u32;
+};
+
+export function alwaysNone(): Always {
+  return { kind: AlwaysKind.None, boolVal: false, numVal: 0 };
+}
+
+export function alwaysBool(v: boolean): Always {
+  return { kind: AlwaysKind.Boolean, boolVal: v, numVal: 0 };
+}
+
+export function alwaysNum(v: u32): Always {
+  return { kind: AlwaysKind.Number, boolVal: false, numVal: v };
+}
+
+export function alwaysTy(a: Always): Ty {
+  if (a.kind === AlwaysKind.Boolean) { return tyBoolean(); }
+  return tyNumber();
+}
+
+export function alwaysText(a: Always): string {
+  if (a.kind === AlwaysKind.Boolean) {
+    return a.boolVal ? "true" : "false";
+  }
+  return `${a.numVal}`;
+}
+
+export function alwaysEquals(a: Always, b: Always): boolean {
+  return a.kind === b.kind && a.boolVal === b.boolVal && a.numVal === b.numVal;
+}
+
+export type Field = {
+  name: SymbolId;
+  ty: Ty;
+  readonly: boolean;
+  always: Always;
+};
+
+export type Layout = {
+  cLayout: boolean;
+  packed: boolean;
+  hasAlign: boolean;
+  align: u32;
+};
+
+export function defaultLayout(): Layout {
+  return { cLayout: false, packed: false, hasAlign: false, align: 0 };
+}
+
+export function layoutHasAny(l: Layout): boolean {
+  return l.cLayout || l.packed || l.hasAlign;
+}
+
+export enum ListedKind {
+  Type,
+  Object,
+}
+
+export type Listed = {
+  kind: ListedKind;
+  pos: u32;
+};
+
+function listedLess(a: Listed, b: Listed): boolean {
+  if (a.kind !== b.kind) {
+    return a.kind === ListedKind.Type;
+  }
+  return a.pos < b.pos;
+}
+
+type Shape = {
+  fields: Field[];
+  listed: Listed;
+  hasName: boolean;
+  name: SymbolId;
+  isTuple: boolean;
+  layout: Layout;
+  recursive: boolean;
+};
+
+function fieldsKey(isTuple: boolean, fields: Field[]): string {
+  let out = isTuple ? "T:" : "O:";
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const f = fields[i];
+    out += `${f.name},${tyKey(f.ty)},${f.readonly ? 1 : 0},${f.always.kind as u8},${f.always.boolVal ? 1 : 0},${f.always.numVal};`;
+  }
+  return out;
+}
+
+export class Objects {
+  shapes: Shape[];
+  byFields: Map<string, u32>;
+
+  constructor() {
+    this.shapes = [];
+    this.byFields = new Map<string, u32>();
+  }
+
+  intern(fields: Field[], listed: Listed): u32 {
+    const sorted = fields.clone();
+    sorted.sort((a: Field, b: Field): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const key = fieldsKey(false, sorted);
+    const existing = this.byFields.get(key);
+    if (existing !== null) {
+      if (listedLess(listed, this.shapes[existing as usize].listed)) {
+        this.shapes[existing as usize].fields = fields;
+        this.shapes[existing as usize].listed = listed;
+      }
+      return existing;
+    }
+    const id = this.shapes.length as u32;
+    this.shapes.push({
+      fields,
+      listed,
+      hasName: false,
+      name: 0,
+      isTuple: false,
+      layout: defaultLayout(),
+      recursive: false,
+    });
+    this.byFields.set(key, id);
+    return id;
+  }
+
+  internTuple(fields: Field[]): u32 {
+    const key = fieldsKey(true, fields);
+    const existing = this.byFields.get(key);
+    if (existing !== null) {
+      return existing;
+    }
+    const id = this.shapes.length as u32;
+    this.shapes.push({
+      fields,
+      listed: { kind: ListedKind.Type, pos: 0 },
+      hasName: false,
+      name: 0,
+      isTuple: true,
+      layout: defaultLayout(),
+      recursive: false,
+    });
+    this.byFields.set(key, id);
+    return id;
+  }
+
+  listed(fields: Field[], at: u32): u32 {
+    return this.intern(fields, { kind: ListedKind.Type, pos: at });
+  }
+
+  declare(fields: Field[], name: SymbolId): u32 {
+    return this.declareWithLayout(fields, name, defaultLayout());
+  }
+
+  declareWithLayout(fields: Field[], name: SymbolId, layout: Layout): u32 {
+    const id = this.shapes.length as u32;
+    this.shapes.push({
+      fields,
+      listed: { kind: ListedKind.Type, pos: 0 },
+      hasName: true,
+      name,
+      isTuple: false,
+      layout,
+      recursive: false,
+    });
+    return id;
+  }
+
+  reserve(name: SymbolId): u32 {
+    const id = this.shapes.length as u32;
+    this.shapes.push({
+      fields: [],
+      listed: { kind: ListedKind.Type, pos: 0 },
+      hasName: true,
+      name,
+      isTuple: false,
+      layout: defaultLayout(),
+      recursive: false,
+    });
+    return id;
+  }
+
+  markRecursive(obj: u32): void {
+    this.shapes[obj as usize].recursive = true;
+  }
+
+  isRecursive(obj: u32): boolean {
+    return this.shapes[obj as usize].recursive;
+  }
+
+  finishRecursive(obj: u32, fields: Field[], layout: Layout): void {
+    this.shapes[obj as usize].fields = fields;
+    this.shapes[obj as usize].layout = layout;
+    this.shapes[obj as usize].recursive = true;
+  }
+
+  recursiveObjects(): u32[] {
+    const out: u32[] = [];
+    for (let i: usize = 0; i < (this.shapes.length as usize); i += 1) {
+      if (this.shapes[i].recursive) {
+        out.push(i as u32);
+      }
+    }
+    return out;
+  }
+
+  isTuple(obj: u32): boolean {
+    return this.shapes[obj as usize].isTuple;
+  }
+
+  layout(obj: u32): Layout {
+    return this.shapes[obj as usize].layout.clone();
+  }
+
+  setLayout(obj: u32, layout: Layout): void {
+    this.shapes[obj as usize].layout = layout;
+  }
+
+  name(obj: u32): SymbolId? {
+    if (this.shapes[obj as usize].hasName) {
+      return this.shapes[obj as usize].name;
+    }
+    return null;
+  }
+
+  setName(obj: u32, name: SymbolId): void {
+    if (!this.shapes[obj as usize].hasName) {
+      this.shapes[obj as usize].hasName = true;
+      this.shapes[obj as usize].name = name;
+    }
+  }
+
+  fields(obj: u32): Field[] {
+    return this.shapes[obj as usize].fields.clone();
+  }
+
+  field(obj: u32, name: SymbolId): Field? {
+    const fs = this.shapes[obj as usize].fields;
+    for (let i: usize = 0; i < (fs.length as usize); i += 1) {
+      if (fs[i].name === name) {
+        return fs[i].clone();
+      }
+    }
+    return null;
+  }
+}
+
+export enum StartKind {
+  Value,
+  Null,
+  Parameter,
+}
+
+export type Start = {
+  kind: StartKind;
+  id: u32;
+};
+
+export type GivenField = {
+  name: SymbolId;
+  start: Start;
+};
+
+export type StaticConstEntry = {
+  ty: Ty;
+  expr: ExprId;
+};
+
+export class ClassInfo {
+  name: SymbolId;
+  object: u32;
+  methods: Map<SymbolId, FunctionId>;
+  constructorFn: FunctionId;
+  getters: Map<SymbolId, FunctionId>;
+  setters: Map<SymbolId, FunctionId>;
+  privateMembers: Set<SymbolId>;
+  constants: Map<SymbolId, StaticConstEntry>;
+  given: GivenField[];
+  cleanupFn: FunctionId;
+
+  constructor(name: SymbolId, object: u32) {
+    this.name = name;
+    this.object = object;
+    this.methods = new Map<SymbolId, FunctionId>();
+    this.constructorFn = NO_ID;
+    this.getters = new Map<SymbolId, FunctionId>();
+    this.setters = new Map<SymbolId, FunctionId>();
+    this.privateMembers = new Set<SymbolId>();
+    this.constants = new Map<SymbolId, StaticConstEntry>();
+    this.given = [];
+    this.cleanupFn = NO_ID;
+  }
+}
+
+export class Classes {
+  items: ClassInfo[];
+  byStatement: Map<StmtId, usize>;
+  byObject: Map<u32, usize>;
+
+  constructor() {
+    this.items = [];
+    this.byStatement = new Map<StmtId, usize>();
+    this.byObject = new Map<u32, usize>();
+  }
+
+  add(stmt: StmtId, info: ClassInfo): usize {
+    const idx = this.items.length as usize;
+    const obj = info.object;
+    this.items.push(info);
+    this.byStatement.set(stmt, idx);
+    this.byObject.set(obj, idx);
+    return idx;
+  }
+
+  of(object: u32): StmtId? {
+    const idx = this.byObject.get(object);
+    if (idx === null) { return null; }
+    // Look up stmt via stored reverse map
+    return this.stmtForObject.get(object);
+  }
+
+  stmtForObject: Map<u32, StmtId> = new Map<u32, StmtId>();
+
+  register(stmt: StmtId, info: ClassInfo): usize {
+    const obj = info.object;
+    const idx = this.add(stmt, info);
+    this.stmtForObject.set(obj, stmt);
+    return idx;
+  }
+
+  indexOfObject(object: u32): usize? {
+    return this.byObject.get(object);
+  }
+
+  indexOfStmt(stmt: StmtId): usize? {
+    return this.byStatement.get(stmt);
+  }
+
+  name(object: u32): SymbolId? {
+    const idx = this.byObject.get(object);
+    return idx !== null ? this.items[idx].name : null;
+  }
+
+  method(object: u32, name: SymbolId): FunctionId? {
+    const idx = this.byObject.get(object);
+    if (idx === null) { return null; }
+    if (this.items[idx].privateMembers.has(name)) { return null; }
+    return this.items[idx].methods.get(name);
+  }
+
+  isPrivate(object: u32, name: SymbolId): boolean {
+    const idx = this.byObject.get(object);
+    return idx !== null && this.items[idx].privateMembers.has(name);
+  }
+
+  hasGetter(object: u32, name: SymbolId): boolean {
+    const idx = this.byObject.get(object);
+    return idx !== null && this.items[idx].getters.get(name) !== null;
+  }
+
+  cleanup(object: u32): FunctionId? {
+    const idx = this.byObject.get(object);
+    if (idx === null) { return null; }
+    const c = this.items[idx].cleanupFn;
+    return c !== NO_ID ? c : null;
+  }
+
+  constructorOf(object: u32): FunctionId? {
+    const idx = this.byObject.get(object);
+    if (idx === null) { return null; }
+    const c = this.items[idx].constructorFn;
+    return c !== NO_ID ? c : null;
+  }
+
+  given(object: u32): GivenField[] {
+    const idx = this.byObject.get(object);
+    return idx !== null ? this.items[idx].given.clone() : [];
+  }
+}
+
+export type InterfaceMethod = {
+  name: Name;
+  fnId: FunctionId;
+};
+
+export type MethodSignature = {
+  params: Ty[];
+  result: Ty;
+};
+
+export type Implemented = {
+  by: FunctionId;
+  asked: FunctionId;
+  declared: Span;
+};
+
+function objSymKey(obj: u32, sym: SymbolId): u64 {
+  return ((obj as u64) << 32) | (sym as u64);
+}
+
+export class Interfaces {
+  byObject: Map<u32, InterfaceMethod[]>;
+  methodSignatures: Map<u64, MethodSignature>;
+
+  constructor() {
+    this.byObject = new Map<u32, InterfaceMethod[]>();
+    this.methodSignatures = new Map<u64, MethodSignature>();
+  }
+
+  methods(obj: u32): InterfaceMethod[]? {
+    const m = this.byObject.get(obj);
+    return m !== null ? m.clone() : null;
+  }
+
+  hasMethods(obj: u32): boolean {
+    return this.byObject.get(obj) !== null;
+  }
+
+  setMethods(obj: u32, list: InterfaceMethod[]): void {
+    this.byObject.set(obj, list);
+  }
+
+  methodSignature(obj: u32, name: SymbolId): MethodSignature? {
+    const s = this.methodSignatures.get(objSymKey(obj, name));
+    return s !== null ? s.clone() : null;
+  }
+
+  setMethodSignature(obj: u32, name: SymbolId, sig: MethodSignature): void {
+    this.methodSignatures.set(objSymKey(obj, name), sig);
+  }
+}
+
+export enum EnumValueKind {
+  Number,
+  Whole,
+  String,
+}
+
+export type EnumValue = {
+  kind: EnumValueKind;
+  numVal: number;
+  wholeVal: IntLiteral;
+  strVal: u32;
+};
+
+export type EnumMemberEntry = {
+  name: SymbolId;
+  value: EnumValue;
+};
+
+type EnumInfo = {
+  name: SymbolId;
+  members: EnumMemberEntry[];
+  keptAs: Ty;
+};
+
+export class Enums {
+  items: EnumInfo[];
+
+  constructor() {
+    this.items = [];
+  }
+
+  add(name: SymbolId, members: EnumMemberEntry[], keptAs: Ty): u32 {
+    const id = this.items.length as u32;
+    this.items.push({ name, members, keptAs });
+    return id;
+  }
+
+  keptAs(id: u32): Ty {
+    return this.items[id as usize].keptAs.clone();
+  }
+
+  usedAs(id: u32): Ty {
+    const k = this.items[id as usize].keptAs.clone();
+    return k.kind === TypeKind.StringSet ? tyString() : k;
+  }
+
+  name(id: u32): SymbolId {
+    return this.items[id as usize].name;
+  }
+
+  members(id: u32): EnumMemberEntry[] {
+    return this.items[id as usize].members.clone();
+  }
+}
+
+export class Optionals {
+  inners: Ty[];
+  byInner: Map<u64, u32>;
+
+  constructor() {
+    this.inners = [];
+    this.byInner = new Map<u64, u32>();
+  }
+
+  of(inner: Ty): u32 {
+    const k = tyKey(inner);
+    const existing = this.byInner.get(k);
+    if (existing !== null) { return existing; }
+    const id = this.inners.length as u32;
+    this.inners.push({ kind: inner.kind, id: inner.id, extra: inner.extra });
+    this.byInner.set(k, id);
+    return id;
+  }
+
+  inner(id: u32): Ty {
+    return this.inners[id as usize].clone();
+  }
+}
+
+type StringSetEntry = {
+  members: u32[];
+  hasName: boolean;
+  name: SymbolId;
+};
+
+function u32ListKey(list: u32[]): string {
+  let out = "";
+  for (let i: usize = 0; i < (list.length as usize); i += 1) {
+    if (i > 0) { out += ","; }
+    out += `${list[i]}`;
+  }
+  return out;
+}
+
+export class StringSets {
+  texts: string[];
+  byText: Map<string, u32>;
+  sets: StringSetEntry[];
+  byMembers: Map<string, u32>;
+
+  constructor() {
+    this.texts = [];
+    this.byText = new Map<string, u32>();
+    this.sets = [];
+    this.byMembers = new Map<string, u32>();
+  }
+
+  numberOf(text: string): u32 {
+    const existing = this.byText.get(text);
+    if (existing !== null) { return existing; }
+    const num = this.texts.length as u32;
+    this.texts.push(text.clone());
+    this.byText.set(text, num);
+    return num;
+  }
+
+  intern(raw: u32[]): u32 {
+    const sorted = raw.clone();
+    sorted.sort((a: u32, b: u32): number => (a < b ? -1 : a > b ? 1 : 0));
+    const deduped: u32[] = [];
+    for (let i: usize = 0; i < (sorted.length as usize); i += 1) {
+      if (i === 0 || sorted[i] !== sorted[i - 1]) {
+        deduped.push(sorted[i]);
+      }
+    }
+    const key = u32ListKey(deduped);
+    const existing = this.byMembers.get(key);
+    if (existing !== null) { return existing; }
+    const id = this.sets.length as u32;
+    this.byMembers.set(key, id);
+    this.sets.push({ members: deduped, hasName: false, name: 0 });
+    return id;
+  }
+
+  setOf(texts: string[]): u32 {
+    const nums: u32[] = [];
+    for (let i: usize = 0; i < (texts.length as usize); i += 1) {
+      nums.push(this.numberOf(texts[i].clone()));
+    }
+    return this.intern(nums);
+  }
+
+  members(id: u32): u32[] {
+    return this.sets[id as usize].members.clone();
+  }
+
+  onlyString(id: u32): u32? {
+    const m = this.sets[id as usize].members;
+    if (m.length === 1) { return m[0]; }
+    return null;
+  }
+
+  number(text: string): u32? {
+    return this.byText.get(text);
+  }
+
+  name(id: u32): SymbolId? {
+    return this.sets[id as usize].hasName ? this.sets[id as usize].name : null;
+  }
+
+  setName(id: u32, sym: SymbolId): void {
+    if (!this.sets[id as usize].hasName) {
+      this.sets[id as usize].hasName = true;
+      this.sets[id as usize].name = sym;
+    }
+  }
+}
+
+export enum UnionKind {
+  Number,
+  Boolean,
+  String,
+}
+
+export function unionKindOf(t: Ty): UnionKind? {
+  if (
+    t.kind === TypeKind.Number ||
+    t.kind === TypeKind.F32 ||
+    t.kind === TypeKind.Integer ||
+    t.kind === TypeKind.Undecided
+  ) {
+    return UnionKind.Number;
+  }
+  if (t.kind === TypeKind.Boolean) { return UnionKind.Boolean; }
+  if (t.kind === TypeKind.String || t.kind === TypeKind.StringSet) { return UnionKind.String; }
+  return null;
+}
+
+export function unionKindName(k: UnionKind): string {
+  if (k === UnionKind.Number) { return "number"; }
+  if (k === UnionKind.Boolean) { return "boolean"; }
+  return "string";
+}
+
+export function unionKindTag(k: UnionKind): u32 {
+  return k as u32;
+}
+
+function unionMemberLabel(member: Ty): u32 {
+  if (member.kind === TypeKind.Object) {
+    return 3 + member.id;
+  }
+  const k = unionKindOf(member);
+  return k !== null ? unionKindTag(k) : 0;
+}
+
+type UnionMembers = {
+  byTag: Ty[];
+  tags: u32[];
+  written: Ty[];
+  hasName: boolean;
+  name: SymbolId;
+  hasToldBy: boolean;
+  toldBy: SymbolId;
+};
+
+type TaggedMember = {
+  ty: Ty;
+  tag: u32;
+};
+
+function tyListKey(list: Ty[]): string {
+  let out = "";
+  for (let i: usize = 0; i < (list.length as usize); i += 1) {
+    if (i > 0) { out += ","; }
+    out += `${tyKey(list[i])}`;
+  }
+  return out;
+}
+
+export class Unions {
+  items: UnionMembers[];
+  byMembers: Map<string, u32>;
+
+  constructor() {
+    this.items = [];
+    this.byMembers = new Map<string, u32>();
+  }
+
+  intern(written: Ty[], hasToldBy: boolean, toldBy: SymbolId): u32 {
+    const tagged: TaggedMember[] = [];
+    for (let i: usize = 0; i < (written.length as usize); i += 1) {
+      tagged.push({ ty: written[i].clone(), tag: unionMemberLabel(written[i]) });
+    }
+    tagged.sort((a: TaggedMember, b: TaggedMember): number => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+    const byTag: Ty[] = [];
+    const tags: u32[] = [];
+    for (let i: usize = 0; i < (tagged.length as usize); i += 1) {
+      byTag.push(tagged[i].ty.clone());
+      tags.push(tagged[i].tag);
+    }
+    const key = tyListKey(byTag);
+    const existing = this.byMembers.get(key);
+    if (existing !== null) { return existing; }
+    const id = this.items.length as u32;
+    this.byMembers.set(key, id);
+    this.items.push({
+      byTag,
+      tags,
+      written,
+      hasName: false,
+      name: 0,
+      hasToldBy,
+      toldBy,
+    });
+    return id;
+  }
+
+  members(id: u32): Ty[] {
+    return this.items[id as usize].byTag.clone();
+  }
+
+  writtenMembers(id: u32): Ty[] {
+    return this.items[id as usize].written.clone();
+  }
+
+  tag(id: u32, member: Ty): u32? {
+    const u = this.items[id as usize];
+    for (let i: usize = 0; i < (u.byTag.length as usize); i += 1) {
+      if (tyEquals(u.byTag[i], member)) {
+        return u.tags[i];
+      }
+    }
+    return null;
+  }
+
+  memberFor(id: u32, found: Ty): Ty? {
+    const ms = this.items[id as usize].byTag;
+    if (found.kind === TypeKind.Object) {
+      for (let i: usize = 0; i < (ms.length as usize); i += 1) {
+        if (tyEquals(ms[i], found)) { return ms[i].clone(); }
+      }
+      return null;
+    }
+    const fk = unionKindOf(found);
+    if (fk === null) { return null; }
+    for (let i: usize = 0; i < (ms.length as usize); i += 1) {
+      const mk = unionKindOf(ms[i]);
+      if (mk !== null && mk === fk) { return ms[i].clone(); }
+    }
+    return null;
+  }
+
+  toldBy(id: u32): SymbolId? {
+    return this.items[id as usize].hasToldBy ? this.items[id as usize].toldBy : null;
+  }
+
+  holdsObject(id: u32): boolean {
+    const ms = this.items[id as usize].byTag;
+    for (let i: usize = 0; i < (ms.length as usize); i += 1) {
+      if (ms[i].kind === TypeKind.Object) { return true; }
+    }
+    return false;
+  }
+
+  name(id: u32): SymbolId? {
+    return this.items[id as usize].hasName ? this.items[id as usize].name : null;
+  }
+
+  setName(id: u32, sym: SymbolId): void {
+    if (!this.items[id as usize].hasName) {
+      this.items[id as usize].hasName = true;
+      this.items[id as usize].name = sym;
+    }
+  }
+}
+
+export type FunctionType = {
+  params: Ty[];
+  result: Ty;
+};
+
+export class Callables {
+  types: FunctionType[];
+  byType: Map<string, u32>;
+
+  constructor() {
+    this.types = [];
+    this.byType = new Map<string, u32>();
+  }
+
+  of(ft: FunctionType): u32 {
+    const key = `${tyListKey(ft.params)}=>${tyKey(ft.result)}`;
+    const existing = this.byType.get(key);
+    if (existing !== null) { return existing; }
+    const id = this.types.length as u32;
+    this.types.push(ft);
+    this.byType.set(key, id);
+    return id;
+  }
+
+  get(id: u32): FunctionType {
+    return this.types[id as usize].clone();
+  }
+}
+
+export class Promises {
+  awaiteds: Ty[];
+  byAwaited: Map<u64, u32>;
+
+  constructor() {
+    this.awaiteds = [];
+    this.byAwaited = new Map<u64, u32>();
+  }
+
+  of(awaited: Ty): u32 {
+    const k = tyKey(awaited);
+    const existing = this.byAwaited.get(k);
+    if (existing !== null) { return existing; }
+    const id = this.awaiteds.length as u32;
+    this.awaiteds.push({ kind: awaited.kind, id: awaited.id, extra: awaited.extra });
+    this.byAwaited.set(k, id);
+    return id;
+  }
+
+  awaited(id: u32): Ty {
+    return this.awaiteds[id as usize].clone();
+  }
+}
+
+type ChannelEntry = {
+  sent: Ty;
+  received: Ty;
+};
+
+export class Channels {
+  items: ChannelEntry[];
+  bySent: Map<u64, u32>;
+
+  constructor() {
+    this.items = [];
+    this.bySent = new Map<u64, u32>();
+  }
+
+  of(sent: Ty, received: Ty): u32 {
+    const k = tyKey(sent);
+    const existing = this.bySent.get(k);
+    if (existing !== null) { return existing; }
+    const id = this.items.length as u32;
+    this.items.push({
+      sent: { kind: sent.kind, id: sent.id, extra: sent.extra },
+      received: { kind: received.kind, id: received.id, extra: received.extra },
+    });
+    this.bySent.set(k, id);
+    return id;
+  }
+
+  sent(id: u32): Ty {
+    return this.items[id as usize].sent.clone();
+  }
+
+  received(id: u32): Ty {
+    return this.items[id as usize].received.clone();
+  }
+}
+
+type SharedEntry = {
+  held: Ty;
+  orNull: Ty;
+};
+
+export type SharedCall = {
+  fnId: FunctionId;
+  passed: ExprId;
+  changes: boolean;
+};
+
+export class Shareds {
+  items: SharedEntry[];
+  byHeld: Map<u64, u32>;
+
+  constructor() {
+    this.items = [];
+    this.byHeld = new Map<u64, u32>();
+  }
+
+  of(held: Ty, orNull: Ty): u32 {
+    const k = tyKey(held);
+    const existing = this.byHeld.get(k);
+    if (existing !== null) { return existing; }
+    const id = this.items.length as u32;
+    this.items.push({
+      held: { kind: held.kind, id: held.id, extra: held.extra },
+      orNull: { kind: orNull.kind, id: orNull.id, extra: orNull.extra },
+    });
+    this.byHeld.set(k, id);
+    return id;
+  }
+
+  held(id: u32): Ty {
+    return this.items[id as usize].held.clone();
+  }
+
+  orNull(id: u32): Ty {
+    return this.items[id as usize].orNull.clone();
+  }
+}
+
+export class Arrays {
+  elements: Ty[];
+  byElement: Map<u64, u32>;
+
+  constructor() {
+    this.elements = [];
+    this.byElement = new Map<u64, u32>();
+  }
+
+  of(element: Ty): u32 {
+    const k = tyKey(element);
+    const existing = this.byElement.get(k);
+    if (existing !== null) { return existing; }
+    const id = this.elements.length as u32;
+    this.elements.push({ kind: element.kind, id: element.id, extra: element.extra });
+    this.byElement.set(k, id);
+    return id;
+  }
+
+  element(id: u32): Ty {
+    return this.elements[id as usize].clone();
+  }
+}
+
+type FixedArrayEntry = {
+  element: Ty;
+  length: usize;
+};
+
+export class FixedArrays {
+  items: FixedArrayEntry[];
+  byKey: Map<string, u32>;
+
+  constructor() {
+    this.items = [];
+    this.byKey = new Map<string, u32>();
+  }
+
+  of(element: Ty, length: usize): u32 {
+    const key = `${tyKey(element)}:${length}`;
+    const existing = this.byKey.get(key);
+    if (existing !== null) { return existing; }
+    const id = this.items.length as u32;
+    this.items.push({ element: { kind: element.kind, id: element.id, extra: element.extra }, length });
+    this.byKey.set(key, id);
+    return id;
+  }
+
+  element(id: u32): Ty {
+    return this.items[id as usize].element.clone();
+  }
+
+  length(id: u32): usize {
+    return this.items[id as usize].length;
+  }
+}
+
+export type Outcome = {
+  ok: Ty;
+  err: Ty;
+  value: Ty;
+  error: Ty;
+};
+
+export class Outcomes {
+  byType: Map<u64, Outcome>;
+
+  constructor() {
+    this.byType = new Map<u64, Outcome>();
+  }
+
+  of(t: Ty): Outcome? {
+    const o = this.byType.get(tyKey(t));
+    return o !== null ? o.clone() : null;
+  }
+
+  set(t: Ty, outcome: Outcome): void {
+    this.byType.set(tyKey(t), outcome);
+  }
+}
+
+export enum ArrayMakeKind {
+  Fill,
+  FromLength,
+  FromIterable,
+}
+
+export type ArrayMake = {
+  kind: ArrayMakeKind;
+  firstExpr: ExprId;
+  secondExpr: ExprId;
+  fnId: FunctionId;
+};
+
+export enum JsonCallKind {
+  Parse,
+  Stringify,
+}
+
+export type JsonCall = {
+  kind: JsonCallKind;
+  target: Ty;
+  error: Ty;
+};
+
+export enum MemCallKind {
+  Alloc,
+  Realloc,
+  Free,
+  ArenaFromBuffer,
+  ArenaAlloc,
+  ArenaReset,
+}
+
+export type MemCall = {
+  kind: MemCallKind;
+  elem: Ty;
+  a: ExprId;
+  b: ExprId;
+};
+
+export type AsmCall = {
+  template: string;
+  constraints: string;
+  inputs: ExprId[];
+  hasOutput: boolean;
+  output: Ty;
+};
+
+export type TriedPair = {
+  from: Ty;
+  to: Ty;
+};
+
+export type LayoutQuery = {
+  isAlign: boolean;
+  ty: Ty;
+};
+
+export type KeyTaker = {
+  arg: ExprId;
+  fnId: FunctionId;
+  param: usize;
+};
+
+export type InstanceWant = {
+  fnId: FunctionId;
+  madeFor: string;
+};
+
+export type ClassInstanceWant = {
+  stmtId: StmtId;
+  madeFor: string;
+};
+
+export type BoxedPair = {
+  concrete: u32;
+  iface: u32;
+};
+
+export function canBeObject(
+  optionals: Optionals,
+  unions: Unions,
+  copyParameters: Set<u32>,
+  tyIn: Ty,
+): boolean {
+  const ty: Ty = tyIn.kind === TypeKind.Optional
+    ? optionals.inner(tyIn.id)
+    : { kind: tyIn.kind, id: tyIn.id, extra: tyIn.extra };
+  switch (ty.kind) {
+    case TypeKind.Object:
+      return !copyParameters.has(ty.id);
+    case TypeKind.Function:
+    case TypeKind.Promise:
+    case TypeKind.Array:
+    case TypeKind.FixedArray:
+    case TypeKind.Atomic:
+    case TypeKind.Arena:
+    case TypeKind.View:
+      return true;
+    case TypeKind.Union:
+      return unions.holdsObject(ty.id);
+    default:
+      return false;
+  }
+}
+
+export function hasCleanup(
+  classes: Classes,
+  objects: Objects,
+  optionals: Optionals,
+  unions: Unions,
+  ty: Ty,
+): boolean {
+  const seen = new Set<u32>();
+  return hasCleanupSeen(classes, objects, optionals, unions, ty, seen);
+}
+
+function hasCleanupSeen(
+  classes: Classes,
+  objects: Objects,
+  optionals: Optionals,
+  unions: Unions,
+  ty: Ty,
+  seen: Set<u32>,
+): boolean {
+  if (ty.kind === TypeKind.Object) {
+    if (seen.has(ty.id)) { return false; }
+    seen.add(ty.id);
+    if (classes.cleanup(ty.id) !== null) { return true; }
+    const fs = objects.fields(ty.id);
+    for (let i: usize = 0; i < (fs.length as usize); i += 1) {
+      if (hasCleanupSeen(classes, objects, optionals, unions, fs[i].ty, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (ty.kind === TypeKind.Optional) {
+    return hasCleanupSeen(classes, objects, optionals, unions, optionals.inner(ty.id), seen);
+  }
+  if (ty.kind === TypeKind.Union) {
+    const ms = unions.members(ty.id);
+    for (let i: usize = 0; i < (ms.length as usize); i += 1) {
+      if (hasCleanupSeen(classes, objects, optionals, unions, ms[i], seen)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export class Types {
+  results: Map<FunctionId, Ty>;
+  params: Map<FunctionId, Ty[]>;
+  variables: Map<VariableId, Ty>;
+  exprs: Map<ExprId, Ty>;
+  literals: Map<ExprId, IntLiteral>;
+  conversions: Map<ExprId, Ty>;
+  objects: Objects;
+  enums: Enums;
+  enumMembers: Map<ExprId, EnumValue>;
+  optionals: Optionals;
+  promises: Promises;
+  channels: Channels;
+  shareds: Shareds;
+  sharedCalls: SharedCall[];
+  stringSets: StringSets;
+  unions: Unions;
+  callables: Callables;
+  constants: Map<VariableId, ExprId>;
+  workedOut: Set<VariableId>;
+  firstGiven: Set<ExprId>;
+  collections: Map<u32, boolean>;
+  borrowedResults: Set<FunctionId>;
+  movedParamPatterns: Set<u64>;
+  widened: Set<ExprId>;
+  classes: Classes;
+  outcomes: Outcomes;
+  tried: Map<ExprId, TriedPair>;
+  methodsCalled: Map<ExprId, FunctionId>;
+  staticValues: Map<ExprId, ExprId>;
+  instanceChecks: Map<ExprId, Ty>;
+  implemented: Implemented[];
+  instancesWanted: InstanceWant[];
+  classInstancesWanted: ClassInstanceWant[];
+  classPatterns: Set<StmtId>;
+  arrays: Arrays;
+  fixedArrays: FixedArrays;
+  effects: Map<ExprId, Effect>;
+  lazyTests: Map<ExprId, u32>;
+  hashes: Set<ExprId>;
+  sameKeys: Set<ExprId>;
+  keyNames: Set<VariableId>;
+  keyViews: Set<ExprId>;
+  entryNames: Set<VariableId>;
+  keyTakers: KeyTaker[];
+  interfaces: Interfaces;
+  covered: Set<ExprId>;
+  borrowsMade: Set<ExprId>;
+  pointers: Ty[];
+  atomics: Ty[];
+  copyParameters: Set<u32>;
+  externFunctions: Set<FunctionId>;
+  exportedExternFunctions: Set<FunctionId>;
+  layoutQueries: Map<ExprId, LayoutQuery>;
+  arrayMakes: Map<ExprId, ArrayMake>;
+  memCalls: Map<ExprId, MemCall>;
+  asmCalls: Map<ExprId, AsmCall>;
+  jsonCalls: Map<ExprId, JsonCall>;
+  boxedInterfaces: BoxedPair[];
+  boxedInterfaceKeys: Set<u64>;
+  dynamicInterfaceFunctions: Set<FunctionId>;
+  mainFn: FunctionId;
+  diagnostics: Diagnostic[];
+
+  constructor() {
+    this.results = new Map<FunctionId, Ty>();
+    this.params = new Map<FunctionId, Ty[]>();
+    this.variables = new Map<VariableId, Ty>();
+    this.exprs = new Map<ExprId, Ty>();
+    this.literals = new Map<ExprId, IntLiteral>();
+    this.conversions = new Map<ExprId, Ty>();
+    this.objects = new Objects();
+    this.enums = new Enums();
+    this.enumMembers = new Map<ExprId, EnumValue>();
+    this.optionals = new Optionals();
+    this.promises = new Promises();
+    this.channels = new Channels();
+    this.shareds = new Shareds();
+    this.sharedCalls = [];
+    this.stringSets = new StringSets();
+    this.unions = new Unions();
+    this.callables = new Callables();
+    this.constants = new Map<VariableId, ExprId>();
+    this.workedOut = new Set<VariableId>();
+    this.firstGiven = new Set<ExprId>();
+    this.collections = new Map<u32, boolean>();
+    this.borrowedResults = new Set<FunctionId>();
+    this.movedParamPatterns = new Set<u64>();
+    this.widened = new Set<ExprId>();
+    this.classes = new Classes();
+    this.outcomes = new Outcomes();
+    this.tried = new Map<ExprId, TriedPair>();
+    this.methodsCalled = new Map<ExprId, FunctionId>();
+    this.staticValues = new Map<ExprId, ExprId>();
+    this.instanceChecks = new Map<ExprId, Ty>();
+    this.implemented = [];
+    this.instancesWanted = [];
+    this.classInstancesWanted = [];
+    this.classPatterns = new Set<StmtId>();
+    this.arrays = new Arrays();
+    this.fixedArrays = new FixedArrays();
+    this.effects = new Map<ExprId, Effect>();
+    this.lazyTests = new Map<ExprId, u32>();
+    this.hashes = new Set<ExprId>();
+    this.sameKeys = new Set<ExprId>();
+    this.keyNames = new Set<VariableId>();
+    this.keyViews = new Set<ExprId>();
+    this.entryNames = new Set<VariableId>();
+    this.keyTakers = [];
+    this.interfaces = new Interfaces();
+    this.covered = new Set<ExprId>();
+    this.borrowsMade = new Set<ExprId>();
+    this.pointers = [];
+    this.atomics = [];
+    this.copyParameters = new Set<u32>();
+    this.externFunctions = new Set<FunctionId>();
+    this.exportedExternFunctions = new Set<FunctionId>();
+    this.layoutQueries = new Map<ExprId, LayoutQuery>();
+    this.arrayMakes = new Map<ExprId, ArrayMake>();
+    this.memCalls = new Map<ExprId, MemCall>();
+    this.asmCalls = new Map<ExprId, AsmCall>();
+    this.jsonCalls = new Map<ExprId, JsonCall>();
+    this.boxedInterfaces = [];
+    this.boxedInterfaceKeys = new Set<u64>();
+    this.dynamicInterfaceFunctions = new Set<FunctionId>();
+    this.mainFn = NO_ID;
+    this.diagnostics = [];
+  }
+
+  of(expr: ExprId): Ty {
+    const t = this.exprs.get(expr);
+    return t !== null ? t.clone() : tyError();
+  }
+
+  usedAs(expr: ExprId): Ty {
+    const c = this.conversions.get(expr);
+    return c !== null ? c.clone() : this.of(expr);
+  }
+
+  variable(v: VariableId): Ty {
+    const t = this.variables.get(v);
+    return t !== null ? t.clone() : tyError();
+  }
+
+  resultOf(fnId: FunctionId): Ty {
+    const t = this.results.get(fnId);
+    return t !== null ? t.clone() : tyError();
+  }
+
+  paramsOf(fnId: FunctionId): Ty[] {
+    const ps = this.params.get(fnId);
+    return ps !== null ? ps.clone() : [];
+  }
+
+  canBeObject(t: Ty): boolean {
+    return canBeObject(this.optionals, this.unions, this.copyParameters, t);
+  }
+
+  hasCleanup(t: Ty): boolean {
+    return hasCleanup(this.classes, this.objects, this.optionals, this.unions, t);
+  }
+
+  holdsArray(t: Ty): boolean {
+    const seen = new Set<u32>();
+    return this.holdsArraySeen(t, seen);
+  }
+
+  holdsArraySeen(t: Ty, seen: Set<u32>): boolean {
+    if (t.kind === TypeKind.Array) { return true; }
+    if (t.kind === TypeKind.FixedArray) {
+      return this.holdsArraySeen(this.fixedArrays.element(t.id), seen);
+    }
+    if (t.kind === TypeKind.Object) {
+      if (seen.has(t.id)) { return false; }
+      seen.add(t.id);
+      const fs = this.objects.fields(t.id);
+      for (let i: usize = 0; i < (fs.length as usize); i += 1) {
+        if (this.holdsArraySeen(fs[i].ty, seen)) { return true; }
+      }
+      return false;
+    }
+    if (t.kind === TypeKind.Optional) {
+      return this.holdsArraySeen(this.optionals.inner(t.id), seen);
+    }
+    if (t.kind === TypeKind.Union) {
+      const ms = this.unions.members(t.id);
+      for (let i: usize = 0; i < (ms.length as usize); i += 1) {
+        if (this.holdsArraySeen(ms[i], seen)) { return true; }
+      }
+    }
+    return false;
+  }
+
+  returnsBorrow(fnId: FunctionId): boolean {
+    return this.borrowedResults.has(fnId);
+  }
+
+  returnsPlace(fnId: FunctionId): boolean {
+    return this.returnsBorrow(fnId) && this.resultOf(fnId).kind !== TypeKind.View;
+  }
+
+  lendsOrNull(fnId: FunctionId): boolean {
+    return this.returnsPlace(fnId) && this.resultOf(fnId).kind === TypeKind.Optional;
+  }
+
+  isCopied(fnId: FunctionId): boolean {
+    if (this.dynamicInterfaceFunctions.has(fnId)) { return false; }
+    const ps = this.params.get(fnId);
+    if (ps === null) { return false; }
+    for (let i: usize = 0; i < (ps.length as usize); i += 1) {
+      if (ps[i].kind === TypeKind.Object && this.interfaces.hasMethods(ps[i].id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  formatType(tree: Tree, ty: Ty): string {
+    return this.formatTypeDepth(tree, ty, 0);
+  }
+
+  formatTypeDepth(tree: Tree, ty: Ty, depth: usize): string {
+    if (depth > 6) { return "..."; }
+    const oc = this.outcomes.of(ty);
+    if (oc !== null) {
+      return `Result<${this.formatTypeDepth(tree, oc.value, depth + 1)}, ${this.formatTypeDepth(tree, oc.error, depth + 1)}>`;
+    }
+    switch (ty.kind) {
+      case TypeKind.Number:
+      case TypeKind.Undecided: return "number";
+      case TypeKind.F32: return "f32";
+      case TypeKind.Integer: return integerName(integerFromId(ty.id));
+      case TypeKind.Boolean: return "boolean";
+      case TypeKind.String: return "string";
+      case TypeKind.StringPos: return "StringPos";
+      case TypeKind.Null: return "null";
+      case TypeKind.Void: return "void";
+      case TypeKind.Error: return "unknown";
+      case TypeKind.TaskGroup: return "TaskGroup";
+      case TypeKind.Arena: return "Arena";
+      case TypeKind.Optional:
+        return `${this.formatTypeDepth(tree, this.optionals.inner(ty.id), depth + 1)}?`;
+      case TypeKind.Array:
+        return `${this.formatTypeDepth(tree, this.arrays.element(ty.id), depth + 1)}[]`;
+      case TypeKind.FixedArray:
+        return `Array<${this.formatTypeDepth(tree, this.fixedArrays.element(ty.id), depth + 1)}, ${this.fixedArrays.length(ty.id)}>`;
+      case TypeKind.View: {
+        const inner = this.formatTypeDepth(tree, this.arrays.element(ty.id), depth + 1);
+        return viewKindFromExtra(ty.extra) === ViewKind.Writes ? `mut View<${inner}>` : `View<${inner}>`;
+      }
+      case TypeKind.Promise:
+        return `Promise<${this.formatTypeDepth(tree, this.promises.awaited(ty.id), depth + 1)}>`;
+      case TypeKind.Channel:
+        return `Channel<${this.formatTypeDepth(tree, this.channels.sent(ty.id), depth + 1)}>`;
+      case TypeKind.Shared:
+        return `Shared<${this.formatTypeDepth(tree, this.shareds.held(ty.id), depth + 1)}>`;
+      case TypeKind.Weak:
+        return `Weak<${this.formatTypeDepth(tree, this.shareds.held(ty.id), depth + 1)}>`;
+      case TypeKind.Pointer:
+        return `Pointer<${this.formatTypeDepth(tree, this.pointers[ty.id as usize].clone(), depth + 1)}>`;
+      case TypeKind.Atomic:
+        return `Atomic<${this.formatTypeDepth(tree, this.atomics[ty.id as usize].clone(), depth + 1)}>`;
+      case TypeKind.StringSet: {
+        const ms = this.stringSets.members(ty.id);
+        const parts: string[] = [];
+        for (let i: usize = 0; i < (ms.length as usize); i += 1) {
+          parts.push(`"${this.stringSets.texts[ms[i] as usize]}"`);
+        }
+        return parts.join(" | ");
+      }
+      case TypeKind.Enum:
+        return tree.text(this.enums.name(ty.id));
+      case TypeKind.Union: {
+        const ms = this.unions.members(ty.id);
+        const parts: string[] = [];
+        for (let i: usize = 0; i < (ms.length as usize); i += 1) {
+          parts.push(this.formatTypeDepth(tree, ms[i], depth + 1));
+        }
+        return parts.join(" | ");
+      }
+      case TypeKind.Function: {
+        const sig = this.callables.get(ty.id);
+        const ps: string[] = [];
+        for (let i: usize = 0; i < (sig.params.length as usize); i += 1) {
+          ps.push(this.formatTypeDepth(tree, sig.params[i], depth + 1));
+        }
+        return `(${ps.join(", ")}) => ${this.formatTypeDepth(tree, sig.result, depth + 1)}`;
+      }
+      case TypeKind.Object: {
+        const cn = this.classes.name(ty.id);
+        if (cn !== null) { return tree.text(cn); }
+        const on = this.objects.name(ty.id);
+        if (on !== null) { return tree.text(on); }
+        const fs = this.objects.fields(ty.id);
+        if (this.objects.isTuple(ty.id)) {
+          const parts: string[] = [];
+          for (let i: usize = 0; i < (fs.length as usize); i += 1) {
+            parts.push(this.formatTypeDepth(tree, fs[i].ty, depth + 1));
+          }
+          return `[${parts.join(", ")}]`;
+        }
+        const parts: string[] = [];
+        for (let i: usize = 0; i < (fs.length as usize); i += 1) {
+          parts.push(`${tree.text(fs[i].name)}: ${this.formatTypeDepth(tree, fs[i].ty, depth + 1)}`);
+        }
+        return `{ ${parts.join("; ")} }`;
+      }
+    }
+  }
+}

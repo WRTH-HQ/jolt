@@ -1,0 +1,1003 @@
+import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { decodeStringLiteral, parseNumberLiteral } from "../../syntax/literal.jt";
+import { Span, makeSpan } from "../../syntax/source.jt";
+import {
+  BinaryOp,
+  CaseNode,
+  Declarator,
+  ExprId,
+  ExprKind,
+  ItemKind,
+  ItemNode,
+  NO_ID,
+  PatternKind,
+  StmtId,
+  StmtKind,
+  Tree,
+  TypeKind as AstTypeKind,
+  UnaryOp,
+  VariableKind,
+  unaryOpFromU8,
+} from "../../syntax/tree.jt";
+import { Names } from "../names.jt";
+import { Flows } from "../flow.jt";
+import { pathVariable } from "../path.jt";
+import {
+  IntLiteral,
+  Ty,
+  TypeKind,
+  intLitEquals,
+  intLitFromU64,
+  tyEquals,
+  tyError,
+  tyVoid,
+} from "./ty.jt";
+import { EnumValueKind } from "./tables.jt";
+import {
+  Asked,
+  AskedKind,
+  Body,
+  Breakable,
+  Fact,
+  Known,
+  LoopBodyResult,
+  Shown,
+  TypeEngine,
+  TypeState,
+  becausePlain,
+  becauseWith,
+  quotedString,
+  takerConstant,
+  takerDeclaration,
+  takerPlace,
+  takerReturn,
+} from "./state.jt";
+import { forOf, isSearch } from "./collections.jt";
+import { forAwait, givenByCall, returnedByTask } from "./concurrency.jt";
+import {
+  closureChecked,
+  closureDeclared,
+  functionToKeep,
+  placeType,
+} from "./generic.jt";
+import {
+  beforeCases,
+  beforeLoop,
+  destructuredDeclaration,
+  given,
+  isHeldBy,
+  noteReturned,
+  shown,
+  shownByCase,
+} from "./narrowing.jt";
+import {
+  comparedAsItIs,
+  constructorEnds,
+  declaredType,
+  takes,
+} from "./object.jt";
+import { nullNeedsType, numbersToldBy } from "./variants.jt";
+import { condition as checkCondition, unused as checkUnused } from "./expression.jt";
+
+enum CaseValueKind {
+  Whole,
+  Fraction,
+  String,
+  Boolean,
+  Null,
+}
+
+type CaseValue = {
+  kind: CaseValueKind;
+  whole: IntLiteral;
+  fraction: number;
+  text: string;
+  boolVal: boolean;
+};
+
+type CaseEntry = {
+  value: CaseValue;
+  span: Span;
+};
+
+function caseValueWhole(w: IntLiteral): CaseValue {
+  return { kind: CaseValueKind.Whole, whole: w, fraction: 0.0, text: "", boolVal: false };
+}
+
+function caseValueOfNumber(v: number): CaseValue {
+  if (v >= -9223372036854775808.0 && v < 9223372036854775808.0) {
+    const whole = v as i64;
+    if ((whole as number) === v) {
+      if (whole < 0) {
+        const mag = whole === (-9223372036854775807 - 1) ? (9223372036854775808 as u64) : ((-whole) as u64);
+        return caseValueWhole({ neg: true, mag });
+      }
+      return caseValueWhole({ neg: false, mag: whole as u64 });
+    }
+  }
+  return { kind: CaseValueKind.Fraction, whole: intLitFromU64(0), fraction: v, text: "", boolVal: false };
+}
+
+function caseValueString(text: string): CaseValue {
+  return { kind: CaseValueKind.String, whole: intLitFromU64(0), fraction: 0.0, text, boolVal: false };
+}
+
+function caseValueBoolean(b: boolean): CaseValue {
+  return { kind: CaseValueKind.Boolean, whole: intLitFromU64(0), fraction: 0.0, text: "", boolVal: b };
+}
+
+function caseValueNull(): CaseValue {
+  return { kind: CaseValueKind.Null, whole: intLitFromU64(0), fraction: 0.0, text: "", boolVal: false };
+}
+
+function caseValueEquals(a: CaseValue, b: CaseValue): boolean {
+  if (a.kind !== b.kind) { return false; }
+  switch (a.kind) {
+    case CaseValueKind.Whole:
+      return intLitEquals(a.whole, b.whole);
+    case CaseValueKind.Fraction:
+      return a.fraction === b.fraction;
+    case CaseValueKind.String:
+      return a.text === b.text;
+    case CaseValueKind.Boolean:
+      return a.boolVal === b.boolVal;
+    case CaseValueKind.Null:
+      return true;
+  }
+}
+
+function askedTest(): Asked {
+  return { kind: AskedKind.Test, op: BinaryOp.And };
+}
+
+function knownOnEveryWay(ways: Known[]): Known? {
+  if (ways.length === 0) { return null; }
+  const out = ways[(ways.length as usize) - 1].cloneKnown();
+  for (let i: usize = 0; i + 1 < (ways.length as usize); i += 1) {
+    out.retainIn(ways[i]);
+  }
+  return out;
+}
+
+function withFacts(known: Known, facts: Fact[]): Known {
+  const out = known.cloneKnown();
+  out.extend(facts);
+  return out;
+}
+
+export function afterLoop(mut body: Body, known: Known, waysOut: Known[]): void {
+  body.known = known;
+  const every = knownOnEveryWay(waysOut);
+  if (every !== null) {
+    body.known.extendKnown(every);
+  }
+}
+
+function isTrueExpr(tree: Tree, cond: ExprId): boolean {
+  const e = tree.expr(cond);
+  return e.kind === ExprKind.Bool && e.flags !== 0;
+}
+
+function outsideLoop(mut c: TypeState, name: ErrorName, span: Span, message: string, label: string): void {
+  c.diagnostics.push(new Diagnostic(name, message, span, label));
+}
+
+function unbuiltStatement(mut c: TypeState, span: Span, word: string, what: string): boolean {
+  const wordSpan = makeSpan(span.start, span.start + (word.byteLength as u32));
+  c.unbuilt(wordSpan, what);
+  return true;
+}
+
+export function resultSourceLabel(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  result: Ty,
+): string {
+  const fnId = body.fnId;
+  const name = c.functionName(tree, names, fnId);
+  const givenTy = givenByCall(c, tree, fnId, result);
+  const desc = c.described(tree, givenTy);
+  if (tree.fnNode(fnId).hasResult) {
+    return `${name} is declared to return ${desc}`;
+  }
+  if (names.isHandler(fnId)) {
+    return `this call gives ${desc} when it works`;
+  }
+  return `this \`return\` makes the result of ${name} ${desc}`;
+}
+
+export function loopBody(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  inner: StmtId,
+): LoopBodyResult {
+  body.breakables.push(new Breakable(true));
+  const ends = stmtCheck(c, tree, names, flows, eng, body, inner);
+  const popped = body.breakables.pop();
+  return {
+    ends,
+    breakable: popped !== null ? popped : new Breakable(true),
+  };
+}
+
+export function stmtCheck(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: StmtId,
+): boolean {
+  const span = tree.stmtSpan(id);
+  const st = tree.stmt(id);
+  switch (st.kind) {
+    case StmtKind.Error:
+    case StmtKind.Empty:
+    case StmtKind.ExportList:
+      return true;
+    case StmtKind.Expr: {
+      checkUnused(c, tree, names, flows, eng, body, st.a);
+      return !names.stopsProgram(tree, st.a);
+    }
+    case StmtKind.Block: {
+      let reachesEnd = true;
+      for (let i: usize = 0; i < (st.b as usize); i += 1) {
+        const s = tree.extraIds[(st.a as usize) + i];
+        if (!stmtCheck(c, tree, names, flows, eng, body, s)) {
+          reachesEnd = false;
+        }
+      }
+      return reachesEnd;
+    }
+    case StmtKind.Item: {
+      const item = tree.itemNode(st.a);
+      localItem(c, tree, names, flows, eng, body, id, item);
+      return true;
+    }
+    case StmtKind.If: {
+      const condId = st.a;
+      const thenId = st.b;
+      const otherwiseId = st.c;
+      checkCondition(c, tree, names, flows, eng, body, condId, askedTest());
+      const sh = shown(c, tree, names, flows, eng, condId);
+      const before = body.known.cloneKnown();
+      body.known.extend(sh.whenTrue);
+      const thenEnds = stmtCheck(c, tree, names, flows, eng, body, thenId);
+      const afterThen = body.known.cloneKnown();
+      body.known = before;
+      body.known.extend(sh.whenFalse);
+      const otherwiseEnds = otherwiseId === NO_ID ? true : stmtCheck(c, tree, names, flows, eng, body, otherwiseId);
+      if (thenEnds && otherwiseEnds) {
+        body.known.retainIn(afterThen);
+      } else if (thenEnds && !otherwiseEnds) {
+        body.known = afterThen;
+      }
+      return thenEnds || otherwiseEnds;
+    }
+    case StmtKind.While: {
+      const condId = st.a;
+      const inner = st.b;
+      const known = beforeLoop(c, tree, names, flows, eng, body, [condId], inner);
+      checkCondition(c, tree, names, flows, eng, body, condId, askedTest());
+      const sh = shown(c, tree, names, flows, eng, condId);
+      const waysOut: Known[] = [];
+      if (!isTrueExpr(tree, condId)) {
+        waysOut.push(withFacts(body.known, sh.whenFalse));
+      }
+      body.known.extend(sh.whenTrue);
+      const lb = loopBody(c, tree, names, flows, eng, body, inner);
+      const left = lb.breakable.left;
+      for (let i: usize = 0; i < (lb.breakable.knownWhereLeft.length as usize); i += 1) {
+        waysOut.push(lb.breakable.knownWhereLeft[i].cloneKnown());
+      }
+      afterLoop(body, known, waysOut);
+      return left || !isTrueExpr(tree, condId);
+    }
+    case StmtKind.DoWhile: {
+      const inner = st.a;
+      const condId = st.b;
+      const known = beforeLoop(c, tree, names, flows, eng, body, [condId], inner);
+      const lb = loopBody(c, tree, names, flows, eng, body, inner);
+      const left = lb.breakable.left;
+      const waysToCond: Known[] = [];
+      for (let i: usize = 0; i < (lb.breakable.knownWhereContinued.length as usize); i += 1) {
+        waysToCond.push(lb.breakable.knownWhereContinued[i].cloneKnown());
+      }
+      if (lb.ends) {
+        waysToCond.push(body.known.cloneKnown());
+      }
+      const reached = waysToCond.length > 0;
+      const everyCond = knownOnEveryWay(waysToCond);
+      body.known = everyCond !== null ? everyCond : known.cloneKnown();
+      checkCondition(c, tree, names, flows, eng, body, condId, askedTest());
+      const waysOut: Known[] = [];
+      for (let i: usize = 0; i < (lb.breakable.knownWhereLeft.length as usize); i += 1) {
+        waysOut.push(lb.breakable.knownWhereLeft[i].cloneKnown());
+      }
+      if (reached && !isTrueExpr(tree, condId)) {
+        const sh = shown(c, tree, names, flows, eng, condId);
+        waysOut.push(withFacts(body.known, sh.whenFalse));
+      }
+      afterLoop(body, known, waysOut);
+      return left || !isTrueExpr(tree, condId);
+    }
+    case StmtKind.For: {
+      const initStmt = st.a;
+      const condId = st.b;
+      const stepId = st.c;
+      const inner = st.d;
+      if (initStmt !== NO_ID) {
+        stmtCheck(c, tree, names, flows, eng, body, initStmt);
+      }
+      const parts: ExprId[] = [];
+      if (condId !== NO_ID) { parts.push(condId); }
+      if (stepId !== NO_ID) { parts.push(stepId); }
+      const known = beforeLoop(c, tree, names, flows, eng, body, parts, inner);
+      let sh = new Shown();
+      if (condId !== NO_ID) {
+        checkCondition(c, tree, names, flows, eng, body, condId, askedTest());
+        sh = shown(c, tree, names, flows, eng, condId);
+      }
+      const endsByCond = condId !== NO_ID && !isTrueExpr(tree, condId);
+      const waysOut: Known[] = [];
+      if (endsByCond) {
+        waysOut.push(withFacts(body.known, sh.whenFalse));
+      }
+      body.known.extend(sh.whenTrue);
+      const lb = loopBody(c, tree, names, flows, eng, body, inner);
+      const left = lb.breakable.left;
+      for (let i: usize = 0; i < (lb.breakable.knownWhereLeft.length as usize); i += 1) {
+        waysOut.push(lb.breakable.knownWhereLeft[i].cloneKnown());
+      }
+      body.known = known.cloneKnown();
+      if (stepId !== NO_ID) {
+        checkUnused(c, tree, names, flows, eng, body, stepId);
+      }
+      afterLoop(body, known, waysOut);
+      return left || endsByCond;
+    }
+    case StmtKind.Return: {
+      returnedStmt(c, tree, names, flows, eng, body, span, st.a !== NO_ID, st.a);
+      return false;
+    }
+    case StmtKind.Break: {
+      const known = body.known.cloneKnown();
+      const len = body.breakables.length as usize;
+      if (len > 0) {
+        body.breakables[len - 1].left = true;
+        body.breakables[len - 1].knownWhereLeft.push(known);
+      } else {
+        outsideLoop(
+          c,
+          ErrorName.BreakOutsideLoop,
+          span,
+          "`break` is used outside a loop or a `switch`",
+          "there is no loop or `switch` around this",
+        );
+      }
+      return false;
+    }
+    case StmtKind.Continue: {
+      const known = body.known.cloneKnown();
+      let found = false;
+      let idx = body.breakables.length as usize;
+      while (idx > 0) {
+        idx -= 1;
+        if (body.breakables[idx].isLoop) {
+          body.breakables[idx].knownWhereContinued.push(known);
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        outsideLoop(
+          c,
+          ErrorName.ContinueOutsideLoop,
+          span,
+          "`continue` is used outside a loop",
+          "there is no loop around this",
+        );
+      }
+      return false;
+    }
+    case StmtKind.Unsafe: {
+      const was = body.inUnsafe;
+      body.inUnsafe = true;
+      let reachesEnd = true;
+      for (let i: usize = 0; i < (st.b as usize); i += 1) {
+        const s = tree.extraIds[(st.a as usize) + i];
+        if (!stmtCheck(c, tree, names, flows, eng, body, s)) {
+          reachesEnd = false;
+        }
+      }
+      body.inUnsafe = was;
+      return reachesEnd;
+    }
+    case StmtKind.ForOf: {
+      const isAwait = (st.flags & 2) !== 0;
+      if (!isAwait) {
+        return forOf(c, tree, names, flows, eng, body, st.a, st.b, st.c);
+      }
+      return forAwait(c, tree, names, flows, eng, body, id, st.a, st.b, st.c);
+    }
+    case StmtKind.Switch: {
+      const cases: CaseNode[] = [];
+      for (let i: usize = 0; i < (st.c as usize); i += 1) {
+        cases.push(tree.extraCases[(st.b as usize) + i].clone());
+      }
+      return switchStmt(c, tree, names, flows, eng, body, st.a, cases);
+    }
+    case StmtKind.Import:
+      return unbuiltStatement(c, span, "import", "imports");
+  }
+}
+
+function switchStmt(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  subject: ExprId,
+  cases: CaseNode[],
+): boolean {
+  const subjectSpan = tree.exprSpan(subject);
+  const subjectTy = eng.value(c, tree, names, flows, body, subject);
+  const tests: ExprId[] = [];
+  for (let i: usize = 0; i < (cases.length as usize); i += 1) {
+    if (cases[i].test !== NO_ID) {
+      tests.push(cases[i].test);
+    }
+  }
+  comparedAsItIs(c, tree, names, flows, eng, subject, tests);
+  const fromTop = beforeCases(c, tree, names, flows, eng, body, tests);
+  body.breakables.push(new Breakable(false));
+  const values: CaseEntry[] = [];
+  let hasDefault = false;
+  let defaultSpan = makeSpan(0, 0);
+
+  const noCase: Fact[] = [];
+  for (let i: usize = 0; i < (tests.length as usize); i += 1) {
+    const sh = shownByCase(c, tree, names, flows, eng, subject, tests[i], tests);
+    for (let j: usize = 0; j < (sh.whenFalse.length as usize); j += 1) {
+      noCase.push(sh.whenFalse[j].clone());
+    }
+  }
+
+  let runsOffEnd = false;
+  for (let i: usize = 0; i < (cases.length as usize); i += 1) {
+    const cs = cases[i];
+    let caseShown: Fact[] = [];
+    const afterPrev = body.known.cloneKnown();
+    body.known = fromTop.cloneKnown();
+    if (cs.test !== NO_ID) {
+      const fits = eng.expect(
+        c,
+        tree,
+        names,
+        flows,
+        body,
+        cs.test,
+        subjectTy,
+        becauseWith(subjectSpan.clone(), "the `switch` is on ", ""),
+      );
+      if (fits) {
+        checkCaseIsNew(c, tree, cs.test, values);
+      }
+      if (!runsOffEnd) {
+        const sh = shownByCase(c, tree, names, flows, eng, subject, cs.test, tests);
+        caseShown = sh.whenTrue.clone();
+      }
+    } else {
+      if (hasDefault) {
+        secondDefault(c, cs.span.clone(), defaultSpan.clone());
+      }
+      hasDefault = true;
+      defaultSpan = cs.span.clone();
+      if (!runsOffEnd) {
+        caseShown = noCase.clone();
+      }
+    }
+    if (runsOffEnd) {
+      body.known.retainIn(afterPrev);
+    }
+    body.known.extend(caseShown);
+    runsOffEnd = true;
+    for (let j: usize = 0; j < (cs.body.len as usize); j += 1) {
+      const s = tree.extraIds[(cs.body.start as usize) + j];
+      if (!stmtCheck(c, tree, names, flows, eng, body, s)) {
+        runsOffEnd = false;
+      }
+    }
+  }
+
+  const atEnd = body.known.cloneKnown();
+  body.known = fromTop;
+  const popped = body.breakables.pop();
+  const sw = popped !== null ? popped : new Breakable(false);
+  const covered = hasDefault || coversEveryValue(c, tree, names, flows, eng, body, subject, subjectTy, values);
+  if (covered && !hasDefault) {
+    c.covered.add(subject);
+  }
+  const waysOut: Known[] = [];
+  for (let i: usize = 0; i < (sw.knownWhereLeft.length as usize); i += 1) {
+    waysOut.push(sw.knownWhereLeft[i].cloneKnown());
+  }
+  if (runsOffEnd && cases.length > 0) {
+    waysOut.push(atEnd);
+  }
+  if (!covered) {
+    waysOut.push(withFacts(body.known, noCase));
+  }
+  const every = knownOnEveryWay(waysOut);
+  if (every !== null) {
+    body.known = every;
+  }
+  return sw.left || runsOffEnd || cases.length === 0 || !covered;
+}
+
+function hasCaseValue(values: CaseEntry[], target: CaseValue): boolean {
+  for (let i: usize = 0; i < (values.length as usize); i += 1) {
+    if (caseValueEquals(values[i].value, target)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function coversEveryValue(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  body: Body,
+  subject: ExprId,
+  tyIn: Ty,
+  values: CaseEntry[],
+): boolean {
+  const ty = c.resolve(tyIn);
+  const inner = c.withoutNull(ty);
+  const hasNull = tyEquals(inner, ty) || hasCaseValue(values, caseValueNull());
+  let label = `this is ${c.described(tree, ty)}`;
+  const missing: string[] = [];
+
+  const nt = numbersToldBy(c, tree, names, flows, eng, body, subject);
+  if (inner.kind === TypeKind.StringSet) {
+    const members = c.stringSets.members(inner.id);
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const text = c.stringSets.texts[members[i] as usize].clone();
+      if (!hasCaseValue(values, caseValueString(text.clone()))) {
+        missing.push(`\`${quotedString(text)}\``);
+      }
+    }
+  } else if (inner.kind === TypeKind.Boolean) {
+    return hasNull && hasCaseValue(values, caseValueBoolean(true)) && hasCaseValue(values, caseValueBoolean(false));
+  } else if (inner.kind === TypeKind.Enum) {
+    const members = c.enums.members(inner.id);
+    const ofText = tree.text(c.enums.name(inner.id));
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const m = members[i];
+      let cv = caseValueNull();
+      if (m.value.kind === EnumValueKind.Number) {
+        cv = caseValueOfNumber(m.value.numVal);
+      } else if (m.value.kind === EnumValueKind.Whole) {
+        cv = caseValueWhole(m.value.wholeVal.clone());
+      } else {
+        cv = caseValueString(c.stringSets.texts[m.value.strVal as usize].clone());
+      }
+      if (!hasCaseValue(values, cv)) {
+        missing.push(`\`${ofText}.${tree.text(m.name)}\``);
+      }
+    }
+  } else if (nt !== null) {
+    label = `this tells the objects of ${c.described(tree, nt.unionTy)} apart`;
+    for (let i: usize = 0; i < (nt.numbers.length as usize); i += 1) {
+      const num = nt.numbers[i];
+      if (!hasCaseValue(values, caseValueWhole(intLitFromU64(num as u64)))) {
+        missing.push(`\`${num}\``);
+      }
+    }
+  } else {
+    return false;
+  }
+
+  if (!hasNull) {
+    missing.push("`null`");
+  }
+  if (missing.length === 0) {
+    return true;
+  }
+  let listed = "";
+  if (missing.length === 1) {
+    listed = missing[0].clone();
+  } else {
+    let head = "";
+    for (let i: usize = 0; i + 1 < (missing.length as usize); i += 1) {
+      if (i > 0) { head += ", "; }
+      head += missing[i];
+    }
+    listed = `${head} and ${missing[(missing.length as usize) - 1]}`;
+  }
+  const d = new Diagnostic(
+    ErrorName.MissingCase,
+    `this \`switch\` has no case for ${listed}`,
+    tree.exprSpan(subject),
+    label,
+  );
+  d.setHelp("add a `case` for each, or a `default` for the rest");
+  c.diagnostics.push(d);
+  return true;
+}
+
+function checkCaseIsNew(
+  mut c: TypeState,
+  tree: Tree,
+  test: ExprId,
+  mut values: CaseEntry[],
+): void {
+  const value = caseValueOf(c, tree, test);
+  if (value === null) { return; }
+  const span = tree.exprSpan(test);
+  for (let i: usize = 0; i < (values.length as usize); i += 1) {
+    if (caseValueEquals(values[i].value, value)) {
+      const d = new Diagnostic(
+        ErrorName.DuplicateCase,
+        "this `case` holds the value of an earlier one",
+        span,
+        "this case can never run",
+      );
+      d.addSecondary(values[i].span.clone(), "the first case with this value");
+      c.diagnostics.push(d);
+      return;
+    }
+  }
+  values.push({ value, span });
+}
+
+function caseValueOf(c: TypeState, tree: Tree, test: ExprId): CaseValue? {
+  const lit = c.literals.get(test);
+  if (lit !== null) {
+    return caseValueWhole(lit.clone());
+  }
+  const em = c.enumMembers.get(test);
+  if (em !== null) {
+    if (em.kind === EnumValueKind.Number) {
+      return caseValueOfNumber(em.numVal);
+    }
+    if (em.kind === EnumValueKind.Whole) {
+      return caseValueWhole(em.wholeVal.clone());
+    }
+    return caseValueString(c.stringSets.texts[em.strVal as usize].clone());
+  }
+  let negative = false;
+  let written = test;
+  const te = tree.expr(test);
+  if (te.kind === ExprKind.Unary && unaryOpFromU8(te.op) === UnaryOp.Negate) {
+    negative = true;
+    written = te.a;
+  }
+  const we = tree.expr(written);
+  if (we.kind === ExprKind.Number) {
+    const v = parseNumberLiteral(tree.text(we.a));
+    return caseValueOfNumber(negative ? -v : v);
+  }
+  if (we.kind === ExprKind.String && !negative) {
+    const decoded = decodeStringLiteral(tree.text(we.a));
+    if (decoded.ok) {
+      return caseValueString(decoded.value);
+    }
+    return null;
+  }
+  if (we.kind === ExprKind.Bool && !negative) {
+    return caseValueBoolean(we.flags !== 0);
+  }
+  if (we.kind === ExprKind.Null && !negative) {
+    return caseValueNull();
+  }
+  return null;
+}
+
+function secondDefault(mut c: TypeState, span: Span, first: Span): void {
+  const d = new Diagnostic(
+    ErrorName.DuplicateCase,
+    "this `switch` has a second `default`",
+    span,
+    "a `switch` has one `default`",
+  );
+  d.addSecondary(first, "the first `default`");
+  c.diagnostics.push(d);
+}
+
+function localItem(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  stmt: StmtId,
+  item: ItemNode,
+): void {
+  if (item.attributes.len > 0) {
+    const attr = tree.extraAttrs[item.attributes.start as usize];
+    c.unbuilt(attr.name.span.clone(), "attributes");
+    return;
+  }
+  if (item.kind === ItemKind.Variable) {
+    const vk = item.flags === (VariableKind.Const as u8) ? VariableKind.Const : VariableKind.Let;
+    for (let i: usize = 0; i < (item.b as usize); i += 1) {
+      const decl = tree.extraDeclarators[(item.a as usize) + i].clone();
+      checkDeclaratorNode(c, tree, names, flows, eng, body, vk, decl);
+    }
+    return;
+  }
+  if (item.kind === ItemKind.Function) {
+    closureChecked(c, tree, names, flows, eng, body, item.a);
+    return;
+  }
+  if (item.kind === ItemKind.TypeAlias || item.kind === ItemKind.Interface) {
+    declaredType(c, tree, names, flows, eng, stmt, item.name.span.clone());
+    return;
+  }
+  c.unbuiltItem(tree, item);
+}
+
+export function checkDeclarator(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  isConst: boolean,
+  declIdx: usize,
+): void {
+  const vk = isConst ? VariableKind.Const : VariableKind.Let;
+  const decl = tree.extraDeclarators[declIdx].clone();
+  checkDeclaratorNode(c, tree, names, flows, eng, body, vk, decl);
+}
+
+export function checkDeclaratorNode(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  kind: VariableKind,
+  declarator: Declarator,
+): void {
+  if (closureDeclared(c, tree, names, flows, eng, body, declarator)) {
+    return;
+  }
+  const span = tree.patternSpan(declarator.pattern);
+  const pat = tree.pattern(declarator.pattern);
+  if (pat.kind !== PatternKind.Name) {
+    destructuredDeclaration(c, tree, names, flows, eng, body, kind, declarator);
+    return;
+  }
+  const nameText = tree.text(tree.extraNames[pat.a as usize].symbol);
+  const hasInit = declarator.init !== NO_ID;
+  const picks = hasInit && c.picked(tree, declarator.init) !== null;
+  const binding = names.binding(declarator.pattern);
+  let taker = takerDeclaration();
+  if (binding !== null && picks && body.hasFunction) {
+    taker = takerPlace();
+  } else if (binding !== null && kind === VariableKind.Const && body.hasFunction) {
+    taker = takerConstant(binding);
+  } else if (body.hasFunction) {
+    taker = takerPlace();
+  }
+
+  let hasWritten = false;
+  let writtenTy = tyError();
+  let writtenSpan = makeSpan(0, 0);
+  if (declarator.ty !== NO_ID) {
+    const typeSpan = tree.typeSpan(declarator.ty);
+    const isName = tree.ty(declarator.ty).kind === AstTypeKind.Name;
+    c.viewAllowed = kind === VariableKind.Const && isName;
+    const found = placeType(c, tree, names, flows, eng, declarator.ty);
+    c.viewAllowed = false;
+    hasWritten = true;
+    writtenTy = found.kind === TypeKind.Void ? c.noValueType(typeSpan.clone()) : found;
+    writtenSpan = typeSpan;
+  }
+
+  if (binding !== null && hasInit && isSearch(tree, declarator.init)) {
+    c.searched.add(binding);
+  }
+  if (hasInit) {
+    const initKind = tree.expr(declarator.init).kind;
+    if (initKind === ExprKind.Array || initKind === ExprKind.Call) {
+      c.promiseArraysUsed.add(declarator.init);
+    }
+    if (kind === VariableKind.Const && initKind === ExprKind.New) {
+      c.taskGroupsUsed.add(declarator.init);
+    }
+  }
+
+  let ty = tyError();
+  if (hasWritten && hasInit) {
+    const fits = eng.expect(
+      c,
+      tree,
+      names,
+      flows,
+      body,
+      declarator.init,
+      writtenTy,
+      becauseWith(writtenSpan, `\`${nameText}\` is declared as `, ""),
+    );
+    if (fits) {
+      takes(c, tree, names, flows, eng, declarator.init, writtenTy, taker);
+    }
+    ty = writtenTy;
+  } else if (!hasWritten && hasInit) {
+    const found = eng.value(c, tree, names, flows, body, declarator.init);
+    takes(c, tree, names, flows, eng, declarator.init, found, taker);
+    const r = c.resolve(found);
+    if (r.kind === TypeKind.Undecided) {
+      c.decisions.markForVariable(r.id);
+      ty = found;
+    } else if (r.kind === TypeKind.Null) {
+      ty = nullNeedsType(c, span, nameText);
+    } else {
+      ty = found;
+    }
+  } else if (!hasInit && kind === VariableKind.Const) {
+    const help = body.hasFunction
+      ? `write \`const ${nameText} = ...\`, or declare it with \`let\``
+      : `write \`const ${nameText} = ...\``;
+    const d = new Diagnostic(
+      ErrorName.ConstWithoutValue,
+      `the constant \`${nameText}\` has no value`,
+      span,
+      "a `const` is given its value where it is declared",
+    );
+    d.setHelp(help);
+    c.diagnostics.push(d);
+    ty = tyError();
+  } else if (hasWritten && !hasInit) {
+    c.cleanupNotKeptIn(
+      span,
+      writtenTy,
+      "a variable for an object with a cleanup that is declared with no value",
+    );
+    if (binding !== null) {
+      c.unset.add(binding);
+    }
+    ty = writtenTy;
+  } else {
+    const d = new Diagnostic(
+      ErrorName.VariableNeedsType,
+      `\`${nameText}\` has no type and no value`,
+      span,
+      "nothing says what this variable holds",
+    );
+    d.setHelp(`write its type, as in \`let ${nameText}: number\`, or give it a value`);
+    c.diagnostics.push(d);
+    ty = tyError();
+  }
+
+  if (binding !== null) {
+    c.variables.set(binding, ty.clone());
+    if (hasInit) {
+      given(c, flows, body, pathVariable(binding), ty, declarator.init);
+    }
+  }
+}
+
+export function returnedValue(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  value: ExprId,
+): void {
+  returnedStmt(c, tree, names, flows, eng, body, tree.exprSpan(value), true, value);
+}
+
+function returnedStmt(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  hasValue: boolean,
+  value: ExprId,
+): void {
+  constructorEnds(c, tree, names, body, span.clone());
+  const fnId = body.fnId;
+  const name = c.functionName(tree, names, fnId);
+  const hasSource = body.hasResultSource && body.hasResult;
+  const sourceSpan = body.resultSource.clone();
+  const sourceLabel = hasSource ? resultSourceLabel(c, tree, names, body, body.result) : "";
+
+  if (!body.hasResult && hasValue) {
+    const keptFn = functionToKeep(c, tree, names, flows, eng, body, value, false, tyError());
+    const found = keptFn !== null ? keptFn : eng.expr(c, tree, names, flows, body, value);
+    const ty = returnedByTask(c, tree, names, fnId, value, found);
+    takes(c, tree, names, flows, eng, value, ty, takerReturn());
+    noteReturned(c, tree, names, flows, eng, body, value, ty);
+    body.hasResult = true;
+    body.result = ty;
+    body.hasResultSource = true;
+    body.resultSource = tree.exprSpan(value);
+    return;
+  }
+  if (!body.hasResult && !hasValue) {
+    body.hasResult = true;
+    body.result = tyVoid();
+    body.hasResultSource = true;
+    body.resultSource = span;
+    return;
+  }
+  const expected = body.result.clone();
+  if (expected.kind === TypeKind.Void && hasValue) {
+    const foundRaw = eng.expr(c, tree, names, flows, body, value);
+    if (foundRaw.kind === TypeKind.Void || foundRaw.kind === TypeKind.Error) {
+      return;
+    }
+    const found = c.resolve(foundRaw);
+    const desc = c.described(tree, found);
+    const d = new Diagnostic(
+      ErrorName.TypeMismatch,
+      `${name} returns nothing, and this \`return\` gives ${desc}`,
+      tree.exprSpan(value),
+      `this is ${desc}`,
+    );
+    if (hasSource) {
+      d.addSecondary(sourceSpan, sourceLabel);
+    }
+    c.diagnostics.push(d);
+    return;
+  }
+  if (hasValue && isHeldBy(c, tree, names, fnId, value, expected)) {
+    const found = eng.expr(c, tree, names, flows, body, value);
+    c.conversions.set(value, expected.clone());
+    takes(c, tree, names, flows, eng, value, found, takerReturn());
+    noteReturned(c, tree, names, flows, eng, body, value, expected);
+    return;
+  }
+  if (hasValue) {
+    const because = hasSource
+      ? becausePlain(sourceSpan, sourceLabel)
+      : becauseWith(span, `${name} returns `, "");
+    const keptFn = functionToKeep(c, tree, names, flows, eng, body, value, true, expected);
+    const fits = keptFn !== null
+      ? eng.expectFound(c, tree, names, flows, value, keptFn, expected, because)
+      : eng.expect(c, tree, names, flows, body, value, expected, because);
+    if (fits) {
+      takes(c, tree, names, flows, eng, value, expected, takerReturn());
+      noteReturned(c, tree, names, flows, eng, body, value, expected);
+    }
+    return;
+  }
+  if (expected.kind === TypeKind.Void || expected.kind === TypeKind.Error) {
+    return;
+  }
+  const givenTy = givenByCall(c, tree, fnId, expected);
+  const d = new Diagnostic(
+    ErrorName.MissingReturn,
+    `${name} returns ${c.described(tree, givenTy)}, and this \`return\` gives no value`,
+    span,
+    "a value is needed here",
+  );
+  if (hasSource) {
+    d.addSecondary(sourceSpan, sourceLabel);
+  }
+  c.diagnostics.push(d);
+}

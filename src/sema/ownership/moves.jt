@@ -1,0 +1,1213 @@
+import { Diagnostic, Edit, ErrorName, cloneDiagnostic } from "../../syntax/diagnostic.jt";
+import { Span, makeSpan } from "../../syntax/source.jt";
+import { ExprId, ExprKind, FunctionId, NO_ID, Tree } from "../../syntax/tree.jt";
+import { Names, VariableId } from "../names.jt";
+import { Path, pathOverlaps, pathText, pathVariable } from "../path.jt";
+import { Flow, StepKind, TakerKind, ToKind } from "../flowGraph.jt";
+import { ByKind, ClosureUse, ClosureUseKind, Done, Flows, doneLabel } from "../flow.jt";
+import { Types } from "../types/tables.jt";
+import { Bits } from "./bits.jt";
+import { Modes, SecondNameKind, hasConstant } from "./modes.jt";
+import { PromiseMoves, promisesNotUsed, stepKey } from "./promises.jt";
+
+// concurrency #A
+const NOT_AWAITED: string = "no `await` stands before this call, so its task keeps what it is passed";
+const NOT_AWAITED_SPAWN: string =
+  "no `await` stands before this call, so its task keeps what the function uses";
+
+function spanEquals(a: Span, b: Span): boolean {
+  return a.start === b.start && a.end === b.end;
+}
+
+function joinList(list: string[]): string {
+  const len = list.length as usize;
+  if (len === 0) {
+    return "";
+  }
+  if (len === 1) {
+    return list[0].clone();
+  }
+  let out = list[0].clone();
+  for (let i: usize = 1; i + 1 < len; i += 1) {
+    out += `, ${list[i]}`;
+  }
+  out += ` and ${list[len - 1]}`;
+  return out;
+}
+
+enum IntoKind {
+  Place,
+  Name,
+  Object,
+  Array,
+  Caller,
+  Function,
+  Closure,
+  Task,
+  Await,
+}
+
+type MoveInto = {
+  kind: IntoKind;
+  place: Path;
+  variable: VariableId;
+  movedOn: Span;
+  fnId: FunctionId;
+  kept: Done;
+  started: ExprId;
+};
+
+function defaultDone(): Done {
+  return { at: makeSpan(0, 0), by: ByKind.Code, expr: NO_ID };
+}
+
+function intoSimple(kind: IntoKind): MoveInto {
+  return {
+    kind,
+    place: pathVariable(0),
+    variable: 0,
+    movedOn: makeSpan(0, 0),
+    fnId: 0,
+    kept: defaultDone(),
+    started: NO_ID,
+  };
+}
+
+function intoPlace(place: Path): MoveInto {
+  return {
+    kind: IntoKind.Place,
+    place,
+    variable: 0,
+    movedOn: makeSpan(0, 0),
+    fnId: 0,
+    kept: defaultDone(),
+    started: NO_ID,
+  };
+}
+
+function intoName(variable: VariableId, movedOn: Span): MoveInto {
+  return {
+    kind: IntoKind.Name,
+    place: pathVariable(0),
+    variable,
+    movedOn,
+    fnId: 0,
+    kept: defaultDone(),
+    started: NO_ID,
+  };
+}
+
+function intoFunction(fnId: FunctionId, kept: Done): MoveInto {
+  return {
+    kind: IntoKind.Function,
+    place: pathVariable(0),
+    variable: 0,
+    movedOn: makeSpan(0, 0),
+    fnId,
+    kept,
+    started: NO_ID,
+  };
+}
+
+function intoClosure(fnId: FunctionId): MoveInto {
+  return {
+    kind: IntoKind.Closure,
+    place: pathVariable(0),
+    variable: 0,
+    movedOn: makeSpan(0, 0),
+    fnId,
+    kept: defaultDone(),
+    started: NO_ID,
+  };
+}
+
+function intoTask(started: ExprId): MoveInto {
+  return {
+    kind: IntoKind.Task,
+    place: pathVariable(0),
+    variable: 0,
+    movedOn: makeSpan(0, 0),
+    fnId: 0,
+    kept: defaultDone(),
+    started,
+  };
+}
+
+type Site = {
+  block: usize;
+  step: usize;
+  path: Path;
+  at: ExprId;
+  into: MoveInto;
+};
+
+function isCallThatStartsTask(site: Site): boolean {
+  return site.into.kind === IntoKind.Task && site.into.started === site.at;
+}
+
+type MoveRange = {
+  place: usize;
+  start: usize;
+  end: usize;
+};
+
+type UseInfo = {
+  at: Span;
+  surely: boolean;
+  comesRound: boolean;
+  hasBy: boolean;
+  by: ClosureUse;
+  given: boolean;
+};
+
+type MovedHit = {
+  site: usize;
+  surely: boolean;
+};
+
+type CopyFix = {
+  hasClosure: boolean;
+  closure: string;
+  edits: Edit[];
+};
+
+type BorrowedMoveEntry = {
+  result: VariableId;
+  siteIdx: usize;
+};
+
+type WalkFrame = {
+  block: usize;
+  tried: usize;
+};
+
+// ownership #3
+function keptAndReturned(
+  tree: Tree,
+  names: Names,
+  fnId: FunctionId,
+  kept: Done,
+  returned: Span,
+): Diagnostic {
+  const fnName = names.functionName(tree, fnId);
+  const message = `${fnName} returns a part of what it is passed, and keeps that object as well`;
+  const d = new Diagnostic(
+    ErrorName.MovedOutOfBorrow,
+    message,
+    kept.at.clone(),
+    doneLabel(kept, fnName, "keeps"),
+  );
+  d.addSecondary(returned, "returned here as a borrow: the caller still owns it");
+  d.setHelp(
+    "keep a copy with `clone`, or write `own` before the parameter and return an object the caller is to own",
+  );
+  return d;
+}
+
+function movedByEachRun(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  modes: Modes,
+  path: Path,
+  passed: ExprId,
+  fnId: FunctionId,
+  taker: FunctionId,
+  again: ExprId,
+  kept: Done,
+): Diagnostic {
+  const name = pathText(path, tree, names);
+  const fnName = names.functionName(tree, fnId);
+  const takerName = names.functionName(tree, taker);
+  const d = new Diagnostic(
+    ErrorName.UsedAfterMove,
+    `${fnName} keeps \`${name}\`, so it can run once, and ${takerName} can call it more than once`,
+    tree.exprSpan(passed),
+    "passed here",
+  );
+  d.addSecondary(kept.at.clone(), doneLabel(kept, fnName, "keeps"));
+  d.addSecondary(tree.exprSpan(again), `${takerName} can call it again here`);
+  if (kept.by === ByKind.Code && kept.expr !== NO_ID) {
+    const edits = modes.copied(tree, types, kept.expr);
+    if (edits !== null) {
+      d.setFix(`to keep \`${name}\`, have ${fnName} keep a copy of it`, edits);
+    }
+  }
+  return d;
+}
+
+function computeRanks(flow: Flow): usize[] {
+  const count = flow.blocks.length as usize;
+  const ranks: usize[] = [];
+  const seen: boolean[] = [];
+  for (let i: usize = 0; i < count; i += 1) {
+    ranks.push(0xffff_ffff);
+    seen.push(false);
+  }
+  if (count === 0) {
+    return ranks;
+  }
+  const finished: usize[] = [];
+  const walk: WalkFrame[] = [{ block: 0, tried: 0 }];
+  seen[0] = true;
+  while (walk.length > 0) {
+    const frame = walk.pop();
+    if (frame === null) {
+      break;
+    }
+    const nexts = flow.blocks[frame.block].next;
+    if (frame.tried >= (nexts.length as usize)) {
+      finished.push(frame.block);
+      continue;
+    }
+    const nxt = nexts[frame.tried];
+    walk.push({ block: frame.block, tried: frame.tried + 1 });
+    if (!seen[nxt]) {
+      seen[nxt] = true;
+      walk.push({ block: nxt, tried: 0 });
+    }
+  }
+  const fLen = finished.length as usize;
+  for (let i: usize = 0; i < fLen; i += 1) {
+    ranks[finished[fLen - 1 - i]] = i;
+  }
+  return ranks;
+}
+
+class RankQueue {
+  heap: usize[];
+  inQueue: boolean[];
+
+  constructor(blockCount: usize) {
+    this.heap = [];
+    this.inQueue = [];
+    for (let i: usize = 0; i < blockCount; i += 1) {
+      this.inQueue.push(false);
+    }
+  }
+
+  less(ranks: usize[], a: usize, b: usize): boolean {
+    if (ranks[a] !== ranks[b]) {
+      return ranks[a] < ranks[b];
+    }
+    return a < b;
+  }
+
+  push(ranks: usize[], block: usize): void {
+    if (this.inQueue[block]) {
+      return;
+    }
+    this.inQueue[block] = true;
+    let idx = this.heap.length as usize;
+    this.heap.push(block);
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (this.less(ranks, this.heap[idx], this.heap[parent])) {
+        const tmp = this.heap[parent];
+        this.heap[parent] = this.heap[idx];
+        this.heap[idx] = tmp;
+        idx = parent;
+      } else {
+        break;
+      }
+    }
+  }
+
+  pop(ranks: usize[]): usize? {
+    const len = this.heap.length as usize;
+    if (len === 0) {
+      return null;
+    }
+    const top = this.heap[0];
+    this.inQueue[top] = false;
+    const last = this.heap.pop();
+    if (last === null || this.heap.length === 0) {
+      return top;
+    }
+    this.heap[0] = last;
+    const n = this.heap.length as usize;
+    let idx: usize = 0;
+    while (true) {
+      const left = (idx << 1) + 1;
+      const right = left + 1;
+      let best = idx;
+      if (left < n && this.less(ranks, this.heap[left], this.heap[best])) {
+        best = left;
+      }
+      if (right < n && this.less(ranks, this.heap[right], this.heap[best])) {
+        best = right;
+      }
+      if (best === idx) {
+        break;
+      }
+      const tmp = this.heap[idx];
+      this.heap[idx] = this.heap[best];
+      this.heap[best] = tmp;
+      idx = best;
+    }
+    return top;
+  }
+}
+
+class MoveTracker {
+  sites: Site[];
+  siteOf: Map<u64, usize>;
+  movesOf: Map<VariableId, MoveRange>;
+  movesOfKeys: VariableId[];
+  callOf: Map<ExprId, usize>;
+  outOfBorrow: Site[];
+  notBuilt: Diagnostic[];
+  runAgain: Diagnostic[];
+
+  constructor() {
+    this.sites = [];
+    this.siteOf = new Map<u64, usize>();
+    this.movesOf = new Map<VariableId, MoveRange>();
+    this.movesOfKeys = [];
+    this.callOf = new Map<ExprId, usize>();
+    this.outOfBorrow = [];
+    this.notBuilt = [];
+    this.runAgain = [];
+  }
+
+  init(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    fnId: FunctionId,
+    flow: Flow,
+  ): void {
+    const rawSites: Site[] = [];
+    for (let block: usize = 0; block < (flow.blocks.length as usize); block += 1) {
+      const steps = flow.blocks[block].steps;
+      for (let index: usize = 0; index < (steps.length as usize); index += 1) {
+        const s = steps[index];
+        let hasSite = false;
+        let sitePath = pathVariable(0);
+        let siteAt: ExprId = NO_ID;
+        let siteInto = intoSimple(IntoKind.Object);
+
+        if (s.kind === StepKind.Take) {
+          if (
+            !modes.passesObject(types, flows, s.path, s.at) &&
+            !modes.takenWithFunction(flows, s.path.root, s.at, s.taker)
+          ) {
+            continue;
+          }
+          if (
+            s.taker.kind === TakerKind.Return &&
+            modes.returnsBorrowOf(tree, types, flows, fnId, s.path.clone())
+          ) {
+            const kept = modes.keptParameterOf(types, flows, fnId, s.path.clone());
+            if (kept !== null) {
+              this.notBuilt.push(
+                keptAndReturned(tree, names, fnId, kept, tree.exprSpan(s.at)),
+              );
+            }
+            continue;
+          }
+          hasSite = true;
+          sitePath = s.path.clone();
+          siteAt = s.at;
+          if (s.taker.kind === TakerKind.Place) {
+            siteInto = intoPlace(s.taker.path.clone());
+          } else if (s.taker.kind === TakerKind.Object || s.taker.kind === TakerKind.Result) {
+            siteInto = intoSimple(IntoKind.Object);
+          } else if (s.taker.kind === TakerKind.Array) {
+            siteInto = intoSimple(IntoKind.Array);
+          } else if (s.taker.kind === TakerKind.Return) {
+            siteInto = intoSimple(IntoKind.Caller);
+          } else if (s.taker.kind === TakerKind.Closure) {
+            siteInto = intoClosure(s.taker.id);
+          } else if (s.taker.kind === TakerKind.Task) {
+            siteInto = intoTask(s.taker.id);
+          } else {
+            siteInto = intoSimple(IntoKind.Await);
+          }
+        } else if (s.kind === StepKind.Named && s.at !== NO_ID) {
+          if (modes.secondName(types, flows, s.variable).kind !== SecondNameKind.Owner) {
+            continue;
+          }
+          if (modes.isView(types, s.variable)) {
+            continue;
+          }
+          const movedOn = modes.movedOn(s.variable);
+          if (movedOn === null) {
+            continue;
+          }
+          hasSite = true;
+          sitePath = s.path.clone();
+          siteAt = s.at;
+          siteInto = intoName(s.variable, movedOn);
+        } else if (s.kind === StepKind.Pass) {
+          if (!modes.passesObject(types, flows, s.path, s.at)) {
+            continue;
+          }
+          if (s.to.kind !== ToKind.Parameter) {
+            continue;
+          }
+          const kept = modes.keptBy(flows, s.to);
+          if (kept === null) {
+            continue;
+          }
+          if (modes.passesView(types, s.at)) {
+            continue;
+          }
+          const takerParam = flows.passedFor(s.at);
+          if (takerParam !== null) {
+            const again = flows.runAgain(takerParam.clone());
+            if (again !== null) {
+              this.runAgain.push(
+                movedByEachRun(
+                  tree,
+                  names,
+                  types,
+                  modes,
+                  s.path,
+                  s.at,
+                  s.to.owner,
+                  takerParam.fnId,
+                  again,
+                  kept,
+                ),
+              );
+              continue;
+            }
+          }
+          hasSite = true;
+          sitePath = s.path.clone();
+          siteAt = s.at;
+          siteInto = intoFunction(s.to.owner, kept);
+        }
+
+        if (!hasSite) {
+          continue;
+        }
+        if (hasConstant(types, sitePath.root)) {
+          continue;
+        }
+        const site: Site = { block, step: index, path: sitePath, at: siteAt, into: siteInto };
+        if (modes.borrowedResultName(types, flows, site.path.root) !== null) {
+          this.outOfBorrow.push(site);
+        } else {
+          rawSites.push(site);
+        }
+      }
+    }
+
+    // Group moves of each variable together, ordered by source start position.
+    const indices: usize[] = [];
+    for (let i: usize = 0; i < (rawSites.length as usize); i += 1) {
+      indices.push(i);
+    }
+    indices.sort((a: usize, b: usize): number => {
+      const sa = tree.exprSpan(rawSites[a].at).start;
+      const sb = tree.exprSpan(rawSites[b].at).start;
+      if (sa !== sb) {
+        return sa < sb ? -1 : 1;
+      }
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+
+    const order = new Map<VariableId, usize>();
+    const buckets: usize[][] = [];
+    for (let i: usize = 0; i < (indices.length as usize); i += 1) {
+      const rawIdx = indices[i];
+      const root = rawSites[rawIdx].path.root;
+      let place = order.get(root);
+      if (place === null) {
+        const nextPlace = buckets.length as usize;
+        order.set(root, nextPlace);
+        buckets.push([rawIdx]);
+      } else {
+        buckets[place].push(rawIdx);
+      }
+    }
+
+    for (let bi: usize = 0; bi < (buckets.length as usize); bi += 1) {
+      const bucket = buckets[bi];
+      const start = this.sites.length as usize;
+      let root: VariableId = 0;
+      for (let j: usize = 0; j < (bucket.length as usize); j += 1) {
+        const s = rawSites[bucket[j]].clone();
+        root = s.path.root;
+        const siteIdx = this.sites.length as usize;
+        this.siteOf.set(stepKey(s.block, s.step), siteIdx);
+        this.sites.push(s);
+      }
+      const end = this.sites.length as usize;
+      this.movesOf.set(root, { place: bi, start, end });
+      this.movesOfKeys.push(root);
+    }
+
+    for (let ci: usize = 0; ci < (flow.calls.length as usize); ci += 1) {
+      const passed = flow.calls[ci].passed;
+      for (let pi: usize = 0; pi < (passed.length as usize); pi += 1) {
+        this.callOf.set(passed[pi].at, ci);
+      }
+    }
+  }
+
+  buildPromiseMoves(): PromiseMoves {
+    const pm = new PromiseMoves();
+    for (let i: usize = 0; i < (this.sites.length as usize); i += 1) {
+      const s = this.sites[i];
+      if (s.path.fields.length === 0) {
+        pm.stepMovesWhole.set(stepKey(s.block, s.step), s.path.root);
+      }
+    }
+    for (let i: usize = 0; i < (this.movesOfKeys.length as usize); i += 1) {
+      const v = this.movesOfKeys[i];
+      const mr = this.movesOf.get(v);
+      if (mr === null) {
+        continue;
+      }
+      const firstSite = this.sites[mr.start];
+      pm.firstMoveAt.set(v, firstSite.at);
+      if (firstSite.into.kind === IntoKind.Await) {
+        pm.firstMoveIsAwait.add(v);
+      }
+    }
+    return pm;
+  }
+
+  isTakenWithFunction(flows: Flows, siteIdx: usize): boolean {
+    const moved = this.sites[siteIdx];
+    const keeps = moved.into.kind === IntoKind.Task || moved.into.kind === IntoKind.Closure;
+    return keeps && flows.closureUsed(moved.at) !== null;
+  }
+
+  moved(reachedBy: Bits, surelyMoved: Bits, variable: VariableId): MovedHit? {
+    const mr = this.movesOf.get(variable);
+    if (mr === null) {
+      return null;
+    }
+    const site = reachedBy.firstIn(mr.start, mr.end);
+    if (site === null) {
+      return null;
+    }
+    return { site, surely: surelyMoved.has(mr.place) };
+  }
+
+  movedPath(reachedBy: Bits, surelyMoved: Bits, path: Path): MovedHit? {
+    const mr = this.movesOf.get(path.root);
+    if (mr === null) {
+      return null;
+    }
+    let from = mr.start;
+    while (from < mr.end) {
+      const site = reachedBy.firstIn(from, mr.end);
+      if (site === null) {
+        return null;
+      }
+      const moved = this.sites[site];
+      const conflicts =
+        moved.into.kind === IntoKind.Await && moved.path.fields.length > 0
+          ? pathOverlaps(moved.path, path)
+          : true;
+      if (conflicts) {
+        return { site, surely: surelyMoved.has(mr.place) };
+      }
+      from = site + 1;
+    }
+    return null;
+  }
+
+  // ownership #5
+  movedOutsideCall(reachedBy: Bits, surelyMoved: Bits, path: Path, passed: ExprId): MovedHit? {
+    const mr = this.movesOf.get(path.root);
+    if (mr === null) {
+      return null;
+    }
+    const call = this.callOf.get(passed);
+    let from = mr.start;
+    while (from < mr.end) {
+      const site = reachedBy.firstIn(from, mr.end);
+      if (site === null) {
+        return null;
+      }
+      const moved = this.sites[site];
+      const movedCall = this.callOf.get(moved.at);
+      const sameCall =
+        (call === null && movedCall === null) ||
+        (call !== null && movedCall !== null && call === movedCall);
+      const inCall = moved.into.kind === IntoKind.Function && sameCall;
+      const conflicts =
+        moved.into.kind === IntoKind.Await && moved.path.fields.length > 0
+          ? pathOverlaps(moved.path, path)
+          : true;
+      if (!inCall && conflicts) {
+        return { site, surely: surelyMoved.has(mr.place) };
+      }
+      from = site + 1;
+    }
+    return null;
+  }
+
+  after(reachedBy: Bits, surelyMoved: Bits, flow: Flow, block: usize, step: usize): void {
+    const s = flow.blocks[block].steps[step];
+    if (s.kind === StepKind.Set) {
+      const mr = this.movesOf.get(s.variable);
+      if (mr !== null) {
+        reachedBy.clear(mr.start, mr.end);
+        surelyMoved.set(mr.place, false);
+      }
+      return;
+    }
+    const site = this.siteOf.get(stepKey(block, step));
+    if (site === null) {
+      return;
+    }
+    const variable = this.sites[site].path.root;
+    // A second move of an object is a use after the first.
+    if (this.moved(reachedBy, surelyMoved, variable) === null) {
+      reachedBy.set(site, true);
+      const mr = this.movesOf.get(variable);
+      if (mr !== null) {
+        surelyMoved.set(mr.place, true);
+      }
+    }
+  }
+
+  usedAfterMove(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    flow: Flow,
+  ): Diagnostic[] {
+    if (this.sites.length === 0 || flow.blocks.length === 0) {
+      return [];
+    }
+    const blockCount = flow.blocks.length as usize;
+    const siteCount = this.sites.length as usize;
+    const varCount = this.movesOfKeys.length as usize;
+    const ranks = computeRanks(flow);
+
+    const beforeHas: boolean[] = [];
+    const beforeReached: Bits[] = [];
+    const beforeSurely: Bits[] = [];
+    for (let b: usize = 0; b < blockCount; b += 1) {
+      beforeHas.push(false);
+      beforeReached.push(new Bits(siteCount));
+      beforeSurely.push(new Bits(varCount));
+    }
+    beforeHas[0] = true;
+
+    const unfinished = new RankQueue(blockCount);
+    unfinished.push(ranks, 0);
+
+    while (true) {
+      const block = unfinished.pop(ranks);
+      if (block === null) {
+        break;
+      }
+      const reached = beforeReached[block].cloneBits();
+      const surely = beforeSurely[block].cloneBits();
+      const stepCount = flow.blocks[block].steps.length as usize;
+      for (let step: usize = 0; step < stepCount; step += 1) {
+        this.after(reached, surely, flow, block, step);
+      }
+      const nexts = flow.blocks[block].next;
+      for (let ni: usize = 0; ni < (nexts.length as usize); ni += 1) {
+        const nxt = nexts[ni];
+        let changed = false;
+        if (!beforeHas[nxt]) {
+          beforeHas[nxt] = true;
+          beforeReached[nxt] = reached.cloneBits();
+          beforeSurely[nxt] = surely.cloneBits();
+          changed = true;
+        } else {
+          const c1 = beforeReached[nxt].addAll(reached);
+          const c2 = beforeSurely[nxt].andAll(surely);
+          changed = c1 || c2;
+        }
+        if (changed) {
+          unfinished.push(ranks, nxt);
+        }
+      }
+    }
+
+    const nextRoundSet = new Set<ExprId>();
+    for (let i: usize = 0; i < (flow.nextRound.length as usize); i += 1) {
+      nextRoundSet.add(flow.nextRound[i]);
+    }
+
+    const firstUses = new Map<usize, UseInfo>();
+    const firstUseKeys: usize[] = [];
+
+    for (let block: usize = 0; block < blockCount; block += 1) {
+      if (!beforeHas[block]) {
+        continue;
+      }
+      const reached = beforeReached[block].cloneBits();
+      const surely = beforeSurely[block].cloneBits();
+      const steps = flow.blocks[block].steps;
+      for (let index: usize = 0; index < (steps.length as usize); index += 1) {
+        const s = steps[index];
+        let hit: MovedHit? = null;
+        let hitAt: ExprId = NO_ID;
+
+        if (
+          s.kind === StepKind.Read ||
+          s.kind === StepKind.Change ||
+          s.kind === StepKind.Take ||
+          s.kind === StepKind.Pass ||
+          (s.kind === StepKind.Named && s.at !== NO_ID)
+        ) {
+          hit = this.movedPath(reached, surely, s.path);
+          hitAt = s.at;
+        } else if (
+          s.kind === StepKind.Called &&
+          modes.passesObject(types, flows, s.path, s.at) &&
+          modes.keptBy(flows, s.to) === null
+        ) {
+          hit = this.movedOutsideCall(reached, surely, s.path, s.at);
+          hitAt = s.at;
+        } else if (
+          s.kind === StepKind.Set &&
+          s.at !== NO_ID &&
+          !nextRoundSet.has(s.at)
+        ) {
+          const m = this.moved(reached, surely, s.variable);
+          if (m !== null && this.isTakenWithFunction(flows, m.site)) {
+            hit = m;
+            hitAt = s.at;
+          }
+        }
+
+        if (hit !== null && hitAt !== NO_ID) {
+          const movedIn = this.sites[hit.site].block;
+          const movedAt = this.sites[hit.site].step;
+          const comesRound =
+            ranks[movedIn] > ranks[block] || (movedIn === block && movedAt >= index);
+          const cu = flows.closureUse(hitAt);
+          const atSpan = tree.exprSpan(hitAt);
+          const found: UseInfo = {
+            at: atSpan,
+            surely: hit.surely,
+            comesRound,
+            hasBy: cu !== null,
+            by: cu !== null ? cu : { closure: 0, kind: ClosureUseKind.Called, taker: { fnId: 0, index: 0 } },
+            given: s.kind === StepKind.Set,
+          };
+          const existing = firstUses.get(hit.site);
+          if (existing === null) {
+            firstUses.set(hit.site, found);
+            firstUseKeys.push(hit.site);
+          } else if (found.at.start < existing.at.start) {
+            firstUses.set(hit.site, found);
+          }
+        }
+        this.after(reached, surely, flow, block, index);
+      }
+    }
+
+    firstUseKeys.sort((a: usize, b: usize): number => (a < b ? -1 : a > b ? 1 : 0));
+    const diagnostics: Diagnostic[] = [];
+    for (let i: usize = 0; i < (firstUseKeys.length as usize); i += 1) {
+      const siteIdx = firstUseKeys[i];
+      const used = firstUses.get(siteIdx);
+      if (used !== null) {
+        diagnostics.push(this.usedAfter(tree, names, types, flows, modes, siteIdx, used.clone()));
+      }
+    }
+    return diagnostics;
+  }
+
+  movedOutOfBorrow(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    flow: Flow,
+  ): Diagnostic[] {
+    const firstByResult = new Map<VariableId, usize>();
+    const results: VariableId[] = [];
+    for (let i: usize = 0; i < (this.outOfBorrow.length as usize); i += 1) {
+      const result = modes.borrowedResultName(types, flows, this.outOfBorrow[i].path.root);
+      if (result === null) {
+        continue;
+      }
+      const existing = firstByResult.get(result);
+      if (existing === null) {
+        firstByResult.set(result, i);
+        results.push(result);
+      } else if (
+        tree.exprSpan(this.outOfBorrow[i].at).start <
+        tree.exprSpan(this.outOfBorrow[existing].at).start
+      ) {
+        firstByResult.set(result, i);
+      }
+    }
+
+    const entries: BorrowedMoveEntry[] = [];
+    for (let i: usize = 0; i < (results.length as usize); i += 1) {
+      const r = results[i];
+      const idx = firstByResult.get(r);
+      if (idx !== null) {
+        entries.push({ result: r, siteIdx: idx });
+      }
+    }
+    entries.sort((a: BorrowedMoveEntry, b: BorrowedMoveEntry): number => {
+      const sa = tree.exprSpan(this.outOfBorrow[a.siteIdx].at).start;
+      const sb = tree.exprSpan(this.outOfBorrow[b.siteIdx].at).start;
+      return sa < sb ? -1 : sa > sb ? 1 : 0;
+    });
+
+    const diagnostics: Diagnostic[] = [];
+    for (let ei: usize = 0; ei < (entries.length as usize); ei += 1) {
+      const result = entries[ei].result;
+      const moved = this.outOfBorrow[entries[ei].siteIdx];
+      const name = pathText(pathVariable(moved.path.root), tree, names);
+      const rawSources = modes.firstPlaces(types, flows, pathVariable(result));
+      const sourceNames: string[] = [];
+      for (let i: usize = 0; i < (rawSources.length as usize); i += 1) {
+        sourceNames.push(`\`${pathText(rawSources[i].path, tree, names)}\``);
+      }
+      if (modes.isOfMadeObject(result)) {
+        sourceNames.push("an object made for the call");
+      }
+      const from = joinList(sourceNames);
+      const movedAt = tree.exprSpan(moved.at);
+      let wouldMove = `this would move it ${this.destination(tree, names, types, modes, moved.into)}`;
+      if (isCallThatStartsTask(moved)) {
+        wouldMove += ", which no `await` waits for here";
+      }
+      const d = new Diagnostic(
+        ErrorName.MovedOutOfBorrow,
+        `\`${name}\` is borrowed from ${from}, and a borrowed object cannot be kept`,
+        movedAt.clone(),
+        wouldMove,
+      );
+
+      let declaredExpr = NO_ID;
+      for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+        const steps = flow.blocks[bi].steps;
+        for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+          const s = steps[si];
+          if (s.kind === StepKind.NamedResult && s.variable === result) {
+            declaredExpr = s.at;
+            break;
+          }
+        }
+        if (declaredExpr !== NO_ID) {
+          break;
+        }
+      }
+      if (declaredExpr !== NO_ID) {
+        const declared = tree.exprSpan(declaredExpr);
+        if (!spanEquals(declared, movedAt)) {
+          const resultName = pathText(pathVariable(result), tree, names);
+          d.addSecondary(declared, `\`${resultName}\` borrows from ${from} here`);
+        }
+      }
+
+      if (moved.into.kind === IntoKind.Function) {
+        const fnName = names.functionName(tree, moved.into.fnId);
+        d.addSecondary(moved.into.kept.at.clone(), doneLabel(moved.into.kept, fnName, "keeps"));
+      } else if (moved.into.kind === IntoKind.Name) {
+        if (!spanEquals(moved.into.movedOn, movedAt)) {
+          const toName = pathText(pathVariable(moved.into.variable), tree, names);
+          d.addSecondary(
+            moved.into.movedOn.clone(),
+            `\`${toName}\` moves here, so it owns the object`,
+          );
+        }
+      } else if (moved.into.kind === IntoKind.Task) {
+        this.addTaskStart(tree, flows, d, moved.at, moved.into.started);
+      }
+
+      const fix = this.copyInPlace(tree, names, types, flows, modes, moved);
+      if (fix !== null) {
+        const help = fix.hasClosure
+          ? `have ${fix.closure} keep a copy of it`
+          : "keep a copy of it";
+        d.setFix(help, fix.edits);
+      }
+      diagnostics.push(d);
+    }
+    return diagnostics;
+  }
+
+  copyInPlace(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    moved: Site,
+  ): CopyFix? {
+    const closure = flows.closureUsed(moved.at);
+    let hasClosure = false;
+    let closureName = "";
+    let value: ExprId = moved.at;
+    if (closure !== null) {
+      if (moved.into.kind !== IntoKind.Function) {
+        return null;
+      }
+      if (moved.into.kept.by !== ByKind.Code || moved.into.kept.expr === NO_ID) {
+        return null;
+      }
+      const v = moved.into.kept.expr;
+      if (flows.closureUsed(v) !== null) {
+        return null;
+      }
+      hasClosure = true;
+      closureName = names.functionName(tree, closure);
+      value = v;
+    }
+    const edits = modes.copied(tree, types, value);
+    if (edits === null) {
+      return null;
+    }
+    return { hasClosure, closure: closureName, edits };
+  }
+
+  destination(tree: Tree, names: Names, types: Types, modes: Modes, into: MoveInto): string {
+    switch (into.kind) {
+      case IntoKind.Place:
+        if (modes.isChannel(types, into.place.root)) {
+          const ch = pathText(pathVariable(into.place.root), tree, names);
+          return `into the channel \`${ch}\``;
+        }
+        return `into \`${pathText(into.place, tree, names)}\``;
+      case IntoKind.Name:
+        return `into \`${pathText(pathVariable(into.variable), tree, names)}\``;
+      case IntoKind.Object:
+        return "into a new object";
+      case IntoKind.Array:
+        return "into a new array";
+      case IntoKind.Caller:
+        return "to the caller";
+      case IntoKind.Function:
+      case IntoKind.Closure:
+        return `into ${names.functionName(tree, into.fnId)}`;
+      case IntoKind.Task: {
+        const e = tree.expr(into.started);
+        if (e.kind === ExprKind.Name) {
+          return `into the task that \`${tree.text(e.a)}\` starts`;
+        }
+        return "into the task that starts here";
+      }
+      case IntoKind.Await:
+        return "into an `await`";
+    }
+  }
+
+  addTaskStart(
+    tree: Tree,
+    flows: Flows,
+    d: Diagnostic,
+    movedAt: ExprId,
+    started: ExprId,
+  ): void {
+    if (movedAt === started) {
+      return;
+    }
+    const label = flows.closureUsed(movedAt) !== null ? NOT_AWAITED_SPAWN : NOT_AWAITED;
+    d.addSecondary(tree.exprSpan(started), label);
+  }
+
+  usedAfter(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    siteIdx: usize,
+    used: UseInfo,
+  ): Diagnostic {
+    const moved = this.sites[siteIdx];
+    const movedAt = tree.exprSpan(moved.at);
+    const name = pathText(pathVariable(moved.path.root), tree, names);
+    const gone = pathText(moved.path, tree, names);
+    const whole = moved.path.fields.length === 0;
+    const into = this.destination(tree, names, types, modes, moved.into);
+    const awaited = moved.into.kind === IntoKind.Await;
+
+    let message = "";
+    if (awaited) {
+      message = used.surely
+        ? `\`${name}\` is used after it was awaited`
+        : `\`${name}\` is used where it may have been awaited`;
+    } else if (used.given) {
+      message = used.surely
+        ? `\`${name}\` is given a new value after it moved ${into}`
+        : `\`${name}\` is given a new value where it may have moved ${into}`;
+    } else if (whole) {
+      message = used.surely
+        ? `\`${name}\` is used after it moved ${into}`
+        : `\`${name}\` is used where it may have moved ${into}`;
+    } else {
+      message = used.surely
+        ? `\`${name}\` is used after \`${gone}\` moved ${into}`
+        : `\`${name}\` is used where \`${gone}\` may have moved ${into}`;
+    }
+
+    let when = "";
+    if (used.comesRound) {
+      when = ", and the loop comes round to the use";
+    } else if (movedAt.start >= used.at.start) {
+      when = ", before the use";
+    } else if (!used.surely) {
+      when = ", on one way to the use";
+    }
+
+    // ownership #1
+    const isWider =
+      moved.into.kind === IntoKind.Name && spanEquals(moved.into.movedOn, movedAt);
+
+    let movesText = "";
+    if (awaited) {
+      movesText = `\`${name}\` is awaited here${when}`;
+    } else if (isWider) {
+      const toName = pathText(pathVariable(moved.into.variable), tree, names);
+      movesText = `\`${name}\` moves here${when}: \`${toName}\` has a wider type, so it owns the object`;
+    } else if (isCallThatStartsTask(moved)) {
+      movesText = `no \`await\` stands before this call, so \`${name}\` moves into its task${when}`;
+    } else if (whole) {
+      movesText = `\`${name}\` moves here${when}`;
+    } else {
+      movesText = `this uses up \`${name}\`${when}`;
+    }
+
+    let label = "used here";
+    if (!used.hasBy) {
+      if (used.given) {
+        label = used.surely ? "given a new value after the move" : "given a new value here";
+      } else if (awaited && used.surely) {
+        label = "used after the `await`";
+      } else if (used.surely) {
+        label = "used after the move";
+      } else {
+        label = "used here";
+      }
+    } else if (used.by.kind === ClosureUseKind.Called) {
+      label = used.surely ? "called after the move" : "called here";
+    } else if (used.by.kind === ClosureUseKind.Passed) {
+      label = used.surely ? "passed after the move" : "passed here";
+    } else {
+      label = used.surely ? "kept after the move" : "kept here";
+    }
+
+    const d = new Diagnostic(ErrorName.UsedAfterMove, message, used.at.clone(), label);
+    d.addSecondary(movedAt.clone(), movesText);
+
+    if (used.hasBy) {
+      const closure = used.by.closure;
+      const usesExpr = names.capturedAt(closure, moved.path.root);
+      if (usesExpr !== null) {
+        const usesSpan = tree.exprSpan(usesExpr);
+        const sameAsKept =
+          moved.into.kind === IntoKind.Function && spanEquals(usesSpan, moved.into.kept.at);
+        if (!sameAsKept) {
+          const closureName = names.functionName(tree, closure);
+          d.addSecondary(usesSpan, `${closureName} uses \`${name}\` here`);
+        }
+      }
+    }
+
+    const fix = this.copyInPlace(tree, names, types, flows, modes, moved);
+    if (fix !== null) {
+      const copied = whole ? "it" : `\`${gone}\``;
+      const help = fix.hasClosure
+        ? `to keep \`${name}\`, have ${fix.closure} keep a copy of it`
+        : `to keep \`${name}\`, move a copy of ${copied}`;
+      d.setFix(help, fix.edits);
+    }
+
+    if (moved.into.kind === IntoKind.Function) {
+      const fnName = names.functionName(tree, moved.into.fnId);
+      d.addSecondary(moved.into.kept.at.clone(), doneLabel(moved.into.kept, fnName, "keeps"));
+      return d;
+    }
+    if (moved.into.kind === IntoKind.Name) {
+      if (!isWider) {
+        const toName = pathText(pathVariable(moved.into.variable), tree, names);
+        d.addSecondary(moved.into.movedOn.clone(), `\`${toName}\` moves here, so it owns the object`);
+      }
+      return d;
+    }
+    if (moved.into.kind === IntoKind.Task) {
+      this.addTaskStart(tree, flows, d, moved.at, moved.into.started);
+      if (used.given) {
+        d.setHelp(
+          `the task's function uses the variable \`${name}\`, so the variable is the task's from here: give the new value to another variable`,
+        );
+        return d;
+      }
+      if (!modes.passesObject(types, flows, moved.path, moved.at)) {
+        d.setHelp(
+          `the task has its own \`${name}\` from here: have it return the value, or keep a copy in a \`const\` before the task starts`,
+        );
+      }
+      return d;
+    }
+    if (moved.into.kind === IntoKind.Await) {
+      d.setHelp("an `await` gives what the task gives once; keep that in a variable");
+      return d;
+    }
+    if (moved.into.kind === IntoKind.Closure) {
+      if (used.given) {
+        d.setHelp(
+          `the function that is kept uses the variable \`${name}\`, so the variable is its own from here: give the new value to another variable`,
+        );
+      } else if (!modes.passesObject(types, flows, moved.path, moved.at)) {
+        d.setHelp(
+          `the function that is kept has its own \`${name}\` from here: have a call of it return the value, or keep a copy in a \`const\` before the function is kept`,
+        );
+      }
+      return d;
+    }
+    return d;
+  }
+}
+
+// ownership #2, ownership #3
+export function wrongMoves(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  fnId: FunctionId,
+  flow: Flow,
+): Diagnostic[] {
+  const tracker = new MoveTracker();
+  tracker.init(tree, names, types, flows, modes, fnId, flow);
+  const diagnostics: Diagnostic[] = [];
+  for (let i: usize = 0; i < (tracker.notBuilt.length as usize); i += 1) {
+    diagnostics.push(cloneDiagnostic(tracker.notBuilt[i]));
+  }
+  for (let i: usize = 0; i < (tracker.runAgain.length as usize); i += 1) {
+    diagnostics.push(cloneDiagnostic(tracker.runAgain[i]));
+  }
+  const outOfBorrow = tracker.movedOutOfBorrow(tree, names, types, flows, modes, flow);
+  for (let i: usize = 0; i < (outOfBorrow.length as usize); i += 1) {
+    diagnostics.push(cloneDiagnostic(outOfBorrow[i]));
+  }
+  const usedAfter = tracker.usedAfterMove(tree, names, types, flows, modes, flow);
+  for (let i: usize = 0; i < (usedAfter.length as usize); i += 1) {
+    diagnostics.push(cloneDiagnostic(usedAfter[i]));
+  }
+  const promiseMoves = tracker.buildPromiseMoves();
+  const unusedPromises = promisesNotUsed(
+    tree,
+    names,
+    types,
+    flows,
+    modes,
+    fnId,
+    flow,
+    promiseMoves,
+  );
+  for (let i: usize = 0; i < (unusedPromises.length as usize); i += 1) {
+    diagnostics.push(cloneDiagnostic(unusedPromises[i]));
+  }
+  return diagnostics;
+}

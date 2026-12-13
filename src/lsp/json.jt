@@ -1,0 +1,409 @@
+import { TextEncoder } from "std/io";
+import { decodeUtf8Lossy, pushUtf8Codepoint } from "../syntax/source.jt";
+
+export enum JsonKind {
+  Null,
+  Bool,
+  Number,
+  String,
+  Array,
+  Object,
+}
+
+export class Json {
+  kind: JsonKind;
+  boolVal: boolean;
+  numVal: number;
+  strVal: string;
+  items: Json[];
+  keys: string[];
+
+  constructor(kind: JsonKind) {
+    this.kind = kind;
+    this.boolVal = false;
+    this.numVal = 0;
+    this.strVal = "";
+    this.items = [];
+    this.keys = [];
+  }
+
+  get(key: string): Json? {
+    if (this.kind !== JsonKind.Object) { return null; }
+    let i = this.keys.length as usize;
+    while (i > 0) {
+      i -= 1;
+      if (this.keys[i] === key) {
+        return cloneJson(this.items[i]);
+      }
+    }
+    return null;
+  }
+
+  asStr(): string? {
+    if (this.kind === JsonKind.String) { return this.strVal.clone(); }
+    return null;
+  }
+
+  asU64(): u64? {
+    if (this.kind === JsonKind.Number && this.numVal >= 0 && Math.floor(this.numVal) === this.numVal) {
+      return this.numVal as u64;
+    }
+    return null;
+  }
+
+  stringify(): string {
+    const out: string[] = [];
+    writeJsonInto(this, out);
+    return out.join("");
+  }
+}
+
+export function jsonNull(): Json {
+  return new Json(JsonKind.Null);
+}
+
+export function jsonBool(v: boolean): Json {
+  const j = new Json(JsonKind.Bool);
+  j.boolVal = v;
+  return j;
+}
+
+export function jsonNumber(v: number): Json {
+  const j = new Json(JsonKind.Number);
+  j.numVal = v;
+  return j;
+}
+
+export function jsonString(v: string): Json {
+  const j = new Json(JsonKind.String);
+  j.strVal = v;
+  return j;
+}
+
+export function jsonArray(items: Json[]): Json {
+  const j = new Json(JsonKind.Array);
+  j.items = items;
+  return j;
+}
+
+export function jsonObject(): Json {
+  return new Json(JsonKind.Object);
+}
+
+export function jsonSet(mut obj: Json, key: string, val: Json): void {
+  obj.keys.push(key);
+  obj.items.push(val);
+}
+
+export function cloneJson(j: Json): Json {
+  const out = new Json(j.kind);
+  out.boolVal = j.boolVal;
+  out.numVal = j.numVal;
+  out.strVal = j.strVal.clone();
+  for (let i: usize = 0; i < (j.keys.length as usize); i += 1) {
+    out.keys.push(j.keys[i].clone());
+  }
+  for (let i: usize = 0; i < (j.items.length as usize); i += 1) {
+    out.items.push(cloneJson(j.items[i]));
+  }
+  return out;
+}
+
+function hexDigitLower(n: u8): u8 {
+  return n < 10 ? 48 + n : 87 + n;
+}
+
+function escapeJsonString(text: string): string {
+  const bytes = TextEncoder.encode(text);
+  const out: u8[] = [];
+  out.push(34);
+  for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
+    const b = bytes[i];
+    if (b === 34) {
+      out.push(92); out.push(34);
+    } else if (b === 92) {
+      out.push(92); out.push(92);
+    } else if (b === 10) {
+      out.push(92); out.push(110);
+    } else if (b === 13) {
+      out.push(92); out.push(114);
+    } else if (b === 9) {
+      out.push(92); out.push(116);
+    } else if (b === 8) {
+      out.push(92); out.push(98);
+    } else if (b === 12) {
+      out.push(92); out.push(102);
+    } else if (b < 32) {
+      out.push(92);
+      out.push(117);
+      out.push(48);
+      out.push(48);
+      out.push(hexDigitLower((b >> 4) & 15));
+      out.push(hexDigitLower(b & 15));
+    } else {
+      out.push(b);
+    }
+  }
+  out.push(34);
+  return decodeUtf8Lossy(out);
+}
+
+function writeJsonInto(j: Json, mut out: string[]): void {
+  switch (j.kind) {
+    case JsonKind.Null:
+      out.push("null");
+      return;
+    case JsonKind.Bool:
+      out.push(j.boolVal ? "true" : "false");
+      return;
+    case JsonKind.Number: {
+      const n = j.numVal;
+      if (Number.isFinite(n) && Math.floor(n) === n && Math.abs(n) < 9007199254740992) {
+        const iv = n as i64;
+        out.push(`${iv}`);
+      } else if (Number.isFinite(n)) {
+        out.push(`${n}`);
+      } else {
+        out.push("null");
+      }
+      return;
+    }
+    case JsonKind.String:
+      out.push(escapeJsonString(j.strVal));
+      return;
+    case JsonKind.Array: {
+      out.push("[");
+      for (let i: usize = 0; i < (j.items.length as usize); i += 1) {
+        if (i > 0) { out.push(","); }
+        writeJsonInto(j.items[i], out);
+      }
+      out.push("]");
+      return;
+    }
+    case JsonKind.Object: {
+      out.push("{");
+      for (let i: usize = 0; i < (j.keys.length as usize); i += 1) {
+        if (i > 0) { out.push(","); }
+        out.push(escapeJsonString(j.keys[i]));
+        out.push(":");
+        writeJsonInto(j.items[i], out);
+      }
+      out.push("}");
+      return;
+    }
+  }
+}
+
+class JsonParser {
+  bytes: u8[];
+  pos: usize;
+
+  constructor(bytes: u8[]) {
+    this.bytes = bytes;
+    this.pos = 0;
+  }
+
+  skipWs(): void {
+    const len = this.bytes.length as usize;
+    while (this.pos < len) {
+      const b = this.bytes[this.pos];
+      if (b === 32 || b === 9 || b === 10 || b === 13) {
+        this.pos += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  peek(): u8? {
+    this.skipWs();
+    if (this.pos >= (this.bytes.length as usize)) { return null; }
+    return this.bytes[this.pos];
+  }
+
+  matchLit(lit: u8[]): boolean {
+    const len = lit.length as usize;
+    if (this.pos + len > (this.bytes.length as usize)) { return false; }
+    for (let i: usize = 0; i < len; i += 1) {
+      if (this.bytes[this.pos + i] !== lit[i]) { return false; }
+    }
+    this.pos += len;
+    return true;
+  }
+
+  parseValue(): Json? {
+    const b = this.peek();
+    if (b === null) { return null; }
+    if (b === 110 && this.matchLit([110, 117, 108, 108])) { return jsonNull(); }
+    if (b === 116 && this.matchLit([116, 114, 117, 101])) { return jsonBool(true); }
+    if (b === 102 && this.matchLit([102, 97, 108, 115, 101])) { return jsonBool(false); }
+    if (b === 34) {
+      const s = this.parseString();
+      return s !== null ? jsonString(s) : null;
+    }
+    if (b === 91) { return this.parseArray(); }
+    if (b === 123) { return this.parseObject(); }
+    if (b === 45 || (b >= 48 && b <= 57)) { return this.parseNumber(); }
+    return null;
+  }
+
+  hexVal(b: u8): i32 {
+    if (b >= 48 && b <= 57) { return (b - 48) as i32; }
+    if (b >= 65 && b <= 70) { return (b - 55) as i32; }
+    if (b >= 97 && b <= 102) { return (b - 87) as i32; }
+    return -1;
+  }
+
+  parseHex4(): u32? {
+    if (this.pos + 4 > (this.bytes.length as usize)) { return null; }
+    let acc: u32 = 0;
+    for (let i: usize = 0; i < 4; i += 1) {
+      const d = this.hexVal(this.bytes[this.pos + i]);
+      if (d < 0) { return null; }
+      acc = (acc << 4) | (d as u32);
+    }
+    this.pos += 4;
+    return acc;
+  }
+
+  parseString(): string? {
+    const len = this.bytes.length as usize;
+    if (this.pos >= len || this.bytes[this.pos] !== 34) { return null; }
+    this.pos += 1;
+    const out: u8[] = [];
+    while (this.pos < len) {
+      const b = this.bytes[this.pos];
+      this.pos += 1;
+      if (b === 34) {
+        return decodeUtf8Lossy(out);
+      }
+      if (b === 92) {
+        if (this.pos >= len) { return null; }
+        const esc = this.bytes[this.pos];
+        this.pos += 1;
+        if (esc === 34) { out.push(34); }
+        else if (esc === 92) { out.push(92); }
+        else if (esc === 47) { out.push(47); }
+        else if (esc === 98) { out.push(8); }
+        else if (esc === 102) { out.push(12); }
+        else if (esc === 110) { out.push(10); }
+        else if (esc === 114) { out.push(13); }
+        else if (esc === 116) { out.push(9); }
+        else if (esc === 117) {
+          const code = this.parseHex4();
+          if (code === null) { return null; }
+          if (code >= 0xd800 && code <= 0xdbff) {
+            if (this.pos + 2 > len || this.bytes[this.pos] !== 92 || this.bytes[this.pos + 1] !== 117) {
+              return null;
+            }
+            this.pos += 2;
+            const low = this.parseHex4();
+            if (low === null || low < 0xdc00 || low > 0xdfff) { return null; }
+            const scalar = 0x10000 + (((code - 0xd800) << 10) | (low - 0xdc00));
+            pushUtf8Codepoint(out, scalar);
+          } else {
+            pushUtf8Codepoint(out, code);
+          }
+        } else {
+          return null;
+        }
+      } else {
+        out.push(b);
+      }
+    }
+    return null;
+  }
+
+  parseNumber(): Json? {
+    const len = this.bytes.length as usize;
+    const start = this.pos;
+    if (this.pos < len && this.bytes[this.pos] === 45) { this.pos += 1; }
+    while (this.pos < len && this.bytes[this.pos] >= 48 && this.bytes[this.pos] <= 57) {
+      this.pos += 1;
+    }
+    if (this.pos < len && this.bytes[this.pos] === 46) {
+      this.pos += 1;
+      while (this.pos < len && this.bytes[this.pos] >= 48 && this.bytes[this.pos] <= 57) {
+        this.pos += 1;
+      }
+    }
+    if (this.pos < len && (this.bytes[this.pos] === 101 || this.bytes[this.pos] === 69)) {
+      this.pos += 1;
+      if (this.pos < len && (this.bytes[this.pos] === 43 || this.bytes[this.pos] === 45)) {
+        this.pos += 1;
+      }
+      while (this.pos < len && this.bytes[this.pos] >= 48 && this.bytes[this.pos] <= 57) {
+        this.pos += 1;
+      }
+    }
+    const slice: u8[] = [];
+    for (let i = start; i < this.pos; i += 1) {
+      slice.push(this.bytes[i]);
+    }
+    const text = decodeUtf8Lossy(slice);
+    const val = number.parse(text);
+    if (val === null) { return null; }
+    return jsonNumber(val);
+  }
+
+  parseArray(): Json? {
+    this.pos += 1;
+    const items: Json[] = [];
+    if (this.peek() === 93) {
+      this.pos += 1;
+      return jsonArray(items);
+    }
+    while (true) {
+      const val = this.parseValue();
+      if (val === null) { return null; }
+      items.push(val);
+      const next = this.peek();
+      if (next === 44) {
+        this.pos += 1;
+      } else if (next === 93) {
+        this.pos += 1;
+        return jsonArray(items);
+      } else {
+        return null;
+      }
+    }
+  }
+
+  parseObject(): Json? {
+    this.pos += 1;
+    const obj = jsonObject();
+    if (this.peek() === 125) {
+      this.pos += 1;
+      return obj;
+    }
+    while (true) {
+      this.skipWs();
+      const key = this.parseString();
+      if (key === null) { return null; }
+      if (this.peek() !== 58) { return null; }
+      this.pos += 1;
+      const val = this.parseValue();
+      if (val === null) { return null; }
+      jsonSet(obj, key, val);
+      const next = this.peek();
+      if (next === 44) {
+        this.pos += 1;
+      } else if (next === 125) {
+        this.pos += 1;
+        return obj;
+      } else {
+        return null;
+      }
+    }
+  }
+}
+
+export function parseJson(input: string): Json? {
+  const bytes = TextEncoder.encode(input);
+  const parser = new JsonParser(bytes);
+  const val = parser.parseValue();
+  if (val === null) { return null; }
+  parser.skipWs();
+  if (parser.pos !== (parser.bytes.length as usize)) { return null; }
+  return val;
+}

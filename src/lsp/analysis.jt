@@ -1,0 +1,874 @@
+import { readText } from "std/fs";
+import { TextEncoder } from "std/io";
+import { dirname } from "std/path";
+import { errorNameText } from "../syntax/diagnostic.jt";
+import { RuntimeMode, findProject } from "../syntax/project.jt";
+import { SourceFile, Span, makeSpan } from "../syntax/source.jt";
+import {
+  ExprId,
+  FunctionId,
+  ItemKind,
+  PatternKind,
+  StmtId,
+  StmtKind,
+  Tree,
+  TypeId,
+} from "../syntax/tree.jt";
+import { formatSource } from "../fmt/format.jt";
+import { DefKind, Definition, Names, TypeDefKind, TypeDefinition, VariableId } from "../sema/names.jt";
+import { Analysis, analyze, stdModuleNames } from "../sema/pipeline.jt";
+import { Ty, TypeKind } from "../sema/types/ty.jt";
+import { Types } from "../sema/types/tables.jt";
+import {
+  Json,
+  jsonArray,
+  jsonNumber,
+  jsonObject,
+  jsonSet,
+  jsonString,
+} from "./json.jt";
+import { pathToUri, spanToRange } from "./protocol.jt";
+
+export function analyzeDocument(path: string, text: string): Analysis {
+  const startDir = dirname(path);
+  const search = startDir.byteLength > 0 ? startDir : path;
+  let runtime = RuntimeMode.Default;
+  const proj = findProject(search);
+  if (proj.ok && proj.value !== null) {
+    runtime = proj.value.config.runtime;
+  }
+  const source = new SourceFile(path, text);
+  return analyze(source, runtime);
+}
+
+export function diagnosticsJson(text: string, analysis: Analysis): Json[] {
+  const items: Json[] = [];
+  for (let i: usize = 0; i < (analysis.diagnostics.length as usize); i += 1) {
+    const diag = analysis.diagnostics[i];
+    if (diag.file !== null) { continue; }
+    let msg = diag.message.clone();
+    if (diag.primary.text.byteLength > 0 && diag.primary.text !== msg) {
+      msg += "\n";
+      msg += diag.primary.text;
+    }
+    if (diag.help !== null) {
+      msg += "\nhelp: ";
+      msg += diag.help.text;
+    }
+    const obj = jsonObject();
+    jsonSet(obj, "range", spanToRange(text, diag.primary.span));
+    jsonSet(obj, "severity", jsonNumber(1.0));
+    jsonSet(obj, "code", jsonString(errorNameText(diag.name)));
+    jsonSet(obj, "source", jsonString("jolt"));
+    jsonSet(obj, "message", jsonString(msg));
+    items.push(obj);
+  }
+  return items;
+}
+
+function spanLen(span: Span): u32 {
+  return span.end >= span.start ? span.end - span.start : 0;
+}
+
+function hoverCard(text: string, span: Span, markdown: string): Json {
+  const contents = jsonObject();
+  jsonSet(contents, "kind", jsonString("markdown"));
+  jsonSet(contents, "value", jsonString(markdown));
+  const out = jsonObject();
+  jsonSet(out, "contents", contents);
+  jsonSet(out, "range", spanToRange(text, span));
+  return out;
+}
+
+function completionItem(label: string, kind: u32, detail: string?): Json {
+  const obj = jsonObject();
+  jsonSet(obj, "label", jsonString(label));
+  jsonSet(obj, "kind", jsonNumber(kind as number));
+  if (detail !== null) {
+    jsonSet(obj, "detail", jsonString(detail));
+  }
+  return obj;
+}
+
+function formatFunction(tree: Tree, types: Types, funcId: FunctionId): string {
+  const fn = tree.fnNode(funcId);
+  const prefix = fn.isAsync ? "async function " : "function ";
+  const name = fn.hasName ? tree.text(fn.name.symbol) : "<anonymous>";
+  const paramTypes = types.paramsOf(funcId);
+  const parts: string[] = [];
+  for (let i: usize = 0; i < (fn.params.len as usize); i += 1) {
+    const p = tree.extraParams[(fn.params.start as usize) + i];
+    const tyStr = i < (paramTypes.length as usize)
+      ? types.formatType(tree, paramTypes[i])
+      : "unknown";
+    const pat = tree.pattern(p.pattern);
+    if (pat.kind === PatternKind.Name) {
+      parts.push(`${tree.text(tree.extraNames[pat.a as usize].symbol)}: ${tyStr}`);
+    } else {
+      parts.push(tyStr);
+    }
+  }
+  const ret = types.formatType(tree, types.resultOf(funcId));
+  return `${prefix}${name}(${parts.join(", ")}): ${ret}`;
+}
+
+function itemNameSpan(tree: Tree, stmt: StmtId): Span? {
+  const st = tree.stmt(stmt);
+  if (st.kind !== StmtKind.Item) { return null; }
+  const item = tree.itemNode(st.a);
+  if (item.kind === ItemKind.Function) {
+    const fn = tree.fnNode(item.a);
+    return fn.hasName ? fn.name.span.clone() : null;
+  }
+  if (
+    item.kind === ItemKind.Class ||
+    item.kind === ItemKind.Interface ||
+    item.kind === ItemKind.Enum ||
+    item.kind === ItemKind.TypeAlias
+  ) {
+    return item.name.span.clone();
+  }
+  return tree.stmtSpan(stmt);
+}
+
+export function hover(text: string, analysis: Analysis, offset: u32): Json? {
+  const tree = analysis.tree;
+  const names = analysis.names;
+  const types = analysis.types;
+  if (tree === null || names === null || types === null) { return null; }
+
+  for (let i: usize = 0; i < (names.variables.length as usize); i += 1) {
+    const v = names.variables[i];
+    if (v.isResult) { continue; }
+    const span = v.name.span.clone();
+    if (span.start < analysis.parts.fileEnd && offset >= span.start && offset <= span.end) {
+      const ty = types.variable(i as VariableId);
+      if (ty.kind !== TypeKind.Error) {
+        const kw = v.isConst ? "const" : "let";
+        const label = `\`\`\`ts\n${kw} ${tree.text(v.name.symbol)}: ${types.formatType(tree, ty)}\n\`\`\``;
+        return hoverCard(text, span, label);
+      }
+    }
+  }
+
+  let hasBest = false;
+  let bestSpan = makeSpan(0, 0);
+  let bestExpr: ExprId = 0;
+  let bestTy: Ty = { kind: TypeKind.Error, id: 0, extra: 0 };
+  const exprKeys = types.exprs.keys();
+  for (let i: usize = 0; i < (exprKeys.length as usize); i += 1) {
+    const exprId = exprKeys[i];
+    const ty = types.of(exprId);
+    if (ty.kind === TypeKind.Error) { continue; }
+    const span = tree.exprSpan(exprId);
+    if (
+      span.start < analysis.parts.fileEnd &&
+      offset >= span.start &&
+      offset <= span.end &&
+      (!hasBest || spanLen(span) < spanLen(bestSpan))
+    ) {
+      hasBest = true;
+      bestSpan = span;
+      bestExpr = exprId;
+      bestTy = ty;
+    }
+  }
+  if (hasBest) {
+    const defn = names.definition(bestExpr);
+    let label = `\`\`\`ts\n${types.formatType(tree, bestTy)}\n\`\`\``;
+    if (defn !== null && defn.kind === DefKind.Function) {
+      label = `\`\`\`ts\n${formatFunction(tree, types, defn.id)}\n\`\`\``;
+    } else if (defn !== null && defn.kind === DefKind.Variable) {
+      const v = names.variable(defn.id);
+      const kw = v.isConst ? "const" : "let";
+      label = `\`\`\`ts\n${kw} ${tree.text(v.name.symbol)}: ${types.formatType(tree, bestTy)}\n\`\`\``;
+    }
+    return hoverCard(text, bestSpan, label);
+  }
+
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const stmt = tree.root[i];
+    const st = tree.stmt(stmt);
+    if (st.kind === StmtKind.Item) {
+      const item = tree.itemNode(st.a);
+      if (item.kind === ItemKind.Function) {
+        const fn = tree.fnNode(item.a);
+        if (fn.hasName && fn.name.span.start < analysis.parts.fileEnd && offset >= fn.name.span.start && offset <= fn.name.span.end) {
+          const label = `\`\`\`ts\n${formatFunction(tree, types, item.a)}\n\`\`\``;
+          return hoverCard(text, fn.name.span.clone(), label);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+type LocatedRange = {
+  uri: string;
+  range: Json;
+};
+
+function locateSpanRange(
+  entryPath: string,
+  entryText: string,
+  analysis: Analysis,
+  span: Span,
+): LocatedRange? {
+  const loc = analysis.parts.locate(entryPath, span.start);
+  if (loc === null) { return null; }
+  const localEnd = loc.offset + spanLen(span);
+  let text = "";
+  if (loc.path === entryPath) {
+    text = entryText.clone();
+  } else {
+    const rd = readText(loc.path);
+    if (!rd.ok) { return null; }
+    text = rd.value;
+  }
+  return {
+    uri: pathToUri(loc.path),
+    range: spanToRange(text, makeSpan(loc.offset, localEnd)),
+  };
+}
+
+export function definition(
+  entryPath: string,
+  entryText: string,
+  analysis: Analysis,
+  offset: u32,
+): Json? {
+  const tree = analysis.tree;
+  const names = analysis.names;
+  if (tree === null || names === null) { return null; }
+
+  let hasBestExpr = false;
+  let bestExprSpan = makeSpan(0, 0);
+  let bestDef: Definition = { kind: DefKind.Variable, id: 0 };
+  const useKeys = names.uses.keys();
+  for (let i: usize = 0; i < (useKeys.length as usize); i += 1) {
+    const exprId = useKeys[i];
+    const defn = names.definition(exprId);
+    if (defn === null) { continue; }
+    const span = tree.exprSpan(exprId);
+    if (
+      span.start < analysis.parts.fileEnd &&
+      offset >= span.start &&
+      offset <= span.end &&
+      (!hasBestExpr || spanLen(span) < spanLen(bestExprSpan))
+    ) {
+      hasBestExpr = true;
+      bestExprSpan = span;
+      bestDef = defn;
+    }
+  }
+
+  let targetSpan: Span? = null;
+  if (hasBestExpr) {
+    if (bestDef.kind === DefKind.Variable) {
+      targetSpan = names.variable(bestDef.id).name.span.clone();
+    } else if (bestDef.kind === DefKind.Function) {
+      const fn = tree.fnNode(bestDef.id);
+      if (fn.hasName) { targetSpan = fn.name.span.clone(); }
+    } else if (bestDef.kind === DefKind.Item) {
+      targetSpan = itemNameSpan(tree, bestDef.id);
+    }
+  } else {
+    let hasBestType = false;
+    let bestTypeSpan = makeSpan(0, 0);
+    let bestTypeDef: TypeDefinition? = null;
+    const tKeys = names.typeUses.keys();
+    for (let i: usize = 0; i < (tKeys.length as usize); i += 1) {
+      const tyId = tKeys[i];
+      const tdef = names.typeDefinition(tyId);
+      if (tdef === null) { continue; }
+      const span = tree.typeSpan(tyId);
+      if (
+        span.start < analysis.parts.fileEnd &&
+        offset >= span.start &&
+        offset <= span.end &&
+        (!hasBestType || spanLen(span) < spanLen(bestTypeSpan))
+      ) {
+        hasBestType = true;
+        bestTypeSpan = span;
+        bestTypeDef = tdef;
+      }
+    }
+    if (bestTypeDef !== null && bestTypeDef.kind === TypeDefKind.Item) {
+      targetSpan = itemNameSpan(tree, bestTypeDef.id);
+    }
+  }
+
+  if (targetSpan === null) { return null; }
+  const loc = locateSpanRange(entryPath, entryText, analysis, targetSpan);
+  if (loc === null) { return null; }
+  const out = jsonObject();
+  jsonSet(out, "uri", jsonString(loc.uri));
+  jsonSet(out, "range", loc.range);
+  return out;
+}
+
+export function formatting(path: string, text: string): Json[]? {
+  const source = new SourceFile(path, text.clone());
+  const res = formatSource(source);
+  if (!res.ok) { return null; }
+  const formatted = res.value;
+  if (formatted === text) {
+    return [];
+  }
+  const full = makeSpan(0, text.byteLength as u32);
+  const edit = jsonObject();
+  jsonSet(edit, "range", spanToRange(text, full));
+  jsonSet(edit, "newText", jsonString(formatted));
+  return [edit];
+}
+
+function isIdentByte(b: u8): boolean {
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b === 95;
+}
+
+function isStdImportContext(bytes: u8[], prefixLen: usize): boolean {
+  let lineStart: usize = 0;
+  for (let i: usize = 0; i < prefixLen; i += 1) {
+    if (bytes[i] === 10) { lineStart = i + 1; }
+  }
+  // Check if line contains `from "std` or `from 'std`
+  const needle1: u8[] = [102, 114, 111, 109, 32, 34, 115, 116, 100];
+  const needle2: u8[] = [102, 114, 111, 109, 32, 39, 115, 116, 100];
+  if (prefixLen < lineStart + 9) { return false; }
+  for (let i = lineStart; i + 9 <= prefixLen; i += 1) {
+    let m1 = true;
+    let m2 = true;
+    for (let j: usize = 0; j < 9; j += 1) {
+      if (bytes[i + j] !== needle1[j]) { m1 = false; }
+      if (bytes[i + j] !== needle2[j]) { m2 = false; }
+    }
+    if (m1 || m2) { return true; }
+  }
+  return false;
+}
+
+function dotBeforeCursor(bytes: u8[], prefixLen: usize): u32? {
+  let end = prefixLen;
+  while (end > 0 && isIdentByte(bytes[end - 1])) {
+    end -= 1;
+  }
+  if (end > 0 && bytes[end - 1] === 46) {
+    return (end - 1) as u32;
+  }
+  return null;
+}
+
+function memberCompletions(analysis: Analysis, dotOffset: u32): Json[]? {
+  const tree = analysis.tree;
+  const types = analysis.types;
+  const names = analysis.names;
+  if (tree === null || types === null || names === null) { return null; }
+
+  let hasBest = false;
+  let bestSpan = makeSpan(0, 0);
+  let bestTy: Ty = { kind: TypeKind.Error, id: 0, extra: 0 };
+  const keys = types.exprs.keys();
+  for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+    const exprId = keys[i];
+    const ty = types.of(exprId);
+    if (ty.kind === TypeKind.Error) { continue; }
+    const span = tree.exprSpan(exprId);
+    if (span.end <= dotOffset && (dotOffset - span.end) <= 2) {
+      const better = !hasBest || span.end > bestSpan.end || (span.end === bestSpan.end && spanLen(span) < spanLen(bestSpan));
+      if (better) {
+        hasBest = true;
+        bestSpan = span;
+        bestTy = ty;
+      }
+    }
+  }
+  if (!hasBest) { return null; }
+
+  const items: Json[] = [];
+  if (bestTy.kind === TypeKind.Object) {
+    const obj = bestTy.id;
+    const fields = types.objects.fields(obj);
+    for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+      items.push(completionItem(tree.text(fields[i].name), 5, types.formatType(tree, fields[i].ty)));
+    }
+    const clsStmt = types.classes.of(obj);
+    if (clsStmt !== null) {
+      for (let i: usize = 0; i < (names.methods.length as usize); i += 1) {
+        const entry = names.methods[i];
+        const m = entry.method;
+        if (entry.classStmt === clsStmt && !names.isCleanup(m)) {
+          const fn = tree.fnNode(m);
+          if (fn.hasName) {
+            items.push(completionItem(tree.text(fn.name.symbol), 2, formatFunction(tree, types, m)));
+          }
+        }
+      }
+    }
+    return items;
+  }
+  if (bestTy.kind === TypeKind.Array) {
+    const arrMethods = [
+      "length", "push", "pop", "shift", "unshift", "at", "slice", "view",
+      "map", "filter", "sort", "reverse", "clone", "clear",
+    ];
+    for (let i: usize = 0; i < (arrMethods.length as usize); i += 1) {
+      items.push(completionItem(arrMethods[i].clone(), 2, null));
+    }
+    return items;
+  }
+  if (bestTy.kind === TypeKind.String) {
+    const strMethods = [
+      "isEmpty", "startsWith", "endsWith", "includes", "indexOf", "lastIndexOf",
+      "trim", "toLowerCase", "toUpperCase", "split", "replace", "repeat",
+      "padStart", "padEnd", "first", "clone",
+    ];
+    for (let i: usize = 0; i < (strMethods.length as usize); i += 1) {
+      items.push(completionItem(strMethods[i].clone(), 2, null));
+    }
+    return items;
+  }
+  return null;
+}
+
+export function completions(text: string, analysis: Analysis?, offset: u32): Json[] {
+  const bytes = TextEncoder.encode(text);
+  const prefixLen = (offset as usize) < (bytes.length as usize) ? (offset as usize) : (bytes.length as usize);
+
+  if (isStdImportContext(bytes, prefixLen)) {
+    const mods = stdModuleNames();
+    const out: Json[] = [];
+    for (let i: usize = 0; i < (mods.length as usize); i += 1) {
+      out.push(completionItem(mods[i].clone(), 9, "Jolt standard library"));
+    }
+    return out;
+  }
+
+  if (analysis !== null) {
+    const dotOff = dotBeforeCursor(bytes, prefixLen);
+    if (dotOff !== null) {
+      const members = memberCompletions(analysis, dotOff);
+      if (members !== null) { return members; }
+    }
+  }
+
+  const seen = new Set<string>();
+  const out: Json[] = [];
+  if (analysis !== null && analysis.tree !== null) {
+    const tree = analysis.tree;
+    for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+      const stmt = tree.root[i];
+      if (tree.stmtSpan(stmt).start >= analysis.parts.fileEnd) { break; }
+      const st = tree.stmt(stmt);
+      if (st.kind !== StmtKind.Item) { continue; }
+      const item = tree.itemNode(st.a);
+      if (item.kind === ItemKind.Function) {
+        const fn = tree.fnNode(item.a);
+        if (fn.hasName) {
+          const label = tree.text(fn.name.symbol);
+          if (!seen.has(label)) {
+            seen.add(label.clone());
+            const detail = analysis.types !== null ? formatFunction(tree, analysis.types, item.a) : null;
+            out.push(completionItem(label, 3, detail));
+          }
+        }
+      } else if (item.kind === ItemKind.Class) {
+        const label = tree.text(item.name.symbol);
+        if (!seen.has(label)) {
+          seen.add(label.clone());
+          out.push(completionItem(label, 7, "class"));
+        }
+      } else if (item.kind === ItemKind.Interface) {
+        const label = tree.text(item.name.symbol);
+        if (!seen.has(label)) {
+          seen.add(label.clone());
+          out.push(completionItem(label, 8, "interface"));
+        }
+      } else if (item.kind === ItemKind.Enum) {
+        const label = tree.text(item.name.symbol);
+        if (!seen.has(label)) {
+          seen.add(label.clone());
+          out.push(completionItem(label, 13, "enum"));
+        }
+      } else if (item.kind === ItemKind.TypeAlias) {
+        const label = tree.text(item.name.symbol);
+        if (!seen.has(label)) {
+          seen.add(label.clone());
+          out.push(completionItem(label, 22, "type"));
+        }
+      }
+    }
+    if (analysis.names !== null) {
+      const names = analysis.names;
+      for (let i: usize = 0; i < (names.variables.length as usize); i += 1) {
+        const v = names.variables[i];
+        if (v.isResult || v.name.span.start >= analysis.parts.fileEnd) { continue; }
+        const label = tree.text(v.name.symbol);
+        if (!seen.has(label)) {
+          seen.add(label.clone());
+          const detail = analysis.types !== null ? analysis.types.formatType(tree, analysis.types.variable(i as VariableId)) : null;
+          out.push(completionItem(label, 6, detail));
+        }
+      }
+    }
+  }
+
+  const keywords = [
+    "async", "await", "boolean", "break", "catch", "class", "const", "continue",
+    "else", "enum", "export", "false", "for", "function", "if", "implements",
+    "import", "interface", "let", "mut", "new", "null", "number", "return",
+    "string", "switch", "true", "try", "type", "unsafe", "void", "while",
+  ];
+  for (let i: usize = 0; i < (keywords.length as usize); i += 1) {
+    const kw = keywords[i].clone();
+    if (!seen.has(kw)) {
+      seen.add(kw.clone());
+      out.push(completionItem(kw, 14, null));
+    }
+  }
+  const globals = [
+    "Array", "Bytes", "Channel", "Err", "Map", "Math", "Number", "Ok",
+    "Promise", "Result", "Set", "Shared", "TaskGroup", "View", "Weak",
+    "console", "isolate", "panic", "spawn",
+  ];
+  for (let i: usize = 0; i < (globals.length as usize); i += 1) {
+    const g = globals[i].clone();
+    if (!seen.has(g)) {
+      seen.add(g.clone());
+      out.push(completionItem(g, 6, "global"));
+    }
+  }
+  return out;
+}
+
+enum SymbolTargetKind {
+  Variable,
+  Function,
+  Item,
+}
+
+type SymbolTarget = {
+  kind: SymbolTargetKind;
+  id: u32;
+};
+
+function targetAtOffset(analysis: Analysis, offset: u32): SymbolTarget? {
+  const tree = analysis.tree;
+  const names = analysis.names;
+  if (tree === null || names === null) { return null; }
+
+  for (let i: usize = 0; i < (names.variables.length as usize); i += 1) {
+    const v = names.variables[i];
+    if (v.isResult) { continue; }
+    const span = v.name.span;
+    if (span.start < analysis.parts.fileEnd && offset >= span.start && offset <= span.end) {
+      return { kind: SymbolTargetKind.Variable, id: i as u32 };
+    }
+  }
+
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const stmt = tree.root[i];
+    const span = itemNameSpan(tree, stmt);
+    if (span !== null && span.start < analysis.parts.fileEnd && offset >= span.start && offset <= span.end) {
+      const st = tree.stmt(stmt);
+      if (st.kind === StmtKind.Item) {
+        const item = tree.itemNode(st.a);
+        if (item.kind === ItemKind.Function) {
+          return { kind: SymbolTargetKind.Function, id: item.a };
+        }
+      }
+      return { kind: SymbolTargetKind.Item, id: stmt };
+    }
+  }
+
+  let hasBestExpr = false;
+  let bestExprSpan = makeSpan(0, 0);
+  let bestDef: Definition = { kind: DefKind.Variable, id: 0 };
+  const useKeys = names.uses.keys();
+  for (let i: usize = 0; i < (useKeys.length as usize); i += 1) {
+    const exprId = useKeys[i];
+    const defn = names.definition(exprId);
+    if (defn === null) { continue; }
+    const span = tree.exprSpan(exprId);
+    if (
+      span.start < analysis.parts.fileEnd &&
+      offset >= span.start &&
+      offset <= span.end &&
+      (!hasBestExpr || spanLen(span) < spanLen(bestExprSpan))
+    ) {
+      hasBestExpr = true;
+      bestExprSpan = span;
+      bestDef = defn;
+    }
+  }
+  if (hasBestExpr) {
+    if (bestDef.kind === DefKind.Variable) { return { kind: SymbolTargetKind.Variable, id: bestDef.id }; }
+    if (bestDef.kind === DefKind.Function) { return { kind: SymbolTargetKind.Function, id: bestDef.id }; }
+    if (bestDef.kind === DefKind.Item) { return { kind: SymbolTargetKind.Item, id: bestDef.id }; }
+    return null;
+  }
+
+  let hasBestType = false;
+  let bestTypeSpan = makeSpan(0, 0);
+  let bestTypeDef: TypeDefinition? = null;
+  const tKeys = names.typeUses.keys();
+  for (let i: usize = 0; i < (tKeys.length as usize); i += 1) {
+    const tyId = tKeys[i];
+    const tdef = names.typeDefinition(tyId);
+    if (tdef === null) { continue; }
+    const span = tree.typeSpan(tyId);
+    if (
+      span.start < analysis.parts.fileEnd &&
+      offset >= span.start &&
+      offset <= span.end &&
+      (!hasBestType || spanLen(span) < spanLen(bestTypeSpan))
+    ) {
+      hasBestType = true;
+      bestTypeSpan = span;
+      bestTypeDef = tdef;
+    }
+  }
+  if (bestTypeDef !== null && bestTypeDef.kind === TypeDefKind.Item) {
+    return { kind: SymbolTargetKind.Item, id: bestTypeDef.id };
+  }
+  return null;
+}
+
+function pushUniqueSpan(mut spans: Span[], libStart: u32, span: Span): void {
+  if (span.start >= libStart) { return; }
+  for (let i: usize = 0; i < (spans.length as usize); i += 1) {
+    if (spans[i].start === span.start && spans[i].end === span.end) { return; }
+  }
+  spans.push(span);
+}
+
+function collectTargetSpans(
+  analysis: Analysis,
+  target: SymbolTarget,
+  includeDeclaration: boolean,
+): Span[] {
+  const tree = analysis.tree;
+  const names = analysis.names;
+  if (tree === null || names === null) { return []; }
+  const libStart = analysis.parts.libraryStart();
+  const spans: Span[] = [];
+
+  if (includeDeclaration) {
+    if (target.kind === SymbolTargetKind.Variable) {
+      pushUniqueSpan(spans, libStart, names.variable(target.id).name.span.clone());
+    } else if (target.kind === SymbolTargetKind.Function) {
+      const fn = tree.fnNode(target.id);
+      if (fn.hasName) { pushUniqueSpan(spans, libStart, fn.name.span.clone()); }
+    } else {
+      const sp = itemNameSpan(tree, target.id);
+      if (sp !== null) { pushUniqueSpan(spans, libStart, sp); }
+    }
+  }
+
+  const useKeys = names.uses.keys();
+  for (let i: usize = 0; i < (useKeys.length as usize); i += 1) {
+    const exprId = useKeys[i];
+    const defn = names.definition(exprId);
+    if (defn === null) { continue; }
+    const matches =
+      (target.kind === SymbolTargetKind.Variable && defn.kind === DefKind.Variable && defn.id === target.id) ||
+      (target.kind === SymbolTargetKind.Function && defn.kind === DefKind.Function && defn.id === target.id) ||
+      (target.kind === SymbolTargetKind.Item && defn.kind === DefKind.Item && defn.id === target.id);
+    if (matches) {
+      pushUniqueSpan(spans, libStart, tree.exprSpan(exprId));
+    }
+  }
+
+  if (target.kind === SymbolTargetKind.Item) {
+    const tKeys = names.typeUses.keys();
+    for (let i: usize = 0; i < (tKeys.length as usize); i += 1) {
+      const tyId = tKeys[i];
+      const tdef = names.typeDefinition(tyId);
+      if (tdef !== null && tdef.kind === TypeDefKind.Item && tdef.id === target.id) {
+        pushUniqueSpan(spans, libStart, tree.typeSpan(tyId));
+      }
+    }
+  }
+
+  spans.sort((a: Span, b: Span): number => (
+    a.start < b.start ? -1 : a.start > b.start ? 1 : a.end < b.end ? -1 : a.end > b.end ? 1 : 0
+  ));
+  return spans;
+}
+
+export function references(
+  entryPath: string,
+  entryText: string,
+  analysis: Analysis,
+  offset: u32,
+  includeDeclaration: boolean,
+): Json[] {
+  const target = targetAtOffset(analysis, offset);
+  if (target === null) { return []; }
+  const spans = collectTargetSpans(analysis, target, includeDeclaration);
+  const locations: Json[] = [];
+  for (let i: usize = 0; i < (spans.length as usize); i += 1) {
+    const loc = locateSpanRange(entryPath, entryText, analysis, spans[i].clone());
+    if (loc !== null) {
+      const obj = jsonObject();
+      jsonSet(obj, "uri", jsonString(loc.uri));
+      jsonSet(obj, "range", loc.range);
+      locations.push(obj);
+    }
+  }
+  return locations;
+}
+
+type UriEdits = {
+  uri: string;
+  edits: Json[];
+};
+
+export function renameSymbol(
+  entryPath: string,
+  entryText: string,
+  analysis: Analysis,
+  offset: u32,
+  newName: string,
+): Json? {
+  if (newName.byteLength === 0) { return null; }
+  const target = targetAtOffset(analysis, offset);
+  if (target === null) { return null; }
+  const spans = collectTargetSpans(analysis, target, true);
+  if (spans.length === 0) { return null; }
+
+  const byUri: UriEdits[] = [];
+  for (let i: usize = 0; i < (spans.length as usize); i += 1) {
+    const loc = locateSpanRange(entryPath, entryText, analysis, spans[i].clone());
+    if (loc === null) { continue; }
+    const uri = loc.uri.clone();
+    const edit = jsonObject();
+    jsonSet(edit, "range", loc.range);
+    jsonSet(edit, "newText", jsonString(newName.clone()));
+    let foundIdx: usize = byUri.length as usize;
+    for (let j: usize = 0; j < (byUri.length as usize); j += 1) {
+      if (byUri[j].uri === uri) {
+        foundIdx = j;
+        break;
+      }
+    }
+    if (foundIdx < (byUri.length as usize)) {
+      byUri[foundIdx].edits.push(edit);
+    } else {
+      byUri.push({ uri, edits: [edit] });
+    }
+  }
+
+  const changes = jsonObject();
+  for (let i: usize = 0; i < (byUri.length as usize); i += 1) {
+    const uri = byUri[i].uri.clone();
+    const list: Json[] = [];
+    while (byUri[i].edits.length > 0) {
+      const popped = byUri[i].edits.pop();
+      if (popped !== null) { list.push(popped); }
+    }
+    list.reverse();
+    jsonSet(changes, uri, jsonArray(list));
+  }
+  const out = jsonObject();
+  jsonSet(out, "changes", changes);
+  return out;
+}
+
+export function codeActions(
+  uri: string,
+  text: string,
+  analysis: Analysis,
+  startOffset: u32,
+  endOffset: u32,
+): Json[] {
+  const actions: Json[] = [];
+  for (let i: usize = 0; i < (analysis.diagnostics.length as usize); i += 1) {
+    const diag = analysis.diagnostics[i];
+    if (diag.file !== null) { continue; }
+    const dspan = diag.primary.span;
+    if (dspan.end < startOffset || dspan.start > endOffset) { continue; }
+    if (diag.help === null || diag.help.edits.length === 0) { continue; }
+    const textEdits: Json[] = [];
+    for (let j: usize = 0; j < (diag.help.edits.length as usize); j += 1) {
+      const e = diag.help.edits[j];
+      const te = jsonObject();
+      jsonSet(te, "range", spanToRange(text, e.span.clone()));
+      jsonSet(te, "newText", jsonString(e.replacement.clone()));
+      textEdits.push(te);
+    }
+    const changes = jsonObject();
+    jsonSet(changes, uri.clone(), jsonArray(textEdits));
+    const edit = jsonObject();
+    jsonSet(edit, "changes", changes);
+    const action = jsonObject();
+    jsonSet(action, "title", jsonString(diag.help.text.clone()));
+    jsonSet(action, "kind", jsonString("quickfix"));
+    jsonSet(action, "edit", edit);
+    actions.push(action);
+  }
+  return actions;
+}
+
+export function documentSymbols(text: string, analysis: Analysis): Json[] {
+  const tree = analysis.tree;
+  if (tree === null) { return []; }
+  const symbols: Json[] = [];
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const stmt = tree.root[i];
+    const fullSpan = tree.stmtSpan(stmt);
+    if (fullSpan.start >= analysis.parts.fileEnd) { break; }
+    const st = tree.stmt(stmt);
+    if (st.kind !== StmtKind.Item) { continue; }
+    const item = tree.itemNode(st.a);
+    if (item.kind === ItemKind.Variable) {
+      for (let j: usize = 0; j < (item.b as usize); j += 1) {
+        const decl = tree.extraDeclarators[(item.a as usize) + j];
+        const pat = tree.pattern(decl.pattern);
+        if (pat.kind === PatternKind.Name) {
+          const sym = jsonObject();
+          jsonSet(sym, "name", jsonString(tree.text(tree.extraNames[pat.a as usize].symbol)));
+          jsonSet(sym, "kind", jsonNumber(14.0));
+          jsonSet(sym, "range", spanToRange(text, fullSpan.clone()));
+          jsonSet(sym, "selectionRange", spanToRange(text, tree.patternSpan(decl.pattern)));
+          symbols.push(sym);
+        }
+      }
+      continue;
+    }
+    let nameText = "";
+    let selSpan = makeSpan(0, 0);
+    let kind: number = 0.0;
+    if (item.kind === ItemKind.Function) {
+      const fn = tree.fnNode(item.a);
+      if (!fn.hasName) { continue; }
+      nameText = tree.text(fn.name.symbol);
+      selSpan = fn.name.span.clone();
+      kind = 12.0;
+    } else if (item.kind === ItemKind.Class) {
+      nameText = tree.text(item.name.symbol);
+      selSpan = item.name.span.clone();
+      kind = 5.0;
+    } else if (item.kind === ItemKind.Interface) {
+      nameText = tree.text(item.name.symbol);
+      selSpan = item.name.span.clone();
+      kind = 11.0;
+    } else if (item.kind === ItemKind.Enum) {
+      nameText = tree.text(item.name.symbol);
+      selSpan = item.name.span.clone();
+      kind = 10.0;
+    } else if (item.kind === ItemKind.TypeAlias) {
+      nameText = tree.text(item.name.symbol);
+      selSpan = item.name.span.clone();
+      kind = 26.0;
+    } else {
+      continue;
+    }
+    const sym = jsonObject();
+    jsonSet(sym, "name", jsonString(nameText));
+    jsonSet(sym, "kind", jsonNumber(kind));
+    jsonSet(sym, "range", spanToRange(text, fullSpan));
+    jsonSet(sym, "selectionRange", spanToRange(text, selSpan));
+    symbols.push(sym);
+  }
+  return symbols;
+}

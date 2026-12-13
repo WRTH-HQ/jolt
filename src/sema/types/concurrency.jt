@@ -1,0 +1,1530 @@
+import { Diagnostic, Edit, ErrorName } from "../../syntax/diagnostic.jt";
+import { Span, makeSpan, spanTo } from "../../syntax/source.jt";
+import {
+  Argument,
+  ExprId,
+  ExprKind,
+  FunctionId,
+  NO_ID,
+  Name,
+  PatternId,
+  PatternKind,
+  StmtId,
+  Tree,
+  TypeId,
+  TypeKind as AstTypeKind,
+} from "../../syntax/tree.jt";
+import { DefKind, Names, TasksOfMap, Together } from "../names.jt";
+import { Effect, defaultEffect } from "../flowGraph.jt";
+import { Flows } from "../flow.jt";
+import {
+  Ty,
+  TypeKind,
+  tyChannel,
+  tyError,
+  tyNumber,
+  tyObject,
+  tyPromise,
+  tyShared,
+  tyString,
+  tyTaskGroup,
+  tyVoid,
+  tyWeak,
+  tyEquals,
+} from "./ty.jt";
+import { alwaysNone } from "./tables.jt";
+import {
+  Body,
+  Known,
+  TypeEngine,
+  TypeState,
+  becausePlain,
+  becauseWith,
+  takerPlace,
+} from "./state.jt";
+
+// ---- promise.rs ----
+
+export function promiseOf(mut c: TypeState, awaited: Ty): Ty {
+  const r = c.resolve(awaited);
+  if (r.kind === TypeKind.Error) { return tyError(); }
+  return tyPromise(c.promises.of(r));
+}
+
+export function promiseType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const tn = tree.ty(id);
+  const argsStart = tn.c as usize;
+  const argsLen = tn.d as usize;
+  if (argsLen !== 1) {
+    let span = tree.typeSpan(id);
+    if (argsLen > 0) {
+      span = spanTo(tree.typeSpan(tree.extraIds[argsStart]), tree.typeSpan(tree.extraIds[argsStart + argsLen - 1]));
+    }
+    const label = argsLen === 0 ? "the type that the task gives is missing" : "a task gives one value";
+    const d = new Diagnostic(
+      ErrorName.TypeArguments,
+      "`Promise` takes one type argument",
+      span,
+      label,
+    );
+    d.setHelp("write what the task gives, as in `Promise<number>` or `Promise<void>`");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const awaited = eng.writtenType(c, tree, names, flows, tree.extraIds[argsStart]);
+  return promiseOf(c, awaited);
+}
+
+export function returnedIn(c: TypeState, tree: Tree, fnId: FunctionId, result: Ty): Ty {
+  if (!tree.fnNode(fnId).isAsync) { return result.clone(); }
+  const r = c.resolve(result);
+  if (r.kind === TypeKind.Promise) { return c.promises.awaited(r.id); }
+  return tyError();
+}
+
+export function givenByCall(mut c: TypeState, tree: Tree, fnId: FunctionId, returned: Ty): Ty {
+  if (tree.fnNode(fnId).isAsync) {
+    return promiseOf(c, returned);
+  }
+  return returned.clone();
+}
+
+export function returnedByTask(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  fnId: FunctionId,
+  value: ExprId,
+  found: Ty,
+): Ty {
+  const isPromise = c.resolve(found).kind === TypeKind.Promise;
+  if (!isPromise || !tree.fnNode(fnId).isAsync) { return found.clone(); }
+  const name = c.functionName(tree, names, fnId);
+  const desc = c.described(tree, found);
+  const span = tree.exprSpan(value);
+  const edit: Edit = { span: makeSpan(span.start, span.start), replacement: "await " };
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `${name} is \`async\`, so it returns what its task gives, and this is ${desc}`,
+    span,
+    "a promise is still to be waited for",
+  );
+  d.setFix("to return what that task gives, write `await`", [edit]);
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function asyncResult(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  fnId: FunctionId,
+  written: TypeId,
+): Ty {
+  const result = eng.placeType(c, tree, names, flows, written);
+  if (result.kind === TypeKind.Promise || result.kind === TypeKind.Error) {
+    return result;
+  }
+  const name = c.functionName(tree, names, fnId);
+  const span = tree.typeSpan(written);
+  const wrapped = `Promise<${c.typeText(tree, result)}>`;
+  const edit: Edit = { span: span.clone(), replacement: wrapped };
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `${name} is \`async\`, so a call of it gives a \`Promise\`, and its result is written as ${c.described(tree, result)}`,
+    span,
+    "this is what the task gives, not what the call gives",
+  );
+  d.setFix(`write \`${wrapped}\``, [edit]);
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function awaitInAsync(mut c: TypeState, tree: Tree, names: Names, body: Body, keyword: Span): void {
+  const label = "only an `async` function can wait for a task";
+  if (!body.hasFunction) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.AwaitOutsideAsync,
+      "`await` is used outside every function",
+      keyword,
+      label,
+    ));
+    return;
+  }
+  const fnId = body.fnId;
+  const written = tree.fnNode(fnId);
+  if (written.isAsync) { return; }
+  const name = c.functionName(tree, names, fnId);
+  const d = new Diagnostic(
+    ErrorName.AwaitOutsideAsync,
+    `\`await\` is used in ${name}, which is not \`async\``,
+    keyword,
+    label,
+  );
+  if (written.hasName) {
+    d.addSecondary(written.name.span.clone(), `${name} is declared with no \`async\``);
+    d.setHelp(`write \`async function ${tree.text(written.name.symbol)}\``);
+  }
+  c.diagnostics.push(d);
+}
+
+export function awaitedExpr(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  operand: ExprId,
+): Ty {
+  const start = tree.exprSpan(id).start;
+  const keyword = makeSpan(start, start + 5);
+  awaitInAsync(c, tree, names, body, keyword);
+  if (tree.expr(operand).kind === ExprKind.Call) {
+    c.awaitedCalls.add(operand);
+  }
+  const foundRaw = eng.expr(c, tree, names, flows, body, operand);
+  const found = c.resolve(foundRaw);
+  if (found.kind === TypeKind.Promise) {
+    return c.promises.awaited(found.id);
+  }
+  if (found.kind === TypeKind.Error) {
+    return tyError();
+  }
+  const desc = c.described(tree, found);
+  const opSpan = tree.exprSpan(operand);
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    `\`await\` waits for a \`Promise\`, and this is ${desc}`,
+    opSpan.clone(),
+    `this is ${desc}`,
+  );
+  if (c.withoutNull(found).kind === TypeKind.Promise) {
+    d.setHelp("check it against `null` first");
+  } else {
+    const edit: Edit = { span: makeSpan(start, opSpan.start), replacement: "" };
+    d.setFix("remove the `await`", [edit]);
+  }
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function unusedPromise(
+  mut c: TypeState,
+  tree: Tree,
+  hasInside: boolean,
+  inside: FunctionId,
+  id: ExprId,
+  ty: Ty,
+): void {
+  if (c.resolve(ty).kind !== TypeKind.Promise) { return; }
+  const span = tree.exprSpan(id);
+  const d = new Diagnostic(
+    ErrorName.UnusedPromise,
+    "this promise is not used, so its task would be cancelled where it starts",
+    span.clone(),
+    "nothing waits for this task or keeps it",
+  );
+  const inAsync = hasInside && tree.fnNode(inside).isAsync;
+  const isCall = tree.expr(id).kind === ExprKind.Call;
+  if (inAsync && isCall) {
+    const edit: Edit = { span: makeSpan(span.start, span.start), replacement: "await " };
+    d.setFix("to wait for the task, write `await`", [edit]);
+  } else {
+    d.setHelp("`await` it in an `async` function, or keep the promise in a variable");
+  }
+  c.diagnostics.push(d);
+}
+
+function viewKeptByTask(mut c: TypeState, span: Span, callee: Span): void {
+  const copy: Edit = { span: makeSpan(span.end, span.end), replacement: ".clone()" };
+  const d = new Diagnostic(
+    ErrorName.MovedOutOfBorrow,
+    "a view borrows the array it is a part of, and cannot move into a task",
+    span,
+    "the task would keep this view",
+  );
+  d.addSecondary(callee, "no `await` stands before this call, so its task keeps what it is passed");
+  d.setFix(
+    "`.clone()` gives the task an array of the same elements to keep, and with `await` before the call the task borrows the view",
+    [copy],
+  );
+  c.diagnostics.push(d);
+}
+
+export function borrowsKeptByTask(
+  mut c: TypeState,
+  tree: Tree,
+  id: ExprId,
+  callee: ExprId,
+  fnId: FunctionId,
+  args: Argument[],
+  params: Ty[],
+): void {
+  if (!tree.fnNode(fnId).isAsync || c.awaitedCalls.has(id)) { return; }
+  const count = (args.length as usize) < (params.length as usize)
+    ? (args.length as usize)
+    : (params.length as usize);
+  for (let i: usize = 0; i < count; i += 1) {
+    const argVal = args[i].value;
+    const passed = c.exprs.get(argVal);
+    if (passed !== null && c.resolve(passed).kind === TypeKind.View) {
+      viewKeptByTask(c, tree.exprSpan(argVal), tree.exprSpan(callee));
+    }
+  }
+}
+
+export function promiseArraysKeptWhole(mut c: TypeState, tree: Tree): void {
+  const wrong: Span[] = [];
+  const keys = c.exprs.keys();
+  for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+    const id = keys[i];
+    const ty = c.exprs.get(id);
+    if (ty === null) { continue; }
+    const isArray = c.resolve(ty).kind === TypeKind.Array;
+    const span = tree.exprSpan(id);
+    const inLibrary = tree.libraryAt(span.start) !== null;
+    if (isArray && c.holdsPromise(ty) && !c.promiseArraysUsed.has(id) && !inLibrary) {
+      wrong.push(span);
+    }
+  }
+  wrong.sort((a: Span, b: Span): number => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  for (let i: usize = 0; i < (wrong.length as usize); i += 1) {
+    c.unbuilt(wrong[i].clone(), "this use of an array of promises");
+  }
+}
+
+function lentThroughMap(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  tasks: TasksOfMap,
+): void {
+  const mappedRaw = c.exprs.get(tasks.mapped);
+  const okMapped = mappedRaw !== null && (
+    c.resolve(mappedRaw).kind === TypeKind.Array ||
+    c.resolve(mappedRaw).kind === TypeKind.View ||
+    c.resolve(mappedRaw).kind === TypeKind.Error
+  );
+  if (!okMapped) {
+    c.unbuilt(tree.exprSpan(tasks.mapped), "tasks that borrow through a `map` that is not an array's");
+    return;
+  }
+  const callNode = tree.expr(tasks.call);
+  if (callNode.kind !== ExprKind.Call) { return; }
+  const callee = callNode.a;
+  const called = c.methodsCalled.get(callee) ?? names.functionCalled(callee);
+  if (called === null) { return; }
+  if (!tree.fnNode(called).isAsync) { return; }
+  const sig = eng.signature(c, tree, names, flows, called);
+  const emptyParams: Ty[] = [];
+  const params = sig.hasParams ? sig.params : emptyParams;
+  const pairsExpr: ExprId[] = [];
+  const pairsTy: Ty[] = [];
+  const argsStart = callNode.b as usize;
+  const argsLen = callNode.c as usize;
+  const n = argsLen < (params.length as usize) ? argsLen : (params.length as usize);
+  for (let i: usize = 0; i < n; i += 1) {
+    pairsExpr.push(tree.extraArgs[argsStart + i].value);
+    pairsTy.push(params[i].clone());
+  }
+  const ce = tree.expr(callee);
+  if (ce.kind === ExprKind.Member) {
+    const objRaw = c.exprs.get(ce.a);
+    const objTy = objRaw !== null ? objRaw.clone() : tyError();
+    pairsExpr.push(ce.a);
+    pairsTy.push(objTy);
+  }
+  for (let i: usize = 0; i < (pairsExpr.length as usize); i += 1) {
+    const value = pairsExpr[i];
+    const param = pairsTy[i];
+    if (!c.holdsObject(param)) { continue; }
+    const foundRaw = c.exprs.get(value);
+    const found = foundRaw !== null ? foundRaw.clone() : tyError();
+    const span = tree.exprSpan(value);
+    if (eng.pathOf(c, tree, names, value) === null) {
+      c.unbuilt(span, "an object made for a task that `map` starts");
+    } else if (!tyEquals(c.resolve(found), c.resolve(param))) {
+      c.unbuilt(span, "an object lent as a wider type to a task that `map` starts");
+    }
+  }
+}
+
+function tasksInArray(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: string,
+  arrayExpr: ExprId,
+): Ty? {
+  const lends = c.awaitedCalls.has(id);
+  const throughMap = lends ? names.tasksOfMap(tree, id) : null;
+  if (throughMap !== null) {
+    c.awaitedCalls.add(throughMap.call);
+  }
+  const found = eng.value(c, tree, names, flows, body, arrayExpr);
+  c.promiseArraysUsed.add(arrayExpr);
+  const rf = c.resolve(found);
+  if (rf.kind === TypeKind.Error) { return null; }
+  let elem: Ty? = null;
+  if (rf.kind === TypeKind.Array) {
+    const el = c.elementOf(found);
+    if (el !== null) { elem = c.resolve(el); }
+  }
+  if (elem === null || elem.kind !== TypeKind.Promise) {
+    const fDesc = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`${name}\` waits for an array of promises, and this is ${fDesc}`,
+      tree.exprSpan(arrayExpr),
+      "expected an array of promises",
+    ));
+    return null;
+  }
+  if (throughMap !== null) {
+    lentThroughMap(c, tree, names, flows, eng, throughMap);
+  }
+  return c.promises.awaited(elem.id);
+}
+
+function tasksGive(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: string,
+  tasks: Argument[],
+): Ty? {
+  const lends = c.awaitedCalls.has(id);
+  let hasFirst = false;
+  let firstGives = tyError();
+  let firstAt = makeSpan(0, 0);
+  let fits = true;
+  for (let i: usize = 0; i < (tasks.length as usize); i += 1) {
+    const task = tasks[i];
+    const at = tree.exprSpan(task.value);
+    if (task.spread) {
+      c.unbuilt(at, "promises spread from an array");
+      fits = false;
+      continue;
+    }
+    if (lends && tree.expr(task.value).kind === ExprKind.Call) {
+      c.awaitedCalls.add(task.value);
+    }
+    const found = eng.value(c, tree, names, flows, body, task.value);
+    const rf = c.resolve(found);
+    if (rf.kind === TypeKind.Error) {
+      fits = false;
+    } else if (rf.kind === TypeKind.Promise && !hasFirst) {
+      hasFirst = true;
+      firstGives = c.promises.awaited(rf.id);
+      firstAt = at;
+    } else if (rf.kind === TypeKind.Promise && tyEquals(c.resolve(c.promises.awaited(rf.id)), c.resolve(firstGives))) {
+      // matching promise type
+    } else {
+      fits = false;
+      const fDesc = c.described(tree, rf);
+      let wanted = "a promise";
+      let hasLabel = false;
+      let labelText = "";
+      if (hasFirst) {
+        const gProm = promiseOf(c, firstGives);
+        const gDesc = c.described(tree, gProm);
+        wanted = gDesc;
+        hasLabel = true;
+        labelText = `the first is ${gDesc}`;
+      }
+      const d = new Diagnostic(
+        ErrorName.TypeMismatch,
+        `\`${name}\` waits for promises of one type, and this is ${fDesc}`,
+        at,
+        `expected ${wanted}`,
+      );
+      if (hasLabel) {
+        d.addSecondary(firstAt.clone(), labelText);
+      }
+      c.diagnostics.push(d);
+    }
+  }
+  if (fits && hasFirst) { return firstGives; }
+  return null;
+}
+
+type TasksResult = {
+  ok: boolean;
+  isTuple: boolean;
+  ty: Ty;
+};
+
+function tasksGiveOrTuple(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: string,
+  tasks: Argument[],
+): TasksResult {
+  const lends = c.awaitedCalls.has(id);
+  const awaitedTys: Ty[] = [];
+  const awaitedSpans: Span[] = [];
+  let fits = true;
+  for (let i: usize = 0; i < (tasks.length as usize); i += 1) {
+    const task = tasks[i];
+    const at = tree.exprSpan(task.value);
+    if (task.spread) {
+      c.unbuilt(at, "promises spread from an array");
+      fits = false;
+      continue;
+    }
+    if (lends && tree.expr(task.value).kind === ExprKind.Call) {
+      c.awaitedCalls.add(task.value);
+    }
+    const found = eng.value(c, tree, names, flows, body, task.value);
+    const rf = c.resolve(found);
+    if (rf.kind === TypeKind.Error) {
+      fits = false;
+    } else if (rf.kind === TypeKind.Promise) {
+      awaitedTys.push(c.resolve(c.promises.awaited(rf.id)));
+      awaitedSpans.push(at);
+    } else {
+      fits = false;
+      const fDesc = c.described(tree, rf);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `\`${name}\` waits for promises, and this is ${fDesc}`,
+        at,
+        "expected a promise",
+      ));
+    }
+  }
+  if (!fits || awaitedTys.length === 0) {
+    return { ok: false, isTuple: false, ty: tyError() };
+  }
+  const first = awaitedTys[0].clone();
+  let allSame = true;
+  for (let i: usize = 1; i < (awaitedTys.length as usize); i += 1) {
+    if (!tyEquals(awaitedTys[i], first)) {
+      allSame = false;
+      break;
+    }
+  }
+  if (allSame) {
+    return { ok: true, isTuple: false, ty: first };
+  }
+  for (let i: usize = 0; i < (awaitedTys.length as usize); i += 1) {
+    const ty = awaitedTys[i];
+    const at = awaitedSpans[i].clone();
+    if (ty.kind === TypeKind.Void) {
+      c.unbuilt(at, "`Promise.all` mixing `Promise<void>` with other types");
+      return { ok: false, isTuple: false, ty: tyError() };
+    }
+    if (c.outcomes.of(ty) !== null) {
+      c.unbuilt(at, "`Promise.all` mixing `Result` promises of different types");
+      return { ok: false, isTuple: false, ty: tyError() };
+    }
+  }
+  return { ok: true, isTuple: true, ty: c.tupleOf(tree, awaitedTys) };
+}
+
+export function waitedTogether(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  argsRange: u32,
+  argsLen: u32,
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  const calleeSpan = tree.exprSpan(callee);
+  const together = names.waitsTogether(tree, callee);
+  if (together === null) {
+    return c.unbuilt(calleeSpan, "this function of `Promise`");
+  }
+  const name = together === Together.All
+    ? "Promise.all"
+    : (together === Together.AllSettled ? "Promise.allSettled" : "Promise.race");
+
+  const wt = names.waitedTogether(tree, callee, { start: argsRange, len: argsLen });
+  let gives: Ty? = null;
+  if (wt !== null) {
+    const tasks = wt.args;
+    if (tasks.length === 0) {
+      return c.unbuilt(span, "waiting for no tasks");
+    }
+    if (together === Together.All) {
+      const tr = tasksGiveOrTuple(c, tree, names, flows, eng, body, id, name, tasks);
+      if (tr.ok && tr.isTuple) {
+        return promiseOf(c, tr.ty);
+      }
+      if (tr.ok) {
+        gives = tr.ty;
+      }
+    } else {
+      gives = tasksGive(c, tree, names, flows, eng, body, id, name, tasks);
+    }
+  } else {
+    if (args.length === 1 && !args[0].spread) {
+      gives = tasksInArray(c, tree, names, flows, eng, body, id, name, args[0].value);
+    } else {
+      c.wrongArgumentCount(span.clone(), name, false, makeSpan(0, 0), args, 1, 1);
+    }
+  }
+  if (gives === null) { return tyError(); }
+  const out = c.outcomes.of(c.resolve(gives));
+  let result = gives.clone();
+  if (together === Together.Race || together === Together.Timeout) {
+    result = gives;
+  } else if (together === Together.All && out !== null) {
+    const vals = c.resolve(out.value).kind === TypeKind.Void ? tyVoid() : c.arrayOf(out.value);
+    result = eng.resultMadeOf(c, tree, vals, out.error, span.start);
+  } else {
+    result = c.resolve(gives).kind === TypeKind.Void ? tyVoid() : c.arrayOf(gives);
+  }
+  return promiseOf(c, result);
+}
+
+export function timeoutCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  fnId: FunctionId,
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  if (args.length !== 2) {
+    c.wrongArgumentCount(span, "timeout", false, makeSpan(0, 0), args, 2, 2);
+    return tyError();
+  }
+  const waitSpan = tree.exprSpan(args[0].value);
+  eng.expect(c, tree, names, flows, body, args[0].value, tyNumber(), becausePlain(waitSpan, "how long to wait, in milliseconds"));
+  const gives = tasksGive(c, tree, names, flows, eng, body, id, "timeout", [args[1].clone()]);
+  if (gives === null) { return tyError(); }
+  const fnRes = eng.result(c, tree, names, flows, fnId);
+  if (fnRes === null || fnRes.kind !== TypeKind.Promise) { return tyError(); }
+  const declared = c.outcomes.of(c.promises.awaited(fnRes.id));
+  if (declared === null) { return tyError(); }
+  const res = eng.resultMadeOf(c, tree, gives, declared.error, span.start);
+  return promiseOf(c, res);
+}
+
+function spawnTakesOne(mut c: TypeState, tree: Tree, span: Span, args: Argument[]): void {
+  let at = makeSpan(span.end > 0 ? span.end - 1 : 0, span.end);
+  let label = "the function to run is missing";
+  if (args.length >= 2) {
+    const firstExtra = tree.exprSpan(args[1].value);
+    const lastExtra = tree.exprSpan(args[(args.length as usize) - 1].value);
+    at = spanTo(firstExtra, lastExtra);
+    label = "`spawn` does not take more";
+  }
+  const given = args.length === 0 ? "none is given" : `${args.length} are given`;
+  const d = new Diagnostic(
+    ErrorName.WrongArgumentCount,
+    `\`spawn\` takes 1 argument, and ${given}`,
+    at,
+    label,
+  );
+  d.setHelp("pass the code of the task as one function, as in `spawn(() => work())`");
+  c.diagnostics.push(d);
+}
+
+function notATask(mut c: TypeState, tree: Tree, value: ExprId, found: Ty): void {
+  const span = tree.exprSpan(value);
+  const r = c.resolve(found);
+  if (r.kind === TypeKind.Error) { return; }
+  if (r.kind === TypeKind.Function) {
+    c.unbuilt(span, "starting a task with what a held function returns");
+    return;
+  }
+  const desc = c.described(tree, r);
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `\`spawn\` starts a task with a function, and this is ${desc}`,
+    span.clone(),
+    `this is ${desc}`,
+  );
+  if (tree.expr(value).kind === ExprKind.Call) {
+    const edit: Edit = { span: makeSpan(span.start, span.start), replacement: "() => " };
+    d.setFix("to run this call in the task, write it as a function", [edit]);
+  } else {
+    d.setHelp("write the code of the task as a function: `spawn(() => ...)`");
+  }
+  c.diagnostics.push(d);
+}
+
+function taskTakesNothing(mut c: TypeState, tree: Tree, names: Names, value: ExprId, hasFn: boolean, fnId: FunctionId): void {
+  let paramCount: usize = 0;
+  if (hasFn) {
+    paramCount = tree.fnNode(fnId).params.len as usize;
+  } else {
+    const def = names.definition(value);
+    if (def !== null && def.kind === DefKind.Variable) {
+      const vt = c.variables.get(def.id);
+      if (vt !== null && vt.kind === TypeKind.Function) {
+        paramCount = c.callables.get(vt.id).params.length as usize;
+      }
+    }
+  }
+  const count = paramCount === 1 ? "1 parameter" : `${paramCount} parameters`;
+  const span = tree.exprSpan(value);
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `\`spawn\` passes nothing to the function it runs, and this function takes ${count}`,
+    span,
+    "this takes a value that the task has no way to get",
+  );
+  const ve = tree.expr(value);
+  if (ve.kind === ExprKind.Name) {
+    const nameText = tree.text(ve.a);
+    if (hasFn) {
+      d.addSecondary(c.functionSpan(tree, names, fnId), `\`${nameText}\` is declared with ${count}`);
+    }
+    d.setHelp(`call it in a function that takes nothing, as in \`spawn(() => ${nameText}(...))\``);
+  } else {
+    d.setHelp("a function written here uses the variables around it, so it needs no parameter");
+  }
+  c.diagnostics.push(d);
+}
+
+function spawnedWithHeld(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  value: ExprId,
+): Ty {
+  const returned = tree.expr(value).kind === ExprKind.Call ? names.result(value) : null;
+  let hasGiven = false;
+  let given = tyError();
+  if (returned !== null) {
+    given = eng.value(c, tree, names, flows, body, value);
+    hasGiven = true;
+  }
+  const def = names.definition(value);
+  let held: u32 = NO_ID;
+  if (def !== null && def.kind === DefKind.Variable && c.isCallback(def.id)) {
+    held = def.id;
+  } else if (returned !== null && c.isCallback(returned)) {
+    held = returned;
+  } else {
+    const found = hasGiven ? given : eng.value(c, tree, names, flows, body, value);
+    notATask(c, tree, value, found);
+    return tyError();
+  }
+  const heldTy = c.variables.get(held);
+  if (heldTy === null || heldTy.kind !== TypeKind.Function) { return tyError(); }
+  const callable = heldTy.id;
+  if (c.callables.get(callable).params.length > 0) {
+    taskTakesNothing(c, tree, names, value, false, NO_ID);
+    return tyError();
+  }
+  let res = tyError();
+  if (c.awaitedCalls.has(id)) {
+    c.exprs.set(value, heldTy.clone());
+    res = eng.callCallback(c, tree, names, flows, body, tree.exprSpan(value), held, callable, []);
+  } else if (returned === null && eng.value(c, tree, names, flows, body, value).kind === TypeKind.Error) {
+    res = tyError();
+  } else {
+    const ft = c.callables.get(callable);
+    res = ft.result.clone();
+  }
+  return promiseOf(c, res);
+}
+
+export function spawned(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  if (args.length !== 1) {
+    spawnTakesOne(c, tree, span, args);
+    return tyError();
+  }
+  const arg = args[0];
+  const value = arg.value;
+  if (arg.spread) {
+    return c.unbuilt(tree.exprSpan(value), "arguments spread from an array");
+  }
+  const fnId = names.functionPassed(tree, value);
+  if (fnId === null) {
+    const prom = spawnedWithHeld(c, tree, names, flows, eng, body, id, value);
+    const resVar = names.result(id);
+    if (resVar !== null) { c.variables.set(resVar, prom.clone()); }
+    return prom;
+  }
+  if (tree.fnNode(fnId).params.len > 0) {
+    taskTakesNothing(c, tree, names, value, true, fnId);
+    return tyError();
+  }
+  const isCalled = c.awaitedCalls.has(id);
+  if (tree.expr(value).kind === ExprKind.Function) {
+    if (isCalled) {
+      eng.closureChecked(c, tree, names, flows, body, fnId);
+    } else {
+      const k = eng.lasting(c, names, body.known);
+      eng.fnCheckKnowing(c, tree, names, flows, fnId, k);
+    }
+  }
+  if (!eng.signature(c, tree, names, flows, fnId).hasParams) {
+    return tyError();
+  }
+  const fnRes = eng.result(c, tree, names, flows, fnId);
+  if (fnRes === null) {
+    return c.resultTypeNeeded(tree, names, span, fnId);
+  }
+  eng.lent(c, tree, names, flows, body, value, fnId, []);
+  if (isCalled) {
+    c.passedForResult.push({ call: value, fnId });
+  }
+  const decided = eng.decidedResult(c, fnRes, false, tyError());
+  const prom = decided.kind === TypeKind.Promise ? decided : promiseOf(c, decided);
+  const resVar = names.result(id);
+  if (resVar !== null) { c.variables.set(resVar, prom.clone()); }
+  return prom;
+}
+
+export function crashErrorType(mut c: TypeState, tree: Tree): Ty {
+  if (c.hasCrashError) { return tyObject(c.crashError); }
+  const field = {
+    name: tree.resultField("message"),
+    ty: tyString(),
+    readonly: false,
+    always: alwaysNone(),
+  };
+  const obj = c.objects.listed([field], 0);
+  c.hasCrashError = true;
+  c.crashError = obj;
+  return tyObject(obj);
+}
+
+export function isolated(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  if (args.length !== 1) {
+    c.wrongArgumentCount(span, "isolate", false, makeSpan(0, 0), args, 1, 1);
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return tyError();
+  }
+  const arg = args[0];
+  const value = arg.value;
+  if (arg.spread) {
+    return c.unbuilt(tree.exprSpan(value), "arguments spread from an array");
+  }
+  const crashErr = crashErrorType(c, tree);
+  const fnId = names.functionPassed(tree, value);
+  if (fnId === null) {
+    const found = eng.value(c, tree, names, flows, body, value);
+    const rf = c.resolve(found);
+    if (rf.kind !== TypeKind.Function) {
+      if (found.kind !== TypeKind.Error) {
+        const desc = c.described(tree, found);
+        const d = new Diagnostic(
+          ErrorName.TypeMismatch,
+          `\`isolate\` runs a function, and this is ${desc}`,
+          tree.exprSpan(value),
+          `this is ${desc}`,
+        );
+        d.setHelp("write the code to isolate as a function: `isolate(() => ...)`");
+        c.diagnostics.push(d);
+      }
+      return tyError();
+    }
+    const callable = rf.id;
+    if (c.callables.get(callable).params.length > 0) {
+      taskTakesNothing(c, tree, names, value, false, NO_ID);
+      return tyError();
+    }
+    const res = c.resolve(c.callables.get(callable).result);
+    let ty = tyError();
+    if (res.kind === TypeKind.Promise) {
+      const inner = c.promises.awaited(res.id);
+      const out = eng.resultMadeOf(c, tree, inner, crashErr, span.start);
+      ty = promiseOf(c, out);
+    } else {
+      ty = eng.resultMadeOf(c, tree, res, crashErr, span.start);
+    }
+    const resVar = names.result(id);
+    if (resVar !== null) { c.variables.set(resVar, ty.clone()); }
+    return ty;
+  }
+  if (tree.fnNode(fnId).params.len > 0) {
+    taskTakesNothing(c, tree, names, value, true, fnId);
+    return tyError();
+  }
+  const isAsyncFn = tree.fnNode(fnId).isAsync;
+  const isCalled = !isAsyncFn || c.awaitedCalls.has(id);
+  if (tree.expr(value).kind === ExprKind.Function) {
+    if (isCalled) {
+      eng.closureChecked(c, tree, names, flows, body, fnId);
+    } else {
+      const k = eng.lasting(c, names, body.known);
+      eng.fnCheckKnowing(c, tree, names, flows, fnId, k);
+    }
+  }
+  if (!eng.signature(c, tree, names, flows, fnId).hasParams) {
+    return tyError();
+  }
+  const fnRes = eng.result(c, tree, names, flows, fnId);
+  if (fnRes === null) {
+    return c.resultTypeNeeded(tree, names, span, fnId);
+  }
+  eng.lent(c, tree, names, flows, body, value, fnId, []);
+  const decided = eng.decidedResult(c, fnRes, false, tyError());
+  let ty = tyError();
+  if (decided.kind === TypeKind.Promise) {
+    const inner = c.promises.awaited(decided.id);
+    const out = eng.resultMadeOf(c, tree, inner, crashErr, span.start);
+    ty = promiseOf(c, out);
+  } else {
+    ty = eng.resultMadeOf(c, tree, decided, crashErr, span.start);
+  }
+  const resVar = names.result(id);
+  if (resVar !== null) { c.variables.set(resVar, ty.clone()); }
+  return ty;
+}
+
+// ---- channel.rs ----
+
+export function isChannel(c: TypeState, id: ExprId): boolean {
+  const t = c.exprs.get(id);
+  return t !== null && c.resolve(t).kind === TypeKind.Channel;
+}
+
+function channelOf(mut c: TypeState, tree: Tree, sentIn: Ty, at: Span): Ty {
+  const sent = c.resolve(sentIn);
+  if (sent.kind === TypeKind.Error) { return tyError(); }
+  if (sent.kind === TypeKind.Optional || sent.kind === TypeKind.Null) {
+    const found = c.described(tree, sent);
+    const d = new Diagnostic(
+      ErrorName.TypeArguments,
+      `a channel cannot send a value that may be \`null\`, and this is ${found}`,
+      at,
+      "`receive` gives `null` once the channel is closed and empty",
+    );
+    d.setHelp("send an object that holds the value, or a `Result`, which is never `null`");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  if (
+    sent.kind === TypeKind.Void ||
+    sent.kind === TypeKind.View ||
+    sent.kind === TypeKind.Promise ||
+    sent.kind === TypeKind.Function
+  ) {
+    return c.unbuilt(at, "a channel of this type");
+  }
+  const received = c.optional(sent);
+  return tyChannel(c.channels.of(sent, received));
+}
+
+export function channelType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const tn = tree.ty(id);
+  const span = tree.typeSpan(id);
+  if (tn.d !== 1) {
+    const d = new Diagnostic(
+      ErrorName.TypeArguments,
+      "`Channel` takes one type argument",
+      span,
+      "the type of what is sent through it",
+    );
+    d.setHelp("write it, as in `Channel<string>`");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const sentId = tree.extraIds[tn.c as usize];
+  const sentSpan = tree.typeSpan(sentId);
+  const sent = eng.writtenType(c, tree, names, flows, sentId);
+  return channelOf(c, tree, sent, sentSpan);
+}
+
+export function channelMade(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  if (args.length > 1) {
+    c.wrongArgumentCount(span.clone(), "Channel", false, makeSpan(0, 0), args, 0, 1);
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    const at = tree.exprSpan(args[i].value);
+    eng.expect(c, tree, names, flows, body, args[i].value, tyNumber(), becausePlain(at, "how many values the channel holds"));
+  }
+  if (typeArgs.length !== 1) {
+    const d = new Diagnostic(
+      ErrorName.TypeArguments,
+      "a new channel says what is sent through it",
+      span,
+      "the type of its values is not written",
+    );
+    d.setHelp("write it after the name, as in `new Channel<string>(8)`");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const sentSpan = tree.typeSpan(typeArgs[0]);
+  const sent = eng.writtenType(c, tree, names, flows, typeArgs[0]);
+  return channelOf(c, tree, sent, sentSpan);
+}
+
+export function channelMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  callee: ExprId,
+  args: Argument[],
+): Ty? {
+  const found = c.exprs.get(object);
+  if (found === null) { return null; }
+  const rf = c.resolve(found);
+  if (rf.kind !== TypeKind.Channel) { return null; }
+  const channel = rf.id;
+  const sent = c.channels.sent(channel);
+  const span = tree.exprSpan(id);
+  const text = tree.text(name.symbol);
+  let result = tyError();
+  if (text === "send") {
+    if (args.length !== 1) {
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 1, 1);
+    }
+    if (args.length >= 1) {
+      const fits = eng.expect(c, tree, names, flows, body, args[0].value, sent, becauseWith(name.span, "the channel sends ", ""));
+      if (fits) {
+        eng.takes(c, tree, names, flows, args[0].value, sent, takerPlace());
+      }
+    }
+    const eff = defaultEffect();
+    eff.keeps = true;
+    c.effects.set(callee, eff);
+    result = promiseOf(c, tyVoid());
+  } else if (text === "receive") {
+    if (args.length !== 0) {
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
+    }
+    c.effects.set(callee, defaultEffect());
+    result = promiseOf(c, c.channels.received(channel));
+  } else if (text === "close") {
+    if (args.length !== 0) {
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
+    }
+    c.effects.set(callee, defaultEffect());
+    result = tyVoid();
+  } else {
+    const desc = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `${desc} has no method \`${text}\``,
+      name.span,
+      "a channel has `send`, `receive` and `close`",
+    ));
+  }
+  for (let i: usize = 1; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  return result;
+}
+
+export function forAwaitHead(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  pattern: PatternId,
+  iterable: ExprId,
+): void {
+  const found = eng.expr(c, tree, names, flows, body, iterable);
+  const rf = c.resolve(found);
+  let sent = tyError();
+  if (rf.kind === TypeKind.Channel) {
+    sent = c.channels.sent(rf.id);
+  } else if (rf.kind !== TypeKind.Error) {
+    const desc = c.described(tree, rf);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`for await\` goes through the values a channel gives, and this is ${desc}`,
+      tree.exprSpan(iterable),
+      `${desc} is no channel`,
+    ));
+  }
+  const pat = tree.pattern(pattern);
+  const binding = names.binding(pattern);
+  if (pat.kind === PatternKind.Name && binding !== null) {
+    c.variables.set(binding, sent);
+  } else {
+    c.unbuilt(tree.patternSpan(pattern), "a loop variable that takes a value apart");
+  }
+}
+
+export function forAwait(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  stmt: StmtId,
+  pattern: PatternId,
+  iterable: ExprId,
+  inner: StmtId,
+): boolean {
+  const span = tree.stmtSpan(stmt);
+  awaitInAsync(c, tree, names, body, makeSpan(span.start, span.start + 3));
+  forAwaitHead(c, tree, names, flows, eng, body, pattern, iterable);
+  eng.beforeLoop(c, tree, names, flows, body, inner);
+  const waysOut: Known[] = [body.known.cloneKnown()];
+  const res = eng.loopBody(c, tree, names, flows, body, inner);
+  for (let i: usize = 0; i < (res.breakable.knownWhereLeft.length as usize); i += 1) {
+    waysOut.push(res.breakable.knownWhereLeft[i].cloneKnown());
+  }
+  if (waysOut.length > 0) {
+    const merged = waysOut[0].cloneKnown();
+    for (let i: usize = 1; i < (waysOut.length as usize); i += 1) {
+      merged.retainIn(waysOut[i]);
+    }
+    body.known = merged;
+  }
+  return true;
+}
+
+// ---- shared.rs ----
+
+export function isShared(c: TypeState, id: ExprId): boolean {
+  const t = c.exprs.get(id);
+  if (t === null) { return false; }
+  const r = c.resolve(t);
+  return r.kind === TypeKind.Shared || r.kind === TypeKind.Weak;
+}
+
+function sharedOf(mut c: TypeState, tree: Tree, heldIn: Ty, at: Span): Ty {
+  const held = c.resolve(heldIn);
+  if (held.kind === TypeKind.Error) { return tyError(); }
+  if (held.kind !== TypeKind.Object && held.kind !== TypeKind.Array) {
+    const desc = c.described(tree, held);
+    const d = new Diagnostic(
+      ErrorName.TypeArguments,
+      `a \`Shared\` holds an object or an array, and this is ${desc}`,
+      at,
+      `this is ${desc}`,
+    );
+    d.setHelp("put the value in an object, as in `new Shared({ count: 0 })`");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const dummy = c.shareds.of(held, tyError());
+  const orNull = c.optional(tyShared(dummy));
+  c.shareds.items[dummy as usize].orNull = orNull;
+  return tyShared(dummy);
+}
+
+export function sharedType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+  isWeak: boolean,
+): Ty {
+  const tn = tree.ty(id);
+  const name = isWeak ? "Weak" : "Shared";
+  if (tn.d !== 1) {
+    const d = new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`${name}\` takes one type argument`,
+      tree.typeSpan(id),
+      "the type of the object that is shared",
+    );
+    d.setHelp(`write it, as in \`${name}<Config>\``);
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const heldId = tree.extraIds[tn.c as usize];
+  const at = tree.typeSpan(heldId);
+  const held = eng.writtenType(c, tree, names, flows, heldId);
+  const sh = sharedOf(c, tree, held, at);
+  if (sh.kind === TypeKind.Shared && isWeak) {
+    return tyWeak(sh.id);
+  }
+  return sh;
+}
+
+export function sharedMade(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+  hasExpected: boolean,
+  expected: Ty,
+): Ty {
+  const span = tree.exprSpan(id);
+  if (args.length !== 1) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.wrongArgumentCount(span, "Shared", false, makeSpan(0, 0), args, 1, 1);
+    return tyError();
+  }
+  const objVal = args[0].value;
+  const at = tree.exprSpan(objVal);
+  let held = tyError();
+  if (typeArgs.length === 1) {
+    const writtenSpan = tree.typeSpan(typeArgs[0]);
+    held = eng.writtenType(c, tree, names, flows, typeArgs[0]);
+    const fits = eng.expect(c, tree, names, flows, body, objVal, held, becauseWith(writtenSpan, "the `Shared` holds ", ""));
+    if (!fits) { return tyError(); }
+  } else if (hasExpected && c.resolve(expected).kind === TypeKind.Shared) {
+    const wanted = c.resolve(expected).id;
+    held = c.shareds.held(wanted);
+    const fits = eng.expect(c, tree, names, flows, body, objVal, held, becauseWith(at.clone(), "the `Shared` holds ", ""));
+    if (!fits) { return tyError(); }
+  } else {
+    held = eng.value(c, tree, names, flows, body, objVal);
+  }
+  const shared = sharedOf(c, tree, held, at);
+  if (shared.kind !== TypeKind.Error) {
+    eng.takes(c, tree, names, flows, objVal, held, takerPlace());
+  }
+  return shared;
+}
+
+function sharedReached(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  shared: u32,
+  name: Name,
+  callee: ExprId,
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  const text = tree.text(name.symbol);
+  if (args.length !== 1) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 1, 1);
+    return tyError();
+  }
+  const passedVal = args[0].value;
+  const at = tree.exprSpan(passedVal);
+  const pe = tree.expr(passedVal);
+  if (pe.kind !== ExprKind.Function) {
+    eng.value(c, tree, names, flows, body, passedVal);
+    return c.unbuilt(at, `\`${text}\` with a function that is not written in the call`);
+  }
+  const fnId = pe.a;
+  const written = tree.fnNode(fnId);
+  if (written.isAsync) {
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      `the function \`${text}\` is passed cannot wait, and this one is \`async\``,
+      at,
+      "the object is locked while this function runs",
+    );
+    d.setHelp("copy what is needed out of the object, and `await` after the call");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  if (written.params.len !== 1) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `the function \`${text}\` is passed takes the shared object, and nothing else`,
+      at,
+      `this takes ${written.params.len} values`,
+    ));
+    return tyError();
+  }
+  const held = c.shareds.held(shared);
+  c.contextual.set(fnId, [held]);
+  eng.closureChecked(c, tree, names, flows, body, fnId);
+  const eff = defaultEffect();
+  eff.runs = true;
+  c.effects.set(callee, eff);
+  c.sharedCalls.push({ fnId, passed: passedVal, changes: text === "update" });
+  const res = eng.result(c, tree, names, flows, fnId);
+  if (res !== null) {
+    return eng.decidedResult(c, res, false, tyError());
+  }
+  return c.resultTypeNeeded(tree, names, span, fnId);
+}
+
+export function sharedMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  callee: ExprId,
+  args: Argument[],
+): Ty? {
+  const foundRaw = c.exprs.get(object);
+  if (foundRaw === null) { return null; }
+  const found = c.resolve(foundRaw);
+  const span = tree.exprSpan(id);
+  const text = tree.text(name.symbol);
+  if (found.kind === TypeKind.Shared && (text === "read" || text === "update")) {
+    return sharedReached(c, tree, names, flows, eng, body, id, found.id, name, callee, args);
+  }
+  if (found.kind !== TypeKind.Shared && found.kind !== TypeKind.Weak) {
+    return null;
+  }
+  if (args.length > 0) {
+    c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  let res = tyError();
+  if (found.kind === TypeKind.Shared && text === "weak") {
+    res = tyWeak(found.id);
+  } else if (found.kind === TypeKind.Weak && text === "deref") {
+    res = c.shareds.orNull(found.id);
+  } else {
+    const desc = c.described(tree, found);
+    const has = found.kind === TypeKind.Shared
+      ? "a `Shared` has `read`, `update` and `weak`"
+      : "a `Weak` has `deref`, which gives the `Shared` or `null`";
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `${desc} has no method \`${text}\``,
+      name.span,
+      has,
+    ));
+  }
+  c.effects.set(callee, defaultEffect());
+  return res;
+}
+
+export function sharedResultsOwned(mut c: TypeState, tree: Tree): void {
+  for (let i: usize = 0; i < (c.sharedCalls.length as usize); i += 1) {
+    const fnId = c.sharedCalls[i].fnId;
+    const returned = c.borrowedResults.get(fnId);
+    if (returned === null || returned === NO_ID) { continue; }
+    const span = tree.exprSpan(returned);
+    const copy: Edit = { span: makeSpan(span.end, span.end), replacement: ".clone()" };
+    const d = new Diagnostic(
+      ErrorName.MovedOutOfBorrow,
+      "this is borrowed from the shared object, and a borrow cannot leave the lock",
+      span,
+      "it would be reached after the lock is given back",
+    );
+    d.setFix("return a copy of it, which the caller owns", [copy]);
+    c.diagnostics.push(d);
+  }
+}
+
+// ---- task_group.rs ----
+
+export function isTaskGroup(c: TypeState, id: ExprId): boolean {
+  const t = c.exprs.get(id);
+  return t !== null && c.resolve(t).kind === TypeKind.TaskGroup;
+}
+
+export function taskGroupMade(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  args: Argument[],
+): Ty {
+  if (args.length > 0) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.wrongArgumentCount(tree.exprSpan(id), "TaskGroup", false, makeSpan(0, 0), args, 0, 0);
+  }
+  return tyTaskGroup();
+}
+
+function taskAdded(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  task: ExprId,
+): void {
+  const found = eng.value(c, tree, names, flows, body, task);
+  const rf = c.resolve(found);
+  if (rf.kind === TypeKind.Error) { return; }
+  let hasGives = false;
+  let gives = tyError();
+  if (rf.kind === TypeKind.Promise) {
+    hasGives = true;
+    gives = c.resolve(c.promises.awaited(rf.id));
+  }
+  if (hasGives && gives.kind === TypeKind.Void) {
+    eng.takes(c, tree, names, flows, task, found, takerPlace());
+    return;
+  }
+  const desc = c.described(tree, found);
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `a \`TaskGroup\` keeps tasks that give nothing, and this is ${desc}`,
+    tree.exprSpan(task),
+    `this is ${desc}`,
+  );
+  if (hasGives) {
+    d.setHelp("what the task gives is never taken: have it deal with its value, or its error, itself, and give nothing");
+  }
+  c.diagnostics.push(d);
+}
+
+export function taskGroupMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  callee: ExprId,
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  const text = tree.text(name.symbol);
+  const objDef = names.definition(object);
+  if (objDef !== null && objDef.kind === DefKind.Variable) {
+    c.taskGroupsUsed.add(object);
+  }
+  let result = tyError();
+  let skipFirst: usize = 0;
+  if (text === "add") {
+    skipFirst = 1;
+    if (args.length !== 1) {
+      c.wrongArgumentCount(span, "add", false, makeSpan(0, 0), args, 1, 1);
+    }
+    if (args.length >= 1) {
+      taskAdded(c, tree, names, flows, eng, body, args[0].value);
+    }
+    const eff = defaultEffect();
+    eff.keeps = true;
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    result = tyVoid();
+  } else if (text === "join") {
+    if (args.length > 0) {
+      c.wrongArgumentCount(span.clone(), "join", false, makeSpan(0, 0), args, 0, 0);
+    }
+    c.effects.set(callee, defaultEffect());
+    if (!c.awaitedCalls.has(id)) {
+      return c.unbuilt(span, "`join` that no `await` waits for where it is called");
+    }
+    result = promiseOf(c, tyVoid());
+  } else {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `a \`TaskGroup\` has no method \`${text}\``,
+      name.span,
+      "a `TaskGroup` has `add` and `join`",
+    ));
+  }
+  for (let i: usize = skipFirst; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  return result;
+}
+
+export function taskGroupsKeptByOwner(mut c: TypeState, tree: Tree): void {
+  const wrong: Span[] = [];
+  const keys = c.exprs.keys();
+  for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+    const id = keys[i];
+    const ty = c.exprs.get(id);
+    if (ty === null) { continue; }
+    if (c.resolve(ty).kind !== TypeKind.TaskGroup || c.taskGroupsUsed.has(id)) { continue; }
+    wrong.push(tree.exprSpan(id));
+  }
+  wrong.sort((a: Span, b: Span): number => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  for (let i: usize = 0; i < (wrong.length as usize); i += 1) {
+    c.unbuilt(wrong[i].clone(), "this use of a `TaskGroup`");
+  }
+}

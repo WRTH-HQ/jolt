@@ -1,0 +1,126 @@
+import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { Span } from "../../syntax/source.jt";
+import { ParamMode, Tree } from "../../syntax/tree.jt";
+import { Names } from "../names.jt";
+import { Done, Flows, doneLabel } from "../flow.jt";
+import { Types } from "../types/tables.jt";
+import { Modes } from "./modes.jt";
+
+function reportMore(
+  diagnostics: Diagnostic[],
+  method: string,
+  does: string,
+  doesWord: string,
+  says: string,
+  done: Done,
+  declared: Span,
+  help: string,
+): void {
+  const d = new Diagnostic(
+    ErrorName.NotImplemented,
+    `${method} ${does}, and the interface it implements says it ${says}`,
+    done.at.clone(),
+    doneLabel(done, method, doesWord),
+  );
+  d.addSecondary(declared, "the interface declares it here");
+  d.setHelp(help);
+  diagnostics.push(d);
+}
+
+// objects #interfaces-with-methods
+export function doesMoreThanAsked(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  for (let i: usize = 0; i < (types.implemented.length as usize); i += 1) {
+    const impl = types.implemented[i];
+    const by = impl.by;
+    const asked = impl.asked;
+    const declared = impl.declared.clone();
+    const written = tree.fnNode(by);
+    const wanted = tree.fnNode(asked);
+    const method = names.functionName(tree, by);
+
+    const wLen = written.params.len as usize;
+    const aLen = wanted.params.len as usize;
+    const paired = wLen < aLen ? wLen : aLen;
+
+    for (let idx: usize = 0; idx <= paired; idx += 1) {
+      const isThis = idx === paired;
+      const index = isThis ? wLen : idx;
+      let name = "the value";
+      if (isThis) {
+        name = "this";
+      } else {
+        const wParam = tree.extraParams[(written.params.start as usize) + idx];
+        const binding = names.binding(wParam.pattern);
+        if (binding !== null) {
+          name = tree.text(names.variable(binding).name.symbol);
+        }
+      }
+
+      let mode = ParamMode.None;
+      if (isThis) {
+        if (wanted.hasReceiver) {
+          mode = tree.extraParams[wanted.receiverIndex as usize].mode;
+        }
+      } else {
+        mode = tree.extraParams[(wanted.params.start as usize) + idx].mode;
+      }
+
+      const kept = modes.keptAt(flows, by, index);
+      if (kept !== null && mode !== ParamMode.Own) {
+        reportMore(
+          diagnostics,
+          method,
+          `keeps \`${name}\``,
+          "keeps",
+          "only borrows it",
+          kept,
+          declared.clone(),
+          `write \`own ${name}\` in the interface, or keep a copy of it`,
+        );
+      } else {
+        const changed = flows.changes({ fnId: by, index });
+        if (changed !== null && mode === ParamMode.None) {
+          reportMore(
+            diagnostics,
+            method,
+            `changes \`${name}\``,
+            "changes",
+            "only reads it",
+            changed,
+            declared.clone(),
+            `write \`mut ${name}\` in the interface`,
+          );
+        }
+      }
+    }
+
+    const givesBorrow = types.returnsBorrow(by);
+    const saysBorrow = wanted.hasResult && wanted.resultIsRef;
+    if (givesBorrow !== saysBorrow) {
+      const does = givesBorrow ? "returns a borrow" : "returns an object of its own";
+      const says = givesBorrow ? "returns an object of its own" : "returns a borrow";
+      const help = givesBorrow
+        ? "write `ref` before the result type in the interface, or return a copy"
+        : "remove `ref` from the result type in the interface";
+      const place = names.methodSpan(tree, by);
+      const span = place !== null ? place : declared.clone();
+      const d = new Diagnostic(
+        ErrorName.NotImplemented,
+        `${method} ${does}, and the interface it implements says it ${says}`,
+        span,
+        `${method} ${does}`,
+      );
+      d.addSecondary(declared, "the interface declares it here");
+      d.setHelp(help);
+      diagnostics.push(d);
+    }
+  }
+  return diagnostics;
+}

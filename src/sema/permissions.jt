@@ -1,0 +1,149 @@
+import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
+import { PackageInfo } from "../syntax/modules.jt";
+import { Permission, grantsPermission, permissionDescription, permissionName } from "../syntax/project.jt";
+import { Span } from "../syntax/source.jt";
+import { ExprId, ExprKind, ItemKind, NO_ID, StmtId, StmtKind, Tree, UnaryOp } from "../syntax/tree.jt";
+import { DefKind, Global, Names } from "./names.jt";
+import { Parts } from "./parts.jt";
+
+function requiredForStd(module: string): Permission? {
+  if (module === "std/fs") { return Permission.Fs; }
+  if (module === "std/net" || module === "std/http") { return Permission.Net; }
+  if (module === "std/os" || module === "std/process") { return Permission.Os; }
+  if (module === "std/io") { return Permission.Io; }
+  if (module === "std/mem") { return Permission.Unsafe; }
+  return null;
+}
+
+function packageLabel(pkg: PackageInfo): string {
+  if (pkg.version !== null) {
+    return `package \`${pkg.name}\` ${pkg.version}`;
+  }
+  return `package \`${pkg.name}\``;
+}
+
+function deny(
+  pkg: PackageInfo,
+  required: Permission,
+  action: string,
+  span: Span,
+  label: string,
+): Diagnostic {
+  const who = packageLabel(pkg);
+  const perm = permissionName(required);
+  const desc = permissionDescription(required);
+  const d = new Diagnostic(
+    ErrorName.PermissionDenied,
+    `${who} ${action}, which it is not allowed to use`,
+    span,
+    label,
+  );
+  d.setHelp(`add \`"allow": ["${perm}"]\` to \`${pkg.name}\` in \`jolt.json\` if you trust it with ${desc}`);
+  return d;
+}
+
+function stripQuotes(s: string): string {
+  let out = s;
+  if (out.startsWith("\"") || out.startsWith("'")) {
+    const a = out.next(out.start);
+    out = out.slice(a, out.end);
+  }
+  if (out.endsWith("\"") || out.endsWith("'")) {
+    const b = out.prev(out.end);
+    out = out.slice(out.start, b);
+  }
+  return out;
+}
+
+function checkPackageSpan(
+  tree: Tree,
+  names: Names,
+  start: u32,
+  end: u32,
+  pkg: PackageInfo,
+  diagnostics: Diagnostic[],
+): void {
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const stmtId = tree.root[i];
+    const span = tree.stmtSpan(stmtId);
+    if (span.start < start || span.start >= end) {
+      continue;
+    }
+    const st = tree.stmt(stmtId);
+    if (st.kind === StmtKind.Import) {
+      const imp = tree.importNode(st.a);
+      const src = stripQuotes(tree.text(imp.source));
+      const req = requiredForStd(src.clone());
+      if (req !== null && !grantsPermission(pkg.allow, req)) {
+        diagnostics.push(
+          deny(pkg, req, `imports \`${src}\``, span, `requires the \`${permissionName(req)}\` permission`),
+        );
+      }
+    } else if (st.kind === StmtKind.ExportList && st.c !== NO_ID) {
+      const src = stripQuotes(tree.text(st.c));
+      const req = requiredForStd(src.clone());
+      if (req !== null && !grantsPermission(pkg.allow, req)) {
+        diagnostics.push(
+          deny(pkg, req, `re-exports from \`${src}\``, span, `requires the \`${permissionName(req)}\` permission`),
+        );
+      }
+    } else if (st.kind === StmtKind.Item) {
+      const it = tree.itemNode(st.a);
+      if (it.kind === ItemKind.Function && it.flags !== 0 && !grantsPermission(pkg.allow, Permission.Unsafe)) {
+        diagnostics.push(
+          deny(pkg, Permission.Unsafe, "declares an external C function", span, "requires the `unsafe` permission"),
+        );
+      }
+    }
+  }
+
+  const needUnsafe = !grantsPermission(pkg.allow, Permission.Unsafe);
+  const needIo = !grantsPermission(pkg.allow, Permission.Io);
+
+  if (needUnsafe) {
+    const stmtCount = tree.stmts.length as u32;
+    for (let s: u32 = 0; s < stmtCount; s += 1) {
+      const span = tree.stmtSpan(s);
+      if (span.start < start || span.start >= end) { continue; }
+      if (tree.stmt(s).kind === StmtKind.Unsafe) {
+        diagnostics.push(
+          deny(pkg, Permission.Unsafe, "uses an `unsafe` block", span, "requires the `unsafe` permission"),
+        );
+      }
+    }
+  }
+
+  if (needUnsafe || needIo) {
+    const exprCount = tree.exprs.length as u32;
+    for (let eId: u32 = 0; eId < exprCount; eId += 1) {
+      const span = tree.exprSpan(eId);
+      if (span.start < start || span.start >= end) { continue; }
+      const e = tree.expr(eId);
+      if (needUnsafe && e.kind === ExprKind.Unary && e.op === (UnaryOp.Unsafe as u8)) {
+        diagnostics.push(
+          deny(pkg, Permission.Unsafe, "uses an `unsafe` expression", span.clone(), "requires the `unsafe` permission"),
+        );
+      }
+      if (needIo) {
+        const def = names.definition(eId);
+        if (def !== null && def.kind === DefKind.Global && def.id === (Global.Console as u32)) {
+          diagnostics.push(
+            deny(pkg, Permission.Io, "uses `console`", span, "requires the `io` permission"),
+          );
+        }
+      }
+    }
+  }
+}
+
+export function checkPermissions(tree: Tree, names: Names, parts: Parts): Diagnostic[] {
+  if (parts.packages.length === 0) {
+    return [];
+  }
+  const diagnostics: Diagnostic[] = [];
+  for (let i: usize = 0; i < (parts.packages.length as usize); i += 1) {
+    const ps = parts.packages[i];
+    checkPackageSpan(tree, names, ps.start, ps.end, ps.info, diagnostics);
+  }
+  return diagnostics;
+}

@@ -1,0 +1,2211 @@
+import { TextEncoder } from "std/io";
+import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { decodeStringLiteral, parseWholeLiteral } from "../../syntax/literal.jt";
+import { Span, decodeUtf8Lossy, makeSpan } from "../../syntax/source.jt";
+import {
+  Argument,
+  Attribute,
+  ExprId,
+  ExprKind,
+  FunctionId,
+  ItemNode,
+  NO_ID,
+  Name,
+  PropertyKind,
+  PropertyNameKind,
+  StmtId,
+  Tree,
+  TypeId,
+} from "../../syntax/tree.jt";
+import { Builtin, DefKind, Names, builtinName } from "../names.jt";
+import { defaultEffect } from "../flowGraph.jt";
+import { Flows } from "../flow.jt";
+import {
+  Integer,
+  Ty,
+  TypeKind,
+  integerBits,
+  integerFromId,
+  tyArena,
+  tyBoolean,
+  tyEquals,
+  tyError,
+  tyInteger,
+  tyPointer,
+  tyString,
+  tyVoid,
+} from "./ty.jt";
+import {
+  JsonCallKind,
+  Layout,
+  MemCallKind,
+  Types,
+  defaultLayout,
+} from "./tables.jt";
+import {
+  Body,
+  TypeEngine,
+  TypeState,
+  becausePlain,
+  signatureKnownResult,
+} from "./state.jt";
+
+export type TypeLayout = {
+  size: u64;
+  align: u64;
+};
+
+type NamedAsmInput = {
+  name: string;
+  expr: ExprId;
+  ty: Ty;
+};
+
+function isCAbiString(text: string): boolean {
+  const bytes = TextEncoder.encode(text);
+  let start: usize = 0;
+  let end = bytes.length as usize;
+  while (start < end && (bytes[start] === 34 || bytes[start] === 39)) {
+    start += 1;
+  }
+  while (end > start && (bytes[end - 1] === 34 || bytes[end - 1] === 39)) {
+    end -= 1;
+  }
+  return end - start === 1 && bytes[start] === 67;
+}
+
+function hasSpreadArg(args: Argument[]): boolean {
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (args[i].spread) { return true; }
+  }
+  return false;
+}
+
+function evalArgs(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  args: Argument[],
+): void {
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+}
+
+export function pointerOf(mut c: TypeState, inner: Ty): Ty {
+  const resolved = c.resolve(inner);
+  if (resolved.kind === TypeKind.Error) {
+    return tyError();
+  }
+  return c.pointerOf(resolved);
+}
+
+export function pointee(c: TypeState, pointer: u32): Ty {
+  return c.pointee(pointer).clone();
+}
+
+export function pointerType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const span = tree.typeSpan(id);
+  const tn = tree.ty(id);
+  const argsStart = tn.c as usize;
+  const argsLen = tn.d as usize;
+  if (argsLen !== 1) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`Pointer\` takes 1 type argument, and ${argsLen} given`,
+      span,
+      "write the target type, as in `Pointer<u8>`",
+    ));
+    return tyError();
+  }
+  const arg = tree.extraIds[argsStart];
+  c.indirectionDepth += 1;
+  const innerTy = eng.writtenType(c, tree, names, flows, arg);
+  c.indirectionDepth -= 1;
+  const inner = innerTy.kind === TypeKind.Void ? c.noValueType(tree.typeSpan(arg)) : innerTy;
+  return pointerOf(c, inner);
+}
+
+export function requireUnsafe(mut c: TypeState, body: Body, span: Span, what: string): void {
+  if (body.inUnsafe) {
+    return;
+  }
+  const d = new Diagnostic(
+    ErrorName.UnsafeRequired,
+    `${what} requires \`unsafe\``,
+    span.clone(),
+    "unsafe operation outside `unsafe`",
+  );
+  d.setHelp("wrap this in `unsafe` or an `unsafe { ... }` block");
+  c.diagnostics.push(d);
+}
+
+export function checkExternCall(mut c: TypeState, body: Body, span: Span, fnId: FunctionId): void {
+  if (c.externFunctions.has(fnId)) {
+    requireUnsafe(c, body, span, "calling an `@extern(\"C\")` function");
+  }
+}
+
+function isCAbiTypeSeen(c: TypeState, ty: Ty, allowVoid: boolean, mut seen: Set<u32>): boolean {
+  const resolved = c.resolve(ty.clone());
+  switch (resolved.kind) {
+    case TypeKind.Number:
+    case TypeKind.F32:
+    case TypeKind.Integer:
+    case TypeKind.Boolean:
+    case TypeKind.Pointer:
+    case TypeKind.Error:
+      return true;
+    case TypeKind.Void:
+      return allowVoid;
+    case TypeKind.Optional: {
+      const inner = c.resolve(c.optionals.inner(resolved.id));
+      return inner.kind === TypeKind.Pointer;
+    }
+    case TypeKind.FixedArray:
+      return isCAbiTypeSeen(c, c.fixedArrays.element(resolved.id), false, seen);
+    case TypeKind.Object: {
+      if (c.isInterface(resolved.clone()) || c.classes.cleanup(resolved.id) !== null) {
+        return false;
+      }
+      if (seen.has(resolved.id)) {
+        return false;
+      }
+      seen.add(resolved.id);
+      const fields = c.objects.fields(resolved.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (!isCAbiTypeSeen(c, fields[i].ty, false, seen)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+function isCAbiType(c: TypeState, ty: Ty, allowVoid: boolean): boolean {
+  const seen = new Set<u32>();
+  return isCAbiTypeSeen(c, ty, allowVoid, seen);
+}
+
+function isValidExternCAttr(tree: Tree, attr: Attribute): boolean {
+  if (attr.args.len !== 1) { return false; }
+  const arg = tree.extraArgs[attr.args.start as usize].clone();
+  const expr = tree.expr(arg.value);
+  return expr.kind === ExprKind.String && isCAbiString(tree.text(expr.a));
+}
+
+export function externFunction(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  stmt: StmtId,
+  item: ItemNode,
+  fnId: FunctionId,
+): void {
+  const stmtSpan = tree.stmtSpan(stmt);
+  let isExternC = false;
+  let reportedAttr = false;
+  for (let i: u32 = 0; i < item.attributes.len; i += 1) {
+    const attribute = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
+    const attrName = tree.text(attribute.name.symbol);
+    if (attrName !== "extern") {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        `\`@${attrName}\` cannot be used on a \`declare function\``,
+        attribute.name.span,
+        "expected `@extern(\"C\")`",
+      ));
+      reportedAttr = true;
+      continue;
+    }
+    if (!isValidExternCAttr(tree, attribute)) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        "`@extern` requires `\"C\"`",
+        attribute.name.span,
+        "write `@extern(\"C\")`",
+      ));
+      reportedAttr = true;
+      continue;
+    }
+    isExternC = true;
+  }
+  if (!isExternC) {
+    if (!reportedAttr) {
+      const d = new Diagnostic(
+        ErrorName.InvalidExtern,
+        "a `declare function` needs `@extern(\"C\")`",
+        stmtSpan,
+        "missing `@extern(\"C\")`",
+      );
+      d.setHelp("add `@extern(\"C\")` above the declaration");
+      c.diagnostics.push(d);
+    }
+    return;
+  }
+  const signature = eng.signature(c, tree, names, flows, fnId);
+  const knownResult = signatureKnownResult(signature);
+  const result = knownResult !== null ? knownResult.clone() : tyVoid();
+  const params: Ty[] = signature.hasParams ? signature.params.clone() : [];
+  const fnNode = tree.fnNode(fnId);
+  const paramCount = (params.length as usize) < (fnNode.params.len as usize)
+    ? (params.length as usize)
+    : (fnNode.params.len as usize);
+  for (let i: usize = 0; i < paramCount; i += 1) {
+    const paramTy = params[i].clone();
+    if (!isCAbiType(c, paramTy, false)) {
+      const written = tree.extraParams[(fnNode.params.start as usize) + i].clone();
+      const described = c.described(tree, paramTy);
+      const span = written.ty !== NO_ID
+        ? tree.typeSpan(written.ty)
+        : tree.patternSpan(written.pattern);
+      const d = new Diagnostic(
+        ErrorName.InvalidExtern,
+        `an \`@extern("C")\` parameter cannot be ${described}`,
+        span,
+        "not a C-compatible type",
+      );
+      d.setHelp("use numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, or plain structs");
+      c.diagnostics.push(d);
+    }
+  }
+  if (!isCAbiType(c, result, true)) {
+    const described = c.described(tree, result);
+    const span = fnNode.hasResult ? tree.typeSpan(fnNode.resultType) : stmtSpan;
+    const d = new Diagnostic(
+      ErrorName.InvalidExtern,
+      `an \`@extern("C")\` function cannot return ${described}`,
+      span,
+      "not a C-compatible return type",
+    );
+    d.setHelp("use `void`, numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, or plain structs");
+    c.diagnostics.push(d);
+  }
+  c.externFunctions.add(fnId);
+}
+
+export function exportedExternFunction(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  stmt: StmtId,
+  item: ItemNode,
+  fnId: FunctionId,
+): void {
+  const stmtSpan = tree.stmtSpan(stmt);
+  let isExternC = false;
+  for (let i: u32 = 0; i < item.attributes.len; i += 1) {
+    const attribute = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
+    const attrName = tree.text(attribute.name.symbol);
+    if (attrName !== "extern") {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        `\`@${attrName}\` cannot be used on a function`,
+        attribute.name.span,
+        "expected `@extern(\"C\")`",
+      ));
+      continue;
+    }
+    if (!isValidExternCAttr(tree, attribute)) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        "`@extern` requires `\"C\"`",
+        attribute.name.span,
+        "write `@extern(\"C\")`",
+      ));
+      continue;
+    }
+    isExternC = true;
+  }
+  if (!isExternC) {
+    return;
+  }
+  const info = tree.fnNode(fnId);
+  if (info.isAsync || info.typeParams.len > 0) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidExtern,
+      "an `@extern(\"C\")` function cannot be `async` or generic",
+      stmtSpan,
+      "not callable with the C ABI",
+    ));
+    return;
+  }
+  const signature = eng.signature(c, tree, names, flows, fnId);
+  const knownResult = signatureKnownResult(signature);
+  const result = knownResult !== null ? knownResult.clone() : tyVoid();
+  const params: Ty[] = signature.hasParams ? signature.params.clone() : [];
+  const paramCount = (params.length as usize) < (info.params.len as usize)
+    ? (params.length as usize)
+    : (info.params.len as usize);
+  let valid = true;
+  for (let i: usize = 0; i < paramCount; i += 1) {
+    const paramTy = params[i].clone();
+    if (!isCAbiType(c, paramTy, false)) {
+      valid = false;
+      const written = tree.extraParams[(info.params.start as usize) + i].clone();
+      const described = c.described(tree, paramTy);
+      const span = written.ty !== NO_ID
+        ? tree.typeSpan(written.ty)
+        : tree.patternSpan(written.pattern);
+      const d = new Diagnostic(
+        ErrorName.InvalidExtern,
+        `an \`@extern("C")\` parameter cannot be ${described}`,
+        span,
+        "not a C-compatible type",
+      );
+      d.setHelp("use numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, or plain structs");
+      c.diagnostics.push(d);
+    }
+  }
+  if (!isCAbiType(c, result, true)) {
+    valid = false;
+    const described = c.described(tree, result);
+    const span = info.hasResult ? tree.typeSpan(info.resultType) : stmtSpan;
+    const d = new Diagnostic(
+      ErrorName.InvalidExtern,
+      `an \`@extern("C")\` function cannot return ${described}`,
+      span,
+      "not a C-compatible return type",
+    );
+    d.setHelp("use `void`, numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, or plain structs");
+    c.diagnostics.push(d);
+  }
+  if (valid) {
+    c.exportedExternFunctions.add(fnId);
+  }
+}
+
+export function isPackedField(c: TypeState, tree: Tree, id: ExprId): boolean {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Member) {
+    return false;
+  }
+  const objTy = c.exprs.get(e.a);
+  if (objTy !== null) {
+    const resolved = c.resolve(objTy.clone());
+    if (resolved.kind === TypeKind.Object && c.objects.layout(resolved.id).packed) {
+      return true;
+    }
+  }
+  return isPackedField(c, tree, e.a);
+}
+
+export function pointerBuiltinCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: Name,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  const span = tree.exprSpan(id);
+  if (text === "of") {
+    if (args.length !== 1 || args[0].spread) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`Pointer.of\` takes 1 argument, and ${args.length} given`,
+        span,
+        "pass a variable, field, or element",
+      ));
+      return tyError();
+    }
+    const target = args[0].value;
+    const ty = eng.value(c, tree, names, flows, body, target);
+    if (ty.kind === TypeKind.Error) {
+      return tyError();
+    }
+    if (!c.isPlace(tree, names, target) && eng.borrowedCallIn(c, tree, target) === null) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        "`Pointer.of` needs a variable, field, or element in memory",
+        tree.exprSpan(target),
+        "this value has no address of its own",
+      ));
+      return tyError();
+    }
+    if (isPackedField(c, tree, target)) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        "cannot take a `Pointer` to a field of a `@packed` type",
+        tree.exprSpan(target),
+        "a `@packed` field may be unaligned",
+      ));
+      return tyError();
+    }
+    return pointerOf(c, ty);
+  }
+  if (text === "null") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    if (typeArgs.length !== 1) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        `\`Pointer.null\` takes 1 type argument, and ${typeArgs.length} given`,
+        span,
+        "write the target type, as in `Pointer.null<u8>()`",
+      ));
+      return tyError();
+    }
+    const target = typeArgs[0];
+    const raw = eng.writtenType(c, tree, names, flows, target);
+    const inner = raw.kind === TypeKind.Void ? c.noValueType(tree.typeSpan(target)) : raw;
+    return pointerOf(c, inner);
+  }
+  if (text === "fromAddress") {
+    requireUnsafe(c, body, span, "creating a `Pointer` from an integer address");
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [tyInteger(Integer.Usize)], 0, args);
+    if (typeArgs.length !== 1) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        `\`Pointer.fromAddress\` takes 1 type argument, and ${typeArgs.length} given`,
+        span,
+        "write the target type, as in `Pointer.fromAddress<u8>(addr)`",
+      ));
+      return tyError();
+    }
+    const target = typeArgs[0];
+    const raw = eng.writtenType(c, tree, names, flows, target);
+    const inner = raw.kind === TypeKind.Void ? c.noValueType(tree.typeSpan(target)) : raw;
+    return pointerOf(c, inner);
+  }
+  if (text === "fnOf") {
+    requireUnsafe(c, body, span, "taking the address of an `@extern(\"C\")` function");
+    if (args.length !== 1 || args[0].spread) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`Pointer.fnOf\` takes 1 argument, and ${args.length} given`,
+        span,
+        "pass an `@extern(\"C\")` function name",
+      ));
+      return tyError();
+    }
+    const target = args[0].value;
+    const def = names.definition(target);
+    const ok = def !== null
+      && def.kind === DefKind.Function
+      && (c.externFunctions.has(def.id) || c.exportedExternFunctions.has(def.id));
+    if (!ok) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        "`Pointer.fnOf` requires an `@extern(\"C\")` function",
+        tree.exprSpan(target),
+        "expected an `@extern(\"C\")` function name",
+      ));
+      return tyError();
+    }
+    return pointerOf(c, tyInteger(Integer.U8));
+  }
+  evalArgs(c, tree, names, flows, eng, body, args);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `\`Pointer\` has no \`${text}\``,
+    name.span,
+    "use `Pointer.of`, `Pointer.null`, `Pointer.fromAddress`, or `Pointer.fnOf`",
+  ));
+  return tyError();
+}
+
+export function pointerMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty? {
+  const foundRaw = c.exprs.get(object);
+  if (foundRaw === null) { return null; }
+  const resolved = c.resolve(foundRaw.clone());
+  if (resolved.kind !== TypeKind.Pointer) { return null; }
+  const pointer = resolved.id;
+  const inner = c.pointee(pointer).clone();
+  const text = tree.text(name.symbol);
+  const span = tree.exprSpan(id);
+  if (text === "read") {
+    requireUnsafe(c, body, span, "reading through a `Pointer`");
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    if (typeArgs.length > 0) {
+      c.takesNoTypeArguments(tree, text, [typeArgs[0]]);
+    }
+    return inner;
+  }
+  if (text === "write") {
+    requireUnsafe(c, body, span, "writing through a `Pointer`");
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [inner], 0, args);
+    if (typeArgs.length > 0) {
+      c.takesNoTypeArguments(tree, text, [typeArgs[0]]);
+    }
+    return tyVoid();
+  }
+  if (text === "add" || text === "offset" || text === "sub") {
+    requireUnsafe(c, body, span, "offsetting a `Pointer`");
+    if (args.length !== 1 || args[0].spread) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`${text}\` takes 1 argument, and ${args.length} given`,
+        span,
+        "expected an element offset",
+      ));
+      return tyError();
+    }
+    eng.arrayIndex(c, tree, names, flows, body, args[0].value);
+    if (typeArgs.length > 0) {
+      c.takesNoTypeArguments(tree, text, [typeArgs[0]]);
+    }
+    return tyPointer(pointer);
+  }
+  if (text === "address") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    if (typeArgs.length > 0) {
+      c.takesNoTypeArguments(tree, text, [typeArgs[0]]);
+    }
+    return tyInteger(Integer.Usize);
+  }
+  if (text === "isNull") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    if (typeArgs.length > 0) {
+      c.takesNoTypeArguments(tree, text, [typeArgs[0]]);
+    }
+    return tyBoolean();
+  }
+  if (text === "cast") {
+    requireUnsafe(c, body, span, "casting a `Pointer`");
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    if (typeArgs.length !== 1) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        `\`cast\` takes 1 type argument, and ${typeArgs.length} given`,
+        span,
+        "write the target type, as in `p.cast<u32>()`",
+      ));
+      return tyError();
+    }
+    const target = typeArgs[0];
+    const raw = eng.writtenType(c, tree, names, flows, target);
+    const targetTy = raw.kind === TypeKind.Void ? c.noValueType(tree.typeSpan(target)) : raw;
+    return pointerOf(c, targetTy);
+  }
+  if (text === "call") {
+    requireUnsafe(c, body, span, "calling a function pointer");
+    if (typeArgs.length !== 1) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        `\`call\` takes 1 return type argument, and ${typeArgs.length} given`,
+        span,
+        "write the C return type, as in `fnPtr.call<void>(arg)`",
+      ));
+      return tyError();
+    }
+    const target = typeArgs[0];
+    const retTy = eng.writtenType(c, tree, names, flows, target);
+    if (!isCAbiType(c, retTy, true)) {
+      const described = c.described(tree, retTy.clone());
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidExtern,
+        `a function pointer cannot return ${described}`,
+        tree.typeSpan(target),
+        "not a C-compatible return type",
+      ));
+    }
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      const argument = args[i];
+      if (argument.spread) {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidExtern,
+          "a function pointer call does not support spread arguments",
+          tree.exprSpan(argument.value),
+          "pass arguments individually",
+        ));
+      }
+      const argTy = eng.value(c, tree, names, flows, body, argument.value);
+      if (!isCAbiType(c, argTy, false)) {
+        const described = c.described(tree, argTy);
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidExtern,
+          `a function pointer argument cannot be ${described}`,
+          tree.exprSpan(argument.value),
+          "not a C-compatible argument type",
+        ));
+      }
+    }
+    return retTy;
+  }
+  evalArgs(c, tree, names, flows, eng, body, args);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `a \`Pointer\` has no method \`${text}\``,
+    name.span,
+    "a `Pointer` has `read`, `write`, `add`, `sub`, `offset`, `cast`, `address`, `isNull`, and `call`",
+  ));
+  return tyError();
+}
+
+export function pointerIndex(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  pointer: u32,
+  index: ExprId,
+): Ty {
+  requireUnsafe(c, body, span, "reading through a `Pointer`");
+  eng.arrayIndex(c, tree, names, flows, body, index);
+  return c.pointee(pointer).clone();
+}
+
+export function pointerIndexTarget(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  pointer: u32,
+  index: ExprId,
+): Ty {
+  requireUnsafe(c, body, span, "writing through a `Pointer`");
+  eng.arrayIndex(c, tree, names, flows, body, index);
+  return c.pointee(pointer).clone();
+}
+
+// low-level #controlling-layout
+export function readLayoutAttributes(mut c: TypeState, tree: Tree, attributes: Attribute[]): Layout {
+  let layout = defaultLayout();
+  for (let i: usize = 0; i < (attributes.length as usize); i += 1) {
+    const attribute = attributes[i].clone();
+    const attrName = tree.text(attribute.name.symbol);
+    if (attrName === "layout") {
+      if (isValidExternCAttr(tree, attribute)) {
+        layout.cLayout = true;
+      } else {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidAttribute,
+          "`@layout` requires `\"C\"`",
+          attribute.name.span,
+          "write `@layout(\"C\")`",
+        ));
+      }
+    } else if (attrName === "packed") {
+      if (attribute.args.len === 0) {
+        layout.packed = true;
+      } else {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidAttribute,
+          "`@packed` takes no arguments",
+          attribute.name.span,
+          "write `@packed`",
+        ));
+      }
+    } else if (attrName === "align") {
+      let parsed: u32? = null;
+      if (attribute.args.len === 1) {
+        const arg = tree.extraArgs[attribute.args.start as usize].clone();
+        const argExpr = tree.expr(arg.value);
+        if (argExpr.kind === ExprKind.Number) {
+          const whole = parseWholeLiteral(tree.text(argExpr.a));
+          if (whole !== null && !whole.overflow && whole.value <= 0xffff_ffff) {
+            const n = whole.value as u32;
+            if (n > 0 && (n & (n - 1)) === 0 && n <= ((1 as u32) << 29)) {
+              parsed = n;
+            }
+          }
+        }
+      }
+      if (parsed !== null) {
+        if (layout.hasAlign) {
+          if (parsed > layout.align) {
+            layout.align = parsed;
+          }
+        } else {
+          layout.hasAlign = true;
+          layout.align = parsed;
+        }
+      } else {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidAttribute,
+          "`@align` requires a power-of-two byte alignment",
+          attribute.name.span,
+          "write a power of two, as in `@align(64)`",
+        ));
+      }
+    } else {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        `unknown layout attribute \`@${attrName}\``,
+        attribute.name.span,
+        "expected `@layout(\"C\")`, `@packed`, or `@align(N)`",
+      ));
+    }
+  }
+  return layout;
+}
+
+export function layoutQueryCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  builtin: Builtin,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  const name = builtinName(builtin);
+  if (args.length > 0) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`${name}\` takes no arguments, and ${args.length} given`,
+      span,
+      `pass the type as a type argument, as in \`${name}<Header>()\``,
+    ));
+    return tyError();
+  }
+  if (typeArgs.length !== 1) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`${name}\` takes 1 type argument, and ${typeArgs.length} given`,
+      span,
+      `write the type to measure, as in \`${name}<Header>()\``,
+    ));
+    return tyError();
+  }
+  const target = typeArgs[0];
+  const raw = eng.writtenType(c, tree, names, flows, target);
+  const targetTy = raw.kind === TypeKind.Void ? c.noValueType(tree.typeSpan(target)) : raw;
+  const isAlign = builtin === Builtin.AlignOf;
+  c.layoutQueries.set(id, { isAlign, ty: targetTy });
+  return tyInteger(Integer.Usize);
+}
+
+// low-level #volatile
+export function volatileCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: Name,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  const span = tree.exprSpan(id);
+  if (typeArgs.length > 0) {
+    c.takesNoTypeArguments(tree, text, [typeArgs[0]]);
+  }
+  if (text === "read") {
+    requireUnsafe(c, body, span, "volatile read through a `Pointer`");
+    if (args.length !== 1 || args[0].spread) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`volatile.read\` takes 1 argument, and ${args.length} given`,
+        span,
+        "pass a `Pointer<T>`",
+      ));
+      return tyError();
+    }
+    const ptrExpr = args[0].value;
+    const found = eng.value(c, tree, names, flows, body, ptrExpr);
+    const resolved = c.resolve(found);
+    if (resolved.kind === TypeKind.Pointer) {
+      return c.pointee(resolved.id).clone();
+    }
+    if (resolved.kind === TypeKind.Error) {
+      return tyError();
+    }
+    const described = c.described(tree, resolved);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `expected a \`Pointer\`, found ${described}`,
+      tree.exprSpan(ptrExpr),
+      `this is ${described}`,
+    ));
+    return tyError();
+  }
+  if (text === "write") {
+    requireUnsafe(c, body, span, "volatile write through a `Pointer`");
+    if (args.length !== 2 || hasSpreadArg(args)) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`volatile.write\` takes 2 arguments, and ${args.length} given`,
+        span,
+        "pass a `Pointer<T>` and a value",
+      ));
+      return tyError();
+    }
+    const ptrExpr = args[0].value;
+    const valExpr = args[1].value;
+    const found = eng.value(c, tree, names, flows, body, ptrExpr);
+    const resolved = c.resolve(found);
+    if (resolved.kind === TypeKind.Error) {
+      eng.value(c, tree, names, flows, body, valExpr);
+      return tyError();
+    }
+    if (resolved.kind !== TypeKind.Pointer) {
+      eng.value(c, tree, names, flows, body, valExpr);
+      const described = c.described(tree, resolved);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `expected a \`Pointer\`, found ${described}`,
+        tree.exprSpan(ptrExpr),
+        `this is ${described}`,
+      ));
+      return tyError();
+    }
+    const inner = c.pointee(resolved.id).clone();
+    const valTy = eng.valueFor(c, tree, names, flows, body, valExpr, true, inner.clone());
+    if (valTy.kind !== TypeKind.Error && !eng.fit(c, tree, names, flows, valExpr, valTy.clone(), inner.clone())) {
+      const expectedText = c.described(tree, inner);
+      const foundText = c.described(tree, valTy);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `expected ${expectedText}, found ${foundText}`,
+        tree.exprSpan(valExpr),
+        `this is ${foundText}`,
+      ));
+    }
+    return tyVoid();
+  }
+  evalArgs(c, tree, names, flows, eng, body, args);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `\`volatile\` has no \`${text}\``,
+    name.span,
+    "use `volatile.read(ptr)` or `volatile.write(ptr, value)`",
+  ));
+  return tyError();
+}
+
+function alignUp(offset: u64, align: u64): u64 {
+  if (align <= 1) {
+    return offset;
+  }
+  const rem = offset % align;
+  if (rem === 0) {
+    return offset;
+  }
+  return offset + (align - rem);
+}
+
+// low-level #controlling-layout
+export function typeLayout(types: Types, ty: Ty): TypeLayout {
+  switch (ty.kind) {
+    case TypeKind.Boolean:
+    case TypeKind.Null:
+      return { size: 1, align: 1 };
+    case TypeKind.F32:
+    case TypeKind.StringSet:
+      return { size: 4, align: 4 };
+    case TypeKind.Number:
+    case TypeKind.StringPos:
+    case TypeKind.Array:
+    case TypeKind.Promise:
+    case TypeKind.Channel:
+    case TypeKind.Shared:
+    case TypeKind.Weak:
+    case TypeKind.TaskGroup:
+    case TypeKind.Pointer:
+      return { size: 8, align: 8 };
+    case TypeKind.Atomic:
+      return typeLayout(types, types.atomics[ty.id as usize].clone());
+    case TypeKind.Arena:
+      return { size: 32, align: 8 };
+    case TypeKind.Integer: {
+      const bytes = (integerBits(integerFromId(ty.id)) as u64).div(8);
+      return { size: bytes, align: bytes };
+    }
+    case TypeKind.String:
+      return { size: 24, align: 8 };
+    case TypeKind.View:
+    case TypeKind.Function:
+      return { size: 16, align: 8 };
+    case TypeKind.Enum:
+      return typeLayout(types, types.enums.keptAs(ty.id));
+    case TypeKind.Optional: {
+      const inner = types.optionals.inner(ty.id);
+      if (inner.kind === TypeKind.String) {
+        return { size: 24, align: 8 };
+      }
+      if (inner.kind === TypeKind.Pointer) {
+        return { size: 8, align: 8 };
+      }
+      if (inner.kind === TypeKind.Object && types.objects.isRecursive(inner.id)) {
+        return { size: 8, align: 8 };
+      }
+      const innerLayout = typeLayout(types, inner);
+      const align = innerLayout.align > 1 ? innerLayout.align : 1;
+      const offset = alignUp(1, align);
+      return { size: alignUp(offset + innerLayout.size, align), align };
+    }
+    case TypeKind.Union: {
+      const members = types.unions.members(ty.id);
+      let maxSize: u64 = 0;
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        const ml = typeLayout(types, members[i]);
+        if (ml.size > maxSize) {
+          maxSize = ml.size;
+        }
+      }
+      const words: u64 = maxSize === 0 ? 1 : (maxSize - 1).div(8) + 1;
+      return { size: 8 + words * 8, align: 8 };
+    }
+    case TypeKind.Object: {
+      if (types.interfaces.hasMethods(ty.id)) {
+        return { size: 16, align: 8 };
+      }
+      const layout = types.objects.layout(ty.id);
+      const fields = types.objects.fields(ty.id);
+      let offset: u64 = 0;
+      let naturalAlign: u64 = 1;
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        const fl = typeLayout(types, fields[i].ty);
+        if (layout.packed) {
+          offset += fl.size;
+        } else {
+          offset = alignUp(offset, fl.align);
+          offset += fl.size;
+          if (fl.align > naturalAlign) {
+            naturalAlign = fl.align;
+          }
+        }
+      }
+      let align = naturalAlign;
+      if (layout.hasAlign && (layout.align as u64) > align) {
+        align = layout.align as u64;
+      }
+      return { size: alignUp(offset, align), align };
+    }
+    case TypeKind.FixedArray: {
+      const el = typeLayout(types, types.fixedArrays.element(ty.id));
+      return { size: el.size * (types.fixedArrays.length(ty.id) as u64), align: el.align };
+    }
+    case TypeKind.Void:
+    case TypeKind.Error:
+    case TypeKind.Undecided:
+      return { size: 0, align: 1 };
+  }
+}
+
+export function sizeOf(types: Types, ty: Ty): u64 {
+  return typeLayout(types, ty).size;
+}
+
+export function alignOf(types: Types, ty: Ty): u64 {
+  return typeLayout(types, ty).align;
+}
+
+// low-level #atomics
+
+export function atomicOf(mut c: TypeState, inner: Ty): Ty {
+  const resolved = c.resolve(inner);
+  if (resolved.kind === TypeKind.Error) {
+    return tyError();
+  }
+  return c.atomicOf(resolved);
+}
+
+export function atomicInner(c: TypeState, atomic: u32): Ty {
+  return c.atomicInner(atomic).clone();
+}
+
+function isAtomicElement(c: TypeState, ty: Ty): boolean {
+  const resolved = c.resolve(ty.clone());
+  return resolved.kind === TypeKind.Integer
+    || resolved.kind === TypeKind.Boolean
+    || resolved.kind === TypeKind.Error;
+}
+
+function rejectAtomicInner(mut c: TypeState, tree: Tree, ty: Ty, span: Span): Ty {
+  const described = c.described(tree, ty);
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    `\`Atomic\` cannot hold ${described}`,
+    span,
+    "not an integer or `boolean`",
+  );
+  d.setHelp("`Atomic<T>` supports integers (`i8`–`i64`, `u8`–`u64`, `isize`, `usize`) and `boolean`");
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function atomicType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const span = tree.typeSpan(id);
+  const tn = tree.ty(id);
+  const argsStart = tn.c as usize;
+  const argsLen = tn.d as usize;
+  if (argsLen !== 1) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`Atomic\` takes 1 type argument, and ${argsLen} given`,
+      span,
+      "write the element type, as in `Atomic<u64>`",
+    ));
+    return tyError();
+  }
+  const arg = tree.extraIds[argsStart];
+  const inner = eng.writtenType(c, tree, names, flows, arg);
+  if (!isAtomicElement(c, inner)) {
+    return rejectAtomicInner(c, tree, inner, tree.typeSpan(arg));
+  }
+  return atomicOf(c, inner);
+}
+
+export function atomicMade(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+  hasExpected: boolean,
+  expected: Ty,
+): Ty {
+  const span = tree.exprSpan(id);
+  let inner = tyError();
+  if (typeArgs.length === 1) {
+    const arg = typeArgs[0];
+    const ty = eng.writtenType(c, tree, names, flows, arg);
+    if (!isAtomicElement(c, ty)) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      return rejectAtomicInner(c, tree, ty, tree.typeSpan(arg));
+    }
+    inner = ty;
+  } else if (typeArgs.length === 0) {
+    let resolvedExpected = tyError();
+    if (hasExpected) {
+      resolvedExpected = c.resolve(expected);
+    }
+    if (hasExpected && resolvedExpected.kind === TypeKind.Atomic) {
+      inner = c.atomicInner(resolvedExpected.id).clone();
+    } else {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        "`new Atomic(...)` needs a type argument",
+        span,
+        "write the element type, as in `new Atomic<u64>(0)`",
+      ));
+      return tyError();
+    }
+  } else {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`Atomic\` takes 1 type argument, and ${typeArgs.length} given`,
+      span,
+      "write the element type, as in `new Atomic<u64>(0)`",
+    ));
+    return tyError();
+  }
+  if (args.length !== 1 || args[0].spread) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`new Atomic\` takes 1 argument, and ${args.length} given`,
+      span,
+      "pass the initial value",
+    ));
+    return tyError();
+  }
+  const argExpr = args[0].value;
+  const found = eng.valueFor(c, tree, names, flows, body, argExpr, true, inner.clone());
+  if (found.kind !== TypeKind.Error && !eng.fit(c, tree, names, flows, argExpr, found.clone(), inner.clone())) {
+    const expectedText = c.described(tree, inner.clone());
+    const foundText = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `expected ${expectedText}, found ${foundText}`,
+      tree.exprSpan(argExpr),
+      `this is ${foundText}`,
+    ));
+  }
+  return atomicOf(c, inner);
+}
+
+export function atomicMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty? {
+  const foundRaw = c.exprs.get(object);
+  if (foundRaw === null) { return null; }
+  const resolved = c.resolve(foundRaw.clone());
+  if (resolved.kind !== TypeKind.Atomic) { return null; }
+  const inner = c.atomicInner(resolved.id).clone();
+  const text = tree.text(name.symbol);
+  if (typeArgs.length > 0) {
+    c.takesNoTypeArguments(tree, text, [typeArgs[0]]);
+  }
+  if (text === "load") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    return inner;
+  }
+  if (text === "store") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [inner], 0, args);
+    return tyVoid();
+  }
+  if (text === "exchange") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [inner.clone()], 0, args);
+    return inner;
+  }
+  if (text === "compareExchange") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [inner.clone(), inner.clone()], 0, args);
+    return tyBoolean();
+  }
+  if (text === "add" || text === "sub" || text === "and" || text === "or" || text === "xor") {
+    if (inner.kind !== TypeKind.Integer && inner.kind !== TypeKind.Error) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        `\`${text}\` is only available on integer \`Atomic<T>\``,
+        name.span,
+        `not supported on \`Atomic<${c.typeText(tree, inner)}>\``,
+      ));
+      return tyError();
+    }
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [inner.clone()], 0, args);
+    return inner;
+  }
+  evalArgs(c, tree, names, flows, eng, body, args);
+  const hint = inner.kind === TypeKind.Integer
+    ? "an integer `Atomic` has `load`, `store`, `exchange`, `compareExchange`, `add`, `sub`, `and`, `or`, and `xor`"
+    : "`Atomic<boolean>` has `load`, `store`, `exchange`, and `compareExchange`";
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `an \`Atomic\` has no method \`${text}\``,
+    name.span,
+    hint,
+  ));
+  return tyError();
+}
+
+function checkByteCount(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  expr: ExprId,
+  label: string,
+): void {
+  const raw = eng.value(c, tree, names, flows, body, expr);
+  const found = c.resolve(raw);
+  const ok = found.kind === TypeKind.Number
+    || found.kind === TypeKind.Integer
+    || found.kind === TypeKind.Undecided
+    || found.kind === TypeKind.Error;
+  if (!ok) {
+    const described = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `${label} must be a number, and this is ${described}`,
+      tree.exprSpan(expr),
+      `this is ${described}`,
+    ));
+  }
+}
+
+export function arenaType(mut c: TypeState, tree: Tree, id: TypeId): Ty {
+  const tn = tree.ty(id);
+  const text = tn.b > 0
+    ? tree.text(tree.extraNames[(tn.a + tn.b - 1) as usize].symbol)
+    : "Arena";
+  const args: TypeId[] = [];
+  for (let i: u32 = 0; i < tn.d; i += 1) {
+    args.push(tree.extraIds[(tn.c + i) as usize]);
+  }
+  c.takesNoTypeArguments(tree, text, args);
+  return tyArena();
+}
+
+export function arenaMade(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  if (typeArgs.length > 0) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    return c.unbuilt(tree.typeSpan(typeArgs[0]), "type arguments on `Arena`");
+  }
+  if (args.length !== 1 || args[0].spread) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`new Arena\` takes 1 argument, and ${args.length} given`,
+      span,
+      "pass the capacity in bytes, as in `new Arena(65536)`",
+    ));
+    return tyError();
+  }
+  checkByteCount(c, tree, names, flows, eng, body, args[0].value, "an arena capacity");
+  return tyArena();
+}
+
+export function arenaBuiltinCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  const span = tree.exprSpan(id);
+  if (text !== "fromBuffer") {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `\`Arena\` has no \`${text}\``,
+      name.span,
+      "use `new Arena(bytes)` or `Arena.fromBuffer(ptr, bytes)`",
+    ));
+    return tyError();
+  }
+  if (args.length !== 2 || args[0].spread || args[1].spread) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`Arena.fromBuffer\` takes 2 arguments, and ${args.length} given`,
+      span,
+      "pass a `Pointer<u8>` and a byte capacity",
+    ));
+    return tyError();
+  }
+  const rawPtr = eng.value(c, tree, names, flows, body, args[0].value);
+  const ptrTy = c.resolve(rawPtr);
+  let isU8Ptr = ptrTy.kind === TypeKind.Error;
+  if (ptrTy.kind === TypeKind.Pointer) {
+    const elem = c.resolve(c.pointee(ptrTy.id).clone());
+    isU8Ptr = elem.kind === TypeKind.Integer && integerFromId(elem.id) === Integer.U8;
+  }
+  if (!isU8Ptr) {
+    const described = c.described(tree, ptrTy);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`Arena.fromBuffer\` takes a \`Pointer<u8>\`, and this is ${described}`,
+      tree.exprSpan(args[0].value),
+      `this is ${described}`,
+    ));
+  }
+  checkByteCount(c, tree, names, flows, eng, body, args[1].value, "an arena capacity");
+  c.memCalls.set(id, {
+    kind: MemCallKind.ArenaFromBuffer,
+    elem: tyVoid(),
+    a: args[0].value,
+    b: args[1].value,
+  });
+  return tyArena();
+}
+
+export function arenaMember(mut c: TypeState, tree: Tree, name: Name): Ty {
+  const text = tree.text(name.symbol);
+  if (text === "used" || text === "capacity") {
+    return tyInteger(Integer.Usize);
+  }
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `\`Arena\` has no field \`${text}\``,
+    name.span,
+    "an `Arena` has `used`, `capacity`, `alloc`, and `reset`",
+  ));
+  return tyError();
+}
+
+export function arenaMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  object: ExprId,
+  name: Name,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  const text = tree.text(name.symbol);
+  if (text === "alloc") {
+    if (typeArgs.length !== 1) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        `\`Arena.alloc\` takes 1 type argument, and ${typeArgs.length} given`,
+        span,
+        "write the element type, as in `arena.alloc<u8>(64)`",
+      ));
+      return tyError();
+    }
+    const elemId = typeArgs[0];
+    const elemSpan = tree.typeSpan(elemId);
+    const rawElem = eng.writtenType(c, tree, names, flows, elemId);
+    const elem = rawElem.kind === TypeKind.Void ? c.noValueType(elemSpan) : rawElem;
+    if (args.length !== 1 || args[0].spread) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`Arena.alloc\` takes 1 argument, and ${args.length} given`,
+        span,
+        "pass the number of elements to allocate",
+      ));
+      return tyError();
+    }
+    checkByteCount(c, tree, names, flows, eng, body, args[0].value, "an allocation count");
+    const eff = defaultEffect();
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    c.memCalls.set(id, {
+      kind: MemCallKind.ArenaAlloc,
+      elem: elem.clone(),
+      a: object,
+      b: args[0].value,
+    });
+    const ptr = pointerOf(c, elem);
+    return c.optional(ptr);
+  }
+  if (text === "reset") {
+    if (typeArgs.length > 0) {
+      return c.unbuilt(tree.typeSpan(typeArgs[0]), "type arguments on `reset`");
+    }
+    if (args.length > 0) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.wrongArgumentCount(span, "reset", false, makeSpan(0, 0), args, 0, 0);
+    }
+    const eff = defaultEffect();
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    c.memCalls.set(id, {
+      kind: MemCallKind.ArenaReset,
+      elem: tyVoid(),
+      a: object,
+      b: NO_ID,
+    });
+    return tyVoid();
+  }
+  evalArgs(c, tree, names, flows, eng, body, args);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `\`Arena\` has no method \`${text}\``,
+    name.span,
+    "an `Arena` has `alloc` and `reset`",
+  ));
+  return tyError();
+}
+
+export function memAllocCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  requireUnsafe(c, body, span, "raw memory allocation");
+  if (typeArgs.length !== 1) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`alloc\` takes 1 type argument, and ${typeArgs.length} given`,
+      span,
+      "write the element type, as in `unsafe alloc<u8>(256)`",
+    ));
+    return tyError();
+  }
+  const elemId = typeArgs[0];
+  const elemSpan = tree.typeSpan(elemId);
+  const rawElem = eng.writtenType(c, tree, names, flows, elemId);
+  const elem = rawElem.kind === TypeKind.Void ? c.noValueType(elemSpan) : rawElem;
+  if (args.length !== 1 || args[0].spread) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`alloc\` takes 1 argument, and ${args.length} given`,
+      span,
+      "pass the number of elements to allocate",
+    ));
+    return tyError();
+  }
+  checkByteCount(c, tree, names, flows, eng, body, args[0].value, "an allocation count");
+  c.memCalls.set(id, {
+    kind: MemCallKind.Alloc,
+    elem: elem.clone(),
+    a: args[0].value,
+    b: NO_ID,
+  });
+  return pointerOf(c, elem);
+}
+
+export function memReallocCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  requireUnsafe(c, body, span, "raw memory reallocation");
+  if (typeArgs.length > 1) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`realloc\` takes at most 1 type argument, and ${typeArgs.length} given`,
+      span,
+      "write `unsafe realloc(ptr, count)` or `unsafe realloc<T>(ptr, count)`",
+    ));
+    return tyError();
+  }
+  if (args.length !== 2 || args[0].spread || args[1].spread) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`realloc\` takes 2 arguments, and ${args.length} given`,
+      span,
+      "pass a pointer and the new element count",
+    ));
+    return tyError();
+  }
+  const rawPtr = eng.value(c, tree, names, flows, body, args[0].value);
+  const ptrTy = c.resolve(rawPtr);
+  let ptrElem = tyError();
+  if (ptrTy.kind === TypeKind.Pointer) {
+    ptrElem = c.resolve(c.pointee(ptrTy.id).clone());
+  } else if (ptrTy.kind !== TypeKind.Error) {
+    const described = c.described(tree, ptrTy);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`realloc\` takes a \`Pointer<T>\`, and this is ${described}`,
+      tree.exprSpan(args[0].value),
+      `this is ${described}`,
+    ));
+  }
+  let elem = ptrElem.clone();
+  if (typeArgs.length === 1) {
+    const elemId = typeArgs[0];
+    const rawExplicit = eng.writtenType(c, tree, names, flows, elemId);
+    const explicit = rawExplicit.kind === TypeKind.Void
+      ? c.noValueType(tree.typeSpan(elemId))
+      : c.resolve(rawExplicit);
+    if (ptrElem.kind !== TypeKind.Error && explicit.kind !== TypeKind.Error && !tyEquals(explicit, ptrElem)) {
+      const got = c.described(tree, ptrElem);
+      const want = c.described(tree, explicit.clone());
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `\`realloc\` pointer points to ${got}, and type argument asked for ${want}`,
+        tree.exprSpan(args[0].value),
+        `points to ${got}`,
+      ));
+    }
+    elem = explicit;
+  }
+  checkByteCount(c, tree, names, flows, eng, body, args[1].value, "a reallocation count");
+  c.memCalls.set(id, {
+    kind: MemCallKind.Realloc,
+    elem: elem.clone(),
+    a: args[0].value,
+    b: args[1].value,
+  });
+  return pointerOf(c, elem);
+}
+
+export function memFreeCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  requireUnsafe(c, body, span, "freeing raw memory");
+  if (typeArgs.length > 0) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    return c.unbuilt(tree.typeSpan(typeArgs[0]), "type arguments on `free`");
+  }
+  if (args.length !== 1 || args[0].spread) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`free\` takes 1 argument, and ${args.length} given`,
+      span,
+      "pass a pointer to free",
+    ));
+    return tyError();
+  }
+  const rawPtr = eng.value(c, tree, names, flows, body, args[0].value);
+  const ptrTy = c.resolve(rawPtr);
+  let ok = ptrTy.kind === TypeKind.Pointer || ptrTy.kind === TypeKind.Error;
+  if (!ok && ptrTy.kind === TypeKind.Optional) {
+    ok = c.resolve(c.optionals.inner(ptrTy.id)).kind === TypeKind.Pointer;
+  }
+  if (!ok) {
+    const described = c.described(tree, ptrTy);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`free\` takes a \`Pointer<T>\`, and this is ${described}`,
+      tree.exprSpan(args[0].value),
+      `this is ${described}`,
+    ));
+  }
+  c.memCalls.set(id, {
+    kind: MemCallKind.Free,
+    elem: tyVoid(),
+    a: args[0].value,
+    b: NO_ID,
+  });
+  return tyVoid();
+}
+
+function isAsmRegisterType(c: TypeState, ty: Ty): boolean {
+  const resolved = c.resolve(ty.clone());
+  return resolved.kind === TypeKind.Integer
+    || resolved.kind === TypeKind.Number
+    || resolved.kind === TypeKind.F32
+    || resolved.kind === TypeKind.Boolean
+    || resolved.kind === TypeKind.Pointer
+    || resolved.kind === TypeKind.Error;
+}
+
+function registerConstraint(c: TypeState, ty: Ty): string {
+  const resolved = c.resolve(ty.clone());
+  if (resolved.kind === TypeKind.Number || resolved.kind === TypeKind.F32) {
+    return "x";
+  }
+  return "r";
+}
+
+function decodeStringExpr(tree: Tree, expr: ExprId): string? {
+  const e = tree.expr(expr);
+  if (e.kind !== ExprKind.String) {
+    return null;
+  }
+  const decoded = decodeStringLiteral(tree.text(e.a));
+  return decoded.ok ? decoded.value : null;
+}
+
+function rewriteAsmTemplate(raw: string, placeholders: Map<string, usize>): Result<string, string> {
+  const bytes = TextEncoder.encode(raw);
+  const len = bytes.length as usize;
+  const out: u8[] = [];
+  let i: usize = 0;
+  while (i < len) {
+    const b = bytes[i];
+    if (b === 36) {
+      if (i + 1 < len && bytes[i + 1] === 36) {
+        out.push(36);
+        out.push(36);
+        i += 2;
+      } else {
+        out.push(36);
+        out.push(36);
+        i += 1;
+      }
+    } else if (b === 123) {
+      if (i + 1 < len && bytes[i + 1] === 123) {
+        out.push(123);
+        i += 2;
+      } else {
+        const start = i + 1;
+        let end = start;
+        while (end < len && bytes[end] !== 125) {
+          end += 1;
+        }
+        if (end < len) {
+          const slice: u8[] = [];
+          for (let k = start; k < end; k += 1) {
+            slice.push(bytes[k]);
+          }
+          const name = decodeUtf8Lossy(slice);
+          const idx = placeholders.get(name);
+          if (idx === null) {
+            return Err(name);
+          }
+          out.push(36);
+          const idxBytes = TextEncoder.encode(`${idx}`);
+          for (let k: usize = 0; k < (idxBytes.length as usize); k += 1) {
+            out.push(idxBytes[k]);
+          }
+          i = end + 1;
+        } else {
+          out.push(123);
+          i += 1;
+        }
+      }
+    } else if (b === 125) {
+      if (i + 1 < len && bytes[i + 1] === 125) {
+        out.push(125);
+        i += 2;
+      } else {
+        out.push(125);
+        i += 1;
+      }
+    } else {
+      out.push(b);
+      i += 1;
+    }
+  }
+  return Ok(decodeUtf8Lossy(out));
+}
+
+export function asmCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  requireUnsafe(c, body, span, "inline assembly");
+  if (typeArgs.length > 1) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`asm\` takes at most 1 type argument, and ${typeArgs.length} given`,
+      span,
+      "write the return type, as in `unsafe asm<u64>(...)`",
+    ));
+    return tyError();
+  }
+  let hasOutput = false;
+  let outputTy = tyVoid();
+  if (typeArgs.length === 1) {
+    const outId = typeArgs[0];
+    const outTy = eng.writtenType(c, tree, names, flows, outId);
+    if (outTy.kind !== TypeKind.Void) {
+      if (!isAsmRegisterType(c, outTy)) {
+        const described = c.described(tree, outTy.clone());
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.TypeMismatch,
+          `\`asm\` cannot return ${described}`,
+          tree.typeSpan(outId),
+          "expected an integer, float, boolean, or pointer",
+        ));
+      }
+      hasOutput = true;
+      outputTy = outTy;
+    }
+  }
+  if (args.length === 0 || args.length > 2 || hasSpreadArg(args)) {
+    evalArgs(c, tree, names, flows, eng, body, args);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`asm\` takes 1 or 2 arguments, and ${args.length} given`,
+      span,
+      "write `unsafe asm(\"nop\")` or `unsafe asm<T>(\"...\", { in: ..., out: ... })`",
+    ));
+    return tyError();
+  }
+  const rawTemplate = decodeStringExpr(tree, args[0].value);
+  if (rawTemplate === null) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      "`asm` template must be a string literal",
+      tree.exprSpan(args[0].value),
+      "expected a string literal",
+    ));
+    return tyError();
+  }
+
+  const namedInputs: NamedAsmInput[] = [];
+  let hasOutSpec = false;
+  let outSpecName = "";
+  let outSpecSpan = makeSpan(0, 0);
+  const clobbers: string[] = [];
+
+  if (args.length === 2) {
+    const optsExpr = args[1].value;
+    const optsSpan = tree.exprSpan(optsExpr);
+    const optsNode = tree.expr(optsExpr);
+    if (optsNode.kind !== ExprKind.Object) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        "`asm` options must be an object literal",
+        optsSpan,
+        "write `{ in: { ... }, out: \"...\", clobbers: [...] }`",
+      ));
+      return tyError();
+    }
+    for (let i: u32 = 0; i < optsNode.b; i += 1) {
+      const prop = tree.extraProps[(optsNode.a + i) as usize].clone();
+      let fieldName = "";
+      let fieldSpan = makeSpan(0, 0);
+      let fieldVal: ExprId = NO_ID;
+      if (prop.kind === PropertyKind.Field && prop.name.kind === PropertyNameKind.Name) {
+        fieldName = tree.text(prop.name.id);
+        fieldSpan = prop.name.span.clone();
+        fieldVal = prop.value;
+      } else if (prop.kind === PropertyKind.Shorthand) {
+        fieldName = tree.text(prop.name.id);
+        fieldSpan = prop.name.span.clone();
+        fieldVal = prop.value;
+      } else {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidOperand,
+          "unsupported property in `asm` options",
+          optsSpan,
+          "use `in`, `out`, or `clobbers`",
+        ));
+        return tyError();
+      }
+      if (fieldName === "in") {
+        const inNode = tree.expr(fieldVal);
+        if (inNode.kind !== ExprKind.Object) {
+          c.diagnostics.push(new Diagnostic(
+            ErrorName.InvalidOperand,
+            "`asm` `in` must be an object literal of named inputs",
+            tree.exprSpan(fieldVal),
+            "write `in: { a, b }`",
+          ));
+          return tyError();
+        }
+        for (let j: u32 = 0; j < inNode.b; j += 1) {
+          const inProp = tree.extraProps[(inNode.a + j) as usize].clone();
+          let nameText = "";
+          let exprId: ExprId = NO_ID;
+          if (inProp.kind === PropertyKind.Field && inProp.name.kind === PropertyNameKind.Name) {
+            nameText = tree.text(inProp.name.id);
+            exprId = inProp.value;
+          } else if (inProp.kind === PropertyKind.Shorthand) {
+            nameText = tree.text(inProp.name.id);
+            exprId = inProp.value;
+          } else {
+            c.diagnostics.push(new Diagnostic(
+              ErrorName.InvalidOperand,
+              "each `asm` input must be a named value",
+              tree.exprSpan(fieldVal),
+              "write `{ a, b }` or `{ a: expr }`",
+            ));
+            return tyError();
+          }
+          const rawVal = eng.value(c, tree, names, flows, body, exprId);
+          const valTy = c.resolve(rawVal);
+          if (!isAsmRegisterType(c, valTy)) {
+            const described = c.described(tree, valTy.clone());
+            c.diagnostics.push(new Diagnostic(
+              ErrorName.TypeMismatch,
+              `\`asm\` input \`${nameText}\` cannot be ${described}`,
+              tree.exprSpan(exprId),
+              "expected an integer, float, boolean, or pointer",
+            ));
+          }
+          namedInputs.push({ name: nameText, expr: exprId, ty: valTy });
+        }
+      } else if (fieldName === "out") {
+        const spec = decodeStringExpr(tree, fieldVal);
+        if (spec === null) {
+          c.diagnostics.push(new Diagnostic(
+            ErrorName.InvalidOperand,
+            "`asm` `out` must be a string literal",
+            tree.exprSpan(fieldVal),
+            "write a name or register, as in `out: \"a\"` or `out: \"rax\"`",
+          ));
+          return tyError();
+        }
+        hasOutSpec = true;
+        outSpecName = spec;
+        outSpecSpan = tree.exprSpan(fieldVal);
+      } else if (fieldName === "clobbers") {
+        const clobNode = tree.expr(fieldVal);
+        if (clobNode.kind !== ExprKind.Array) {
+          c.diagnostics.push(new Diagnostic(
+            ErrorName.InvalidOperand,
+            "`asm` `clobbers` must be an array of string literals",
+            tree.exprSpan(fieldVal),
+            "write `clobbers: [\"memory\", \"cc\"]`",
+          ));
+          return tyError();
+        }
+        for (let j: u32 = 0; j < clobNode.b; j += 1) {
+          const item = tree.extraArgs[(clobNode.a + j) as usize].clone();
+          const clob = decodeStringExpr(tree, item.value);
+          if (clob === null) {
+            c.diagnostics.push(new Diagnostic(
+              ErrorName.InvalidOperand,
+              "each `asm` clobber must be a string literal",
+              tree.exprSpan(item.value),
+              "expected a register or `\"memory\"` / `\"cc\"`",
+            ));
+            return tyError();
+          }
+          clobbers.push(clob);
+        }
+      } else {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.UnknownMember,
+          `\`asm\` options has no field \`${fieldName}\``,
+          fieldSpan,
+          "supported options are `in`, `out`, and `clobbers`",
+        ));
+        return tyError();
+      }
+    }
+  }
+
+  if (hasOutput && !hasOutSpec) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      "`asm<T>` with a return type requires an `out` option",
+      span,
+      "add `{ out: \"name\" }` or `{ out: \"rax\" }`",
+    ));
+    return tyError();
+  }
+  if (!hasOutput && hasOutSpec) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      "`asm` with `out` needs a return type argument",
+      outSpecSpan,
+      "write `unsafe asm<u64>(...)`",
+    ));
+    return tyError();
+  }
+
+  const constraints: string[] = [];
+  const placeholders = new Map<string, usize>();
+  let hasTiedInput = false;
+  let tiedInput: usize = 0;
+
+  if (hasOutput && hasOutSpec) {
+    let foundPos = false;
+    let pos: usize = 0;
+    for (let i: usize = 0; i < (namedInputs.length as usize); i += 1) {
+      if (namedInputs[i].name === outSpecName) {
+        foundPos = true;
+        pos = i;
+        break;
+      }
+    }
+    if (foundPos) {
+      const reg = registerConstraint(c, outputTy);
+      constraints.push(`=${reg}`);
+      placeholders.set(outSpecName.clone(), 0);
+      hasTiedInput = true;
+      tiedInput = pos;
+    } else {
+      const placeholderToken = `{${outSpecName}}`;
+      if (rawTemplate.includes(placeholderToken)) {
+        const reg = registerConstraint(c, outputTy);
+        constraints.push(`=${reg}`);
+        placeholders.set(outSpecName.clone(), 0);
+      } else if (outSpecName.startsWith("=")) {
+        constraints.push(outSpecName.clone());
+      } else {
+        constraints.push(`={${outSpecName}}`);
+      }
+    }
+  }
+
+  const inputBase: usize = hasOutput ? 1 : 0;
+  const inputExprs: ExprId[] = [];
+  for (let i: usize = 0; i < (namedInputs.length as usize); i += 1) {
+    inputExprs.push(namedInputs[i].expr);
+    if (hasTiedInput && tiedInput === i) {
+      constraints.push("0");
+    } else {
+      const reg = registerConstraint(c, namedInputs[i].ty);
+      constraints.push(reg);
+      placeholders.set(namedInputs[i].name.clone(), inputBase + i);
+    }
+  }
+
+  for (let i: usize = 0; i < (clobbers.length as usize); i += 1) {
+    const clob = clobbers[i];
+    if (clob.startsWith("~")) {
+      constraints.push(clob.clone());
+    } else {
+      constraints.push(`~{${clob}}`);
+    }
+  }
+
+  const rewritten = rewriteAsmTemplate(rawTemplate, placeholders);
+  if (!rewritten.ok) {
+    const missing = rewritten.error;
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `unknown placeholder \`{${missing}}\` in \`asm\` template`,
+      tree.exprSpan(args[0].value),
+      `\`${missing}\` is not listed in \`in\` or \`out\``,
+    ));
+    return tyError();
+  }
+
+  c.asmCalls.set(id, {
+    template: rewritten.value,
+    constraints: constraints.join(","),
+    inputs: inputExprs,
+    hasOutput,
+    output: outputTy.clone(),
+  });
+  return hasOutput ? outputTy : tyVoid();
+}
+
+// projects #the-standard-library
+
+function isJsonType(
+  c: TypeState,
+  names: Names,
+  ty: Ty,
+  forParse: boolean,
+  mut seen: Set<u32>,
+): boolean {
+  switch (ty.kind) {
+    case TypeKind.Number:
+    case TypeKind.F32:
+    case TypeKind.Integer:
+    case TypeKind.Boolean:
+    case TypeKind.String:
+    case TypeKind.StringSet:
+    case TypeKind.Undecided:
+    case TypeKind.Error:
+      return true;
+    case TypeKind.Null:
+      return !forParse;
+    case TypeKind.Enum:
+      return isJsonType(c, names, c.enums.keptAs(ty.id), forParse, seen);
+    case TypeKind.Optional:
+      return isJsonType(c, names, c.optionals.inner(ty.id), forParse, seen);
+    case TypeKind.Array:
+      return isJsonType(c, names, c.arrays.element(ty.id), forParse, seen);
+    case TypeKind.FixedArray:
+      return isJsonType(c, names, c.fixedArrays.element(ty.id), forParse, seen);
+    case TypeKind.Object: {
+      if (names.jsonValueStmt !== NO_ID) {
+        const clsStmt = c.classes.of(ty.id);
+        if (clsStmt !== null && clsStmt === names.jsonValueStmt) {
+          return true;
+        }
+      }
+      if (c.interfaces.hasMethods(ty.id)) {
+        return false;
+      }
+      if (forParse && c.classes.cleanup(ty.id) !== null) {
+        return false;
+      }
+      if (seen.has(ty.id)) {
+        return true;
+      }
+      seen.add(ty.id);
+      const fields = c.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (!isJsonType(c, names, fields[i].ty, forParse, seen)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case TypeKind.StringPos:
+    case TypeKind.Union:
+    case TypeKind.View:
+    case TypeKind.Function:
+    case TypeKind.Promise:
+    case TypeKind.Channel:
+    case TypeKind.Shared:
+    case TypeKind.Weak:
+    case TypeKind.TaskGroup:
+    case TypeKind.Pointer:
+    case TypeKind.Atomic:
+    case TypeKind.Arena:
+    case TypeKind.Void:
+      return false;
+  }
+}
+
+export function jsonParseCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  const start = span.start;
+  if (args.length !== 1) {
+    c.wrongArgumentCount(span, "parse", false, makeSpan(0, 0), args, 1, 1);
+    return tyError();
+  }
+  const arg = args[0];
+  if (arg.spread) {
+    return c.unbuilt(tree.exprSpan(arg.value), "arguments spread from an array");
+  }
+  const argSpan = tree.exprSpan(arg.value);
+  eng.expect(c, tree, names, flows, body, arg.value, tyString(), becausePlain(argSpan, "the JSON text to parse"));
+  if (typeArgs.length !== 1) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`parse\` takes 1 type argument, and ${typeArgs.length} given`,
+      span,
+      "write the target type, as in `parse<User>(text)`",
+    ));
+    return tyError();
+  }
+  const targetNode = typeArgs[0];
+  const targetSpan = tree.typeSpan(targetNode);
+  const rawTarget = eng.writtenType(c, tree, names, flows, targetNode);
+  const target = rawTarget.kind === TypeKind.Void ? c.noValueType(targetSpan.clone()) : rawTarget;
+  const seen = new Set<u32>();
+  if (target.kind !== TypeKind.Error && !isJsonType(c, names, target, true, seen)) {
+    const described = c.described(tree, target);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`parse\` cannot decode ${described}`,
+      targetSpan,
+      "this type cannot be parsed from JSON",
+    ));
+    return tyError();
+  }
+  if (names.jsonErrorStmt === NO_ID) {
+    return tyError();
+  }
+  const error = eng.declaredType(c, tree, names, flows, names.jsonErrorStmt, span);
+  c.jsonCalls.set(id, { kind: JsonCallKind.Parse, target: target.clone(), error: error.clone() });
+  return eng.resultMadeOf(c, tree, target, error, start);
+}
+
+export function jsonStringifyCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty {
+  const span = tree.exprSpan(id);
+  if (args.length !== 1) {
+    c.wrongArgumentCount(span, "stringify", false, makeSpan(0, 0), args, 1, 1);
+    return tyError();
+  }
+  const arg = args[0];
+  if (arg.spread) {
+    return c.unbuilt(tree.exprSpan(arg.value), "arguments spread from an array");
+  }
+  const argSpan = tree.exprSpan(arg.value);
+  let valueTy = tyError();
+  if (typeArgs.length === 0) {
+    const ty = eng.value(c, tree, names, flows, body, arg.value);
+    valueTy = c.resolve(ty);
+  } else if (typeArgs.length === 1) {
+    const expectedNode = typeArgs[0];
+    const rawExpected = eng.writtenType(c, tree, names, flows, expectedNode);
+    const expected = rawExpected.kind === TypeKind.Void
+      ? c.noValueType(tree.typeSpan(expectedNode))
+      : rawExpected;
+    eng.expect(c, tree, names, flows, body, arg.value, expected.clone(), becausePlain(argSpan.clone(), "the value to encode as JSON"));
+    valueTy = expected;
+  } else {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`stringify\` takes at most 1 type argument, and ${typeArgs.length} given`,
+      span,
+      "pass at most one type argument",
+    ));
+    eng.value(c, tree, names, flows, body, arg.value);
+    return tyError();
+  }
+  const seen = new Set<u32>();
+  if (valueTy.kind !== TypeKind.Error && !isJsonType(c, names, valueTy, false, seen)) {
+    const described = c.described(tree, valueTy);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`stringify\` cannot encode ${described}`,
+      argSpan,
+      "this type cannot be written as JSON",
+    ));
+    return tyError();
+  }
+  c.jsonCalls.set(id, { kind: JsonCallKind.Stringify, target: valueTy, error: tyVoid() });
+  return tyString();
+}

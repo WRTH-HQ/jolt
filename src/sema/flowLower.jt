@@ -1,0 +1,1579 @@
+import {
+  Argument,
+  BinaryOp,
+  CatchKind,
+  ExprId,
+  ExprKind,
+  FunctionBodyKind,
+  FunctionId,
+  ItemKind,
+  NO_ID,
+  PatternId,
+  PatternKind,
+  PostfixOp,
+  PropertyKind,
+  Range,
+  StmtId,
+  StmtKind,
+  Tree,
+  TypeKind,
+  UnaryOp,
+  VariableKind,
+  binaryOpFromU8,
+} from "../syntax/tree.jt";
+import { DefKind, Names, Together, VariableId } from "./names.jt";
+import { Path, pathReadBy, pathVariable } from "./path.jt";
+import {
+  Effect,
+  Flow,
+  FlowCall,
+  PassedArg,
+  Step,
+  Taker,
+  TakerKind,
+  ToTarget,
+  stepCalled,
+  stepChange,
+  stepNamed,
+  stepNamedResult,
+  stepPass,
+  stepRead,
+  stepRuns,
+  stepSet,
+  stepTake,
+  takerClosure,
+  takerPlace,
+  takerSimple,
+  takerTask,
+  toCallback,
+  toParameter,
+} from "./flowGraph.jt";
+
+type Breakable = {
+  hasContinue: boolean;
+  continuesAt: usize;
+  breaksTo: usize;
+};
+
+type ViewUse = {
+  variable: VariableId;
+  at: ExprId;
+};
+
+type NullTest = {
+  variable: VariableId;
+  whenNull: boolean;
+};
+
+class Lowering {
+  flow: Flow;
+  current: usize;
+  breakables: Breakable[];
+  callbacks: Set<VariableId>;
+  round: VariableId[];
+  views: ViewUse[];
+  depth: usize;
+
+  constructor(callbacks: Set<VariableId>) {
+    this.flow = new Flow();
+    this.current = 0;
+    this.breakables = [];
+    this.callbacks = callbacks;
+    this.round = [];
+    this.views = [];
+    this.depth = 0;
+  }
+
+  newBlock(): usize {
+    const id = this.flow.blocks.length as usize;
+    this.flow.blocks.push({ steps: [], next: [], runs: false });
+    return id;
+  }
+
+  step(s: Step): void {
+    this.flow.blocks[this.current].steps.push(s);
+  }
+
+  declared(variable: VariableId): void {
+    this.step(stepSet(variable, NO_ID));
+  }
+
+  goesTo(next: usize): void {
+    this.flow.blocks[this.current].next.push(next);
+  }
+
+  jump(target: usize): void {
+    this.goesTo(target);
+    this.current = this.newBlock();
+  }
+
+  nextBlock(): usize {
+    const nxt = this.newBlock();
+    this.goesTo(nxt);
+    this.current = nxt;
+    return nxt;
+  }
+
+  path(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: ExprId): Path? {
+    return pathReadBy(tree, names, methods, id);
+  }
+
+  viewed(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, callee: ExprId): Path? {
+    const eff = effects.get(callee);
+    if (eff === null || !eff.views) { return null; }
+    const ce = tree.expr(callee);
+    if (ce.kind !== ExprKind.Member) { return null; }
+    if (this.called(tree, names, methods, effects, callee) !== null) { return null; }
+    return this.path(tree, names, methods, effects, ce.a);
+  }
+
+  givesView(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, callee: ExprId): boolean {
+    const eff = effects.get(callee);
+    return eff !== null && eff.views;
+  }
+
+  viewsUsed(): void {
+    const list = this.views.clone();
+    while (this.views.length > 0) {
+      this.views.pop();
+    }
+    for (let i: usize = 0; i < (list.length as usize); i += 1) {
+      this.step(stepRead(pathVariable(list[i].variable), list[i].at));
+    }
+  }
+
+  stmt(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: StmtId): void {
+    this.viewsUsed();
+    this.statement(tree, names, methods, effects, id);
+    this.viewsUsed();
+  }
+
+  readArgs(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, r: Range): Argument[] {
+    const out: Argument[] = [];
+    for (let i: u32 = 0; i < r.len; i += 1) {
+      out.push(tree.extraArgs[(r.start + i) as usize].clone());
+    }
+    return out;
+  }
+
+  statement(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: StmtId): void {
+    const st = tree.stmt(id);
+    switch (st.kind) {
+      case StmtKind.Expr: {
+        if (tree.expr(st.a).kind === ExprKind.Assign) {
+          this.place(tree, names, methods, effects, st.a);
+        } else {
+          this.value(tree, names, methods, effects, st.a);
+        }
+        break;
+      }
+      case StmtKind.Block:
+      case StmtKind.Unsafe: {
+        for (let i: u32 = 0; i < st.b; i += 1) {
+          this.stmt(tree, names, methods, effects, tree.extraIds[(st.a + i) as usize]);
+        }
+        break;
+      }
+      case StmtKind.Item: {
+        const it = tree.itemNode(st.a);
+        if (it.kind !== ItemKind.Variable) { return; }
+        const isConst = it.flags === (VariableKind.Const as u8);
+        for (let i: u32 = 0; i < it.b; i += 1) {
+          const decl = tree.extraDeclarators[(it.a + i) as usize].clone();
+          if (decl.init === NO_ID) { continue; }
+          if (tree.pattern(decl.pattern).kind !== PatternKind.Name) {
+            this.destructured(tree, names, methods, effects, isConst, decl.pattern, decl.init);
+            continue;
+          }
+          const variable = names.binding(decl.pattern);
+          if (variable !== null && names.closure(variable) !== null) {
+            continue;
+          }
+          const initExpr = tree.expr(decl.init);
+          const made = initExpr.kind === ExprKind.Unary && initExpr.op === (UnaryOp.Mut as u8)
+            ? initExpr.a
+            : decl.init;
+          const madeExpr = tree.expr(made);
+          if (isConst && variable !== null && madeExpr.kind === ExprKind.Call) {
+            const callIdx = this.call(tree, names, methods, effects, madeExpr.a, this.readArgs(tree, names, methods, effects, { start: madeExpr.d, len: madeExpr.e }));
+            this.viewsUsed();
+            const vp = this.viewed(tree, names, methods, effects, madeExpr.a);
+            if (vp !== null) {
+              this.step(stepNamed(variable, vp, decl.init));
+            } else if (callIdx !== null) {
+              this.step(stepNamedResult(variable, callIdx, decl.init));
+            }
+            this.declared(variable);
+            continue;
+          }
+          const initEff = effects.get(decl.init);
+          const isView =
+            (initExpr.kind === ExprKind.Unary && initExpr.op === (UnaryOp.Mut as u8)) ||
+            (initEff !== null && initEff.views);
+          const p = this.path(tree, names, methods, effects, decl.init);
+          if (
+            isConst &&
+            variable !== null &&
+            p !== null &&
+            (p.fields.length > 0 || names.variable(p.root).isResult || isView)
+          ) {
+            this.place(tree, names, methods, effects, decl.init);
+            this.step(stepNamed(variable, p, decl.init));
+            this.declared(variable);
+            continue;
+          }
+          const into = variable !== null ? takerPlace(pathVariable(variable)) : takerSimple(TakerKind.Object);
+          this.taken(tree, names, methods, effects, decl.init, into);
+          if (variable !== null) {
+            this.declared(variable);
+            this.given(tree, names, methods, effects, decl.init);
+          }
+        }
+        break;
+      }
+      case StmtKind.If: {
+        this.value(tree, names, methods, effects, st.a);
+        const before = this.current;
+        const thenStart = this.nextBlock();
+        this.stmt(tree, names, methods, effects, st.b);
+        const afterThen = this.current;
+        this.current = before;
+        const otherwiseStart = this.nextBlock();
+        const nt = this.nullTest(tree, names, methods, effects, st.a);
+        if (nt !== null) {
+          const startBlk = nt.whenNull ? thenStart : otherwiseStart;
+          this.flow.nullIn.push({ block: startBlk, variable: nt.variable });
+        }
+        if (st.c !== NO_ID) {
+          this.stmt(tree, names, methods, effects, st.c);
+        }
+        const after = this.nextBlock();
+        this.flow.blocks[afterThen].next.push(after);
+        break;
+      }
+      case StmtKind.While: {
+        const head = this.nextBlock();
+        this.value(tree, names, methods, effects, st.a);
+        const after = this.newBlock();
+        this.goesTo(after);
+        this.nextBlock();
+        this.breakables.push({ hasContinue: true, continuesAt: head, breaksTo: after });
+        this.stmt(tree, names, methods, effects, st.b);
+        this.breakables.pop();
+        this.goesTo(head);
+        this.current = after;
+        break;
+      }
+      case StmtKind.DoWhile: {
+        const start = this.nextBlock();
+        const check = this.newBlock();
+        const after = this.newBlock();
+        this.breakables.push({ hasContinue: true, continuesAt: check, breaksTo: after });
+        this.stmt(tree, names, methods, effects, st.a);
+        this.breakables.pop();
+        this.goesTo(check);
+        this.current = check;
+        this.value(tree, names, methods, effects, st.b);
+        this.goesTo(start);
+        this.goesTo(after);
+        this.current = after;
+        break;
+      }
+      case StmtKind.For: {
+        if (st.a !== NO_ID) {
+          this.stmt(tree, names, methods, effects, st.a);
+        }
+        const head = this.nextBlock();
+        if (st.b !== NO_ID) {
+          this.value(tree, names, methods, effects, st.b);
+        }
+        const turnEnd = this.newBlock();
+        const after = this.newBlock();
+        if (st.b !== NO_ID) {
+          this.goesTo(after);
+        }
+        this.nextBlock();
+        this.breakables.push({ hasContinue: true, continuesAt: turnEnd, breaksTo: after });
+        this.stmt(tree, names, methods, effects, st.d);
+        this.breakables.pop();
+        this.goesTo(turnEnd);
+        this.current = turnEnd;
+        if (st.c !== NO_ID) {
+          const prevRound = this.round.clone();
+          this.round = st.a !== NO_ID ? this.declaredBy(tree, names, methods, effects, st.a) : [];
+          this.value(tree, names, methods, effects, st.c);
+          this.round = prevRound;
+        }
+        this.goesTo(head);
+        this.current = after;
+        break;
+      }
+      case StmtKind.Switch: {
+        this.value(tree, names, methods, effects, st.a);
+        const matchedHas: boolean[] = [];
+        const matchedBlk: usize[] = [];
+        let allHaveTest = true;
+        for (let i: u32 = 0; i < st.c; i += 1) {
+          const c = tree.extraCases[(st.b + i) as usize].clone();
+          if (c.test !== NO_ID) {
+            this.value(tree, names, methods, effects, c.test);
+            const m = this.current;
+            this.nextBlock();
+            matchedHas.push(true);
+            matchedBlk.push(m);
+          } else {
+            allHaveTest = false;
+            matchedHas.push(false);
+            matchedBlk.push(0);
+          }
+        }
+        const unmatched = this.current;
+        const after = this.newBlock();
+        if (allHaveTest) {
+          this.goesTo(after);
+          this.flow.unmatched.push({ subject: st.a, unmatched, after });
+        }
+        let hasAbove = false;
+        let above: usize = 0;
+        for (let i: u32 = 0; i < st.c; i += 1) {
+          const c = tree.extraCases[(st.b + i) as usize].clone();
+          const bodyBlk = this.newBlock();
+          const from = matchedHas[i as usize] ? matchedBlk[i as usize] : unmatched;
+          this.flow.blocks[from].next.push(bodyBlk);
+          if (hasAbove) {
+            this.flow.blocks[above].next.push(bodyBlk);
+          }
+          this.current = bodyBlk;
+          this.breakables.push({ hasContinue: false, continuesAt: 0, breaksTo: after });
+          for (let j: u32 = 0; j < c.body.len; j += 1) {
+            this.stmt(tree, names, methods, effects, tree.extraIds[(c.body.start + j) as usize]);
+          }
+          this.breakables.pop();
+          hasAbove = true;
+          above = this.current;
+        }
+        if (hasAbove) {
+          this.flow.blocks[above].next.push(after);
+        }
+        this.current = after;
+        break;
+      }
+      case StmtKind.Return: {
+        if (st.a !== NO_ID) {
+          const passed = names.functionPassed(tree, st.a);
+          if (passed !== null) {
+            this.kept(tree, names, methods, effects, passed, st.a);
+          } else {
+            this.returned(tree, names, methods, effects, st.a);
+          }
+        }
+        this.current = this.newBlock();
+        break;
+      }
+      case StmtKind.Break: {
+        if (this.breakables.length > 0) {
+          const target = this.breakables[(this.breakables.length as usize) - 1].breaksTo;
+          this.jump(target);
+        }
+        break;
+      }
+      case StmtKind.Continue: {
+        let i = this.breakables.length as usize;
+        while (i > 0) {
+          i -= 1;
+          if (this.breakables[i].hasContinue) {
+            this.jump(this.breakables[i].continuesAt);
+            break;
+          }
+        }
+        break;
+      }
+      case StmtKind.ForOf: {
+        const isAwait = (st.flags & 2) !== 0;
+        const isConst = (st.flags & 1) === 0;
+        const pat = tree.pattern(st.a);
+        let isSimplePair = false;
+        if (pat.kind === PatternKind.Array && pat.c === NO_ID && pat.b === 2) {
+          const e0 = tree.extraArrPatElems[pat.a as usize].clone();
+          const e1 = tree.extraArrPatElems[(pat.a + 1) as usize].clone();
+          if (
+            e0.present &&
+            e1.present &&
+            e0.defaultExpr === NO_ID &&
+            e1.defaultExpr === NO_ID &&
+            tree.pattern(e0.pattern).kind === PatternKind.Name &&
+            tree.pattern(e1.pattern).kind === PatternKind.Name
+          ) {
+            isSimplePair = true;
+          }
+        }
+        const isPlainName = pat.kind === PatternKind.Name;
+        const borrowed = isAwait ? null : this.path(tree, names, methods, effects, st.b);
+        if (borrowed !== null) {
+          this.place(tree, names, methods, effects, st.b);
+        } else {
+          this.value(tree, names, methods, effects, st.b);
+        }
+        this.viewsUsed();
+        const head = this.nextBlock();
+        const turnEnd = this.newBlock();
+        const after = this.newBlock();
+        this.goesTo(after);
+        this.nextBlock();
+        let hasElement = false;
+        let elemPath = pathVariable(0);
+        if (borrowed !== null) {
+          hasElement = true;
+          elemPath = { root: borrowed.root, fields: borrowed.fields.clone() };
+          elemPath.fields.push(tree.elementSymbol());
+        }
+        const iterEff = effects.get(st.b);
+        if (iterEff !== null && iterEff.hasPicked) {
+          const pickedTest = iterEff.pickedTest;
+          this.picks(tree, names, methods, effects, pickedTest, st.b, hasElement, elemPath.clone());
+        }
+        const variables: VariableId[] = [];
+        if (isPlainName || isSimplePair) {
+          if (pat.kind === PatternKind.Array) {
+            for (let i: u32 = 0; i < pat.b; i += 1) {
+              const el = tree.extraArrPatElems[(pat.a + i) as usize].clone();
+              if (el.present) {
+                const b = names.binding(el.pattern);
+                if (b !== null) { variables.push(b); }
+              }
+            }
+          } else {
+            const b = names.binding(st.a);
+            if (b !== null) { variables.push(b); }
+          }
+          const keySym = tree.keySymbol();
+          const valSym = tree.valueSymbol();
+          for (let i: usize = 0; i < (variables.length as usize); i += 1) {
+            const v = variables[i];
+            if (isConst) {
+              if (borrowed !== null && variables.length === 2) {
+                const p: Path = { root: borrowed.root, fields: borrowed.fields.clone() };
+                p.fields.push(i === 0 ? keySym : valSym);
+                this.step(stepNamed(v, p, st.b));
+              } else if (hasElement) {
+                this.step(stepNamed(v, elemPath.clone(), st.b));
+              }
+            }
+            this.declared(v);
+          }
+        } else {
+          const useBase = isConst && !this.patternHasRest(tree, names, methods, effects, st.a) && hasElement;
+          this.bindPatternFlow(tree, names, methods, effects, st.a, useBase, elemPath.clone(), st.b, variables);
+        }
+        this.breakables.push({ hasContinue: true, continuesAt: turnEnd, breaksTo: after });
+        this.stmt(tree, names, methods, effects, st.c);
+        this.breakables.pop();
+        this.goesTo(turnEnd);
+        this.current = turnEnd;
+        if (hasElement) {
+          for (let i: usize = 0; i < (variables.length as usize); i += 1) {
+            this.step(stepRead(pathVariable(variables[i]), st.b));
+          }
+        }
+        this.goesTo(head);
+        this.current = after;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  destructured(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, isConst: boolean, patId: PatternId, init: ExprId): void {
+    const eff = effects.get(init);
+    const bound: VariableId[] = [];
+    if (eff !== null && eff.takes) {
+      this.taken(tree, names, methods, effects, init, takerSimple(TakerKind.Object));
+      this.bindPatternFlow(tree, names, methods, effects, patId, false, pathVariable(0), init, bound);
+      return;
+    }
+    if (isConst && !this.patternHasRest(tree, names, methods, effects, patId)) {
+      const base = this.path(tree, names, methods, effects, init);
+      if (base !== null) {
+        this.place(tree, names, methods, effects, init);
+        this.bindPatternFlow(tree, names, methods, effects, patId, true, base, init, bound);
+        return;
+      }
+    }
+    this.value(tree, names, methods, effects, init);
+    this.bindPatternFlow(tree, names, methods, effects, patId, false, pathVariable(0), init, bound);
+  }
+
+  patternHasRest(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, patId: PatternId): boolean {
+    const pat = tree.pattern(patId);
+    if (pat.kind === PatternKind.Object) {
+      if (pat.c !== NO_ID) { return true; }
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const f = tree.extraObjPatFields[(pat.a + i) as usize].clone();
+        if (f.value !== NO_ID && this.patternHasRest(tree, names, methods, effects, f.value)) { return true; }
+      }
+      return false;
+    }
+    if (pat.kind === PatternKind.Array) {
+      if (pat.c !== NO_ID) { return true; }
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const el = tree.extraArrPatElems[(pat.a + i) as usize].clone();
+        if (el.present && this.patternHasRest(tree, names, methods, effects, el.pattern)) { return true; }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  bindPatternFlow(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, 
+    patId: PatternId,
+    hasBase: boolean,
+    base: Path,
+    at: ExprId,
+    bound: VariableId[],
+  ): void {
+    const pat = tree.pattern(patId);
+    if (pat.kind === PatternKind.Name) {
+      const name = names.binding(patId);
+      if (name !== null) {
+        if (hasBase) {
+          this.step(stepNamed(name, base, at));
+        }
+        this.declared(name);
+        bound.push(name);
+      }
+    } else if (pat.kind === PatternKind.Object) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const f = tree.extraObjPatFields[(pat.a + i) as usize].clone();
+        let nextHas = false;
+        let nextBase = pathVariable(0);
+        if (f.defaultExpr !== NO_ID) {
+          this.taken(tree, names, methods, effects, f.defaultExpr, takerSimple(TakerKind.Object));
+        } else if (hasBase) {
+          nextHas = true;
+          nextBase = { root: base.root, fields: base.fields.clone() };
+          nextBase.fields.push(f.key.symbol);
+        }
+        if (f.value !== NO_ID) {
+          this.bindPatternFlow(tree, names, methods, effects, f.value, nextHas, nextBase, at, bound);
+        } else {
+          const name = names.nameBinding(patId, f.key);
+          if (name !== null) {
+            if (nextHas) {
+              this.step(stepNamed(name, nextBase, at));
+            }
+            this.declared(name);
+            bound.push(name);
+          }
+        }
+      }
+      if (pat.c !== NO_ID) {
+        const rn = tree.extraNames[pat.c as usize].clone();
+        const name = names.nameBinding(patId, rn);
+        if (name !== null) {
+          this.declared(name);
+          bound.push(name);
+        }
+      }
+    } else if (pat.kind === PatternKind.Array) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const el = tree.extraArrPatElems[(pat.a + i) as usize].clone();
+        if (!el.present) { continue; }
+        let nextHas = false;
+        let nextBase = pathVariable(0);
+        if (el.defaultExpr !== NO_ID) {
+          this.taken(tree, names, methods, effects, el.defaultExpr, takerSimple(TakerKind.Object));
+        } else if (hasBase) {
+          nextHas = true;
+          nextBase = { root: base.root, fields: base.fields.clone() };
+          nextBase.fields.push(tree.elementSymbol());
+        }
+        this.bindPatternFlow(tree, names, methods, effects, el.pattern, nextHas, nextBase, at, bound);
+      }
+      if (pat.c !== NO_ID) {
+        this.bindPatternFlow(tree, names, methods, effects, pat.c, false, pathVariable(0), at, bound);
+      }
+    }
+  }
+
+  nullTest(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, condition: ExprId): NullTest? {
+    const e = tree.expr(condition);
+    if (e.kind !== ExprKind.Binary) { return null; }
+    const op = binaryOpFromU8(e.op);
+    let whenNull = false;
+    if (op === BinaryOp.Equal) {
+      whenNull = true;
+    } else if (op === BinaryOp.NotEqual) {
+      whenNull = false;
+    } else {
+      return null;
+    }
+    let tested = NO_ID;
+    if (tree.expr(e.b).kind === ExprKind.Null) {
+      tested = e.a;
+    } else if (tree.expr(e.a).kind === ExprKind.Null) {
+      tested = e.b;
+    } else {
+      return null;
+    }
+    const p = this.path(tree, names, methods, effects, tested);
+    if (p !== null && p.fields.length === 0) {
+      return { variable: p.root, whenNull };
+    }
+    return null;
+  }
+
+  given(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, value: ExprId): void {
+    if (tree.expr(value).kind === ExprKind.Null) {
+      const stepIdx = (this.flow.blocks[this.current].steps.length as usize) - 1;
+      this.flow.givenNull.push({ block: this.current, step: stepIdx });
+    }
+  }
+
+  declaredBy(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, stmtId: StmtId): VariableId[] {
+    const st = tree.stmt(stmtId);
+    if (st.kind !== StmtKind.Item) { return []; }
+    const it = tree.itemNode(st.a);
+    if (it.kind !== ItemKind.Variable) { return []; }
+    const out: VariableId[] = [];
+    for (let i: u32 = 0; i < it.b; i += 1) {
+      const b = names.binding(tree.extraDeclarators[(it.a + i) as usize].pattern);
+      if (b !== null) { out.push(b); }
+    }
+    return out;
+  }
+
+  value(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: ExprId): void {
+    this.depth += 1;
+    this.part(tree, names, methods, effects, id);
+    this.depth -= 1;
+    if (this.depth === 0) {
+      this.viewsUsed();
+    }
+  }
+
+  part(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: ExprId): void {
+    const e = tree.expr(id);
+    if (e.kind === ExprKind.Member) {
+      const getter = methods.get(id);
+      if (getter !== null) {
+        this.callOf(tree, names, methods, effects, id, true, getter, []);
+        return;
+      }
+    }
+    const p = this.path(tree, names, methods, effects, id);
+    if (p !== null) {
+      this.place(tree, names, methods, effects, id);
+      this.step(stepRead(p, id));
+      return;
+    }
+    switch (e.kind) {
+      case ExprKind.Template: {
+        for (let i: u32 = 0; i < e.d; i += 1) {
+          this.value(tree, names, methods, effects, tree.extraIds[(e.c + i) as usize]);
+        }
+        break;
+      }
+      case ExprKind.Object: {
+        for (let i: u32 = 0; i < e.b; i += 1) {
+          const prop = tree.extraProps[(e.a + i) as usize].clone();
+          if (prop.kind === PropertyKind.Field || prop.kind === PropertyKind.Shorthand) {
+            this.taken(tree, names, methods, effects, prop.value, takerSimple(TakerKind.Object));
+          } else if (prop.kind === PropertyKind.Spread) {
+            const eff = effects.get(prop.value);
+            if (eff !== null && eff.takes) {
+              this.taken(tree, names, methods, effects, prop.value, takerSimple(TakerKind.Object));
+            } else {
+              this.value(tree, names, methods, effects, prop.value);
+            }
+          }
+        }
+        break;
+      }
+      case ExprKind.Array: {
+        for (let i: u32 = 0; i < e.b; i += 1) {
+          const el = tree.extraArgs[(e.a + i) as usize].clone();
+          const eff = effects.get(el.value);
+          if (eff !== null && eff.takes) {
+            this.taken(tree, names, methods, effects, el.value, takerSimple(TakerKind.Array));
+          } else if (el.spread) {
+            this.value(tree, names, methods, effects, el.value);
+          } else {
+            this.taken(tree, names, methods, effects, el.value, takerSimple(TakerKind.Array));
+          }
+        }
+        break;
+      }
+      case ExprKind.Unary: {
+        if (e.op === (UnaryOp.Increment as u8) || e.op === (UnaryOp.Decrement as u8)) {
+          this.assigned(tree, names, methods, effects, e.a, NO_ID, false);
+        } else if (e.op === (UnaryOp.Await as u8)) {
+          const calls: usize[] = [];
+          this.awaited(tree, names, methods, effects, e.a, calls);
+          if (calls.length > 1) {
+            this.flow.together.push(calls);
+          }
+        } else if (e.op === (UnaryOp.Try as u8)) {
+          this.taken(tree, names, methods, effects, e.a, takerSimple(TakerKind.Object));
+          const returns = this.newBlock();
+          this.goesTo(returns);
+          this.nextBlock();
+        } else {
+          this.value(tree, names, methods, effects, e.a);
+        }
+        break;
+      }
+      case ExprKind.Postfix: {
+        if (e.op === (PostfixOp.Increment as u8) || e.op === (PostfixOp.Decrement as u8)) {
+          this.assigned(tree, names, methods, effects, e.a, NO_ID, false);
+        } else {
+          this.value(tree, names, methods, effects, e.a);
+        }
+        break;
+      }
+      case ExprKind.Catch: {
+        this.value(tree, names, methods, effects, e.a);
+        this.handled(tree, names, methods, effects, id, e.op, e.b, false, takerSimple(TakerKind.Object));
+        break;
+      }
+      case ExprKind.Binary: {
+        const op = binaryOpFromU8(e.op);
+        if (op === BinaryOp.And || op === BinaryOp.Or || op === BinaryOp.NullishOr) {
+          this.value(tree, names, methods, effects, e.a);
+          const before = this.current;
+          this.nextBlock();
+          this.value(tree, names, methods, effects, e.b);
+          const after = this.nextBlock();
+          this.flow.blocks[before].next.push(after);
+        } else {
+          this.value(tree, names, methods, effects, e.a);
+          this.value(tree, names, methods, effects, e.b);
+        }
+        break;
+      }
+      case ExprKind.Assign:
+        this.place(tree, names, methods, effects, id);
+        break;
+      case ExprKind.Conditional: {
+        this.value(tree, names, methods, effects, e.a);
+        const before = this.current;
+        this.nextBlock();
+        this.value(tree, names, methods, effects, e.b);
+        const afterFirst = this.current;
+        this.current = before;
+        this.nextBlock();
+        this.value(tree, names, methods, effects, e.c);
+        const after = this.nextBlock();
+        this.flow.blocks[afterFirst].next.push(after);
+        break;
+      }
+      case ExprKind.As:
+      case ExprKind.Member:
+        this.value(tree, names, methods, effects, e.a);
+        break;
+      case ExprKind.Index: {
+        this.value(tree, names, methods, effects, e.a);
+        if (e.flags !== 0) {
+          const before = this.current;
+          this.nextBlock();
+          this.value(tree, names, methods, effects, e.b);
+          const after = this.nextBlock();
+          this.flow.blocks[before].next.push(after);
+        } else {
+          this.value(tree, names, methods, effects, e.b);
+        }
+        break;
+      }
+      case ExprKind.Call: {
+        const args = this.readArgs(tree, names, methods, effects, { start: e.d, len: e.e });
+        if (e.flags !== 0) {
+          this.value(tree, names, methods, effects, e.a);
+          const before = this.current;
+          this.nextBlock();
+          this.call(tree, names, methods, effects, e.a, args);
+          const after = this.nextBlock();
+          this.flow.blocks[before].next.push(after);
+        } else {
+          const ce = tree.expr(e.a);
+          if (ce.kind === ExprKind.Member && ce.flags !== 0) {
+            this.value(tree, names, methods, effects, ce.a);
+            const before = this.current;
+            this.nextBlock();
+            this.call(tree, names, methods, effects, e.a, args);
+            const after = this.nextBlock();
+            this.flow.blocks[before].next.push(after);
+          } else {
+            this.call(tree, names, methods, effects, e.a, args);
+          }
+        }
+        break;
+      }
+      case ExprKind.New: {
+        const args = this.readArgs(tree, names, methods, effects, { start: e.d, len: e.e });
+        let hasCtor = false;
+        let ctor: FunctionId = 0;
+        const def = names.definition(e.a);
+        if (def !== null && def.kind === DefKind.Item) {
+          const c = names.constructorOf(tree, def.id);
+          if (c !== null) {
+            hasCtor = true;
+            ctor = c;
+          }
+        }
+        this.callOf(tree, names, methods, effects, e.a, hasCtor, ctor, args);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  handled(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, catchId: ExprId, kindByte: u8, target: u32, hasInto: boolean, into: Taker): void {
+    const before = this.current;
+    this.nextBlock();
+    if (kindByte === (CatchKind.Fallback as u8)) {
+      if (hasInto) {
+        this.taken(tree, names, methods, effects, target, into);
+      } else {
+        this.value(tree, names, methods, effects, target);
+      }
+    } else if (kindByte === (CatchKind.Block as u8)) {
+      const errVar = names.caughtVar(catchId);
+      if (errVar !== null) {
+        this.declared(errVar);
+      }
+      this.stmt(tree, names, methods, effects, target);
+    } else {
+      const passed: PassedArg[] = [];
+      this.uses(tree, names, methods, effects, target, catchId, passed);
+      for (let i: usize = 0; i < (passed.length as usize); i += 1) {
+        this.step(stepCalled(passed[i].path.clone(), passed[i].at, passed[i].to.clone()));
+      }
+      this.flow.calls.push({
+        callee: catchId,
+        hasFn: true,
+        fnId: target,
+        passed,
+        functions: [],
+        passesOn: false,
+        passesHeld: false,
+      });
+    }
+    const after = this.nextBlock();
+    this.flow.blocks[before].next.push(after);
+  }
+
+  returned(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, value: ExprId): void {
+    const e = tree.expr(value);
+    if (e.kind === ExprKind.Call) {
+      const lib = names.libraryCalled(tree, e.a);
+      if (lib !== null && (lib === "Ok" || lib === "Err")) {
+        for (let i: u32 = 0; i < e.e; i += 1) {
+          this.taken(tree, names, methods, effects, tree.extraArgs[(e.d + i) as usize].value, takerSimple(TakerKind.Result));
+        }
+        return;
+      }
+    }
+    this.taken(tree, names, methods, effects, value, takerSimple(TakerKind.Return));
+  }
+
+  taken(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: ExprId, into: Taker): void {
+    const fnId = names.functionPassed(tree, id);
+    if (fnId !== null) {
+      this.kept(tree, names, methods, effects, fnId, id);
+      return;
+    }
+    const p = this.path(tree, names, methods, effects, id);
+    if (p !== null) {
+      this.place(tree, names, methods, effects, id);
+      this.step(stepTake(p, id, into));
+      return;
+    }
+    const e = tree.expr(id);
+    if (e.kind === ExprKind.Conditional) {
+      this.value(tree, names, methods, effects, e.a);
+      const before = this.current;
+      this.nextBlock();
+      this.taken(tree, names, methods, effects, e.b, into.clone());
+      const afterFirst = this.current;
+      this.current = before;
+      this.nextBlock();
+      this.taken(tree, names, methods, effects, e.c, into);
+      const after = this.nextBlock();
+      this.flow.blocks[afterFirst].next.push(after);
+      return;
+    }
+    if (e.kind === ExprKind.Binary && binaryOpFromU8(e.op) === BinaryOp.NullishOr) {
+      const lp = this.path(tree, names, methods, effects, e.a);
+      if (lp === null) {
+        this.taken(tree, names, methods, effects, e.a, into.clone());
+        const before = this.current;
+        this.nextBlock();
+        this.taken(tree, names, methods, effects, e.b, into);
+        const after = this.nextBlock();
+        this.flow.blocks[before].next.push(after);
+        return;
+      }
+      this.value(tree, names, methods, effects, e.a);
+      const before = this.current;
+      this.nextBlock();
+      this.step(stepTake(lp, e.a, into.clone()));
+      const afterFirst = this.current;
+      this.current = before;
+      this.nextBlock();
+      this.taken(tree, names, methods, effects, e.b, into);
+      const after = this.nextBlock();
+      this.flow.blocks[afterFirst].next.push(after);
+      return;
+    }
+    if (e.kind === ExprKind.Catch) {
+      this.value(tree, names, methods, effects, e.a);
+      this.handled(tree, names, methods, effects, id, e.op, e.b, true, into);
+      return;
+    }
+    this.value(tree, names, methods, effects, id);
+  }
+
+  place(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: ExprId): void {
+    const e = tree.expr(id);
+    if (
+      e.kind === ExprKind.Postfix ||
+      e.kind === ExprKind.Member ||
+      (e.kind === ExprKind.Unary && e.op === (UnaryOp.Mut as u8))
+    ) {
+      this.place(tree, names, methods, effects, e.a);
+      return;
+    }
+    if (e.kind === ExprKind.Index) {
+      this.place(tree, names, methods, effects, e.a);
+      this.value(tree, names, methods, effects, e.b);
+      return;
+    }
+    if (e.kind === ExprKind.Call) {
+      const callIdx = this.call(tree, names, methods, effects, e.a, this.readArgs(tree, names, methods, effects, { start: e.d, len: e.e }));
+      const name = names.result(id);
+      if (name !== null) {
+        const vp = this.viewed(tree, names, methods, effects, e.a);
+        if (vp !== null) {
+          this.step(stepNamed(name, vp, id));
+          this.views.push({ variable: name, at: id });
+        } else if (callIdx !== null) {
+          this.step(stepNamedResult(name, callIdx, id));
+          if (this.givesView(tree, names, methods, effects, e.a)) {
+            this.views.push({ variable: name, at: id });
+          }
+        }
+        this.declared(name);
+      }
+      return;
+    }
+    if (e.kind === ExprKind.Assign) {
+      if (e.flags === 0) {
+        this.assigned(tree, names, methods, effects, e.a, e.b, false);
+      } else {
+        const op = binaryOpFromU8(e.op);
+        if (op === BinaryOp.NullishOr || op === BinaryOp.And || op === BinaryOp.Or) {
+          this.value(tree, names, methods, effects, e.a);
+          const before = this.current;
+          this.nextBlock();
+          this.assigned(tree, names, methods, effects, e.a, e.b, true);
+          const after = this.nextBlock();
+          this.flow.blocks[before].next.push(after);
+        } else {
+          this.value(tree, names, methods, effects, e.a);
+          this.value(tree, names, methods, effects, e.b);
+          this.assigned(tree, names, methods, effects, e.a, NO_ID, true);
+        }
+      }
+    }
+  }
+
+  assigned(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, target: ExprId, value: ExprId, found: boolean): void {
+    const setter = methods.get(target);
+    if (setter !== null && value !== NO_ID) {
+      this.callOf(tree, names, methods, effects, target, true, setter, [{ spread: false, value }]);
+      return;
+    }
+    const p = this.path(tree, names, methods, effects, target);
+    if (p !== null && !found) {
+      this.place(tree, names, methods, effects, target);
+    }
+    if (value !== NO_ID) {
+      const into = p !== null ? takerPlace(p.clone()) : takerSimple(TakerKind.Object);
+      this.taken(tree, names, methods, effects, value, into);
+    }
+    if (p !== null) {
+      if (p.fields.length === 0) {
+        for (let i: usize = 0; i < (this.round.length as usize); i += 1) {
+          if (this.round[i] === p.root) {
+            this.flow.nextRound.push(target);
+            break;
+          }
+        }
+        this.step(stepSet(p.root, target));
+        if (value !== NO_ID) {
+          this.given(tree, names, methods, effects, value);
+        }
+      } else {
+        this.step(stepChange(p, target));
+      }
+    } else if (!found) {
+      const te = tree.expr(target);
+      if (te.kind === ExprKind.Member) {
+        this.value(tree, names, methods, effects, te.a);
+      }
+    }
+  }
+
+  awaited(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, operand: ExprId, calls: usize[]): void {
+    const e = tree.expr(operand);
+    if (e.kind !== ExprKind.Call) {
+      this.taken(tree, names, methods, effects, operand, takerSimple(TakerKind.Await));
+      return;
+    }
+    const argsRange: Range = { start: e.d, len: e.e };
+    const wt = names.waitedTogether(tree, e.a, argsRange.clone());
+    if (wt !== null) {
+      if (wt.together === Together.Timeout) {
+        this.value(tree, names, methods, effects, tree.extraArgs[e.d as usize].value);
+      }
+      for (let i: usize = 0; i < (wt.args.length as usize); i += 1) {
+        this.awaited(tree, names, methods, effects, wt.args[i].value, calls);
+      }
+      return;
+    }
+    const args = this.readArgs(tree, names, methods, effects, argsRange.clone());
+    if (names.waitsTogether(tree, e.a) !== null) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        this.taken(tree, names, methods, effects, args[i].value, takerSimple(TakerKind.Await));
+      }
+      return;
+    }
+    if (effects.get(e.a) !== null) {
+      this.call(tree, names, methods, effects, e.a, args);
+      return;
+    }
+    const isSpawn = names.isSpawn(tree, e.a);
+    const isIsolate = names.isIsolate(tree, e.a);
+    const sp = names.spawned(tree, e.a, argsRange);
+    let callIdx: usize? = null;
+    if (sp !== null) {
+      callIdx = this.callOf(tree, names, methods, effects, args[0].value, true, sp, []);
+    } else if (isIsolate && args.length === 1) {
+      const fnPassed = names.functionPassed(tree, args[0].value);
+      if (fnPassed !== null) {
+        this.flow.isolated.push({ expr: args[0].value, fnId: fnPassed });
+        callIdx = this.callOf(tree, names, methods, effects, args[0].value, true, fnPassed, []);
+      } else {
+        callIdx = this.lendingCall(tree, names, methods, effects, args[0].value, []);
+      }
+    } else if (isSpawn && args.length === 1) {
+      callIdx = this.lendingCall(tree, names, methods, effects, args[0].value, []);
+    } else {
+      callIdx = this.lendingCall(tree, names, methods, effects, e.a, args);
+    }
+    if (callIdx !== null) {
+      calls.push(callIdx);
+    }
+  }
+
+  call(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, callee: ExprId, args: Argument[]): usize? {
+    const started = callee;
+    if (args.length === 1 && names.isSpawn(tree, callee)) {
+      const sp = names.functionPassed(tree, args[0].value);
+      if (sp !== null) {
+        const at = args[0].value;
+        const caps = names.captures(sp);
+        for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+          this.step(stepTake(pathVariable(caps[i]), at, takerTask(started)));
+        }
+        this.flow.started.push({ expr: at, fnId: sp });
+        return null;
+      }
+    }
+    if (args.length === 1 && names.isIsolate(tree, callee)) {
+      const at = args[0].value;
+      const fnPassed = names.functionPassed(tree, at);
+      if (fnPassed !== null) {
+        this.flow.isolated.push({ expr: at, fnId: fnPassed });
+        if (tree.fnNode(fnPassed).isAsync) {
+          const caps = names.captures(fnPassed);
+          for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+            this.step(stepTake(pathVariable(caps[i]), at, takerTask(started)));
+          }
+          this.flow.started.push({ expr: at, fnId: fnPassed });
+          return null;
+        }
+        return this.callOf(tree, names, methods, effects, at, true, fnPassed, []);
+      }
+      return this.lendingCall(tree, names, methods, effects, at, []);
+    }
+    if (names.lendsThroughMap(callee)) {
+      const c = this.lendingCall(tree, names, methods, effects, callee, args);
+      if (c !== null) {
+        this.flow.lentByMap.push(c);
+      }
+      return c;
+    }
+    if (args.length === 2 && names.isTimeout(callee)) {
+      this.value(tree, names, methods, effects, args[0].value);
+      this.taken(tree, names, methods, effects, args[1].value, takerTask(started));
+      return null;
+    }
+    if (names.waitsTogether(tree, callee) !== null) {
+      if (args.length === 1 && !args[0].spread) {
+        const arr = tree.expr(args[0].value);
+        if (arr.kind === ExprKind.Array) {
+          for (let i: u32 = 0; i < arr.b; i += 1) {
+            this.taken(tree, names, methods, effects, tree.extraArgs[(arr.a + i) as usize].value, takerTask(started));
+          }
+          return null;
+        }
+      }
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        this.taken(tree, names, methods, effects, args[i].value, takerTask(started));
+      }
+      return null;
+    }
+    const lib = names.libraryCalled(tree, callee);
+    if (lib !== null && (lib === "Ok" || lib === "Err")) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        this.taken(tree, names, methods, effects, args[i].value, takerSimple(TakerKind.Object));
+      }
+      return null;
+    }
+    if ((lib !== null && lib === "panic") || names.exitsProgram(callee)) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        this.value(tree, names, methods, effects, args[i].value);
+      }
+      this.current = this.newBlock();
+      return null;
+    }
+    const effOpt = effects.get(callee);
+    const calleeExpr = tree.expr(callee);
+    if (effOpt !== null && this.called(tree, names, methods, effects, callee) === null && calleeExpr.kind === ExprKind.Member) {
+      const eff = effOpt.clone();
+      if (eff.runsMany && args.length === 2) {
+        const fnPassed = names.functionPassed(tree, args[1].value);
+        if (fnPassed !== null) {
+          this.value(tree, names, methods, effects, calleeExpr.a);
+          this.value(tree, names, methods, effects, args[0].value);
+          const head = this.nextBlock();
+          const after = this.newBlock();
+          this.goesTo(after);
+          this.nextBlock();
+          const c = this.callOf(tree, names, methods, effects, args[1].value, true, fnPassed, []);
+          this.goesTo(head);
+          this.current = after;
+          return c;
+        }
+      }
+      if (eff.runs && args.length === 1) {
+        const fnPassed = names.functionPassed(tree, args[0].value);
+        if (fnPassed !== null) {
+          this.value(tree, names, methods, effects, calleeExpr.a);
+          return this.callOf(tree, names, methods, effects, args[0].value, true, fnPassed, []);
+        }
+      }
+      if (eff.takes) {
+        this.taken(tree, names, methods, effects, calleeExpr.a, takerSimple(TakerKind.Array));
+        for (let i: usize = 0; i < (args.length as usize); i += 1) {
+          this.taken(tree, names, methods, effects, args[i].value, takerSimple(TakerKind.Array));
+        }
+        return null;
+      }
+      let hasElements = false;
+      let elemPath = pathVariable(0);
+      const objPath = this.path(tree, names, methods, effects, calleeExpr.a);
+      if (objPath !== null) {
+        hasElements = true;
+        elemPath = objPath;
+        if (!eff.replaces) {
+          elemPath.fields.push(tree.elementSymbol());
+        }
+        this.place(tree, names, methods, effects, calleeExpr.a);
+      } else {
+        this.value(tree, names, methods, effects, calleeExpr.a);
+      }
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        const arg = args[i].clone();
+        if (arg.spread) {
+          const ae = effects.get(arg.value);
+          if (ae !== null && ae.takes) {
+            this.taken(tree, names, methods, effects, arg.value, takerSimple(TakerKind.Array));
+          } else {
+            this.value(tree, names, methods, effects, arg.value);
+          }
+          continue;
+        }
+        if (eff.keeps) {
+          if (hasElements) {
+            this.taken(tree, names, methods, effects, arg.value, takerPlace(elemPath.clone()));
+          } else {
+            this.taken(tree, names, methods, effects, arg.value, takerSimple(TakerKind.Object));
+          }
+        } else {
+          this.value(tree, names, methods, effects, arg.value);
+        }
+      }
+      if (eff.changes && hasElements) {
+        this.step(stepChange(elemPath, callee));
+      }
+      return null;
+    }
+    if (args.length === 1 && names.isSpawn(tree, callee)) {
+      this.taken(tree, names, methods, effects, args[0].value, takerTask(started));
+      return null;
+    }
+    const calledFn = this.called(tree, names, methods, effects, callee);
+    if (calledFn === null || !tree.fnNode(calledFn).isAsync) {
+      return this.lendingCall(tree, names, methods, effects, callee, args);
+    }
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      this.taken(tree, names, methods, effects, args[i].value, takerTask(started));
+    }
+    const caps = names.captures(calledFn);
+    if (caps.length > 0) {
+      for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+        this.step(stepTake(pathVariable(caps[i]), callee, takerTask(started)));
+      }
+      this.flow.started.push({ expr: callee, fnId: calledFn });
+    }
+    return null;
+  }
+
+  lendingCall(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, callee: ExprId, args: Argument[]): usize? {
+    const f = this.called(tree, names, methods, effects, callee);
+    if (f !== null) {
+      return this.callOf(tree, names, methods, effects, callee, true, f, args);
+    }
+    return this.callOf(tree, names, methods, effects, callee, false, 0, args);
+  }
+
+  called(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, callee: ExprId): FunctionId? {
+    const m = methods.get(callee);
+    if (m !== null) { return m; }
+    return names.functionCalled(callee);
+  }
+
+  callOf(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, callee: ExprId, hasFn: boolean, fnId: FunctionId, rawArgs: Argument[]): usize? {
+    const effOpt = effects.get(callee);
+    let hasPicked = false;
+    let pickedFrom: ExprId = NO_ID;
+    let args = rawArgs.clone();
+    if (effOpt !== null && effOpt.hasPicked) {
+      hasPicked = true;
+      pickedFrom = effOpt.pickedFrom;
+      const nextArgs: Argument[] = [{ spread: false, value: effOpt.pickedTest }];
+      for (let i: usize = 0; i < (rawArgs.length as usize); i += 1) {
+        nextArgs.push(rawArgs[i].clone());
+      }
+      args = nextArgs;
+    }
+    const ce = tree.expr(callee);
+    let hasRecv = false;
+    let recvObj: ExprId = NO_ID;
+    let recvTo = toParameter(0, 0);
+    if (ce.kind === ExprKind.Member && hasFn) {
+      const rp = names.receiverParameter(tree, fnId);
+      if (rp !== null) {
+        hasRecv = true;
+        recvObj = hasPicked ? pickedFrom : ce.a;
+        recvTo = toParameter(fnId, rp.index);
+      }
+    }
+    if (ce.kind === ExprKind.Member && !hasRecv) {
+      this.value(tree, names, methods, effects, ce.a);
+    } else if (ce.kind === ExprKind.Call) {
+      this.place(tree, names, methods, effects, callee);
+    }
+    const held = this.held(tree, names, methods, effects, callee);
+    if (!hasFn && held === null) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        this.value(tree, names, methods, effects, args[i].value);
+      }
+      return null;
+    }
+    const callRec: FlowCall = {
+      callee,
+      hasFn,
+      fnId,
+      passed: [],
+      functions: [],
+      passesOn: false,
+      passesHeld: false,
+    };
+    if (hasRecv) {
+      this.pass(tree, names, methods, effects, recvObj, recvTo, callRec.passed);
+    }
+    let fixedCount = args.length as usize;
+    if (hasFn) {
+      const fn = tree.fnNode(fnId);
+      fixedCount = fn.params.len as usize;
+      if (fn.params.len > 0) {
+        const lastP = tree.extraParams[(fn.params.start + fn.params.len - 1) as usize].clone();
+        if (lastP.rest && fixedCount > 0) {
+          fixedCount -= 1;
+        }
+      }
+    }
+    let sawSpread = false;
+    for (let param: usize = 0; param < (args.length as usize); param += 1) {
+      const arg = args[param].clone();
+      if (arg.spread) {
+        sawSpread = true;
+        const ae = effects.get(arg.value);
+        if (ae !== null && ae.takes) {
+          this.taken(tree, names, methods, effects, arg.value, takerSimple(TakerKind.Array));
+        } else {
+          this.value(tree, names, methods, effects, arg.value);
+        }
+        continue;
+      }
+      if (sawSpread || param >= fixedCount) {
+        this.taken(tree, names, methods, effects, arg.value, takerSimple(TakerKind.Array));
+        continue;
+      }
+      const passedFn = names.functionPassed(tree, arg.value);
+      if (passedFn !== null) {
+        callRec.functions.push({ arg: arg.value, fnId: passedFn, param });
+        this.uses(tree, names, methods, effects, passedFn, arg.value, callRec.passed);
+        continue;
+      }
+      const cb = this.callback(tree, names, methods, effects, arg.value);
+      if (cb !== null) {
+        callRec.passesOn = true;
+        this.step(stepRuns(cb, arg.value, hasFn, fnId, param));
+      } else if (hasFn && this.takesFunction(tree, names, methods, effects, fnId, param)) {
+        callRec.passesHeld = true;
+      }
+      const to = hasFn ? toParameter(fnId, param) : toCallback(held ?? 0, param);
+      this.pass(tree, names, methods, effects, arg.value, to, callRec.passed);
+    }
+    if (hasFn) {
+      this.uses(tree, names, methods, effects, fnId, callee, callRec.passed);
+    } else if (held !== null) {
+      if (this.callbacks.has(held)) {
+        this.step(stepRuns(held, callee, false, NO_ID, 0));
+      }
+      this.step(stepChange(pathVariable(held), callee));
+    }
+    for (let i: usize = 0; i < (callRec.passed.length as usize); i += 1) {
+      this.step(stepCalled(callRec.passed[i].path.clone(), callRec.passed[i].at, callRec.passed[i].to.clone()));
+    }
+    this.flow.calls.push(callRec);
+    if (hasFn) {
+      return (this.flow.calls.length as usize) - 1;
+    }
+    return null;
+  }
+
+  picks(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, test: ExprId, at: ExprId, hasElement: boolean, element: Path): void {
+    const fnId = names.functionPassed(tree, test);
+    if (fnId === null) {
+      const cb = this.callback(tree, names, methods, effects, test);
+      if (cb !== null) {
+        this.step(stepRuns(cb, at, false, NO_ID, 0));
+      }
+      return;
+    }
+    const callRec: FlowCall = {
+      callee: at,
+      hasFn: true,
+      fnId,
+      passed: [],
+      functions: [],
+      passesOn: false,
+      passesHeld: false,
+    };
+    if (hasElement && tree.fnNode(fnId).params.len > 0) {
+      const to = toParameter(fnId, 0);
+      callRec.passed.push({ path: element.clone(), at, to: to.clone() });
+      this.step(stepPass(element, at, to));
+    }
+    this.uses(tree, names, methods, effects, fnId, at, callRec.passed);
+    for (let i: usize = 0; i < (callRec.passed.length as usize); i += 1) {
+      this.step(stepCalled(callRec.passed[i].path.clone(), callRec.passed[i].at, callRec.passed[i].to.clone()));
+    }
+    this.flow.calls.push(callRec);
+  }
+
+  callback(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: ExprId): VariableId? {
+    const h = this.held(tree, names, methods, effects, id);
+    if (h !== null && this.callbacks.has(h)) {
+      return h;
+    }
+    return null;
+  }
+
+  held(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: ExprId): VariableId? {
+    if (names.functionCalled(id) !== null) { return null; }
+    const p = this.path(tree, names, methods, effects, id);
+    if (p !== null && p.fields.length === 0) {
+      return p.root;
+    }
+    return null;
+  }
+
+  takesFunction(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, fnId: FunctionId, param: usize): boolean {
+    const fn = tree.fnNode(fnId);
+    if (param >= (fn.params.len as usize)) { return false; }
+    const p = tree.extraParams[(fn.params.start as usize) + param].clone();
+    return p.ty !== NO_ID && tree.ty(p.ty).kind === TypeKind.Function;
+  }
+
+  kept(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, fnId: FunctionId, at: ExprId): void {
+    const caps = names.captures(fnId);
+    for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+      this.step(stepTake(pathVariable(caps[i]), at, takerClosure(fnId)));
+    }
+    this.flow.kept.push({ expr: at, fnId });
+  }
+
+  uses(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, fnId: FunctionId, at: ExprId, passed: PassedArg[]): void {
+    const fn = tree.fnNode(fnId);
+    const hasRecv = names.receiverParameter(tree, fnId) !== null;
+    const base = (fn.params.len as usize) + (hasRecv ? 1 : 0);
+    const caps = names.captures(fnId);
+    for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+      const path = pathVariable(caps[i]);
+      const to = toParameter(fnId, base + i);
+      passed.push({ path: path.clone(), at, to: to.clone() });
+      this.step(stepPass(path, at, to));
+    }
+  }
+
+  pass(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, id: ExprId, to: ToTarget, passed: PassedArg[]): void {
+    const p = this.path(tree, names, methods, effects, id);
+    if (p !== null) {
+      this.place(tree, names, methods, effects, id);
+      passed.push({ path: p.clone(), at: id, to: to.clone() });
+      this.step(stepPass(p, id, to));
+      return;
+    }
+    const e = tree.expr(id);
+    if (e.kind === ExprKind.Conditional) {
+      this.value(tree, names, methods, effects, e.a);
+      const before = this.current;
+      this.nextBlock();
+      this.pass(tree, names, methods, effects, e.b, to.clone(), passed);
+      const afterFirst = this.current;
+      this.current = before;
+      this.nextBlock();
+      this.pass(tree, names, methods, effects, e.c, to, passed);
+      const after = this.nextBlock();
+      this.flow.blocks[afterFirst].next.push(after);
+      return;
+    }
+    if (e.kind === ExprKind.Binary && binaryOpFromU8(e.op) === BinaryOp.NullishOr) {
+      const lp = this.path(tree, names, methods, effects, e.a);
+      if (lp === null) {
+        this.pass(tree, names, methods, effects, e.a, to.clone(), passed);
+        const before = this.current;
+        this.nextBlock();
+        this.pass(tree, names, methods, effects, e.b, to, passed);
+        const after = this.nextBlock();
+        this.flow.blocks[before].next.push(after);
+        return;
+      }
+      this.value(tree, names, methods, effects, e.a);
+      passed.push({ path: lp.clone(), at: e.a, to: to.clone() });
+      const before = this.current;
+      this.nextBlock();
+      this.step(stepPass(lp, e.a, to.clone()));
+      const afterFirst = this.current;
+      this.current = before;
+      this.nextBlock();
+      this.pass(tree, names, methods, effects, e.b, to, passed);
+      const after = this.nextBlock();
+      this.flow.blocks[afterFirst].next.push(after);
+      return;
+    }
+    this.value(tree, names, methods, effects, id);
+  }
+}
+
+export function flowOf(
+  tree: Tree,
+  names: Names,
+  methods: Map<ExprId, FunctionId>,
+  effects: Map<ExprId, Effect>,
+  fnId: FunctionId,
+): Flow {
+  const fn = tree.fnNode(fnId);
+  const callbacks = new Set<VariableId>();
+  for (let i: u32 = 0; i < fn.params.len; i += 1) {
+    const p = tree.extraParams[(fn.params.start + i) as usize].clone();
+    if (p.ty !== NO_ID && tree.ty(p.ty).kind === TypeKind.Function) {
+      const b = names.binding(p.pattern);
+      if (b !== null) {
+        callbacks.add(b);
+      }
+    }
+  }
+  const lowering = new Lowering(callbacks);
+  lowering.newBlock();
+  for (let i: u32 = 0; i < fn.params.len; i += 1) {
+    const p = tree.extraParams[(fn.params.start + i) as usize].clone();
+    if (p.defaultExpr !== NO_ID) {
+      lowering.value(tree, names, methods, effects, p.defaultExpr);
+    }
+    if (tree.pattern(p.pattern).kind !== PatternKind.Name) {
+      let hasBase = false;
+      let base = pathVariable(0);
+      if (!lowering.patternHasRest(tree, names, methods, effects, p.pattern)) {
+        const b = names.binding(p.pattern);
+        if (b !== null) {
+          hasBase = true;
+          base = pathVariable(b);
+        }
+      }
+      const bound: VariableId[] = [];
+      lowering.bindPatternFlow(tree, names, methods, effects, p.pattern, hasBase, base, NO_ID, bound);
+    }
+  }
+  if (fn.bodyKind === FunctionBodyKind.Block) {
+    lowering.stmt(tree, names, methods, effects, fn.bodyId);
+  } else if (fn.bodyKind === FunctionBodyKind.Expr) {
+    lowering.returned(tree, names, methods, effects, fn.bodyId);
+  }
+  const unvisited: usize[] = [0];
+  lowering.flow.blocks[0].runs = true;
+  while (unvisited.length > 0) {
+    const blk = unvisited.pop();
+    if (blk === null) { break; }
+    const nexts = lowering.flow.blocks[blk].next.clone();
+    for (let i: usize = 0; i < (nexts.length as usize); i += 1) {
+      const nxt = nexts[i];
+      if (!lowering.flow.blocks[nxt].runs) {
+        lowering.flow.blocks[nxt].runs = true;
+        unvisited.push(nxt);
+      }
+    }
+  }
+  return lowering.flow;
+}
+
+export type ParamVarSlot = {
+  hasVar: boolean;
+  variable: VariableId;
+};
+
+export function functionParameters(tree: Tree, names: Names, fnId: FunctionId): ParamVarSlot[] {
+  const fn = tree.fnNode(fnId);
+  const out: ParamVarSlot[] = [];
+  for (let i: u32 = 0; i < fn.params.len; i += 1) {
+    const p = tree.extraParams[(fn.params.start + i) as usize].clone();
+    const b = names.binding(p.pattern);
+    if (b !== null) {
+      out.push({ hasVar: true, variable: b });
+    } else {
+      out.push({ hasVar: false, variable: 0 });
+    }
+  }
+  const rp = names.receiverParameter(tree, fnId);
+  if (rp !== null) {
+    out.push({ hasVar: true, variable: rp.variable });
+  }
+  return out;
+}

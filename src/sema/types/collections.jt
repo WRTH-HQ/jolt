@@ -1,0 +1,2836 @@
+import { Diagnostic, Edit, ErrorName } from "../../syntax/diagnostic.jt";
+import { parseWholeLiteral } from "../../syntax/literal.jt";
+import { Span, makeSpan, spanTo } from "../../syntax/source.jt";
+import {
+  Argument,
+  ExprId,
+  ExprKind,
+  FunctionId,
+  ItemKind,
+  NO_ID,
+  Name,
+  PatternId,
+  PatternKind,
+  PropertyKind,
+  PropertyNameKind,
+  StmtId,
+  StmtKind,
+  Tree,
+  TypeId,
+  TypeKind as AstTypeKind,
+  UnaryOp,
+  unaryOpFromU8,
+} from "../../syntax/tree.jt";
+import { DefKind, Global, Names, VariableId } from "../names.jt";
+import { defaultEffect } from "../flowGraph.jt";
+import { Flows } from "../flow.jt";
+import {
+  Integer,
+  Ty,
+  TypeKind,
+  ViewKind,
+  tyArray,
+  tyBoolean,
+  tyEquals,
+  tyError,
+  tyFixedArray,
+  tyInteger,
+  tyNull,
+  tyNumber,
+  tyObject,
+  tyString,
+  tyView,
+  tyVoid,
+  viewKindFromExtra,
+} from "./ty.jt";
+import { ArrayMakeKind } from "./tables.jt";
+import {
+  Body,
+  Call,
+  CollectionInfo,
+  Known,
+  LazyPair,
+  Passing,
+  Side,
+  Taker,
+  TakerKind,
+  TypeEngine,
+  TypeState,
+  becauseWith,
+  takerPlace,
+} from "./state.jt";
+
+const MAX_FIXED_ARRAY_LENGTH: usize = 1 << 24;
+
+function readTypeArgs(tree: Tree, start: u32, len: u32): TypeId[] {
+  const out: TypeId[] = [];
+  for (let i: u32 = 0; i < len; i += 1) {
+    out.push(tree.extraIds[(start + i) as usize]);
+  }
+  return out;
+}
+
+function readArgs(tree: Tree, start: u32, len: u32): Argument[] {
+  const out: Argument[] = [];
+  for (let i: u32 = 0; i < len; i += 1) {
+    out.push(tree.extraArgs[(start + i) as usize].clone());
+  }
+  return out;
+}
+
+function afterLoop(mut body: Body, known: Known, waysOut: Known[]): void {
+  body.known = known;
+  if (waysOut.length > 0) {
+    const common = waysOut[(waysOut.length as usize) - 1].cloneKnown();
+    for (let i: usize = 0; i + 1 < (waysOut.length as usize); i += 1) {
+      common.retainIn(waysOut[i]);
+    }
+    body.known.extendKnown(common);
+  }
+}
+
+export function arrayOf(mut c: TypeState, element: Ty): Ty {
+  const r = c.resolve(element);
+  if (r.kind === TypeKind.Error) {
+    return tyError();
+  }
+  if (r.kind === TypeKind.Undecided) {
+    const decided = c.decisions.unforced(r.id);
+    c.decisions.decide(r.id, decided.clone());
+    return tyArray(c.arrays.of(decided));
+  }
+  return tyArray(c.arrays.of(r));
+}
+
+export function elementOf(c: TypeState, ty: Ty): Ty? {
+  const r = c.resolve(ty);
+  if (r.kind === TypeKind.Array) {
+    return c.arrays.element(r.id);
+  }
+  return null;
+}
+
+function arrayInChoiceSeen(c: TypeState, ty: Ty, inChoice: boolean, mut seen: Set<u64>): boolean {
+  const r = c.resolve(ty);
+  if (r.kind === TypeKind.Array) {
+    return inChoice || arrayInChoiceSeen(c, c.arrays.element(r.id), false, seen);
+  }
+  if (r.kind === TypeKind.FixedArray) {
+    return arrayInChoiceSeen(c, c.fixedArrays.element(r.id), inChoice, seen);
+  }
+  if (r.kind === TypeKind.Object) {
+    const key: u64 = ((r.id as u64) << 1) | (inChoice ? 1 : 0);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    const fields = c.objects.fields(r.id);
+    for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+      if (arrayInChoiceSeen(c, fields[i].ty.clone(), inChoice, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (r.kind === TypeKind.Optional) {
+    return arrayInChoiceSeen(c, c.optionals.inner(r.id), true, seen);
+  }
+  if (r.kind === TypeKind.Union) {
+    const members = c.unions.members(r.id);
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      if (arrayInChoiceSeen(c, members[i].clone(), true, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return false;
+}
+
+export function arrayInChoice(c: TypeState, ty: Ty, inChoice: boolean): boolean {
+  const seen = new Set<u64>();
+  return arrayInChoiceSeen(c, ty, inChoice, seen);
+}
+
+export function arrayComparedWith(c: TypeState, tree: Tree, compared: Ty, id: ExprId): Ty? {
+  if (tree.expr(id).kind !== ExprKind.Array) {
+    return null;
+  }
+  const comp = c.withoutNull(compared);
+  const r = c.resolve(comp.clone());
+  const isTuple = r.kind === TypeKind.Object && c.objects.isTuple(r.id);
+  if (r.kind === TypeKind.Array || r.kind === TypeKind.FixedArray || isTuple) {
+    return comp;
+  }
+  return null;
+}
+
+export function arrayType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  element: TypeId,
+): Ty {
+  const span = tree.typeSpan(element);
+  c.indirectionDepth += 1;
+  const elemTy = eng.writtenType(c, tree, names, flows, element);
+  c.indirectionDepth -= 1;
+  const resolved = elemTy.kind === TypeKind.Void ? c.noValueType(span) : elemTy;
+  return arrayOf(c, resolved);
+}
+
+function spreadIntoArray(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  value: ExprId,
+  holds: Ty?,
+  firstSpan: Span,
+): Ty? {
+  const span = tree.exprSpan(value);
+  const hasWanted = holds !== null;
+  const wanted = holds !== null ? arrayOf(c, holds.clone()) : tyError();
+  const foundRaw = eng.valueFor(c, tree, names, flows, body, value, hasWanted, wanted);
+  const found = c.resolve(foundRaw);
+  let element = tyError();
+  if (found.kind === TypeKind.Error) {
+    return holds !== null ? holds.clone() : null;
+  }
+  if (
+    found.kind === TypeKind.Array ||
+    (found.kind === TypeKind.View &&
+      (viewKindFromExtra(found.extra) === ViewKind.Reads ||
+        viewKindFromExtra(found.extra) === ViewKind.Writes))
+  ) {
+    element = c.arrays.element(found.id);
+  } else if (found.kind === TypeKind.String) {
+    element = tyString();
+  } else {
+    const described = c.described(tree, found);
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`...\` in an array takes the elements of an array or the characters of a string, and this is ${described}`,
+      span,
+      `this is ${described}`,
+    );
+    d.setHelp("write the value without `...` to make it one element");
+    c.diagnostics.push(d);
+    return holds !== null ? holds.clone() : null;
+  }
+  if (holds !== null && !tyEquals(c.resolve(holds.clone()), c.resolve(element.clone()))) {
+    const wantedDesc = c.described(tree, holds.clone());
+    const foundDesc = c.described(tree, element);
+    const d = new Diagnostic(
+      ErrorName.TypeMismatch,
+      `the array holds ${wantedDesc}, and \`...\` puts in elements that are each ${foundDesc}`,
+      span,
+      `its elements are each ${foundDesc}`,
+    );
+    d.addSecondary(firstSpan, `the array holds ${wantedDesc}`);
+    c.diagnostics.push(d);
+    return holds.clone();
+  }
+  if (c.holdsObject(element.clone())) {
+    eng.takes(c, tree, names, flows, value, found, takerPlace());
+    const eff = defaultEffect();
+    eff.takes = true;
+    c.effects.set(value, eff);
+  }
+  return element;
+}
+
+function tupleWritten(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  elements: Argument[],
+  tuple: u32,
+): Ty {
+  const fields = c.objects.fields(tuple);
+  const described = c.described(tree, tyObject(tuple));
+  if (elements.length !== fields.length) {
+    for (let i: usize = 0; i < (elements.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, elements[i].value);
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `${described} has ${fields.length} elements, and this has ${elements.length}`,
+      span,
+      `expected ${fields.length} elements`,
+    ));
+    return tyError();
+  }
+  for (let i: usize = 0; i < (elements.length as usize); i += 1) {
+    const element = elements[i].clone();
+    const field = fields[i].clone();
+    if (element.spread) {
+      eng.value(c, tree, names, flows, body, element.value);
+      c.unbuilt(tree.exprSpan(element.value), "spreading into a tuple");
+      continue;
+    }
+    const fits = eng.expect(
+      c,
+      tree,
+      names,
+      flows,
+      body,
+      element.value,
+      field.ty.clone(),
+      becauseWith(span.clone(), `element ${i} of ${described} is `, ""),
+    );
+    if (fits) {
+      eng.takes(c, tree, names, flows, element.value, field.ty, takerPlace());
+    }
+  }
+  return tyObject(tuple);
+}
+
+export function arrayWritten(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  elements: Argument[],
+  hasExpected: boolean,
+  expected: Ty,
+): Ty {
+  const span = tree.exprSpan(id);
+  const expTy = hasExpected ? c.withoutNull(expected) : tyError();
+  if (hasExpected) {
+    const expResolved = c.resolve(expTy.clone());
+    if (expResolved.kind === TypeKind.Object && c.objects.isTuple(expResolved.id)) {
+      return tupleWritten(c, tree, names, flows, eng, body, span, elements, expResolved.id);
+    }
+    if (expResolved.kind === TypeKind.FixedArray) {
+      return fixedArrayWritten(c, tree, names, flows, eng, body, span, elements, expResolved.id);
+    }
+  }
+  let holds: Ty? = hasExpected ? elementOf(c, expTy) : null;
+  if (elements.length === 0) {
+    if (holds !== null) {
+      return arrayOf(c, holds);
+    }
+    const d = new Diagnostic(
+      ErrorName.VariableNeedsType,
+      "an array with no elements does not say what it holds",
+      span,
+      "the type of its elements is not known here",
+    );
+    d.setHelp("write the type where the array goes, as in `const names: string[] = []`");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const firstSpan = tree.exprSpan(elements[0].value);
+  for (let i: usize = 0; i < (elements.length as usize); i += 1) {
+    const element = elements[i].clone();
+    if (element.spread) {
+      holds = spreadIntoArray(c, tree, names, flows, eng, body, element.value, holds, firstSpan.clone());
+      continue;
+    }
+    if (holds !== null) {
+      const elemTy = holds.clone();
+      const fits = eng.expect(
+        c,
+        tree,
+        names,
+        flows,
+        body,
+        element.value,
+        elemTy.clone(),
+        becauseWith(firstSpan.clone(), "the array holds ", ""),
+      );
+      if (fits) {
+        eng.takes(c, tree, names, flows, element.value, elemTy, takerPlace());
+      }
+    } else {
+      const found = eng.value(c, tree, names, flows, body, element.value);
+      eng.takes(c, tree, names, flows, element.value, found.clone(), takerPlace());
+      holds = found;
+    }
+  }
+  if (holds !== null) {
+    return arrayOf(c, holds);
+  }
+  return tyError();
+}
+
+export function arrayLiteral(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  elements: Argument[],
+  hasExpected: boolean,
+  expected: Ty,
+): Ty {
+  return arrayWritten(c, tree, names, flows, eng, body, id, elements, hasExpected, expected);
+}
+
+function indexedOn(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  found: Ty,
+  index: ExprId,
+): Ty {
+  const span = tree.exprSpan(id);
+  const resolved = c.resolve(found.clone());
+  if (resolved.kind === TypeKind.Object && c.objects.isTuple(resolved.id)) {
+    const slot = eng.tupleIndex(c, tree, names, flows, body, resolved.id, index);
+    if (slot === null) {
+      return tyError();
+    }
+    return c.objects.fields(resolved.id)[slot].ty.clone();
+  }
+  if (resolved.kind === TypeKind.Pointer) {
+    return eng.pointerIndex(c, tree, names, flows, body, span, resolved.id, index);
+  }
+  const element = elementsOf(c, found.clone());
+  arrayIndex(c, tree, names, flows, eng, body, index);
+  const resolvedAfter = c.resolve(found);
+  if (resolvedAfter.kind === TypeKind.View && viewKindFromExtra(resolvedAfter.extra) === ViewKind.Picks) {
+    return notOfLazyView(c, span, "element to read by its number");
+  }
+  if (element !== null) {
+    return element;
+  }
+  if (resolvedAfter.kind === TypeKind.Error) {
+    return tyError();
+  }
+  if (resolvedAfter.kind === TypeKind.String) {
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      "a character of a string is not read by its number",
+      span,
+      "a string is not indexed",
+    );
+    d.setHelp("`for...of` goes through the characters, and `first(n)` gives the first `n` of them");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const described = c.described(tree, resolvedAfter);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.InvalidOperand,
+    `an element is read from an array with \`[...]\`, and this is ${described}`,
+    span,
+    `${described} has no elements`,
+  ));
+  return tyError();
+}
+
+export function indexed(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  index: ExprId,
+): Ty {
+  const found = eng.expr(c, tree, names, flows, body, object);
+  const reachedRaw = c.chains.get(object);
+  if (reachedRaw !== null) {
+    const reached = reachedRaw.clone();
+    if (c.resolve(reached.clone()).kind !== TypeKind.Optional) {
+      const before = body.known.cloneKnown();
+      const elem = indexedOn(c, tree, names, flows, eng, body, id, reached, index);
+      body.known.retainIn(before);
+      if (elem.kind === TypeKind.Error) {
+        return tyError();
+      }
+      c.chains.set(id, elem.clone());
+      return c.optional(elem);
+    }
+  }
+  const elem = indexedOn(c, tree, names, flows, eng, body, id, found, index);
+  if (elem.kind === TypeKind.Error) {
+    return tyError();
+  }
+  return eng.narrowed(c, tree, names, flows, body, id, elem);
+}
+
+export function optionalIndexed(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  index: ExprId,
+): Ty {
+  const ty = eng.valueBeforeNullCheck(c, tree, names, flows, body, object);
+  const resolved = c.resolve(ty);
+  if (resolved.kind === TypeKind.Error) {
+    eng.value(c, tree, names, flows, body, index);
+    return tyError();
+  }
+  if (resolved.kind !== TypeKind.Optional) {
+    eng.value(c, tree, names, flows, body, index);
+    return eng.neverNull(
+      c,
+      tree,
+      object,
+      resolved,
+      "`?.[` reads an element unless the value is `null`",
+      "write `[` in place of `?.[`",
+    );
+  }
+  const inner = c.optionals.inner(resolved.id);
+  const before = body.known.cloneKnown();
+  const elem = indexedOn(c, tree, names, flows, eng, body, id, inner, index);
+  body.known.retainIn(before);
+  if (elem.kind === TypeKind.Error) {
+    return tyError();
+  }
+  c.chains.set(id, elem.clone());
+  return c.optional(elem);
+}
+
+export function indexExpr(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  index: ExprId,
+  optional: boolean,
+): Ty {
+  if (optional) {
+    return optionalIndexed(c, tree, names, flows, eng, body, id, object, index);
+  }
+  return indexed(c, tree, names, flows, eng, body, id, object, index);
+}
+
+export function arrayIndex(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  index: ExprId,
+): void {
+  const found = c.resolve(eng.value(c, tree, names, flows, body, index));
+  const isNumber =
+    found.kind === TypeKind.Number ||
+    found.kind === TypeKind.Integer ||
+    found.kind === TypeKind.Undecided ||
+    found.kind === TypeKind.Error;
+  if (!isNumber) {
+    const described = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `an element of an array has a number, and this is ${described}`,
+      tree.exprSpan(index),
+      `this is ${described}`,
+    ));
+  }
+}
+
+export function arrayMember(mut c: TypeState, tree: Tree, ty: Ty, name: Name): Ty {
+  const text = tree.text(name.symbol);
+  const resolved = c.resolve(ty.clone());
+  if (resolved.kind === TypeKind.View && viewKindFromExtra(resolved.extra) === ViewKind.Picks) {
+    return notOfLazyView(c, name.span, `\`${text}\``);
+  }
+  if (text === "length") {
+    return tyNumber();
+  }
+  const described = c.described(tree, ty);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `${described} has no field \`${text}\``,
+    name.span,
+    "an array has `length` and its methods",
+  ));
+  return tyError();
+}
+
+export function sortsAsWritten(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  array: Ty,
+  name: Name,
+  args: Argument[],
+): boolean {
+  const text = tree.text(name.symbol);
+  const before = c.diagnostics.length;
+  eng.libraryArguments(c, tree, names, flows, body, id, name.clone(), [], 0, args);
+  const elemOpt = elementOf(c, array.clone());
+  const isStringOrError =
+    elemOpt !== null &&
+    (c.resolve(elemOpt.clone()).kind === TypeKind.String ||
+      c.resolve(elemOpt).kind === TypeKind.Error);
+  if (text === "sort" && !isStringOrError) {
+    const described = c.described(tree, array);
+    const d = new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`sort\` with no function that compares puts strings in order, and this is ${described}`,
+      name.span,
+      "what comes first is not said",
+    );
+    d.setHelp("pass a function that compares two elements, as in `sort((a, b) => a - b)` for numbers");
+    c.diagnostics.push(d);
+  }
+  return c.diagnostics.length === before;
+}
+
+function nothingGivenBack(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  eng: TypeEngine,
+  object: ExprId,
+  name: Name,
+): Ty {
+  const text = tree.text(name.symbol);
+  const array = eng.pathTextOf(c, tree, names, object) ?? "the array";
+  const span = spanTo(tree.exprSpan(object), name.span);
+  const given = text === "sort" ? "..." : "";
+  const d = new Diagnostic(
+    ErrorName.NoValue,
+    `\`${text}\` changes \`${array}\` itself and gives nothing back`,
+    span,
+    "no new array is made here",
+  );
+  d.setHelp(
+    `call \`${array}.${text}(${given})\` in a statement of its own and use \`${array}\` after it, or change a copy: \`${array}.clone().${text}(${given})\` gives the copy on`,
+  );
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function arrayRead(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  array: Ty,
+  name: Name,
+  args: Argument[],
+): Ty? {
+  const element = elementOf(c, array.clone());
+  if (element === null) {
+    return null;
+  }
+  const text = tree.text(name.symbol);
+  const num = tyNumber();
+  if (text === "join") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name.clone(), [tyString()], 1, args);
+    const er = c.resolve(element);
+    const hasText =
+      er.kind === TypeKind.String ||
+      er.kind === TypeKind.Number ||
+      er.kind === TypeKind.F32 ||
+      er.kind === TypeKind.Integer ||
+      er.kind === TypeKind.Boolean;
+    if (!hasText) {
+      const described = c.described(tree, array);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        `\`join\` takes an array of strings, numbers or \`boolean\`s, and this is ${described}`,
+        name.span,
+        "the elements have no text",
+      ));
+      return tyError();
+    }
+    return tyString();
+  }
+  if (text === "includes" || text === "indexOf" || text === "lastIndexOf") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name.clone(), [element.clone()], 0, args);
+    if (c.functionIn(element.clone())) {
+      const described = c.described(tree, element);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        `\`${text}\` compares the elements, and a value that holds a function cannot be compared: the elements are each ${described}`,
+        name.span,
+        "nothing to compare the elements by",
+      ));
+      return tyError();
+    }
+    if (text === "includes") {
+      return tyBoolean();
+    }
+    return c.optional(tyInteger(Integer.Isize));
+  }
+  if (text === "slice" || text === "view") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [num.clone(), num], 2, args);
+    return viewOf(c, array, ViewKind.Reads);
+  }
+  if (text === "pointer") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    return c.pointerOf(element);
+  }
+  if (text === "concat") {
+    const params: Ty[] = [];
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      params.push(array.clone());
+    }
+    eng.libraryArguments(c, tree, names, flows, body, id, name, params, 0, args);
+    const callExpr = tree.expr(id);
+    if (c.holdsObject(element) && callExpr.kind === ExprKind.Call) {
+      const calleeId = callExpr.a;
+      const calleeExpr = tree.expr(calleeId);
+      if (calleeExpr.kind === ExprKind.Member) {
+        const objId = calleeExpr.a;
+        const foundRaw = c.exprs.get(objId);
+        const found = foundRaw !== null ? foundRaw.clone() : array.clone();
+        eng.takes(c, tree, names, flows, objId, found, takerPlace());
+        for (let i: usize = 0; i < (args.length as usize); i += 1) {
+          eng.takes(c, tree, names, flows, args[i].value, array.clone(), takerPlace());
+        }
+        const eff = defaultEffect();
+        eff.takes = true;
+        c.effects.set(calleeId, eff);
+      }
+    }
+    return array.clone();
+  }
+  return null;
+}
+
+export function arrayMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  callee: ExprId,
+  used: boolean,
+  args: Argument[],
+): Ty? {
+  const foundRaw = c.exprs.get(object);
+  if (foundRaw === null) {
+    return null;
+  }
+  const found = foundRaw.clone();
+  const resolvedFound = c.resolve(found.clone());
+  if (resolvedFound.kind === TypeKind.View && viewKindFromExtra(resolvedFound.extra) === ViewKind.Picks) {
+    return lazyMethodCall(c, tree, names, flows, eng, body, id, callee, used, object, name, args);
+  }
+  const text = tree.text(name.symbol);
+  if (text === "filter" && elementsOf(c, found.clone()) !== null) {
+    return lazyView(c, tree, names, flows, eng, body, id, callee, object, name, args);
+  }
+  if (resolvedFound.kind === TypeKind.View) {
+    return viewMethodCall(c, tree, names, flows, eng, body, id, callee, used, found, name, args);
+  }
+  const element = elementOf(c, found.clone());
+  if (element === null) {
+    return null;
+  }
+  const read = arrayRead(c, tree, names, flows, eng, body, id, found.clone(), name.clone(), args);
+  if (read !== null) {
+    if (c.resolve(read.clone()).kind === TypeKind.View) {
+      viewGiven(c, names, id, callee, read.clone());
+    }
+    return read;
+  }
+  const span = tree.exprSpan(id);
+  if (text === "push" || text === "pop" || text === "shift") {
+    c.promiseArraysUsed.add(object);
+  }
+  const isPlainSort = text === "sort" && args.length === 0;
+  const methodRaw = names.arrayMethod(name.symbol);
+  const method = methodRaw !== null && !text.endsWith("Picked") ? methodRaw : null;
+  if (method !== null && !isPlainSort) {
+    const givesOn = text === "sort" && used;
+    if (givesOn && eng.pathOf(c, tree, names, object) !== null) {
+      return nothingGivenBack(c, tree, names, eng, object, name);
+    }
+    if (text === "reduce" && args.length === 1) {
+      return c.unbuilt(span, "`reduce` with no value to start from");
+    }
+    const writes = receivesView(c, tree, names, flows, eng, method);
+    if (writes !== null) {
+      const all = viewOf(c, found.clone(), writes);
+      c.conversions.set(object, all);
+    }
+    const call: Call = {
+      span,
+      calleeSpan: name.span,
+      fnId: method,
+      id,
+      used,
+    };
+    const result = eng.callFunction(c, tree, names, flows, body, call, args);
+    return givesOn ? found : result;
+  }
+  let keeps = false;
+  let result = tyError();
+  if (text === "push" || text === "unshift") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      const argument = args[i].clone();
+      if (argument.spread) {
+        const spreadFound = c.resolve(eng.value(c, tree, names, flows, body, argument.value));
+        const spreadSpan = tree.exprSpan(argument.value);
+        if (spreadFound.kind === TypeKind.View && viewKindFromExtra(spreadFound.extra) === ViewKind.Picks) {
+          notOfLazyView(c, spreadSpan, "elements to spread");
+          continue;
+        }
+        const spreadElem = elementsOf(c, spreadFound.clone());
+        if (spreadElem !== null) {
+          if (tyEquals(c.resolve(spreadElem.clone()), c.resolve(element.clone()))) {
+            if (c.holdsObject(element.clone())) {
+              eng.takes(c, tree, names, flows, argument.value, spreadFound, takerPlace());
+              const eff = defaultEffect();
+              eff.takes = true;
+              c.effects.set(argument.value, eff);
+            }
+          } else {
+            const want = c.described(tree, element.clone());
+            const got = c.described(tree, spreadElem);
+            c.diagnostics.push(new Diagnostic(
+              ErrorName.TypeMismatch,
+              `the array holds ${want}, and \`...\` spreads elements that are each ${got}`,
+              spreadSpan,
+              `its elements are each ${got}`,
+            ));
+          }
+        } else if (spreadFound.kind !== TypeKind.Error) {
+          const described = c.described(tree, spreadFound);
+          c.diagnostics.push(new Diagnostic(
+            ErrorName.InvalidOperand,
+            `\`...\` takes an array or view, and this is ${described}`,
+            spreadSpan,
+            `this is ${described}`,
+          ));
+        }
+        continue;
+      }
+      const fits = eng.expect(
+        c,
+        tree,
+        names,
+        flows,
+        body,
+        argument.value,
+        element.clone(),
+        becauseWith(name.span.clone(), "the array holds ", ""),
+      );
+      if (fits) {
+        eng.takes(c, tree, names, flows, argument.value, element.clone(), takerPlace());
+      }
+    }
+    keeps = true;
+    result = tyNumber();
+  } else if (text === "pop" || text === "shift") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    if (args.length > 0) {
+      const endWord = text === "pop" ? "last" : "first";
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`${text}\` takes no argument`,
+        span,
+        `it takes the ${endWord} element off the array`,
+      ));
+    }
+    keeps = false;
+    result = c.optional(element);
+  } else if (text === "drain") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    if (args.length > 0) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        "`drain` takes no argument",
+        span,
+        "it takes every element out of the array and leaves it empty",
+      ));
+    }
+    keeps = false;
+    result = found;
+  } else if (text === "reorder" && body.hasFunction && tree.isLibrary(body.fnId)) {
+    const order = arrayOf(c, tyNumber());
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [order], 0, args);
+    keeps = false;
+    result = tyVoid();
+  } else if (text === "reverse" || text === "sort") {
+    if (!sortsAsWritten(c, tree, names, flows, eng, body, id, found.clone(), name.clone(), args)) {
+      return tyError();
+    }
+    if (used && eng.pathOf(c, tree, names, object) !== null) {
+      return nothingGivenBack(c, tree, names, eng, object, name);
+    }
+    keeps = false;
+    result = used ? found : tyVoid();
+  } else {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return c.unbuilt(name.span, `the method \`${text}\` of an array`);
+  }
+  const eff = defaultEffect();
+  eff.changes = true;
+  eff.keeps = keeps;
+  c.effects.set(callee, eff);
+  eng.changedInPlace(c, tree, names, flows, body, object);
+  return result;
+}
+
+export function collectionOf(c: TypeState, tree: Tree, ty: Ty): CollectionInfo? {
+  const r = c.resolve(ty);
+  if (r.kind !== TypeKind.Object) {
+    return null;
+  }
+  const ca = c.classArgs.get(r.id);
+  if (ca === null) {
+    return null;
+  }
+  const st = tree.stmt(ca.stmt);
+  if (st.kind !== StmtKind.Item) {
+    return null;
+  }
+  const it = tree.itemNode(st.a);
+  if (it.kind !== ItemKind.Class) {
+    return null;
+  }
+  const at = tree.stmtSpan(ca.stmt).start;
+  const lib = tree.libraryAt(at);
+  if (lib !== null && lib === "") {
+    return { name: tree.text(it.name.symbol), args: ca.args.clone() };
+  }
+  return null;
+}
+
+export function isSearch(tree: Tree, id: ExprId): boolean {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Call) {
+    return false;
+  }
+  const ce = tree.expr(e.a);
+  if (ce.kind !== ExprKind.Member) {
+    return false;
+  }
+  const text = tree.text(tree.extraNames[ce.b as usize].symbol);
+  return text === "indexOf" || text === "lastIndexOf" || text === "findIndex";
+}
+
+function isMinusOne(tree: Tree, id: ExprId): boolean {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Unary || unaryOpFromU8(e.op) !== UnaryOp.Negate) {
+    return false;
+  }
+  const inner = tree.expr(e.a);
+  return inner.kind === ExprKind.Number && tree.text(inner.a) === "1";
+}
+
+export function searchComparedWithMinusOne(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  left: Side,
+  right: Side,
+): boolean {
+  const leftNeg = isMinusOne(tree, left.expr);
+  const rightNeg = isMinusOne(tree, right.expr);
+  let searchExpr = left.expr;
+  let searchTy = left.ty.clone();
+  let minusOne = right.expr;
+  if (!leftNeg && rightNeg) {
+    searchExpr = left.expr;
+    searchTy = left.ty.clone();
+    minusOne = right.expr;
+  } else if (leftNeg && !rightNeg) {
+    searchExpr = right.expr;
+    searchTy = right.ty.clone();
+    minusOne = left.expr;
+  } else {
+    return false;
+  }
+  const def = names.definition(searchExpr);
+  const isSearched =
+    def !== null && def.kind === DefKind.Variable
+      ? c.searched.has(def.id)
+      : isSearch(tree, searchExpr);
+  if (!isSearched || c.resolve(searchTy.clone()).kind !== TypeKind.Optional) {
+    return false;
+  }
+  const span = tree.exprSpan(minusOne);
+  const described = c.described(tree, searchTy);
+  const edit: Edit = { span: span.clone(), replacement: "null" };
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    "a search that finds nothing gives `null`, not `-1`",
+    span,
+    "never what the search gives",
+  );
+  d.addSecondary(tree.exprSpan(searchExpr), `this is ${described}`);
+  d.setFix("compare it with `null`", [edit]);
+  c.diagnostics.push(d);
+  return true;
+}
+
+function isKeysOfThis(tree: Tree, id: ExprId): boolean {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Member) {
+    return false;
+  }
+  const name = tree.extraNames[e.b as usize].clone();
+  const lib = tree.libraryAt(name.span.start);
+  return (
+    tree.expr(e.a).kind === ExprKind.This &&
+    tree.text(name.symbol) === "held" &&
+    lib !== null &&
+    lib === ""
+  );
+}
+
+function collectionGoneThrough(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  eng: TypeEngine,
+  pattern: PatternId,
+  iterable: ExprId,
+  types: Ty[],
+): void {
+  const pat = tree.pattern(pattern);
+  const patNames: PatternId[] = [];
+  let written: usize = 1;
+  if (pat.kind === PatternKind.Name) {
+    patNames.push(pattern);
+  } else if (pat.kind === PatternKind.Array) {
+    written = pat.b as usize;
+    if (pat.c === NO_ID) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const elem = tree.extraArrPatElems[(pat.a + i) as usize];
+        if (
+          elem.present &&
+          elem.defaultExpr === NO_ID &&
+          tree.pattern(elem.pattern).kind === PatternKind.Name
+        ) {
+          patNames.push(elem.pattern);
+        }
+      }
+    }
+  }
+  if (patNames.length === types.length && written === (types.length as usize)) {
+    for (let i: usize = 0; i < (patNames.length as usize); i += 1) {
+      const variable = names.binding(patNames[i]);
+      if (variable !== null) {
+        c.variables.set(variable, types[i].clone());
+        c.entryNames.add(variable);
+      }
+    }
+    if (patNames.length > 0) {
+      const key = names.binding(patNames[0]);
+      if (key !== null) {
+        c.keyNames.add(key);
+      }
+    }
+    return;
+  }
+  for (let i: usize = 0; i < (patNames.length as usize); i += 1) {
+    const variable = names.binding(patNames[i]);
+    if (variable !== null) {
+      c.variables.set(variable, tyError());
+    }
+  }
+  const collection = eng.pathTextOf(c, tree, names, iterable) ?? "the collection";
+  const message =
+    types.length === 2
+      ? "a `Map` is gone through with a name for the key and one for the value"
+      : "a `Set` is gone through with one name, for each value";
+  const help =
+    types.length === 2
+      ? `write both names between \`[\` and \`]\`, as in \`for (const [key, value] of ${collection})\``
+      : `write one name, as in \`for (const value of ${collection})\``;
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    message,
+    tree.patternSpan(pattern),
+    "not what the loop gives each time round",
+  );
+  d.setHelp(help);
+  c.diagnostics.push(d);
+}
+
+export function forOfHead(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  pattern: PatternId,
+  iterable: ExprId,
+): void {
+  const found = eng.expr(c, tree, names, flows, body, iterable);
+  const span = tree.exprSpan(iterable);
+  const col = collectionOf(c, tree, found.clone());
+  if (col !== null) {
+    collectionGoneThrough(c, tree, names, eng, pattern, iterable, col.args);
+    return;
+  }
+  const elemOpt = elementsOf(c, found.clone());
+  const resolved = c.resolve(found);
+  let element = tyError();
+  if (elemOpt !== null) {
+    element = elemOpt;
+  } else if (resolved.kind === TypeKind.Error) {
+    element = tyError();
+  } else if (eng.usedAsString(c, tree, iterable, resolved.clone())) {
+    element = tyString();
+  } else {
+    const described = c.described(tree, resolved.clone());
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`for...of\` goes through the elements of an array, a \`Map\` or a \`Set\`, or the characters of a string, and this is ${described}`,
+      span,
+      `${described} has nothing to go through`,
+    ));
+    element = tyError();
+  }
+  if (resolved.kind === TypeKind.View && viewKindFromExtra(resolved.extra) === ViewKind.Picks) {
+    lazyViewGoneThrough(c, tree, names, body, iterable);
+  }
+  const pat = tree.pattern(pattern);
+  const binding = names.binding(pattern);
+  if (pat.kind === PatternKind.Name && binding !== null) {
+    c.variables.set(binding, element);
+    if (isKeysOfThis(tree, iterable)) {
+      c.keyNames.add(binding);
+    }
+  } else {
+    eng.checkPattern(c, tree, names, flows, body, pattern, element, false);
+  }
+}
+
+export function forOf(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  pattern: PatternId,
+  iterable: ExprId,
+  inner: StmtId,
+): boolean {
+  forOfHead(c, tree, names, flows, eng, body, pattern, iterable);
+  eng.beforeLoop(c, tree, names, flows, body, inner);
+  const known = body.known.cloneKnown();
+  const waysOut: Known[] = [body.known.cloneKnown()];
+  const loopRes = eng.loopBody(c, tree, names, flows, body, inner);
+  for (let i: usize = 0; i < (loopRes.breakable.knownWhereLeft.length as usize); i += 1) {
+    waysOut.push(loopRes.breakable.knownWhereLeft[i].cloneKnown());
+  }
+  afterLoop(body, known, waysOut);
+  return true;
+}
+
+function arrayCount(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  count: ExprId,
+): void {
+  const found = c.resolve(eng.value(c, tree, names, flows, body, count));
+  const isNumber =
+    found.kind === TypeKind.Number ||
+    found.kind === TypeKind.Integer ||
+    found.kind === TypeKind.Undecided ||
+    found.kind === TypeKind.Error;
+  if (!isNumber) {
+    const described = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `an array length must be a number, and this is ${described}`,
+      tree.exprSpan(count),
+      `this is ${described}`,
+    ));
+  }
+}
+
+export function newArrayBare(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  args: Argument[],
+): Ty {
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    "arrays cannot have empty slots",
+    tree.exprSpan(id),
+    "an array must start with values",
+  );
+  d.setHelp("fill every slot with `new Array(n).fill(value)`, or start empty with `[]`");
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function newArrayFillCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  hasExpected: boolean,
+  expected: Ty,
+): Ty? {
+  const callExpr = tree.expr(id);
+  if (callExpr.kind !== ExprKind.Call || callExpr.flags !== 0) {
+    return null;
+  }
+  const calleeId = callExpr.a;
+  const calleeExpr = tree.expr(calleeId);
+  if (calleeExpr.kind !== ExprKind.Member || calleeExpr.flags !== 0) {
+    return null;
+  }
+  const name = tree.extraNames[calleeExpr.b as usize].clone();
+  if (tree.text(name.symbol) !== "fill") {
+    return null;
+  }
+  const objectId = calleeExpr.a;
+  const objExpr = tree.expr(objectId);
+  if (objExpr.kind !== ExprKind.New) {
+    return null;
+  }
+  const newCallee = objExpr.a;
+  const ncDef = names.definition(newCallee);
+  const ncExpr = tree.expr(newCallee);
+  if (
+    ncDef === null ||
+    ncDef.kind !== DefKind.Global ||
+    ncDef.id !== (Global.Library as u32) ||
+    ncExpr.kind !== ExprKind.Name ||
+    tree.text(ncExpr.a) !== "Array"
+  ) {
+    return null;
+  }
+  const typeArgs = readTypeArgs(tree, callExpr.b, callExpr.c);
+  const args = readArgs(tree, callExpr.d, callExpr.e);
+  const newTypeArgs = readTypeArgs(tree, objExpr.b, objExpr.c);
+  const newArgs = readArgs(tree, objExpr.d, objExpr.e);
+  const span = tree.exprSpan(id);
+  if (typeArgs.length > 0) {
+    for (let i: usize = 0; i < (newArgs.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, newArgs[i].value);
+    }
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return c.unbuilt(tree.typeSpan(typeArgs[0]), "type arguments");
+  }
+  if (newArgs.length !== 1 || newArgs[0].spread) {
+    for (let i: usize = 0; i < (newArgs.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, newArgs[i].value);
+    }
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`new Array\` takes 1 argument, and ${newArgs.length} given`,
+      tree.exprSpan(objectId),
+      "pass the length of the array, as in `new Array(n).fill(value)`",
+    ));
+    return tyError();
+  }
+  const count = newArgs[0].value;
+  arrayCount(c, tree, names, flows, eng, body, count);
+  if (args.length !== 1 || args[0].spread) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`fill\` takes 1 argument, and ${args.length} given`,
+      span,
+      "pass the initial element value, as in `new Array(n).fill(0)`",
+    ));
+    return tyError();
+  }
+  const value = args[0].value;
+  let elemTy = tyError();
+  if (newTypeArgs.length > 1) {
+    eng.value(c, tree, names, flows, body, value);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`new Array\` takes at most 1 type argument, and ${newTypeArgs.length} given`,
+      tree.exprSpan(objectId),
+      "write the element type, as in `new Array<u8>(n).fill(0)`",
+    ));
+    return tyError();
+  } else if (newTypeArgs.length === 1) {
+    const elemId = newTypeArgs[0];
+    const elemSpan = tree.typeSpan(elemId);
+    const wt = eng.writtenType(c, tree, names, flows, elemId);
+    const element = wt.kind === TypeKind.Void ? c.noValueType(elemSpan) : wt;
+    eng.expect(c, tree, names, flows, body, value, element.clone(), becauseWith(span.clone(), "the array holds ", ""));
+    elemTy = element;
+  } else {
+    const expElem = hasExpected ? elementOf(c, c.withoutNull(expected)) : null;
+    if (expElem !== null) {
+      eng.expect(c, tree, names, flows, body, value, expElem.clone(), becauseWith(span.clone(), "the array holds ", ""));
+      elemTy = expElem;
+    } else {
+      elemTy = eng.value(c, tree, names, flows, body, value);
+    }
+  }
+  if (c.cleanupNotKeptIn(span, elemTy.clone(), "an array filled with objects that have a cleanup")) {
+    return tyError();
+  }
+  const arrayTy = arrayOf(c, elemTy);
+  c.exprs.set(objectId, arrayTy.clone());
+  c.arrayMakes.set(id, {
+    kind: ArrayMakeKind.Fill,
+    firstExpr: count,
+    secondExpr: value,
+    fnId: NO_ID,
+  });
+  return arrayTy;
+}
+
+export function arrayFromCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+  hasExpected: boolean,
+  expected: Ty,
+): Ty {
+  const span = tree.exprSpan(id);
+  if (typeArgs.length > 0) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return c.unbuilt(tree.typeSpan(typeArgs[0]), "type arguments");
+  }
+  if (args.length !== 2) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`Array.from\` takes 2 arguments, and ${args.length} given`,
+      span,
+      "pass `{ length: n }` or an array and a function",
+    ));
+    return tyError();
+  }
+  const source = args[0].clone();
+  const mapper = args[1].clone();
+  if (source.spread || mapper.spread) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return c.unbuilt(span, "spreading arguments into `Array.from`");
+  }
+  let lengthExpr: ExprId = NO_ID;
+  const srcNode = tree.expr(source.value);
+  if (srcNode.kind === ExprKind.Object && srcNode.b === 1) {
+    const prop = tree.extraProps[srcNode.a as usize].clone();
+    if (
+      prop.kind === PropertyKind.Field &&
+      prop.name.kind === PropertyNameKind.Name &&
+      tree.text(prop.name.id) === "length"
+    ) {
+      lengthExpr = prop.value;
+    } else if (prop.kind === PropertyKind.Shorthand && tree.text(prop.name.id) === "length") {
+      lengthExpr = prop.value;
+    }
+  }
+  let srcElem = tyError();
+  if (lengthExpr !== NO_ID) {
+    arrayCount(c, tree, names, flows, eng, body, lengthExpr);
+    srcElem = tyNull();
+  } else {
+    const found = eng.value(c, tree, names, flows, body, source.value);
+    const resolved = c.resolve(found);
+    const srcSpan = tree.exprSpan(source.value);
+    if (resolved.kind === TypeKind.View && viewKindFromExtra(resolved.extra) === ViewKind.Picks) {
+      return notOfLazyView(c, srcSpan, "elements for `Array.from`");
+    }
+    const elemOpt = elementsOf(c, resolved.clone());
+    if (elemOpt !== null) {
+      srcElem = elemOpt;
+    } else if (resolved.kind === TypeKind.Error) {
+      srcElem = tyError();
+    } else {
+      const described = c.described(tree, resolved);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        `\`Array.from\` expects \`{ length: n }\` or an array, and this is ${described}`,
+        srcSpan,
+        `this is ${described}`,
+      ));
+      return tyError();
+    }
+  }
+  const mapperSpan = tree.exprSpan(mapper.value);
+  const fnId = names.functionPassed(tree, mapper.value);
+  if (fnId === null) {
+    eng.value(c, tree, names, flows, body, mapper.value);
+    return c.unbuilt(mapperSpan, "`Array.from` with a function that is not written in the call");
+  }
+  const written = tree.fnNode(fnId);
+  if (written.isAsync) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      "the function `Array.from` is passed cannot be `async`",
+      mapperSpan,
+      "each element is built synchronously",
+    ));
+    return tyError();
+  }
+  const paramCount = written.params.len as usize;
+  if (paramCount > 2) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `the function \`Array.from\` is passed takes at most 2 parameters, and ${paramCount} written`,
+      mapperSpan,
+      "write `(_, i) => ...` or `(value, i) => ...`",
+    ));
+    return tyError();
+  }
+  if (tree.expr(mapper.value).kind === ExprKind.Function) {
+    const contextual: Ty[] = [];
+    if (paramCount === 1) {
+      contextual.push(srcElem.clone());
+    } else if (paramCount >= 2) {
+      contextual.push(srcElem.clone());
+      contextual.push(tyNumber());
+    }
+    c.contextual.set(fnId, contextual);
+    if (hasExpected) {
+      const wantedElem = elementOf(c, c.withoutNull(expected));
+      if (wantedElem !== null) {
+        eng.resultWanted(c, tree, names, flows, fnId, wantedElem, span.clone());
+      }
+    }
+    eng.closureChecked(c, tree, names, flows, body, fnId);
+  }
+  const sig = eng.signature(c, tree, names, flows, fnId);
+  if (!sig.hasParams) {
+    return tyError();
+  }
+  const paramTypes = sig.params;
+  if (paramTypes.length > 0) {
+    const firstTy = c.resolve(paramTypes[0].clone());
+    const srcResolved = c.resolve(srcElem.clone());
+    let ok = false;
+    if (lengthExpr !== NO_ID) {
+      ok =
+        firstTy.kind === TypeKind.Null ||
+        firstTy.kind === TypeKind.Optional ||
+        firstTy.kind === TypeKind.Error;
+    } else {
+      ok =
+        firstTy.kind === TypeKind.Error ||
+        srcResolved.kind === TypeKind.Error ||
+        tyEquals(srcResolved.clone(), firstTy.clone()) ||
+        (firstTy.kind === TypeKind.Optional && tyEquals(c.optionals.inner(firstTy.id), srcResolved));
+    }
+    if (!ok) {
+      const got = c.described(tree, firstTy);
+      const want = c.described(tree, srcElem);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `the first parameter of \`Array.from\` receives ${want}, and this takes ${got}`,
+        mapperSpan.clone(),
+        `takes ${got}`,
+      ));
+    }
+  }
+  if (paramTypes.length > 1) {
+    const secondTy = c.resolve(paramTypes[1].clone());
+    const ok =
+      secondTy.kind === TypeKind.Number ||
+      secondTy.kind === TypeKind.Integer ||
+      secondTy.kind === TypeKind.Error;
+    if (!ok) {
+      const got = c.described(tree, secondTy);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `the index parameter of \`Array.from\` is a number, and this takes ${got}`,
+        mapperSpan,
+        `takes ${got}`,
+      ));
+    }
+  }
+  const resOpt = eng.result(c, tree, names, flows, fnId);
+  const result =
+    resOpt !== null
+      ? eng.decidedResult(c, resOpt, false, tyError())
+      : c.resultTypeNeeded(tree, names, span.clone(), fnId);
+  const resolvedResult = c.resolve(result);
+  const elemTy = resolvedResult.kind === TypeKind.Void ? c.noValueType(span) : resolvedResult;
+  const eff = defaultEffect();
+  eff.runsMany = true;
+  c.effects.set(callee, eff);
+  c.arrayFromCalls.push(fnId);
+  if (lengthExpr !== NO_ID) {
+    c.arrayMakes.set(id, {
+      kind: ArrayMakeKind.FromLength,
+      firstExpr: lengthExpr,
+      secondExpr: NO_ID,
+      fnId,
+    });
+  } else {
+    c.arrayMakes.set(id, {
+      kind: ArrayMakeKind.FromIterable,
+      firstExpr: source.value,
+      secondExpr: NO_ID,
+      fnId,
+    });
+  }
+  return arrayOf(c, elemTy);
+}
+
+export function arrayFromResultsOwned(mut c: TypeState, tree: Tree): void {
+  for (let i: usize = 0; i < (c.arrayFromCalls.length as usize); i += 1) {
+    const fnId = c.arrayFromCalls[i];
+    const returned = c.borrowedResults.get(fnId);
+    if (returned === null || returned === NO_ID) {
+      continue;
+    }
+    const span = tree.exprSpan(returned);
+    const copy: Edit = {
+      span: makeSpan(span.end, span.end),
+      replacement: ".clone()",
+    };
+    const d = new Diagnostic(
+      ErrorName.MovedOutOfBorrow,
+      "an array built by `Array.from` must own each element, and this is borrowed",
+      span,
+      "borrowed here",
+    );
+    d.setFix("copy it with `.clone()`", [copy]);
+    c.diagnostics.push(d);
+  }
+}
+
+export function fixedArrayOf(mut c: TypeState, element: Ty, length: usize): Ty {
+  const r = c.resolve(element);
+  if (r.kind === TypeKind.Error) {
+    return tyError();
+  }
+  if (r.kind === TypeKind.Undecided) {
+    const decided = c.decisions.unforced(r.id);
+    c.decisions.decide(r.id, decided.clone());
+    return tyFixedArray(c.fixedArrays.of(decided, length));
+  }
+  return tyFixedArray(c.fixedArrays.of(r, length));
+}
+
+function constWholeLength(c: TypeState, tree: Tree, varId: VariableId): usize? {
+  const expr = c.constants.get(varId);
+  if (expr === null || expr === NO_ID) {
+    return null;
+  }
+  const lit = c.literals.get(expr);
+  if (lit !== null) {
+    if ((!lit.neg || lit.mag === 0) && lit.mag <= (MAX_FIXED_ARRAY_LENGTH as u64)) {
+      return lit.mag as usize;
+    }
+    return null;
+  }
+  const e = tree.expr(expr);
+  if (e.kind === ExprKind.Number) {
+    const whole = parseWholeLiteral(tree.text(e.a));
+    if (whole !== null && !whole.overflow && whole.value <= (MAX_FIXED_ARRAY_LENGTH as u64)) {
+      return whole.value as usize;
+    }
+  }
+  return null;
+}
+
+function parseFixedLength(
+  mut c: TypeState,
+  tree: Tree,
+  span: Span,
+  text: string?,
+  varId: VariableId?,
+): usize? {
+  let resolved: usize? = null;
+  if (text !== null) {
+    const whole = parseWholeLiteral(text);
+    if (whole !== null && !whole.overflow && whole.value <= (MAX_FIXED_ARRAY_LENGTH as u64)) {
+      resolved = whole.value as usize;
+    }
+  } else if (varId !== null) {
+    resolved = constWholeLength(c, tree, varId);
+  }
+  if (resolved !== null) {
+    return resolved;
+  }
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    "fixed-size array length must be a non-negative whole-number constant",
+    span,
+    "expected a constant non-negative whole number",
+  );
+  d.setHelp("write a constant size such as `Array<u8, 4>`");
+  c.diagnostics.push(d);
+  return null;
+}
+
+export function arrayGenericType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const span = tree.typeSpan(id);
+  const tn = tree.ty(id);
+  const argsStart = tn.c as usize;
+  const argsLen = tn.d as usize;
+  if (argsLen !== 2) {
+    const help =
+      argsLen === 1
+        ? "write `T[]` for a growable array, or `Array<T, N>` for a fixed-size array"
+        : "write the element type and length, as in `Array<u8, 4>`";
+    const d = new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`Array\` takes 2 type arguments, and ${argsLen} given`,
+      span,
+      "expected element type and fixed length",
+    );
+    d.setHelp(help);
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const elemId = tree.extraIds[argsStart];
+  const lenId = tree.extraIds[argsStart + 1];
+  const elemSpan = tree.typeSpan(elemId);
+  const wt = eng.writtenType(c, tree, names, flows, elemId);
+  const element = wt.kind === TypeKind.Void ? c.noValueType(elemSpan.clone()) : wt;
+  if (c.cleanupNotKeptIn(elemSpan, element.clone(), "a fixed-size array of objects with a cleanup")) {
+    return tyError();
+  }
+  const lenSpan = tree.typeSpan(lenId);
+  const lenNode = tree.ty(lenId);
+  let length: usize? = null;
+  if (lenNode.kind === AstTypeKind.Number) {
+    length = parseFixedLength(c, tree, lenSpan, tree.text(lenNode.a), null);
+  } else if (lenNode.kind === AstTypeKind.Name) {
+    length = parseFixedLength(c, tree, lenSpan, null, names.arrayLength(lenId));
+  } else {
+    length = parseFixedLength(c, tree, lenSpan, null, null);
+  }
+  if (length !== null) {
+    return fixedArrayOf(c, element, length);
+  }
+  return tyError();
+}
+
+export function fixedArraySuffixType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const tn = tree.ty(id);
+  const elemId = tn.a;
+  const elemSpan = tree.typeSpan(elemId);
+  const wt = eng.writtenType(c, tree, names, flows, elemId);
+  const element = wt.kind === TypeKind.Void ? c.noValueType(elemSpan.clone()) : wt;
+  if (c.cleanupNotKeptIn(elemSpan, element.clone(), "a fixed-size array of objects with a cleanup")) {
+    return tyError();
+  }
+  const span = tree.typeSpan(id);
+  let resolved: usize? = null;
+  if (tn.flags === 0) {
+    resolved = parseFixedLength(c, tree, span, tree.text(tn.b), null);
+  } else {
+    const lenName = tree.extraNames[tn.b as usize].clone();
+    resolved = parseFixedLength(c, tree, lenName.span, null, names.arrayLength(id));
+  }
+  if (resolved !== null) {
+    return fixedArrayOf(c, element, resolved);
+  }
+  return tyError();
+}
+
+export function fixedArrayType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  if (tree.ty(id).kind === AstTypeKind.FixedArray) {
+    return fixedArraySuffixType(c, tree, names, flows, eng, id);
+  }
+  return arrayGenericType(c, tree, names, flows, eng, id);
+}
+
+export function fixedArrayWritten(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  elements: Argument[],
+  fixed: u32,
+): Ty {
+  const elemTy = c.fixedArrays.element(fixed);
+  const length = c.fixedArrays.length(fixed);
+  let hasSpread = false;
+  for (let i: usize = 0; i < (elements.length as usize); i += 1) {
+    const element = elements[i].clone();
+    if (element.spread) {
+      hasSpread = true;
+      eng.value(c, tree, names, flows, body, element.value);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        "`...` cannot be used in a fixed-size array literal",
+        tree.exprSpan(element.value),
+        "write each element directly, or use `Array.fill(...)`",
+      ));
+    }
+  }
+  if (!hasSpread && (elements.length as usize) !== length) {
+    for (let i: usize = 0; i < (elements.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, elements[i].value);
+    }
+    const described = c.typeText(tree, tyFixedArray(fixed));
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`${described}\` needs ${length} elements, and ${elements.length} given`,
+      span,
+      `expected ${length} elements`,
+    ));
+    return tyError();
+  }
+  if (hasSpread) {
+    return tyError();
+  }
+  for (let i: usize = 0; i < (elements.length as usize); i += 1) {
+    const element = elements[i].clone();
+    const fits = eng.expect(
+      c,
+      tree,
+      names,
+      flows,
+      body,
+      element.value,
+      elemTy.clone(),
+      becauseWith(span.clone(), "the fixed-size array holds ", ""),
+    );
+    if (fits) {
+      eng.takes(c, tree, names, flows, element.value, elemTy.clone(), takerPlace());
+    }
+  }
+  return tyFixedArray(fixed);
+}
+
+export function fixedArrayLiteral(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  elements: Argument[],
+  fixed: u32,
+): Ty {
+  return fixedArrayWritten(c, tree, names, flows, eng, body, span, elements, fixed);
+}
+
+export function arrayFillCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  hasExpected: boolean,
+  expected: Ty,
+): Ty? {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Call || e.flags !== 0) {
+    return null;
+  }
+  const callee = e.a;
+  const lm = names.libraryMember(tree, callee);
+  if (lm === null || lm.object !== "Array") {
+    return null;
+  }
+  const name = lm.name;
+  const typeArgs = readTypeArgs(tree, e.b, e.c);
+  const args = readArgs(tree, e.d, e.e);
+  const span = tree.exprSpan(id);
+  const method = tree.text(name.symbol);
+  if (method === "from") {
+    return arrayFromCalled(c, tree, names, flows, eng, body, id, callee, typeArgs, args, hasExpected, expected);
+  }
+  if (method !== "fill") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `\`Array\` has no \`${method}\``,
+      name.span,
+      "use `Array.fill(value)` or `Array.from({ length }, fn)`",
+    ));
+    return tyError();
+  }
+  let target: u32? = null;
+  if (typeArgs.length > 0) {
+    if (typeArgs.length !== 2) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        eng.value(c, tree, names, flows, body, args[i].value);
+      }
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        `\`Array.fill\` takes 2 type arguments, and ${typeArgs.length} given`,
+        span,
+        "write element type and length, as in `Array.fill<u8, 4>(0)`",
+      ));
+      return tyError();
+    }
+    const elemId = typeArgs[0];
+    const lenId = typeArgs[1];
+    const elemSpan = tree.typeSpan(elemId);
+    const wt = eng.writtenType(c, tree, names, flows, elemId);
+    const element = wt.kind === TypeKind.Void ? c.noValueType(elemSpan) : wt;
+    const lenSpan = tree.typeSpan(lenId);
+    const lenNode = tree.ty(lenId);
+    const length =
+      lenNode.kind === AstTypeKind.Number
+        ? parseFixedLength(c, tree, lenSpan, tree.text(lenNode.a), null)
+        : parseFixedLength(c, tree, lenSpan, null, null);
+    if (length === null) {
+      return tyError();
+    }
+    const fa = fixedArrayOf(c, element, length);
+    if (fa.kind !== TypeKind.FixedArray) {
+      return tyError();
+    }
+    target = fa.id;
+  } else if (hasExpected) {
+    const r = c.resolve(c.withoutNull(expected));
+    if (r.kind === TypeKind.FixedArray) {
+      target = r.id;
+    }
+  }
+  if (target === null) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    const d = new Diagnostic(
+      ErrorName.VariableNeedsType,
+      "`Array.fill` needs a fixed-size array type",
+      span,
+      "element type and length are not known here",
+    );
+    d.setHelp(
+      "give the variable a type, as in `const zeros: Array<u8, 16> = Array.fill(0)`, or write `Array.fill<u8, 16>(0)`",
+    );
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  if (args.length !== 1 || args[0].spread) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`Array.fill\` takes 1 argument, and ${args.length} given`,
+      span,
+      "pass the initial element value, as in `Array.fill(0)`",
+    ));
+    return tyError();
+  }
+  const elemTy = c.fixedArrays.element(target);
+  if (c.cleanupNotKeptIn(span.clone(), elemTy.clone(), "a fixed-size array of objects with a cleanup")) {
+    return tyError();
+  }
+  eng.expect(
+    c,
+    tree,
+    names,
+    flows,
+    body,
+    args[0].value,
+    elemTy,
+    becauseWith(span, "the fixed-size array holds ", ""),
+  );
+  return tyFixedArray(target);
+}
+
+export function arrayStaticCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  hasExpected: boolean,
+  expected: Ty,
+): Ty? {
+  return arrayFillCalled(c, tree, names, flows, eng, body, id, hasExpected, expected);
+}
+
+export function fixedArrayMember(mut c: TypeState, tree: Tree, ty: Ty, name: Name): Ty {
+  return arrayMember(c, tree, ty, name);
+}
+
+function expectWholePosition(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  arg: ExprId,
+  at: Span,
+  method: string,
+): void {
+  const found = c.resolve(eng.value(c, tree, names, flows, body, arg));
+  const isNumber =
+    found.kind === TypeKind.Number ||
+    found.kind === TypeKind.Integer ||
+    found.kind === TypeKind.Undecided ||
+    found.kind === TypeKind.Error;
+  if (!isNumber) {
+    const described = c.described(tree, found);
+    const d = new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`${method}\` takes a position, and this is ${described}`,
+      tree.exprSpan(arg),
+      `this is ${described}`,
+    );
+    d.addSecondary(at, `passed to \`${method}\``);
+    c.diagnostics.push(d);
+  }
+}
+
+export function fixedArrayMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty? {
+  const onRaw = c.exprs.get(object);
+  if (onRaw === null) {
+    return null;
+  }
+  const on = c.resolve(onRaw.clone());
+  if (on.kind !== TypeKind.FixedArray) {
+    return null;
+  }
+  const elemTy = c.fixedArrays.element(on.id);
+  const text = tree.text(name.symbol);
+  if (text === "view" || text === "slice") {
+    const arrayTy = arrayOf(c, elemTy);
+    const view = viewOf(c, arrayTy, ViewKind.Reads);
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      expectWholePosition(c, tree, names, flows, eng, body, args[i].value, name.span.clone(), text);
+    }
+    if (args.length > 2) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`${text}\` takes at most 2 arguments, and ${args.length} given`,
+        tree.exprSpan(id),
+        "pass start and optional end index",
+      ));
+    }
+    viewGiven(c, names, id, callee, view.clone());
+    return view;
+  }
+  if (text === "pointer") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    return c.pointerOf(elemTy);
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  const described = c.described(tree, on);
+  const d = new Diagnostic(
+    ErrorName.UnknownMember,
+    `${described} has no method \`${text}\``,
+    name.span,
+    "not a method of a fixed-size array",
+  );
+  if (
+    text === "push" ||
+    text === "pop" ||
+    text === "shift" ||
+    text === "unshift" ||
+    text === "splice" ||
+    text === "clear"
+  ) {
+    d.setHelp("a fixed-size array cannot change length; use `T[]` for a growable array");
+  }
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function viewOf(c: TypeState, array: Ty, writes: ViewKind): Ty {
+  const r = c.resolve(array);
+  if (r.kind === TypeKind.Array || r.kind === TypeKind.View) {
+    return tyView(r.id, writes);
+  }
+  return tyError();
+}
+
+export function receivesView(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  fnId: FunctionId,
+): ViewKind? {
+  eng.signature(c, tree, names, flows, fnId);
+  const thisVar = names.receiver(fnId);
+  if (thisVar === null) {
+    return null;
+  }
+  const thisTy = c.variables.get(thisVar);
+  if (thisTy === null) {
+    return null;
+  }
+  const r = c.resolve(thisTy.clone());
+  if (r.kind === TypeKind.View) {
+    return viewKindFromExtra(r.extra);
+  }
+  return null;
+}
+
+export function elementsOf(c: TypeState, ty: Ty): Ty? {
+  const r = c.resolve(ty);
+  if (r.kind === TypeKind.Array || r.kind === TypeKind.View) {
+    return c.arrays.element(r.id);
+  }
+  if (r.kind === TypeKind.FixedArray) {
+    return c.fixedArrays.element(r.id);
+  }
+  return null;
+}
+
+export function viewType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const span = tree.typeSpan(id);
+  const tn = tree.ty(id);
+  if (tn.d !== 1) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`View\` takes one type, and ${tn.d} are written`,
+      span,
+      "the type of the elements goes in `<>`, as in `View<number>`",
+    ));
+    return tyError();
+  }
+  const element = tree.extraIds[tn.c as usize];
+  const allowed = c.viewAllowed;
+  c.viewAllowed = false;
+  const array = arrayType(c, tree, names, flows, eng, element);
+  if (!allowed) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.MovedOutOfBorrow,
+      "a view borrows the array it is a part of, and cannot be stored or returned",
+      span,
+      "a view is the type of a `const` or a parameter alone",
+    ));
+    return tyError();
+  }
+  return viewOf(c, array, ViewKind.Reads);
+}
+
+export function viewGiven(
+  mut c: TypeState,
+  names: Names,
+  id: ExprId,
+  callee: ExprId,
+  view: Ty,
+): void {
+  const eff = defaultEffect();
+  eff.views = true;
+  c.effects.set(callee, eff);
+  const result = names.result(id);
+  if (result !== null) {
+    c.variables.set(result, view);
+  }
+}
+
+export function viewMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  used: boolean,
+  view: Ty,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  if (text === "slice" || text === "view") {
+    const num = tyNumber();
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [num.clone(), num], 2, args);
+    viewGiven(c, names, id, callee, view.clone());
+    return view.clone();
+  }
+  const resolved = c.resolve(view.clone());
+  if (resolved.kind !== TypeKind.View) {
+    return tyError();
+  }
+  const arrayId = resolved.id;
+  const writes = viewKindFromExtra(resolved.extra);
+  if (
+    text === "join" ||
+    text === "includes" ||
+    text === "indexOf" ||
+    text === "lastIndexOf" ||
+    text === "pointer"
+  ) {
+    const read = arrayRead(c, tree, names, flows, eng, body, id, tyArray(arrayId), name, args);
+    return read ?? tyError();
+  }
+  const inLibrary = body.hasFunction && tree.isLibrary(body.fnId);
+  const moves =
+    text === "reverse" ||
+    (text === "sort" && args.length === 0) ||
+    (text === "reorder" && inLibrary);
+  if (moves && writes === ViewKind.Writes) {
+    if (text === "reorder") {
+      const order = arrayOf(c, tyNumber());
+      eng.libraryArguments(c, tree, names, flows, body, id, name, [order], 0, args);
+    } else if (!sortsAsWritten(c, tree, names, flows, eng, body, id, tyArray(arrayId), name, args)) {
+      return tyError();
+    }
+    const eff = defaultEffect();
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    if (used) {
+      return c.unbuilt(tree.exprSpan(id), `the view that \`${text}\` gives back`);
+    }
+    return tyVoid();
+  }
+  const method = names.arrayMethod(name.symbol);
+  if (method !== null) {
+    const needs = receivesView(c, tree, names, flows, eng, method);
+    if (needs !== null && (needs === ViewKind.Reads || writes === ViewKind.Writes)) {
+      const element = elementsOf(c, view.clone()) ?? tyError();
+      if (text === "filter" && c.holdsObject(element)) {
+        return c.unbuilt(name.span, "a view of the elements a function picks");
+      }
+      if (text === "reduce" && args.length === 1) {
+        return c.unbuilt(tree.exprSpan(id), "`reduce` with no value to start from");
+      }
+      const call: Call = {
+        span: tree.exprSpan(id),
+        calleeSpan: name.span,
+        fnId: method,
+        id,
+        used,
+      };
+      return eng.callFunction(c, tree, names, flows, body, call, args);
+    }
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    const val = args[i].value;
+    if (tree.expr(val).kind !== ExprKind.Function) {
+      eng.value(c, tree, names, flows, body, val);
+    }
+  }
+  const described = c.described(tree, view);
+  const d = new Diagnostic(
+    ErrorName.UnknownMember,
+    `${described} has no \`${text}\``,
+    name.span,
+    "a view has `length`, `[i]`, `for...of`, `slice`, `clone` and the methods of an array that only read",
+  );
+  const changes =
+    text === "push" ||
+    text === "pop" ||
+    text === "shift" ||
+    text === "unshift" ||
+    text === "sort" ||
+    text === "reverse" ||
+    text === "splice" ||
+    text === "drain";
+  if ((text === "reverse" || text === "sort") && writes === ViewKind.Reads) {
+    d.setHelp(
+      `\`${text}\` moves the elements of the array, which a \`mut\` view does: put \`mut\` where the view is made, as in \`mut numbers.slice(1, 3)\``,
+    );
+  } else if (changes) {
+    d.setHelp(
+      "a view does not change how many elements its array has: call it on the array, or on an array of its own that `.clone()` gives",
+    );
+  }
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+function makesMutView(c: TypeState, tree: Tree, id: ExprId): boolean {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Call) {
+    return false;
+  }
+  const ce = tree.expr(e.a);
+  if (ce.kind !== ExprKind.Member) {
+    return false;
+  }
+  const nameText = tree.text(tree.extraNames[ce.b as usize].symbol);
+  if (nameText !== "slice" && nameText !== "view") {
+    return false;
+  }
+  const onRaw = c.exprs.get(ce.a);
+  if (onRaw === null) {
+    return false;
+  }
+  const on = c.resolve(onRaw.clone());
+  return (
+    on.kind === TypeKind.Array ||
+    on.kind === TypeKind.FixedArray ||
+    (on.kind === TypeKind.View && viewKindFromExtra(on.extra) === ViewKind.Writes)
+  );
+}
+
+export function mutView(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  operand: ExprId,
+): Ty {
+  const found = eng.expr(c, tree, names, flows, body, operand);
+  const span = tree.exprSpan(id);
+  let source = operand;
+  const opExpr = tree.expr(operand);
+  if (opExpr.kind === ExprKind.Call) {
+    const ce = tree.expr(opExpr.a);
+    if (ce.kind === ExprKind.Member) {
+      source = ce.a;
+    }
+  }
+  if (c.moduleConstRoot(tree, names, source) !== null) {
+    c.rejectModuleConstMutation(tree, names, id, source);
+    return tyError();
+  }
+  const resolved = c.resolve(found.clone());
+  if (resolved.kind === TypeKind.Error) {
+    return tyError();
+  }
+  if (resolved.kind === TypeKind.Array) {
+    return tyView(resolved.id, ViewKind.Writes);
+  }
+  if (resolved.kind === TypeKind.FixedArray) {
+    const elem = c.fixedArrays.element(resolved.id);
+    const array = arrayOf(c, elem);
+    return viewOf(c, array, ViewKind.Writes);
+  }
+  if (resolved.kind === TypeKind.View) {
+    const vk = viewKindFromExtra(resolved.extra);
+    if (vk === ViewKind.Writes) {
+      return found;
+    }
+    if (vk === ViewKind.Reads && makesMutView(c, tree, operand)) {
+      const view = tyView(resolved.id, ViewKind.Writes);
+      const result = names.result(operand);
+      if (result !== null) {
+        c.variables.set(result, view.clone());
+      }
+      return view;
+    }
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      "`mut` goes in front of what makes a view, and this view is made already",
+      span,
+      "a view made without `mut` stays one",
+    );
+    d.setHelp("put `mut` where the view is made, as in `mut numbers.slice(1, 3)`");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const described = c.described(tree, resolved);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.InvalidOperand,
+    `\`mut\` makes a view that writes to an array, and this is ${described}`,
+    span,
+    `${described} has no elements to write to`,
+  ));
+  return tyError();
+}
+
+export function mutViewWanted(mut c: TypeState, tree: Tree, id: ExprId, found: Ty): void {
+  const span = tree.exprSpan(id);
+  const described = c.described(tree, found.clone());
+  const r = c.resolve(found);
+  const help =
+    r.kind === TypeKind.Array || r.kind === TypeKind.FixedArray
+      ? "put `mut` in front of the array, which gives a `mut` view of all of it"
+      : "put `mut` where the view is made, as in `mut numbers.slice(1, 3)`";
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `expected a \`mut\` view, found ${described}`,
+    span,
+    "what takes this writes to the array through it",
+  );
+  d.setHelp(help);
+  c.diagnostics.push(d);
+}
+
+export function elementOfViewAssigned(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  eng: TypeEngine,
+  target: ExprId,
+  view: ExprId,
+): void {
+  const span = tree.exprSpan(target);
+  const name = eng.pathTextOf(c, tree, names, view) ?? "the view";
+  const d = new Diagnostic(
+    ErrorName.NotAssignable,
+    "an element of a view cannot be given a new value",
+    span,
+    "a view does not write to the array it is a part of",
+  );
+  d.setHelp(`\`${name}.clone()\` gives an array of its own to change, and a \`mut\` view writes to the array`);
+  c.diagnostics.push(d);
+}
+
+export function unnamedViewedBy(c: TypeState, tree: Tree, names: Names, id: ExprId): ExprId? {
+  const foundRaw = c.exprs.get(id);
+  const isView = foundRaw !== null && c.resolve(foundRaw.clone()).kind === TypeKind.View;
+  const e = tree.expr(id);
+  if (e.kind === ExprKind.Unary && unaryOpFromU8(e.op) === UnaryOp.Mut) {
+    return unnamedViewedBy(c, tree, names, e.a);
+  }
+  if (e.kind === ExprKind.Call && isView) {
+    const candidates: ExprId[] = [];
+    const ce = tree.expr(e.a);
+    if (ce.kind === ExprKind.Member) {
+      candidates.push(ce.a);
+    }
+    for (let i: u32 = 0; i < e.e; i += 1) {
+      candidates.push(tree.extraArgs[(e.d + i) as usize].value);
+    }
+    for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+      const from = candidates[i];
+      const fromRaw = c.exprs.get(from);
+      if (fromRaw === null) {
+        continue;
+      }
+      const fr = c.resolve(fromRaw.clone());
+      if (fr.kind === TypeKind.Array || fr.kind === TypeKind.View || fr.kind === TypeKind.Object) {
+        const found = unnamedViewedBy(c, tree, names, from);
+        if (found !== null) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+  if (c.isPlace(tree, names, id) || isView) {
+    return null;
+  }
+  return id;
+}
+
+export function viewTaken(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  id: ExprId,
+  ty: Ty,
+  taker: Taker,
+): boolean {
+  const foundRaw = c.exprs.get(id);
+  const found = foundRaw !== null ? foundRaw.clone() : ty.clone();
+  const isFoundView = c.resolve(found.clone()).kind === TypeKind.View;
+  const isTyView = c.resolve(ty).kind === TypeKind.View;
+  if (!isFoundView && !isTyView) {
+    return false;
+  }
+  if (taker.kind === TakerKind.Constant) {
+    const existing = c.effects.get(id);
+    const eff = existing !== null ? existing.clone() : defaultEffect();
+    eff.views = true;
+    c.effects.set(id, eff);
+  }
+  const resolvedFound = c.resolve(found);
+  if (resolvedFound.kind === TypeKind.View && viewKindFromExtra(resolvedFound.extra) === ViewKind.Picks) {
+    lazyViewTaken(c, tree, names, id, taker);
+    return true;
+  }
+  const span = tree.exprSpan(id);
+  if (taker.kind === TakerKind.Constant) {
+    viewNamed(c, tree, names, id, span);
+  } else if (
+    taker.kind === TakerKind.Declaration ||
+    taker.kind === TakerKind.Default ||
+    taker.kind === TakerKind.Place
+  ) {
+    viewKept(c, span, "stored");
+  }
+  return true;
+}
+
+export function viewOutlives(mut c: TypeState, tree: Tree, value: ExprId): void {
+  const span = tree.exprSpan(value);
+  const d = new Diagnostic(
+    ErrorName.ViewOutlivesArray,
+    "this view is of an array that is gone when the function returns",
+    span,
+    "the function was not passed the array this is a view of",
+  );
+  d.setHelp(
+    "return the array itself, or a copy of the part with `.clone()`, and write the result type as an array",
+  );
+  c.diagnostics.push(d);
+}
+
+export function viewNamed(mut c: TypeState, tree: Tree, names: Names, id: ExprId, span: Span): void {
+  const array = unnamedViewedBy(c, tree, names, id);
+  if (array === null) {
+    return;
+  }
+  const copy: Edit = {
+    span: makeSpan(span.end, span.end),
+    replacement: ".clone()",
+  };
+  const foundRaw = c.exprs.get(array);
+  const isArray = foundRaw !== null && c.resolve(foundRaw.clone()).kind === TypeKind.Array;
+  const what = isArray ? "array" : "value";
+  const help = isArray
+    ? "give the array a name of its own first, with a `const` on the line above, or keep a copy of the part with `.clone()`"
+    : "give the value a name of its own first, with a `const` on the line above, or keep a copy of what the view shows with `.clone()`";
+  const d = new Diagnostic(
+    ErrorName.ViewOfUnnamedArray,
+    `the ${what} this is a view of has no name, and is gone when the statement ends`,
+    tree.exprSpan(array),
+    `nothing holds this ${what} after the statement`,
+  );
+  d.setFix(help, [copy]);
+  c.diagnostics.push(d);
+}
+
+export function viewKept(mut c: TypeState, span: Span, kept: string): void {
+  for (let i: usize = 0; i < (c.diagnostics.length as usize); i += 1) {
+    const diag = c.diagnostics[i];
+    if (
+      diag.name === ErrorName.MovedOutOfBorrow &&
+      diag.primary.span.start === span.start &&
+      diag.primary.span.end === span.end
+    ) {
+      return;
+    }
+  }
+  const copy: Edit = {
+    span: makeSpan(span.end, span.end),
+    replacement: ".clone()",
+  };
+  const d = new Diagnostic(
+    ErrorName.MovedOutOfBorrow,
+    `a view borrows the array it is a part of, and cannot be ${kept}`,
+    span,
+    "a view is held by a `const` or a parameter",
+  );
+  d.setFix("`.clone()` gives an array of the same elements to keep", [copy]);
+  c.diagnostics.push(d);
+}
+
+function viewedWhole(mut c: TypeState, from: ExprId): void {
+  const foundRaw = c.exprs.get(from);
+  if (foundRaw === null) {
+    return;
+  }
+  const r = c.resolve(foundRaw.clone());
+  if (
+    r.kind === TypeKind.Array ||
+    (r.kind === TypeKind.View && viewKindFromExtra(r.extra) === ViewKind.Picks)
+  ) {
+    c.conversions.set(from, tyView(r.id, ViewKind.Reads));
+  }
+}
+
+function pickedBy(c: TypeState, tree: Tree, names: Names, id: ExprId): LazyPair? {
+  const e = tree.expr(id);
+  if (e.kind === ExprKind.Call) {
+    const pair = c.lazyViews.get(id);
+    return pair !== null ? pair.clone() : null;
+  }
+  if (e.kind === ExprKind.Name) {
+    const def = names.definition(id);
+    if (def === null || def.kind !== DefKind.Variable) {
+      return null;
+    }
+    const test = c.lazyNames.get(def.id);
+    return test !== null ? { source: id, test } : null;
+  }
+  return null;
+}
+
+function goneThrough(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  id: ExprId,
+  through: ExprId,
+): LazyPair? {
+  const span = tree.exprSpan(id);
+  const pair = pickedBy(c, tree, names, id);
+  if (pair === null) {
+    return null;
+  }
+  const def = names.definition(id);
+  let inside = false;
+  if (body.hasFunction && def !== null && def.kind === DefKind.Variable) {
+    const captures = names.captures(body.fnId);
+    for (let i: usize = 0; i < (captures.length as usize); i += 1) {
+      if (captures[i] === def.id) {
+        inside = true;
+        break;
+      }
+    }
+  }
+  if (inside) {
+    c.unbuilt(span, "a lazy view gone through in a function inside the one that makes it");
+    return null;
+  }
+  viewedWhole(c, pair.source);
+  const eff = defaultEffect();
+  eff.hasPicked = true;
+  eff.pickedFrom = pair.source;
+  eff.pickedTest = pair.test;
+  c.effects.set(through, eff);
+  return pair;
+}
+
+export function lazyView(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const foundRaw = c.exprs.get(object);
+  const found = foundRaw !== null ? foundRaw.clone() : tyError();
+  const resolved = c.resolve(found);
+  if (resolved.kind !== TypeKind.Array && resolved.kind !== TypeKind.View) {
+    return tyError();
+  }
+  const arrayId = resolved.id;
+  if (args.length !== 1) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    const span = tree.exprSpan(id);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`filter\` takes one function, and ${args.length} are given`,
+      makeSpan(name.span.end, span.end),
+      "the function says which elements to pick",
+    ));
+    return tyError();
+  }
+  const test = args[0].clone();
+  const element = c.arrays.element(arrayId);
+  const picksTy = c.functionType({
+    params: [element, tyNumber()],
+    result: tyBoolean(),
+  });
+  const picksId = picksTy.id;
+  let writtenSpan = name.span.clone();
+  const countFn = names.arrayMethodCalled(tree, "countPicked");
+  if (countFn !== null) {
+    const fnNode = tree.fnNode(countFn);
+    if (fnNode.params.len > 0) {
+      const keep = tree.extraParams[fnNode.params.start as usize].clone();
+      if (keep.ty !== NO_ID) {
+        writtenSpan = tree.typeSpan(keep.ty);
+      }
+    }
+  }
+  const taker: Passing = {
+    name: "`filter`",
+    at: writtenSpan,
+  };
+  eng.callbackArgument(c, tree, names, flows, body, test.value, picksId, taker);
+  c.lazyTests.set(test.value, picksId);
+  c.lazyViews.set(id, { source: object, test: test.value });
+  const lazy = tyView(arrayId, ViewKind.Picks);
+  viewGiven(c, names, id, callee, lazy.clone());
+  viewedWhole(c, object);
+  return lazy;
+}
+
+export function lazyFilter(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  return lazyView(c, tree, names, flows, eng, body, id, callee, object, name, args);
+}
+
+export function lazyViewGoneThrough(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  iterable: ExprId,
+): void {
+  goneThrough(c, tree, names, body, iterable, iterable);
+}
+
+export function lazyLoop(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  iterable: ExprId,
+): void {
+  lazyViewGoneThrough(c, tree, names, body, iterable);
+}
+
+export function lazyMember(mut c: TypeState, tree: Tree, name: Name): Ty {
+  const text = tree.text(name.symbol);
+  return notOfLazyView(c, name.span, `\`${text}\``);
+}
+
+export function lazyMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  used: boolean,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  const span = tree.exprSpan(id);
+  if (text === "filter") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      const val = args[i].value;
+      if (tree.expr(val).kind !== ExprKind.Function) {
+        eng.value(c, tree, names, flows, body, val);
+      }
+    }
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      "a lazy view is not filtered again",
+      name.span,
+      "the view this is called on already picks with a function",
+    );
+    d.setHelp("put both tests in the one function, as in `filter((x) => first(x) && second(x))`");
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  const through = `${text}Picked`;
+  const fnId = names.arrayMethodCalled(tree, through);
+  if (fnId === null) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      const val = args[i].value;
+      if (tree.expr(val).kind !== ExprKind.Function) {
+        eng.value(c, tree, names, flows, body, val);
+      }
+    }
+    return notOfLazyView(c, name.span, `\`${text}\``);
+  }
+  const pair = goneThrough(c, tree, names, body, object, callee);
+  if (pair === null) {
+    return tyError();
+  }
+  const passed: Argument[] = [{ spread: false, value: pair.test }];
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    passed.push(args[i].clone());
+  }
+  const call: Call = {
+    span,
+    calleeSpan: name.span,
+    fnId,
+    id,
+    used,
+  };
+  return eng.callFunction(c, tree, names, flows, body, call, passed);
+}
+
+export function notOfLazyView(mut c: TypeState, span: Span, what: string): Ty {
+  const d = new Diagnostic(
+    ErrorName.UnknownMember,
+    `a lazy view has no ${what}`,
+    span,
+    "which elements it picks is not known before it is gone through",
+  );
+  d.setHelp(
+    "`count()` gives how many it picks, and `clone()` an array of them, which has a `length`, `[i]` and every method of an array",
+  );
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function lazyViewNotPrinted(mut c: TypeState, span: Span): void {
+  const copy: Edit = {
+    span: makeSpan(span.end, span.end),
+    replacement: ".clone()",
+  };
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    "a lazy view is not printed",
+    span,
+    "which elements it picks is not known before it is gone through",
+  );
+  d.setFix("`.clone()` gives an array of the elements it picks, which is printed", [copy]);
+  c.diagnostics.push(d);
+}
+
+export function lazyViewTaken(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  id: ExprId,
+  taker: Taker,
+): void {
+  const span = tree.exprSpan(id);
+  if (taker.kind !== TakerKind.Constant) {
+    const kept = taker.kind === TakerKind.Return ? "returned" : "stored";
+    viewKept(c, span, kept);
+    return;
+  }
+  const nameVar = taker.variable;
+  const pair = pickedBy(c, tree, names, id);
+  if (pair === null) {
+    return;
+  }
+  const from = pair.source;
+  const test = pair.test;
+  if (tree.expr(id).kind === ExprKind.Call) {
+    if (unnamedViewedBy(c, tree, names, id) !== null) {
+      viewNamed(c, tree, names, id, span);
+      return;
+    }
+    if (!c.isPlace(tree, names, from)) {
+      const d = new Diagnostic(
+        ErrorName.ViewOfUnnamedArray,
+        "the view this lazy view picks from has no name, and a `const` holds a lazy view of one that has",
+        tree.exprSpan(from),
+        "made here, and gone through later",
+      );
+      d.setHelp("give the view a name of its own first, with a `const` on the line above");
+      c.diagnostics.push(d);
+      return;
+    }
+  }
+  const testDef = names.definition(test);
+  const isParameter =
+    testDef !== null && testDef.kind === DefKind.Variable && c.parameters.has(testDef.id);
+  if (names.functionPassed(tree, test) === null && !isParameter) {
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      "a lazy view that a `const` holds picks with a function that stays the same",
+      tree.exprSpan(test),
+      "a variable can be given another function before the view is gone through",
+    );
+    d.setHelp("write the function in the call, or name a declared function or a parameter");
+    c.diagnostics.push(d);
+    return;
+  }
+  c.lazyNames.set(nameVar, test);
+}

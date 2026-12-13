@@ -1,0 +1,341 @@
+import { ExprId, FunctionId, NO_ID } from "../syntax/tree.jt";
+import { VariableId } from "./names.jt";
+import { Path, pathVariable } from "./path.jt";
+
+export enum ToKind {
+  Parameter,
+  Callback,
+}
+
+export type ToTarget = {
+  kind: ToKind;
+  owner: u32;
+  index: usize;
+};
+
+export function toParameter(fnId: FunctionId, index: usize): ToTarget {
+  return { kind: ToKind.Parameter, owner: fnId, index };
+}
+
+export function toCallback(varId: VariableId, index: usize): ToTarget {
+  return { kind: ToKind.Callback, owner: varId, index };
+}
+
+export type PassedArg = {
+  path: Path;
+  at: ExprId;
+  to: ToTarget;
+};
+
+export type PassedFunction = {
+  arg: ExprId;
+  fnId: FunctionId;
+  param: usize;
+};
+
+export type FlowCall = {
+  callee: ExprId;
+  hasFn: boolean;
+  fnId: FunctionId;
+  passed: PassedArg[];
+  functions: PassedFunction[];
+  passesOn: boolean;
+  passesHeld: boolean;
+};
+
+export enum TakerKind {
+  Place,
+  Object,
+  Array,
+  Return,
+  Result,
+  Closure,
+  Task,
+  Await,
+}
+
+export type Taker = {
+  kind: TakerKind;
+  path: Path;
+  id: u32;
+};
+
+export function takerPlace(path: Path): Taker {
+  return { kind: TakerKind.Place, path, id: 0 };
+}
+
+export function takerSimple(kind: TakerKind): Taker {
+  return { kind, path: pathVariable(0), id: 0 };
+}
+
+export function takerClosure(fnId: FunctionId): Taker {
+  return { kind: TakerKind.Closure, path: pathVariable(0), id: fnId };
+}
+
+export function takerTask(started: ExprId): Taker {
+  return { kind: TakerKind.Task, path: pathVariable(0), id: started };
+}
+
+export enum StepKind {
+  Set,
+  Named,
+  NamedResult,
+  Read,
+  Change,
+  Take,
+  Pass,
+  Called,
+  Runs,
+}
+
+export type Step = {
+  kind: StepKind;
+  variable: VariableId;
+  at: ExprId;
+  path: Path;
+  callIndex: usize;
+  taker: Taker;
+  to: ToTarget;
+  hasThrough: boolean;
+  throughFn: FunctionId;
+  throughParam: usize;
+};
+
+export function stepSet(variable: VariableId, at: ExprId): Step {
+  return {
+    kind: StepKind.Set,
+    variable,
+    at,
+    path: pathVariable(0),
+    callIndex: 0,
+    taker: takerSimple(TakerKind.Object),
+    to: toParameter(0, 0),
+    hasThrough: false,
+    throughFn: NO_ID,
+    throughParam: 0,
+  };
+}
+
+export function stepNamed(name: VariableId, path: Path, at: ExprId): Step {
+  return {
+    kind: StepKind.Named,
+    variable: name,
+    at,
+    path,
+    callIndex: 0,
+    taker: takerSimple(TakerKind.Object),
+    to: toParameter(0, 0),
+    hasThrough: false,
+    throughFn: NO_ID,
+    throughParam: 0,
+  };
+}
+
+export function stepNamedResult(name: VariableId, callIndex: usize, at: ExprId): Step {
+  return {
+    kind: StepKind.NamedResult,
+    variable: name,
+    at,
+    path: pathVariable(0),
+    callIndex,
+    taker: takerSimple(TakerKind.Object),
+    to: toParameter(0, 0),
+    hasThrough: false,
+    throughFn: NO_ID,
+    throughParam: 0,
+  };
+}
+
+export function stepRead(path: Path, at: ExprId): Step {
+  return {
+    kind: StepKind.Read,
+    variable: 0,
+    at,
+    path,
+    callIndex: 0,
+    taker: takerSimple(TakerKind.Object),
+    to: toParameter(0, 0),
+    hasThrough: false,
+    throughFn: NO_ID,
+    throughParam: 0,
+  };
+}
+
+export function stepChange(path: Path, at: ExprId): Step {
+  return {
+    kind: StepKind.Change,
+    variable: 0,
+    at,
+    path,
+    callIndex: 0,
+    taker: takerSimple(TakerKind.Object),
+    to: toParameter(0, 0),
+    hasThrough: false,
+    throughFn: NO_ID,
+    throughParam: 0,
+  };
+}
+
+export function stepTake(path: Path, at: ExprId, into: Taker): Step {
+  return {
+    kind: StepKind.Take,
+    variable: 0,
+    at,
+    path,
+    callIndex: 0,
+    taker: into,
+    to: toParameter(0, 0),
+    hasThrough: false,
+    throughFn: NO_ID,
+    throughParam: 0,
+  };
+}
+
+export function stepPass(path: Path, at: ExprId, to: ToTarget): Step {
+  return {
+    kind: StepKind.Pass,
+    variable: 0,
+    at,
+    path,
+    callIndex: 0,
+    taker: takerSimple(TakerKind.Object),
+    to,
+    hasThrough: false,
+    throughFn: NO_ID,
+    throughParam: 0,
+  };
+}
+
+export function stepCalled(path: Path, at: ExprId, to: ToTarget): Step {
+  return {
+    kind: StepKind.Called,
+    variable: 0,
+    at,
+    path,
+    callIndex: 0,
+    taker: takerSimple(TakerKind.Object),
+    to,
+    hasThrough: false,
+    throughFn: NO_ID,
+    throughParam: 0,
+  };
+}
+
+export function stepRuns(
+  callback: VariableId,
+  at: ExprId,
+  hasThrough: boolean,
+  throughFn: FunctionId,
+  throughParam: usize,
+): Step {
+  return {
+    kind: StepKind.Runs,
+    variable: callback,
+    at,
+    path: pathVariable(0),
+    callIndex: 0,
+    taker: takerSimple(TakerKind.Object),
+    to: toParameter(0, 0),
+    hasThrough,
+    throughFn,
+    throughParam,
+  };
+}
+
+export type Block = {
+  steps: Step[];
+  next: usize[];
+  runs: boolean;
+};
+
+export type ExprFnPair = {
+  expr: ExprId;
+  fnId: FunctionId;
+};
+
+export type NullInBlock = {
+  block: usize;
+  variable: VariableId;
+};
+
+export type BlockStepPos = {
+  block: usize;
+  step: usize;
+};
+
+export type UnmatchedSwitch = {
+  subject: ExprId;
+  unmatched: usize;
+  after: usize;
+};
+
+export class Flow {
+  blocks: Block[];
+  calls: FlowCall[];
+  kept: ExprFnPair[];
+  started: ExprFnPair[];
+  isolated: ExprFnPair[];
+  together: usize[][];
+  lentByMap: usize[];
+  nextRound: ExprId[];
+  nullIn: NullInBlock[];
+  givenNull: BlockStepPos[];
+  unmatched: UnmatchedSwitch[];
+
+  constructor() {
+    this.blocks = [];
+    this.calls = [];
+    this.kept = [];
+    this.started = [];
+    this.isolated = [];
+    this.together = [];
+    this.lentByMap = [];
+    this.nextRound = [];
+    this.nullIn = [];
+    this.givenNull = [];
+    this.unmatched = [];
+  }
+}
+
+export type Effect = {
+  changes: boolean;
+  replaces: boolean;
+  keeps: boolean;
+  takes: boolean;
+  views: boolean;
+  hasPicked: boolean;
+  pickedFrom: ExprId;
+  pickedTest: ExprId;
+  runs: boolean;
+  runsMany: boolean;
+};
+
+export function defaultEffect(): Effect {
+  return {
+    changes: false,
+    replaces: false,
+    keeps: false,
+    takes: false,
+    views: false,
+    hasPicked: false,
+    pickedFrom: NO_ID,
+    pickedTest: NO_ID,
+    runs: false,
+    runsMany: false,
+  };
+}
+
+export function effectEquals(a: Effect, b: Effect): boolean {
+  return (
+    a.changes === b.changes &&
+    a.replaces === b.replaces &&
+    a.keeps === b.keeps &&
+    a.takes === b.takes &&
+    a.views === b.views &&
+    a.hasPicked === b.hasPicked &&
+    a.pickedFrom === b.pickedFrom &&
+    a.pickedTest === b.pickedTest &&
+    a.runs === b.runs &&
+    a.runsMany === b.runsMany
+  );
+}

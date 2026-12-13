@@ -1,0 +1,3635 @@
+import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { parseNumberLiteral, parseWholeLiteral } from "../../syntax/literal.jt";
+import { Span, makeSpan } from "../../syntax/source.jt";
+import {
+  Argument,
+  Attribute,
+  BinaryOp,
+  ClassMemberKind,
+  EnumMember,
+  ExprId,
+  ExprKind,
+  FunctionBodyKind,
+  FunctionId,
+  FunctionKind,
+  ItemKind,
+  ItemNode,
+  NO_ID,
+  Name,
+  PatternKind,
+  PostfixOp,
+  Property,
+  PropertyKind,
+  PropertyNameKind,
+  StmtId,
+  StmtKind,
+  SymbolId,
+  Tree,
+  TypeId,
+  TypeKind as AstTypeKind,
+  TypeMember,
+  TypeMemberKind,
+  UnaryOp,
+  Visibility,
+  binaryOpFromU8,
+  unaryOpFromU8,
+} from "../../syntax/tree.jt";
+import {
+  DefKind,
+  Names,
+  TypeDefKind,
+  VariableId,
+  builtinFromId,
+  builtinName,
+} from "../names.jt";
+import { defaultEffect } from "../flowGraph.jt";
+import { Flows, paramKey } from "../flow.jt";
+import { Path } from "../path.jt";
+import {
+  Ty,
+  TypeKind,
+  ViewKind,
+  integerFromId,
+  integerWidensTo,
+  numberTypeNamed,
+  tyArray,
+  tyBoolean,
+  tyEquals,
+  tyError,
+  tyNumber,
+  tyObject,
+  tyString,
+  tyVoid,
+  viewKindFromExtra,
+} from "./ty.jt";
+import {
+  Always,
+  AlwaysKind,
+  ClassInfo,
+  Field,
+  InterfaceMethod,
+  ListedKind,
+  MethodSignature,
+  StartKind,
+  StaticConstEntry,
+  alwaysBool,
+  alwaysEquals,
+  alwaysNone,
+  alwaysNum,
+  alwaysText,
+  alwaysTy,
+  defaultLayout,
+  layoutHasAny,
+} from "./tables.jt";
+import {
+  Body,
+  Taker,
+  TakerKind,
+  TypeEngine,
+  TypeState,
+  Used,
+  becausePlain,
+  becauseWith,
+  bodyOfModule,
+  showsGiven,
+  takerPlace,
+} from "./state.jt";
+import { readLayoutAttributes } from "./lowlevel.jt";
+
+type Given = {
+  name: SymbolId;
+  span: Span;
+  ty: Ty;
+  always: Always;
+  hasWritten: boolean;
+  written: Span;
+};
+
+type SpreadEntry = {
+  propIndex: usize;
+  value: ExprId;
+  found: Ty;
+  source: u32;
+};
+
+type NamedMethodSig = {
+  sym: SymbolId;
+  sig: MethodSignature;
+};
+
+export type FieldsWrittenResult = {
+  known: boolean;
+  fields: Field[];
+  start: u32;
+};
+
+export type BoundTypeArg = {
+  param: u32;
+  to: Ty;
+};
+
+type ConstructedInfo = {
+  thisVar: VariableId;
+  object: u32;
+};
+
+function containsSymbol(list: SymbolId[], sym: SymbolId): boolean {
+  for (let i: usize = 0; i < (list.length as usize); i += 1) {
+    if (list[i] === sym) { return true; }
+  }
+  return false;
+}
+
+function itemAttributes(tree: Tree, item: ItemNode): Attribute[] {
+  const out: Attribute[] = [];
+  for (let i: u32 = 0; i < item.attributes.len; i += 1) {
+    out.push(tree.extraAttrs[(item.attributes.start + i) as usize].clone());
+  }
+  return out;
+}
+
+export function declaredType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  stmt: StmtId,
+  used: Span,
+): Ty {
+  const known = c.declared.get(stmt);
+  if (known !== null) {
+    return known.clone();
+  }
+  if (c.declaredInProgress.has(stmt)) {
+    const inProg = c.inProgressObjects.get(stmt);
+    if (inProg !== null && c.indirectionDepth > inProg.entryDepth) {
+      const placeholder = inProg.placeholder;
+      c.objects.markRecursive(placeholder);
+      return tyObject(placeholder);
+    }
+    return partOfItself(c, tree, eng, stmt, used);
+  }
+  c.declaredInProgress.add(stmt);
+  let hasReserved = false;
+  let reserved: u32 = 0;
+  const st = tree.stmt(stmt);
+  if (st.kind === StmtKind.Item) {
+    const item = tree.itemNode(st.a);
+    if (
+      item.kind === ItemKind.TypeAlias &&
+      item.b === 0 &&
+      tree.ty(item.c).kind === AstTypeKind.Object
+    ) {
+      const placeholder = c.objects.reserve(item.name.symbol);
+      c.inProgressObjects.set(stmt, { placeholder, entryDepth: c.indirectionDepth });
+      hasReserved = true;
+      reserved = placeholder;
+    } else if (item.kind === ItemKind.Class && item.b === 0) {
+      const placeholder = c.objects.reserve(item.name.symbol);
+      c.inProgressObjects.set(stmt, { placeholder, entryDepth: c.indirectionDepth });
+      hasReserved = true;
+      reserved = placeholder;
+    }
+  }
+  let ty = readDeclaredType(c, tree, names, flows, eng, stmt);
+  if (hasReserved) {
+    c.inProgressObjects.delete(stmt);
+    if (c.objects.isRecursive(reserved) && ty.kind === TypeKind.Object && ty.id !== reserved) {
+      const fields = c.objects.fields(ty.id);
+      const layout = c.objects.layout(ty.id);
+      c.objects.finishRecursive(reserved, fields, layout);
+      ty = tyObject(reserved);
+    }
+  }
+  c.declaredInProgress.delete(stmt);
+  c.declared.set(stmt, ty.clone());
+  return ty;
+}
+
+function readDeclaredType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  stmt: StmtId,
+): Ty {
+  const st = tree.stmt(stmt);
+  if (st.kind !== StmtKind.Item) {
+    return tyError();
+  }
+  const item = tree.itemNode(st.a);
+  if (item.kind === ItemKind.Enum) {
+    const members: EnumMember[] = [];
+    for (let i: u32 = 0; i < item.c; i += 1) {
+      members.push(tree.extraEnumMembers[(item.b + i) as usize].clone());
+    }
+    return eng.enumType(c, tree, names, flows, item.name.clone(), item.a !== NO_ID, item.a, members);
+  }
+  if (item.kind === ItemKind.Class) {
+    const attrs = itemAttributes(tree, item);
+    const layout = readLayoutAttributes(c, tree, attrs);
+    const ty = classType(c, tree, names, flows, eng, stmt, item);
+    if (layoutHasAny(layout) && ty.kind === TypeKind.Object) {
+      c.objects.setLayout(ty.id, layout);
+    }
+    return ty;
+  }
+  if (item.kind !== ItemKind.TypeAlias && item.kind !== ItemKind.Interface) {
+    return tyError();
+  }
+  const attrs: Attribute[] = item.kind === ItemKind.TypeAlias ? itemAttributes(tree, item) : [];
+  const layout = item.kind === ItemKind.TypeAlias
+    ? readLayoutAttributes(c, tree, attrs.clone())
+    : defaultLayout();
+  if (item.b > 0) {
+    return eng.genericTypeRead(c, tree, names, flows, stmt);
+  }
+  let ty = tyError();
+  if (item.kind === ItemKind.Interface) {
+    const extendsIds: TypeId[] = [];
+    for (let i: u32 = 0; i < item.d; i += 1) {
+      extendsIds.push(tree.extraIds[(item.c + i) as usize]);
+    }
+    const members: TypeMember[] = [];
+    for (let i: u32 = 0; i < item.f; i += 1) {
+      members.push(tree.extraTypeMembers[(item.e + i) as usize].clone());
+    }
+    const itTy = interfaceType(c, tree, names, flows, eng, item.name.clone(), extendsIds, members);
+    if (c.isInterface(itTy.clone())) {
+      return itTy;
+    }
+    ty = itTy;
+  } else {
+    const resolved = eng.writtenType(c, tree, names, flows, item.c);
+    if (layoutHasAny(layout)) {
+      if (resolved.kind === TypeKind.Object) {
+        const fields = c.objects.fields(resolved.id);
+        const nominal = c.objects.declareWithLayout(fields, item.name.symbol, layout);
+        return tyObject(nominal);
+      }
+      if (resolved.kind !== TypeKind.Error) {
+        const span = attrs.length > 0 ? attrs[0].name.span.clone() : tree.typeSpan(item.c);
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidAttribute,
+          "layout attributes can only be used on object or class types",
+          span,
+          "not an object type",
+        ));
+      }
+    }
+    ty = resolved;
+  }
+  if (ty.kind === TypeKind.Object) {
+    c.objects.setName(ty.id, item.name.symbol);
+  }
+  c.nameStringSet(ty, item.name.symbol);
+  c.nameUnion(ty, item.name.symbol);
+  return ty;
+}
+
+export function partOfItself(
+  mut c: TypeState,
+  tree: Tree,
+  eng: TypeEngine,
+  stmt: StmtId,
+  used: Span,
+): Ty {
+  const st = tree.stmt(stmt);
+  if (st.kind !== StmtKind.Item) {
+    return tyError();
+  }
+  const item = tree.itemNode(st.a);
+  if (item.kind === ItemKind.Enum) {
+    return eng.enumStoredAsItself(c, used);
+  }
+  if (
+    item.kind !== ItemKind.TypeAlias &&
+    item.kind !== ItemKind.Interface &&
+    item.kind !== ItemKind.Class
+  ) {
+    return tyError();
+  }
+  const name = item.name;
+  const text = tree.text(name.symbol);
+  const d = new Diagnostic(
+    ErrorName.RecursiveType,
+    `\`${text}\` is a part of itself`,
+    used,
+    `a \`${text}\` would hold another \`${text}\` without end`,
+  );
+  d.addSecondary(name.span, `\`${text}\` is declared here`);
+  d.setHelp(`a field that refers back to its own type goes in a \`Box\`, as in \`Box<${text}>?\``);
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function objectType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  members: TypeMember[],
+): Ty {
+  const dummyMethods: InterfaceMethod[] = [];
+  const res = fieldsWritten(c, tree, names, flows, eng, members, false, dummyMethods);
+  if (!res.known) {
+    return tyError();
+  }
+  const start = res.start;
+  return tyObject(c.objects.intern(res.fields, { kind: ListedKind.Type, pos: start }));
+}
+
+export function fieldsWritten(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  members: TypeMember[],
+  collectMethods: boolean,
+  mut methods: InterfaceMethod[],
+): FieldsWrittenResult {
+  const fields: Field[] = [];
+  const written: Span[] = [];
+  let known = true;
+  for (let i: usize = 0; i < (members.length as usize); i += 1) {
+    const member = members[i].clone();
+    if (member.kind === TypeMemberKind.Method) {
+      if (collectMethods && member.name.kind === PropertyNameKind.Name) {
+        methods.push({
+          name: { symbol: member.name.id, span: member.name.span.clone() },
+          fnId: member.id,
+        });
+        continue;
+      }
+      c.unbuilt(member.span, "methods in an object type");
+      known = false;
+      continue;
+    }
+    if (member.name.kind !== PropertyNameKind.Name) {
+      c.unbuilt(member.span, "fields whose name is not a plain word");
+      known = false;
+      continue;
+    }
+    const readonly = member.readonly;
+    const name: Name = { symbol: member.name.id, span: member.name.span.clone() };
+    const tyId = member.id;
+    const tn = tree.ty(tyId);
+    let ty = tyError();
+    let always = alwaysNone();
+    if (tn.kind === AstTypeKind.Bool) {
+      always = alwaysBool(tn.flags !== 0);
+      ty = alwaysTy(always);
+    } else if (tn.kind === AstTypeKind.Number) {
+      const held = numberAlwaysHeld(c, tree, tyId, tn.a);
+      if (held !== null) {
+        always = held;
+        ty = alwaysTy(always);
+      } else {
+        ty = tyError();
+        always = alwaysNone();
+      }
+    } else {
+      const wt = eng.writtenType(c, tree, names, flows, tyId);
+      ty = wt.kind === TypeKind.Void ? c.noValueType(tree.typeSpan(tyId)) : wt;
+    }
+    let firstIdx: usize? = null;
+    for (let k: usize = 0; k < (fields.length as usize); k += 1) {
+      if (fields[k].name === name.symbol) {
+        firstIdx = k;
+        break;
+      }
+    }
+    if (firstIdx !== null) {
+      duplicateField(c, tree, name, written[firstIdx].clone());
+      continue;
+    }
+    fields.push({ name: name.symbol, ty, readonly, always });
+    written.push(name.span);
+  }
+  const start: u32 = written.length > 0 ? written[0].start : 0;
+  return { known, fields, start };
+}
+
+export function duplicateField(mut c: TypeState, tree: Tree, name: Name, first: Span): void {
+  const text = tree.text(name.symbol);
+  const d = new Diagnostic(
+    ErrorName.DuplicateField,
+    `the field \`${text}\` is written twice`,
+    name.span,
+    "written again here",
+  );
+  d.addSecondary(first, `\`${text}\` is first written here`);
+  c.diagnostics.push(d);
+}
+
+export function objectLiteral(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  properties: Property[],
+  expected: u32?,
+): Ty {
+  const given: Given[] = [];
+  const spreads: SpreadEntry[] = [];
+  let known = true;
+  for (let propIndex: usize = 0; propIndex < (properties.length as usize); propIndex += 1) {
+    const prop = properties[propIndex].clone();
+    let name: Name = { symbol: 0, span: makeSpan(0, 0) };
+    let value: ExprId = NO_ID;
+    if (prop.kind === PropertyKind.Field) {
+      if (prop.name.kind === PropertyNameKind.Name) {
+        name = { symbol: prop.name.id, span: prop.name.span.clone() };
+        value = prop.value;
+      } else {
+        eng.value(c, tree, names, flows, body, prop.value);
+        c.unbuilt(prop.span, "fields whose name is not a plain word");
+        known = false;
+        continue;
+      }
+    } else if (prop.kind === PropertyKind.Shorthand) {
+      name = { symbol: prop.name.id, span: prop.name.span.clone() };
+      value = prop.value;
+    } else if (prop.kind === PropertyKind.Spread) {
+      const spreadOk = spreadIntoObject(
+        c, tree, names, flows, eng, body, propIndex, prop.span.clone(), prop.value, expected, given, spreads,
+      );
+      if (!spreadOk) { known = false; }
+      continue;
+    } else {
+      c.unbuilt(prop.span, "methods in an object");
+      known = false;
+      continue;
+    }
+    let existing: usize? = null;
+    for (let k: usize = 0; k < (given.length as usize); k += 1) {
+      if (given[k].name === name.symbol) {
+        existing = k;
+        break;
+      }
+    }
+    const hasDuplicate = existing !== null && given[existing].hasWritten;
+    const dupSpan = hasDuplicate && existing !== null ? given[existing].written.clone() : makeSpan(0, 0);
+    let ty = tyError();
+    let always = alwaysNone();
+    if (expected !== null) {
+      ty = fieldValue(c, tree, names, flows, eng, body, name.clone(), value, expected);
+      const ef = c.objects.field(expected, name.symbol);
+      always = ef !== null ? ef.always.clone() : alwaysNone();
+    } else if (
+      existing !== null &&
+      given[existing].ty.kind === TypeKind.Optional &&
+      tree.expr(value).kind === ExprKind.Null
+    ) {
+      const prior = given[existing].ty.clone();
+      eng.expect(
+        c, tree, names, flows, body, value, prior.clone(),
+        becausePlain(name.span.clone(), "the field already holds an optional type"),
+      );
+      ty = prior;
+    } else {
+      ty = fieldValue(c, tree, names, flows, eng, body, name.clone(), value, null);
+    }
+    takes(c, tree, names, flows, eng, value, ty.clone(), takerPlace());
+    if (hasDuplicate) {
+      duplicateField(c, tree, name, dupSpan);
+      continue;
+    }
+    const entry: Given = {
+      name: name.symbol,
+      span: name.span.clone(),
+      ty,
+      always,
+      hasWritten: true,
+      written: name.span.clone(),
+    };
+    if (existing !== null) {
+      given[existing] = entry;
+    } else {
+      given.push(entry);
+    }
+  }
+  takeSpreadSources(c, tree, names, flows, eng, properties, spreads);
+  if (expected === null) {
+    if (!known) {
+      return tyError();
+    }
+    const fields: Field[] = [];
+    for (let i: usize = 0; i < (given.length as usize); i += 1) {
+      fields.push({
+        name: given[i].name,
+        ty: given[i].ty.clone(),
+        readonly: false,
+        always: alwaysNone(),
+      });
+    }
+    const start = given.length > 0 ? given[0].span.start : tree.exprSpan(id).start;
+    return tyObject(c.objects.intern(fields, { kind: ListedKind.Object, pos: start }));
+  }
+  if (known) {
+    checkSpreadFields(c, tree, expected, given.clone());
+    checkEveryFieldGiven(c, tree, id, expected, given);
+  }
+  return tyObject(expected);
+}
+
+function spreadIntoObject(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  propIndex: usize,
+  span: Span,
+  value: ExprId,
+  expected: u32?,
+  mut given: Given[],
+  mut spreads: SpreadEntry[],
+): boolean {
+  const foundRaw = eng.value(c, tree, names, flows, body, value);
+  const found = c.resolve(foundRaw);
+  if (found.kind === TypeKind.Error) {
+    return false;
+  }
+  if (found.kind !== TypeKind.Object || c.objects.isTuple(found.id)) {
+    const described = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`...\` in an object takes the fields of an object, and this is ${described}`,
+      span,
+      `this is ${described}`,
+    ));
+    return false;
+  }
+  const source = found.id;
+  if (c.hasCleanup(found.clone())) {
+    const described = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `${described} has a cleanup, so it cannot be spread`,
+      span,
+      "an object with a cleanup stands for one thing, and cannot be taken apart",
+    ));
+    return false;
+  }
+  if (hasPrivateOutside(c, names, body, source)) {
+    const described = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.PrivateMember,
+      `${described} has private fields and cannot be spread here`,
+      span,
+      "only the methods of its class can read its private fields",
+    ));
+    return false;
+  }
+  let ok = true;
+  const fields = c.objects.fields(source);
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const field = fields[i].clone();
+    if (expected !== null && c.objects.field(expected, field.name) === null) {
+      const text = tree.text(field.name);
+      const object = c.described(tree, tyObject(expected));
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.UnknownMember,
+        `${object} has no field \`${text}\``,
+        span.clone(),
+        `\`${text}\` is spread here, and is not a field of ${object}`,
+      ));
+      ok = false;
+      continue;
+    }
+    const sourceTy = c.resolve(field.ty.clone());
+    let existing: usize? = null;
+    for (let k: usize = 0; k < (given.length as usize); k += 1) {
+      if (given[k].name === field.name) {
+        existing = k;
+        break;
+      }
+    }
+    if (existing === null) {
+      given.push({
+        name: field.name,
+        span: span.clone(),
+        ty: sourceTy,
+        always: field.always.clone(),
+        hasWritten: false,
+        written: makeSpan(0, 0),
+      });
+    } else {
+      // decisions #absent-and-null: a spread skips `null` over an existing value.
+      if (sourceTy.kind === TypeKind.Null) {
+        continue;
+      }
+      if (sourceTy.kind === TypeKind.Optional) {
+        const inner = c.optionals.inner(sourceTy.id);
+        const prior = given[existing].ty.clone();
+        if (prior.kind === TypeKind.Null) {
+          given[existing].ty = sourceTy;
+          given[existing].span = span.clone();
+          given[existing].always = alwaysNone();
+          given[existing].hasWritten = false;
+        } else if (tyEquals(c.withoutNull(prior.clone()), inner)) {
+          given[existing].always = alwaysNone();
+          given[existing].hasWritten = false;
+          given[existing].span = span.clone();
+        } else if (prior.kind !== TypeKind.Error && inner.kind !== TypeKind.Error) {
+          const text = tree.text(field.name);
+          const want = c.described(tree, prior);
+          const got = c.described(tree, sourceTy);
+          c.diagnostics.push(new Diagnostic(
+            ErrorName.TypeMismatch,
+            `\`${text}\` is ${want}, and this spread gives ${got}`,
+            span.clone(),
+            `gives \`${text}\` as ${got}`,
+          ));
+          ok = false;
+        }
+      } else {
+        given[existing].ty = sourceTy;
+        given[existing].span = span.clone();
+        given[existing].always = field.always.clone();
+        given[existing].hasWritten = false;
+      }
+    }
+  }
+  spreads.push({ propIndex, value, found, source });
+  return ok;
+}
+
+function takeSpreadSources(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  properties: Property[],
+  spreads: SpreadEntry[],
+): void {
+  for (let i: usize = 0; i < (spreads.length as usize); i += 1) {
+    const sp = spreads[i].clone();
+    const fields = c.objects.fields(sp.source);
+    let takesObject = false;
+    for (let k: usize = 0; k < (fields.length as usize); k += 1) {
+      if (
+        c.holdsObject(fields[k].ty.clone()) &&
+        !overwrittenAfter(c, properties, spreads, sp.propIndex, fields[k].name)
+      ) {
+        takesObject = true;
+        break;
+      }
+    }
+    if (takesObject) {
+      takes(c, tree, names, flows, eng, sp.value, sp.found.clone(), takerPlace());
+      const eff = defaultEffect();
+      eff.takes = true;
+      c.effects.set(sp.value, eff);
+    }
+  }
+}
+
+function overwrittenAfter(
+  c: TypeState,
+  properties: Property[],
+  spreads: SpreadEntry[],
+  after: usize,
+  name: SymbolId,
+): boolean {
+  for (let index = after + 1; index < (properties.length as usize); index += 1) {
+    const prop = properties[index];
+    if (
+      (prop.kind === PropertyKind.Field || prop.kind === PropertyKind.Shorthand) &&
+      prop.name.kind === PropertyNameKind.Name &&
+      prop.name.id === name
+    ) {
+      return true;
+    }
+    if (prop.kind === PropertyKind.Spread) {
+      for (let s: usize = 0; s < (spreads.length as usize); s += 1) {
+        if (spreads[s].propIndex === index) {
+          const field = c.objects.field(spreads[s].source, name);
+          if (field !== null) {
+            const r = c.resolve(field.ty);
+            if (r.kind !== TypeKind.Null && r.kind !== TypeKind.Optional) {
+              return true;
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function checkSpreadFields(mut c: TypeState, tree: Tree, expected: u32, given: Given[]): void {
+  const object = c.described(tree, tyObject(expected));
+  for (let i: usize = 0; i < (given.length as usize); i += 1) {
+    const entry = given[i].clone();
+    if (entry.hasWritten) { continue; }
+    const want = c.objects.field(expected, entry.name);
+    if (want === null) { continue; }
+    const text = tree.text(entry.name);
+    if (!typeFits(c, entry.ty.clone(), want.ty.clone())) {
+      const wantDesc = c.described(tree, want.ty);
+      const foundDesc = c.described(tree, entry.ty);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `\`${text}\` is ${wantDesc} in ${object}, and the spread gives ${foundDesc}`,
+        entry.span,
+        `gives \`${text}\` as ${foundDesc}`,
+      ));
+    } else if (want.always.kind !== AlwaysKind.None && !alwaysEquals(entry.always, want.always)) {
+      const aText = alwaysText(want.always);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `\`${text}\` is always \`${aText}\` in ${object}, and the spread does not guarantee it`,
+        entry.span,
+        `expected \`${aText}\` for \`${text}\``,
+      ));
+    }
+  }
+}
+
+export function typeFits(c: TypeState, foundIn: Ty, expectedIn: Ty): boolean {
+  const found = c.resolve(foundIn);
+  const expected = c.resolve(expectedIn);
+  if (tyEquals(found, expected) || found.kind === TypeKind.Error || expected.kind === TypeKind.Error) {
+    return true;
+  }
+  if ((found.kind === TypeKind.Integer || found.kind === TypeKind.F32) && expected.kind === TypeKind.Number) {
+    return true;
+  }
+  if (found.kind === TypeKind.Integer && expected.kind === TypeKind.Integer) {
+    return integerWidensTo(integerFromId(found.id), integerFromId(expected.id));
+  }
+  if (found.kind === TypeKind.StringSet && expected.kind === TypeKind.StringSet) {
+    return c.isPartOf(found.id, expected.id);
+  }
+  if (found.kind === TypeKind.StringSet && expected.kind === TypeKind.String) {
+    return true;
+  }
+  if (found.kind === TypeKind.Union && expected.kind === TypeKind.Union) {
+    return c.isPartOfUnion(found.id, expected.id);
+  }
+  if (
+    found.kind === TypeKind.View &&
+    viewKindFromExtra(found.extra) === ViewKind.Writes &&
+    expected.kind === TypeKind.View &&
+    viewKindFromExtra(expected.extra) === ViewKind.Reads
+  ) {
+    return found.id === expected.id;
+  }
+  if (
+    found.kind === TypeKind.FixedArray &&
+    expected.kind === TypeKind.View &&
+    viewKindFromExtra(expected.extra) === ViewKind.Reads
+  ) {
+    return tyEquals(c.fixedArrays.element(found.id), c.arrays.element(expected.id));
+  }
+  if (found.kind === TypeKind.Optional && expected.kind === TypeKind.Optional) {
+    return typeFits(c, c.optionals.inner(found.id), c.optionals.inner(expected.id));
+  }
+  if (found.kind === TypeKind.Null && expected.kind === TypeKind.Optional) {
+    return true;
+  }
+  if (expected.kind === TypeKind.Optional) {
+    return typeFits(c, found, c.optionals.inner(expected.id));
+  }
+  if (
+    found.kind === TypeKind.Enum &&
+    (expected.kind === TypeKind.Number || expected.kind === TypeKind.Integer || expected.kind === TypeKind.String)
+  ) {
+    const usedAs = c.enums.usedAs(found.id);
+    return tyEquals(usedAs, expected) || typeFits(c, usedAs, expected);
+  }
+  if (expected.kind === TypeKind.Union) {
+    const member = c.unions.memberFor(expected.id, found);
+    return member !== null && typeFits(c, found, member);
+  }
+  return false;
+}
+
+function fieldValue(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  name: Name,
+  value: ExprId,
+  expected: u32?,
+): Ty {
+  if (expected === null) {
+    const ty = eng.value(c, tree, names, flows, body, value);
+    if (c.resolve(ty.clone()).kind === TypeKind.Undecided) {
+      eng.fit(c, tree, names, flows, value, ty, tyNumber());
+      return tyNumber();
+    }
+    if (c.holdsPromise(ty.clone())) {
+      c.promiseArraysUsed.add(value);
+    }
+    return c.resolve(ty);
+  }
+  const text = tree.text(name.symbol);
+  const object = c.described(tree, tyObject(expected));
+  const field = c.objects.field(expected, name.symbol);
+  if (field === null) {
+    eng.value(c, tree, names, flows, body, value);
+    noSuchField(c, tree, expected, name);
+    return tyError();
+  }
+  const fits = eng.expect(
+    c, tree, names, flows, body, value, field.ty.clone(),
+    becauseWith(name.span.clone(), `\`${text}\` is `, ` in ${object}`),
+  );
+  if (!fits) {
+    return tyError();
+  }
+  if (c.holdsPromise(field.ty.clone())) {
+    c.promiseArraysUsed.add(value);
+  }
+  if (field.always.kind !== AlwaysKind.None && !isWrittenAs(tree, value, field.always)) {
+    return notTheValueItAlwaysHolds(c, tree, name, value, field.always, object);
+  }
+  return field.ty;
+}
+
+function numberAlwaysHeld(mut c: TypeState, tree: Tree, ty: TypeId, number: SymbolId): Always? {
+  const text = tree.text(number);
+  const whole = parseWholeLiteral(text);
+  if (whole !== null && !whole.overflow && whole.value <= 0xffff_ffff) {
+    return alwaysNum(whole.value as u32);
+  }
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.LiteralOutOfRange,
+    `a field cannot always hold \`${text}\``,
+    tree.typeSpan(ty),
+    "a whole number from 0 to 4294967295 can be written here",
+  ));
+  return null;
+}
+
+function isWrittenAs(tree: Tree, value: ExprId, always: Always): boolean {
+  const e = tree.expr(value);
+  if (always.kind === AlwaysKind.Boolean && e.kind === ExprKind.Bool) {
+    return always.boolVal === (e.flags !== 0);
+  }
+  if (always.kind === AlwaysKind.Number && e.kind === ExprKind.Number) {
+    return parseNumberLiteral(tree.text(e.a)) === (always.numVal as number);
+  }
+  return false;
+}
+
+function notTheValueItAlwaysHolds(
+  mut c: TypeState,
+  tree: Tree,
+  name: Name,
+  value: ExprId,
+  always: Always,
+  object: string,
+): Ty {
+  const text = tree.text(name.symbol);
+  const e = tree.expr(value);
+  let found = c.described(tree, alwaysTy(always));
+  if (e.kind === ExprKind.Bool) {
+    found = e.flags !== 0 ? "`true`" : "`false`";
+  } else if (e.kind === ExprKind.Number) {
+    found = `\`${tree.text(e.a)}\``;
+  }
+  const aText = alwaysText(always);
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `expected \`${aText}\`, found ${found}`,
+    tree.exprSpan(value),
+    `this is ${found}`,
+  );
+  d.addSecondary(name.span, `\`${text}\` is always \`${aText}\` in ${object}`);
+  d.setHelp(`write \`${aText}\` here`);
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+function alwaysFieldAssigned(mut c: TypeState, tree: Tree, name: Name, always: Always): void {
+  const text = tree.text(name.symbol);
+  const aText = alwaysText(always);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.ReadonlyField,
+    `the field \`${text}\` is always \`${aText}\` and cannot be given a new value`,
+    name.span,
+    "changed here",
+  ));
+}
+
+function checkEveryFieldGiven(
+  mut c: TypeState,
+  tree: Tree,
+  id: ExprId,
+  expected: u32,
+  given: Given[],
+): void {
+  const fields = c.objects.fields(expected);
+  const missing: string[] = [];
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const f = fields[i];
+    if (f.ty.kind === TypeKind.Optional) { continue; }
+    let present = false;
+    for (let k: usize = 0; k < (given.length as usize); k += 1) {
+      if (given[k].name === f.name) {
+        present = true;
+        break;
+      }
+    }
+    if (!present) {
+      missing.push(`\`${tree.text(f.name)}\``);
+    }
+  }
+  const count = missing.length as usize;
+  if (count === 0) { return; }
+  let list = "";
+  let them = "them";
+  if (count === 1) {
+    list = missing[0].clone();
+    them = "it";
+  } else {
+    const first: string[] = [];
+    for (let i: usize = 0; i < count - 1; i += 1) {
+      first.push(missing[i].clone());
+    }
+    list = `${first.join(", ")} and ${missing[count - 1]}`;
+  }
+  const object = c.described(tree, tyObject(expected));
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.MissingField,
+    `${object} has ${list}, and this object does not give ${them}`,
+    tree.exprSpan(id),
+    `${list} missing`,
+  ));
+}
+
+export function memberExpr(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+): Ty {
+  if (names.isNamespaceExpr(object)) {
+    const span = tree.exprSpan(id);
+    const def = names.definition(id);
+    if (def !== null) {
+      if (def.kind === DefKind.Variable) {
+        return eng.narrowed(c, tree, names, flows, body, id, c.variableType(def.id));
+      }
+      if (def.kind === DefKind.Function) {
+        return eng.functionToKeep(c, tree, names, flows, body, id, false, tyError()) ?? tyError();
+      }
+      if (def.kind === DefKind.Item && c.isEnum(tree, names, id)) {
+        return c.unbuilt(span, "an `enum` used as a value");
+      }
+      if (def.kind === DefKind.Builtin) {
+        return c.unbuilt(span, `\`${builtinName(builtinFromId(def.id))}\` used as a value`);
+      }
+    }
+    return tyError();
+  }
+  const objDef = names.definition(object);
+  if (objDef !== null && objDef.kind === DefKind.Builtin) {
+    return c.libraryNumber(tree, builtinName(builtinFromId(objDef.id)), name);
+  }
+  const stat = staticMember(c, tree, names, flows, eng, body, id, object, name.clone());
+  if (stat !== null) {
+    return stat;
+  }
+  const lm = names.libraryMember(tree, id);
+  if (lm !== null && (lm.object === "Math" || lm.object === "Number")) {
+    return c.libraryNumber(tree, lm.object, lm.name);
+  }
+  if (lm !== null && numberTypeNamed(lm.object) !== null) {
+    return c.typeAsValue(lm.name.span.clone(), lm.object);
+  }
+  const ty = objectOfField(c, tree, names, flows, eng, body, object, name.clone());
+  const rty = c.resolve(ty.clone());
+  if (rty.kind === TypeKind.Arena) {
+    return eng.arenaMember(c, tree, name);
+  }
+  if (c.elementsOf(ty.clone()) !== null) {
+    if (tree.text(name.symbol) === "length") {
+      c.promiseArraysUsed.add(object);
+    }
+    return eng.arrayMember(c, tree, ty, name);
+  }
+  if (rty.kind === TypeKind.Object && c.objects.isTuple(rty.id)) {
+    if (tree.text(name.symbol) === "length") {
+      return tyNumber();
+    }
+    const text = tree.text(name.symbol);
+    const described = c.described(tree, ty);
+    const d = new Diagnostic(
+      ErrorName.UnknownMember,
+      `${described} has no field \`${text}\``,
+      name.span,
+      `not a field of ${described}`,
+    );
+    d.setHelp(
+      "read a tuple element by its number, as in `pair[0]`, or take it apart with `const [a, b] = pair`",
+    );
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  if (eng.usedAsString(c, tree, object, ty.clone())) {
+    return eng.stringMember(c, tree, name);
+  }
+  const reachedRaw = c.chains.get(object);
+  if (reachedRaw !== null) {
+    const reached = reachedRaw.clone();
+    if (c.resolve(reached.clone()).kind !== TypeKind.Optional) {
+      return eng.optionalMemberOf(c, tree, names, flows, body, id, object, reached, name);
+    }
+  }
+  if (c.isToldBy(ty.clone(), name.symbol)) {
+    const narrowedObj = eng.narrowed(c, tree, names, flows, body, object, ty.clone());
+    let told: Ty? = null;
+    if (narrowedObj.kind === TypeKind.Object) {
+      const f = c.objects.field(narrowedObj.id, name.symbol);
+      if (f !== null) { told = f.ty; }
+    } else {
+      told = eng.typeToldBy(c, tree, narrowedObj, name.symbol);
+    }
+    if (told !== null) {
+      return told;
+    }
+  }
+  const read = getterRead(c, tree, names, flows, eng, body, id, ty.clone(), name.clone());
+  if (read !== null) {
+    return read;
+  }
+  if (rty.kind === TypeKind.Object) {
+    privateFieldUsed(c, tree, names, body, rty.id, name.clone());
+  }
+  const f = fieldOf(c, tree, names, flows, eng, object, ty, name);
+  if (f !== null) {
+    return eng.narrowed(c, tree, names, flows, body, id, f.ty);
+  }
+  return tyError();
+}
+
+export function objectOfField(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  object: ExprId,
+  name: Name,
+): Ty {
+  const before = eng.valueBeforeCheck(c, tree, names, flows, body, object);
+  if (c.isToldBy(before.clone(), name.symbol)) {
+    return before;
+  }
+  const ty = eng.narrowed(c, tree, names, flows, body, object, before);
+  c.exprs.set(object, ty.clone());
+  return ty;
+}
+
+export function fieldOf(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  object: ExprId,
+  ty: Ty,
+  name: Name,
+): Field? {
+  return fieldUsed(c, tree, names, flows, eng, object, ty, name, Used.Read);
+}
+
+export function fieldUsed(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  object: ExprId,
+  ty: Ty,
+  name: Name,
+  used: Used,
+): Field? {
+  const r = c.resolve(ty);
+  let objId: u32 = 0;
+  if (r.kind === TypeKind.Object) {
+    objId = r.id;
+  } else if (r.kind === TypeKind.Error) {
+    return null;
+  } else if (r.kind === TypeKind.Optional) {
+    eng.mayBeNull(c, tree, names, object, r, name);
+    return null;
+  } else if (r.kind === TypeKind.Union && c.isUnionOfObjects(r.clone())) {
+    return eng.fieldOfEveryObject(c, tree, names, flows, object, r, name, used);
+  } else if (r.kind === TypeKind.Union && c.holdsObject(r.clone())) {
+    eng.fieldBeforeObjectShown(c, tree, object, r, name, used);
+    return null;
+  } else if (r.kind === TypeKind.Shared || r.kind === TypeKind.Weak || r.kind === TypeKind.Channel) {
+    const described = c.described(tree, r);
+    const help = r.kind === TypeKind.Shared
+      ? "`read` reaches the object, as in `shared.read((value) => value.count)`"
+      : (r.kind === TypeKind.Weak
+        ? "`deref` gives the `Shared`, or `null` once the object is gone"
+        : "a channel has `send`, `receive` and `close`");
+    const text = tree.text(name.symbol);
+    const d = new Diagnostic(
+      ErrorName.UnknownMember,
+      `${described} has no field \`${text}\``,
+      name.span,
+      "a handle has no fields of its own",
+    );
+    d.setHelp(help);
+    c.diagnostics.push(d);
+    return null;
+  } else {
+    c.unbuilt(name.span, "fields and methods");
+    return null;
+  }
+  const field = c.objects.field(objId, name.symbol);
+  if (field === null) {
+    noSuchField(c, tree, objId, name);
+  } else if (used !== Used.Read) {
+    if (field.readonly && used === Used.Assigned) {
+      readonlyField(c, tree, name.clone());
+    }
+    if (field.always.kind !== AlwaysKind.None) {
+      alwaysFieldAssigned(c, tree, name, field.always);
+    }
+  }
+  return field;
+}
+
+export function noSuchField(mut c: TypeState, tree: Tree, object: u32, name: Name): void {
+  const text = tree.text(name.symbol);
+  const described = c.described(tree, tyObject(object));
+  const d = new Diagnostic(
+    ErrorName.UnknownMember,
+    `${described} has no field \`${text}\``,
+    name.span,
+    `not a field of ${described}`,
+  );
+  const fs = c.objects.fields(object);
+  if (fs.length > 0) {
+    const parts: string[] = [];
+    for (let i: usize = 0; i < (fs.length as usize); i += 1) {
+      parts.push(`\`${tree.text(fs[i].name)}\``);
+    }
+    d.setHelp(`its fields are ${parts.join(", ")}`);
+  }
+  c.diagnostics.push(d);
+}
+
+export function readonlyField(mut c: TypeState, tree: Tree, name: Name): void {
+  const text = tree.text(name.symbol);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.ReadonlyField,
+    `the field \`${text}\` is \`readonly\` and cannot be given a new value`,
+    name.span,
+    "changed here",
+  ));
+}
+
+export function hasExtraFields(c: TypeState, foundIn: Ty, expectedIn: Ty): boolean {
+  const found = c.resolve(foundIn);
+  const expected = c.resolve(expectedIn);
+  if (found.kind !== TypeKind.Object || expected.kind !== TypeKind.Object) {
+    return false;
+  }
+  const fObj = found.id;
+  const eObj = expected.id;
+  if (
+    c.isMadeByClass(eObj) ||
+    c.objects.isTuple(fObj) ||
+    c.objects.isTuple(eObj) ||
+    layoutHasAny(c.objects.layout(fObj)) ||
+    layoutHasAny(c.objects.layout(eObj)) ||
+    c.objects.isRecursive(fObj) ||
+    c.objects.isRecursive(eObj)
+  ) {
+    return false;
+  }
+  if (fObj === eObj) {
+    return false;
+  }
+  const eFields = c.objects.fields(eObj);
+  for (let i: usize = 0; i < (eFields.length as usize); i += 1) {
+    const field = eFields[i];
+    const held = c.objects.field(fObj, field.name);
+    if (held === null) { return false; }
+    const sameValue = alwaysEquals(held.always, field.always);
+    if (!tyEquals(held.ty, field.ty)) { return false; }
+    if (!field.readonly && held.readonly) { return false; }
+    if (!sameValue && !(field.always.kind === AlwaysKind.None && field.readonly)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function objectComparedWith(c: TypeState, tree: Tree, comparedIn: Ty, id: ExprId): Ty? {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Object) {
+    return null;
+  }
+  const propStart = e.a as usize;
+  const propLen = e.b as usize;
+  const compared = c.withoutNull(comparedIn);
+  const rcmp = c.resolve(compared.clone());
+  let objects: Ty[] = [];
+  if (rcmp.kind === TypeKind.Object) {
+    objects = [rcmp];
+  } else if (rcmp.kind === TypeKind.Union) {
+    objects = c.unions.members(rcmp.id);
+  } else {
+    return null;
+  }
+  for (let oi: usize = 0; oi < (objects.length as usize); oi += 1) {
+    const ot = c.resolve(objects[oi].clone());
+    if (ot.kind !== TypeKind.Object) { continue; }
+    const obj = ot.id;
+    let allPropFields = true;
+    for (let pi: usize = 0; pi < propLen; pi += 1) {
+      const p = tree.extraProps[propStart + pi];
+      if (
+        (p.kind === PropertyKind.Field || p.kind === PropertyKind.Shorthand) &&
+        p.name.kind === PropertyNameKind.Name &&
+        c.objects.field(obj, p.name.id) !== null
+      ) {
+        continue;
+      }
+      allPropFields = false;
+      break;
+    }
+    if (!allPropFields) { continue; }
+    const fields = c.objects.fields(obj);
+    let allGiven = true;
+    for (let fi: usize = 0; fi < (fields.length as usize); fi += 1) {
+      const f = fields[fi].clone();
+      if (c.resolve(f.ty.clone()).kind === TypeKind.Optional) { continue; }
+      let written = false;
+      for (let pi: usize = 0; pi < propLen; pi += 1) {
+        const p = tree.extraProps[propStart + pi];
+        if (
+          (p.kind === PropertyKind.Field || p.kind === PropertyKind.Shorthand) &&
+          p.name.kind === PropertyNameKind.Name &&
+          p.name.id === f.name
+        ) {
+          written = true;
+          break;
+        }
+      }
+      if (!written) {
+        allGiven = false;
+        break;
+      }
+    }
+    if (allGiven) {
+      return compared;
+    }
+  }
+  return null;
+}
+
+export function takes(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: ExprId,
+  ty: Ty,
+  taker: Taker,
+): void {
+  if (eng.viewTaken(c, tree, names, id, ty.clone(), taker.clone())) {
+    return;
+  }
+  if (!c.holdsObject(ty.clone()) || isNewObject(c, tree, names, id)) {
+    return;
+  }
+  if (names.functionPassed(tree, id) !== null) {
+    return;
+  }
+  const exprTy = c.exprs.get(id);
+  if (exprTy !== null && exprTy.kind === TypeKind.Error) {
+    return;
+  }
+  const movedFrom = eng.lentPath(c, tree, names, id);
+  if (movedFrom === null) {
+    const call = eng.borrowedCallIn(c, tree, id);
+    if (call !== null) {
+      eng.takesBorrowedResult(c, tree, names, id, call, ty, taker);
+      return;
+    }
+    const sides = c.picked(tree, id);
+    if (sides !== null) {
+      if (taker.kind === TakerKind.Place || taker.kind === TakerKind.Return) {
+        takes(c, tree, names, flows, eng, sides.first, ty.clone(), taker.clone());
+        takes(c, tree, names, flows, eng, sides.second, ty, taker);
+        return;
+      }
+      let what = "a default that is an object with a name";
+      if (taker.kind === TakerKind.Constant) {
+        what = "a second name for an object picked with `? :` or `??`";
+      } else if (taker.kind === TakerKind.Declaration) {
+        what = "a second name declared with `let` outside a function";
+      }
+      c.unbuilt(tree.exprSpan(id), what);
+      return;
+    }
+    c.unbuilt(tree.exprSpan(id), "picking the object that moves");
+    return;
+  }
+  if (taker.kind === TakerKind.Place || taker.kind === TakerKind.Return) {
+    return;
+  }
+  if (taker.kind === TakerKind.Constant) {
+    const foundRaw = c.exprs.get(id);
+    if (foundRaw === null) {
+      c.widened.add(id);
+    } else {
+      const found = foundRaw.clone();
+      if (!tyEquals(c.resolve(found), c.resolve(ty))) {
+        c.widened.add(id);
+      }
+    }
+    return;
+  }
+  const what = taker.kind === TakerKind.Declaration
+    ? "a second name declared outside a function"
+    : "a default that is an object with a name";
+  c.unbuilt(tree.exprSpan(id), what);
+}
+
+function flowsChangesIn(flows: Flows, callee: ExprId, fnId: FunctionId, param: usize): boolean {
+  const k = paramKey({ fnId, index: param });
+  if (flows.withChanging.has(callee)) {
+    return flows.changedChange.get(k) !== null;
+  }
+  return flows.changedRead.get(k) !== null;
+}
+
+export function lentOnce(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  callee: ExprId,
+  fnId: FunctionId,
+  args: Argument[],
+  params: Ty[],
+): void {
+  const fnNode = tree.fnNode(fnId);
+  const wLen = fnNode.params.len as usize;
+  const hasRest = wLen > 0 && tree.extraParams[(fnNode.params.start as usize) + wLen - 1].rest;
+  const pLen = params.length as usize;
+  const fixedCount: usize = hasRest ? (pLen > 0 ? pLen - 1 : 0) : pLen;
+  for (let index: usize = 0; index < (args.length as usize); index += 1) {
+    const arg = args[index];
+    if (arg.spread || index >= fixedCount) {
+      break;
+    }
+    const foundRaw = c.exprs.get(arg.value);
+    if (foundRaw === null) { continue; }
+    const found = foundRaw.clone();
+    if (!c.holdsObject(found.clone()) || isOfNewObject(c, tree, names, arg.value)) {
+      continue;
+    }
+    if (c.resolve(found.clone()).kind === TypeKind.View) {
+      continue;
+    }
+    const span = tree.exprSpan(arg.value);
+    const paramChanges = flowsChangesIn(flows, callee, fnId, index);
+    if (paramChanges && eng.isLentOrNull(c, tree, names, flows, arg.value)) {
+      c.unbuilt(
+        span,
+        "changing an object through a borrow that may be `null`, where a function is passed it before it is checked for `null`",
+      );
+      continue;
+    }
+    if (paramChanges && c.isPackedField(tree, arg.value)) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        "a field of a `@packed` type cannot be passed to a function that changes it",
+        span,
+        "a `@packed` field is copied in and out, not borrowed",
+      ));
+      continue;
+    }
+    if (
+      paramChanges &&
+      !isLentInPlace(c, tree, names, flows, eng, arg.value)
+    ) {
+      c.unbuilt(
+        span,
+        "changing an object picked between a new one and a named one, or between two types",
+      );
+      continue;
+    }
+    const widened = index < pLen && !tyEquals(c.resolve(params[index].clone()), c.resolve(found));
+    const laterExprs: ExprId[] = [];
+    for (let k = index + 1; k < (args.length as usize); k += 1) {
+      laterExprs.push(args[k].value);
+    }
+    const sides = c.pickedFrom(tree, arg.value);
+    for (let si: usize = 0; si < (sides.length as usize); si += 1) {
+      const side = sides[si];
+      if (isOfNewObject(c, tree, names, side)) { continue; }
+      const path = eng.lentPath(c, tree, names, side);
+      if (path === null) {
+        if (eng.borrowedCallIn(c, tree, side) === null) {
+          c.unbuilt(span.clone(), "passing an object picked with `?.`");
+        }
+        continue;
+      }
+      let hasReplaces = false;
+      let replaces: ExprId = NO_ID;
+      for (let li: usize = 0; li < (laterExprs.length as usize); li += 1) {
+        if (eng.canChange(c, tree, names, flows, [laterExprs[li]], path)) {
+          hasReplaces = true;
+          replaces = laterExprs[li];
+          break;
+        }
+      }
+      if (hasReplaces) {
+        const who = named(c, tree, names, eng, side);
+        const foundLabel = `${who} is passed here`;
+        const message = `${who} is passed to this call, and a later argument can replace it before the call starts`;
+        replacedBeforeUse(c, tree, names, eng, side, foundLabel, replaces, message);
+      } else if (widened && eng.canChangeWithin(c, tree, names, flows, laterExprs, path)) {
+        c.unbuilt(
+          span.clone(),
+          "lending an object as a wider type that a later argument of the call changes",
+        );
+      }
+    }
+  }
+}
+
+export function isLentInPlace(
+  c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: ExprId,
+): boolean {
+  const sides = c.picked(tree, id);
+  if (sides === null) {
+    return eng.lentPath(c, tree, names, id) !== null || eng.borrowedCallIn(c, tree, id) !== null;
+  }
+  const isCond = tree.expr(id).kind === ExprKind.Conditional;
+  const tyRaw = c.exprs.get(id);
+  const hasTy = tyRaw !== null;
+  let ty = tyError();
+  if (tyRaw !== null) {
+    const tmp = tyRaw.clone();
+    ty = c.resolve(tmp);
+  }
+  const fRaw = c.exprs.get(sides.first);
+  const hasFirst = fRaw !== null;
+  let firstTy = tyError();
+  if (fRaw !== null) {
+    const tmp = fRaw.clone();
+    const fr = c.resolve(tmp);
+    firstTy = isCond ? fr : c.withoutNull(fr);
+  }
+  const sRaw = c.exprs.get(sides.second);
+  const hasSecond = sRaw !== null;
+  let secondTy = tyError();
+  if (sRaw !== null) {
+    const tmp = sRaw.clone();
+    secondTy = c.resolve(tmp);
+  }
+  const firstEq = hasFirst === hasTy && (!hasTy || tyEquals(firstTy, ty));
+  const secondEq = hasSecond === hasTy && (!hasTy || tyEquals(secondTy, ty));
+  return (
+    firstEq &&
+    secondEq &&
+    isLentInPlace(c, tree, names, flows, eng, sides.first) &&
+    isLentInPlace(c, tree, names, flows, eng, sides.second)
+  );
+}
+
+export function readWhenPrinted(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  args: Argument[],
+): void {
+  for (let index: usize = 0; index < (args.length as usize); index += 1) {
+    const argVal = args[index].value;
+    const tyRaw = c.exprs.get(argVal);
+    if (tyRaw === null) { continue; }
+    const ty = tyRaw.clone();
+    if (!c.holdsObject(ty.clone())) { continue; }
+    if (c.resolve(ty).kind === TypeKind.View) { continue; }
+    const laterExprs: ExprId[] = [];
+    for (let k = index + 1; k < (args.length as usize); k += 1) {
+      laterExprs.push(args[k].value);
+    }
+    const readNow =
+      eng.lentPath(c, tree, names, argVal) === null ||
+      tree.expr(argVal).kind === ExprKind.Assign;
+    const paths = eng.readFrom(c, tree, names, argVal);
+    let changes = false;
+    for (let pi: usize = 0; pi < (paths.length as usize); pi += 1) {
+      const p = paths[pi].clone();
+      if (
+        eng.canChange(c, tree, names, flows, laterExprs, p.clone()) ||
+        (readNow && eng.canChangeWithin(c, tree, names, flows, laterExprs, p))
+      ) {
+        changes = true;
+        break;
+      }
+    }
+    if (changes) {
+      c.unbuilt(
+        tree.exprSpan(argVal),
+        "printing an object that a later argument of the call changes",
+      );
+    }
+  }
+}
+
+export function comparedAsItIs(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  compared: ExprId,
+  values: ExprId[],
+): void {
+  const tyRaw = c.exprs.get(compared);
+  if (tyRaw === null) {
+    return;
+  }
+  const ty = tyRaw.clone();
+  if (!c.holdsObject(ty)) {
+    return;
+  }
+  const paths = eng.readFrom(c, tree, names, compared);
+  for (let i: usize = 0; i < (values.length as usize); i += 1) {
+    const value = values[i];
+    let changes = false;
+    for (let pi: usize = 0; pi < (paths.length as usize); pi += 1) {
+      if (eng.canChangeWithin(c, tree, names, flows, [value], paths[pi].clone())) {
+        changes = true;
+        break;
+      }
+    }
+    if (changes) {
+      c.unbuilt(tree.exprSpan(value), "comparing an object with a value that changes it");
+    }
+  }
+}
+
+export function keptWhileAssigned(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  target: ExprId,
+  value: ExprId,
+): void {
+  const te = tree.expr(target);
+  if (te.kind !== ExprKind.Member) {
+    return;
+  }
+  const object = te.a;
+  const path = eng.lentPath(c, tree, names, object);
+  if (path === null) {
+    return;
+  }
+  if (eng.canChange(c, tree, names, flows, [value], path)) {
+    const who = named(c, tree, names, eng, object);
+    const foundLabel = `a field of ${who} is given this value`;
+    const message = `${who} can be replaced while the value for its field is worked out`;
+    replacedBeforeUse(c, tree, names, eng, object, foundLabel, value, message);
+  }
+}
+
+function named(c: TypeState, tree: Tree, names: Names, eng: TypeEngine, id: ExprId): string {
+  const pt = eng.pathTextOf(c, tree, names, id);
+  return pt !== null ? `\`${pt}\`` : "the object";
+}
+
+function replacedBeforeUse(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  eng: TypeEngine,
+  used: ExprId,
+  found: string,
+  replaces: ExprId,
+  message: string,
+): void {
+  const label = `this can give ${named(c, tree, names, eng, used)} another object`;
+  const d = new Diagnostic(
+    ErrorName.BorrowedWhileChanged,
+    message,
+    tree.exprSpan(replaces),
+    label,
+  );
+  d.addSecondary(tree.exprSpan(used), found);
+  d.setHelp("work this value out in a `const` on the line before");
+  c.diagnostics.push(d);
+}
+
+export function cloneOf(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const ty = eng.value(c, tree, names, flows, body, object);
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  if (ty.kind === TypeKind.Error) {
+    return tyError();
+  }
+  const r = c.resolve(ty.clone());
+  if (r.kind === TypeKind.View) {
+    if (c.cloneWithCleanup(tree, name.span, ty)) {
+      return tyError();
+    }
+    return tyArray(r.id);
+  }
+  if (c.isNotCloned(ty.clone())) {
+    const parameter = c.typeText(tree, ty.clone());
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`clone\` needs a value that can be copied, and nothing says a \`${parameter}\` can`,
+      name.span,
+      `called on a \`${parameter}\``,
+    );
+    d.setHelp(
+      `write the type parameter as \`${parameter} extends Clone\`, and the function is used only with types that can`,
+    );
+    c.diagnostics.push(d);
+    return ty;
+  }
+  if (!c.holdsObject(ty.clone())) {
+    return ty;
+  }
+  if (r.kind === TypeKind.Optional) {
+    const described = c.described(tree, ty);
+    const pt = eng.pathTextOf(c, tree, names, object);
+    const subject = pt !== null ? `\`${pt}\`` : "this value";
+    const help = pt !== null ? `check it first, as in \`if (${pt} !== null)\`` : "check it first";
+    const d = new Diagnostic(
+      ErrorName.MayBeNull,
+      `${subject} may be \`null\`, and \`null\` has no \`clone\``,
+      tree.exprSpan(object),
+      `this is ${described}`,
+    );
+    d.setHelp(help);
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  if (c.cloneWithCleanup(tree, name.span.clone(), ty.clone())) {
+    return tyError();
+  }
+  if (eng.arrayInChoice(c, ty.clone(), false)) {
+    return c.unbuilt(
+      name.span,
+      "a copy of a value with an array in a part that may be `null` or of several types",
+    );
+  }
+  if (args.length > 0) {
+    const given = args.length === 1 ? "1 is" : `${args.length} are`;
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`clone\` takes no argument, and ${given} given`,
+      makeSpan(name.span.end, span.end),
+      "`clone` copies the object as it is",
+    ));
+    return tyError();
+  }
+  return ty;
+}
+
+export function cloneWherePresent(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const ty = eng.value(c, tree, names, flows, body, object);
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  const inner = c.withoutNull(ty.clone());
+  if (c.resolve(ty.clone()).kind === TypeKind.Error || c.cloneWithCleanup(tree, name.span.clone(), inner.clone())) {
+    return tyError();
+  }
+  if (eng.arrayInChoice(c, inner, false)) {
+    return c.unbuilt(
+      name.span,
+      "a copy of a value with an array in a part that may be `null` or of several types",
+    );
+  }
+  if (args.length > 0) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      "`clone` takes no argument",
+      makeSpan(name.span.end, span.end),
+      "`clone` copies the object as it is",
+    ));
+    return tyError();
+  }
+  if (c.resolve(ty.clone()).kind === TypeKind.Optional) {
+    return ty;
+  }
+  return c.optional(ty);
+}
+
+export function isNewObject(c: TypeState, tree: Tree, names: Names, id: ExprId): boolean {
+  const foundRaw = c.exprs.get(id);
+  if (foundRaw !== null) {
+    const found = foundRaw.clone();
+    if (found.kind !== TypeKind.Error && !c.holdsObject(found)) {
+      return true;
+    }
+  }
+  if (names.functionPassed(tree, id) !== null) {
+    return true;
+  }
+  const e = tree.expr(id);
+  switch (e.kind) {
+    case ExprKind.Call:
+      return !c.borrowedCalls.has(id);
+    case ExprKind.Member:
+      if (c.methodsCalled.get(id) !== null) {
+        return !c.borrowedCalls.has(id);
+      }
+      return false;
+    case ExprKind.Object:
+    case ExprKind.Array:
+    case ExprKind.Null:
+    case ExprKind.New:
+    case ExprKind.Catch:
+      return true;
+    case ExprKind.Unary: {
+      const op = unaryOpFromU8(e.op);
+      if (op === UnaryOp.Await || op === UnaryOp.Try) {
+        return true;
+      }
+      if (op === UnaryOp.Unsafe) {
+        return isNewObject(c, tree, names, e.a);
+      }
+      return false;
+    }
+    case ExprKind.Index: {
+      const objTyRaw = c.exprs.get(e.a);
+      if (objTyRaw !== null) {
+        const objTy = objTyRaw.clone();
+        return c.resolve(objTy).kind === TypeKind.Pointer;
+      }
+      return false;
+    }
+    case ExprKind.Conditional:
+      return isNewObject(c, tree, names, e.b) && isNewObject(c, tree, names, e.c);
+    case ExprKind.Binary:
+      if (binaryOpFromU8(e.op) === BinaryOp.NullishOr) {
+        return isNewObject(c, tree, names, e.a) && isNewObject(c, tree, names, e.b);
+      }
+      return false;
+    case ExprKind.Postfix:
+      if (e.op === (PostfixOp.NonNull as u8)) {
+        return isNewObject(c, tree, names, e.a);
+      }
+      return false;
+    default:
+      return false;
+  }
+}
+
+function isOfNewObject(c: TypeState, tree: Tree, names: Names, id: ExprId): boolean {
+  if (isNewObject(c, tree, names, id)) {
+    return true;
+  }
+  const e = tree.expr(id);
+  if (e.kind === ExprKind.Member) {
+    return isOfNewObject(c, tree, names, e.a);
+  }
+  if (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) {
+    return isOfNewObject(c, tree, names, e.a);
+  }
+  return false;
+}
+
+export function tupleType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  members: TypeId[],
+): Ty {
+  const types: Ty[] = [];
+  for (let i: usize = 0; i < (members.length as usize); i += 1) {
+    const member = members[i];
+    const span = tree.typeSpan(member);
+    const written = eng.writtenType(c, tree, names, flows, member);
+    const ty = written.kind === TypeKind.Void ? c.noValueType(span) : written;
+    types.push(c.resolve(ty));
+  }
+  return c.tupleOf(tree, types);
+}
+
+export function tupleIndex(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  tuple: u32,
+  index: ExprId,
+): usize? {
+  const span = tree.exprSpan(index);
+  const len = c.objects.fields(tuple).length as usize;
+  const described = c.described(tree, tyObject(tuple));
+  const e = tree.expr(index);
+  if (e.kind !== ExprKind.Number) {
+    eng.value(c, tree, names, flows, body, index);
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      "a tuple element is read by a whole-number literal, not this",
+      span,
+      "not a whole-number literal",
+    );
+    d.setHelp("write a literal index like `0` or `1`");
+    c.diagnostics.push(d);
+    return null;
+  }
+  const text = tree.text(e.a);
+  c.exprs.set(index, tyNumber());
+  const parsed = parseWholeLiteral(text);
+  if (parsed === null || parsed.overflow) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`${text}\` is not a valid index for ${described}`,
+      span,
+      "expected a whole number from 0",
+    ));
+    return null;
+  }
+  const whole = parsed.value as usize;
+  if (whole >= len) {
+    const maxIdx: usize = len > 0 ? len - 1 : 0;
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `${described} has ${len} elements, so index \`${whole}\` is out of range`,
+      span,
+      `only indices 0 to ${maxIdx} exist`,
+    ));
+    return null;
+  }
+  return whole;
+}
+
+// ---- class.rs ----
+
+function firstValues(mut c: TypeState, tree: Tree, item: ItemNode, object: u32): void {
+  const givenFields = c.classes.given(object);
+  const given: SymbolId[] = [];
+  for (let i: usize = 0; i < (givenFields.length as usize); i += 1) {
+    given.push(givenFields[i].name);
+  }
+  const first: SymbolId[] = [];
+  const ctorId = c.classes.constructorOf(object);
+  if (ctorId !== null) {
+    const ctorFn = tree.fnNode(ctorId);
+    if (ctorFn.bodyKind === FunctionBodyKind.Block) {
+      const blk = tree.stmt(ctorFn.bodyId);
+      if (blk.kind === StmtKind.Block) {
+        for (let k: u32 = 0; k < blk.b; k += 1) {
+          const stmtId = tree.extraIds[(blk.a + k) as usize];
+          const st = tree.stmt(stmtId);
+          if (st.kind !== StmtKind.Expr) { break; }
+          const assignment = st.a;
+          const ae = tree.expr(assignment);
+          if (ae.kind !== ExprKind.Assign || ae.flags !== 0) { break; }
+          const te = tree.expr(ae.a);
+          if (te.kind !== ExprKind.Member) { break; }
+          if (tree.expr(te.a).kind !== ExprKind.This) { break; }
+          const mSym = tree.extraNames[te.b as usize].symbol;
+          const field = c.objects.field(object, mSym);
+          const cleans = field !== null && c.hasCleanup(field.ty);
+          const isFirst = !containsSymbol(given, mSym) && !containsSymbol(first, mSym);
+          if (cleans && isFirst) {
+            first.push(mSym);
+            c.firstGiven.add(assignment);
+          }
+        }
+      }
+    }
+  }
+  for (let i: u32 = 0; i < item.f; i += 1) {
+    const m = tree.extraClassMembers[(item.e + i) as usize].clone();
+    if (m.kind !== ClassMemberKind.Field || m.name.kind !== PropertyNameKind.Name) {
+      continue;
+    }
+    const sym = m.name.id;
+    const field = c.objects.field(object, sym);
+    const cleans = field !== null && c.hasCleanup(field.ty);
+    const hasStart = containsSymbol(given, sym) || containsSymbol(first, sym);
+    if (cleans && !hasStart && !m.modifiers.isStatic) {
+      c.unbuilt(
+        m.name.span,
+        "a field that holds an object with a cleanup and is not given its value where it is declared or by the first lines of the constructor",
+      );
+    }
+  }
+}
+
+export function receiversOf(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  stmt: StmtId,
+  ty: Ty,
+): void {
+  for (let i: usize = 0; i < (names.methods.length as usize); i += 1) {
+    const entry = names.methods[i];
+    if (entry.classStmt !== stmt) { continue; }
+    const method = entry.method;
+    const thisVar = names.receiver(method);
+    if (thisVar !== null) {
+      c.variables.set(thisVar, ty.clone());
+    }
+    const rp = names.receiverParameter(tree, method);
+    if (rp !== null) {
+      c.parameters.add(rp.variable);
+    }
+  }
+}
+
+export function classType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  stmt: StmtId,
+  item: ItemNode,
+): Ty {
+  for (let i: u32 = 0; i < item.b; i += 1) {
+    const tp = tree.extraTypeParams[(item.a + i) as usize];
+    if (tp.constraint !== NO_ID && c.builtIn(tree, names, tp.constraint) === null) {
+      return c.unbuilt(
+        tree.typeSpan(tp.constraint),
+        "a type parameter of a class with `extends`",
+      );
+    }
+  }
+  for (let i: u32 = 0; i < item.d; i += 1) {
+    const named = tree.extraIds[(item.c + i) as usize];
+    implementsInterface(c, tree, names, flows, eng, stmt, named);
+  }
+  const fields: Field[] = [];
+  const known = new ClassInfo(item.name.symbol, 0);
+  let isWhole = true;
+  let fromParameters: Field[] = [];
+  for (let i: u32 = 0; i < item.f; i += 1) {
+    const member = tree.extraClassMembers[(item.e + i) as usize].clone();
+    const isMethod = member.kind === ClassMemberKind.Method;
+    const fnKind = isMethod ? tree.fnNode(member.a).kind : FunctionKind.Method;
+    const isCleanup = isMethod && names.isCleanup(member.a);
+    if (isCleanup && member.name.kind === PropertyNameKind.Computed) {
+      const written = tree.exprSpan(member.name.id);
+      const place = makeSpan(written.start > 0 ? written.start - 1 : 0, written.end + 1);
+      eng.cleanupWritten(c, tree, names, flows, member.a, member.modifiers, place);
+      known.cleanupFn = member.a;
+      continue;
+    }
+    let unbuiltWhat: string? = null;
+    if (
+      isMethod &&
+      (fnKind === FunctionKind.Getter || fnKind === FunctionKind.Setter) &&
+      member.modifiers.isStatic
+    ) {
+      unbuiltWhat = "`static` getters and setters";
+    } else if (
+      member.name.kind !== PropertyNameKind.Name &&
+      !(isMethod && fnKind === FunctionKind.Constructor)
+    ) {
+      unbuiltWhat = "members whose name is not a plain word";
+    }
+    if (unbuiltWhat !== null) {
+      c.unbuilt(member.span, unbuiltWhat);
+      isWhole = false;
+      continue;
+    }
+    const isPrivate = member.modifiers.visibility === Visibility.Private;
+    if (isPrivate && member.name.kind === PropertyNameKind.Name) {
+      known.privateMembers.add(member.name.id);
+    }
+    if (member.modifiers.isStatic) {
+      if (member.kind === ClassMemberKind.Field) {
+        const fName: Name = { symbol: member.name.id, span: member.name.span.clone() };
+        if (!staticField(c, tree, names, flows, eng, known, fName, member.a, member.b)) {
+          isWhole = false;
+        }
+      }
+      continue;
+    }
+    if (isMethod) {
+      if (fnKind === FunctionKind.Constructor) {
+        const written = parameterFields(c, tree, names, flows, eng, member.a, known);
+        if (written !== null) {
+          fromParameters = written;
+        } else {
+          isWhole = false;
+        }
+        known.constructorFn = member.a;
+      } else if (fnKind === FunctionKind.Getter) {
+        known.getters.set(member.name.id, member.a);
+      } else if (fnKind === FunctionKind.Setter) {
+        known.setters.set(member.name.id, member.a);
+      } else {
+        known.methods.set(member.name.id, member.a);
+      }
+    } else {
+      const fName: Name = { symbol: member.name.id, span: member.name.span.clone() };
+      const tyId = member.a;
+      const initId = member.b;
+      let fty = tyError();
+      if (tyId !== NO_ID) {
+        fty = eng.writtenType(c, tree, names, flows, tyId);
+      } else if (initId !== NO_ID) {
+        fty = typeOfFieldValue(c, tree, fName.clone(), initId);
+      } else {
+        fty = fieldNeedsType(c, tree, fName.clone());
+      }
+      const isOptional = c.resolve(fty.clone()).kind === TypeKind.Optional;
+      if (initId !== NO_ID) {
+        known.given.push({ name: fName.symbol, start: { kind: StartKind.Value, id: initId } });
+      } else if (isOptional) {
+        known.given.push({ name: fName.symbol, start: { kind: StartKind.Null, id: 0 } });
+      }
+      fields.push({
+        name: fName.symbol,
+        ty: fty,
+        readonly: member.modifiers.readonly,
+        always: alwaysNone(),
+      });
+    }
+  }
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    fromParameters.push(fields[i].clone());
+  }
+  if (!isWhole) {
+    return tyError();
+  }
+  for (let i: usize = 0; i < (fromParameters.length as usize); i += 1) {
+    if (fromParameters[i].ty.kind === TypeKind.Error) {
+      return tyError();
+    }
+  }
+  const inProg = c.inProgressObjects.get(stmt);
+  let object: u32 = 0;
+  if (inProg !== null && c.objects.isRecursive(inProg.placeholder)) {
+    object = inProg.placeholder;
+    c.objects.finishRecursive(object, fromParameters, defaultLayout());
+  } else {
+    object = c.objects.declare(fromParameters, item.name.symbol);
+  }
+  known.object = object;
+  c.classes.register(stmt, known);
+  return tyObject(object);
+}
+
+function parameterFields(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  constructorFn: FunctionId,
+  mut known: ClassInfo,
+): Field[]? {
+  const fnNode = tree.fnNode(constructorFn);
+  const fields: Field[] = [];
+  for (let i: u32 = 0; i < fnNode.params.len; i += 1) {
+    const param = tree.extraParams[(fnNode.params.start + i) as usize].clone();
+    if (param.modifiers.visibility === Visibility.None && !param.modifiers.readonly) {
+      continue;
+    }
+    const span = tree.patternSpan(param.pattern);
+    const pat = tree.pattern(param.pattern);
+    const variable = names.binding(param.pattern);
+    if (pat.kind !== PatternKind.Name || variable === null) {
+      c.unbuilt(span, "a field declared by a parameter that takes a value apart");
+      return null;
+    }
+    if (param.ty === NO_ID) {
+      c.parameterNeedsType(span);
+      return null;
+    }
+    const name = tree.extraNames[pat.a as usize].clone();
+    const ty = eng.writtenType(c, tree, names, flows, param.ty);
+    if (param.modifiers.visibility === Visibility.Private) {
+      known.privateMembers.add(name.symbol);
+    }
+    known.given.push({ name: name.symbol, start: { kind: StartKind.Parameter, id: variable } });
+    c.propertyParameters.add(variable);
+    fields.push({
+      name: name.symbol,
+      ty,
+      readonly: param.modifiers.readonly,
+      always: alwaysNone(),
+    });
+  }
+  return fields;
+}
+
+function staticField(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut known: ClassInfo,
+  name: Name,
+  tyId: TypeId,
+  valueId: ExprId,
+): boolean {
+  if (valueId === NO_ID) {
+    const text = tree.text(name.symbol);
+    const d = new Diagnostic(
+      ErrorName.ConstWithoutValue,
+      `the \`static\` field \`${text}\` has no value`,
+      name.span,
+      "a `static` field is a constant, and is given its value here",
+    );
+    d.setHelp(`write \`static ${text} = ...\``);
+    c.diagnostics.push(d);
+    return false;
+  }
+  const ty = tyId !== NO_ID
+    ? eng.writtenType(c, tree, names, flows, tyId)
+    : typeOfFieldValue(c, tree, name.clone(), valueId);
+  known.constants.set(name.symbol, { ty: ty.clone(), expr: valueId });
+  return ty.kind !== TypeKind.Error;
+}
+
+function typeOfFieldValue(mut c: TypeState, tree: Tree, name: Name, value: ExprId): Ty {
+  const e = tree.expr(value);
+  if (e.kind === ExprKind.String) { return tyString(); }
+  if (e.kind === ExprKind.Bool) { return tyBoolean(); }
+  if (c.isNumberLiteral(tree, value)) { return tyNumber(); }
+  const text = tree.text(name.symbol);
+  const d = new Diagnostic(
+    ErrorName.VariableNeedsType,
+    `the field \`${text}\` needs a type`,
+    name.span,
+    "no type is written for this field",
+  );
+  d.addSecondary(
+    tree.exprSpan(value),
+    "only a number, a string, `true` or `false` gives its type",
+  );
+  d.setHelp(`write the type after the name, as in \`${text}: number\``);
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+function fieldNeedsType(mut c: TypeState, tree: Tree, name: Name): Ty {
+  const text = tree.text(name.symbol);
+  const d = new Diagnostic(
+    ErrorName.VariableNeedsType,
+    `the field \`${text}\` needs a type`,
+    name.span,
+    "no type is written for this field, and no value",
+  );
+  d.setHelp(`write the type after the name, as in \`${text}: number\``);
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function classCheck(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  stmt: StmtId,
+  item: ItemNode,
+): void {
+  const ty = declaredType(c, tree, names, flows, eng, stmt, item.name.span.clone());
+  if (ty.kind !== TypeKind.Object) {
+    return;
+  }
+  const object = ty.id;
+  receiversOf(c, tree, names, stmt, ty);
+  const constants: StaticConstEntry[] = [];
+  const clsIdx = c.classes.indexOfStmt(stmt);
+  if (clsIdx !== null) {
+    const keys = c.classes.items[clsIdx].constants.keys().clone();
+    for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+      const entry = c.classes.items[clsIdx].constants.get(keys[i]);
+      if (entry !== null) {
+        constants.push(entry.clone());
+      }
+    }
+  }
+  for (let i: usize = 0; i < (constants.length as usize); i += 1) {
+    const entry = constants[i].clone();
+    const body = bodyOfModule();
+    const mark = c.beginSettle();
+    eng.expect(
+      c, tree, names, flows, body, entry.expr, entry.ty,
+      becauseWith(tree.exprSpan(entry.expr), "the field is ", ""),
+    );
+    eng.endSettle(c, tree, names, flows, mark);
+  }
+  firstValues(c, tree, item, object);
+  if (c.classes.constructorOf(object) === null) {
+    const body = bodyOfModule();
+    const mark = c.beginSettle();
+    fieldValues(c, tree, names, flows, eng, body, object);
+    eng.endSettle(c, tree, names, flows, mark);
+    fieldsWithoutConstructor(c, tree, item, object);
+  }
+  for (let i: usize = 0; i < (names.methods.length as usize); i += 1) {
+    const entry = names.methods[i];
+    if (entry.classStmt !== stmt) { continue; }
+    const method = entry.method;
+    let isMethodCopy = false;
+    for (let k: usize = 0; k < (tree.fnInstances.length as usize); k += 1) {
+      if (tree.fnInstances[k].functionId === method) {
+        isMethodCopy = true;
+        break;
+      }
+    }
+    if (!isMethodCopy) {
+      eng.fnCheck(c, tree, names, flows, method);
+    }
+  }
+}
+
+function fieldValues(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  object: u32,
+): void {
+  const given = c.classes.given(object);
+  for (let i: usize = 0; i < (given.length as usize); i += 1) {
+    const g = given[i];
+    if (g.start.kind !== StartKind.Value) { continue; }
+    const field = c.objects.field(object, g.name);
+    if (field === null) { continue; }
+    const value = g.start.id;
+    const text = tree.text(g.name);
+    eng.expect(
+      c, tree, names, flows, body, value, field.ty,
+      becauseWith(tree.exprSpan(value), `\`${text}\` is `, ""),
+    );
+  }
+}
+
+function fieldsWithoutConstructor(
+  mut c: TypeState,
+  tree: Tree,
+  item: ItemNode,
+  object: u32,
+): void {
+  const givenFields = c.classes.given(object);
+  const given: SymbolId[] = [];
+  for (let i: usize = 0; i < (givenFields.length as usize); i += 1) {
+    given.push(givenFields[i].name);
+  }
+  const fields = c.objects.fields(object);
+  const className = tree.text(item.name.symbol);
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const field = fields[i];
+    if (containsSymbol(given, field.name)) { continue; }
+    const text = tree.text(field.name);
+    let span = item.name.span.clone();
+    for (let k: u32 = 0; k < item.f; k += 1) {
+      const m = tree.extraClassMembers[(item.e + k) as usize];
+      if (
+        m.kind === ClassMemberKind.Field &&
+        m.name.kind === PropertyNameKind.Name &&
+        m.name.id === field.name
+      ) {
+        span = m.span.clone();
+        break;
+      }
+    }
+    const d = new Diagnostic(
+      ErrorName.MissingField,
+      `nothing gives the field \`${text}\` of \`${className}\` a value`,
+      span,
+      "this field has no value, and the class has no constructor",
+    );
+    d.setHelp(
+      `write a value for it, as in \`${text} = ...\`, or give \`${className}\` a constructor that sets it`,
+    );
+    c.diagnostics.push(d);
+  }
+}
+
+export function constructorStarts(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  fnId: FunctionId,
+): void {
+  const info = constructedBy(c, tree, names, fnId);
+  if (info === null) { return; }
+  c.unset.add(info.thisVar);
+  fieldValues(c, tree, names, flows, eng, body, info.object);
+  const given = c.classes.given(info.object);
+  for (let i: usize = 0; i < (given.length as usize); i += 1) {
+    const path: Path = { root: info.thisVar, fields: [given[i].name] };
+    body.known.insert({ path, shows: showsGiven() });
+  }
+}
+
+function constructedBy(
+  c: TypeState,
+  tree: Tree,
+  names: Names,
+  fnId: FunctionId,
+): ConstructedInfo? {
+  if (tree.fnNode(fnId).kind !== FunctionKind.Constructor) {
+    return null;
+  }
+  const thisVar = names.receiver(fnId);
+  if (thisVar === null) { return null; }
+  const ty = c.variables.get(thisVar);
+  if (ty !== null && ty.kind === TypeKind.Object) {
+    return { thisVar, object: ty.id };
+  }
+  return null;
+}
+
+function fieldNotGiven(c: TypeState, body: Body, thisVar: VariableId): SymbolId? {
+  const ty = c.variables.get(thisVar);
+  if (ty === null || ty.kind !== TypeKind.Object) {
+    return null;
+  }
+  const fields = c.objects.fields(ty.id);
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const name = fields[i].name;
+    const path: Path = { root: thisVar, fields: [name] };
+    if (!body.known.contains({ path, shows: showsGiven() })) {
+      return name;
+    }
+  }
+  return null;
+}
+
+export function thisExpr(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+): Ty {
+  const span = tree.exprSpan(id);
+  const def = names.definition(id);
+  if (def === null || def.kind !== DefKind.Variable) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownName,
+      "`this` is used outside the methods of a class",
+      span,
+      "no object is being worked on here",
+    ));
+    return tyError();
+  }
+  const thisVar = def.id;
+  const isSetThrough = c.hasSetThrough && c.setThrough === id;
+  c.hasSetThrough = false;
+  c.setThrough = NO_ID;
+  const missing = c.unset.has(thisVar) ? fieldNotGiven(c, body, thisVar) : null;
+  if (missing !== null && !isSetThrough) {
+    const text = tree.text(missing);
+    const d = new Diagnostic(
+      ErrorName.UsedBeforeAssigned,
+      `\`this\` is used before its field \`${text}\` has a value`,
+      span,
+      "used here",
+    );
+    d.setHelp(
+      `give \`this.${text}\` a value on every way to this line: until every field has one, a constructor only gives fields their values`,
+    );
+    c.diagnostics.push(d);
+  }
+  return eng.narrowed(c, tree, names, flows, body, id, c.variableType(thisVar));
+}
+
+export function fieldAboutToBeSet(mut c: TypeState, tree: Tree, object: ExprId): void {
+  if (tree.expr(object).kind === ExprKind.This) {
+    c.hasSetThrough = true;
+    c.setThrough = object;
+  }
+}
+
+export function fieldParameterUsed(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  id: ExprId,
+  parameter: VariableId,
+): void {
+  const v = names.variable(parameter);
+  const name = v.name;
+  const text = tree.text(name.symbol);
+  const d = new Diagnostic(
+    ErrorName.UsedAfterMove,
+    `\`${text}\` is used after it became the field \`this.${text}\``,
+    tree.exprSpan(id),
+    "used here",
+  );
+  d.addSecondary(name.span, `\`${text}\` is written as a field here`);
+  d.setHelp(`write \`this.${text}\``);
+  c.diagnostics.push(d);
+}
+
+export function isBeingMade(
+  c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  object: ExprId,
+): boolean {
+  return (
+    tree.expr(object).kind === ExprKind.This &&
+    body.hasFunction &&
+    constructedBy(c, tree, names, body.fnId) !== null
+  );
+}
+
+export function constructorEnds(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  end: Span,
+): void {
+  if (!body.hasFunction) { return; }
+  const info = constructedBy(c, tree, names, body.fnId);
+  if (info === null) { return; }
+  const missing = fieldNotGiven(c, body, info.thisVar);
+  if (missing === null) { return; }
+  const text = tree.text(missing);
+  const d = new Diagnostic(
+    ErrorName.MissingField,
+    `the constructor can end without giving \`${text}\` a value`,
+    end,
+    `\`this.${text}\` may have no value here`,
+  );
+  d.setHelp(
+    `give \`this.${text}\` a value on every way through the constructor, or write one where the field is declared`,
+  );
+  c.diagnostics.push(d);
+}
+
+export function newObject(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  args: Argument[],
+  hasExpected: boolean,
+  expected: Ty,
+): Ty {
+  const span = tree.exprSpan(id);
+  const calleeSpan = tree.exprSpan(callee);
+  const def = names.definition(callee);
+  let hasClass = false;
+  let clsStmt: StmtId = NO_ID;
+  let clsItemId: u32 = 0;
+  if (def !== null && def.kind === DefKind.Item) {
+    const st = tree.stmt(def.id);
+    if (st.kind === StmtKind.Item && tree.itemNode(st.a).kind === ItemKind.Class) {
+      hasClass = true;
+      clsStmt = def.id;
+      clsItemId = st.a;
+    }
+  }
+  if (!hasClass) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    if (def !== null) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.NotAFunction,
+        "`new` makes an object of a class, and this is no class",
+        calleeSpan,
+        "not the name of a class",
+      ));
+    }
+    return tyError();
+  }
+  const clsItem = tree.itemNode(clsItemId);
+  let ty = tyError();
+  if (clsItem.b === 0) {
+    ty = declaredType(c, tree, names, flows, eng, clsStmt, calleeSpan.clone());
+  } else {
+    const made = eng.genericClassMade(
+      c, tree, names, flows, body, id, clsStmt, args, hasExpected, expected,
+    );
+    if (made === null) { return tyError(); }
+    ty = made;
+  }
+  if (ty.kind !== TypeKind.Object) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return tyError();
+  }
+  const ctorFn = c.classes.constructorOf(ty.id);
+  if (ctorFn !== null) {
+    eng.callFunction(
+      c, tree, names, flows, body,
+      { span, calleeSpan, fnId: ctorFn, id, used: false },
+      args,
+    );
+  } else {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.argumentCount(span, tree.text(clsItem.name.symbol), clsItem.name.span, [], args);
+  }
+  return ty;
+}
+
+export function methodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+  used: boolean,
+): Ty? {
+  const receiver = eng.expr(c, tree, names, flows, body, object);
+  return methodCallOn(c, tree, names, flows, eng, body, id, receiver, object, name, args, used);
+}
+
+export function methodCallOn(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  receiver: Ty,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+  used: boolean,
+): Ty? {
+  const r = c.resolve(receiver.clone());
+  if (r.kind === TypeKind.Object && c.interfaces.hasMethods(r.id)) {
+    return interfaceMethodCall(c, tree, names, flows, eng, body, id, receiver, r.id, name, args, used);
+  }
+  if (r.kind === TypeKind.Error) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      const ae = tree.expr(args[i].value);
+      if (ae.kind === ExprKind.Function) {
+        const pLen = tree.fnNode(ae.a).params.len as usize;
+        const errs: Ty[] = [];
+        for (let k: usize = 0; k < pLen; k += 1) {
+          errs.push(tyError());
+        }
+        c.contextual.set(ae.a, errs);
+      }
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return tyError();
+  }
+  if (r.kind !== TypeKind.Object) {
+    return null;
+  }
+  const clsStmt = c.classes.of(r.id);
+  if (clsStmt === null) {
+    return null;
+  }
+  const clsIdx = c.classes.indexOfStmt(clsStmt);
+  if (clsIdx === null) {
+    return null;
+  }
+  const knownObj = c.classes.items[clsIdx].object;
+  const fnId = c.classes.items[clsIdx].methods.get(name.symbol);
+  const isPriv = c.classes.items[clsIdx].privateMembers.has(name.symbol);
+  if (fnId === null) {
+    if (tree.text(name.symbol) === "take" && eng.declaredOptional(c, tree, names, object) !== null) {
+      return null;
+    }
+    const field = c.objects.field(knownObj, name.symbol);
+    if (field !== null) {
+      const rf = c.resolve(field.ty.clone());
+      if (rf.kind === TypeKind.Function) {
+        privateFieldUsed(c, tree, names, body, knownObj, name.clone());
+        const callExpr = tree.expr(id);
+        c.exprs.set(callExpr.a, field.ty);
+        const text = `\`${tree.text(name.symbol)}\``;
+        return eng.callCallableArgs(
+          c, tree, names, flows, body, tree.exprSpan(id), text, name.span, rf.id, args,
+        );
+      }
+    }
+    const text = tree.text(name.symbol);
+    const described = c.described(tree, receiver.clone());
+    const d = field !== null
+      ? new Diagnostic(
+        ErrorName.NotAFunction,
+        `\`${text}\` is a field of ${described}, not a method`,
+        name.span,
+        "called here",
+      )
+      : new Diagnostic(
+        ErrorName.UnknownMember,
+        `${described} has no method \`${text}\``,
+        name.span,
+        `not a method of ${described}`,
+      );
+    const col = c.collectionOf(tree, receiver);
+    if (col !== null) {
+      if (col.name === "Map" && text === "entries") {
+        d.setHelp(
+          "a `Map` is gone through itself, with a name for the key and one for the value: `for (const [key, value] of map)`",
+        );
+      } else if (col.name === "Set" && (text === "entries" || text === "keys")) {
+        d.setHelp(
+          "a `Set` is gone through itself, as in `for (const value of set)`, and `values()` gives a view of what it holds",
+        );
+      }
+    }
+    c.diagnostics.push(d);
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return tyError();
+  }
+  if (isPriv) {
+    privateUsed(c, tree, names, body, clsStmt, name.clone(), "method");
+  }
+  const callExpr = tree.expr(id);
+  c.methodsCalled.set(callExpr.a, fnId);
+  const col = c.collectionOf(tree, receiver);
+  const nameText = tree.text(name.symbol);
+  if (
+    col !== null &&
+    ((col.name === "Map" && nameText === "keys") || (col.name === "Set" && nameText === "values"))
+  ) {
+    c.keyViews.add(id);
+  }
+  const keyAt: usize = col !== null && col.name === "Map" ? 1 : 0;
+  if (col !== null && nameText === "forEach" && args.length > 0) {
+    const passed = args[0].value;
+    const taker = names.functionPassed(tree, passed);
+    if (taker !== null) {
+      c.keyTakers.push({ arg: passed, fnId: taker, param: keyAt });
+    }
+  }
+  return eng.callFunction(
+    c, tree, names, flows, body,
+    { span: tree.exprSpan(id), calleeSpan: name.span, fnId, id, used },
+    args,
+  );
+}
+
+export function getterRead(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  receiver: Ty,
+  name: Name,
+): Ty? {
+  const r = c.resolve(receiver);
+  if (r.kind !== TypeKind.Object) { return null; }
+  const clsStmt = c.classes.of(r.id);
+  if (clsStmt === null) { return null; }
+  const clsIdx = c.classes.indexOfStmt(clsStmt);
+  if (clsIdx === null) { return null; }
+  const getter = c.classes.items[clsIdx].getters.get(name.symbol);
+  if (getter === null) { return null; }
+  if (c.classes.items[clsIdx].privateMembers.has(name.symbol)) {
+    privateUsed(c, tree, names, body, clsStmt, name.clone(), "getter");
+  }
+  c.methodsCalled.set(id, getter);
+  const res = eng.result(c, tree, names, flows, getter);
+  if (res === null) {
+    return c.resultTypeNeeded(tree, names, name.span, getter);
+  }
+  eng.lent(c, tree, names, flows, body, id, getter, []);
+  const br = c.borrowedResults.get(getter);
+  if (br !== null && br !== NO_ID) {
+    return c.unbuilt(name.span, "a getter that returns a borrow");
+  }
+  return res;
+}
+
+export function setterTarget(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  body: Body,
+  target: ExprId,
+  receiver: Ty,
+  name: Name,
+): Ty? {
+  const r = c.resolve(receiver);
+  if (r.kind !== TypeKind.Object) { return null; }
+  const clsStmt = c.classes.of(r.id);
+  if (clsStmt === null) { return null; }
+  const clsIdx = c.classes.indexOfStmt(clsStmt);
+  if (clsIdx === null) { return null; }
+  const setter = c.classes.items[clsIdx].setters.get(name.symbol);
+  if (setter === null) {
+    if (c.classes.items[clsIdx].getters.get(name.symbol) === null) {
+      return null;
+    }
+    const text = tree.text(name.symbol);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.ReadonlyField,
+      `\`${text}\` has a getter and no setter, and cannot be given a value`,
+      name.span,
+      "changed here",
+    ));
+    return tyError();
+  }
+  if (c.classes.items[clsIdx].privateMembers.has(name.symbol)) {
+    privateUsed(c, tree, names, body, clsStmt, name.clone(), "setter");
+  }
+  c.methodsCalled.set(target, setter);
+  const sig = eng.signature(c, tree, names, flows, setter);
+  if (!sig.hasParams) { return null; }
+  return sig.params.length > 0 ? sig.params[0].clone() : tyError();
+}
+
+export function setterOf(c: TypeState, tree: Tree, target: ExprId): FunctionId? {
+  const method = c.methodsCalled.get(target);
+  if (method === null) { return null; }
+  return tree.fnNode(method).kind === FunctionKind.Setter ? method : null;
+}
+
+export function staticMember(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+): Ty? {
+  const def = names.definition(object);
+  if (def === null || def.kind !== DefKind.Item) { return null; }
+  const stmt = def.id;
+  const st = tree.stmt(stmt);
+  if (st.kind !== StmtKind.Item) { return null; }
+  const item = tree.itemNode(st.a);
+  if (item.kind !== ItemKind.Class) { return null; }
+  declaredType(c, tree, names, flows, eng, stmt, tree.exprSpan(object));
+  const clsIdx = c.classes.indexOfStmt(stmt);
+  if (clsIdx === null) { return null; }
+  const text = tree.text(name.symbol);
+  const className = tree.text(item.name.symbol);
+  const entry = c.classes.items[clsIdx].constants.get(name.symbol);
+  if (entry === null) {
+    if (names.staticMethod(stmt, name.symbol) !== null) {
+      return c.unbuilt(name.span, "a `static` method used as a value");
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `\`${className}\` has no \`static\` field \`${text}\``,
+      name.span,
+      `not a \`static\` field of \`${className}\``,
+    ));
+    return tyError();
+  }
+  const ty = entry.ty.clone();
+  const value = entry.expr;
+  if (c.classes.items[clsIdx].privateMembers.has(name.symbol)) {
+    privateUsed(c, tree, names, body, stmt, name, "field");
+  }
+  c.staticValues.set(id, value);
+  return ty;
+}
+
+export function instanceOf(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  value: ExprId,
+  clsExpr: ExprId,
+): Ty {
+  const foundRaw = eng.value(c, tree, names, flows, body, value);
+  const classSpan = tree.exprSpan(clsExpr);
+  const def = names.definition(clsExpr);
+  let asked = tyError();
+  if (def !== null && def.kind === DefKind.Item && isClass(tree, names, clsExpr)) {
+    asked = declaredType(c, tree, names, flows, eng, def.id, classSpan);
+  } else if (def !== null) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      "`instanceof` asks whether a value is an object of a class, and this is no class",
+      classSpan,
+      "not the name of a class",
+    ));
+  }
+  const found = c.resolve(foundRaw);
+  if (asked.kind === TypeKind.Error || found.kind === TypeKind.Error) {
+    return tyBoolean();
+  }
+  const inner = found.kind === TypeKind.Optional
+    ? c.resolve(c.optionals.inner(found.id))
+    : found.clone();
+  let holds = false;
+  if (inner.kind === TypeKind.Union) {
+    const members = c.unions.members(inner.id);
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      if (tyEquals(members[i], asked)) {
+        holds = true;
+        break;
+      }
+    }
+  } else {
+    holds = tyEquals(inner, asked);
+  }
+  if (!holds) {
+    const foundDesc = c.described(tree, found);
+    const askedDesc = c.described(tree, asked);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeMismatch,
+      `${foundDesc} is never ${askedDesc}`,
+      tree.exprSpan(value),
+      `this is ${foundDesc}`,
+    ));
+    return tyBoolean();
+  }
+  c.instanceChecks.set(id, asked);
+  return tyBoolean();
+}
+
+export function isClass(tree: Tree, names: Names, id: ExprId): boolean {
+  const def = names.definition(id);
+  if (def === null || def.kind !== DefKind.Item) { return false; }
+  const st = tree.stmt(def.id);
+  return st.kind === StmtKind.Item && tree.itemNode(st.a).kind === ItemKind.Class;
+}
+
+export function staticMethodCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  body: Body,
+  object: ExprId,
+  name: Name,
+): void {
+  const def = names.definition(object);
+  if (def === null || def.kind !== DefKind.Item) { return; }
+  const stmt = def.id;
+  if (names.namespaceModule(stmt) !== null) { return; }
+  declaredType(c, tree, names, flows, eng, stmt, tree.exprSpan(object));
+  const clsIdx = c.classes.indexOfStmt(stmt);
+  if (clsIdx !== null && c.classes.items[clsIdx].privateMembers.has(name.symbol)) {
+    privateUsed(c, tree, names, body, stmt, name, "method");
+  }
+}
+
+function privateUsed(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  clsStmt: StmtId,
+  name: Name,
+  what: string,
+): void {
+  if (body.hasFunction) {
+    const inside = names.classAround(body.fnId);
+    if (inside !== null && inside === clsStmt) { return; }
+  }
+  const st = tree.stmt(clsStmt);
+  if (st.kind !== StmtKind.Item) { return; }
+  const item = tree.itemNode(st.a);
+  if (item.kind !== ItemKind.Class) { return; }
+  const text = tree.text(name.symbol);
+  const className = tree.text(item.name.symbol);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.PrivateMember,
+    `\`${text}\` is a private ${what} of \`${className}\``,
+    name.span,
+    `only the methods of \`${className}\` can use it`,
+  ));
+}
+
+export function privateFieldUsed(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  object: u32,
+  name: Name,
+): void {
+  const clsStmt = c.classes.of(object);
+  if (clsStmt === null) { return; }
+  const clsIdx = c.classes.indexOfStmt(clsStmt);
+  if (clsIdx !== null && c.classes.items[clsIdx].privateMembers.has(name.symbol)) {
+    privateUsed(c, tree, names, body, clsStmt, name, "field");
+  }
+}
+
+export function hasPrivateOutside(
+  c: TypeState,
+  names: Names,
+  body: Body,
+  object: u32,
+): boolean {
+  const clsStmt = c.classes.of(object);
+  if (clsStmt === null) { return false; }
+  if (body.hasFunction) {
+    const inside = names.classAround(body.fnId);
+    if (inside !== null && inside === clsStmt) { return false; }
+  }
+  const fields = c.objects.fields(object);
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    if (c.classes.isPrivate(object, fields[i].name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---- interface.rs ----
+
+export function interfaceType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  name: Name,
+  extendsIds: TypeId[],
+  members: TypeMember[],
+): Ty {
+  const fields: Field[] = [];
+  const methods: InterfaceMethod[] = [];
+  const inheritedSigs: NamedMethodSig[] = [];
+  for (let i: usize = 0; i < (extendsIds.length as usize); i += 1) {
+    const extended = extendsIds[i];
+    c.interfaceAllowed = true;
+    const askedTy = eng.writtenType(c, tree, names, flows, extended);
+    c.interfaceAllowed = false;
+    if (askedTy.kind === TypeKind.Error) {
+      return tyError();
+    }
+    if (askedTy.kind !== TypeKind.Object || c.classes.of(askedTy.id) !== null) {
+      notAnInterface(c, tree.typeSpan(extended));
+      return tyError();
+    }
+    const asked = askedTy.id;
+    const askedFields = c.objects.fields(asked);
+    for (let fi: usize = 0; fi < (askedFields.length as usize); fi += 1) {
+      const f = askedFields[fi];
+      let hasField = false;
+      for (let k: usize = 0; k < (fields.length as usize); k += 1) {
+        if (fields[k].name === f.name) { hasField = true; break; }
+      }
+      if (!hasField) {
+        fields.push(f.clone());
+      }
+    }
+    const inherited = c.interfaces.methods(asked);
+    if (inherited !== null) {
+      for (let mi: usize = 0; mi < (inherited.length as usize); mi += 1) {
+        const im = inherited[mi];
+        let hasMethod = false;
+        for (let k: usize = 0; k < (methods.length as usize); k += 1) {
+          if (methods[k].name.symbol === im.name.symbol) { hasMethod = true; break; }
+        }
+        if (!hasMethod) {
+          methods.push(im.clone());
+          const sig = c.interfaces.methodSignature(asked, im.name.symbol);
+          if (sig !== null) {
+            inheritedSigs.push({ sym: im.name.symbol, sig });
+          }
+        }
+      }
+    }
+  }
+  const ownMethods: InterfaceMethod[] = [];
+  const fw = fieldsWritten(c, tree, names, flows, eng, members, true, ownMethods);
+  if (!fw.known) {
+    return tyError();
+  }
+  for (let i: usize = 0; i < (fw.fields.length as usize); i += 1) {
+    const f = fw.fields[i];
+    let foundIdx: usize? = null;
+    for (let k: usize = 0; k < (fields.length as usize); k += 1) {
+      if (fields[k].name === f.name) { foundIdx = k; break; }
+    }
+    if (foundIdx !== null) {
+      fields[foundIdx] = f.clone();
+    } else {
+      fields.push(f.clone());
+    }
+  }
+  const ownSigs: NamedMethodSig[] = [];
+  for (let i: usize = 0; i < (ownMethods.length as usize); i += 1) {
+    const im = ownMethods[i];
+    if (c.typesRead.length > 0) {
+      const func = tree.fnNode(im.fnId);
+      const paramIds: TypeId[] = [];
+      for (let k: u32 = 0; k < func.params.len; k += 1) {
+        paramIds.push(tree.extraParams[(func.params.start + k) as usize].ty);
+      }
+      const params: Ty[] = [];
+      for (let k: usize = 0; k < (paramIds.length as usize); k += 1) {
+        params.push(
+          paramIds[k] === NO_ID ? tyError() : eng.writtenType(c, tree, names, flows, paramIds[k]),
+        );
+      }
+      const res = func.hasResult
+        ? eng.writtenType(c, tree, names, flows, func.resultType)
+        : tyVoid();
+      ownSigs.push({ sym: im.name.symbol, sig: { params, result: res } });
+    }
+    let foundIdx: usize? = null;
+    for (let k: usize = 0; k < (methods.length as usize); k += 1) {
+      if (methods[k].name.symbol === im.name.symbol) { foundIdx = k; break; }
+    }
+    if (foundIdx !== null) {
+      methods[foundIdx] = im.clone();
+    } else {
+      methods.push(im.clone());
+    }
+  }
+  if (methods.length === 0) {
+    return tyObject(c.objects.listed(fields, fw.start));
+  }
+  const object = c.objects.declare(fields, name.symbol);
+  c.interfaces.setMethods(object, methods);
+  for (let i: usize = 0; i < (inheritedSigs.length as usize); i += 1) {
+    c.interfaces.setMethodSignature(object, inheritedSigs[i].sym, inheritedSigs[i].sig.clone());
+  }
+  for (let i: usize = 0; i < (ownSigs.length as usize); i += 1) {
+    c.interfaces.setMethodSignature(object, ownSigs[i].sym, ownSigs[i].sig.clone());
+  }
+  return tyObject(object);
+}
+
+export function extendsInterface(mut c: TypeState, parameter: u32, asked: u32): void {
+  const methods = c.interfaces.methods(asked);
+  if (methods === null) { return; }
+  for (let i: usize = 0; i < (methods.length as usize); i += 1) {
+    const sym = methods[i].name.symbol;
+    const sig = c.interfaces.methodSignature(asked, sym);
+    if (sig !== null) {
+      c.interfaces.setMethodSignature(parameter, sym, sig);
+    }
+  }
+  c.interfaces.setMethods(parameter, methods);
+}
+
+export function lacks(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  cls: u32,
+  iface: u32,
+): string? {
+  const asks = c.typeText(tree, tyObject(iface));
+  const fields = c.objects.fields(iface);
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const field = fields[i].clone();
+    const text = tree.text(field.name);
+    const found = c.objects.field(cls, field.name);
+    if (found === null) {
+      return `has no field \`${text}\``;
+    }
+    if (c.classes.isPrivate(cls, field.name)) {
+      return `keeps its field \`${text}\` private`;
+    }
+    if (!tyEquals(c.resolve(found.ty.clone()), c.resolve(field.ty.clone()))) {
+      return `has ${c.described(tree, found.ty)} as its field \`${text}\`, where \`${asks}\` asks for ${c.described(tree, field.ty)}`;
+    }
+  }
+  const methods = c.interfaces.methods(iface);
+  if (methods === null) { return null; }
+  for (let i: usize = 0; i < (methods.length as usize); i += 1) {
+    const name = methods[i].name;
+    const asked = methods[i].fnId;
+    const text = tree.text(name.symbol);
+    let by = c.classes.method(cls, name.symbol);
+    if (by === null) {
+      const clsMethods = c.interfaces.methods(cls);
+      if (clsMethods !== null) {
+        for (let k: usize = 0; k < (clsMethods.length as usize); k += 1) {
+          if (clsMethods[k].name.symbol === name.symbol) {
+            by = clsMethods[k].fnId;
+            break;
+          }
+        }
+      }
+    }
+    if (by === null) {
+      if (c.classes.isPrivate(cls, name.symbol)) {
+        return `keeps its method \`${text}\` private`;
+      }
+      return `has no method \`${text}\``;
+    }
+    const bySig = eng.signature(c, tree, names, flows, by);
+    let hasWanted = false;
+    let wanted: Ty[] = [];
+    let gives = tyVoid();
+    const ms = c.interfaces.methodSignature(iface, name.symbol);
+    if (ms !== null) {
+      hasWanted = true;
+      wanted = ms.params.clone();
+      gives = c.resolve(ms.result.clone());
+    } else {
+      const askedSig = eng.signature(c, tree, names, flows, asked);
+      hasWanted = askedSig.hasParams;
+      wanted = askedSig.params;
+      const askedRes = eng.result(c, tree, names, flows, asked);
+      gives = askedRes !== null ? c.resolve(askedRes) : tyVoid();
+    }
+    let paramsMatch = bySig.hasParams === hasWanted;
+    if (paramsMatch && hasWanted) {
+      if (bySig.params.length !== wanted.length) {
+        paramsMatch = false;
+      } else {
+        for (let k: usize = 0; k < (wanted.length as usize); k += 1) {
+          if (!tyEquals(c.resolve(bySig.params[k].clone()), c.resolve(wanted[k].clone()))) {
+            paramsMatch = false;
+            break;
+          }
+        }
+      }
+    }
+    const retRes = eng.result(c, tree, names, flows, by);
+    const returnsDiff = retRes !== null && !tyEquals(c.resolve(retRes), gives);
+    if (!paramsMatch || returnsDiff) {
+      return `has a method \`${text}\` of another type than \`${asks}\` asks for`;
+    }
+  }
+  return null;
+}
+
+export function fitsInterface(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  found: u32,
+  expected: u32,
+): boolean {
+  return (
+    c.interfaces.hasMethods(expected) &&
+    c.classes.of(found) !== null &&
+    lacks(c, tree, names, flows, eng, found, expected) === null
+  );
+}
+
+export function withWhatLacks(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut diagnostic: Diagnostic,
+  found: Ty,
+  expected: Ty,
+): Diagnostic {
+  if (found.kind !== TypeKind.Object || expected.kind !== TypeKind.Object) {
+    return diagnostic;
+  }
+  if (!c.interfaces.hasMethods(expected.id) || c.classes.of(found.id) === null) {
+    return diagnostic;
+  }
+  const missing = lacks(c, tree, names, flows, eng, found.id, expected.id);
+  if (missing !== null) {
+    const of = c.typeText(tree, found);
+    diagnostic.setHelp(`\`${of}\` ${missing}`);
+  }
+  return diagnostic;
+}
+
+export function copyCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  callee: ExprId,
+  fnId: FunctionId,
+  args: Argument[],
+  params: Ty[],
+  bound: BoundTypeArg[],
+): FunctionId {
+  const types: Ty[] = [];
+  for (let i: usize = 0; i < (bound.length as usize); i += 1) {
+    types.push(bound[i].to.clone());
+  }
+  const specializedArgs: ExprId[] = [];
+  for (let index: usize = 0; index < (params.length as usize); index += 1) {
+    const rp = c.resolve(params[index].clone());
+    if (rp.kind !== TypeKind.Object) { continue; }
+    const asked = rp.id;
+    if (!c.interfaces.hasMethods(asked) || c.isTypeParameter(asked)) { continue; }
+    if (index >= (args.length as usize)) { return fnId; }
+    const argVal = args[index].value;
+    const passedRaw = c.exprs.get(argVal);
+    if (passedRaw === null) { return fnId; }
+    const passedVal = passedRaw.clone();
+    const passedRes = c.resolve(passedVal);
+    if (passedRes.kind !== TypeKind.Object) { return fnId; }
+    const passed = passedRes.id;
+    if (passed === asked) {
+      c.dynamicInterfaceFunctions.add(fnId);
+      return fnId;
+    }
+    if (
+      c.classes.of(passed) === null ||
+      lacks(c, tree, names, flows, eng, passed, asked) !== null
+    ) {
+      return fnId;
+    }
+    implementedBy(c, passed, asked);
+    types.push(tyObject(passed));
+    specializedArgs.push(argVal);
+  }
+  if (types.length === 0) { return fnId; }
+  for (let i: usize = 0; i < (types.length as usize); i += 1) {
+    if (types[i].kind === TypeKind.Error || c.mentionsTypeParameter(types[i].clone())) {
+      return fnId;
+    }
+  }
+  const textParts: string[] = [];
+  for (let i: usize = 0; i < (types.length as usize); i += 1) {
+    textParts.push(c.typeText(tree, types[i].clone()));
+  }
+  const texts = textParts.join(", ");
+  const copy = tree.fnInstanceFor(fnId, texts);
+  if (copy !== null) {
+    for (let i: usize = 0; i < (specializedArgs.length as usize); i += 1) {
+      c.conversions.delete(specializedArgs[i]);
+    }
+    c.bound.set(copy, types);
+    c.methodsCalled.set(callee, copy);
+    return copy;
+  }
+  c.instancesWanted.push({ fnId, madeFor: texts });
+  return fnId;
+}
+
+export function implementedBy(mut c: TypeState, cls: u32, iface: u32): void {
+  const methods = c.interfaces.methods(iface);
+  if (methods === null) { return; }
+  for (let i: usize = 0; i < (methods.length as usize); i += 1) {
+    const im = methods[i];
+    const by = c.classes.method(cls, im.name.symbol);
+    if (by === null) { continue; }
+    let known = false;
+    for (let k: usize = 0; k < (c.implemented.length as usize); k += 1) {
+      if (c.implemented[k].by === by && c.implemented[k].asked === im.fnId) {
+        known = true;
+        break;
+      }
+    }
+    if (!known) {
+      c.implemented.push({ by, asked: im.fnId, declared: im.name.span.clone() });
+    }
+  }
+}
+
+export function interfaceMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  receiver: Ty,
+  iface: u32,
+  name: Name,
+  args: Argument[],
+  used: boolean,
+): Ty {
+  const methods = c.interfaces.methods(iface);
+  let fnId: FunctionId? = null;
+  if (methods !== null) {
+    for (let i: usize = 0; i < (methods.length as usize); i += 1) {
+      if (methods[i].name.symbol === name.symbol) {
+        fnId = methods[i].fnId;
+        break;
+      }
+    }
+  }
+  if (fnId === null) {
+    const text = tree.text(name.symbol);
+    const described = c.described(tree, receiver);
+    const d = c.objects.field(iface, name.symbol) !== null
+      ? new Diagnostic(
+        ErrorName.NotAFunction,
+        `\`${text}\` is a field of ${described}, not a method`,
+        name.span,
+        "called here",
+      )
+      : new Diagnostic(
+        ErrorName.UnknownMember,
+        `${described} has no method \`${text}\``,
+        name.span,
+        `not a method of ${described}`,
+      );
+    c.diagnostics.push(d);
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return tyError();
+  }
+  const ms = c.interfaces.methodSignature(iface, name.symbol);
+  if (ms !== null) {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, ms.params.clone(), 0, args);
+    return ms.result;
+  }
+  return eng.callFunction(
+    c, tree, names, flows, body,
+    { span: tree.exprSpan(id), calleeSpan: name.span, fnId, id, used },
+    args,
+  );
+}
+
+function implementsInterface(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  cls: StmtId,
+  named: TypeId,
+): void {
+  const span = tree.typeSpan(named);
+  const td = names.typeDefinition(named);
+  if (td === null || td.kind !== TypeDefKind.Item) {
+    if (td !== null) {
+      notAnInterface(c, span);
+    }
+    return;
+  }
+  const asked = eng.writtenType(c, tree, names, flows, named);
+  if (asked.kind === TypeKind.Object && c.classes.of(asked.id) === null) {
+    c.toImplement.push({ stmt: cls, iface: asked.id, span });
+  } else if (asked.kind !== TypeKind.Error) {
+    notAnInterface(c, span);
+  }
+}
+
+function notAnInterface(mut c: TypeState, span: Span): void {
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.TypeMismatch,
+    "an interface is named here, and this is another type",
+    span,
+    "not an interface",
+  ));
+}
+
+export function implementsChecked(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+): void {
+  const pending = c.toImplement.clone();
+  c.toImplement = [];
+  for (let i: usize = 0; i < (pending.length as usize); i += 1) {
+    const entry = pending[i].clone();
+    const decl = c.declared.get(entry.stmt);
+    if (decl === null || decl.kind !== TypeKind.Object) { continue; }
+    const object = decl.id;
+    fieldsImplemented(c, tree, object, entry.iface, entry.span.clone());
+    const asked = c.interfaces.methods(entry.iface);
+    if (asked !== null) {
+      for (let k: usize = 0; k < (asked.length as usize); k += 1) {
+        methodImplemented(
+          c, tree, names, flows, eng, object, entry.iface, asked[k].name.clone(), asked[k].fnId, entry.span.clone(),
+        );
+      }
+    }
+  }
+}
+
+function fieldsImplemented(
+  mut c: TypeState,
+  tree: Tree,
+  cls: u32,
+  iface: u32,
+  named: Span,
+): void {
+  const of = `\`${c.typeText(tree, tyObject(cls))}\``;
+  const asks = c.typeText(tree, tyObject(iface));
+  const fields = c.objects.fields(iface);
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const field = fields[i].clone();
+    const text = tree.text(field.name);
+    const found = c.objects.field(cls, field.name);
+    let wrong: string? = null;
+    if (found === null) {
+      wrong = `has no field \`${text}\``;
+    } else if (c.classes.isPrivate(cls, field.name)) {
+      wrong = `keeps its field \`${text}\` private`;
+    } else if (!tyEquals(c.resolve(found.ty.clone()), c.resolve(field.ty.clone()))) {
+      wrong = `has ${c.described(tree, found.ty)} as its field \`${text}\`, where \`${asks}\` asks for ${c.described(tree, field.ty)}`;
+    }
+    if (wrong !== null) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.NotImplemented,
+        `${of} is written to implement \`${asks}\`, and ${wrong}`,
+        named.clone(),
+        `\`${asks}\` asks for the field \`${text}\``,
+      ));
+    }
+  }
+}
+
+function valueCountText(count: usize): string {
+  if (count === 0) { return "nothing"; }
+  if (count === 1) { return "1 value"; }
+  return `${count} values`;
+}
+
+function methodImplemented(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  cls: u32,
+  iface: u32,
+  name: Name,
+  asked: FunctionId,
+  named: Span,
+): void {
+  const of = `\`${c.typeText(tree, tyObject(cls))}\``;
+  const asks = c.typeText(tree, tyObject(iface));
+  const text = tree.text(name.symbol);
+  const declaredSpan = name.span.clone();
+  const declaredLabel = `\`${asks}\` declares \`${text}\` here`;
+  const by = c.classes.method(cls, name.symbol);
+  if (by === null) {
+    const wrong = c.classes.isPrivate(cls, name.symbol)
+      ? `keeps its method \`${text}\` private`
+      : `has no method \`${text}\``;
+    const d = new Diagnostic(
+      ErrorName.NotImplemented,
+      `${of} is written to implement \`${asks}\`, and ${wrong}`,
+      named,
+      `\`${asks}\` asks for the method \`${text}\``,
+    );
+    d.addSecondary(declaredSpan, declaredLabel);
+    c.diagnostics.push(d);
+    return;
+  }
+  c.implemented.push({ by, asked, declared: declaredSpan.clone() });
+  let hasWanted = false;
+  let wanted: Ty[] = [];
+  let hasWantedResult = false;
+  let wantedResult = tyVoid();
+  const ms = c.interfaces.methodSignature(iface, name.symbol);
+  if (ms !== null) {
+    hasWanted = true;
+    wanted = ms.params.clone();
+    hasWantedResult = true;
+    wantedResult = ms.result.clone();
+  } else {
+    const askedSig = eng.signature(c, tree, names, flows, asked);
+    hasWanted = askedSig.hasParams;
+    wanted = askedSig.params;
+    const askedRes = eng.result(c, tree, names, flows, asked);
+    if (askedRes !== null) {
+      hasWantedResult = true;
+      wantedResult = askedRes;
+    }
+  }
+  const bySig = eng.signature(c, tree, names, flows, by);
+  if (!bySig.hasParams || !hasWanted) {
+    return;
+  }
+  const takesParams = bySig.params;
+  const place = c.functionSpan(tree, names, by);
+  let wrong: string? = null;
+  if (takesParams.length !== wanted.length) {
+    wrong = `takes ${valueCountText(takesParams.length as usize)}, and \`${asks}\` says it takes ${valueCountText(wanted.length as usize)}`;
+  } else {
+    for (let index: usize = 0; index < (takesParams.length as usize); index += 1) {
+      if (!tyEquals(c.resolve(takesParams[index].clone()), c.resolve(wanted[index].clone()))) {
+        const patId = tree.extraParams[(tree.fnNode(by).params.start as usize) + index].pattern;
+        const pat = tree.pattern(patId);
+        const written = pat.kind === PatternKind.Name
+          ? `\`${tree.text(tree.extraNames[pat.a as usize].symbol)}\``
+          : `its parameter ${index + 1}`;
+        wrong = `takes ${c.described(tree, takesParams[index].clone())} as ${written}, and \`${asks}\` says ${c.described(tree, wanted[index].clone())}`;
+        break;
+      }
+    }
+  }
+  if (wrong === null) {
+    const returnsRaw = eng.result(c, tree, names, flows, by);
+    if (returnsRaw !== null) {
+      const returns = c.resolve(returnsRaw);
+      const wantRet = c.resolve(hasWantedResult ? wantedResult : tyVoid());
+      if (
+        !tyEquals(returns, wantRet) &&
+        returns.kind !== TypeKind.Error &&
+        wantRet.kind !== TypeKind.Error
+      ) {
+        const descRet = returns.kind === TypeKind.Void ? "nothing" : c.described(tree, returns);
+        const descWant = wantRet.kind === TypeKind.Void ? "nothing" : c.described(tree, wantRet);
+        wrong = `returns ${descRet}, and \`${asks}\` says it returns ${descWant}`;
+      }
+    }
+  }
+  if (wrong !== null) {
+    const d = new Diagnostic(
+      ErrorName.NotImplemented,
+      `\`${text}\` of ${of} ${wrong}`,
+      place,
+      `not what \`${asks}\` asks for`,
+    );
+    d.addSecondary(declaredSpan, declaredLabel);
+    c.diagnostics.push(d);
+  }
+}

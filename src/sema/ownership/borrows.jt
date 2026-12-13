@@ -1,0 +1,823 @@
+import { Diagnostic, Edit, ErrorName, sortDiagnosticsByStart } from "../../syntax/diagnostic.jt";
+import { Span, makeSpan } from "../../syntax/source.jt";
+import { ExprId, ExprKind, NO_ID, SymbolId, Tree } from "../../syntax/tree.jt";
+import { Names, VariableId } from "../names.jt";
+import { Path, pathEquals, pathIsWithin, pathNamedBy, pathText, pathVariable } from "../path.jt";
+import { Flow, Step, StepKind, ToKind, ToTarget, toParameter } from "../flowGraph.jt";
+import { ByKind, ClosureUseKind, FlowSource, Flows, doneLabel } from "../flow.jt";
+import { Ty, TypeKind, ViewKind, tyError, viewKindFromExtra } from "../types/ty.jt";
+import { Types } from "../types/tables.jt";
+import { Bits } from "./bits.jt";
+import { Modes, SecondNameKind, containsVar } from "./modes.jt";
+
+type Borrow = {
+  name: VariableId;
+  sources: FlowSource[];
+  changes: boolean;
+  declaredWith: ExprId;
+  uses: ExprId[];
+};
+
+enum AccessKind {
+  Read,
+  Change,
+  GivenNew,
+  Move,
+  PassedToChange,
+}
+
+type Access = {
+  kind: AccessKind;
+  to: ToTarget;
+  by: ByKind;
+};
+
+type StepAccess = {
+  path: Path;
+  at: ExprId;
+  access: Access;
+};
+
+type ClosureAction = {
+  closure: string;
+  does: string;
+  doneAt: Span;
+  doneLabel: string;
+};
+
+function makeAccess(kind: AccessKind): Access {
+  return { kind, to: toParameter(0, 0), by: ByKind.Code };
+}
+
+function flowSourcesEquals(a: FlowSource[], b: FlowSource[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < (a.length as usize); i += 1) {
+    if (a[i].exact !== b[i].exact || !pathEquals(a[i].path, b[i].path)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function stepUsedRoot(step: Step): VariableId? {
+  if (
+    step.kind === StepKind.Read ||
+    step.kind === StepKind.Change ||
+    step.kind === StepKind.Take ||
+    step.kind === StepKind.Pass ||
+    step.kind === StepKind.Called
+  ) {
+    return step.path.root;
+  }
+  if (step.kind === StepKind.Named && step.at !== NO_ID) {
+    return step.path.root;
+  }
+  return null;
+}
+
+function overlap(places: FlowSource[], sources: FlowSource[]): boolean {
+  for (let i: usize = 0; i < (places.length as usize); i += 1) {
+    for (let j: usize = 0; j < (sources.length as usize); j += 1) {
+      if (
+        pathIsWithin(places[i].path, sources[j].path) ||
+        pathIsWithin(sources[j].path, places[i].path)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function replacedBy(tree: Tree, types: Types, target: ExprId): Ty {
+  const e = tree.expr(target);
+  if (e.kind === ExprKind.Index) {
+    const objTy = types.of(e.a);
+    if (objTy.kind === TypeKind.Array || objTy.kind === TypeKind.View) {
+      return types.arrays.element(objTy.id);
+    }
+    if (objTy.kind === TypeKind.FixedArray) {
+      return types.fixedArrays.element(objTy.id);
+    }
+    return tyError();
+  }
+  if (e.kind === ExprKind.Member) {
+    const objTy = types.of(e.a);
+    if (objTy.kind === TypeKind.Object) {
+      const sym = tree.extraNames[e.b as usize].symbol;
+      const f = types.objects.field(objTy.id, sym);
+      return f !== null ? f.ty : tyError();
+    }
+    return tyError();
+  }
+  return tyError();
+}
+
+function joinSourceNames(list: string[]): string {
+  const len = list.length as usize;
+  if (len === 0) {
+    return "";
+  }
+  if (len === 1) {
+    return list[0].clone();
+  }
+  let out = list[0].clone();
+  for (let i: usize = 1; i + 1 < len; i += 1) {
+    out += `, ${list[i]}`;
+  }
+  out += ` and ${list[len - 1]}`;
+  return out;
+}
+
+class BorrowChecker {
+  borrows: Borrow[];
+  numberOf: Map<VariableId, usize>;
+
+  constructor() {
+    this.borrows = [];
+    this.numberOf = new Map<VariableId, usize>();
+  }
+
+  findBorrows(tree: Tree, types: Types, flows: Flows, modes: Modes, flow: Flow): void {
+    for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+      const steps = flow.blocks[bi].steps;
+      for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+        const s = steps[si];
+        if (s.kind !== StepKind.Named && s.kind !== StepKind.NamedResult) {
+          continue;
+        }
+        const name = s.variable;
+        const declaredWith = s.at;
+        const sn = modes.secondName(types, flows, name);
+        if (sn.kind !== SecondNameKind.Borrow) {
+          continue;
+        }
+        // types #a-part-of-an-array-is-a-view
+        const varTy = types.variable(name);
+        const writes =
+          varTy.kind === TypeKind.View && viewKindFromExtra(varTy.extra) === ViewKind.Writes;
+        this.numberOf.set(name, this.borrows.length as usize);
+        this.borrows.push({
+          name,
+          sources: [],
+          changes: sn.changes || writes,
+          declaredWith,
+          uses: [],
+        });
+      }
+    }
+    for (let i: usize = 0; i < (this.borrows.length as usize); i += 1) {
+      const bName = this.borrows[i].name;
+      this.borrows[i].sources = modes.ownedPlaces(types, flows, pathVariable(bName));
+    }
+    for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+      const steps = flow.blocks[bi].steps;
+      for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+        const s = steps[si];
+        const root = stepUsedRoot(s);
+        if (root === null) {
+          continue;
+        }
+        const num = this.numberOf.get(root);
+        if (num !== null) {
+          this.borrows[num].uses.push(s.at);
+        }
+      }
+    }
+    for (let i: usize = 0; i < (this.borrows.length as usize); i += 1) {
+      this.borrows[i].uses.sort(
+        (a: ExprId, b: ExprId): number =>
+          (tree.exprSpan(a).start as number) - (tree.exprSpan(b).start as number),
+      );
+    }
+  }
+
+  before(inUse: Bits, step: Step): void {
+    if (step.kind === StepKind.Set) {
+      const num = this.numberOf.get(step.variable);
+      if (num !== null) {
+        inUse.set(num, false);
+      }
+      return;
+    }
+    const root = stepUsedRoot(step);
+    if (root !== null) {
+      const num = this.numberOf.get(root);
+      if (num !== null) {
+        inUse.set(num, true);
+      }
+    }
+  }
+
+  access(tree: Tree, types: Types, flows: Flows, modes: Modes, step: Step): StepAccess? {
+    if (step.kind === StepKind.Set) {
+      if (step.at === NO_ID) {
+        return null;
+      }
+      return { path: pathVariable(step.variable), at: step.at, access: makeAccess(AccessKind.GivenNew) };
+    }
+    if (
+      step.kind === StepKind.NamedResult ||
+      step.kind === StepKind.Called ||
+      step.kind === StepKind.Runs
+    ) {
+      return null;
+    }
+    if (step.kind === StepKind.Read) {
+      return { path: step.path.clone(), at: step.at, access: makeAccess(AccessKind.Read) };
+    }
+    if (step.kind === StepKind.Change) {
+      return { path: step.path.clone(), at: step.at, access: makeAccess(AccessKind.Change) };
+    }
+    if (step.kind === StepKind.Take) {
+      const kind = modes.passesObject(types, flows, step.path, step.at)
+        ? AccessKind.Move
+        : AccessKind.Read;
+      return { path: step.path.clone(), at: step.at, access: makeAccess(kind) };
+    }
+    if (step.kind === StepKind.Named) {
+      if (step.at === NO_ID) {
+        return null;
+      }
+      const sn = modes.secondName(types, flows, step.variable);
+      const kind = sn.kind === SecondNameKind.Owner ? AccessKind.Move : AccessKind.Read;
+      return { path: step.path.clone(), at: step.at, access: makeAccess(kind) };
+    }
+    // StepKind.Pass
+    // ownership #6
+    const givesNew =
+      step.to.kind === ToKind.Parameter && flows.givenNew(step.to.owner, step.to.index);
+    if (givesNew) {
+      return { path: step.path.clone(), at: step.at, access: makeAccess(AccessKind.GivenNew) };
+    }
+    if (!modes.passesObject(types, flows, step.path, step.at)) {
+      return { path: step.path.clone(), at: step.at, access: makeAccess(AccessKind.Read) };
+    }
+    if (modes.keptBy(flows, step.to) !== null) {
+      return { path: step.path.clone(), at: step.at, access: makeAccess(AccessKind.Move) };
+    }
+    const changed = modes.changedBy(tree, flows, step.at, step.to);
+    if (changed !== null) {
+      return {
+        path: step.path.clone(),
+        at: step.at,
+        access: { kind: AccessKind.PassedToChange, to: step.to.clone(), by: changed.by },
+      };
+    }
+    return { path: step.path.clone(), at: step.at, access: makeAccess(AccessKind.Read) };
+  }
+
+  keepsLength(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    written: Path,
+    at: ExprId,
+    access: Access,
+    borrow: Borrow,
+  ): boolean {
+    if (access.kind === AccessKind.Read) {
+      return true;
+    }
+    if (access.kind === AccessKind.Change) {
+      if (types.effects.get(at) !== null) {
+        const e = tree.expr(at);
+        if (e.kind === ExprKind.Member) {
+          const mName = tree.text(tree.extraNames[e.b as usize].symbol);
+          if (mName === "reverse" || mName === "sort") {
+            return true;
+          }
+        }
+        for (let i: usize = 0; i < (borrow.sources.length as usize); i += 1) {
+          const src = borrow.sources[i];
+          if (!pathIsWithin(written, src.path) && !pathIsWithin(src.path, written)) {
+            continue;
+          }
+          if (!src.exact || !pathIsWithin(written, src.path)) {
+            return false;
+          }
+          const depth = (written.fields.length as usize) - (src.path.fields.length as usize);
+          if (depth <= 1) {
+            return false;
+          }
+        }
+        return true;
+      }
+      const isElement = tree.expr(at).kind === ExprKind.Index;
+      const replaced = replacedBy(tree, types, at);
+      const freesArray = replaced.kind === TypeKind.Error || types.holdsArray(replaced);
+      if (!freesArray) {
+        return true;
+      }
+      for (let i: usize = 0; i < (borrow.sources.length as usize); i += 1) {
+        const src = borrow.sources[i];
+        if (!pathIsWithin(written, src.path) && !pathIsWithin(src.path, written)) {
+          continue;
+        }
+        if (!src.exact || !pathIsWithin(written, src.path)) {
+          return false;
+        }
+        const depth = (written.fields.length as usize) - (src.path.fields.length as usize);
+        if (depth === 1) {
+          if (!isElement) {
+            return false;
+          }
+        } else if (depth <= 1) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (access.kind === AccessKind.PassedToChange && access.to.kind === ToKind.Parameter) {
+      const ps = types.paramsOf(access.to.owner);
+      let taken = tyError();
+      if (access.to.index < (ps.length as usize)) {
+        taken = ps[access.to.index].clone();
+      } else {
+        const recv = names.receiver(access.to.owner);
+        if (recv !== null) {
+          taken = types.variable(recv);
+        }
+      }
+      if (taken.kind !== TypeKind.View) {
+        return false;
+      }
+      if (!types.holdsArray(types.arrays.element(taken.id))) {
+        return true;
+      }
+      for (let i: usize = 0; i < (borrow.sources.length as usize); i += 1) {
+        const src = borrow.sources[i];
+        if (!pathIsWithin(written, src.path) && !pathIsWithin(src.path, written)) {
+          continue;
+        }
+        if (!src.exact || !pathIsWithin(written, src.path)) {
+          return false;
+        }
+        if (written.fields.length !== src.path.fields.length) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  callPassedIndex(flow: Flow, at: ExprId): usize? {
+    for (let ci: usize = 0; ci < (flow.calls.length as usize); ci += 1) {
+      const passed = flow.calls[ci].passed;
+      for (let pi: usize = 0; pi < (passed.length as usize); pi += 1) {
+        if (passed[pi].at === at) {
+          return ci;
+        }
+      }
+    }
+    return null;
+  }
+
+  passedWith(
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    flow: Flow,
+    at: ExprId,
+    name: VariableId,
+  ): boolean {
+    const ci = this.callPassedIndex(flow, at);
+    if (ci === null) {
+      return false;
+    }
+    const passed = flow.calls[ci].passed;
+    for (let pi: usize = 0; pi < (passed.length as usize); pi += 1) {
+      const arg = passed[pi];
+      if (
+        modes.passesObject(types, flows, arg.path, arg.at) &&
+        containsVar(modes.namesBefore(types, flows, arg.path.root), name)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  doneByClosure(
+    tree: Tree,
+    names: Names,
+    flows: Flows,
+    modes: Modes,
+    written: Path,
+    at: ExprId,
+    access: Access,
+  ): ClosureAction? {
+    const closure = flows.closureUsed(at);
+    if (closure === null) {
+      return null;
+    }
+    const param = flows.parameterIn(closure, written.root);
+    if (param === null) {
+      return null;
+    }
+    const name = names.functionName(tree, closure);
+    const to = toParameter(closure, param.index);
+    if (access.kind === AccessKind.Move) {
+      const kept = modes.keptAt(flows, closure, param.index);
+      if (kept === null) {
+        return null;
+      }
+      return {
+        closure: name.clone(),
+        does: "moved",
+        doneAt: kept.at.clone(),
+        doneLabel: doneLabel(kept, name, "keeps"),
+      };
+    }
+    if (access.kind === AccessKind.PassedToChange) {
+      const ch = modes.changedBy(tree, flows, at, to);
+      if (ch === null) {
+        return null;
+      }
+      return {
+        closure: name.clone(),
+        does: "changed",
+        doneAt: ch.at.clone(),
+        doneLabel: doneLabel(ch, name, "changes"),
+      };
+    }
+    if (access.kind === AccessKind.GivenNew) {
+      const given = flows.givenNewAt(closure, param.index);
+      if (given === null) {
+        return null;
+      }
+      return {
+        closure: name.clone(),
+        does: "given a new value",
+        doneAt: given.at.clone(),
+        doneLabel: doneLabel(given, name, "replaces"),
+      };
+    }
+    const used = names.capturedAt(closure, written.root);
+    if (used === null) {
+      return null;
+    }
+    return {
+      closure: name.clone(),
+      does: "used",
+      doneAt: tree.exprSpan(used),
+      doneLabel: `${name} uses \`${pathText(written, tree, names)}\` here`,
+    };
+  }
+
+  through(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    written: Path,
+    at: ExprId,
+    borrow: Borrow,
+  ): string? {
+    const places = modes.ownedPlaces(types, flows, written.clone());
+    if (places.length !== 1 || borrow.sources.length !== 1) {
+      return null;
+    }
+    const place = places[0];
+    const source = borrow.sources[0];
+    const named = pathNamedBy(tree, names, types.methodsCalled, at);
+    if (named === null || !pathEquals(named, written)) {
+      return null;
+    }
+    if (!place.exact || !source.exact || !pathIsWithin(place.path, source.path)) {
+      return null;
+    }
+    const fields: SymbolId[] = [];
+    for (let i: usize = source.path.fields.length as usize; i < (place.path.fields.length as usize); i += 1) {
+      fields.push(place.path.fields[i]);
+    }
+    return pathText({ root: borrow.name, fields }, tree, names);
+  }
+
+  conflict(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    flow: Flow,
+    step: Step,
+    inUse: Bits,
+  ): Diagnostic? {
+    const sa = this.access(tree, types, flows, modes, step);
+    if (sa === null) {
+      return null;
+    }
+    const written = sa.path;
+    const at = sa.at;
+    const access = sa.access;
+    const places = modes.ownedPlaces(types, flows, written.clone());
+    const throughNames = modes.namesBefore(types, flows, written.root);
+    const active = inUse.setIndices();
+
+    let foundIdx: usize = 0;
+    let found = false;
+    for (let i: usize = 0; i < (active.length as usize); i += 1) {
+      const idx = active[i];
+      const borrow = this.borrows[idx];
+      if (containsVar(throughNames, borrow.name)) {
+        continue;
+      }
+      const held = types.variable(borrow.name);
+      const isReadView =
+        held.kind === TypeKind.View &&
+        (viewKindFromExtra(held.extra) === ViewKind.Reads ||
+          viewKindFromExtra(held.extra) === ViewKind.Picks);
+      if (isReadView && this.keepsLength(tree, names, types, written, at, access, borrow)) {
+        continue;
+      }
+      const exclusive = borrow.changes && !names.variable(borrow.name).isResult;
+      const harms = exclusive || access.kind !== AccessKind.Read;
+      if (harms && overlap(places, borrow.sources)) {
+        found = true;
+        foundIdx = idx;
+        break;
+      }
+    }
+    if (!found) {
+      return null;
+    }
+    const borrow = this.borrows[foundIdx];
+    // Two names for one object in one call are reported as passed twice.
+    if (
+      access.kind === AccessKind.PassedToChange &&
+      this.passedWith(types, flows, modes, flow, at, borrow.name)
+    ) {
+      return null;
+    }
+    return this.report(tree, names, types, flows, modes, flow, written, at, access, borrow);
+  }
+
+  report(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    modes: Modes,
+    flow: Flow,
+    written: Path,
+    at: ExprId,
+    access: Access,
+    borrow: Borrow,
+  ): Diagnostic {
+    const what = pathText(written, tree, names);
+    const name = pathText(pathVariable(borrow.name), tree, names);
+    const sourceParts: string[] = [];
+    for (let i: usize = 0; i < (borrow.sources.length as usize); i += 1) {
+      sourceParts.push(`\`${pathText(borrow.sources[i].path, tree, names)}\``);
+    }
+    const source = joinSourceNames(sourceParts);
+    const partKnown = borrow.sources.length === 1 && borrow.sources[0].exact;
+    let borrowed = source.clone();
+    if (!partKnown) {
+      borrowed = `from ${source}`;
+    } else if (flowSourcesEquals(modes.ownedPlaces(types, flows, written.clone()), borrow.sources)) {
+      borrowed = "it";
+    }
+    const borrowsWord = partKnown ? "borrows" : "borrows from";
+
+    let error = ErrorName.BorrowedWhileChanged;
+    let message = "";
+    let label = "";
+
+    if (access.kind === AccessKind.Read) {
+      error = ErrorName.UsedWhileBorrowed;
+      message = `\`${what}\` is used while \`${name}\` borrows ${borrowed} to change it`;
+      label = "used here";
+    } else if (access.kind === AccessKind.Change) {
+      error = ErrorName.BorrowedWhileChanged;
+      if (modes.isFunction(types, written)) {
+        message = `\`${what}\` is called, which can change what it holds, while \`${name}\` borrows ${borrowed}`;
+        label = "called here";
+      } else {
+        message = `\`${what}\` is changed while \`${name}\` borrows ${borrowed}`;
+        label = "changed here";
+      }
+    } else if (access.kind === AccessKind.GivenNew) {
+      error = ErrorName.BorrowedWhileChanged;
+      message = `\`${what}\` is given a new value while \`${name}\` borrows ${borrowed}`;
+      label = "given a new value here";
+    } else if (access.kind === AccessKind.Move) {
+      error = ErrorName.MovedWhileBorrowed;
+      message = `\`${what}\` is moved while \`${name}\` borrows ${borrowed}`;
+      label = "moved here";
+    } else {
+      const fnLabel = modes.taker(tree, names, access.to);
+      let changesText = "which changes it";
+      if (modes.isFunction(types, written)) {
+        changesText = "which can call it";
+      } else if (access.by === ByKind.Callback) {
+        changesText = "which can change it";
+      } else if (flows.changedByPassed(at, access.to)) {
+        changesText = "with a function that changes what it is passed";
+      }
+      const comma = changesText.startsWith("which") ? "," : "";
+      let isReceiver = false;
+      if (access.to.kind === ToKind.Parameter) {
+        const recv = names.receiverParameter(tree, access.to.owner);
+        if (recv !== null && recv.index === access.to.index) {
+          isReceiver = true;
+        }
+      }
+      error = ErrorName.BorrowedWhileChanged;
+      if (isReceiver) {
+        message = `${fnLabel} changes \`${what}\`, while \`${name}\` borrows ${borrowed}`;
+        label = "the method is called on it here";
+      } else {
+        message = `\`${what}\` is passed to ${fnLabel}${comma} ${changesText}, while \`${name}\` borrows ${borrowed}`;
+        label = "passed here";
+      }
+    }
+
+    const span = tree.exprSpan(at);
+    const declared =
+      borrow.declaredWith !== NO_ID
+        ? tree.exprSpan(borrow.declaredWith)
+        : names.variable(borrow.name).name.span.clone();
+
+    const byClosure = this.doneByClosure(tree, names, flows, modes, written, at, access);
+    if (byClosure !== null) {
+      const toChange = access.kind === AccessKind.Read ? " to change it" : "";
+      message = `\`${what}\` is ${byClosure.does} by ${byClosure.closure} while \`${name}\` borrows ${borrowed}${toChange}`;
+      const cu = flows.closureUse(at);
+      if (cu !== null && cu.kind === ClosureUseKind.Passed) {
+        label = "passed here";
+      } else if (cu !== null && cu.kind === ClosureUseKind.Kept) {
+        label = "kept here";
+      } else {
+        label = "called here";
+      }
+    }
+
+    const d = new Diagnostic(error, message, span.clone(), label);
+    d.addSecondary(declared.clone(), `\`${name}\` ${borrowsWord} ${source} here`);
+    if (byClosure !== null) {
+      d.addSecondary(byClosure.doneAt.clone(), byClosure.doneLabel.clone());
+    }
+
+    const isResult = names.variable(borrow.name).isResult;
+    if (!isResult) {
+      const callIdx = this.callPassedIndex(flow, at);
+      let firstApart = NO_ID;
+      let laterApart = NO_ID;
+      for (let ui: usize = 0; ui < (borrow.uses.length as usize); ui += 1) {
+        const u = borrow.uses[ui];
+        let inSameCall = false;
+        if (callIdx !== null) {
+          const passed = flow.calls[callIdx].passed;
+          for (let pi: usize = 0; pi < (passed.length as usize); pi += 1) {
+            if (passed[pi].at === u) {
+              inSameCall = true;
+              break;
+            }
+          }
+        }
+        if (inSameCall) {
+          continue;
+        }
+        if (firstApart === NO_ID) {
+          firstApart = u;
+        }
+        if (laterApart === NO_ID && tree.exprSpan(u).start > span.start) {
+          laterApart = u;
+          break;
+        }
+      }
+      const chosen = laterApart !== NO_ID ? laterApart : firstApart;
+      if (chosen !== NO_ID) {
+        d.addSecondary(tree.exprSpan(chosen), `\`${name}\` is used here`);
+      }
+    }
+
+    const hasClone =
+      borrow.declaredWith !== NO_ID && types.of(borrow.declaredWith).kind !== TypeKind.Optional;
+    if (!borrow.changes && hasClone) {
+      const edit: Edit = { span: makeSpan(declared.end, declared.end), replacement: ".clone()" };
+      const help = isResult
+        ? `to keep \`${name}\` apart from ${source}, use a copy of it`
+        : `to keep \`${name}\` apart from ${source}, declare it with a copy`;
+      d.setFix(help, [edit]);
+    } else if (access.kind === AccessKind.Read || access.kind === AccessKind.Change) {
+      const replacement = this.through(tree, names, types, flows, modes, written, at, borrow);
+      if (
+        replacement !== null &&
+        !(access.kind === AccessKind.Change && replacement === name)
+      ) {
+        const edit: Edit = { span: span.clone(), replacement };
+        d.setFix(`to reach it while \`${name}\` is in use, go through \`${name}\``, [edit]);
+      }
+    }
+
+    return d;
+  }
+}
+
+// ownership #5
+export function protectedBorrows(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  flow: Flow,
+): Diagnostic[] {
+  const checker = new BorrowChecker();
+  checker.findBorrows(tree, types, flows, modes, flow);
+  if (checker.borrows.length === 0) {
+    return [];
+  }
+
+  const count = flow.blocks.length as usize;
+  if (count === 0) {
+    return [];
+  }
+  const beforeBlocks: usize[][] = [];
+  const runs: boolean[] = [];
+  for (let i: usize = 0; i < count; i += 1) {
+    beforeBlocks.push([]);
+    runs.push(false);
+  }
+  const unvisited: usize[] = [0];
+  runs[0] = true;
+  while (unvisited.length > 0) {
+    const block = unvisited.pop();
+    if (block === null) {
+      break;
+    }
+    const nexts = flow.blocks[block].next;
+    for (let ni: usize = 0; ni < (nexts.length as usize); ni += 1) {
+      const nxt = nexts[ni];
+      beforeBlocks[nxt].push(block);
+      if (!runs[nxt]) {
+        runs[nxt] = true;
+        unvisited.push(nxt);
+      }
+    }
+  }
+
+  const borrowCount = checker.borrows.length as usize;
+  const inUseBefore: Bits[] = [];
+  const inUseAfter: Bits[] = [];
+  const unfinished: usize[] = [];
+  for (let b: usize = 0; b < count; b += 1) {
+    inUseBefore.push(new Bits(borrowCount));
+    inUseAfter.push(new Bits(borrowCount));
+    if (runs[b]) {
+      unfinished.push(b);
+    }
+  }
+
+  while (unfinished.length > 0) {
+    const block = unfinished.pop();
+    if (block === null) {
+      break;
+    }
+    const inUse = inUseAfter[block].cloneBits();
+    const steps = flow.blocks[block].steps;
+    let si = steps.length as usize;
+    while (si > 0) {
+      si -= 1;
+      checker.before(inUse, steps[si]);
+    }
+    if (inUse.equals(inUseBefore[block])) {
+      continue;
+    }
+    const preds = beforeBlocks[block];
+    for (let pi: usize = 0; pi < (preds.length as usize); pi += 1) {
+      const pred = preds[pi];
+      if (inUseAfter[pred].addAll(inUse)) {
+        unfinished.push(pred);
+      }
+    }
+    inUseBefore[block] = inUse;
+  }
+
+  const diagnostics: Diagnostic[] = [];
+  for (let b: usize = 0; b < count; b += 1) {
+    if (!runs[b]) {
+      continue;
+    }
+    const inUse = inUseAfter[b].cloneBits();
+    const steps = flow.blocks[b].steps;
+    let si = steps.length as usize;
+    while (si > 0) {
+      si -= 1;
+      const d = checker.conflict(tree, names, types, flows, modes, flow, steps[si], inUse);
+      if (d !== null) {
+        diagnostics.push(d);
+      }
+      checker.before(inUse, steps[si]);
+    }
+  }
+  sortDiagnosticsByStart(diagnostics);
+  return diagnostics;
+}

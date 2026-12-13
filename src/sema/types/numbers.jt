@@ -1,0 +1,1268 @@
+import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { parseWholeLiteral } from "../../syntax/literal.jt";
+import { Span, makeSpan } from "../../syntax/source.jt";
+import {
+  Argument,
+  BinaryOp,
+  Declarator,
+  ExprId,
+  ExprKind,
+  FunctionId,
+  FunctionKind,
+  ItemKind,
+  Modifiers,
+  NO_ID,
+  Name,
+  PostfixOp,
+  PropertyKind,
+  StmtKind,
+  Tree,
+  TypeId,
+  VariableKind,
+  binaryOpFromU8,
+  binaryOpText,
+} from "../../syntax/tree.jt";
+import { Builtin, DefKind, Names, builtinFromId, builtinName } from "../names.jt";
+import { Flows } from "../flow.jt";
+import {
+  IntLiteral,
+  Ty,
+  TypeKind,
+  ViewKind,
+  intLitFitsInteger,
+  intLitFromU64,
+  intLitNegate,
+  integerDescribed,
+  integerFromId,
+  integerIsSigned,
+  integerMaxText,
+  integerMinText,
+  integerWidensTo,
+  tyBoolean,
+  tyDescribed,
+  tyEquals,
+  tyError,
+  tyF32,
+  tyIsNumber,
+  tyNumber,
+  tyString,
+  tyUndecided,
+  tyVoid,
+  viewKindFromExtra,
+} from "./ty.jt";
+import {
+  BitOperand,
+  Body,
+  Side,
+  TypeEngine,
+  TypeState,
+  bodyOfModule,
+  takerPlace,
+} from "./state.jt";
+
+// ---- number.rs ----
+
+export function numberLiteral(mut c: TypeState, id: ExprId, text: string): Ty {
+  const whole = parseWholeLiteral(text);
+  if (whole === null) {
+    return tyNumber();
+  }
+  if (whole.overflow) {
+    c.overflowLiterals.add(id);
+    c.uncheckedLiterals.push(id);
+    return tyUndecided(c.decisions.open());
+  }
+  c.literals.set(id, intLitFromU64(whole.value));
+  c.uncheckedLiterals.push(id);
+  return tyUndecided(c.decisions.open());
+}
+
+export function negatedLiteral(mut c: TypeState, tree: Tree, id: ExprId, operand: ExprId): void {
+  if (tree.expr(operand).kind !== ExprKind.Number) { return; }
+  if (c.overflowLiterals.has(operand)) {
+    c.overflowLiterals.add(id);
+    const len = c.uncheckedLiterals.length as usize;
+    if (len > 0 && c.uncheckedLiterals[len - 1] === operand) {
+      c.uncheckedLiterals[len - 1] = id;
+    }
+    return;
+  }
+  const valRaw = c.literals.get(operand);
+  if (valRaw === null) { return; }
+  const val = valRaw.clone();
+  c.literals.set(id, intLitNegate(val));
+  const len = c.uncheckedLiterals.length as usize;
+  if (len > 0 && c.uncheckedLiterals[len - 1] === operand) {
+    c.uncheckedLiterals[len - 1] = id;
+  }
+}
+
+export function checkNegations(mut c: TypeState, tree: Tree, first: usize): void {
+  const pending: ExprId[] = [];
+  while ((c.uncheckedNegations.length as usize) > first) {
+    const item = c.uncheckedNegations.pop();
+    if (item !== null) { pending.push(item); }
+  }
+  let idx = pending.length as usize;
+  while (idx > 0) {
+    idx -= 1;
+    const operand = pending[idx];
+    const t = c.exprs.get(operand);
+    if (t === null) { continue; }
+    const r = c.resolve(t);
+    if (r.kind !== TypeKind.Integer) { continue; }
+    const intTy = integerFromId(r.id);
+    if (integerIsSigned(intTy)) { continue; }
+    const desc = integerDescribed(intTy);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`-\` gives a number below zero, and ${desc} cannot hold one`,
+      tree.exprSpan(operand),
+      `this is ${desc}`,
+    ));
+  }
+}
+
+export function checkLiterals(mut c: TypeState, tree: Tree, first: usize): void {
+  const pending: ExprId[] = [];
+  while ((c.uncheckedLiterals.length as usize) > first) {
+    const item = c.uncheckedLiterals.pop();
+    if (item !== null) { pending.push(item); }
+  }
+  let idx = pending.length as usize;
+  while (idx > 0) {
+    idx -= 1;
+    const id = pending[idx];
+    const t = c.exprs.get(id);
+    if (t === null) { continue; }
+    const r = c.resolve(t);
+    if (r.kind !== TypeKind.Integer) { continue; }
+    const intTy = integerFromId(r.id);
+    if (!c.overflowLiterals.has(id)) {
+      const val = c.literals.get(id);
+      if (val === null) { continue; }
+      if (intLitFitsInteger(val, intTy)) { continue; }
+    }
+    const span = tree.exprSpan(id);
+    const written = c.numberAsWritten(tree, id);
+    if (written === null) { continue; }
+    const desc = integerDescribed(intTy);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.LiteralOutOfRange,
+      `\`${written}\` does not fit in ${desc}`,
+      span,
+      `${desc} holds ${integerMinText(intTy)} to ${integerMaxText(intTy)}`,
+    ));
+  }
+}
+
+export function fit(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: ExprId,
+  foundIn: Ty,
+  expectedIn: Ty,
+): boolean {
+  const found = c.resolve(foundIn);
+  const expected = c.resolve(expectedIn);
+  if (found.kind === TypeKind.Error || expected.kind === TypeKind.Error) { return true; }
+  if (tyEquals(found, expected)) { return true; }
+
+  if (found.kind === TypeKind.Object && expected.kind === TypeKind.Object) {
+    if (eng.fitsInterface(c, tree, names, flows, found.id, expected.id)) {
+      eng.implementedBy(c, tree, names, flows, found.id, expected.id);
+      c.recordBoxedInterface(found.id, expected.id);
+      c.conversions.set(id, expected);
+      return true;
+    }
+  }
+  if (found.kind === TypeKind.Undecided && expected.kind === TypeKind.Undecided) {
+    c.decisions.join(found.id, expected.id);
+    return true;
+  }
+  if (found.kind === TypeKind.Undecided && expected.kind === TypeKind.F32 && c.decisions.needsInteger(found.id)) {
+    return false;
+  }
+  if (found.kind === TypeKind.Undecided && (expected.kind === TypeKind.Integer || expected.kind === TypeKind.F32)) {
+    c.decisions.decide(found.id, expected);
+    return true;
+  }
+  if ((found.kind === TypeKind.Number || found.kind === TypeKind.F32) && expected.kind === TypeKind.Undecided && c.decisions.needsInteger(expected.id)) {
+    return false;
+  }
+  if ((found.kind === TypeKind.Number || found.kind === TypeKind.F32 || found.kind === TypeKind.Integer) && expected.kind === TypeKind.Undecided) {
+    c.decisions.decide(expected.id, found);
+    return true;
+  }
+  if ((found.kind === TypeKind.Undecided || found.kind === TypeKind.Integer || found.kind === TypeKind.F32) && expected.kind === TypeKind.Number) {
+    c.conversions.set(id, expected);
+    return true;
+  }
+  if (found.kind === TypeKind.Number && expected.kind === TypeKind.F32 && c.isNumberLiteral(tree, id)) {
+    c.conversions.set(id, expected);
+    return true;
+  }
+  if (found.kind === TypeKind.Integer && expected.kind === TypeKind.Integer) {
+    if (integerWidensTo(integerFromId(found.id), integerFromId(expected.id))) {
+      c.conversions.set(id, expected);
+      return true;
+    }
+  }
+  if (found.kind === TypeKind.StringSet && expected.kind === TypeKind.StringSet && c.isPartOf(found.id, expected.id)) {
+    c.conversions.set(id, expected);
+    return true;
+  }
+  if (found.kind === TypeKind.StringSet && expected.kind === TypeKind.String) {
+    c.conversions.set(id, expected);
+    return true;
+  }
+  if (found.kind === TypeKind.Union && expected.kind === TypeKind.Union && c.isPartOfUnion(found.id, expected.id)) {
+    c.conversions.set(id, expected);
+    return true;
+  }
+  if (found.kind === TypeKind.Array && expected.kind === TypeKind.View && viewKindFromExtra(expected.extra) === ViewKind.Reads && found.id === expected.id) {
+    c.conversions.set(id, expected);
+    return true;
+  }
+  if (found.kind === TypeKind.FixedArray && expected.kind === TypeKind.View && viewKindFromExtra(expected.extra) === ViewKind.Reads) {
+    if (tyEquals(c.fixedArrays.element(found.id), c.arrays.element(expected.id))) {
+      c.conversions.set(id, expected);
+      return true;
+    }
+  }
+  if (found.kind === TypeKind.View && viewKindFromExtra(found.extra) === ViewKind.Writes && expected.kind === TypeKind.View && viewKindFromExtra(expected.extra) === ViewKind.Reads && found.id === expected.id) {
+    c.conversions.set(id, expected);
+    return true;
+  }
+  if (found.kind === TypeKind.Optional && expected.kind === TypeKind.Optional) {
+    const fInner = c.optionals.inner(found.id);
+    const eInner = c.optionals.inner(expected.id);
+    const ok = fit(c, tree, names, flows, eng, id, fInner, eInner);
+    if (ok) {
+      c.conversions.set(id, expected);
+    }
+    return ok;
+  }
+  if (found.kind === TypeKind.Null && expected.kind === TypeKind.Optional) {
+    c.conversions.set(id, expected);
+    return true;
+  }
+  if (expected.kind === TypeKind.Optional) {
+    const ok = fit(c, tree, names, flows, eng, id, found, c.optionals.inner(expected.id));
+    if (ok) {
+      c.conversions.set(id, expected);
+    }
+    return ok;
+  }
+  if (found.kind === TypeKind.Enum && (expected.kind === TypeKind.Number || expected.kind === TypeKind.Integer || expected.kind === TypeKind.String)) {
+    const usedAs = c.enums.usedAs(found.id);
+    const ok = tyEquals(usedAs, expected) || fit(c, tree, names, flows, eng, id, usedAs, expected);
+    if (ok) {
+      c.conversions.set(id, expected);
+    }
+    return ok;
+  }
+  if (expected.kind === TypeKind.Union) {
+    const member = c.unions.memberFor(expected.id, found);
+    if (member !== null && fit(c, tree, names, flows, eng, id, found, member)) {
+      c.conversions.set(id, expected);
+      return true;
+    }
+    return false;
+  }
+  return tyEquals(found, expected);
+}
+
+export function commonType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  left: Side,
+  right: Side,
+): Ty? {
+  const leftFirst = c.resolve(left.ty).kind === TypeKind.F32 && c.isNumberLiteral(tree, right.expr);
+  if (leftFirst && fit(c, tree, names, flows, eng, right.expr, right.ty, left.ty)) {
+    return tyF32();
+  }
+  if (fit(c, tree, names, flows, eng, left.expr, left.ty, right.ty)) {
+    return c.resolve(right.ty);
+  }
+  if (fit(c, tree, names, flows, eng, right.expr, right.ty, left.ty)) {
+    return c.resolve(left.ty);
+  }
+  return null;
+}
+
+export function bothF32(c: TypeState, tree: Tree, left: Side, right: Side): boolean {
+  const l = c.resolve(left.ty);
+  const r = c.resolve(right.ty);
+  if (l.kind === TypeKind.F32 && r.kind === TypeKind.F32) { return true; }
+  if (l.kind === TypeKind.F32) { return c.isNumberLiteral(tree, right.expr); }
+  if (r.kind === TypeKind.F32) { return c.isNumberLiteral(tree, left.expr); }
+  return false;
+}
+
+export function conversionExpr(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  valueId: ExprId,
+  tyId: TypeId,
+): Ty {
+  const target = eng.writtenType(c, tree, names, flows, tyId);
+  const foundRaw = eng.value(c, tree, names, flows, body, valueId);
+  const found = c.resolve(foundRaw);
+  const asVal = eng.enumAsValue(c, { expr: valueId, ty: found.clone() });
+  const asNumber = asVal.ty;
+  if (asNumber.kind === TypeKind.Error || target.kind === TypeKind.Error) {
+    return target;
+  }
+  if (asNumber.kind === TypeKind.Undecided && target.kind === TypeKind.Integer && c.literals.get(valueId) !== null) {
+    fit(c, tree, names, flows, eng, valueId, found.clone(), target.clone());
+    return target;
+  }
+  const srcIsNum = asNumber.kind === TypeKind.Number || asNumber.kind === TypeKind.F32 || asNumber.kind === TypeKind.Integer || asNumber.kind === TypeKind.Undecided;
+  const dstIsNum = target.kind === TypeKind.Number || target.kind === TypeKind.F32 || target.kind === TypeKind.Integer;
+  if (srcIsNum && dstIsNum) {
+    return target;
+  }
+  if (srcIsNum) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidConversion,
+      `\`as\` gives a number type, and this asks for ${c.described(tree, target)}`,
+      tree.typeSpan(tyId),
+      "not a number type",
+    ));
+  } else {
+    const desc = c.described(tree, found);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidConversion,
+      `\`as\` converts a number, and this is ${desc}`,
+      tree.exprSpan(valueId),
+      `this is ${desc}`,
+    ));
+  }
+  return tyError();
+}
+
+function checkWhole(mut c: TypeState, tree: Tree, id: ExprId, ty: Ty): boolean {
+  if (ty.kind === TypeKind.Number || ty.kind === TypeKind.F32) {
+    const desc = tyDescribed(ty);
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`div\` divides whole numbers, and this is ${desc}`,
+      tree.exprSpan(id),
+      `this is ${desc}`,
+    );
+    d.setHelp(`\`/\` divides ${desc}; to divide whole numbers, give this an integer type such as \`i32\``);
+    c.diagnostics.push(d);
+    return false;
+  }
+  if (ty.kind === TypeKind.Undecided) {
+    c.decisions.needInteger(ty.id);
+    return true;
+  }
+  return true;
+}
+
+export function twoNumberTypes(mut c: TypeState, tree: Tree, op: string, left: Side, right: Side): void {
+  const lDesc = c.described(tree, left.ty);
+  const rDesc = c.described(tree, right.ty);
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `\`${op}\` works on two numbers of one type, and these are ${lDesc} and ${rDesc}`,
+    tree.exprSpan(right.expr),
+    `this is ${rDesc}`,
+  );
+  d.addSecondary(tree.exprSpan(left.expr), `this is ${lDesc}`);
+  d.setHelp("convert one side with `as`, as in `count as i64`");
+  c.diagnostics.push(d);
+}
+
+export function divCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const leftRaw = eng.value(c, tree, names, flows, body, object);
+  const left = c.resolve(eng.enumAsValue(c, { expr: object, ty: leftRaw }).ty);
+  if (!tyIsNumber(left)) {
+    return c.unbuilt(name.span, "fields and methods");
+  }
+  let wholeOk = checkWhole(c, tree, object, left);
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (args[i].spread) {
+      return c.unbuilt(tree.exprSpan(args[i].value), "arguments spread from an array");
+    }
+  }
+  if (args.length !== 1) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    const given = args.length === 0 ? "none is" : `${args.length} are`;
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`div\` takes 1 argument, and ${given} given`,
+      makeSpan(name.span.end, span.end),
+      "`div` takes the number to divide by",
+    ));
+    return tyError();
+  }
+  const argVal = args[0].value;
+  const rightRaw = eng.value(c, tree, names, flows, body, argVal);
+  const right = c.resolve(eng.enumAsValue(c, { expr: argVal, ty: rightRaw }).ty);
+  if (!tyIsNumber(right)) {
+    const desc = c.described(tree, right);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`div\` divides by a whole number, and this is ${desc}`,
+      tree.exprSpan(argVal),
+      `this is ${desc}`,
+    ));
+    return tyError();
+  }
+  wholeOk = checkWhole(c, tree, argVal, right) && wholeOk;
+  if (!wholeOk) { return tyError(); }
+  const res = commonType(c, tree, names, flows, eng, { expr: object, ty: left.clone() }, { expr: argVal, ty: right.clone() });
+  if (res !== null) { return res; }
+  twoNumberTypes(c, tree, "div", { expr: object, ty: left }, { expr: argVal, ty: right });
+  return tyError();
+}
+
+// ---- bits.rs ----
+
+function notSized(mut c: TypeState, tree: Tree, op: string, id: ExprId, ty: Ty): void {
+  const desc = c.described(tree, ty);
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    `\`${op}\` works on sized integers such as \`u32\`, and this is ${desc}`,
+    tree.exprSpan(id),
+    `this is ${desc}`,
+  );
+  d.setHelp("name the size the bits are in, as in `flags as u32`");
+  c.diagnostics.push(d);
+}
+
+export function checkSized(mut c: TypeState, tree: Tree, op: string, side: Side, second: boolean): boolean {
+  const r = c.resolve(side.ty);
+  if (r.kind === TypeKind.Error) { return false; }
+  if (r.kind === TypeKind.Integer || r.kind === TypeKind.Undecided) {
+    c.uncheckedBitOperands.push({ op, side: side.clone(), second });
+    return true;
+  }
+  notSized(c, tree, op, side.expr, r);
+  return false;
+}
+
+export function bitOperator(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  op: string,
+  left: Side,
+  right: Side,
+): Ty {
+  if (!(checkSized(c, tree, op, left, false) && checkSized(c, tree, op, right, true))) {
+    return tyError();
+  }
+  const res = commonType(c, tree, names, flows, eng, left, right);
+  if (res !== null) { return res; }
+  twoNumberTypes(c, tree, op, left, right);
+  return tyError();
+}
+
+export function bitNot(mut c: TypeState, tree: Tree, operand: Side): Ty {
+  if (checkSized(c, tree, "~", operand, false)) {
+    return operand.ty.clone();
+  }
+  return tyError();
+}
+
+export function shiftOp(mut c: TypeState, tree: Tree, op: string, left: Side, right: Side): Ty {
+  const leftFits = checkSized(c, tree, op, left, false);
+  const rr = c.resolve(right.ty);
+  let amount = false;
+  if (rr.kind === TypeKind.Undecided) {
+    c.decisions.needInteger(rr.id);
+    amount = true;
+  } else if (rr.kind === TypeKind.Integer || rr.kind === TypeKind.Error) {
+    amount = true;
+  } else {
+    const desc = c.described(tree, rr);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`${op}\` shifts by a whole number, and this is ${desc}`,
+      tree.exprSpan(right.expr),
+      `this is ${desc}`,
+    ));
+  }
+  return leftFits && amount ? left.ty.clone() : tyError();
+}
+
+export function checkBitOperands(mut c: TypeState, tree: Tree, first: usize): void {
+  const pending: BitOperand[] = [];
+  while ((c.uncheckedBitOperands.length as usize) > first) {
+    const item = c.uncheckedBitOperands.pop();
+    if (item !== null) { pending.push(item); }
+  }
+  let firstSideFailed = false;
+  let idx = pending.length as usize;
+  while (idx > 0) {
+    idx -= 1;
+    const item = pending[idx].clone();
+    if (item.second && firstSideFailed) { continue; }
+    const id = item.side.expr;
+    const ty = item.side.ty;
+    firstSideFailed = true;
+    const resolved = c.resolve(ty);
+    if (resolved.kind === TypeKind.Error) { continue; }
+    if (resolved.kind !== TypeKind.Integer) {
+      notSized(c, tree, item.op, id, resolved);
+      continue;
+    }
+    const intTy = integerFromId(resolved.id);
+    const desc = integerDescribed(intTy);
+    if (c.decisions.isForVariable(ty)) {
+      const d = new Diagnostic(
+        ErrorName.InvalidOperand,
+        `\`${item.op}\` needs an integer whose size is written, and the size of this one was worked out from how it is used`,
+        tree.exprSpan(id),
+        `worked out to be ${desc}`,
+      );
+      d.setHelp("write the type where it is declared, as in `let bits: u32 = 0`, or convert it with `as`");
+      c.diagnostics.push(d);
+    } else if (item.op.startsWith(binaryOpText(BinaryOp.ShiftRightUnsigned)) && integerIsSigned(intTy)) {
+      const d = new Diagnostic(
+        ErrorName.InvalidOperand,
+        `\`${item.op}\` is for unsigned integers, and this is ${desc}`,
+        tree.exprSpan(id),
+        `this is ${desc}`,
+      );
+      d.setHelp("`>>` shifts a signed integer and keeps its sign");
+      c.diagnostics.push(d);
+    } else {
+      firstSideFailed = false;
+    }
+  }
+}
+
+// ---- conversion.rs ----
+
+export function conversionCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty? {
+  const text = tree.text(name.symbol);
+  if (text === "Number") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    const d = new Diagnostic(
+      ErrorName.NotAFunction,
+      "`Number` does not make a number from a value",
+      name.span,
+      "called here",
+    );
+    d.setHelp(
+      "`number.parse(text)` gives a `number?`, which is `null` where the text is not a number: check it, or give a value to use in its place with `??`",
+    );
+    c.diagnostics.push(d);
+    return tyError();
+  }
+  if (text === "String") {
+    const sides: Side[] = [];
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      const v = eng.value(c, tree, names, flows, body, args[i].value);
+      sides.push({ expr: args[i].value, ty: v });
+    }
+    c.libraryArgumentCount(tree, id, name, 1, 1, args);
+    eng.joined(c, tree, "`String`", sides);
+    return tyString();
+  }
+  return null;
+}
+
+export function parseCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  target: Ty,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  if (text !== "parse") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    const desc = c.typeText(tree, target);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `\`${desc}\` has no \`${text}\``,
+      name.span,
+      `\`${desc}.parse(text)\` reads a number from text`,
+    ));
+    return tyError();
+  }
+  const takesBase = target.kind === TypeKind.Integer;
+  const params: Ty[] = takesBase ? [tyString(), tyNumber()] : [tyString()];
+  eng.libraryArguments(c, tree, names, flows, body, id, name, params, takesBase ? 1 : 0, args);
+  return c.optional(target);
+}
+
+export function numberAsked(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  if (text === "isNaN" || text === "isFinite" || text === "isInteger") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [tyNumber()], 0, args);
+    return tyBoolean();
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `\`Number\` has no \`${text}\``,
+    name.span,
+    "not a part of `Number`",
+  ));
+  return tyError();
+}
+
+export function textMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty? {
+  const foundRaw = c.exprs.get(object);
+  if (foundRaw === null) { return null; }
+  const found = foundRaw.clone();
+  const receiver = c.resolve(found);
+  const isNumber = receiver.kind === TypeKind.Number || receiver.kind === TypeKind.F32 || receiver.kind === TypeKind.Integer || receiver.kind === TypeKind.Undecided;
+  if (!isNumber && receiver.kind !== TypeKind.Boolean) {
+    return null;
+  }
+  const text = tree.text(name.symbol);
+  if (text === "toString" && args.length > 0) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return c.unbuilt(tree.exprSpan(args[0].value), "`toString` with the base to write a number in");
+  }
+  if (text === "toString") {
+    if (receiver.kind === TypeKind.Undecided) {
+      fit(c, tree, names, flows, eng, object, found, tyNumber());
+    }
+    return tyString();
+  }
+  if (text === "toFixed" && isNumber) {
+    fit(c, tree, names, flows, eng, object, found, tyNumber());
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [tyNumber()], 0, args);
+    return tyString();
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  const desc = c.described(tree, found);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.UnknownMember,
+    `${desc} has no method \`${text}\``,
+    name.span,
+    `not a method of ${desc}`,
+  ));
+  return tyError();
+}
+
+// ---- math.rs ----
+
+export function mathCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  const num = tyNumber();
+  if (
+    text === "floor" || text === "ceil" || text === "round" || text === "trunc" ||
+    text === "abs" || text === "sign" || text === "sqrt" || text === "cbrt" ||
+    text === "exp" || text === "log" || text === "log2" || text === "log10" ||
+    text === "sin" || text === "cos" || text === "tan" || text === "asin" ||
+    text === "acos" || text === "atan"
+  ) {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [tyNumber()], 0, args);
+    return tyNumber();
+  }
+  if (text === "pow" || text === "atan2") {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [tyNumber(), tyNumber()], 0, args);
+    return tyNumber();
+  }
+  if (text === "min" || text === "max" || text === "hypot") {
+    if (args.length === 0) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`${text}\` takes one number or more, and none is given`,
+        tree.exprSpan(id),
+        "no number to work with",
+      ));
+      return tyNumber();
+    }
+    const takes: Ty[] = [];
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      takes.push(tyNumber());
+    }
+    eng.libraryArguments(c, tree, names, flows, body, id, name, takes, 0, args);
+    return tyNumber();
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  return c.libraryNumber(tree, "Math", name);
+}
+
+export function integerMathCalled(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  builtin: Builtin,
+  name: Name,
+  args: Argument[],
+): Ty {
+  const text = tree.text(name.symbol);
+  let allowed = false;
+  if (builtin === Builtin.Wrap || builtin === Builtin.Safe) {
+    allowed = text === "add" || text === "sub" || text === "mul";
+  } else if (builtin === Builtin.Clamp) {
+    allowed = text === "add" || text === "sub";
+  }
+  const group = builtinName(builtin);
+  if (!allowed) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `\`${group}\` has no \`${text}\``,
+      name.span,
+      `not a part of \`${group}\``,
+    ));
+    return tyError();
+  }
+  const label = `${group}.${text}`;
+  let hasSpread = false;
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (args[i].spread) { hasSpread = true; }
+  }
+  if (args.length !== 2 || hasSpread) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.WrongArgumentCount,
+      `\`${label}\` takes 2 arguments, and ${args.length} given`,
+      tree.exprSpan(id),
+      "expected 2 integers",
+    ));
+    return tyError();
+  }
+  const leftId = args[0].value;
+  const rightId = args[1].value;
+  const leftTy = eng.value(c, tree, names, flows, body, leftId);
+  const rightTy = eng.value(c, tree, names, flows, body, rightId);
+  const ty = bitOperator(c, tree, names, flows, eng, label, { expr: leftId, ty: leftTy }, { expr: rightId, ty: rightTy });
+  if (ty.kind === TypeKind.Error) { return tyError(); }
+  if (builtin === Builtin.Safe) { return c.optional(ty); }
+  return ty;
+}
+
+// ---- cleanup.rs ----
+
+export function cleanupWritten(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  fnId: FunctionId,
+  modifiers: Modifiers,
+  place: Span,
+): void {
+  const written = tree.fnNode(fnId);
+  let hasWrong = false;
+  let wrongSpan = place.clone();
+  let wrongHow = "";
+  if (modifiers.isStatic) {
+    hasWrong = true;
+    wrongHow = "is written `static`";
+  } else if (written.kind !== FunctionKind.Method) {
+    hasWrong = true;
+    wrongHow = "is written as a getter or a setter";
+  } else if (written.isAsync) {
+    hasWrong = true;
+    wrongHow = "is written `async`";
+  } else if (written.params.len > 0) {
+    hasWrong = true;
+    wrongSpan = tree.patternSpan(tree.extraParams[written.params.start as usize].pattern);
+    wrongHow = "takes a value";
+  } else if (written.hasResult) {
+    const found = eng.writtenType(c, tree, names, flows, written.resultType);
+    if (found.kind !== TypeKind.Void && found.kind !== TypeKind.Error) {
+      hasWrong = true;
+      wrongSpan = tree.typeSpan(written.resultType);
+      wrongHow = "returns a value";
+    }
+  }
+  if (hasWrong) {
+    const d = new Diagnostic(
+      ErrorName.InvalidCleanup,
+      `\`[Symbol.dispose]\` cleans up one object, takes nothing and returns nothing, and this one ${wrongHow}`,
+      wrongSpan,
+      "not what a cleanup has",
+    );
+    d.setHelp("write it as `[Symbol.dispose](): void { ... }`");
+    c.diagnostics.push(d);
+  }
+  eng.resultWanted(c, tree, names, flows, fnId, tyVoid(), place);
+}
+
+export function cleanupCalled(mut c: TypeState, tree: Tree, names: Names, callee: ExprId): boolean {
+  const e = tree.expr(callee);
+  if (e.kind !== ExprKind.Index) { return false; }
+  if (!names.namesCleanup(tree, e.b)) { return false; }
+  const d = new Diagnostic(
+    ErrorName.CleanupCalled,
+    "`[Symbol.dispose]` is called by the compiler, when the object is done with",
+    tree.exprSpan(callee),
+    "called here",
+  );
+  d.setHelp("remove the call; to clean up earlier, declare the object in a block that ends earlier");
+  c.diagnostics.push(d);
+  return true;
+}
+
+function picksInPlace(c: TypeState, tree: Tree, names: Names, eng: TypeEngine, id: ExprId): boolean {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Conditional) { return false; }
+  const pickedRaw = c.exprs.get(id);
+  if (pickedRaw === null) { return false; }
+  const picked = c.resolve(pickedRaw);
+  const sides = [e.b, e.c];
+  for (let i: usize = 0; i < 2; i += 1) {
+    const side = sides[i];
+    const foundRaw = c.exprs.get(side);
+    if (foundRaw === null || !tyEquals(c.resolve(foundRaw), picked)) { return false; }
+    if (eng.lentPath(c, tree, names, side) === null) { return false; }
+  }
+  return true;
+}
+
+function rootOf(tree: Tree, startId: ExprId): ExprId {
+  let id = startId;
+  while (true) {
+    const e = tree.expr(id);
+    if (e.kind === ExprKind.Member) {
+      id = e.a;
+      continue;
+    }
+    if (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) {
+      id = e.a;
+      continue;
+    }
+    return id;
+  }
+}
+
+export function cleanupLimits(mut c: TypeState, tree: Tree, names: Names, eng: TypeEngine): void {
+  const readInPlace = new Set<ExprId>();
+  const exprKeys = c.exprs.keys().clone();
+  for (let i: usize = 0; i < (exprKeys.length as usize); i += 1) {
+    const id = exprKeys[i];
+    const e = tree.expr(id);
+    if (e.kind === ExprKind.Member) {
+      readInPlace.add(e.a);
+    }
+  }
+  exprKeys.sort((a: ExprId, b: ExprId): number => {
+    const sa = tree.exprSpan(a);
+    const sb = tree.exprSpan(b);
+    if (sa.start !== sb.start) { return sa.start < sb.start ? -1 : 1; }
+    if (sa.end !== sb.end) { return sa.end < sb.end ? -1 : 1; }
+    return 0;
+  });
+  for (let i: usize = 0; i < (exprKeys.length as usize); i += 1) {
+    const id = exprKeys[i];
+    const span = tree.exprSpan(id);
+    const e = tree.expr(id);
+    const idTy = c.exprs.get(id);
+    if (idTy === null) { continue; }
+    if (
+      (e.kind === ExprKind.Conditional || (e.kind === ExprKind.Binary && binaryOpFromU8(e.op) === BinaryOp.NullishOr)) &&
+      c.hasCleanup(idTy) &&
+      !eng.isNewObject(c, tree, names, id) &&
+      !picksInPlace(c, tree, names, eng, id)
+    ) {
+      c.unbuilt(span, "a choice between an object with a cleanup that has a name and another value");
+    } else if (
+      e.kind === ExprKind.Member &&
+      c.hasCleanup(idTy) &&
+      !readInPlace.has(id) &&
+      eng.lentPath(c, tree, names, id) === null &&
+      eng.isNewObject(c, tree, names, rootOf(tree, e.a))
+    ) {
+      c.unbuilt(span, "taking an object with a cleanup out of an object that has no name");
+    } else if (
+      e.kind === ExprKind.Binary &&
+      (binaryOpFromU8(e.op) === BinaryOp.Equal || binaryOpFromU8(e.op) === BinaryOp.NotEqual)
+    ) {
+      const sides = [e.a, e.b];
+      for (let j: usize = 0; j < 2; j += 1) {
+        const side = sides[j];
+        const found = c.exprs.get(side);
+        if (found !== null && c.hasCleanup(found) && eng.isNewObject(c, tree, names, side)) {
+          c.unbuilt(tree.exprSpan(side), "comparing an object with a cleanup that has no name");
+        }
+      }
+    }
+  }
+  const paramEntries = c.parameterTypes();
+  for (let i: usize = 0; i < (paramEntries.length as usize); i += 1) {
+    const entry = paramEntries[i];
+    const fn = tree.fnNode(entry.fnId);
+    const count = (fn.params.len as usize) < (entry.params.length as usize)
+      ? (fn.params.len as usize)
+      : (entry.params.length as usize);
+    for (let j: usize = 0; j < count; j += 1) {
+      const p = tree.extraParams[(fn.params.start as usize) + j];
+      if (p.defaultExpr !== NO_ID) {
+        c.cleanupNotKeptIn(tree.patternSpan(p.pattern), entry.params[j], "a default for an object with a cleanup");
+      }
+    }
+  }
+}
+
+// ---- constant.rs ----
+
+export function moduleConstants(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+): void {
+  const stmts = tree.rootInOrder();
+  for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
+    const st = tree.stmt(stmts[i]);
+    if (st.kind !== StmtKind.Item) { continue; }
+    const it = tree.itemNode(st.a);
+    if (it.kind !== ItemKind.Variable || it.flags !== (VariableKind.Const as u8)) {
+      continue;
+    }
+    const start = it.a as usize;
+    const len = it.b as usize;
+    for (let j: usize = 0; j < len; j += 1) {
+      checkConstant(c, tree, names, flows, eng, start + j);
+    }
+  }
+}
+
+function checkConstant(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  declIdx: usize,
+): void {
+  const firstError = c.diagnostics.length as usize;
+  const mark = c.beginSettle();
+  const body = bodyOfModule();
+  eng.checkDeclarator(c, tree, names, flows, body, true, declIdx);
+  eng.endSettle(c, tree, names, flows, mark);
+
+  const decl = tree.extraDeclarators[declIdx];
+  const variable = names.binding(decl.pattern);
+  if (variable === null) { return; }
+  const tyRaw = c.variables.get(variable);
+  const ty = c.resolve(tyRaw ?? tyError());
+  c.variables.set(variable, ty.clone());
+  c.worksOut = false;
+  let value: ExprId = NO_ID;
+  if (
+    decl.init !== NO_ID &&
+    (c.diagnostics.length as usize) === firstError &&
+    isKnownWhileCompiling(c, tree, names, decl.init) &&
+    isConstantType(c, tree, ty, tree.exprSpan(decl.init))
+  ) {
+    value = decl.init;
+  }
+  if (value !== NO_ID && c.worksOut) {
+    c.workedOut.add(variable);
+  }
+  c.constants.set(variable, value);
+}
+
+function isConstantType(mut c: TypeState, tree: Tree, ty: Ty, span: Span): boolean {
+  const seen = new Set<u32>();
+  if (typeIsCompileTime(c, tree, ty, seen)) { return true; }
+  c.unbuilt(span, "a module-level constant of a type that needs the heap or runtime");
+  return false;
+}
+
+function typeIsCompileTime(c: TypeState, tree: Tree, ty: Ty, mut seen: Set<u32>): boolean {
+  const r = c.resolve(ty);
+  switch (r.kind) {
+    case TypeKind.Number:
+    case TypeKind.F32:
+    case TypeKind.Integer:
+    case TypeKind.Boolean:
+    case TypeKind.String:
+    case TypeKind.StringSet:
+    case TypeKind.Enum:
+    case TypeKind.Atomic:
+    case TypeKind.Null:
+    case TypeKind.Error:
+      return true;
+    case TypeKind.FixedArray:
+      return typeIsCompileTime(c, tree, c.fixedArrays.element(r.id), seen);
+    case TypeKind.Optional:
+      return typeIsCompileTime(c, tree, c.optionals.inner(r.id), seen);
+    case TypeKind.Union: {
+      const members = c.unions.members(r.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        if (!typeIsCompileTime(c, tree, members[i], seen)) { return false; }
+      }
+      return true;
+    }
+    case TypeKind.Object: {
+      if (c.objects.isRecursive(r.id) || c.interfaces.hasMethods(r.id) || c.collectionOf(tree, r) !== null) {
+        return false;
+      }
+      if (seen.has(r.id)) { return true; }
+      seen.add(r.id);
+      const fields = c.objects.fields(r.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (!typeIsCompileTime(c, tree, fields[i].ty, seen)) { return false; }
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+function isKnownWhileCompiling(mut c: TypeState, tree: Tree, names: Names, id: ExprId): boolean {
+  const e = tree.expr(id);
+  let what = "a module-level constant made of more than literals and operators";
+  switch (e.kind) {
+    case ExprKind.Number:
+    case ExprKind.String:
+    case ExprKind.Bool:
+    case ExprKind.Null:
+    case ExprKind.Name:
+    case ExprKind.Error:
+      return true;
+    case ExprKind.Member: {
+      if (c.enumMembers.get(id) !== null) { return true; }
+      if (names.libraryMember(tree, id) !== null) { return true; }
+      const d = names.definition(id);
+      if (d !== null && d.kind === DefKind.Variable) { return true; }
+      if (e.flags === 0) {
+        c.worksOut = true;
+        return isKnownWhileCompiling(c, tree, names, e.a);
+      }
+      break;
+    }
+    case ExprKind.Index: {
+      if (e.flags === 0) {
+        c.worksOut = true;
+        return isKnownWhileCompiling(c, tree, names, e.a) && isKnownWhileCompiling(c, tree, names, e.b);
+      }
+      break;
+    }
+    case ExprKind.Unary:
+    case ExprKind.As:
+      return isKnownWhileCompiling(c, tree, names, e.a);
+    case ExprKind.Postfix: {
+      if (e.op === (PostfixOp.NonNull as u8)) {
+        return isKnownWhileCompiling(c, tree, names, e.a);
+      }
+      break;
+    }
+    case ExprKind.Binary: {
+      const t = c.exprs.get(id);
+      if (binaryOpFromU8(e.op) === BinaryOp.Add && t !== null && t.kind === TypeKind.String) {
+        c.worksOut = true;
+      }
+      return isKnownWhileCompiling(c, tree, names, e.a) && isKnownWhileCompiling(c, tree, names, e.b);
+    }
+    case ExprKind.Conditional:
+      return isKnownWhileCompiling(c, tree, names, e.a)
+        && isKnownWhileCompiling(c, tree, names, e.b)
+        && isKnownWhileCompiling(c, tree, names, e.c);
+    case ExprKind.Template: {
+      c.worksOut = true;
+      const start = e.c as usize;
+      const len = e.d as usize;
+      for (let i: usize = 0; i < len; i += 1) {
+        if (!isKnownWhileCompiling(c, tree, names, tree.extraIds[start + i])) { return false; }
+      }
+      return true;
+    }
+    case ExprKind.Object: {
+      c.worksOut = true;
+      const start = e.a as usize;
+      const len = e.b as usize;
+      const vals: ExprId[] = [];
+      let allNonMethod = true;
+      for (let i: usize = 0; i < len; i += 1) {
+        const p = tree.extraProps[start + i];
+        if (p.kind === PropertyKind.Method) {
+          allNonMethod = false;
+          break;
+        }
+        vals.push(p.value);
+      }
+      if (allNonMethod) {
+        for (let i: usize = 0; i < (vals.length as usize); i += 1) {
+          if (!isKnownWhileCompiling(c, tree, names, vals[i])) { return false; }
+        }
+        return true;
+      }
+      what = "an object with methods as a module-level constant";
+      break;
+    }
+    case ExprKind.Array: {
+      const t = c.exprs.get(id);
+      if (t !== null) {
+        const r = c.resolve(t);
+        if (r.kind === TypeKind.FixedArray || r.kind === TypeKind.Object) {
+          c.worksOut = true;
+          const start = e.a as usize;
+          const len = e.b as usize;
+          for (let i: usize = 0; i < len; i += 1) {
+            if (!isKnownWhileCompiling(c, tree, names, tree.extraArgs[start + i].value)) { return false; }
+          }
+          return true;
+        }
+      }
+      break;
+    }
+    case ExprKind.Call: {
+      const calleeDef = names.definition(e.a);
+      if (calleeDef !== null && calleeDef.kind === DefKind.Function) {
+        c.worksOut = true;
+        const start = e.b as usize;
+        const len = e.c as usize;
+        for (let i: usize = 0; i < len; i += 1) {
+          if (!isKnownWhileCompiling(c, tree, names, tree.extraArgs[start + i].value)) { return false; }
+        }
+        return true;
+      }
+      if (calleeDef !== null && calleeDef.kind === DefKind.Builtin) {
+        const b = builtinFromId(calleeDef.id);
+        if (b === Builtin.SizeOf || b === Builtin.AlignOf) {
+          c.worksOut = true;
+          return true;
+        }
+      }
+      let allowCall = false;
+      const ce = tree.expr(e.a);
+      if (ce.kind === ExprKind.Member) {
+        const objDef = names.definition(ce.a);
+        if (objDef !== null && objDef.kind === DefKind.Builtin) {
+          const b = builtinFromId(objDef.id);
+          if (b === Builtin.Wrap || b === Builtin.Clamp || b === Builtin.Safe) {
+            allowCall = true;
+          }
+        }
+      }
+      if (!allowCall) {
+        const lm = names.libraryMember(tree, e.a);
+        if (lm !== null && lm.object === "Array" && tree.text(lm.name.symbol) === "fill") {
+          allowCall = true;
+        }
+      }
+      if (allowCall) {
+        c.worksOut = true;
+        const start = e.b as usize;
+        const len = e.c as usize;
+        for (let i: usize = 0; i < len; i += 1) {
+          if (!isKnownWhileCompiling(c, tree, names, tree.extraArgs[start + i].value)) { return false; }
+        }
+        return true;
+      }
+      what = "a module-level constant worked out by a call of this kind";
+      break;
+    }
+    case ExprKind.New: {
+      const t = c.exprs.get(id);
+      if (t !== null && c.resolve(t).kind === TypeKind.Atomic) {
+        c.worksOut = true;
+        const start = e.b as usize;
+        const len = e.c as usize;
+        for (let i: usize = 0; i < len; i += 1) {
+          if (!isKnownWhileCompiling(c, tree, names, tree.extraArgs[start + i].value)) { return false; }
+        }
+        return true;
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  c.unbuilt(tree.exprSpan(id), what);
+  return false;
+}

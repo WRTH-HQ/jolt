@@ -1,0 +1,558 @@
+import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { ExprId, FunctionId, Tree } from "../../syntax/tree.jt";
+import { Names, VariableId } from "../names.jt";
+import { Path, pathEquals, pathIsWithin, pathText } from "../path.jt";
+import { Flow, FlowCall, PassedArg, ToKind, ToTarget } from "../flowGraph.jt";
+import { ByKind, Done, FlowSource, Flows, doneLabel } from "../flow.jt";
+import { Types } from "../types/tables.jt";
+import { Modes, containsVar } from "./modes.jt";
+
+function toTargetEquals(a: ToTarget, b: ToTarget): boolean {
+  return a.kind === b.kind && a.owner === b.owner && a.index === b.index;
+}
+
+function flowSourcesEquals(a: FlowSource[], b: FlowSource[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < (a.length as usize); i += 1) {
+    if (a[i].exact !== b[i].exact || !pathEquals(a[i].path, b[i].path)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function inside(inner: FlowSource[], outer: FlowSource[]): boolean {
+  for (let i: usize = 0; i < (inner.length as usize); i += 1) {
+    for (let j: usize = 0; j < (outer.length as usize); j += 1) {
+      if (pathIsWithin(inner[i].path, outer[j].path)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function allExact(sources: FlowSource[]): boolean {
+  for (let i: usize = 0; i < (sources.length as usize); i += 1) {
+    if (!sources[i].exact) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// ownership #5
+export function passedTwice(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  fnId: FunctionId,
+  flow: Flow,
+): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  // types #arrays-map-and-set
+  // The library passes a function two elements of one array where it has picked them by two
+  // different numbers, as `sort` does.
+  const isLib = tree.isLibrary(fnId);
+  const elemSym = tree.elementSymbol();
+
+  for (let ci: usize = 0; ci < (flow.calls.length as usize); ci += 1) {
+    const call = flow.calls[ci];
+    const objects: FlowSource[][] = [];
+    for (let pi: usize = 0; pi < (call.passed.length as usize); pi += 1) {
+      const arg = call.passed[pi];
+      if (modes.passesObject(types, flows, arg.path, arg.at)) {
+        objects.push(modes.ownedPlaces(types, flows, arg.path.clone()));
+      } else {
+        objects.push([]);
+      }
+    }
+    for (let later: usize = 0; later < (objects.length as usize); later += 1) {
+      const laterPath = call.passed[later].path;
+      const laterPicked =
+        isLib &&
+        laterPath.fields.length > 0 &&
+        laterPath.fields[(laterPath.fields.length as usize) - 1] === elemSym;
+      for (let earlier: usize = 0; earlier < later; earlier += 1) {
+        const earlierPath = call.passed[earlier].path;
+        const earlierPicked =
+          isLib &&
+          earlierPath.fields.length > 0 &&
+          earlierPath.fields[(earlierPath.fields.length as usize) - 1] === elemSym;
+        const bothPicked = earlierPicked && laterPicked;
+        if (toTargetEquals(call.passed[earlier].to, call.passed[later].to) || bothPicked) {
+          continue;
+        }
+        if (!inside(objects[later], objects[earlier]) && !inside(objects[earlier], objects[later])) {
+          continue;
+        }
+        const d = together(tree, names, types, flows, modes, call, earlier, later, objects);
+        if (d !== null) {
+          diagnostics.push(d);
+          break;
+        }
+      }
+    }
+  }
+  return diagnostics;
+}
+
+// concurrency #B
+export function changedTogether(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  flow: Flow,
+): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  for (let ti: usize = 0; ti < (flow.together.length as usize); ti += 1) {
+    const group = flow.together[ti];
+    for (let later: usize = 0; later < (group.length as usize); later += 1) {
+      const second = flow.calls[group[later]];
+      const secondObjects: FlowSource[][] = [];
+      for (let pi: usize = 0; pi < (second.passed.length as usize); pi += 1) {
+        secondObjects.push(modes.ownedPlaces(types, flows, second.passed[pi].path.clone()));
+      }
+      for (let fi: usize = 0; fi < later; fi += 1) {
+        const first = flow.calls[group[fi]];
+        const firstObjects: FlowSource[][] = [];
+        for (let pi: usize = 0; pi < (first.passed.length as usize); pi += 1) {
+          firstObjects.push(modes.ownedPlaces(types, flows, first.passed[pi].path.clone()));
+        }
+        let reported = false;
+        for (let one: usize = 0; one < (firstObjects.length as usize); one += 1) {
+          for (let other: usize = 0; other < (secondObjects.length as usize); other += 1) {
+            if (
+              !inside(firstObjects[one], secondObjects[other]) &&
+              !inside(secondObjects[other], firstObjects[one])
+            ) {
+              continue;
+            }
+            const d = changedByOne(
+              tree,
+              names,
+              flows,
+              modes,
+              first.passed[one],
+              second.passed[other],
+            );
+            if (d !== null) {
+              diagnostics.push(d);
+              reported = true;
+              break;
+            }
+          }
+          if (reported) {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return diagnostics;
+}
+
+export function changedByTasksOfMap(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  fnId: FunctionId,
+  flow: Flow,
+): Diagnostic[] {
+  const fn = tree.fnNode(fnId);
+  const own: VariableId[] = [];
+  for (let i: usize = 0; i < (fn.params.len as usize); i += 1) {
+    const b = names.binding(tree.extraParams[(fn.params.start as usize) + i].pattern);
+    if (b !== null) {
+      own.push(b);
+    }
+  }
+
+  const diagnostics: Diagnostic[] = [];
+  for (let li: usize = 0; li < (flow.lentByMap.length as usize); li += 1) {
+    const passed = flow.calls[flow.lentByMap[li]].passed;
+    let foundWrong = false;
+    for (let pi: usize = 0; pi < (passed.length as usize); pi += 1) {
+      if (containsVar(own, passed[pi].path.root)) {
+        continue;
+      }
+      const d = changedByOne(tree, names, flows, modes, passed[pi], passed[pi]);
+      if (d !== null) {
+        diagnostics.push(d);
+        foundWrong = true;
+        break;
+      }
+    }
+    if (!foundWrong) {
+      let hasWhole = false;
+      let wholeIdx: usize = 0;
+      for (let pi: usize = 0; pi < (passed.length as usize); pi += 1) {
+        if (
+          !containsVar(own, passed[pi].path.root) &&
+          modes.passesObject(types, flows, passed[pi].path, passed[pi].at)
+        ) {
+          hasWhole = true;
+          wholeIdx = pi;
+          break;
+        }
+      }
+      if (hasWhole) {
+        for (let pi: usize = 0; pi < (passed.length as usize); pi += 1) {
+          if (!containsVar(own, passed[pi].path.root)) {
+            continue;
+          }
+          const d = changedByOne(tree, names, flows, modes, passed[pi], passed[wholeIdx]);
+          if (d !== null) {
+            diagnostics.push(d);
+            break;
+          }
+        }
+      }
+    }
+  }
+  return diagnostics;
+}
+
+type DoneAction = {
+  does: string;
+  done: Done;
+};
+
+function taskDoneTo(tree: Tree, flows: Flows, modes: Modes, arg: PassedArg): DoneAction? {
+  const kept = modes.keptBy(flows, arg.to);
+  if (kept !== null) {
+    return { does: "keeps", done: kept };
+  }
+  const changed = modes.changedBy(tree, flows, arg.at, arg.to);
+  if (changed !== null) {
+    return { does: "changes", done: changed };
+  }
+  if (arg.to.kind === ToKind.Parameter && arg.path.fields.length === 0) {
+    const given = modes.givesNewValue(flows, arg.to.owner, arg.path.root);
+    if (given !== null) {
+      return {
+        does: "changes",
+        done: { at: tree.exprSpan(given), by: ByKind.Code, expr: given },
+      };
+    }
+  }
+  return null;
+}
+
+function changedByOne(
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  modes: Modes,
+  first: PassedArg,
+  second: PassedArg,
+): Diagnostic? {
+  const firstAction = taskDoneTo(tree, flows, modes, first);
+  let action: DoneAction? = null;
+  let changedIsFirst = true;
+  if (firstAction !== null) {
+    action = firstAction;
+    changedIsFirst = true;
+  } else {
+    const secondAction = taskDoneTo(tree, flows, modes, second);
+    if (secondAction !== null) {
+      action = secondAction;
+      changedIsFirst = false;
+    }
+  }
+  if (action === null) {
+    return null;
+  }
+  const does = action.does;
+  const done = action.done;
+
+  const firstText = pathText(first.path, tree, names);
+  const secondText = pathText(second.path, tree, names);
+  const text = changedIsFirst ? firstText : secondText;
+  const otherText = changedIsFirst ? secondText : firstText;
+  const changedAt = changedIsFirst ? first.at : second.at;
+  const otherAt = changedIsFirst ? second.at : first.at;
+  const doer = changedIsFirst
+    ? modes.taker(tree, names, first.to)
+    : modes.taker(tree, names, second.to);
+  const user = changedIsFirst
+    ? modes.taker(tree, names, second.to)
+    : modes.taker(tree, names, first.to);
+  const doneBy = does === "keeps" ? "kept" : "changed";
+  const message = `\`${text}\` is ${doneBy} by a task while another task that runs at the same time uses it`;
+  const label = `the task of ${doer} ${does} \`${text}\``;
+  const d = new Diagnostic(ErrorName.ChangedByTasks, message, tree.exprSpan(changedAt), label);
+
+  const uses =
+    otherText === text
+      ? `the task of ${user} uses it at the same time`
+      : `the task of ${user} uses \`${otherText}\` at the same time`;
+  if (otherAt !== changedAt) {
+    d.addSecondary(tree.exprSpan(otherAt), uses);
+  }
+  if (done.by !== ByKind.Callback) {
+    d.addSecondary(done.at.clone(), doneLabel(done, doer, does));
+  }
+  d.setHelp(
+    `tasks that are waited for together may read the same thing, and none of them may change or keep it: wait for the task that ${does} \`${text}\` on its own, with an \`await\` of its own`,
+  );
+  return d;
+}
+
+enum RoleKind {
+  Argument,
+  Used,
+  UsedByPassed,
+}
+
+type Role = {
+  kind: RoleKind;
+  fnId: FunctionId;
+};
+
+function argRole(tree: Tree, call: FlowCall, to: ToTarget): Role {
+  if (to.kind === ToKind.Parameter && to.index >= (tree.fnNode(to.owner).params.len as usize)) {
+    for (let i: usize = 0; i < (call.functions.length as usize); i += 1) {
+      if (call.functions[i].fnId === to.owner) {
+        return { kind: RoleKind.UsedByPassed, fnId: to.owner };
+      }
+    }
+    return { kind: RoleKind.Used, fnId: 0 };
+  }
+  return { kind: RoleKind.Argument, fnId: 0 };
+}
+
+function callDoneTo(
+  tree: Tree,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  path: Path,
+  at: ExprId,
+  to: ToTarget,
+): DoneAction? {
+  const kept = modes.keptBy(flows, to);
+  if (kept !== null) {
+    return { does: "keeps", done: kept };
+  }
+  const changed = modes.changedBy(tree, flows, at, to);
+  if (changed !== null) {
+    if (modes.isFunction(types, path)) {
+      return { does: "calls", done: changed };
+    }
+    if (changed.by === ByKind.Callback) {
+      return { does: "can change", done: changed };
+    }
+    return { does: "changes", done: changed };
+  }
+  return null;
+}
+
+function together(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  call: FlowCall,
+  first: usize,
+  second: usize,
+  objects: FlowSource[][],
+): Diagnostic? {
+  const firstArg = call.passed[first];
+  const secondArg = call.passed[second];
+  const firstRole = argRole(tree, call, firstArg.to);
+  const secondRole = argRole(tree, call, secondArg.to);
+
+  // The function that is passed two functions calls one at a time, and holds nothing of what they
+  // use while it does.
+  if (
+    firstRole.kind === RoleKind.UsedByPassed &&
+    secondRole.kind === RoleKind.UsedByPassed &&
+    firstRole.fnId !== secondRole.fnId
+  ) {
+    return null;
+  }
+
+  // An object the function keeps for the first of the two has moved when the second is passed.
+  if (modes.keptBy(flows, firstArg.to) !== null) {
+    return null;
+  }
+
+  const firstDone = callDoneTo(tree, types, flows, modes, firstArg.path, firstArg.at, firstArg.to);
+  const secondDone = callDoneTo(tree, types, flows, modes, secondArg.path, secondArg.at, secondArg.to);
+
+  let does = "";
+  let done: Done? = null;
+  let doneToFirst = true;
+  let doerTarget = firstArg.to.clone();
+  if (firstDone !== null) {
+    does = firstDone.does.clone();
+    done = firstDone.done.clone();
+    doneToFirst = true;
+    doerTarget = firstArg.to.clone();
+  } else if (secondDone !== null) {
+    does = secondDone.does.clone();
+    done = secondDone.done.clone();
+    doneToFirst = false;
+    doerTarget = secondArg.to.clone();
+  } else {
+    return null;
+  }
+  const doneVal = done;
+
+  const firstText = pathText(firstArg.path, tree, names);
+  const secondText = pathText(secondArg.path, tree, names);
+  const fnLabel = modes.taker(tree, names, firstArg.to);
+
+  let hasPassedFn = false;
+  let passedFn: FunctionId = 0;
+  if (firstRole.kind === RoleKind.UsedByPassed) {
+    hasPassedFn = true;
+    passedFn = firstRole.fnId;
+  } else if (secondRole.kind === RoleKind.UsedByPassed) {
+    hasPassedFn = true;
+    passedFn = secondRole.fnId;
+  }
+
+  let withGets = "";
+  let withDoer = "";
+  if (hasPassedFn) {
+    const named = names.hasName(tree, passedFn);
+    const firstIsPassed = firstRole.kind === RoleKind.UsedByPassed;
+    const otherText = firstIsPassed ? secondText : firstText;
+    const usedText = firstIsPassed ? firstText : secondText;
+    const otherRoleKind = firstIsPassed ? secondRole.kind : firstRole.kind;
+    const callee = call.hasFn ? names.functionName(tree, call.fnId) : fnLabel;
+    let getsPart = "is passed";
+    if (otherRoleKind === RoleKind.Argument) {
+      getsPart = `is passed \`${otherText}\` with`;
+    } else if (otherRoleKind === RoleKind.Used) {
+      getsPart = `uses \`${otherText}\` itself and is passed`;
+    }
+    const passedName = named
+      ? `${names.functionName(tree, passedFn)}, which`
+      : "a function that";
+    const usedPart =
+      otherRoleKind === RoleKind.UsedByPassed ? "both itself" : `\`${usedText}\` itself`;
+    withDoer =
+      doerTarget.kind === ToKind.Parameter && doerTarget.owner === passedFn && !named
+        ? "that function"
+        : modes.taker(tree, names, doerTarget);
+    withGets = `${callee} ${getsPart} ${passedName} uses ${usedPart}`;
+  }
+
+  const firstUses = firstRole.kind !== RoleKind.Argument;
+  const secondUses = secondRole.kind !== RoleKind.Argument;
+  let gets = "uses both itself and";
+  if (!firstUses && !secondUses) {
+    gets = "is passed both and";
+  } else if (!firstUses && secondUses) {
+    gets = `is passed \`${firstText}\`, uses \`${secondText}\` itself, and`;
+  }
+
+  const both = firstDone !== null && secondDone !== null;
+  const which = both ? "both" : "one";
+  const samePath = pathEquals(firstArg.path, secondArg.path);
+  const firstKnown = allExact(objects[first]);
+  const secondKnown = allExact(objects[second]);
+  const sameObjects = flowSourcesEquals(objects[first], objects[second]);
+  const firstInside = inside(objects[first], objects[second]);
+  const inner = firstInside ? firstText : secondText;
+  const outer = firstInside ? secondText : firstText;
+  const doneToText = doneToFirst ? firstText : secondText;
+
+  let message = "";
+  if (hasPassedFn) {
+    if (samePath) {
+      message = `${withGets}, and ${withDoer} ${does} it`;
+    } else if (!firstKnown || !secondKnown) {
+      message = `\`${firstText}\` and \`${secondText}\` can name one object: ${withGets}, and ${withDoer} ${does} ${which}`;
+    } else if (sameObjects) {
+      message = `\`${firstText}\` and \`${secondText}\` name one object: ${withGets}, and ${withDoer} ${does} ${which}`;
+    } else {
+      const whichObj = both ? "both" : `\`${doneToText}\``;
+      message = `\`${inner}\` is inside \`${outer}\`: ${withGets}, and ${withDoer} ${does} ${whichObj}`;
+    }
+  } else if (samePath && secondUses) {
+    message = `\`${firstText}\` is passed to ${fnLabel}, which uses \`${firstText}\` itself, and ${fnLabel} ${does} it`;
+  } else if (samePath) {
+    message = `\`${firstText}\` is passed to ${fnLabel} twice, and ${fnLabel} ${does} it`;
+  } else if (!firstKnown || !secondKnown) {
+    message = `\`${firstText}\` and \`${secondText}\` can name one object, and ${fnLabel} ${gets} ${does} ${which}`;
+  } else if (sameObjects) {
+    message = `\`${firstText}\` and \`${secondText}\` name one object, and ${fnLabel} ${gets} ${does} ${which}`;
+  } else {
+    const whichObj = both ? "both" : `\`${doneToText}\``;
+    message = `\`${inner}\` is inside \`${outer}\`, and ${fnLabel} ${gets} ${does} ${whichObj}`;
+  }
+
+  let again = "passed again here";
+  let before = "first passed here";
+  if (secondRole.kind === RoleKind.Used) {
+    again = "called here";
+    before = "passed here";
+  } else if (
+    firstRole.kind === RoleKind.UsedByPassed &&
+    secondRole.kind === RoleKind.UsedByPassed
+  ) {
+    again = "passed here";
+    before = "";
+  } else if (secondRole.kind === RoleKind.UsedByPassed) {
+    again = "passed with this function";
+    before = "passed here";
+  } else if (firstRole.kind === RoleKind.UsedByPassed) {
+    again = "passed here";
+    before = "passed with this function";
+  }
+
+  const d = new Diagnostic(ErrorName.PassedTwice, message, tree.exprSpan(secondArg.at), again);
+  if (firstArg.at !== secondArg.at && firstRole.kind !== RoleKind.Used) {
+    d.addSecondary(tree.exprSpan(firstArg.at), before);
+  }
+
+  addCaptureSecondary(tree, names, call, d, firstArg, doneVal);
+  addCaptureSecondary(tree, names, call, d, secondArg, doneVal);
+
+  if (doneVal.by === ByKind.Callback) {
+    return d;
+  }
+  const here = doneLabel(doneVal, modes.taker(tree, names, doerTarget), does);
+  d.addSecondary(doneVal.at.clone(), here);
+  return d;
+}
+
+function addCaptureSecondary(
+  tree: Tree,
+  names: Names,
+  call: FlowCall,
+  d: Diagnostic,
+  arg: PassedArg,
+  doneVal: Done,
+): void {
+  if (arg.to.kind !== ToKind.Parameter) {
+    return;
+  }
+  const r = argRole(tree, call, arg.to);
+  if (r.kind === RoleKind.Argument) {
+    return;
+  }
+  const user = arg.to.owner;
+  const usedExpr = names.capturedAt(user, arg.path.root);
+  if (usedExpr === null) {
+    return;
+  }
+  const usedAt = tree.exprSpan(usedExpr);
+  if (usedAt.start !== doneVal.at.start || usedAt.end !== doneVal.at.end) {
+    const userName = names.functionName(tree, user);
+    d.addSecondary(usedAt, `${userName} uses \`${pathText(arg.path, tree, names)}\` here`);
+  }
+}

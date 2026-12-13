@@ -1,0 +1,229 @@
+import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { makeSpan } from "../../syntax/source.jt";
+import {
+  ItemKind,
+  StmtKind,
+  Tree,
+  TypeId,
+  TypeKind as AstTypeKind,
+  TypeMember,
+} from "../../syntax/tree.jt";
+import {
+  BuiltinType,
+  GenericKind,
+  GlobalType,
+  Names,
+  TypeDefKind,
+} from "../names.jt";
+import { Flows } from "../flow.jt";
+import {
+  Integer,
+  Ty,
+  tyArena,
+  tyBoolean,
+  tyError,
+  tyF32,
+  tyInteger,
+  tyNumber,
+  tyString,
+  tyStringPos,
+  tyTaskGroup,
+  tyVoid,
+  integerNamed,
+} from "./ty.jt";
+import { TypeEngine, TypeState } from "./state.jt";
+import {
+  arrayGenericType,
+  arrayOf,
+  arrayType,
+  fixedArraySuffixType,
+  viewType,
+} from "./collections.jt";
+import {
+  channelType,
+  crashErrorType,
+  promiseType,
+  sharedType,
+} from "./concurrency.jt";
+import {
+  classUsedWith,
+  typeParameter,
+  typeUsedWith,
+  writtenFunctionType,
+} from "./generic.jt";
+import { atomicType, pointerType } from "./lowlevel.jt";
+import { resultType } from "./narrowing.jt";
+import { declaredType, objectType, tupleType } from "./object.jt";
+import { optionalType, stringLiteralType, unionType } from "./variants.jt";
+
+export function takesNoTypeArguments(
+  mut c: TypeState,
+  tree: Tree,
+  name: string,
+  args: TypeId[],
+): void {
+  if (args.length === 0) { return; }
+  const first = args[0];
+  const last = args[(args.length as usize) - 1];
+  const firstSpan = tree.typeSpan(first);
+  const lastSpan = tree.typeSpan(last);
+  const argsSpan = makeSpan(firstSpan.start, lastSpan.end);
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.TypeArguments,
+    `\`${name}\` takes no type arguments`,
+    argsSpan,
+    "remove these",
+  ));
+}
+
+export function writtenType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const span = tree.typeSpan(id);
+  const tn = tree.ty(id);
+  switch (tn.kind) {
+    case AstTypeKind.Error:
+      return tyError();
+    case AstTypeKind.Name: {
+      const pathLen = tn.b as usize;
+      if (pathLen !== 1 && pathLen !== 2) {
+        return c.unbuilt(span, "types from an imported module");
+      }
+      const defn = names.typeDefinition(id);
+      if (pathLen === 2 && defn === null) {
+        return tyError();
+      }
+      const name = pathLen === 1
+        ? tree.extraNames[tn.a as usize].clone()
+        : tree.extraNames[(tn.a as usize) + 1].clone();
+      const text = tree.text(name.symbol);
+      const args: TypeId[] = [];
+      for (let i: usize = 0; i < (tn.d as usize); i += 1) {
+        args.push(tree.extraIds[(tn.c as usize) + i]);
+      }
+      if (defn === null) {
+        return tyError();
+      }
+      if (defn.kind === TypeDefKind.Builtin) {
+        const b = defn.id;
+        if (b === (BuiltinType.Pointer as u32)) {
+          return pointerType(c, tree, names, flows, eng, id);
+        }
+        if (b === (BuiltinType.Atomic as u32)) {
+          return atomicType(c, tree, names, flows, eng, id);
+        }
+        takesNoTypeArguments(c, tree, text, args);
+        return tyArena();
+      }
+      if (defn.kind === TypeDefKind.Item) {
+        const stmt = defn.id;
+        const st = tree.stmt(stmt);
+        if (st.kind === StmtKind.Item) {
+          const item = tree.itemNode(st.a);
+          if (item.kind === ItemKind.Class && item.b > 0) {
+            return classUsedWith(c, tree, names, flows, eng, stmt, args, span);
+          }
+          if ((item.kind === ItemKind.Interface || item.kind === ItemKind.TypeAlias) && item.b > 0) {
+            return typeUsedWith(c, tree, names, flows, eng, stmt, args, span);
+          }
+        }
+        const ty = declaredType(c, tree, names, flows, eng, stmt, span);
+        takesNoTypeArguments(c, tree, text, args);
+        return ty;
+      }
+      if (defn.kind === TypeDefKind.Parameter) {
+        if (defn.genericKind === GenericKind.None) {
+          return tyError();
+        }
+        takesNoTypeArguments(c, tree, text, args);
+        return typeParameter(c, tree, names, flows, eng, defn.genericKind, defn.genericOwner, defn.paramIndex as usize);
+      }
+      const g = defn.id;
+      let ty = tyError();
+      if (g === (GlobalType.Number as u32)) {
+        ty = tyNumber();
+      } else if (g === (GlobalType.Boolean as u32)) {
+        ty = tyBoolean();
+      } else if (g === (GlobalType.String as u32)) {
+        ty = tyString();
+      } else if (g === (GlobalType.Void as u32)) {
+        ty = tyVoid();
+      } else if (g === (GlobalType.SizedNumber as u32)) {
+        const intTy = integerNamed(text);
+        ty = intTy !== null ? tyInteger(intTy) : tyF32();
+      } else if (g === (GlobalType.Library as u32)) {
+        if (text === "Array") {
+          return arrayGenericType(c, tree, names, flows, eng, id);
+        }
+        if (text === "Bytes") {
+          ty = arrayOf(c, tyInteger(Integer.U8));
+        } else if (text === "StringPos") {
+          ty = tyStringPos();
+        } else if (text === "Result") {
+          return resultType(c, tree, names, flows, eng, id);
+        } else if (text === "View") {
+          return viewType(c, tree, names, flows, eng, id);
+        } else if (text === "Channel") {
+          return channelType(c, tree, names, flows, eng, id);
+        } else if (text === "Shared") {
+          return sharedType(c, tree, names, flows, eng, id, false);
+        } else if (text === "Weak") {
+          return sharedType(c, tree, names, flows, eng, id, true);
+        } else if (text === "Promise") {
+          return promiseType(c, tree, names, flows, eng, id);
+        } else if (text === "TaskGroup") {
+          ty = tyTaskGroup();
+        } else if (text === "CrashError") {
+          ty = crashErrorType(c, tree);
+        } else {
+          return c.unbuilt(span, `\`${text}\``);
+        }
+      } else {
+        return c.unbuilt(span, `\`${text}\``);
+      }
+      takesNoTypeArguments(c, tree, text, args);
+      return ty;
+    }
+    case AstTypeKind.Optional:
+      return optionalType(c, tree, names, flows, eng, id, tn.a);
+    case AstTypeKind.Null:
+      return c.unbuilt(span, "`null` as a type on its own");
+    case AstTypeKind.String:
+      return stringLiteralType(c, tree, span, tn.a);
+    case AstTypeKind.Bool:
+    case AstTypeKind.Number:
+      return c.unbuilt(span, "types that are one number or one `boolean`");
+    case AstTypeKind.Object: {
+      const members: TypeMember[] = [];
+      for (let i: usize = 0; i < (tn.b as usize); i += 1) {
+        members.push(tree.extraTypeMembers[(tn.a as usize) + i].clone());
+      }
+      return objectType(c, tree, names, flows, eng, members);
+    }
+    case AstTypeKind.Tuple: {
+      const members: TypeId[] = [];
+      for (let i: usize = 0; i < (tn.b as usize); i += 1) {
+        members.push(tree.extraIds[(tn.a as usize) + i]);
+      }
+      return tupleType(c, tree, names, flows, eng, members);
+    }
+    case AstTypeKind.Array:
+      return arrayType(c, tree, names, flows, eng, tn.a);
+    case AstTypeKind.FixedArray:
+      return fixedArraySuffixType(c, tree, names, flows, eng, id);
+    case AstTypeKind.Union: {
+      const members: TypeId[] = [];
+      for (let i: usize = 0; i < (tn.b as usize); i += 1) {
+        members.push(tree.extraIds[(tn.a as usize) + i]);
+      }
+      return unionType(c, tree, names, flows, eng, span, members);
+    }
+    case AstTypeKind.Function:
+      return writtenFunctionType(c, tree, names, flows, eng, id);
+  }
+}

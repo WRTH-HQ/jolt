@@ -1,0 +1,911 @@
+import { Span, makeSpan } from "../syntax/source.jt";
+import { ExprId, FunctionId, ItemKind, NO_ID, ParamMode, StmtKind, Tree, Visibility } from "../syntax/tree.jt";
+import { Names, VariableId } from "./names.jt";
+import { Path, pathEquals } from "./path.jt";
+import {
+  Effect,
+  Flow,
+  FlowCall,
+  StepKind,
+  TakerKind,
+  ToKind,
+  ToTarget,
+} from "./flowGraph.jt";
+import { flowOf, functionParameters } from "./flowLower.jt";
+
+export enum ByKind {
+  Code,
+  PassingOn,
+  Mode,
+  Callback,
+}
+
+export type Done = {
+  at: Span;
+  by: ByKind;
+  expr: ExprId;
+};
+
+export function doneLabel(d: Done, fnName: string, does: string): string {
+  switch (d.by) {
+    case ByKind.Code:
+      return `${fnName} ${does} it here`;
+    case ByKind.PassingOn:
+      return `${fnName} passes it on here, to a function that ${does} it`;
+    case ByKind.Mode:
+      return `${fnName} says here that it ${does} it`;
+    case ByKind.Callback:
+      return `${fnName} can be a function that ${does} it`;
+  }
+}
+
+export type Parameter = {
+  fnId: FunctionId;
+  index: usize;
+};
+
+export function paramKey(p: Parameter): u64 {
+  return ((p.fnId as u64) << 32) | (p.index as u64);
+}
+
+export function paramFromKey(k: u64): Parameter {
+  return { fnId: (k >> 32) as FunctionId, index: (k & 0xffff_ffff) as usize };
+}
+
+type PassedEdge = {
+  from: Parameter;
+  path: Path;
+  at: ExprId;
+  span: Span;
+};
+
+type ParamPath = {
+  param: usize;
+  path: Path;
+};
+
+enum OriginKind {
+  Path,
+  Result,
+}
+
+type Origin = {
+  kind: OriginKind;
+  path: Path;
+  fnId: FunctionId;
+  args: ParamPath[];
+};
+
+export type FlowSource = {
+  path: Path;
+  exact: boolean;
+};
+
+export enum ClosureUseKind {
+  Called,
+  Passed,
+  Kept,
+}
+
+export type ClosureUse = {
+  closure: FunctionId;
+  kind: ClosureUseKind;
+  taker: Parameter;
+};
+
+type ModeEntry = {
+  mode: ParamMode;
+  span: Span;
+};
+
+export type FunctionFlow = {
+  fnId: FunctionId;
+  flow: Flow;
+};
+
+type LentRecord = {
+  from: Parameter;
+  at: ExprId;
+  to: ToTarget;
+};
+
+type CallRef = {
+  fnPos: usize;
+  callPos: usize;
+};
+
+export function firstDone(done: Map<u64, Done>, keys: u64[], parameter: Parameter, tree: Tree, withExpr: ExprId): void {
+  const k = paramKey(parameter);
+  const at = tree.exprSpan(withExpr);
+  const existing = done.get(k);
+  if (existing === null) {
+    done.set(k, { at, by: ByKind.Code, expr: withExpr });
+    keys.push(k);
+  } else if (at.start < existing.at.start) {
+    done.set(k, { at, by: ByKind.Code, expr: withExpr });
+  }
+}
+
+export class Flows {
+  functions: FunctionFlow[];
+  methods: Map<ExprId, FunctionId>;
+  parameterOf: Map<VariableId, Parameter>;
+  modes: Map<u64, ModeEntry>;
+  modeKeys: u64[];
+  origins: Map<VariableId, Origin>;
+  resultFromMap: Map<FunctionId, usize[]>;
+  captured: Map<u64, usize>;
+  closuresUsed: Map<ExprId, ClosureUse>;
+  runAgainMap: Map<u64, ExprId>;
+  passedFrom: Map<u64, PassedEdge[]>;
+  changedRead: Map<u64, Done>;
+  changedChange: Map<u64, Done>;
+  calleeOf: Map<ExprId, ExprId>;
+  withChanging: Set<ExprId>;
+  given: Map<u64, Done>;
+
+  constructor(methods: Map<ExprId, FunctionId>) {
+    this.functions = [];
+    this.methods = methods;
+    this.parameterOf = new Map<VariableId, Parameter>();
+    this.modes = new Map<u64, ModeEntry>();
+    this.modeKeys = [];
+    this.origins = new Map<VariableId, Origin>();
+    this.resultFromMap = new Map<FunctionId, usize[]>();
+    this.captured = new Map<u64, usize>();
+    this.closuresUsed = new Map<ExprId, ClosureUse>();
+    this.runAgainMap = new Map<u64, ExprId>();
+    this.passedFrom = new Map<u64, PassedEdge[]>();
+    this.changedRead = new Map<u64, Done>();
+    this.changedChange = new Map<u64, Done>();
+    this.calleeOf = new Map<ExprId, ExprId>();
+    this.withChanging = new Set<ExprId>();
+    this.given = new Map<u64, Done>();
+  }
+
+  method(callee: ExprId): FunctionId? {
+    return this.methods.get(callee);
+  }
+
+  withoutUnmatched(covered: Set<ExprId>): void {
+    for (let fi: usize = 0; fi < (this.functions.length as usize); fi += 1) {
+      const flow = this.functions[fi].flow;
+      for (let ui: usize = 0; ui < (flow.unmatched.length as usize); ui += 1) {
+        const u = flow.unmatched[ui];
+        if (covered.has(u.subject)) {
+          const oldNext = flow.blocks[u.unmatched].next.clone();
+          const kept: usize[] = [];
+          for (let j: usize = 0; j < (oldNext.length as usize); j += 1) {
+            if (oldNext[j] !== u.after) {
+              kept.push(oldNext[j]);
+            }
+          }
+          flow.blocks[u.unmatched].next = kept;
+        }
+      }
+    }
+  }
+
+  sourcesWithFilter(
+    resultFrom: Map<FunctionId, usize[]>,
+    startPath: Path,
+    exact: boolean,
+    followSecondName: (v: VariableId) => boolean,
+    out: FlowSource[],
+  ): void {
+    const orig = this.origins.get(startPath.root);
+    if (orig !== null && followSecondName(startPath.root)) {
+      if (orig.kind === OriginKind.Path) {
+        const fields = orig.path.fields.clone();
+        if (exact) {
+          for (let i: usize = 0; i < (startPath.fields.length as usize); i += 1) {
+            fields.push(startPath.fields[i]);
+          }
+        }
+        this.sourcesWithFilter(
+          resultFrom,
+          { root: orig.path.root, fields },
+          exact,
+          followSecondName,
+          out,
+        );
+        return;
+      }
+      const from = resultFrom.get(orig.fnId);
+      if (from !== null) {
+        let matched = false;
+        for (let i: usize = 0; i < (orig.args.length as usize); i += 1) {
+          const ap = orig.args[i];
+          if (containsUsize(from, ap.param)) {
+            matched = true;
+            this.sourcesWithFilter(resultFrom, ap.path.clone(), false, followSecondName, out);
+          }
+        }
+        if (matched) {
+          return;
+        }
+      }
+    }
+    for (let i: usize = 0; i < (out.length as usize); i += 1) {
+      if (out[i].exact === exact && pathEquals(out[i].path, startPath)) {
+        return;
+      }
+    }
+    out.push({ path: startPath, exact });
+  }
+
+  sources(path: Path, followSecondName: (v: VariableId) => boolean): FlowSource[] {
+    const out: FlowSource[] = [];
+    this.sourcesWithFilter(this.resultFromMap, path, true, followSecondName, out);
+    return out;
+  }
+
+  namedFrom(name: VariableId): VariableId[] {
+    const orig = this.origins.get(name);
+    if (orig === null) { return []; }
+    if (orig.kind === OriginKind.Path) {
+      return [orig.path.root];
+    }
+    const from = this.resultFrom(orig.fnId);
+    const out: VariableId[] = [];
+    for (let i: usize = 0; i < (orig.args.length as usize); i += 1) {
+      if (containsUsize(from, orig.args[i].param)) {
+        out.push(orig.args[i].path.root);
+      }
+    }
+    return out;
+  }
+
+  namedResultOf(name: VariableId): FunctionId? {
+    const orig = this.origins.get(name);
+    if (orig !== null && orig.kind === OriginKind.Result) {
+      return orig.fnId;
+    }
+    return null;
+  }
+
+  resultFrom(fnId: FunctionId): usize[] {
+    const r = this.resultFromMap.get(fnId);
+    return r !== null ? r.clone() : [];
+  }
+
+  parametersNamed(fnId: FunctionId, path: Path): Parameter[] {
+    const srcs: FlowSource[] = [];
+    this.sourcesWithFilter(
+      this.resultFromMap,
+      path,
+      true,
+      (v: VariableId): boolean => this.captured.get(paramKey({ fnId, index: v as usize })) === null,
+      srcs,
+    );
+    const out: Parameter[] = [];
+    for (let i: usize = 0; i < (srcs.length as usize); i += 1) {
+      const p = this.parameterIn(fnId, srcs[i].path.root);
+      if (p !== null) {
+        out.push(p);
+      }
+    }
+    return out;
+  }
+
+  parameterIn(fnId: FunctionId, variable: VariableId): Parameter? {
+    const cap = this.captured.get(paramKey({ fnId, index: variable as usize }));
+    if (cap !== null) {
+      return { fnId, index: cap };
+    }
+    const w = this.parameterOf.get(variable);
+    if (w !== null && w.fnId === fnId) {
+      return w.clone();
+    }
+    return null;
+  }
+
+  lentParameterIn(fnId: FunctionId, variable: VariableId): Parameter? {
+    const p = this.parameterIn(fnId, variable);
+    if (p === null) { return null; }
+    const m = this.mode(p.clone());
+    if (m !== null && m === ParamMode.Own) { return null; }
+    return p;
+  }
+
+  closureUsed(at: ExprId): FunctionId? {
+    const cu = this.closuresUsed.get(at);
+    return cu !== null ? cu.closure : null;
+  }
+
+  closureUse(at: ExprId): ClosureUse? {
+    const cu = this.closuresUsed.get(at);
+    return cu !== null ? cu.clone() : null;
+  }
+
+  passedFor(at: ExprId): Parameter? {
+    const cu = this.closuresUsed.get(at);
+    if (cu !== null && cu.kind === ClosureUseKind.Passed) {
+      return cu.taker.clone();
+    }
+    return null;
+  }
+
+  runAgain(p: Parameter): ExprId? {
+    return this.runAgainMap.get(paramKey(p));
+  }
+
+  writtenParameter(v: VariableId): Parameter? {
+    const w = this.parameterOf.get(v);
+    return w !== null ? w.clone() : null;
+  }
+
+  isLentParameter(v: VariableId): boolean {
+    const p = this.writtenParameter(v);
+    if (p === null) { return false; }
+    const m = this.mode(p);
+    return m === null || m !== ParamMode.Own;
+  }
+
+  mode(p: Parameter): ParamMode? {
+    const m = this.modes.get(paramKey(p));
+    return m !== null ? m.mode : null;
+  }
+
+  marked(mode: ParamMode, outKeys: u64[]): Map<u64, Done> {
+    const out = new Map<u64, Done>();
+    for (let i: usize = 0; i < (this.modeKeys.length as usize); i += 1) {
+      const k = this.modeKeys[i];
+      const entry = this.modes.get(k);
+      if (entry !== null && entry.mode === mode) {
+        out.set(k, { at: entry.span.clone(), by: ByKind.Mode, expr: NO_ID });
+        outKeys.push(k);
+      }
+    }
+    return out;
+  }
+
+  changedBy(tree: Tree, at: ExprId, to: ToTarget): Done? {
+    if (to.kind === ToKind.Parameter) {
+      const callee = this.calleeOf.get(at);
+      const changing = callee !== null && this.withChanging.has(callee);
+      const tbl = changing ? this.changedChange : this.changedRead;
+      const d = tbl.get(paramKey({ fnId: to.owner, index: to.index }));
+      return d !== null ? d.clone() : null;
+    }
+    return { at: tree.exprSpan(at), by: ByKind.Callback, expr: NO_ID };
+  }
+
+  changedByPassed(at: ExprId, to: ToTarget): boolean {
+    if (to.kind !== ToKind.Parameter) { return false; }
+    const callee = this.calleeOf.get(at);
+    const changing = callee !== null && this.withChanging.has(callee);
+    return changing && this.changedRead.get(paramKey({ fnId: to.owner, index: to.index })) === null;
+  }
+
+  changes(p: Parameter): Done? {
+    const d = this.changedRead.get(paramKey(p));
+    return d !== null ? d.clone() : null;
+  }
+
+  changesIn(callee: ExprId, fnId: FunctionId, param: usize): boolean {
+    const key = paramKey({ fnId, index: param });
+    if (this.withChanging.has(callee)) {
+      return this.changedChange.get(key) !== null;
+    }
+    return this.changedRead.get(key) !== null;
+  }
+
+  givenNew(fnId: FunctionId, param: usize): boolean {
+    return this.given.get(paramKey({ fnId, index: param })) !== null;
+  }
+
+  givenNewAt(fnId: FunctionId, param: usize): Done? {
+    const d = this.given.get(paramKey({ fnId, index: param }));
+    return d !== null ? d.clone() : null;
+  }
+
+  passedOn(
+    done: Map<u64, Done>,
+    doneKeys: u64[],
+    counts: (path: Path, at: ExprId) => boolean,
+  ): void {
+    const unfollowed = doneKeys.clone();
+    unfollowed.sort((a: u64, b: u64): number => {
+      const da = done.get(a);
+      const db = done.get(b);
+      const sa = da !== null ? da.at.start : 0;
+      const sb = db !== null ? db.at.start : 0;
+      return sa < sb ? -1 : sa > sb ? 1 : 0;
+    });
+    while (unfollowed.length > 0) {
+      const k = unfollowed.pop();
+      if (k === null) { break; }
+      const edges = this.passedFrom.get(k);
+      if (edges !== null) {
+        const list = edges.clone();
+        for (let i: usize = 0; i < (list.length as usize); i += 1) {
+          const edge = list[i];
+          if (!counts(edge.path, edge.at)) { continue; }
+          const fk = paramKey(edge.from);
+          if (done.get(fk) === null) {
+            done.set(fk, { at: edge.span.clone(), by: ByKind.PassingOn, expr: NO_ID });
+            doneKeys.push(fk);
+            unfollowed.push(fk);
+          }
+        }
+      }
+    }
+  }
+}
+
+function containsUsize(list: usize[], v: usize): boolean {
+  for (let i: usize = 0; i < (list.length as usize); i += 1) {
+    if (list[i] === v) { return true; }
+  }
+  return false;
+}
+
+function collectOrigins(flows: Flows): Map<VariableId, Origin> {
+  const out = new Map<VariableId, Origin>();
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const flow = flows.functions[fi].flow;
+    for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+      const steps = flow.blocks[bi].steps;
+      for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+        const s = steps[si];
+        if (s.kind === StepKind.Named) {
+          out.set(s.variable, { kind: OriginKind.Path, path: s.path.clone(), fnId: 0, args: [] });
+        } else if (s.kind === StepKind.NamedResult) {
+          const call = flow.calls[s.callIndex];
+          const args: ParamPath[] = [];
+          for (let pi: usize = 0; pi < (call.passed.length as usize); pi += 1) {
+            const p = call.passed[pi];
+            if (p.to.kind === ToKind.Parameter && p.to.owner === call.fnId) {
+              args.push({ param: p.to.index, path: p.path.clone() });
+            }
+          }
+          out.set(s.variable, {
+            kind: OriginKind.Result,
+            path: { root: 0, fields: [] },
+            fnId: call.fnId,
+            args,
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function computeResultFrom(flows: Flows): Map<FunctionId, usize[]> {
+  const out = new Map<FunctionId, usize[]>();
+  while (true) {
+    let added = false;
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      const fnId = flows.functions[fi].fnId;
+      const flow = flows.functions[fi].flow;
+      for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+        if (!flow.blocks[bi].runs) { continue; }
+        const steps = flow.blocks[bi].steps;
+        for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+          const s = steps[si];
+          if (s.kind !== StepKind.Take || s.taker.kind !== TakerKind.Return) { continue; }
+          const srcs: FlowSource[] = [];
+          flows.sourcesWithFilter(
+            out,
+            s.path.clone(),
+            true,
+            (v: VariableId): boolean => flows.captured.get(paramKey({ fnId, index: v as usize })) === null,
+            srcs,
+          );
+          for (let i: usize = 0; i < (srcs.length as usize); i += 1) {
+            const lp = flows.lentParameterIn(fnId, srcs[i].path.root);
+            if (lp === null) { continue; }
+            const existing = out.get(fnId);
+            if (existing !== null) {
+              if (!containsUsize(existing, lp.index)) {
+                const list = existing.clone();
+                list.push(lp.index);
+                out.set(fnId, list);
+                added = true;
+              }
+            } else {
+              out.set(fnId, [lp.index]);
+              added = true;
+            }
+          }
+        }
+      }
+    }
+    if (!added) {
+      return out;
+    }
+  }
+}
+
+function computeRunAgain(flows: Flows, tree: Tree): Map<u64, ExprId> {
+  const out = new Map<u64, ExprId>();
+  while (true) {
+    let added = false;
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      const flow = flows.functions[fi].flow;
+      const bCount = flow.blocks.length as usize;
+      const beforeMaps: Map<VariableId, u8>[] = [];
+      const beforeKeys: VariableId[][] = [];
+      const reached: boolean[] = [];
+      for (let bi: usize = 0; bi < bCount; bi += 1) {
+        beforeMaps.push(new Map<VariableId, u8>());
+        beforeKeys.push([]);
+        reached.push(false);
+      }
+      if (bCount === 0) { continue; }
+      const unfinished: usize[] = [0];
+      reached[0] = true;
+      while (unfinished.length > 0) {
+        const blk = unfinished.pop();
+        if (blk === null) { break; }
+        const runs = new Map<VariableId, u8>();
+        const runKeys = beforeKeys[blk].clone();
+        for (let ki: usize = 0; ki < (runKeys.length as usize); ki += 1) {
+          const kv = runKeys[ki];
+          const cv = beforeMaps[blk].get(kv);
+          if (cv !== null) { runs.set(kv, cv); }
+        }
+        const steps = flow.blocks[blk].steps;
+        for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+          const s = steps[si];
+          if (s.kind !== StepKind.Runs) { continue; }
+          const again =
+            s.hasThrough &&
+            out.get(paramKey({ fnId: s.throughFn, index: s.throughParam })) !== null;
+          const prevOpt = runs.get(s.variable);
+          const prev: u8 = prevOpt ?? 0;
+          const inc: u8 = again ? 2 : 1;
+          const nextCnt: u8 = prev + inc > 2 ? 2 : prev + inc;
+          if (prevOpt === null) {
+            runKeys.push(s.variable);
+          }
+          runs.set(s.variable, nextCnt);
+          const param = flows.writtenParameter(s.variable);
+          if (nextCnt === 2 && param !== null) {
+            const pk = paramKey(param);
+            const first = out.get(pk);
+            if (first === null) {
+              out.set(pk, s.at);
+              added = true;
+            } else if (tree.exprSpan(s.at).start < tree.exprSpan(first).start) {
+              out.set(pk, s.at);
+            }
+          }
+        }
+        const nexts = flow.blocks[blk].next;
+        for (let ni: usize = 0; ni < (nexts.length as usize); ni += 1) {
+          const nxt = nexts[ni];
+          let grew = false;
+          for (let ki: usize = 0; ki < (runKeys.length as usize); ki += 1) {
+            const cb = runKeys[ki];
+            const cnt = runs.get(cb) ?? 0;
+            const knownOpt = beforeMaps[nxt].get(cb);
+            const known: u8 = knownOpt ?? 0;
+            if (cnt > known) {
+              grew = true;
+              if (knownOpt === null) {
+                beforeKeys[nxt].push(cb);
+              }
+              beforeMaps[nxt].set(cb, cnt);
+            }
+          }
+          if (grew || !reached[nxt]) {
+            reached[nxt] = true;
+            unfinished.push(nxt);
+          }
+        }
+      }
+    }
+    if (!added) {
+      return out;
+    }
+  }
+}
+
+function computeChangedThrough(
+  flows: Flows,
+  tree: Tree,
+  lent: LentRecord[],
+  changedRead: Map<u64, Done>,
+  changedChange: Map<u64, Done>,
+): void {
+  const callOf = new Map<ExprId, CallRef>();
+  const callOfKeys: ExprId[] = [];
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const flow = flows.functions[fi].flow;
+    for (let ci: usize = 0; ci < (flow.calls.length as usize); ci += 1) {
+      const passed = flow.calls[ci].passed;
+      for (let pi: usize = 0; pi < (passed.length as usize); pi += 1) {
+        const at = passed[pi].at;
+        if (callOf.get(at) === null) {
+          callOfKeys.push(at);
+        }
+        callOf.set(at, { fnPos: fi, callPos: ci });
+      }
+    }
+  }
+
+  const callbacksChangeFor = (at: ExprId, aroundChanges: boolean): boolean => {
+    const cr = callOf.get(at);
+    if (cr === null) { return false; }
+    const call = flows.functions[cr.fnPos].flow.calls[cr.callPos];
+    for (let i: usize = 0; i < (call.functions.length as usize); i += 1) {
+      const fId = call.functions[i].fnId;
+      const pLen = tree.fnNode(fId).params.len as usize;
+      for (let p: usize = 0; p < pLen; p += 1) {
+        if (changedChange.get(paramKey({ fnId: fId, index: p })) !== null) {
+          return true;
+        }
+      }
+    }
+    return call.passesHeld || (call.passesOn && aroundChanges);
+  };
+
+  const changesArg = (at: ExprId, to: ToTarget, aroundChanges: boolean): boolean => {
+    if (to.kind === ToKind.Callback) {
+      return aroundChanges || flows.parameterOf.get(to.owner) === null;
+    }
+    const cbsChange = callbacksChangeFor(at, aroundChanges);
+    const pk = paramKey({ fnId: to.owner, index: to.index });
+    if (cbsChange) {
+      return changedChange.get(pk) !== null;
+    }
+    return changedRead.get(pk) !== null;
+  };
+
+  while (true) {
+    let added = false;
+    for (let pass: usize = 0; pass < 2; pass += 1) {
+      const aroundChanges = pass === 1;
+      for (let i: usize = 0; i < (lent.length as usize); i += 1) {
+        const lr = lent[i];
+        const fk = paramKey(lr.from);
+        const known = aroundChanges ? changedChange.get(fk) !== null : changedRead.get(fk) !== null;
+        if (!known && changesArg(lr.at, lr.to, aroundChanges)) {
+          const entry: Done = { at: tree.exprSpan(lr.at), by: ByKind.PassingOn, expr: NO_ID };
+          if (aroundChanges) {
+            changedChange.set(fk, entry);
+          } else {
+            changedRead.set(fk, entry);
+          }
+          added = true;
+        }
+      }
+    }
+    if (!added) { break; }
+  }
+
+  for (let pass: usize = 0; pass < 2; pass += 1) {
+    const aroundChanges = pass === 1;
+    for (let i: usize = 0; i < (lent.length as usize); i += 1) {
+      const lr = lent[i];
+      if (!changesArg(lr.at, lr.to, aroundChanges)) { continue; }
+      const atSpan = tree.exprSpan(lr.at);
+      const fk = paramKey(lr.from);
+      const existing = aroundChanges ? changedChange.get(fk)?.clone() : changedRead.get(fk)?.clone();
+      if (existing !== null && existing.by === ByKind.PassingOn && atSpan.start < existing.at.start) {
+        const updated: Done = { at: atSpan, by: ByKind.PassingOn, expr: NO_ID };
+        if (aroundChanges) {
+          changedChange.set(fk, updated);
+        } else {
+          changedRead.set(fk, updated);
+        }
+      }
+    }
+  }
+
+  for (let i: usize = 0; i < (callOfKeys.length as usize); i += 1) {
+    const at = callOfKeys[i];
+    const cr = callOf.get(at);
+    if (cr === null) { continue; }
+    const callee = flows.functions[cr.fnPos].flow.calls[cr.callPos].callee;
+    flows.calleeOf.set(at, callee);
+    if (callbacksChangeFor(at, true)) {
+      flows.withChanging.add(callee);
+    }
+  }
+  flows.changedRead = changedRead;
+  flows.changedChange = changedChange;
+}
+
+export function readFlows(
+  tree: Tree,
+  names: Names,
+  methods: Map<ExprId, FunctionId>,
+  effects: Map<ExprId, Effect>,
+): Flows {
+  const allFns: FunctionId[] = [];
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const st = tree.stmt(tree.root[i]);
+    if (st.kind === StmtKind.Item) {
+      const it = tree.itemNode(st.a);
+      if (it.kind === ItemKind.Function && it.flags === 0) {
+        allFns.push(it.a);
+      }
+    }
+  }
+  for (let i: usize = 0; i < (tree.fnInstances.length as usize); i += 1) {
+    allFns.push(tree.fnInstances[i].functionId);
+  }
+  for (let i: usize = 0; i < (names.methods.length as usize); i += 1) {
+    allFns.push(names.methods[i].method);
+  }
+  const locals = names.localFunctions();
+  for (let i: usize = 0; i < (locals.length as usize); i += 1) {
+    allFns.push(locals[i]);
+  }
+
+  const flows = new Flows(methods.clone());
+
+  for (let fi: usize = 0; fi < (allFns.length as usize); fi += 1) {
+    const fnId = allFns[fi];
+    const fn = tree.fnNode(fnId);
+    const paramVars = functionParameters(tree, names, fnId);
+    for (let idx: usize = 0; idx < (paramVars.length as usize); idx += 1) {
+      if (paramVars[idx].hasVar) {
+        flows.parameterOf.set(paramVars[idx].variable, { fnId, index: idx });
+      }
+      const hasWritten = idx < (fn.params.len as usize);
+      const pk = paramKey({ fnId, index: idx });
+      if (hasWritten) {
+        const wp = tree.extraParams[(fn.params.start as usize) + idx].clone();
+        if (wp.mode !== ParamMode.None) {
+          if (flows.modes.get(pk) === null) { flows.modeKeys.push(pk); }
+          flows.modes.set(pk, { mode: wp.mode, span: wp.modeSpan.clone() });
+        }
+        if (wp.modifiers.visibility !== Visibility.None || wp.modifiers.readonly) {
+          if (flows.modes.get(pk) === null) { flows.modeKeys.push(pk); }
+          flows.modes.set(pk, { mode: ParamMode.Own, span: tree.patternSpan(wp.pattern) });
+        }
+        if (wp.rest) {
+          if (flows.modes.get(pk) === null) { flows.modeKeys.push(pk); }
+          flows.modes.set(pk, { mode: ParamMode.Own, span: tree.patternSpan(wp.pattern) });
+        }
+        if (names.isHandler(fnId)) {
+          if (flows.modes.get(pk) === null) { flows.modeKeys.push(pk); }
+          flows.modes.set(pk, { mode: ParamMode.Own, span: tree.patternSpan(wp.pattern) });
+        }
+      }
+      if (fn.hasReceiver && idx === (fn.params.len as usize)) {
+        const recv = tree.extraParams[fn.receiverIndex as usize].clone();
+        if (recv.mode !== ParamMode.None) {
+          if (flows.modes.get(pk) === null) { flows.modeKeys.push(pk); }
+          flows.modes.set(pk, { mode: recv.mode, span: recv.modeSpan });
+        }
+      }
+    }
+    const hasRecv = names.receiverParameter(tree, fnId) !== null;
+    const base = (fn.params.len as usize) + (hasRecv ? 1 : 0);
+    const caps = names.captures(fnId);
+    for (let ci: usize = 0; ci < (caps.length as usize); ci += 1) {
+      flows.captured.set(paramKey({ fnId, index: caps[ci] as usize }), base + ci);
+    }
+
+    const flow = flowOf(tree, names, methods, effects, fnId);
+    for (let ci: usize = 0; ci < (flow.calls.length as usize); ci += 1) {
+      const call = flow.calls[ci];
+      for (let pi: usize = 0; pi < (call.passed.length as usize); pi += 1) {
+        const at = call.passed[pi].at;
+        let closureOpt = names.functionPassed(tree, at);
+        if (closureOpt === null && call.hasFn && names.isHandler(call.fnId)) {
+          closureOpt = call.fnId;
+        }
+        if (closureOpt !== null) {
+          let foundPassed = false;
+          let takerParam: usize = 0;
+          if (call.hasFn) {
+            for (let j: usize = 0; j < (call.functions.length as usize); j += 1) {
+              if (call.functions[j].arg === at) {
+                foundPassed = true;
+                takerParam = call.functions[j].param;
+                break;
+              }
+            }
+          }
+          if (foundPassed) {
+            flows.closuresUsed.set(at, {
+              closure: closureOpt,
+              kind: ClosureUseKind.Passed,
+              taker: { fnId: call.fnId, index: takerParam },
+            });
+          } else {
+            flows.closuresUsed.set(at, {
+              closure: closureOpt,
+              kind: ClosureUseKind.Called,
+              taker: { fnId: 0, index: 0 },
+            });
+          }
+        }
+      }
+    }
+    for (let i: usize = 0; i < (flow.kept.length as usize); i += 1) {
+      flows.closuresUsed.set(flow.kept[i].expr, {
+        closure: flow.kept[i].fnId,
+        kind: ClosureUseKind.Kept,
+        taker: { fnId: 0, index: 0 },
+      });
+    }
+    for (let i: usize = 0; i < (flow.started.length as usize); i += 1) {
+      flows.closuresUsed.set(flow.started[i].expr, {
+        closure: flow.started[i].fnId,
+        kind: ClosureUseKind.Kept,
+        taker: { fnId: 0, index: 0 },
+      });
+    }
+    flows.functions.push({ fnId, flow });
+  }
+
+  flows.origins = collectOrigins(flows);
+  flows.resultFromMap = computeResultFrom(flows);
+
+  const changedKeys: u64[] = [];
+  const changedRead = flows.marked(ParamMode.Mut, changedKeys);
+  const changedChange = new Map<u64, Done>();
+  for (let i: usize = 0; i < (changedKeys.length as usize); i += 1) {
+    const k = changedKeys[i];
+    const d = changedRead.get(k);
+    if (d !== null) { changedChange.set(k, d.clone()); }
+  }
+
+  const given = new Map<u64, Done>();
+  const givenKeys: u64[] = [];
+  const lent: LentRecord[] = [];
+  const passedFrom = new Map<u64, PassedEdge[]>();
+
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const inside = flows.functions[fi].fnId;
+    const flow = flows.functions[fi].flow;
+    for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+      if (!flow.blocks[bi].runs) { continue; }
+      const steps = flow.blocks[bi].steps;
+      for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+        const s = steps[si];
+        if (s.kind === StepKind.Change) {
+          const params = flows.parametersNamed(inside, s.path.clone());
+          for (let pi: usize = 0; pi < (params.length as usize); pi += 1) {
+            firstDone(changedRead, changedKeys, params[pi].clone(), tree, s.at);
+            const dummy: u64[] = [];
+            firstDone(changedChange, dummy, params[pi], tree, s.at);
+          }
+        } else if (s.kind === StepKind.Pass) {
+          const params = flows.parametersNamed(inside, s.path.clone());
+          for (let pi: usize = 0; pi < (params.length as usize); pi += 1) {
+            const from = params[pi].clone();
+            lent.push({ from: from.clone(), at: s.at, to: s.to.clone() });
+            if (s.to.kind === ToKind.Parameter) {
+              const tk = paramKey({ fnId: s.to.owner, index: s.to.index });
+              const edge: PassedEdge = {
+                from,
+                path: s.path.clone(),
+                at: s.at,
+                span: tree.exprSpan(s.at),
+              };
+              const existing = passedFrom.get(tk);
+              if (existing !== null) {
+                const list = existing.clone();
+                list.push(edge);
+                passedFrom.set(tk, list);
+              } else {
+                passedFrom.set(tk, [edge]);
+              }
+            }
+          }
+        } else if (s.kind === StepKind.Set && s.at !== NO_ID) {
+          const cap = flows.captured.get(paramKey({ fnId: inside, index: s.variable as usize }));
+          if (cap !== null) {
+            firstDone(given, givenKeys, { fnId: inside, index: cap }, tree, s.at);
+          }
+        }
+      }
+    }
+  }
+
+  flows.runAgainMap = computeRunAgain(flows, tree);
+  flows.passedFrom = passedFrom;
+  flows.passedOn(given, givenKeys, (_p: Path, _at: ExprId): boolean => true);
+  flows.given = given;
+  computeChangedThrough(flows, tree, lent, changedRead, changedChange);
+  return flows;
+}

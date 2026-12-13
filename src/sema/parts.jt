@@ -1,0 +1,64 @@
+import { PackageInfo } from "../syntax/modules.jt";
+import { SourceFile } from "../syntax/source.jt";
+import { ModuleOffset } from "../syntax/tree.jt";
+
+export type IndexedSource = {
+  offset: u32;
+  source: SourceFile;
+};
+
+export type PackageSpan = {
+  start: u32;
+  end: u32;
+  info: PackageInfo;
+};
+
+export type LocatedOffset = {
+  path: string;
+  offset: u32;
+};
+
+export class Parts {
+  fileEnd: u32;
+  files: IndexedSource[];
+  names: ModuleOffset[];
+  modules: ModuleOffset[];
+  packages: PackageSpan[];
+
+  constructor(
+    fileEnd: u32,
+    files: IndexedSource[],
+    names: ModuleOffset[],
+    modules: ModuleOffset[],
+    packages: PackageSpan[],
+  ) {
+    this.fileEnd = fileEnd;
+    this.files = files;
+    this.names = names;
+    this.modules = modules;
+    this.packages = packages;
+  }
+
+  libraryStart(): u32 {
+    if (this.modules.length > 0) {
+      return this.modules[0].offset;
+    }
+    return this.fileEnd;
+  }
+
+  locate(entryPath: string, offset: u32): LocatedOffset? {
+    if (offset < this.fileEnd) {
+      return { path: entryPath.clone(), offset };
+    }
+    const libStart = this.libraryStart();
+    const count = this.files.length as usize;
+    for (let i: usize = 0; i < count; i += 1) {
+      const start = this.files[i].offset;
+      const end = i + 1 < count ? this.files[i + 1].offset : libStart;
+      if (offset >= start && offset < end) {
+        return { path: this.files[i].source.path.clone(), offset: offset - start };
+      }
+    }
+    return null;
+  }
+}

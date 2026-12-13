@@ -1,0 +1,2058 @@
+import { wrap } from "std/math";
+import { Diagnostic, ErrorName, notBuiltDiagnostic } from "../syntax/diagnostic.jt";
+import { libraryMember } from "../syntax/library.jt";
+import {
+  decodeStringLiteral,
+  decodeTemplatePiece,
+  parseNumberLiteral,
+} from "../syntax/literal.jt";
+import { Span } from "../syntax/source.jt";
+import {
+  BinaryOp,
+  ExprId,
+  ExprKind,
+  FunctionBodyKind,
+  FunctionId,
+  ItemKind,
+  NO_ID,
+  PatternKind,
+  PostfixOp,
+  PropertyKind,
+  PropertyNameKind,
+  StmtId,
+  StmtKind,
+  SymbolId,
+  Tree,
+  UnaryOp,
+  VariableKind,
+  binaryOpFromU8,
+  unaryOpFromU8,
+} from "../syntax/tree.jt";
+import { Builtin, DefKind, Names, VariableId, builtinFromId } from "./names.jt";
+import { EnumValueKind, Types } from "./types/tables.jt";
+import {
+  IntLiteral,
+  Integer,
+  Ty,
+  TypeKind,
+  intLitEquals,
+  intLitFromU64,
+  intLitToText,
+  intLitZero,
+  integerBits,
+  integerDescribed,
+  integerFromId,
+  integerIsSigned,
+  tyEquals,
+} from "./types/ty.jt";
+
+export enum ValueKind {
+  Number,
+  F32,
+  Integer,
+  Boolean,
+  String,
+  Array,
+  Object,
+  Null,
+}
+
+export type ObjectField = {
+  symbol: SymbolId;
+  value: Value;
+};
+
+export class Value {
+  kind: ValueKind;
+  numVal: number;
+  f32Val: f32;
+  intVal: IntLiteral;
+  boolVal: boolean;
+  strVal: string;
+  items: Value[];
+  fields: ObjectField[];
+
+  constructor(
+    kind: ValueKind,
+    numVal: number,
+    f32Val: f32,
+    intVal: IntLiteral,
+    boolVal: boolean,
+    strVal: string,
+    items: Value[],
+    fields: ObjectField[],
+  ) {
+    this.kind = kind;
+    this.numVal = numVal;
+    this.f32Val = f32Val;
+    this.intVal = intVal;
+    this.boolVal = boolVal;
+    this.strVal = strVal;
+    this.items = items;
+    this.fields = fields;
+  }
+}
+
+export function valNumber(n: number): Value {
+  return new Value(ValueKind.Number, n, 0.0 as f32, intLitZero(), false, "", [], []);
+}
+
+export function valF32(n: f32): Value {
+  return new Value(ValueKind.F32, 0.0, n, intLitZero(), false, "", [], []);
+}
+
+export function valInteger(v: IntLiteral): Value {
+  const norm: IntLiteral = v.mag === 0 ? { neg: false, mag: 0 } : { neg: v.neg, mag: v.mag };
+  return new Value(ValueKind.Integer, 0.0, 0.0 as f32, norm, false, "", [], []);
+}
+
+export function valBoolean(b: boolean): Value {
+  return new Value(ValueKind.Boolean, 0.0, 0.0 as f32, intLitZero(), b, "", [], []);
+}
+
+export function valString(s: string): Value {
+  return new Value(ValueKind.String, 0.0, 0.0 as f32, intLitZero(), false, s, [], []);
+}
+
+export function valArray(items: Value[]): Value {
+  return new Value(ValueKind.Array, 0.0, 0.0 as f32, intLitZero(), false, "", items, []);
+}
+
+export function valObject(fields: ObjectField[]): Value {
+  return new Value(ValueKind.Object, 0.0, 0.0 as f32, intLitZero(), false, "", [], fields);
+}
+
+export function valNull(): Value {
+  return new Value(ValueKind.Null, 0.0, 0.0 as f32, intLitZero(), false, "", [], []);
+}
+
+export function cloneValue(v: Value): Value {
+  switch (v.kind) {
+    case ValueKind.Number:
+      return valNumber(v.numVal);
+    case ValueKind.F32:
+      return valF32(v.f32Val);
+    case ValueKind.Integer:
+      return valInteger(v.intVal.clone());
+    case ValueKind.Boolean:
+      return valBoolean(v.boolVal);
+    case ValueKind.String:
+      return valString(v.strVal.clone());
+    case ValueKind.Array: {
+      const out: Value[] = [];
+      for (let i: usize = 0; i < (v.items.length as usize); i += 1) {
+        out.push(cloneValue(v.items[i]));
+      }
+      return valArray(out);
+    }
+    case ValueKind.Object: {
+      const out: ObjectField[] = [];
+      for (let i: usize = 0; i < (v.fields.length as usize); i += 1) {
+        out.push({ symbol: v.fields[i].symbol, value: cloneValue(v.fields[i].value) });
+      }
+      return valObject(out);
+    }
+    case ValueKind.Null:
+      return valNull();
+  }
+}
+
+export function valueEquals(a: Value, b: Value): boolean {
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  switch (a.kind) {
+    case ValueKind.Number:
+      return a.numVal === b.numVal;
+    case ValueKind.F32:
+      return a.f32Val === b.f32Val;
+    case ValueKind.Integer:
+      return intLitEquals(a.intVal, b.intVal);
+    case ValueKind.Boolean:
+      return a.boolVal === b.boolVal;
+    case ValueKind.String:
+      return a.strVal === b.strVal;
+    case ValueKind.Array: {
+      if (a.items.length !== b.items.length) {
+        return false;
+      }
+      for (let i: usize = 0; i < (a.items.length as usize); i += 1) {
+        if (!valueEquals(a.items[i], b.items[i])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case ValueKind.Object: {
+      if (a.fields.length !== b.fields.length) {
+        return false;
+      }
+      for (let i: usize = 0; i < (a.fields.length as usize); i += 1) {
+        if (
+          a.fields[i].symbol !== b.fields[i].symbol ||
+          !valueEquals(a.fields[i].value, b.fields[i].value)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case ValueKind.Null:
+      return true;
+  }
+}
+
+export class Constants {
+  values: Map<VariableId, Value>;
+
+  constructor(values: Map<VariableId, Value>) {
+    this.values = values;
+  }
+
+  value(variable: VariableId): Value? {
+    const v = this.values.get(variable);
+    return v !== null ? cloneValue(v) : null;
+  }
+}
+
+const STEPS: u32 = 10_000_000;
+const DEPTH: u32 = 200;
+
+enum StoppedKind {
+  NotBuilt,
+  Bug,
+  Endless,
+}
+
+type Stopped = {
+  kind: StoppedKind;
+  span: Span;
+  message: string;
+};
+
+function stoppedNotBuilt(span: Span, what: string): Stopped {
+  return { kind: StoppedKind.NotBuilt, span, message: what };
+}
+
+function stoppedBug(span: Span, why: string): Stopped {
+  return { kind: StoppedKind.Bug, span, message: why };
+}
+
+function stoppedEndless(span: Span): Stopped {
+  return { kind: StoppedKind.Endless, span, message: "" };
+}
+
+enum EndsKind {
+  Normally,
+  Break,
+  Continue,
+  Return,
+}
+
+type Ends = {
+  kind: EndsKind;
+  value: Value?;
+};
+
+function endsSimple(kind: EndsKind): Ends {
+  return { kind, value: null };
+}
+
+function endsReturn(value: Value?): Ends {
+  return { kind: EndsKind.Return, value };
+}
+
+enum StepPathKind {
+  Field,
+  Index,
+}
+
+type StepPath = {
+  kind: StepPathKind;
+  symbol: SymbolId;
+  index: usize;
+  span: Span;
+};
+
+type PlacePathResult = {
+  variable: VariableId;
+  steps: StepPath[];
+};
+
+type BigInt128 = {
+  neg: boolean;
+  hi: u64;
+  lo: u64;
+};
+
+function bigFromIntLit(v: IntLiteral): BigInt128 {
+  if (v.mag === 0) {
+    return { neg: false, hi: 0, lo: 0 };
+  }
+  return { neg: v.neg, hi: 0, lo: v.mag };
+}
+
+function bigNeg(v: BigInt128): BigInt128 {
+  if (v.hi === 0 && v.lo === 0) {
+    return { neg: false, hi: 0, lo: 0 };
+  }
+  return { neg: !v.neg, hi: v.hi, lo: v.lo };
+}
+
+function cmpMag(aHi: u64, aLo: u64, bHi: u64, bLo: u64): i32 {
+  if (aHi !== bHi) {
+    return aHi < bHi ? -1 : 1;
+  }
+  if (aLo !== bLo) {
+    return aLo < bLo ? -1 : 1;
+  }
+  return 0;
+}
+
+function bigCmp(a: BigInt128, b: BigInt128): i32 {
+  if (a.neg !== b.neg) {
+    return a.neg ? -1 : 1;
+  }
+  const c = cmpMag(a.hi, a.lo, b.hi, b.lo);
+  return a.neg ? -c : c;
+}
+
+function bigAdd(a: BigInt128, b: BigInt128): BigInt128 {
+  if (a.neg === b.neg) {
+    const lo = wrap.add(a.lo, b.lo);
+    const carry: u64 = lo < a.lo ? 1 : 0;
+    const hi = wrap.add(wrap.add(a.hi, b.hi), carry);
+    const neg = hi === 0 && lo === 0 ? false : a.neg;
+    return { neg, hi, lo };
+  }
+  const c = cmpMag(a.hi, a.lo, b.hi, b.lo);
+  if (c === 0) {
+    return { neg: false, hi: 0, lo: 0 };
+  }
+  if (c > 0) {
+    const borrow: u64 = a.lo < b.lo ? 1 : 0;
+    const lo = wrap.sub(a.lo, b.lo);
+    const hi = a.hi - b.hi - borrow;
+    return { neg: a.neg, hi, lo };
+  }
+  const borrow: u64 = b.lo < a.lo ? 1 : 0;
+  const lo = wrap.sub(b.lo, a.lo);
+  const hi = b.hi - a.hi - borrow;
+  return { neg: b.neg, hi, lo };
+}
+
+function bigSub(a: BigInt128, b: BigInt128): BigInt128 {
+  return bigAdd(a, bigNeg(b));
+}
+
+function bigMulIntLit(a: IntLiteral, b: IntLiteral): BigInt128 {
+  if (a.mag === 0 || b.mag === 0) {
+    return { neg: false, hi: 0, lo: 0 };
+  }
+  const xLo: u64 = a.mag & 0xffff_ffff;
+  const xHi: u64 = a.mag >> 32;
+  const yLo: u64 = b.mag & 0xffff_ffff;
+  const yHi: u64 = b.mag >> 32;
+  const p00 = xLo * yLo;
+  const p01 = xLo * yHi;
+  const p10 = xHi * yLo;
+  const p11 = xHi * yHi;
+  const mid1 = (p00 >> 32) + (p01 & 0xffff_ffff) + (p10 & 0xffff_ffff);
+  const lo = (p00 & 0xffff_ffff) | ((mid1 & 0xffff_ffff) << 32);
+  const hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid1 >> 32);
+  return { neg: a.neg !== b.neg, hi, lo };
+}
+
+function bigToText(v: BigInt128): string {
+  if (v.hi === 0) {
+    return intLitToText({ neg: v.neg, mag: v.lo });
+  }
+  let w0: u64 = v.hi >> 32;
+  let w1: u64 = v.hi & 0xffff_ffff;
+  let w2: u64 = v.lo >> 32;
+  let w3: u64 = v.lo & 0xffff_ffff;
+  const digits: string[] = [];
+  while (w0 !== 0 || w1 !== 0 || w2 !== 0 || w3 !== 0) {
+    let rem: u64 = 0;
+    const c0 = (rem << 32) | w0;
+    w0 = c0.div(10);
+    rem = c0 % 10;
+    const c1 = (rem << 32) | w1;
+    w1 = c1.div(10);
+    rem = c1 % 10;
+    const c2 = (rem << 32) | w2;
+    w2 = c2.div(10);
+    rem = c2 % 10;
+    const c3 = (rem << 32) | w3;
+    w3 = c3.div(10);
+    rem = c3 % 10;
+    digits.push(`${rem}`);
+  }
+  let out = v.neg ? "-" : "";
+  let i = digits.length as usize;
+  while (i > 0) {
+    i -= 1;
+    out += digits[i];
+  }
+  return out;
+}
+
+function intLitToTwoCompU64(v: IntLiteral): u64 {
+  if (!v.neg || v.mag === 0) {
+    return v.mag;
+  }
+  return wrap.sub(0 as u64, v.mag);
+}
+
+function bigToTwoCompU64(v: BigInt128): u64 {
+  if (!v.neg) {
+    return v.lo;
+  }
+  return wrap.sub(0 as u64, v.lo);
+}
+
+function wrapU64(bits64: u64, of: Integer): IntLiteral {
+  const bits = integerBits(of);
+  const mask: u64 = bits === 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << bits) - 1;
+  const low = bits64 & mask;
+  if (integerIsSigned(of)) {
+    const sign: u64 = (1 as u64) << (bits - 1);
+    if ((low & sign) !== 0) {
+      return { neg: true, mag: (mask - low) + 1 };
+    }
+    return { neg: false, mag: low };
+  }
+  return { neg: false, mag: low };
+}
+
+function wrapBig(v: BigInt128, of: Integer): IntLiteral {
+  return wrapU64(bigToTwoCompU64(v), of);
+}
+
+function integerMinBig(of: Integer): BigInt128 {
+  if (!integerIsSigned(of)) {
+    return { neg: false, hi: 0, lo: 0 };
+  }
+  const bits = integerBits(of);
+  const minMag: u64 = bits === 64 ? 0x8000_0000_0000_0000 : (1 as u64) << (bits - 1);
+  return { neg: true, hi: 0, lo: minMag };
+}
+
+function integerMaxBig(of: Integer): BigInt128 {
+  const bits = integerBits(of);
+  if (integerIsSigned(of)) {
+    const maxMag: u64 = bits === 64 ? 0x7fff_ffff_ffff_ffff : ((1 as u64) << (bits - 1)) - 1;
+    return { neg: false, hi: 0, lo: maxMag };
+  }
+  const maxU: u64 = bits === 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << bits) - 1;
+  return { neg: false, hi: 0, lo: maxU };
+}
+
+function integerMinF64(of: Integer): number {
+  const minB = integerMinBig(of);
+  return minB.neg ? -(minB.lo as number) : (minB.lo as number);
+}
+
+function integerMaxF64(of: Integer): number {
+  return integerMaxBig(of).lo as number;
+}
+
+function intLitToF64(v: IntLiteral): number {
+  const mag = v.mag as number;
+  return v.neg ? -mag : mag;
+}
+
+function intLitToF32(v: IntLiteral): f32 {
+  const mag = v.mag as f32;
+  return v.neg ? -mag : mag;
+}
+
+function fitting(value: BigInt128, of: Integer, at: Span): Result<Value, Stopped> {
+  if (bigCmp(value, integerMinBig(of)) >= 0 && bigCmp(value, integerMaxBig(of)) <= 0) {
+    return Ok(valInteger({ neg: value.lo === 0 ? false : value.neg, mag: value.lo }));
+  }
+  return Err(stoppedBug(at, `${bigToText(value)} does not fit ${integerDescribed(of)}`));
+}
+
+function checkedShift(amount: IntLiteral, of: Integer, at: Span): Result<u32, Stopped> {
+  const bits = integerBits(of) as u64;
+  if (amount.neg || amount.mag >= bits) {
+    return Err(stoppedBug(at, `shift of ${intLitToText(amount)} is outside 0..${bits}`));
+  }
+  return Ok(amount.mag as u32);
+}
+
+function floatToInt(value: number, to: Integer, at: Span): Result<Value, Stopped> {
+  if (!Number.isFinite(value)) {
+    return Err(stoppedBug(at, `${value} does not fit ${integerDescribed(to)}`));
+  }
+  const truncated = Math.trunc(value);
+  if (truncated < integerMinF64(to) || truncated > integerMaxF64(to)) {
+    return Err(stoppedBug(at, `${truncated} does not fit ${integerDescribed(to)}`));
+  }
+  // `u64::MAX as f64` rounds up to 2^64, which overflows u64 casts and must fail in `fitting`.
+  if (truncated >= 18446744073709551616.0) {
+    return fitting({ neg: false, hi: 1, lo: 0 }, to, at);
+  }
+  if (truncated < 0.0) {
+    return fitting({ neg: true, hi: 0, lo: (-truncated) as u64 }, to, at);
+  }
+  return fitting({ neg: false, hi: 0, lo: truncated as u64 }, to, at);
+}
+
+function evalCheckedMath(
+  builtin: Builtin,
+  op: string,
+  of: Integer,
+  a: IntLiteral,
+  b: IntLiteral,
+  span: Span,
+): Result<Value, Stopped> {
+  let raw: BigInt128 = { neg: false, hi: 0, lo: 0 };
+  if (op === "add") {
+    raw = bigAdd(bigFromIntLit(a), bigFromIntLit(b));
+  } else if (op === "sub") {
+    raw = bigSub(bigFromIntLit(a), bigFromIntLit(b));
+  } else if (op === "mul") {
+    raw = bigMulIntLit(a, b);
+  } else {
+    return Err(stoppedNotBuilt(span, "this math operation"));
+  }
+  if (builtin === Builtin.Wrap) {
+    return Ok(valInteger(wrapBig(raw, of)));
+  }
+  if (builtin === Builtin.Clamp) {
+    const lo = integerMinBig(of);
+    if (bigCmp(raw, lo) < 0) {
+      return Ok(valInteger({ neg: lo.neg, mag: lo.lo }));
+    }
+    const hi = integerMaxBig(of);
+    if (bigCmp(raw, hi) > 0) {
+      return Ok(valInteger({ neg: hi.neg, mag: hi.lo }));
+    }
+    return Ok(valInteger({ neg: raw.lo === 0 ? false : raw.neg, mag: raw.lo }));
+  }
+  if (builtin === Builtin.Safe) {
+    if (bigCmp(raw, integerMinBig(of)) >= 0 && bigCmp(raw, integerMaxBig(of)) <= 0) {
+      return Ok(valInteger({ neg: raw.lo === 0 ? false : raw.neg, mag: raw.lo }));
+    }
+    return Ok(valNull());
+  }
+  return Err(stoppedNotBuilt(span, "this math operation"));
+}
+
+function asIndex(value: Value, span: Span): Result<usize, Stopped> {
+  if (value.kind === ValueKind.Integer) {
+    if (value.intVal.neg) {
+      return Err(stoppedBug(span, `index ${intLitToText(value.intVal)} is out of range`));
+    }
+    return Ok(value.intVal.mag as usize);
+  }
+  if (value.kind === ValueKind.Number) {
+    const n = value.numVal;
+    if (!Number.isFinite(n) || Math.trunc(n) !== n || n < 0.0) {
+      return Err(stoppedBug(span, `index ${n} is out of range`));
+    }
+    return Ok(n as usize);
+  }
+  return Err(stoppedNotBuilt(span, "this index"));
+}
+
+function assignSteps(
+  own slot: Value,
+  steps: StepPath[],
+  atIndex: usize,
+  given: Value,
+  span: Span,
+): Result<Value, Stopped> {
+  if (atIndex >= (steps.length as usize)) {
+    return Ok(given);
+  }
+  const first = steps[atIndex];
+  if (first.kind === StepPathKind.Field) {
+    if (slot.kind !== ValueKind.Object) {
+      return Err(stoppedNotBuilt(span, "assigning to this target"));
+    }
+    for (let i: usize = 0; i < (slot.fields.length as usize); i += 1) {
+      if (slot.fields[i].symbol === first.symbol) {
+        const nextVal = try assignSteps(
+          cloneValue(slot.fields[i].value),
+          steps,
+          atIndex + 1,
+          given,
+          span,
+        );
+        slot.fields[i] = { symbol: first.symbol, value: nextVal };
+        return Ok(slot);
+      }
+    }
+    return Err(stoppedNotBuilt(span, "assigning to this field"));
+  }
+  if (slot.kind === ValueKind.Array) {
+    const len = slot.items.length as usize;
+    if (first.index >= len) {
+      return Err(
+        stoppedBug(
+          first.span.clone(),
+          `index ${first.index} is out of range for length ${len}`,
+        ),
+      );
+    }
+    const nextVal = try assignSteps(
+      cloneValue(slot.items[first.index]),
+      steps,
+      atIndex + 1,
+      given,
+      span,
+    );
+    slot.items[first.index] = nextVal;
+    return Ok(slot);
+  }
+  if (slot.kind === ValueKind.Object) {
+    const len = slot.fields.length as usize;
+    if (first.index >= len) {
+      return Err(
+        stoppedBug(
+          first.span.clone(),
+          `index ${first.index} is out of range for length ${len}`,
+        ),
+      );
+    }
+    const sym = slot.fields[first.index].symbol;
+    const nextVal = try assignSteps(
+      cloneValue(slot.fields[first.index].value),
+      steps,
+      atIndex + 1,
+      given,
+      span,
+    );
+    slot.fields[first.index] = { symbol: sym, value: nextVal };
+    return Ok(slot);
+  }
+  return Err(stoppedNotBuilt(span, "assigning to this target"));
+}
+
+type TypeLayout = {
+  size: u64;
+  align: u64;
+};
+
+function alignUp(offset: u64, align: u64): u64 {
+  if (align <= 1) {
+    return offset;
+  }
+  const rem = offset % align;
+  if (rem === 0) {
+    return offset;
+  }
+  return offset + (align - rem);
+}
+
+// Mirrors `Types::type_layout` in `compiler/jolt_sema/src/types/pointer.rs`.
+function typeLayout(types: Types, ty: Ty): TypeLayout {
+  switch (ty.kind) {
+    case TypeKind.Boolean:
+    case TypeKind.Null:
+      return { size: 1, align: 1 };
+    case TypeKind.F32:
+    case TypeKind.StringSet:
+      return { size: 4, align: 4 };
+    case TypeKind.Number:
+    case TypeKind.StringPos:
+    case TypeKind.Array:
+    case TypeKind.Promise:
+    case TypeKind.Channel:
+    case TypeKind.Shared:
+    case TypeKind.Weak:
+    case TypeKind.TaskGroup:
+    case TypeKind.Pointer:
+      return { size: 8, align: 8 };
+    case TypeKind.Atomic:
+      return typeLayout(types, types.atomics[ty.id as usize].clone());
+    case TypeKind.Arena:
+      return { size: 32, align: 8 };
+    case TypeKind.Integer: {
+      const bytes = (integerBits(integerFromId(ty.id)) as u64).div(8);
+      return { size: bytes, align: bytes };
+    }
+    case TypeKind.String:
+      return { size: 24, align: 8 };
+    case TypeKind.View:
+    case TypeKind.Function:
+      return { size: 16, align: 8 };
+    case TypeKind.Enum:
+      return typeLayout(types, types.enums.keptAs(ty.id));
+    case TypeKind.Optional: {
+      const inner = types.optionals.inner(ty.id);
+      if (inner.kind === TypeKind.String) {
+        return { size: 24, align: 8 };
+      }
+      if (inner.kind === TypeKind.Pointer) {
+        return { size: 8, align: 8 };
+      }
+      if (inner.kind === TypeKind.Object && types.objects.isRecursive(inner.id)) {
+        return { size: 8, align: 8 };
+      }
+      const sub = typeLayout(types, inner);
+      const align: u64 = sub.align > 1 ? sub.align : 1;
+      const offset = alignUp(1, align);
+      return { size: alignUp(offset + sub.size, align), align };
+    }
+    case TypeKind.Union: {
+      let maxSize: u64 = 0;
+      const members = types.unions.members(ty.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        const sub = typeLayout(types, members[i]);
+        if (sub.size > maxSize) {
+          maxSize = sub.size;
+        }
+      }
+      const divCeil: u64 = maxSize === 0 ? 0 : (maxSize - 1).div(8) + 1;
+      const words: u64 = divCeil > 1 ? divCeil : 1;
+      return { size: 8 + words * 8, align: 8 };
+    }
+    case TypeKind.Object: {
+      if (types.interfaces.hasMethods(ty.id)) {
+        return { size: 16, align: 8 };
+      }
+      const layout = types.objects.layout(ty.id);
+      let offset: u64 = 0;
+      let naturalAlign: u64 = 1;
+      const fields = types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        const sub = typeLayout(types, fields[i].ty);
+        if (layout.packed) {
+          offset += sub.size;
+        } else {
+          offset = alignUp(offset, sub.align);
+          offset += sub.size;
+          if (sub.align > naturalAlign) {
+            naturalAlign = sub.align;
+          }
+        }
+      }
+      const align: u64 =
+        layout.hasAlign && (layout.align as u64) > naturalAlign
+          ? (layout.align as u64)
+          : naturalAlign;
+      return { size: alignUp(offset, align), align };
+    }
+    case TypeKind.FixedArray: {
+      const sub = typeLayout(types, types.fixedArrays.element(ty.id));
+      return { size: sub.size * (types.fixedArrays.length(ty.id) as u64), align: sub.align };
+    }
+    case TypeKind.Void:
+    case TypeKind.Error:
+    case TypeKind.Undecided:
+      return { size: 0, align: 1 };
+  }
+}
+
+class Evaluator {
+  constants: Map<VariableId, Value>;
+  steps: u32;
+  depth: u32;
+
+  constructor() {
+    this.constants = new Map<VariableId, Value>();
+    this.steps = 0;
+    this.depth = 0;
+  }
+
+  step(at: Span): Result<boolean, Stopped> {
+    this.steps += 1;
+    if (this.steps > STEPS) {
+      return Err(stoppedEndless(at));
+    }
+    return Ok(true);
+  }
+
+  value(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    id: ExprId,
+  ): Result<Value, Stopped> {
+    const val = try this.expr(tree, names, types, locals, id);
+    return this.converted(types, val, types.of(id), types.usedAs(id), tree.exprSpan(id));
+  }
+
+  converted(
+    types: Types,
+    value: Value,
+    from: Ty,
+    to: Ty,
+    at: Span,
+  ): Result<Value, Stopped> {
+    if (tyEquals(from, to)) {
+      return Ok(value);
+    }
+    if (to.kind === TypeKind.Optional) {
+      if (value.kind === ValueKind.Null) {
+        return Ok(valNull());
+      }
+      return this.converted(types, value, from, types.optionals.inner(to.id), at);
+    }
+    if (from.kind === TypeKind.Optional) {
+      if (value.kind === ValueKind.Null) {
+        return Err(stoppedBug(at, "this value is `null`"));
+      }
+      return this.converted(types, value, types.optionals.inner(from.id), to, at);
+    }
+    if (from.kind === TypeKind.Enum) {
+      return this.converted(types, value, types.enums.keptAs(from.id), to, at);
+    }
+    if (to.kind === TypeKind.Enum) {
+      return this.converted(types, value, from, types.enums.keptAs(to.id), at);
+    }
+    if (
+      value.kind === ValueKind.Integer &&
+      from.kind === TypeKind.Integer &&
+      to.kind === TypeKind.Number
+    ) {
+      return Ok(valNumber(intLitToF64(value.intVal)));
+    }
+    if (
+      value.kind === ValueKind.Integer &&
+      from.kind === TypeKind.Integer &&
+      to.kind === TypeKind.F32
+    ) {
+      return Ok(valF32(intLitToF32(value.intVal)));
+    }
+    if (
+      value.kind === ValueKind.Number &&
+      from.kind === TypeKind.Number &&
+      to.kind === TypeKind.F32
+    ) {
+      return Ok(valF32(value.numVal as f32));
+    }
+    if (
+      value.kind === ValueKind.F32 &&
+      from.kind === TypeKind.F32 &&
+      to.kind === TypeKind.Number
+    ) {
+      return Ok(valNumber(value.f32Val as number));
+    }
+    if (
+      value.kind === ValueKind.Number &&
+      from.kind === TypeKind.Number &&
+      to.kind === TypeKind.Integer
+    ) {
+      return floatToInt(value.numVal, integerFromId(to.id), at);
+    }
+    if (
+      value.kind === ValueKind.F32 &&
+      from.kind === TypeKind.F32 &&
+      to.kind === TypeKind.Integer
+    ) {
+      return floatToInt(value.f32Val as number, integerFromId(to.id), at);
+    }
+    if (value.kind === ValueKind.Integer && to.kind === TypeKind.Integer) {
+      return fitting(bigFromIntLit(value.intVal), integerFromId(to.id), at);
+    }
+    if (
+      (value.kind === ValueKind.Integer || value.kind === ValueKind.Boolean) &&
+      to.kind === TypeKind.Atomic
+    ) {
+      return Ok(value);
+    }
+    if (
+      value.kind === ValueKind.Object &&
+      from.kind === TypeKind.Object &&
+      to.kind === TypeKind.Object
+    ) {
+      return this.convertObject(types, value.fields, from.id, to.id, at);
+    }
+    if (
+      value.kind === ValueKind.Array &&
+      from.kind === TypeKind.FixedArray &&
+      to.kind === TypeKind.FixedArray
+    ) {
+      const fromElem = types.fixedArrays.element(from.id);
+      const toElem = types.fixedArrays.element(to.id);
+      const out: Value[] = [];
+      for (let i: usize = 0; i < (value.items.length as usize); i += 1) {
+        const item = try this.converted(
+          types,
+          cloneValue(value.items[i]),
+          fromElem.clone(),
+          toElem.clone(),
+          at.clone(),
+        );
+        out.push(item);
+      }
+      return Ok(valArray(out));
+    }
+    if (
+      value.kind === ValueKind.Null ||
+      value.kind === ValueKind.String ||
+      value.kind === ValueKind.Boolean
+    ) {
+      return Ok(value);
+    }
+    if (value.kind === ValueKind.Number && to.kind === TypeKind.Number) {
+      return Ok(value);
+    }
+    if (value.kind === ValueKind.F32 && to.kind === TypeKind.F32) {
+      return Ok(value);
+    }
+    return Err(stoppedNotBuilt(at, "this conversion"));
+  }
+
+  convertObject(
+    types: Types,
+    fields: ObjectField[],
+    fromObj: u32,
+    toObj: u32,
+    at: Span,
+  ): Result<Value, Stopped> {
+    const fromFields = types.objects.fields(fromObj);
+    const toFields = types.objects.fields(toObj);
+    const out: ObjectField[] = [];
+    for (let i: usize = 0; i < (toFields.length as usize); i += 1) {
+      const field = toFields[i];
+      let foundVal: Value? = null;
+      for (let k: usize = 0; k < (fields.length as usize); k += 1) {
+        if (fields[k].symbol === field.name) {
+          foundVal = cloneValue(fields[k].value);
+          break;
+        }
+      }
+      if (foundVal !== null) {
+        let fromTy = field.ty.clone();
+        for (let f: usize = 0; f < (fromFields.length as usize); f += 1) {
+          if (fromFields[f].name === field.name) {
+            fromTy = fromFields[f].ty.clone();
+            break;
+          }
+        }
+        const conv = try this.converted(types, foundVal, fromTy, field.ty.clone(), at.clone());
+        out.push({ symbol: field.name, value: conv });
+      } else if (field.ty.kind === TypeKind.Optional) {
+        out.push({ symbol: field.name, value: valNull() });
+      } else {
+        return Err(stoppedNotBuilt(at, "this conversion"));
+      }
+    }
+    return Ok(valObject(out));
+  }
+
+  expr(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    id: ExprId,
+  ): Result<Value, Stopped> {
+    const span = tree.exprSpan(id);
+    const _stepped = try this.step(span.clone());
+    const e = tree.expr(id);
+    switch (e.kind) {
+      case ExprKind.Number: {
+        const ofTy = types.of(id);
+        const lit = types.literals.get(id);
+        if (ofTy.kind === TypeKind.Integer && lit !== null) {
+          return Ok(valInteger(lit.clone()));
+        }
+        if (ofTy.kind === TypeKind.F32 && lit !== null) {
+          return Ok(valF32(intLitToF32(lit.clone())));
+        }
+        if (ofTy.kind === TypeKind.F32) {
+          return Ok(valF32(parseNumberLiteral(tree.text(e.a)) as f32));
+        }
+        if (lit !== null) {
+          return Ok(valNumber(intLitToF64(lit.clone())));
+        }
+        return Ok(valNumber(parseNumberLiteral(tree.text(e.a))));
+      }
+      case ExprKind.Bool:
+        return Ok(valBoolean(e.flags !== 0));
+      case ExprKind.Null:
+        return Ok(valNull());
+      case ExprKind.String: {
+        const ofTy = types.of(id);
+        if (ofTy.kind === TypeKind.String || ofTy.kind === TypeKind.StringSet) {
+          const decoded = decodeStringLiteral(tree.text(e.a));
+          if (decoded.ok) {
+            return Ok(valString(decoded.value));
+          }
+        }
+        return Err(stoppedNotBuilt(span, "this kind of value"));
+      }
+      case ExprKind.Name: {
+        const def = names.definition(id);
+        if (def !== null && def.kind === DefKind.Variable) {
+          return this.readVariable(locals, def.id, span);
+        }
+        return Err(stoppedNotBuilt(span, "this kind of value"));
+      }
+      case ExprKind.Member: {
+        const em = types.enumMembers.get(id);
+        if (em !== null) {
+          if (em.kind === EnumValueKind.Number) {
+            return Ok(valNumber(em.numVal));
+          }
+          if (em.kind === EnumValueKind.Whole) {
+            return Ok(valInteger(em.wholeVal.clone()));
+          }
+          return Ok(valString(types.stringSets.texts[em.strVal as usize].clone()));
+        }
+        const lm = names.libraryMember(tree, id);
+        if (lm !== null) {
+          const num = libraryMember(lm.object, tree.text(lm.name.symbol));
+          if (num !== null) {
+            return Ok(valNumber(num));
+          }
+          return Err(stoppedNotBuilt(span, "this name"));
+        }
+        const def = names.definition(id);
+        if (def !== null && def.kind === DefKind.Variable) {
+          return this.readVariable(locals, def.id, span);
+        }
+        if (e.flags === 0) {
+          const held = try this.value(tree, names, types, locals, e.a);
+          const memberSym = tree.extraNames[e.b as usize].symbol;
+          const memberName = tree.text(memberSym);
+          if (held.kind === ValueKind.Array && memberName === "length") {
+            return Ok(valNumber(held.items.length));
+          }
+          if (held.kind === ValueKind.String && memberName === "length") {
+            return Ok(valNumber(held.strVal.byteLength));
+          }
+          if (held.kind === ValueKind.Object) {
+            for (let i: usize = 0; i < (held.fields.length as usize); i += 1) {
+              if (held.fields[i].symbol === memberSym) {
+                return Ok(cloneValue(held.fields[i].value));
+              }
+            }
+            return Err(stoppedNotBuilt(span, "this field"));
+          }
+          return Err(stoppedNotBuilt(span, "this member"));
+        }
+        return Err(stoppedNotBuilt(span, "this kind of value"));
+      }
+      case ExprKind.Index: {
+        if (e.flags !== 0) {
+          return Err(stoppedNotBuilt(span, "this kind of value"));
+        }
+        const held = try this.value(tree, names, types, locals, e.a);
+        const idxVal = try this.value(tree, names, types, locals, e.b);
+        const idx = try asIndex(idxVal, tree.exprSpan(e.b));
+        if (held.kind === ValueKind.Array) {
+          const len = held.items.length as usize;
+          if (idx >= len) {
+            return Err(stoppedBug(span, `index ${idx} is out of range for length ${len}`));
+          }
+          return Ok(cloneValue(held.items[idx]));
+        }
+        if (held.kind === ValueKind.Object) {
+          const len = held.fields.length as usize;
+          if (idx >= len) {
+            return Err(stoppedBug(span, `index ${idx} is out of range for length ${len}`));
+          }
+          return Ok(cloneValue(held.fields[idx].value));
+        }
+        return Err(stoppedNotBuilt(span, "indexing this value"));
+      }
+      case ExprKind.Array: {
+        const ofTy = types.of(id);
+        if (ofTy.kind === TypeKind.FixedArray) {
+          const elemTy = types.fixedArrays.element(ofTy.id);
+          const values: Value[] = [];
+          for (let i: u32 = 0; i < e.b; i += 1) {
+            const elem = tree.extraArgs[(e.a + i) as usize].clone();
+            const v0 = try this.value(tree, names, types, locals, elem.value);
+            const v = try this.converted(
+              types,
+              v0,
+              types.usedAs(elem.value),
+              elemTy.clone(),
+              tree.exprSpan(elem.value),
+            );
+            values.push(v);
+          }
+          return Ok(valArray(values));
+        }
+        if (ofTy.kind === TypeKind.Object && types.objects.isTuple(ofTy.id)) {
+          const fields = types.objects.fields(ofTy.id);
+          const out: ObjectField[] = [];
+          for (let i: u32 = 0; i < e.b; i += 1) {
+            const elem = tree.extraArgs[(e.a + i) as usize].clone();
+            const v0 = try this.value(tree, names, types, locals, elem.value);
+            const slot = i as usize;
+            const v = try this.converted(
+              types,
+              v0,
+              types.usedAs(elem.value),
+              fields[slot].ty.clone(),
+              tree.exprSpan(elem.value),
+            );
+            out.push({ symbol: fields[slot].name, value: v });
+          }
+          return Ok(valObject(out));
+        }
+        return Err(stoppedNotBuilt(span, "this kind of array"));
+      }
+      case ExprKind.Object: {
+        const ofTy = types.of(id);
+        if (ofTy.kind !== TypeKind.Object) {
+          return Err(stoppedNotBuilt(span, "this object"));
+        }
+        const map = new Map<SymbolId, Value>();
+        for (let i: u32 = 0; i < e.b; i += 1) {
+          const prop = tree.extraProps[(e.a + i) as usize].clone();
+          if (prop.kind === PropertyKind.Field) {
+            if (prop.name.kind !== PropertyNameKind.Name) {
+              return Err(stoppedNotBuilt(span, "a computed property"));
+            }
+            const val = try this.value(tree, names, types, locals, prop.value);
+            map.set(prop.name.id, val);
+          } else if (prop.kind === PropertyKind.Shorthand) {
+            const val = try this.value(tree, names, types, locals, prop.value);
+            map.set(prop.name.id, val);
+          } else if (prop.kind === PropertyKind.Spread) {
+            const spreadVal = try this.value(tree, names, types, locals, prop.value);
+            if (spreadVal.kind !== ValueKind.Object) {
+              return Err(stoppedNotBuilt(span, "spreading this value"));
+            }
+            for (let k: usize = 0; k < (spreadVal.fields.length as usize); k += 1) {
+              map.set(spreadVal.fields[k].symbol, cloneValue(spreadVal.fields[k].value));
+            }
+          } else {
+            return Err(stoppedNotBuilt(span, "an object method"));
+          }
+        }
+        const fields: ObjectField[] = [];
+        const shapeFields = types.objects.fields(ofTy.id);
+        for (let i: usize = 0; i < (shapeFields.length as usize); i += 1) {
+          const field = shapeFields[i];
+          const found = map.get(field.name);
+          if (found !== null) {
+            fields.push({ symbol: field.name, value: cloneValue(found) });
+            map.delete(field.name);
+          } else if (field.ty.kind === TypeKind.Optional) {
+            fields.push({ symbol: field.name, value: valNull() });
+          } else {
+            return Err(stoppedNotBuilt(span, "this object"));
+          }
+        }
+        return Ok(valObject(fields));
+      }
+      case ExprKind.Template: {
+        let text = "";
+        for (let i: u32 = 0; i < e.b; i += 1) {
+          const pieceName = tree.extraNames[(e.a + i) as usize].clone();
+          const decoded = decodeTemplatePiece(tree.text(pieceName.symbol));
+          if (decoded.ok) {
+            text += decoded.value;
+          }
+          if (i < e.d) {
+            const valExpr = tree.extraIds[(e.c + i) as usize];
+            const part = try this.value(tree, names, types, locals, valExpr);
+            text += try this.textOf(part, types.usedAs(valExpr), span.clone());
+          }
+        }
+        return Ok(valString(text));
+      }
+      case ExprKind.New: {
+        const ofTy = types.of(id);
+        if (ofTy.kind === TypeKind.Atomic) {
+          if (e.e === 0) {
+            return Err(stoppedNotBuilt(span, "this atomic"));
+          }
+          const arg = tree.extraArgs[e.d as usize].clone();
+          const initial = try this.value(tree, names, types, locals, arg.value);
+          const target = types.atomics[ofTy.id as usize].clone();
+          return this.converted(types, initial, types.usedAs(arg.value), target, span);
+        }
+        return Err(stoppedNotBuilt(span, "this kind of value"));
+      }
+      case ExprKind.Unary:
+        return this.unary(tree, names, types, locals, id, unaryOpFromU8(e.op), e.a);
+      case ExprKind.Postfix: {
+        if (e.op === (PostfixOp.NonNull as u8)) {
+          const val = try this.value(tree, names, types, locals, e.a);
+          if (val.kind === ValueKind.Null) {
+            return Err(stoppedBug(span, "this value is `null`"));
+          }
+          return Ok(val);
+        }
+        const by =
+          e.op === (PostfixOp.Increment as u8) ? BinaryOp.Add : BinaryOp.Subtract;
+        const before = try this.value(tree, names, types, locals, e.a);
+        const _after = try this.stepped(tree, names, types, locals, e.a, by, span);
+        return Ok(before);
+      }
+      case ExprKind.Binary:
+        return this.binary(tree, names, types, locals, binaryOpFromU8(e.op), e.a, e.b, span);
+      case ExprKind.Conditional: {
+        const cond = try this.value(tree, names, types, locals, e.a);
+        if (cond.kind === ValueKind.Boolean) {
+          return cond.boolVal
+            ? this.value(tree, names, types, locals, e.b)
+            : this.value(tree, names, types, locals, e.c);
+        }
+        return Err(stoppedNotBuilt(span, "this condition"));
+      }
+      case ExprKind.As: {
+        const found = try this.value(tree, names, types, locals, e.a);
+        return this.converted(types, found, types.usedAs(e.a), types.of(id), span);
+      }
+      case ExprKind.Assign: {
+        let given = try this.value(tree, names, types, locals, e.b);
+        if (e.flags === 1) {
+          const held = try this.value(tree, names, types, locals, e.a);
+          const ty = types.usedAs(e.a);
+          given = try this.operated(
+            binaryOpFromU8(e.op),
+            ty,
+            held,
+            given,
+            types.usedAs(e.b),
+            span,
+          );
+        }
+        const _assigned = try this.assignPlace(
+          tree,
+          names,
+          types,
+          locals,
+          e.a,
+          cloneValue(given),
+        );
+        return Ok(given);
+      }
+      case ExprKind.Call:
+        return this.callExpr(tree, names, types, locals, id, e.a, e.d, e.e, span);
+      default:
+        return Err(stoppedNotBuilt(span, "this kind of value"));
+    }
+  }
+
+  readVariable(
+    locals: Map<VariableId, Value>,
+    variable: VariableId,
+    span: Span,
+  ): Result<Value, Stopped> {
+    const local = locals.get(variable);
+    if (local !== null) {
+      return Ok(cloneValue(local));
+    }
+    const constant = this.constants.get(variable);
+    if (constant !== null) {
+      return Ok(cloneValue(constant));
+    }
+    return Err(stoppedNotBuilt(span, "a value that is not known while compiling"));
+  }
+
+  callExpr(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    id: ExprId,
+    callee: ExprId,
+    argsStart: u32,
+    argsLen: u32,
+    span: Span,
+  ): Result<Value, Stopped> {
+    const lq = types.layoutQueries.get(id);
+    if (lq !== null) {
+      const layout = typeLayout(types, lq.ty.clone());
+      const bytes = lq.isAlign ? layout.align : layout.size;
+      return Ok(valInteger(intLitFromU64(bytes)));
+    }
+    const lm = names.libraryMember(tree, callee);
+    const ofTy = types.of(id);
+    if (
+      lm !== null &&
+      lm.object === "Array" &&
+      tree.text(lm.name.symbol) === "fill" &&
+      ofTy.kind === TypeKind.FixedArray &&
+      argsLen === 1
+    ) {
+      const arg = tree.extraArgs[argsStart as usize].clone();
+      const fill0 = try this.value(tree, names, types, locals, arg.value);
+      const elemTy = types.fixedArrays.element(ofTy.id);
+      const fill = try this.converted(types, fill0, types.usedAs(arg.value), elemTy, span);
+      const count = types.fixedArrays.length(ofTy.id);
+      const items: Value[] = [];
+      for (let i: usize = 0; i < count; i += 1) {
+        items.push(cloneValue(fill));
+      }
+      return Ok(valArray(items));
+    }
+    const calleeNode = tree.expr(callee);
+    if (calleeNode.kind === ExprKind.Member) {
+      const objDef = names.definition(calleeNode.a);
+      if (objDef !== null && objDef.kind === DefKind.Builtin && argsLen === 2) {
+        const builtin = builtinFromId(objDef.id);
+        if (
+          builtin === Builtin.Wrap ||
+          builtin === Builtin.Clamp ||
+          builtin === Builtin.Safe
+        ) {
+          const leftArg = tree.extraArgs[argsStart as usize].clone();
+          const rightArg = tree.extraArgs[(argsStart + 1) as usize].clone();
+          const left = try this.value(tree, names, types, locals, leftArg.value);
+          const right = try this.value(tree, names, types, locals, rightArg.value);
+          const opName = tree.text(tree.extraNames[calleeNode.b as usize].symbol);
+          const leftTy = types.usedAs(leftArg.value);
+          if (leftTy.kind !== TypeKind.Integer) {
+            return Err(stoppedNotBuilt(span, "this math operation"));
+          }
+          if (left.kind !== ValueKind.Integer || right.kind !== ValueKind.Integer) {
+            return Err(stoppedNotBuilt(span, "this math operation"));
+          }
+          return evalCheckedMath(
+            builtin,
+            opName,
+            integerFromId(leftTy.id),
+            left.intVal.clone(),
+            right.intVal.clone(),
+            span,
+          );
+        }
+      }
+      const memberName = tree.text(tree.extraNames[calleeNode.b as usize].symbol);
+      const objTy = types.of(calleeNode.a);
+      if (memberName === "div" && objTy.kind === TypeKind.Integer && argsLen === 1) {
+        const divisorArg = tree.extraArgs[argsStart as usize].clone();
+        const left = try this.value(tree, names, types, locals, calleeNode.a);
+        const right = try this.value(tree, names, types, locals, divisorArg.value);
+        if (left.kind !== ValueKind.Integer || right.kind !== ValueKind.Integer) {
+          return Err(stoppedNotBuilt(span, "integer division on these values"));
+        }
+        if (right.intVal.mag === 0) {
+          return Err(stoppedBug(span, "division by zero"));
+        }
+        const qMag = left.intVal.mag.div(right.intVal.mag);
+        const qNeg = qMag === 0 ? false : left.intVal.neg !== right.intVal.neg;
+        return fitting({ neg: qNeg, hi: 0, lo: qMag }, integerFromId(objTy.id), span);
+      }
+    }
+    let fnId: FunctionId? = types.methodsCalled.get(callee);
+    if (fnId === null) {
+      const def = names.definition(callee);
+      if (def !== null && def.kind === DefKind.Function) {
+        fnId = def.id;
+      }
+    }
+    if (fnId === null) {
+      return Err(stoppedNotBuilt(span, "a call of this kind"));
+    }
+    const passed: Value[] = [];
+    for (let i: u32 = 0; i < argsLen; i += 1) {
+      const arg = tree.extraArgs[(argsStart + i) as usize].clone();
+      passed.push(try this.value(tree, names, types, locals, arg.value));
+    }
+    const given = try this.call(tree, names, types, fnId, passed, span.clone());
+    if (given === null) {
+      return Err(stoppedNotBuilt(span, "a call that gives no value"));
+    }
+    return Ok(given);
+  }
+
+  placePath(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    target: ExprId,
+  ): Result<PlacePathResult, Stopped> {
+    const revSteps: StepPath[] = [];
+    let current = target;
+    while (true) {
+      const node = tree.expr(current);
+      if (node.kind === ExprKind.Name) {
+        const span = tree.exprSpan(current);
+        const def = names.definition(current);
+        if (def !== null && def.kind === DefKind.Variable && locals.get(def.id) !== null) {
+          const steps: StepPath[] = [];
+          let i = revSteps.length as usize;
+          while (i > 0) {
+            i -= 1;
+            steps.push(revSteps[i].clone());
+          }
+          return Ok({ variable: def.id, steps });
+        }
+        return Err(stoppedNotBuilt(span, "a new value for anything but a variable"));
+      }
+      if (node.kind === ExprKind.Member && node.flags === 0) {
+        const name = tree.extraNames[node.b as usize].clone();
+        revSteps.push({
+          kind: StepPathKind.Field,
+          symbol: name.symbol,
+          index: 0,
+          span: name.span,
+        });
+        current = node.a;
+        continue;
+      }
+      if (node.kind === ExprKind.Index && node.flags === 0) {
+        const idxVal = try this.value(tree, names, types, locals, node.b);
+        const idxSpan = tree.exprSpan(node.b);
+        const idx = try asIndex(idxVal, idxSpan.clone());
+        revSteps.push({
+          kind: StepPathKind.Index,
+          symbol: 0,
+          index: idx,
+          span: idxSpan,
+        });
+        current = node.a;
+        continue;
+      }
+      return Err(
+        stoppedNotBuilt(tree.exprSpan(current), "a new value for anything but a variable"),
+      );
+    }
+  }
+
+  assignPlace(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    target: ExprId,
+    given: Value,
+  ): Result<boolean, Stopped> {
+    const place = try this.placePath(tree, names, types, locals, target);
+    const span = tree.exprSpan(target);
+    const existing = locals.get(place.variable);
+    if (existing === null) {
+      return Err(stoppedNotBuilt(span, "a new value for anything but a variable"));
+    }
+    const updated = try assignSteps(cloneValue(existing), place.steps, 0, given, span);
+    locals.set(place.variable, updated);
+    return Ok(true);
+  }
+
+  stepped(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    target: ExprId,
+    by: BinaryOp,
+    at: Span,
+  ): Result<Value, Stopped> {
+    const held = try this.value(tree, names, types, locals, target);
+    const ty = types.usedAs(target);
+    let one: Value = valNumber(1.0);
+    if (ty.kind === TypeKind.Integer) {
+      one = valInteger(intLitFromU64(1));
+    } else if (ty.kind === TypeKind.F32) {
+      one = valF32(1.0 as f32);
+    }
+    const given = try this.operated(by, ty.clone(), held, one, ty, at);
+    const _assigned = try this.assignPlace(
+      tree,
+      names,
+      types,
+      locals,
+      target,
+      cloneValue(given),
+    );
+    return Ok(given);
+  }
+
+  unary(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    id: ExprId,
+    op: UnaryOp,
+    operand: ExprId,
+  ): Result<Value, Stopped> {
+    const span = tree.exprSpan(id);
+    switch (op) {
+      case UnaryOp.Increment:
+        return this.stepped(tree, names, types, locals, operand, BinaryOp.Add, span);
+      case UnaryOp.Decrement:
+        return this.stepped(tree, names, types, locals, operand, BinaryOp.Subtract, span);
+      case UnaryOp.Not: {
+        const val = try this.value(tree, names, types, locals, operand);
+        if (val.kind === ValueKind.Boolean) {
+          return Ok(valBoolean(!val.boolVal));
+        }
+        return Err(stoppedNotBuilt(span, "`!` on this value"));
+      }
+      case UnaryOp.Plus:
+        return this.value(tree, names, types, locals, operand);
+      case UnaryOp.BitNot: {
+        const val = try this.value(tree, names, types, locals, operand);
+        const ofTy = types.of(id);
+        if (val.kind === ValueKind.Integer && ofTy.kind === TypeKind.Integer) {
+          const bits = ~intLitToTwoCompU64(val.intVal);
+          return Ok(valInteger(wrapU64(bits, integerFromId(ofTy.id))));
+        }
+        return Err(stoppedNotBuilt(span, "`~` on this value"));
+      }
+      case UnaryOp.Negate: {
+        const val = try this.value(tree, names, types, locals, operand);
+        const ofTy = types.of(id);
+        if (val.kind === ValueKind.Number) {
+          return Ok(valNumber(-val.numVal));
+        }
+        if (val.kind === ValueKind.F32) {
+          return Ok(valF32(-val.f32Val));
+        }
+        if (val.kind === ValueKind.Integer && ofTy.kind === TypeKind.Integer) {
+          return fitting(bigNeg(bigFromIntLit(val.intVal)), integerFromId(ofTy.id), span);
+        }
+        return Err(stoppedNotBuilt(span, "`-` on this value"));
+      }
+      default:
+        return Err(stoppedNotBuilt(span, "this operator"));
+    }
+  }
+
+  binary(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    op: BinaryOp,
+    left: ExprId,
+    right: ExprId,
+    at: Span,
+  ): Result<Value, Stopped> {
+    if (op === BinaryOp.And || op === BinaryOp.Or) {
+      const first = try this.value(tree, names, types, locals, left);
+      if (first.kind !== ValueKind.Boolean) {
+        return Err(stoppedNotBuilt(at, "this condition"));
+      }
+      if (op === BinaryOp.And && !first.boolVal) {
+        return Ok(valBoolean(false));
+      }
+      if (op === BinaryOp.Or && first.boolVal) {
+        return Ok(valBoolean(true));
+      }
+      return this.value(tree, names, types, locals, right);
+    }
+    if (op === BinaryOp.NullishOr) {
+      const first = try this.value(tree, names, types, locals, left);
+      if (first.kind === ValueKind.Null) {
+        return this.value(tree, names, types, locals, right);
+      }
+      return Ok(first);
+    }
+    const first = try this.value(tree, names, types, locals, left);
+    const second = try this.value(tree, names, types, locals, right);
+    return this.operated(op, types.usedAs(left), first, second, types.usedAs(right), at);
+  }
+
+  operated(
+    op: BinaryOp,
+    ty: Ty,
+    left: Value,
+    right: Value,
+    other: Ty,
+    at: Span,
+  ): Result<Value, Stopped> {
+    if (op === BinaryOp.Equal) {
+      return Ok(valBoolean(valueEquals(left, right)));
+    }
+    if (op === BinaryOp.NotEqual) {
+      return Ok(valBoolean(!valueEquals(left, right)));
+    }
+    if (op === BinaryOp.Add && left.kind === ValueKind.String && ty.kind === TypeKind.String) {
+      const suffix = try this.textOf(right, other, at);
+      return Ok(valString(left.strVal + suffix));
+    }
+    if (
+      left.kind === ValueKind.Number &&
+      right.kind === ValueKind.Number &&
+      ty.kind === TypeKind.Number
+    ) {
+      switch (op) {
+        case BinaryOp.Add:
+          return Ok(valNumber(left.numVal + right.numVal));
+        case BinaryOp.Subtract:
+          return Ok(valNumber(left.numVal - right.numVal));
+        case BinaryOp.Multiply:
+          return Ok(valNumber(left.numVal * right.numVal));
+        case BinaryOp.Divide:
+          return Ok(valNumber(left.numVal / right.numVal));
+        case BinaryOp.Remainder:
+          return Ok(valNumber(left.numVal % right.numVal));
+        case BinaryOp.Power:
+          return Ok(valNumber(left.numVal ** right.numVal));
+        case BinaryOp.Less:
+          return Ok(valBoolean(left.numVal < right.numVal));
+        case BinaryOp.Greater:
+          return Ok(valBoolean(left.numVal > right.numVal));
+        case BinaryOp.LessEqual:
+          return Ok(valBoolean(left.numVal <= right.numVal));
+        case BinaryOp.GreaterEqual:
+          return Ok(valBoolean(left.numVal >= right.numVal));
+        default:
+          return Err(stoppedNotBuilt(at, "this operator on these values"));
+      }
+    }
+    if (
+      left.kind === ValueKind.F32 &&
+      right.kind === ValueKind.F32 &&
+      ty.kind === TypeKind.F32
+    ) {
+      switch (op) {
+        case BinaryOp.Add:
+          return Ok(valF32(left.f32Val + right.f32Val));
+        case BinaryOp.Subtract:
+          return Ok(valF32(left.f32Val - right.f32Val));
+        case BinaryOp.Multiply:
+          return Ok(valF32(left.f32Val * right.f32Val));
+        case BinaryOp.Divide:
+          return Ok(valF32(left.f32Val / right.f32Val));
+        case BinaryOp.Remainder:
+          return Ok(valF32(left.f32Val % right.f32Val));
+        case BinaryOp.Less:
+          return Ok(valBoolean(left.f32Val < right.f32Val));
+        case BinaryOp.Greater:
+          return Ok(valBoolean(left.f32Val > right.f32Val));
+        case BinaryOp.LessEqual:
+          return Ok(valBoolean(left.f32Val <= right.f32Val));
+        case BinaryOp.GreaterEqual:
+          return Ok(valBoolean(left.f32Val >= right.f32Val));
+        default:
+          return Err(stoppedNotBuilt(at, "this operator on these values"));
+      }
+    }
+    if (left.kind === ValueKind.Integer && right.kind === ValueKind.Integer) {
+      if (ty.kind !== TypeKind.Integer) {
+        return Err(stoppedNotBuilt(at, "this operator on these values"));
+      }
+      const of = integerFromId(ty.id);
+      const a = left.intVal;
+      const b = right.intVal;
+      switch (op) {
+        case BinaryOp.Add:
+          return fitting(bigAdd(bigFromIntLit(a), bigFromIntLit(b)), of, at);
+        case BinaryOp.Subtract:
+          return fitting(bigSub(bigFromIntLit(a), bigFromIntLit(b)), of, at);
+        case BinaryOp.Multiply:
+          return fitting(bigMulIntLit(a, b), of, at);
+        case BinaryOp.Remainder: {
+          if (b.mag === 0) {
+            return Err(stoppedBug(at, "remainder by zero"));
+          }
+          if (
+            integerIsSigned(of) &&
+            bigCmp(bigFromIntLit(a), integerMinBig(of)) === 0 &&
+            b.neg &&
+            b.mag === 1
+          ) {
+            return Ok(valInteger(intLitZero()));
+          }
+          const rMag = a.mag % b.mag;
+          const rNeg = rMag === 0 ? false : a.neg;
+          return fitting({ neg: rNeg, hi: 0, lo: rMag }, of, at);
+        }
+        case BinaryOp.BitAnd:
+          return Ok(valInteger(wrapU64(intLitToTwoCompU64(a) & intLitToTwoCompU64(b), of)));
+        case BinaryOp.BitOr:
+          return Ok(valInteger(wrapU64(intLitToTwoCompU64(a) | intLitToTwoCompU64(b), of)));
+        case BinaryOp.BitXor:
+          return Ok(valInteger(wrapU64(intLitToTwoCompU64(a) ^ intLitToTwoCompU64(b), of)));
+        case BinaryOp.ShiftLeft: {
+          const shift = try checkedShift(b, of, at);
+          return Ok(valInteger(wrapU64(intLitToTwoCompU64(a) << shift, of)));
+        }
+        case BinaryOp.ShiftRight: {
+          const shift = try checkedShift(b, of, at);
+          const aBits = intLitToTwoCompU64(a);
+          if (integerIsSigned(of)) {
+            let shifted = aBits >> shift;
+            if (shift > 0 && (aBits & 0x8000_0000_0000_0000) !== 0) {
+              const fill: u64 = 0xffff_ffff_ffff_ffff << (64 - shift);
+              shifted = shifted | fill;
+            }
+            return Ok(valInteger(wrapU64(shifted, of)));
+          }
+          return Ok(valInteger(intLitFromU64(aBits >> shift)));
+        }
+        case BinaryOp.ShiftRightUnsigned: {
+          const shift = try checkedShift(b, of, at);
+          const bits = integerBits(of);
+          const mask: u64 = bits === 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << bits) - 1;
+          const shifted = (intLitToTwoCompU64(a) & mask) >> shift;
+          return Ok(valInteger(wrapU64(shifted, of)));
+        }
+        case BinaryOp.Less:
+          return Ok(valBoolean(bigCmp(bigFromIntLit(a), bigFromIntLit(b)) < 0));
+        case BinaryOp.Greater:
+          return Ok(valBoolean(bigCmp(bigFromIntLit(a), bigFromIntLit(b)) > 0));
+        case BinaryOp.LessEqual:
+          return Ok(valBoolean(bigCmp(bigFromIntLit(a), bigFromIntLit(b)) <= 0));
+        case BinaryOp.GreaterEqual:
+          return Ok(valBoolean(bigCmp(bigFromIntLit(a), bigFromIntLit(b)) >= 0));
+        default:
+          return Err(stoppedNotBuilt(at, "this operator on these values"));
+      }
+    }
+    return Err(stoppedNotBuilt(at, "this operator on these values"));
+  }
+
+  textOf(value: Value, ty: Ty, at: Span): Result<string, Stopped> {
+    if (value.kind === ValueKind.String) {
+      return Ok(value.strVal.clone());
+    }
+    if (value.kind === ValueKind.Number && ty.kind === TypeKind.Number) {
+      return Ok(`${value.numVal}`);
+    }
+    if (value.kind === ValueKind.F32 && ty.kind === TypeKind.F32) {
+      return Ok(`${value.f32Val as number}`);
+    }
+    if (value.kind === ValueKind.Integer) {
+      return Ok(intLitToText(value.intVal));
+    }
+    if (value.kind === ValueKind.Boolean) {
+      return Ok(value.boolVal ? "true" : "false");
+    }
+    return Err(stoppedNotBuilt(at, "joining this value to a string"));
+  }
+
+  call(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    fnId: FunctionId,
+    args: Value[],
+    at: Span,
+  ): Result<Value?, Stopped> {
+    const written = tree.fnNode(fnId);
+    if (written.isAsync || names.captures(fnId).length > 0) {
+      return Err(stoppedNotBuilt(at, "a call of this kind"));
+    }
+    if (this.depth >= DEPTH) {
+      return Err(stoppedEndless(at));
+    }
+    const locals = new Map<VariableId, Value>();
+    for (let i: u32 = 0; i < written.params.len; i += 1) {
+      const param = tree.extraParams[(written.params.start + i) as usize].clone();
+      const variable = names.binding(param.pattern);
+      if (variable === null || (i as usize) >= (args.length as usize)) {
+        return Err(stoppedNotBuilt(at, "a call that leaves an argument out"));
+      }
+      locals.set(variable, cloneValue(args[i as usize]));
+    }
+    this.depth += 1;
+    let returned: Value? = null;
+    if (written.bodyKind === FunctionBodyKind.Block) {
+      const ended = this.stmt(tree, names, types, locals, written.bodyId);
+      if (!ended.ok) {
+        this.depth -= 1;
+        return Err(ended.error);
+      }
+      if (ended.value.kind === EndsKind.Return) {
+        returned = ended.value.value;
+      }
+    } else if (written.bodyKind === FunctionBodyKind.Expr) {
+      const val = this.value(tree, names, types, locals, written.bodyId);
+      if (!val.ok) {
+        this.depth -= 1;
+        return Err(val.error);
+      }
+      returned = val.value;
+    } else {
+      this.depth -= 1;
+      return Err(stoppedNotBuilt(at, "a call of this kind"));
+    }
+    this.depth -= 1;
+    return Ok(returned);
+  }
+
+  block(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    start: u32,
+    len: u32,
+  ): Result<Ends, Stopped> {
+    for (let i: u32 = 0; i < len; i += 1) {
+      const ends = try this.stmt(
+        tree,
+        names,
+        types,
+        locals,
+        tree.extraIds[(start + i) as usize],
+      );
+      if (ends.kind !== EndsKind.Normally) {
+        return Ok(ends);
+      }
+    }
+    return Ok(endsSimple(EndsKind.Normally));
+  }
+
+  condition(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    id: ExprId,
+  ): Result<boolean, Stopped> {
+    const val = try this.value(tree, names, types, locals, id);
+    if (val.kind === ValueKind.Boolean) {
+      return Ok(val.boolVal);
+    }
+    return Err(stoppedNotBuilt(tree.exprSpan(id), "this condition"));
+  }
+
+  stmt(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    mut locals: Map<VariableId, Value>,
+    id: StmtId,
+  ): Result<Ends, Stopped> {
+    const span = tree.stmtSpan(id);
+    const _stepped = try this.step(span.clone());
+    const st = tree.stmt(id);
+    switch (st.kind) {
+      case StmtKind.Empty:
+        return Ok(endsSimple(EndsKind.Normally));
+      case StmtKind.Expr: {
+        const _v = try this.expr(tree, names, types, locals, st.a);
+        return Ok(endsSimple(EndsKind.Normally));
+      }
+      case StmtKind.Block:
+        return this.block(tree, names, types, locals, st.a, st.b);
+      case StmtKind.Item: {
+        const item = tree.itemNode(st.a);
+        if (item.kind !== ItemKind.Variable) {
+          return Err(stoppedNotBuilt(span, "a declaration of this kind"));
+        }
+        for (let i: u32 = 0; i < item.b; i += 1) {
+          const decl = tree.extraDeclarators[(item.a + i) as usize].clone();
+          const variable = names.binding(decl.pattern);
+          if (variable === null || decl.init === NO_ID) {
+            return Err(stoppedNotBuilt(span, "a declaration of this kind"));
+          }
+          const val0 = try this.value(tree, names, types, locals, decl.init);
+          const val = try this.converted(
+            types,
+            val0,
+            types.usedAs(decl.init),
+            types.variable(variable),
+            span.clone(),
+          );
+          locals.set(variable, val);
+        }
+        return Ok(endsSimple(EndsKind.Normally));
+      }
+      case StmtKind.If: {
+        const cond = try this.condition(tree, names, types, locals, st.a);
+        if (cond) {
+          return this.stmt(tree, names, types, locals, st.b);
+        }
+        if (st.c !== NO_ID) {
+          return this.stmt(tree, names, types, locals, st.c);
+        }
+        return Ok(endsSimple(EndsKind.Normally));
+      }
+      case StmtKind.While: {
+        while (try this.condition(tree, names, types, locals, st.a)) {
+          const ends = try this.stmt(tree, names, types, locals, st.b);
+          if (ends.kind === EndsKind.Break) {
+            break;
+          }
+          if (ends.kind === EndsKind.Return) {
+            return Ok(ends);
+          }
+        }
+        return Ok(endsSimple(EndsKind.Normally));
+      }
+      case StmtKind.DoWhile: {
+        while (true) {
+          const ends = try this.stmt(tree, names, types, locals, st.a);
+          if (ends.kind === EndsKind.Break) {
+            break;
+          }
+          if (ends.kind === EndsKind.Return) {
+            return Ok(ends);
+          }
+          if (!(try this.condition(tree, names, types, locals, st.b))) {
+            break;
+          }
+        }
+        return Ok(endsSimple(EndsKind.Normally));
+      }
+      case StmtKind.For: {
+        if (st.a !== NO_ID) {
+          const _init = try this.stmt(tree, names, types, locals, st.a);
+        }
+        while (true) {
+          if (st.b !== NO_ID && !(try this.condition(tree, names, types, locals, st.b))) {
+            break;
+          }
+          const ends = try this.stmt(tree, names, types, locals, st.d);
+          if (ends.kind === EndsKind.Break) {
+            break;
+          }
+          if (ends.kind === EndsKind.Return) {
+            return Ok(ends);
+          }
+          if (st.c !== NO_ID) {
+            const _st = try this.expr(tree, names, types, locals, st.c);
+          }
+        }
+        return Ok(endsSimple(EndsKind.Normally));
+      }
+      case StmtKind.ForOf: {
+        if ((st.flags & 2) !== 0) {
+          return Err(stoppedNotBuilt(span, "a statement of this kind"));
+        }
+        const variable = names.binding(st.a);
+        if (variable === null) {
+          return Err(stoppedNotBuilt(span, "a pattern of this kind"));
+        }
+        const iterable = try this.value(tree, names, types, locals, st.b);
+        if (iterable.kind !== ValueKind.Array) {
+          return Err(stoppedNotBuilt(span, "iterating over this value"));
+        }
+        for (let i: usize = 0; i < (iterable.items.length as usize); i += 1) {
+          locals.set(variable, cloneValue(iterable.items[i]));
+          const ends = try this.stmt(tree, names, types, locals, st.c);
+          if (ends.kind === EndsKind.Break) {
+            break;
+          }
+          if (ends.kind === EndsKind.Return) {
+            return Ok(ends);
+          }
+        }
+        return Ok(endsSimple(EndsKind.Normally));
+      }
+      case StmtKind.Switch: {
+        const subjectVal = try this.value(tree, names, types, locals, st.a);
+        let matched: u32? = null;
+        let defaultIdx: u32? = null;
+        for (let idx: u32 = 0; idx < st.c; idx += 1) {
+          const c = tree.extraCases[(st.b + idx) as usize].clone();
+          if (c.test !== NO_ID) {
+            const testVal = try this.value(tree, names, types, locals, c.test);
+            if (valueEquals(subjectVal, testVal)) {
+              matched = idx;
+              break;
+            }
+          } else {
+            defaultIdx = idx;
+          }
+        }
+        const start = matched !== null ? matched : defaultIdx;
+        if (start !== null) {
+          for (let idx = start; idx < st.c; idx += 1) {
+            const c = tree.extraCases[(st.b + idx) as usize].clone();
+            const ends = try this.block(
+              tree,
+              names,
+              types,
+              locals,
+              c.body.start,
+              c.body.len,
+            );
+            if (ends.kind === EndsKind.Break) {
+              break;
+            }
+            if (ends.kind === EndsKind.Return || ends.kind === EndsKind.Continue) {
+              return Ok(ends);
+            }
+          }
+        }
+        return Ok(endsSimple(EndsKind.Normally));
+      }
+      case StmtKind.Return: {
+        if (st.a !== NO_ID) {
+          const val = try this.value(tree, names, types, locals, st.a);
+          return Ok(endsReturn(val));
+        }
+        return Ok(endsReturn(null));
+      }
+      case StmtKind.Break:
+        return Ok(endsSimple(EndsKind.Break));
+      case StmtKind.Continue:
+        return Ok(endsSimple(EndsKind.Continue));
+      default:
+        return Err(stoppedNotBuilt(span, "a statement of this kind"));
+    }
+  }
+}
+
+export function evaluateConstants(
+  tree: Tree,
+  names: Names,
+  types: Types,
+): Result<Constants, Diagnostic[]> {
+  const evaluator = new Evaluator();
+  const diagnostics: Diagnostic[] = [];
+  const ordered = tree.rootInOrder();
+  for (let s: usize = 0; s < (ordered.length as usize); s += 1) {
+    const stmt = tree.stmt(ordered[s]);
+    if (stmt.kind !== StmtKind.Item) {
+      continue;
+    }
+    const item = tree.itemNode(stmt.a);
+    if (item.kind !== ItemKind.Variable || item.flags !== (VariableKind.Const as u8)) {
+      continue;
+    }
+    for (let i: u32 = 0; i < item.b; i += 1) {
+      const decl = tree.extraDeclarators[(item.a + i) as usize].clone();
+      const variable = names.binding(decl.pattern);
+      if (variable === null || decl.init === NO_ID) {
+        continue;
+      }
+      const pat = tree.pattern(decl.pattern);
+      if (pat.kind !== PatternKind.Name) {
+        continue;
+      }
+      const name = tree.extraNames[pat.a as usize].clone();
+      evaluator.steps = 0;
+      const locals = new Map<VariableId, Value>();
+      let worked = evaluator.value(tree, names, types, locals, decl.init);
+      if (worked.ok) {
+        worked = evaluator.converted(
+          types,
+          worked.value,
+          types.usedAs(decl.init),
+          types.variable(variable),
+          tree.exprSpan(decl.init),
+        );
+      }
+      const text = tree.text(name.symbol);
+      if (worked.ok) {
+        evaluator.constants.set(variable, worked.value);
+      } else if (worked.error.kind === StoppedKind.Bug) {
+        const d = new Diagnostic(
+          ErrorName.ConstantFails,
+          `the value of \`${text}\` cannot be worked out: ${worked.error.message}`,
+          worked.error.span,
+          "the program would stop here",
+        );
+        d.addSecondary(name.span, `worked out for \`${text}\``);
+        diagnostics.push(d);
+      } else if (worked.error.kind === StoppedKind.Endless) {
+        const d = new Diagnostic(
+          ErrorName.ConstantFails,
+          `the value of \`${text}\` cannot be worked out: the code does not come to an end`,
+          worked.error.span,
+          "still running here after ten million steps",
+        );
+        d.addSecondary(name.span, `worked out for \`${text}\``);
+        diagnostics.push(d);
+      } else if (types.workedOut.has(variable)) {
+        const d = notBuiltDiagnostic(
+          worked.error.span.clone(),
+          `${worked.error.message} in a value that is worked out while compiling`,
+        );
+        d.addSecondary(name.span, `worked out for \`${text}\``);
+        diagnostics.push(d);
+      }
+    }
+  }
+  if (diagnostics.length === 0) {
+    return Ok(new Constants(evaluator.constants));
+  }
+  return Err(diagnostics);
+}

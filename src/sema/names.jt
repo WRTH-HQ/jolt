@@ -1,0 +1,2688 @@
+import { Diagnostic, Edit, ErrorName } from "../syntax/diagnostic.jt";
+import { ENTRY_MODULE, resolveModuleName } from "../syntax/modules.jt";
+import { Span, makeSpan } from "../syntax/source.jt";
+import {
+  Argument,
+  CatchKind,
+  ClassMemberKind,
+  ExprId,
+  ExprKind,
+  FunctionBodyKind,
+  FunctionId,
+  FunctionKind,
+  ImportNamesKind,
+  ImportNode,
+  ItemKind,
+  ItemNode,
+  NO_ID,
+  Name,
+  PatternId,
+  PatternKind,
+  Property,
+  PropertyKind,
+  PropertyName,
+  PropertyNameKind,
+  Range,
+  StmtId,
+  StmtKind,
+  SymbolId,
+  Tree,
+  TypeId,
+  TypeKind,
+  TypeMemberKind,
+  UnaryOp,
+  VariableKind,
+} from "../syntax/tree.jt";
+
+export type VariableId = u32;
+
+export type Variable = {
+  name: Name;
+  isConst: boolean;
+  isResult: boolean;
+};
+
+export enum Builtin {
+  Wrap,
+  Clamp,
+  Safe,
+  Pointer,
+  Volatile,
+  Atomic,
+  Arena,
+  MemAlloc,
+  MemRealloc,
+  MemFree,
+  Asm,
+  SizeOf,
+  AlignOf,
+}
+
+export function builtinName(b: Builtin): string {
+  switch (b) {
+    case Builtin.Wrap: return "wrap";
+    case Builtin.Clamp: return "clamp";
+    case Builtin.Safe: return "safe";
+    case Builtin.Pointer: return "Pointer";
+    case Builtin.Volatile: return "volatile";
+    case Builtin.Atomic: return "Atomic";
+    case Builtin.Arena: return "Arena";
+    case Builtin.MemAlloc: return "alloc";
+    case Builtin.MemRealloc: return "realloc";
+    case Builtin.MemFree: return "free";
+    case Builtin.Asm: return "asm";
+    case Builtin.SizeOf: return "sizeOf";
+    case Builtin.AlignOf: return "alignOf";
+  }
+}
+
+export enum BuiltinType {
+  Pointer,
+  Atomic,
+  Arena,
+}
+
+export enum Global {
+  Console,
+  Library,
+}
+
+export enum GlobalType {
+  Number,
+  Boolean,
+  String,
+  Void,
+  Never,
+  SizedNumber,
+  Library,
+}
+
+export enum Together {
+  All,
+  AllSettled,
+  Race,
+  Timeout,
+}
+
+export type TasksOfMap = {
+  mapped: ExprId;
+  each: FunctionId;
+  call: ExprId;
+};
+
+export enum DefKind {
+  Variable,
+  Function,
+  Item,
+  Global,
+  Builtin,
+}
+
+export type Definition = {
+  kind: DefKind;
+  id: u32;
+};
+
+export function defVariable(id: VariableId): Definition {
+  return { kind: DefKind.Variable, id };
+}
+
+export function defFunction(id: FunctionId): Definition {
+  return { kind: DefKind.Function, id };
+}
+
+export function defItem(id: StmtId): Definition {
+  return { kind: DefKind.Item, id };
+}
+
+export function defGlobal(g: Global): Definition {
+  return { kind: DefKind.Global, id: g as u32 };
+}
+
+export function defBuiltin(b: Builtin): Definition {
+  return { kind: DefKind.Builtin, id: b as u32 };
+}
+
+export function builtinFromId(id: u32): Builtin {
+  if (id === (Builtin.Wrap as u32)) { return Builtin.Wrap; }
+  if (id === (Builtin.Clamp as u32)) { return Builtin.Clamp; }
+  if (id === (Builtin.Safe as u32)) { return Builtin.Safe; }
+  if (id === (Builtin.Pointer as u32)) { return Builtin.Pointer; }
+  if (id === (Builtin.Volatile as u32)) { return Builtin.Volatile; }
+  if (id === (Builtin.Atomic as u32)) { return Builtin.Atomic; }
+  if (id === (Builtin.Arena as u32)) { return Builtin.Arena; }
+  if (id === (Builtin.MemAlloc as u32)) { return Builtin.MemAlloc; }
+  if (id === (Builtin.MemRealloc as u32)) { return Builtin.MemRealloc; }
+  if (id === (Builtin.MemFree as u32)) { return Builtin.MemFree; }
+  if (id === (Builtin.Asm as u32)) { return Builtin.Asm; }
+  if (id === (Builtin.SizeOf as u32)) { return Builtin.SizeOf; }
+  return Builtin.AlignOf;
+}
+
+export function builtinTypeFromId(id: u32): BuiltinType {
+  if (id === (BuiltinType.Pointer as u32)) { return BuiltinType.Pointer; }
+  if (id === (BuiltinType.Atomic as u32)) { return BuiltinType.Atomic; }
+  return BuiltinType.Arena;
+}
+
+export function globalTypeFromId(id: u32): GlobalType {
+  if (id === (GlobalType.Number as u32)) { return GlobalType.Number; }
+  if (id === (GlobalType.Boolean as u32)) { return GlobalType.Boolean; }
+  if (id === (GlobalType.String as u32)) { return GlobalType.String; }
+  if (id === (GlobalType.Void as u32)) { return GlobalType.Void; }
+  if (id === (GlobalType.Never as u32)) { return GlobalType.Never; }
+  if (id === (GlobalType.SizedNumber as u32)) { return GlobalType.SizedNumber; }
+  return GlobalType.Library;
+}
+
+export enum GenericKind {
+  None,
+  Function,
+  Class,
+  Type,
+}
+
+export enum TypeDefKind {
+  Global,
+  Builtin,
+  Item,
+  Parameter,
+}
+
+export type TypeDefinition = {
+  kind: TypeDefKind;
+  id: u32;
+  genericKind: GenericKind;
+  genericOwner: u32;
+  paramIndex: u32;
+};
+
+export function typeDefGlobal(g: GlobalType): TypeDefinition {
+  return { kind: TypeDefKind.Global, id: g as u32, genericKind: GenericKind.None, genericOwner: 0, paramIndex: 0 };
+}
+
+export function typeDefBuiltin(b: BuiltinType): TypeDefinition {
+  return { kind: TypeDefKind.Builtin, id: b as u32, genericKind: GenericKind.None, genericOwner: 0, paramIndex: 0 };
+}
+
+export function typeDefItem(stmt: StmtId): TypeDefinition {
+  return { kind: TypeDefKind.Item, id: stmt, genericKind: GenericKind.None, genericOwner: 0, paramIndex: 0 };
+}
+
+export function typeDefParam(gKind: GenericKind, owner: u32, index: u32): TypeDefinition {
+  return { kind: TypeDefKind.Parameter, id: 0, genericKind: gKind, genericOwner: owner, paramIndex: index };
+}
+
+type Exported = {
+  hasValue: boolean;
+  value: Definition;
+  hasType: boolean;
+  ty: TypeDefinition;
+};
+
+function emptyExported(): Exported {
+  return {
+    hasValue: false,
+    value: defGlobal(Global.Library),
+    hasType: false,
+    ty: typeDefGlobal(GlobalType.Void),
+  };
+}
+
+export type MethodEntry = {
+  method: FunctionId;
+  classStmt: StmtId;
+  hasStaticName: boolean;
+  staticName: SymbolId;
+};
+
+type NamespaceEntry = {
+  module: string;
+  shown: string;
+};
+
+export type LibraryMemberRef = {
+  object: string;
+  name: Name;
+};
+
+export type WaitedTogether = {
+  together: Together;
+  args: Argument[];
+};
+
+export type ReceiverParam = {
+  index: usize;
+  variable: VariableId;
+};
+
+function globalFromText(text: string): Global? {
+  if (text === "console") { return Global.Console; }
+  if (
+    text === "Array" ||
+    text === "Box" ||
+    text === "Channel" ||
+    text === "Err" ||
+    text === "Map" ||
+    text === "Math" ||
+    text === "Number" ||
+    text === "Ok" ||
+    text === "panic" ||
+    text === "Pool" ||
+    text === "Promise" ||
+    text === "Set" ||
+    text === "Shared" ||
+    text === "String" ||
+    text === "Symbol" ||
+    text === "TaskGroup" ||
+    text === "isolate" ||
+    text === "spawn"
+  ) {
+    return Global.Library;
+  }
+  return null;
+}
+
+function allGlobalNames(): string[] {
+  return [
+    "console", "Array", "Box", "Channel", "Err", "Map", "Math", "Number",
+    "Ok", "panic", "Pool", "Promise", "Set", "Shared", "String", "Symbol",
+    "TaskGroup", "isolate", "spawn",
+  ];
+}
+
+function globalTypeFromText(text: string): GlobalType? {
+  if (text === "boolean") { return GlobalType.Boolean; }
+  if (text === "number" || text === "f64") { return GlobalType.Number; }
+  if (text === "string") { return GlobalType.String; }
+  if (text === "void") { return GlobalType.Void; }
+  if (text === "never") { return GlobalType.Never; }
+  if (
+    text === "f32" || text === "i8" || text === "i16" || text === "i32" ||
+    text === "i64" || text === "isize" || text === "u8" || text === "u16" ||
+    text === "u32" || text === "u64" || text === "usize"
+  ) {
+    return GlobalType.SizedNumber;
+  }
+  if (
+    text === "Array" || text === "Box" || text === "Bytes" || text === "Channel" ||
+    text === "Clone" || text === "Comparable" || text === "Copy" || text === "Equatable" ||
+    text === "Handle" || text === "Hashable" || text === "Map" || text === "Pool" ||
+    text === "Promise" || text === "Ptr" || text === "Result" || text === "Set" ||
+    text === "Shared" || text === "StringPos" || text === "TaskGroup" || text === "CrashError" ||
+    text === "View" || text === "Weak"
+  ) {
+    return GlobalType.Library;
+  }
+  return null;
+}
+
+function allGlobalTypeNames(): string[] {
+  return [
+    "boolean", "f32", "f64", "i16", "i32", "i64", "i8", "isize", "never",
+    "number", "string", "u16", "u32", "u64", "u8", "usize", "void",
+    "Array", "Box", "Bytes", "Channel", "Clone", "Comparable", "Copy",
+    "Equatable", "Handle", "Hashable", "Map", "Pool", "Promise", "Ptr",
+    "Result", "Set", "Shared", "StringPos", "TaskGroup", "CrashError", "View", "Weak",
+  ];
+}
+
+function writtenInPlaceOf(name: string): string? {
+  if (name === "parseInt") {
+    return "`i32.parse(text)` gives an `i32?`, which is `null` where the text is not a whole number: check it, or give a value to use in its place with `??`";
+  }
+  if (name === "process") {
+    return "what the system gives a program comes from `std/os`: `import { args, env, exit } from \"std/os\"`, then `args()` for the arguments, `env(name)` for a variable of the environment and `exit(code)` to end the program";
+  }
+  if (name === "NaN") {
+    return "the value that is no number is `Number.NaN`, and `Number.isNaN(n)` says whether `n` is it";
+  }
+  if (name === "Infinity") {
+    return "the number above every other is `Number.POSITIVE_INFINITY`, and the one below every other is `Number.NEGATIVE_INFINITY`";
+  }
+  if (name === "parseFloat") {
+    return "`number.parse(text)` gives a `number?`, which is `null` where the text is not a number: check it, or give a value to use in its place with `??`";
+  }
+  return null;
+}
+
+function importedInPlaceOf(library: string, name: string): string? {
+  if (library === "std/fs" && name === "readFile") {
+    return "`readText(path)` gives the whole of a file as text, a `Result<string, IoError>`, and waits for it: import `readText`";
+  }
+  if (library === "std/fs" && name === "writeFile") {
+    return "`writeText(path, text)` makes a file hold a text, gives a `Result<void, IoError>`, and waits for it: import `writeText`";
+  }
+  return null;
+}
+
+function builtinExport(module: string, name: string): Exported? {
+  if (module === "std/math") {
+    if (name === "wrap") { return { hasValue: true, value: defBuiltin(Builtin.Wrap), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    if (name === "clamp") { return { hasValue: true, value: defBuiltin(Builtin.Clamp), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    if (name === "safe") { return { hasValue: true, value: defBuiltin(Builtin.Safe), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    return null;
+  }
+  if (module === "std/mem") {
+    if (name === "Pointer") { return { hasValue: true, value: defBuiltin(Builtin.Pointer), hasType: true, ty: typeDefBuiltin(BuiltinType.Pointer) }; }
+    if (name === "volatile") { return { hasValue: true, value: defBuiltin(Builtin.Volatile), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    if (name === "Atomic") { return { hasValue: true, value: defBuiltin(Builtin.Atomic), hasType: true, ty: typeDefBuiltin(BuiltinType.Atomic) }; }
+    if (name === "Arena") { return { hasValue: true, value: defBuiltin(Builtin.Arena), hasType: true, ty: typeDefBuiltin(BuiltinType.Arena) }; }
+    if (name === "alloc") { return { hasValue: true, value: defBuiltin(Builtin.MemAlloc), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    if (name === "realloc") { return { hasValue: true, value: defBuiltin(Builtin.MemRealloc), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    if (name === "free") { return { hasValue: true, value: defBuiltin(Builtin.MemFree), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    if (name === "asm") { return { hasValue: true, value: defBuiltin(Builtin.Asm), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    if (name === "sizeOf") { return { hasValue: true, value: defBuiltin(Builtin.SizeOf), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+    if (name === "alignOf") { return { hasValue: true, value: defBuiltin(Builtin.AlignOf), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+  }
+  return null;
+}
+
+function pairKey(a: u32, b: u32): u64 {
+  return ((a as u64) << 32) | (b as u64);
+}
+
+function exportKey(module: string, sym: SymbolId): string {
+  return `${module}\0${sym}`;
+}
+
+function stripQuotes(s: string): string {
+  let out = s;
+  if (out.startsWith("\"") || out.startsWith("'")) {
+    const a = out.next(out.start);
+    out = out.slice(a, out.end);
+  }
+  if (out.endsWith("\"") || out.endsWith("'")) {
+    const b = out.prev(out.end);
+    out = out.slice(out.start, b);
+  }
+  return out;
+}
+
+export class Names {
+  variables: Variable[];
+  uses: Map<ExprId, Definition>;
+  typeUses: Map<TypeId, TypeDefinition>;
+  arrayLengths: Map<TypeId, VariableId>;
+  bindings: Map<PatternId, VariableId>;
+  nameBindings: Map<u64, VariableId>;
+  results: Map<ExprId, VariableId>;
+  closures: Map<VariableId, FunctionId>;
+  local: FunctionId[];
+  passedTo: Map<FunctionId, ExprId>;
+  returnedBy: Map<FunctionId, FunctionId>;
+  closureNames: Map<FunctionId, VariableId>;
+  methods: MethodEntry[];
+  receivers: Map<FunctionId, VariableId>;
+  arrayMethods: Map<SymbolId, FunctionId>;
+  exports: Map<string, Exported>;
+  namespaces: Map<StmtId, NamespaceEntry>;
+  imported: Set<string>;
+  libraryDeps: Map<string, string[]>;
+  exitFn: FunctionId;
+  lentThroughMap: Set<ExprId>;
+  timeoutFn: FunctionId;
+  jsonParseFn: FunctionId;
+  jsonStringifyFn: FunctionId;
+  jsonWriteValueFn: FunctionId;
+  jsonReadValueFn: FunctionId;
+  jsonErrorStmt: StmtId;
+  jsonValueStmt: StmtId;
+  caught: Map<ExprId, VariableId>;
+  cleanups: Set<FunctionId>;
+  handlers: Set<FunctionId>;
+  insideClass: Map<FunctionId, StmtId>;
+  heldIn: Map<FunctionId, VariableId>;
+  capturesMap: Map<FunctionId, VariableId[]>;
+  captureFns: FunctionId[];
+  capturedAtMap: Map<u64, ExprId>;
+  diagnostics: Diagnostic[];
+
+  constructor() {
+    this.variables = [];
+    this.uses = new Map<ExprId, Definition>();
+    this.typeUses = new Map<TypeId, TypeDefinition>();
+    this.arrayLengths = new Map<TypeId, VariableId>();
+    this.bindings = new Map<PatternId, VariableId>();
+    this.nameBindings = new Map<u64, VariableId>();
+    this.results = new Map<ExprId, VariableId>();
+    this.closures = new Map<VariableId, FunctionId>();
+    this.local = [];
+    this.passedTo = new Map<FunctionId, ExprId>();
+    this.returnedBy = new Map<FunctionId, FunctionId>();
+    this.closureNames = new Map<FunctionId, VariableId>();
+    this.methods = [];
+    this.receivers = new Map<FunctionId, VariableId>();
+    this.arrayMethods = new Map<SymbolId, FunctionId>();
+    this.exports = new Map<string, Exported>();
+    this.namespaces = new Map<StmtId, NamespaceEntry>();
+    this.imported = new Set<string>();
+    this.libraryDeps = new Map<string, string[]>();
+    this.exitFn = NO_ID;
+    this.lentThroughMap = new Set<ExprId>();
+    this.timeoutFn = NO_ID;
+    this.jsonParseFn = NO_ID;
+    this.jsonStringifyFn = NO_ID;
+    this.jsonWriteValueFn = NO_ID;
+    this.jsonReadValueFn = NO_ID;
+    this.jsonErrorStmt = NO_ID;
+    this.jsonValueStmt = NO_ID;
+    this.caught = new Map<ExprId, VariableId>();
+    this.cleanups = new Set<FunctionId>();
+    this.handlers = new Set<FunctionId>();
+    this.insideClass = new Map<FunctionId, StmtId>();
+    this.heldIn = new Map<FunctionId, VariableId>();
+    this.capturesMap = new Map<FunctionId, VariableId[]>();
+    this.captureFns = [];
+    this.capturedAtMap = new Map<u64, ExprId>();
+    this.diagnostics = [];
+  }
+
+  definition(expr: ExprId): Definition? {
+    const d = this.uses.get(expr);
+    return d !== null ? d.clone() : null;
+  }
+
+  typeDefinition(ty: TypeId): TypeDefinition? {
+    const d = this.typeUses.get(ty);
+    return d !== null ? d.clone() : null;
+  }
+
+  binding(pattern: PatternId): VariableId? {
+    return this.bindings.get(pattern);
+  }
+
+  nameBinding(pattern: PatternId, name: Name): VariableId? {
+    return this.nameBindings.get(pairKey(pattern, name.span.start));
+  }
+
+  result(call: ExprId): VariableId? {
+    return this.results.get(call);
+  }
+
+  closure(variable: VariableId): FunctionId? {
+    return this.closures.get(variable);
+  }
+
+  closureCalled(expr: ExprId): FunctionId? {
+    const d = this.definition(expr);
+    if (d !== null && d.kind === DefKind.Variable) {
+      return this.closure(d.id);
+    }
+    return null;
+  }
+
+  variable(id: VariableId): Variable {
+    return this.variables[id as usize].clone();
+  }
+
+  functionName(tree: Tree, fnId: FunctionId): string {
+    const fn = tree.fnNode(fnId);
+    if (fn.hasName) {
+      return `\`${tree.text(fn.name.symbol)}\``;
+    }
+    const cVar = this.closureNames.get(fnId);
+    if (cVar !== null) {
+      return `\`${tree.text(this.variables[cVar as usize].name.symbol)}\``;
+    }
+    const mn = this.methodName(tree, fnId);
+    if (mn !== null) {
+      return mn;
+    }
+    if (this.isHandler(fnId)) {
+      return "the handler of the `catch`";
+    }
+    const taker = this.passedTo.get(fnId);
+    if (taker !== null) {
+      const te = tree.expr(taker);
+      if (te.kind === ExprKind.Name) {
+        return `the function passed to \`${tree.text(te.a)}\``;
+      }
+    }
+    const holder = this.heldIn.get(fnId);
+    if (holder !== null) {
+      return `the function that \`${tree.text(this.variables[holder as usize].name.symbol)}\` holds`;
+    }
+    const by = this.returnedBy.get(fnId);
+    if (by !== null) {
+      const byFn = tree.fnNode(by);
+      if (byFn.hasName) {
+        return `the function that \`${tree.text(byFn.name.symbol)}\` returns`;
+      }
+    }
+    return "the function";
+  }
+
+  methodSpan(tree: Tree, fnId: FunctionId): Span? {
+    const cls = this.classOf(fnId);
+    if (cls === null) { return null; }
+    const st = tree.stmt(cls);
+    if (st.kind !== StmtKind.Item) { return null; }
+    const it = tree.itemNode(st.a);
+    if (it.kind !== ItemKind.Class) { return null; }
+    for (let i: u32 = 0; i < it.f; i += 1) {
+      const m = tree.extraClassMembers[(it.e + i) as usize].clone();
+      if (m.kind === ClassMemberKind.Method && m.a === fnId) {
+        if (m.name.kind === PropertyNameKind.Name) {
+          return m.name.span;
+        }
+        if (m.name.kind === PropertyNameKind.Computed && this.isCleanup(fnId)) {
+          return makeSpan(m.span.start, tree.exprSpan(m.name.id).end + 1);
+        }
+        return makeSpan(m.span.start, m.span.start + 11);
+      }
+    }
+    return null;
+  }
+
+  methodName(tree: Tree, fnId: FunctionId): string? {
+    const cls = this.classOf(fnId);
+    if (cls === null) { return null; }
+    const st = tree.stmt(cls);
+    if (st.kind !== StmtKind.Item) { return null; }
+    const it = tree.itemNode(st.a);
+    if (it.kind !== ItemKind.Class) { return null; }
+    const className = tree.text(it.name.symbol);
+    if (tree.fnNode(fnId).kind === FunctionKind.Constructor) {
+      return `the constructor of \`${className}\``;
+    }
+    if (this.isCleanup(fnId)) {
+      return `the cleanup of \`${className}\``;
+    }
+    for (let i: u32 = 0; i < it.f; i += 1) {
+      const m = tree.extraClassMembers[(it.e + i) as usize].clone();
+      if (m.kind === ClassMemberKind.Method && m.a === fnId && m.name.kind === PropertyNameKind.Name) {
+        return `\`${tree.text(m.name.id)}\``;
+      }
+    }
+    return null;
+  }
+
+  hasName(tree: Tree, fnId: FunctionId): boolean {
+    return tree.fnNode(fnId).hasName || this.closureNames.get(fnId) !== null;
+  }
+
+  classOf(fnId: FunctionId): StmtId? {
+    for (let i: usize = 0; i < (this.methods.length as usize); i += 1) {
+      if (this.methods[i].method === fnId) {
+        return this.methods[i].classStmt;
+      }
+    }
+    return null;
+  }
+
+  staticMethod(cls: StmtId, name: SymbolId): FunctionId? {
+    for (let i: usize = 0; i < (this.methods.length as usize); i += 1) {
+      const m = this.methods[i];
+      if (m.classStmt === cls && m.hasStaticName && m.staticName === name) {
+        return m.method;
+      }
+    }
+    return null;
+  }
+
+  hasReceiver(fnId: FunctionId): boolean {
+    for (let i: usize = 0; i < (this.methods.length as usize); i += 1) {
+      if (this.methods[i].method === fnId && !this.methods[i].hasStaticName) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  classAround(fnId: FunctionId): StmtId? {
+    return this.insideClass.get(fnId);
+  }
+
+  imports(library: string): boolean {
+    return this.imported.has(library);
+  }
+
+  arrayMethod(name: SymbolId): FunctionId? {
+    return this.arrayMethods.get(name);
+  }
+
+  arrayMethodCalled(tree: Tree, name: string): FunctionId? {
+    const sym = tree.symbolIds.get(name);
+    if (sym === null) { return null; }
+    return this.arrayMethods.get(sym);
+  }
+
+  receiver(fnId: FunctionId): VariableId? {
+    return this.receivers.get(fnId);
+  }
+
+  receiverParameter(tree: Tree, fnId: FunctionId): ReceiverParam? {
+    const fn = tree.fnNode(fnId);
+    const r = this.receivers.get(fnId);
+    if (r === null || fn.kind === FunctionKind.Constructor) {
+      return null;
+    }
+    return { index: fn.params.len as usize, variable: r };
+  }
+
+  constructorOf(tree: Tree, cls: StmtId): FunctionId? {
+    for (let i: usize = 0; i < (this.methods.length as usize); i += 1) {
+      const m = this.methods[i];
+      if (m.classStmt === cls && tree.fnNode(m.method).kind === FunctionKind.Constructor) {
+        return m.method;
+      }
+    }
+    return null;
+  }
+
+  functionCalled(expr: ExprId): FunctionId? {
+    const d = this.definition(expr);
+    if (d === null) { return null; }
+    if (d.kind === DefKind.Function) { return d.id; }
+    if (d.kind === DefKind.Variable) { return this.closure(d.id); }
+    return null;
+  }
+
+  functionPassed(tree: Tree, expr: ExprId): FunctionId? {
+    const e = tree.expr(expr);
+    if (e.kind === ExprKind.Function) {
+      return e.a;
+    }
+    return this.functionCalled(expr);
+  }
+
+  caughtVar(catchExpr: ExprId): VariableId? {
+    return this.caught.get(catchExpr);
+  }
+
+  isCleanup(fnId: FunctionId): boolean {
+    return this.cleanups.has(fnId);
+  }
+
+  namesCleanup(tree: Tree, id: ExprId): boolean {
+    const e = tree.expr(id);
+    if (e.kind !== ExprKind.Member) { return false; }
+    const d = this.definition(e.a);
+    if (d === null || d.kind !== DefKind.Global || d.id !== (Global.Library as u32)) {
+      return false;
+    }
+    const obj = tree.expr(e.a);
+    if (obj.kind !== ExprKind.Name || tree.text(obj.a) !== "Symbol") {
+      return false;
+    }
+    return tree.text(tree.extraNames[e.b as usize].symbol) === "dispose";
+  }
+
+  isHandler(fnId: FunctionId): boolean {
+    return this.handlers.has(fnId);
+  }
+
+  libraryCalled(tree: Tree, callee: ExprId): string? {
+    const d = this.definition(callee);
+    if (d === null || d.kind !== DefKind.Global || d.id !== (Global.Library as u32)) {
+      return null;
+    }
+    const e = tree.expr(callee);
+    if (e.kind === ExprKind.Name) {
+      return tree.text(e.a);
+    }
+    return null;
+  }
+
+  libraryMember(tree: Tree, id: ExprId): LibraryMemberRef? {
+    const e = tree.expr(id);
+    if (e.kind !== ExprKind.Member) { return null; }
+    const d = this.definition(e.a);
+    if (d === null || d.kind !== DefKind.Global || d.id !== (Global.Library as u32)) {
+      return null;
+    }
+    const obj = tree.expr(e.a);
+    if (obj.kind !== ExprKind.Name) { return null; }
+    return { object: tree.text(obj.a), name: tree.extraNames[e.b as usize].clone() };
+  }
+
+  exitsProgram(callee: ExprId): boolean {
+    if (this.exitFn === NO_ID) { return false; }
+    const f = this.functionCalled(callee);
+    return f !== null && f === this.exitFn;
+  }
+
+  isPanic(tree: Tree, id: ExprId): boolean {
+    const e = tree.expr(id);
+    if (e.kind !== ExprKind.Call) { return false; }
+    const lib = this.libraryCalled(tree, e.a);
+    return lib !== null && lib === "panic";
+  }
+
+  stopsProgram(tree: Tree, id: ExprId): boolean {
+    const e = tree.expr(id);
+    if (e.kind !== ExprKind.Call) { return false; }
+    return this.exitsProgram(e.a) || this.isPanic(tree, id);
+  }
+
+  isSpawn(tree: Tree, callee: ExprId): boolean {
+    const lib = this.libraryCalled(tree, callee);
+    return lib !== null && lib === "spawn";
+  }
+
+  isIsolate(tree: Tree, callee: ExprId): boolean {
+    const lib = this.libraryCalled(tree, callee);
+    return lib !== null && lib === "isolate";
+  }
+
+  waitsTogether(tree: Tree, callee: ExprId): Together? {
+    const lm = this.libraryMember(tree, callee);
+    if (lm === null || lm.object !== "Promise") { return null; }
+    const m = tree.text(lm.name.symbol);
+    if (m === "all") { return Together.All; }
+    if (m === "allSettled") { return Together.AllSettled; }
+    if (m === "race") { return Together.Race; }
+    return null;
+  }
+
+  waitedTogether(tree: Tree, callee: ExprId, argsRange: Range): WaitedTogether? {
+    if (argsRange.len === 2 && this.isTimeout(callee)) {
+      const task = tree.extraArgs[(argsRange.start + 1) as usize].clone();
+      return { together: Together.Timeout, args: [task] };
+    }
+    const tog = this.waitsTogether(tree, callee);
+    if (tog === null || argsRange.len !== 1) { return null; }
+    const first = tree.extraArgs[argsRange.start as usize].clone();
+    if (first.spread) { return null; }
+    const arr = tree.expr(first.value);
+    if (arr.kind !== ExprKind.Array) { return null; }
+    const out: Argument[] = [];
+    for (let i: u32 = 0; i < arr.b; i += 1) {
+      out.push(tree.extraArgs[(arr.a + i) as usize].clone());
+    }
+    return { together: tog, args: out };
+  }
+
+  tasksOfMap(tree: Tree, operand: ExprId): TasksOfMap? {
+    const op = tree.expr(operand);
+    if (op.kind !== ExprKind.Call) { return null; }
+    if (this.waitsTogether(tree, op.a) === null) { return null; }
+    if (op.e !== 1) { return null; }
+    const arrArg = tree.extraArgs[op.d as usize].clone();
+    if (arrArg.spread) { return null; }
+    const mapCall = tree.expr(arrArg.value);
+    if (mapCall.kind !== ExprKind.Call || mapCall.e !== 1) { return null; }
+    const mapCallee = tree.expr(mapCall.a);
+    if (mapCallee.kind !== ExprKind.Member) { return null; }
+    if (tree.text(tree.extraNames[mapCallee.b as usize].symbol) !== "map") { return null; }
+    const eachArg = tree.extraArgs[mapCall.d as usize].clone();
+    const eachExpr = tree.expr(eachArg.value);
+    if (eachExpr.kind !== ExprKind.Function) { return null; }
+    const eachFn = tree.fnNode(eachExpr.a);
+    if (eachFn.isAsync || eachFn.bodyKind !== FunctionBodyKind.Expr) { return null; }
+    const innerCall = tree.expr(eachFn.bodyId);
+    if (innerCall.kind !== ExprKind.Call) { return null; }
+    if (this.isSpawn(tree, innerCall.a)) { return null; }
+    return { mapped: mapCallee.a, each: eachExpr.a, call: eachFn.bodyId };
+  }
+
+  lendsThroughMap(call: ExprId): boolean {
+    return this.lentThroughMap.has(call);
+  }
+
+  isTimeout(callee: ExprId): boolean {
+    if (this.timeoutFn === NO_ID) { return false; }
+    const f = this.functionCalled(callee);
+    return f !== null && f === this.timeoutFn;
+  }
+
+  isJsonParse(callee: ExprId): boolean {
+    if (this.jsonParseFn === NO_ID) { return false; }
+    const f = this.functionCalled(callee);
+    return f !== null && f === this.jsonParseFn;
+  }
+
+  isJsonStringify(callee: ExprId): boolean {
+    if (this.jsonStringifyFn === NO_ID) { return false; }
+    const f = this.functionCalled(callee);
+    return f !== null && f === this.jsonStringifyFn;
+  }
+
+  spawned(tree: Tree, callee: ExprId, argsRange: Range): FunctionId? {
+    if (argsRange.len !== 1 || !this.isSpawn(tree, callee)) { return null; }
+    const arg = tree.extraArgs[argsRange.start as usize].clone();
+    return this.functionPassed(tree, arg.value);
+  }
+
+  localFunctions(): FunctionId[] {
+    const out = this.local.clone();
+    out.sort((a: FunctionId, b: FunctionId): number => (a < b ? -1 : a > b ? 1 : 0));
+    return out;
+  }
+
+  isLocal(fnId: FunctionId): boolean {
+    for (let i: usize = 0; i < (this.local.length as usize); i += 1) {
+      if (this.local[i] === fnId) { return true; }
+    }
+    return false;
+  }
+
+  captures(fnId: FunctionId): VariableId[] {
+    const c = this.capturesMap.get(fnId);
+    return c !== null ? c.clone() : [];
+  }
+
+  capturedAt(fnId: FunctionId, variable: VariableId): ExprId? {
+    return this.capturedAtMap.get(pairKey(fnId, variable));
+  }
+
+  namespaceModule(stmt: StmtId): string? {
+    const ns = this.namespaces.get(stmt);
+    return ns !== null ? ns.module.clone() : null;
+  }
+
+  namespaceShown(stmt: StmtId): string? {
+    const ns = this.namespaces.get(stmt);
+    return ns !== null ? ns.shown.clone() : null;
+  }
+
+  isNamespaceExpr(expr: ExprId): boolean {
+    const d = this.definition(expr);
+    return d !== null && d.kind === DefKind.Item && this.namespaces.get(d.id) !== null;
+  }
+
+  arrayLength(ty: TypeId): VariableId? {
+    return this.arrayLengths.get(ty);
+  }
+
+  addVariable(v: Variable): VariableId {
+    const id = this.variables.length as VariableId;
+    this.variables.push(v);
+    return id;
+  }
+
+  nameResult(call: ExprId, fnName: Name): void {
+    const v = this.addVariable({ name: fnName, isConst: true, isResult: true });
+    this.results.set(call, v);
+  }
+
+  exportEntry(module: string, name: SymbolId, exp: Exported): void {
+    this.exports.set(exportKey(module, name), exp);
+  }
+
+  exported(tree: Tree, module: string, name: SymbolId): Exported? {
+    const found = this.exports.get(exportKey(module, name));
+    if (found !== null) {
+      return found.clone();
+    }
+    return builtinExport(module, tree.text(name));
+  }
+
+  markImported(library: string): void {
+    if (this.imported.has(library)) {
+      return;
+    }
+    this.imported.add(library.clone());
+    const deps = this.libraryDeps.get(library);
+    if (deps !== null) {
+      const list = deps.clone();
+      for (let i: usize = 0; i < (list.length as usize); i += 1) {
+        this.markImported(list[i].clone());
+      }
+    }
+  }
+
+  importFromLibrary(owner: string, dep: string): void {
+    const existing = this.libraryDeps.get(owner);
+    if (existing !== null) {
+      const list = existing.clone();
+      list.push(dep.clone());
+      this.libraryDeps.set(owner.clone(), list);
+    } else {
+      this.libraryDeps.set(owner.clone(), [dep.clone()]);
+    }
+    if (this.imported.has(owner)) {
+      this.markImported(dep);
+    }
+  }
+
+  capture(fnId: FunctionId, variable: VariableId, at: ExprId): void {
+    const existing = this.capturesMap.get(fnId);
+    if (existing !== null) {
+      for (let i: usize = 0; i < (existing.length as usize); i += 1) {
+        if (existing[i] === variable) { return; }
+      }
+      const list = existing.clone();
+      list.push(variable);
+      this.capturesMap.set(fnId, list);
+    } else {
+      this.captureFns.push(fnId);
+      this.capturesMap.set(fnId, [variable]);
+    }
+    this.capturedAtMap.set(pairKey(fnId, variable), at);
+  }
+
+  useThroughClosures(): void {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let fi: usize = 0; fi < (this.captureFns.length as usize); fi += 1) {
+        const fnId = this.captureFns[fi];
+        const curOpt = this.capturesMap.get(fnId);
+        if (curOpt === null) { continue; }
+        const cur = curOpt.clone();
+        const usedVars: VariableId[] = [];
+        const usedAts: ExprId[] = [];
+        for (let vi: usize = 0; vi < (cur.length as usize); vi += 1) {
+          const v = cur[vi];
+          const at = this.capturedAtMap.get(pairKey(fnId, v)) ?? 0;
+          const cl = this.closure(v);
+          if (cl !== null) {
+            if (cl === fnId) {
+              changed = true;
+            } else {
+              const through = this.captures(cl);
+              for (let ti: usize = 0; ti < (through.length as usize); ti += 1) {
+                usedVars.push(through[ti]);
+                usedAts.push(at);
+              }
+              changed = true;
+            }
+          } else {
+            usedVars.push(v);
+            usedAts.push(at);
+          }
+        }
+        const nextCaps: VariableId[] = [];
+        for (let ui: usize = 0; ui < (usedVars.length as usize); ui += 1) {
+          const v = usedVars[ui];
+          let present = false;
+          for (let ni: usize = 0; ni < (nextCaps.length as usize); ni += 1) {
+            if (nextCaps[ni] === v) { present = true; break; }
+          }
+          if (!present) {
+            nextCaps.push(v);
+            const k = pairKey(fnId, v);
+            if (this.capturedAtMap.get(k) === null) {
+              this.capturedAtMap.set(k, usedAts[ui]);
+            }
+          }
+        }
+        this.capturesMap.set(fnId, nextCaps);
+      }
+    }
+  }
+}
+
+type ScopeValue = {
+  definition: Definition;
+  span: Span;
+  declared: boolean;
+};
+
+type ScopeTypeEntry = {
+  definition: TypeDefinition;
+  span: Span;
+};
+
+class Scope {
+  values: Map<SymbolId, ScopeValue>;
+  valueKeys: SymbolId[];
+  types: Map<SymbolId, ScopeTypeEntry>;
+  typeKeys: SymbolId[];
+  startsFunction: boolean;
+
+  constructor(startsFunction: boolean) {
+    this.values = new Map<SymbolId, ScopeValue>();
+    this.valueKeys = [];
+    this.types = new Map<SymbolId, ScopeTypeEntry>();
+    this.typeKeys = [];
+    this.startsFunction = startsFunction;
+  }
+}
+
+enum FoundKind {
+  Value,
+  NotYetDeclared,
+  Nothing,
+}
+
+type FoundResult = {
+  kind: FoundKind;
+  definition: Definition;
+  span: Span;
+};
+
+class Scopes {
+  stack: Scope[];
+
+  constructor() {
+    this.stack = [];
+  }
+
+  push(): void {
+    this.stack.push(new Scope(false));
+  }
+
+  pushFunction(): void {
+    this.stack.push(new Scope(true));
+  }
+
+  pop(): void {
+    this.stack.pop();
+  }
+
+  declare(name: Name, definition: Definition, declared: boolean): Span? {
+    const idx = (this.stack.length as usize) - 1;
+    const existing = this.stack[idx].values.get(name.symbol);
+    if (existing !== null) {
+      return existing.span.clone();
+    }
+    this.stack[idx].values.set(name.symbol, {
+      definition,
+      span: name.span.clone(),
+      declared,
+    });
+    this.stack[idx].valueKeys.push(name.symbol);
+    return null;
+  }
+
+  declareType(name: Name, definition: TypeDefinition): Span? {
+    const idx = (this.stack.length as usize) - 1;
+    const existing = this.stack[idx].types.get(name.symbol);
+    if (existing !== null) {
+      return existing.span.clone();
+    }
+    this.stack[idx].types.set(name.symbol, { definition, span: name.span.clone() });
+    this.stack[idx].typeKeys.push(name.symbol);
+    return null;
+  }
+
+  markDeclared(sym: SymbolId): void {
+    const idx = (this.stack.length as usize) - 1;
+    const existing = this.stack[idx].values.get(sym);
+    if (existing !== null) {
+      const def = existing.definition.clone();
+      const sp = existing.span.clone();
+      this.stack[idx].values.set(sym, {
+        definition: def,
+        span: sp,
+        declared: true,
+      });
+    }
+  }
+
+  declaredValue(sym: SymbolId): Definition? {
+    let i = this.stack.length as usize;
+    while (i > 0) {
+      i -= 1;
+      const v = this.stack[i].values.get(sym);
+      if (v !== null) {
+        return v.definition.clone();
+      }
+    }
+    return null;
+  }
+
+  value(sym: SymbolId): FoundResult {
+    let leftFn = false;
+    let i = this.stack.length as usize;
+    while (i > 0) {
+      i -= 1;
+      const v = this.stack[i].values.get(sym);
+      if (v !== null) {
+        const isModule = i === 0;
+        if (v.declared || (leftFn && isModule)) {
+          return { kind: FoundKind.Value, definition: v.definition.clone(), span: v.span.clone() };
+        }
+        return { kind: FoundKind.NotYetDeclared, definition: v.definition.clone(), span: v.span.clone() };
+      }
+      if (this.stack[i].startsFunction) {
+        leftFn = true;
+      }
+    }
+    return { kind: FoundKind.Nothing, definition: defGlobal(Global.Library), span: makeSpan(0, 0) };
+  }
+
+  functionsReachingFor(sym: SymbolId): usize {
+    let fns: usize = 0;
+    let i = this.stack.length as usize;
+    while (i > 0) {
+      i -= 1;
+      if (this.stack[i].values.get(sym) !== null) {
+        return i === 0 ? 0 : fns;
+      }
+      if (this.stack[i].startsFunction) {
+        fns += 1;
+      }
+    }
+    return 0;
+  }
+
+  ty(sym: SymbolId): TypeDefinition? {
+    let i = this.stack.length as usize;
+    while (i > 0) {
+      i -= 1;
+      const t = this.stack[i].types.get(sym);
+      if (t !== null) {
+        return t.definition.clone();
+      }
+    }
+    return null;
+  }
+
+  valueSymbols(): SymbolId[] {
+    const out: SymbolId[] = [];
+    for (let i: usize = 0; i < (this.stack.length as usize); i += 1) {
+      const ks = this.stack[i].valueKeys;
+      for (let j: usize = 0; j < (ks.length as usize); j += 1) {
+        out.push(ks[j]);
+      }
+    }
+    return out;
+  }
+
+  typeSymbols(): SymbolId[] {
+    const out: SymbolId[] = [];
+    for (let i: usize = 0; i < (this.stack.length as usize); i += 1) {
+      const ks = this.stack[i].typeKeys;
+      for (let j: usize = 0; j < (ks.length as usize); j += 1) {
+        out.push(ks[j]);
+      }
+    }
+    return out;
+  }
+}
+
+type ModuleSourceInfo = {
+  library: string?;
+  module: string?;
+  sourceText: string;
+};
+
+class Resolver {
+  tree: Tree;
+  scopes: Scopes;
+  names: Names;
+  atTopLevel: boolean;
+  functions: FunctionId[];
+
+  constructor(tree: Tree) {
+    this.tree = tree;
+    this.scopes = new Scopes();
+    this.names = new Names();
+    this.atTopLevel = false;
+    this.functions = [];
+  }
+
+  run(): void {
+    const libCount = this.tree.libraries.length as usize;
+    for (let li: usize = 0; li < libCount; li += 1) {
+      const libName = this.tree.libraries[li].name.clone();
+      const stmts: StmtId[] = [];
+      for (let i: usize = 0; i < (this.tree.root.length as usize); i += 1) {
+        const s = this.tree.root[i];
+        const m = this.tree.libraryAt(this.tree.stmtSpan(s).start);
+        if (m !== null && m === libName) {
+          stmts.push(s);
+        }
+      }
+      this.scopes.push();
+      this.declareAhead(stmts.clone());
+      for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
+        this.exportStmt(libName.clone(), stmts[i]);
+        this.atTopLevel = true;
+        this.stmt(stmts[i]);
+      }
+      this.scopes.pop();
+    }
+
+    const fileCount = this.tree.files.length as usize;
+    for (let fi: usize = 0; fi < fileCount; fi += 1) {
+      const fileName = this.tree.files[fi].name.clone();
+      const stmts: StmtId[] = [];
+      for (let i: usize = 0; i < (this.tree.root.length as usize); i += 1) {
+        const s = this.tree.root[i];
+        const f = this.tree.fileAt(this.tree.stmtSpan(s).start);
+        if (f !== null && f === fileName) {
+          stmts.push(s);
+        }
+      }
+      this.scopes.push();
+      this.declareAhead(stmts.clone());
+      for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
+        this.exportStmt(fileName.clone(), stmts[i]);
+        this.checkTopLevel(stmts[i]);
+        this.atTopLevel = true;
+        this.stmt(stmts[i]);
+      }
+      this.scopes.pop();
+    }
+
+    const own: StmtId[] = [];
+    for (let i: usize = 0; i < (this.tree.root.length as usize); i += 1) {
+      const s = this.tree.root[i];
+      const off = this.tree.stmtSpan(s).start;
+      if (this.tree.libraryAt(off) === null && this.tree.fileAt(off) === null) {
+        own.push(s);
+      }
+    }
+    this.scopes.push();
+    this.declareAhead(own.clone());
+    for (let i: usize = 0; i < (own.length as usize); i += 1) {
+      this.checkTopLevel(own[i]);
+      this.atTopLevel = true;
+      this.stmt(own[i]);
+    }
+    this.scopes.pop();
+  }
+
+  moduleSource(stmt: StmtId, sourceSym: SymbolId): ModuleSourceInfo {
+    const sourceText = stripQuotes(this.tree.text(sourceSym));
+    let library: string? = null;
+    for (let i: usize = 0; i < (this.tree.libraries.length as usize); i += 1) {
+      if (this.tree.libraries[i].name === sourceText) {
+        library = this.tree.libraries[i].name.clone();
+        break;
+      }
+    }
+    const importerOpt = this.tree.fileAt(this.tree.stmtSpan(stmt).start);
+    const importer = importerOpt !== null ? importerOpt : ENTRY_MODULE;
+    const resolved = resolveModuleName(importer, sourceText.clone());
+    let fileMod: string? = null;
+    if (resolved !== null) {
+      for (let i: usize = 0; i < (this.tree.files.length as usize); i += 1) {
+        if (this.tree.files[i].name === resolved) {
+          fileMod = resolved.clone();
+          break;
+        }
+      }
+    }
+    let module: string? = null;
+    if (library !== null) {
+      module = library.clone();
+    } else if (fileMod !== null) {
+      module = fileMod.clone();
+    }
+    return { library, module, sourceText };
+  }
+
+  recordImport(stmt: StmtId, library: string): void {
+    const owner = this.tree.libraryAt(this.tree.stmtSpan(stmt).start);
+    if (owner !== null) {
+      this.names.importFromLibrary(owner, library);
+    } else {
+      this.names.markImported(library);
+    }
+  }
+
+  exportStmt(library: string, stmtId: StmtId): void {
+    const st = this.tree.stmt(stmtId);
+    if (st.kind === StmtKind.ExportList) {
+      if (st.c !== NO_ID) {
+        const ms = this.moduleSource(stmtId, st.c);
+        if (ms.module === null) { return; }
+        if (ms.library !== null) {
+          this.recordImport(stmtId, ms.library.clone());
+        }
+        const shown = ms.library !== null ? ms.library.clone() : ms.sourceText.clone();
+        for (let i: u32 = 0; i < st.b; i += 1) {
+          const ex = this.tree.extraImportNames[(st.a + i) as usize].clone();
+          const expName = ex.hasAlias ? ex.alias.clone() : ex.name.clone();
+          const found = this.names.exported(this.tree, ms.module.clone(), ex.name.symbol);
+          if (found !== null) {
+            this.names.exportEntry(library.clone(), expName.symbol, found);
+          } else {
+            const text = this.tree.text(ex.name.symbol);
+            this.names.diagnostics.push(
+              new Diagnostic(
+                ErrorName.UnknownName,
+                `\`${shown}\` has no \`${text}\``,
+                ex.name.span,
+                `not exported by \`${shown}\``,
+              ),
+            );
+          }
+        }
+      } else {
+        for (let i: u32 = 0; i < st.b; i += 1) {
+          const ex = this.tree.extraImportNames[(st.a + i) as usize].clone();
+          const v = this.scopes.declaredValue(ex.name.symbol);
+          const t = this.scopes.ty(ex.name.symbol);
+          if (v !== null || t !== null) {
+            const expName = ex.hasAlias ? ex.alias.clone() : ex.name.clone();
+            const entry = emptyExported();
+            if (v !== null) { entry.hasValue = true; entry.value = v; }
+            if (t !== null) { entry.hasType = true; entry.ty = t; }
+            this.names.exportEntry(library.clone(), expName.symbol, entry);
+          }
+        }
+      }
+      return;
+    }
+    if (st.kind !== StmtKind.Item) { return; }
+    const it = this.tree.itemNode(st.a);
+    if (library === "std/json" && it.kind === ItemKind.Function) {
+      const fn = this.tree.fnNode(it.a);
+      if (fn.hasName) {
+        const t = this.tree.text(fn.name.symbol);
+        if (t === "writeJsonValue") { this.names.jsonWriteValueFn = it.a; }
+        else if (t === "readJsonValue") { this.names.jsonReadValueFn = it.a; }
+      }
+    }
+    if (!it.exported) { return; }
+    if (it.kind === ItemKind.Function) {
+      const fn = this.tree.fnNode(it.a);
+      if (!fn.hasName) { return; }
+      const t = this.tree.text(fn.name.symbol);
+      if (library === "std/os" && t === "exit") { this.names.exitFn = it.a; }
+      if (library === "std/time" && t === "timeout") { this.names.timeoutFn = it.a; }
+      if (library === "std/json") {
+        if (t === "parse") { this.names.jsonParseFn = it.a; }
+        else if (t === "stringify") { this.names.jsonStringifyFn = it.a; }
+      }
+      const entry = emptyExported();
+      entry.hasValue = true;
+      entry.value = defFunction(it.a);
+      this.names.exportEntry(library, fn.name.symbol, entry);
+      return;
+    }
+    if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum) {
+      if (library === "std/json") {
+        const t = this.tree.text(it.name.symbol);
+        if (t === "JsonError") { this.names.jsonErrorStmt = stmtId; }
+        else if (t === "JsonValue") { this.names.jsonValueStmt = stmtId; }
+      }
+      const entry = emptyExported();
+      entry.hasValue = true;
+      entry.value = defItem(stmtId);
+      entry.hasType = true;
+      entry.ty = typeDefItem(stmtId);
+      this.names.exportEntry(library, it.name.symbol, entry);
+      return;
+    }
+    if (it.kind === ItemKind.Interface || it.kind === ItemKind.TypeAlias) {
+      const entry = emptyExported();
+      entry.hasType = true;
+      entry.ty = typeDefItem(stmtId);
+      this.names.exportEntry(library, it.name.symbol, entry);
+      return;
+    }
+    if (it.kind === ItemKind.Variable) {
+      for (let i: u32 = 0; i < it.b; i += 1) {
+        const d = this.tree.extraDeclarators[(it.a + i) as usize].clone();
+        const pat = this.tree.pattern(d.pattern);
+        if (pat.kind === PatternKind.Name) {
+          const n = this.tree.extraNames[pat.a as usize].clone();
+          const v = this.names.binding(d.pattern);
+          if (v !== null) {
+            const entry = emptyExported();
+            entry.hasValue = true;
+            entry.value = defVariable(v);
+            this.names.exportEntry(library.clone(), n.symbol, entry);
+          }
+        }
+      }
+    }
+  }
+
+  checkTopLevel(stmtId: StmtId): void {
+    const span = this.tree.stmtSpan(stmtId);
+    const st = this.tree.stmt(stmtId);
+    if (st.kind === StmtKind.Item) {
+      const it = this.tree.itemNode(st.a);
+      if (it.kind === ItemKind.Variable && it.flags === (VariableKind.Let as u8)) {
+        const d = new Diagnostic(
+          ErrorName.ModuleLevelLet,
+          "a module cannot hold a `let`",
+          span,
+          "every part of the program could change this at any time",
+        );
+        d.setHelp("use `const` for a value known when compiling, or make the value in a function and pass it to what needs it");
+        this.names.diagnostics.push(d);
+      }
+      return;
+    }
+    if (
+      st.kind === StmtKind.Error ||
+      st.kind === StmtKind.Empty ||
+      st.kind === StmtKind.Import ||
+      st.kind === StmtKind.ExportList
+    ) {
+      return;
+    }
+    const d = new Diagnostic(
+      ErrorName.TopLevelStatement,
+      "the top of a module holds only declarations",
+      span,
+      "nothing runs when a module is loaded, so this would never run",
+    );
+    d.setHelp("move it into a function, such as `main`");
+    this.names.diagnostics.push(d);
+  }
+
+  exportInsideBlock(stmtId: StmtId): void {
+    const start = this.tree.stmtSpan(stmtId).start;
+    const d = new Diagnostic(
+      ErrorName.ExportInsideBlock,
+      "only a declaration at the top of a module is exported",
+      makeSpan(start, start + 6),
+      "this declaration is inside a block",
+    );
+    d.setHelp("remove `export`, or move the declaration to the top of the file");
+    this.names.diagnostics.push(d);
+  }
+
+  declareAhead(stmts: StmtId[]): void {
+    for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
+      const id = stmts[i];
+      const st = this.tree.stmt(id);
+      if (st.kind === StmtKind.Item) {
+        this.declareItem(id, this.tree.itemNode(st.a));
+      } else if (st.kind === StmtKind.Import) {
+        this.declareImport(id, this.tree.importNode(st.a));
+      }
+    }
+  }
+
+  declareItem(stmtId: StmtId, it: ItemNode): void {
+    if (it.kind === ItemKind.Variable) {
+      const isConst = it.flags === (VariableKind.Const as u8);
+      for (let i: u32 = 0; i < it.b; i += 1) {
+        const d = this.tree.extraDeclarators[(it.a + i) as usize].clone();
+        this.declarePattern(d.pattern, isConst, false);
+      }
+      return;
+    }
+    if (it.kind === ItemKind.Function) {
+      const fn = this.tree.fnNode(it.a);
+      if (this.tree.isLibrary(it.a) && fn.hasReceiver) {
+        if (fn.hasName) {
+          this.names.arrayMethods.set(fn.name.symbol, it.a);
+        }
+        return;
+      }
+      if (fn.hasName) {
+        const isClosure = this.functions.length > 0;
+        this.declare(fn.name.clone(), defFunction(it.a), !isClosure);
+      }
+      return;
+    }
+    if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum) {
+      this.declare(it.name.clone(), defItem(stmtId), true);
+      this.declareType(it.name.clone(), typeDefItem(stmtId));
+      if (it.kind === ItemKind.Class) {
+        for (let i: u32 = 0; i < it.f; i += 1) {
+          const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
+          if (
+            m.kind === ClassMemberKind.Method &&
+            m.modifiers.isStatic &&
+            m.name.kind === PropertyNameKind.Name
+          ) {
+            this.names.methods.push({
+              method: m.a,
+              classStmt: stmtId,
+              hasStaticName: true,
+              staticName: m.name.id,
+            });
+          }
+        }
+      }
+      return;
+    }
+    if (it.kind === ItemKind.Interface || it.kind === ItemKind.TypeAlias) {
+      this.declareType(it.name.clone(), typeDefItem(stmtId));
+    }
+  }
+
+  declareImport(stmtId: StmtId, imp: ImportNode): void {
+    const ms = this.moduleSource(stmtId, imp.source);
+    if (ms.module !== null && imp.namesKind === ImportNamesKind.Namespace) {
+      if (ms.library !== null) {
+        this.recordImport(stmtId, ms.library.clone());
+      }
+      const shown = ms.library !== null ? ms.library.clone() : ms.sourceText.clone();
+      this.names.namespaces.set(stmtId, { module: ms.module.clone(), shown });
+      this.declare(imp.singleName.clone(), defItem(stmtId), true);
+      this.declareType(imp.singleName.clone(), typeDefItem(stmtId));
+      return;
+    }
+    if (ms.module !== null && imp.namesKind === ImportNamesKind.Named) {
+      if (ms.library !== null) {
+        this.recordImport(stmtId, ms.library.clone());
+      }
+      const libLabel = ms.library !== null ? ms.library.clone() : ms.sourceText.clone();
+      for (let i: u32 = 0; i < imp.namesRange.len; i += 1) {
+        const entry = this.tree.extraImportNames[(imp.namesRange.start + i) as usize].clone();
+        const named = entry.hasAlias ? entry.alias.clone() : entry.name.clone();
+        const found = this.names.exported(this.tree, ms.module.clone(), entry.name.symbol);
+        if (found !== null) {
+          if (found.hasValue) {
+            this.declare(named.clone(), found.value.clone(), true);
+          }
+          if (found.hasType) {
+            this.declareType(named.clone(), found.ty.clone());
+          }
+        } else {
+          const text = this.tree.text(entry.name.symbol);
+          const d = new Diagnostic(
+            ErrorName.UnknownName,
+            `\`${libLabel}\` has no \`${text}\``,
+            entry.name.span.clone(),
+            `not exported by \`${libLabel}\``,
+          );
+          const help = importedInPlaceOf(libLabel.clone(), text);
+          if (help !== null) {
+            d.setHelp(help);
+          }
+          this.names.diagnostics.push(d);
+          this.declare(named.clone(), defItem(stmtId), true);
+          this.declareType(named, typeDefItem(stmtId));
+        }
+      }
+      return;
+    }
+    if (imp.namesKind === ImportNamesKind.Named) {
+      for (let i: u32 = 0; i < imp.namesRange.len; i += 1) {
+        const entry = this.tree.extraImportNames[(imp.namesRange.start + i) as usize].clone();
+        const named = entry.hasAlias ? entry.alias.clone() : entry.name.clone();
+        this.declare(named.clone(), defItem(stmtId), true);
+        this.declareType(named, typeDefItem(stmtId));
+      }
+    } else {
+      this.declare(imp.singleName.clone(), defItem(stmtId), true);
+      this.declareType(imp.singleName.clone(), typeDefItem(stmtId));
+    }
+  }
+
+  declare(name: Name, definition: Definition, declared: boolean): void {
+    const earlier = this.scopes.declare(name.clone(), definition, declared);
+    if (earlier !== null) {
+      this.duplicate(name, earlier);
+    }
+  }
+
+  declareType(name: Name, definition: TypeDefinition): void {
+    const text = this.tree.text(name.symbol);
+    const g = globalTypeFromText(text.clone());
+    if (g !== null && g !== GlobalType.Library) {
+      this.names.diagnostics.push(
+        new Diagnostic(
+          ErrorName.BuiltInTypeName,
+          `\`${text}\` is a type of the language, and a declaration cannot take its name`,
+          name.span,
+          "this name is taken",
+        ),
+      );
+      return;
+    }
+    const earlier = this.scopes.declareType(name.clone(), definition);
+    if (earlier !== null) {
+      this.duplicate(name, earlier);
+    }
+  }
+
+  duplicate(name: Name, earlier: Span): void {
+    const count = this.names.diagnostics.length as usize;
+    if (count > 0) {
+      const lastSpan = this.names.diagnostics[count - 1].primary.span.clone();
+      if (
+        this.names.diagnostics[count - 1].name === ErrorName.DuplicateName &&
+        lastSpan.start === name.span.start &&
+        lastSpan.end === name.span.end
+      ) {
+        return;
+      }
+    }
+    const text = this.tree.text(name.symbol);
+    const d = new Diagnostic(
+      ErrorName.DuplicateName,
+      `\`${text}\` is declared twice in the same scope`,
+      name.span,
+      "the second declaration",
+    );
+    d.addSecondary(earlier, "the first declaration");
+    this.names.diagnostics.push(d);
+  }
+
+  declareVariable(name: Name, isConst: boolean, declared: boolean): void {
+    const v = this.names.addVariable({ name: name.clone(), isConst, isResult: false });
+    this.declare(name, defVariable(v), declared);
+  }
+
+  declarePatternName(patId: PatternId, name: Name, isConst: boolean, declared: boolean): void {
+    const v = this.names.addVariable({ name: name.clone(), isConst, isResult: false });
+    this.names.nameBindings.set(pairKey(patId, name.span.start), v);
+    this.declare(name, defVariable(v), declared);
+  }
+
+  declarePattern(patId: PatternId, isConst: boolean, declared: boolean): void {
+    const pat = this.tree.pattern(patId);
+    if (pat.kind === PatternKind.Name) {
+      const n = this.tree.extraNames[pat.a as usize].clone();
+      const v = this.names.addVariable({ name: n.clone(), isConst, isResult: false });
+      this.names.bindings.set(patId, v);
+      this.declare(n, defVariable(v), declared);
+    } else if (pat.kind === PatternKind.Object) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const f = this.tree.extraObjPatFields[(pat.a + i) as usize].clone();
+        if (f.value !== NO_ID) {
+          this.declarePattern(f.value, isConst, declared);
+        } else {
+          this.declarePatternName(patId, f.key, isConst, declared);
+        }
+      }
+      if (pat.c !== NO_ID) {
+        const r = this.tree.extraNames[pat.c as usize].clone();
+        this.declarePatternName(patId, r, isConst, declared);
+      }
+    } else if (pat.kind === PatternKind.Array) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const el = this.tree.extraArrPatElems[(pat.a + i) as usize].clone();
+        if (el.present) {
+          this.declarePattern(el.pattern, isConst, declared);
+        }
+      }
+      if (pat.c !== NO_ID) {
+        this.declarePattern(pat.c, isConst, declared);
+      }
+    }
+  }
+
+  patternSymbols(patId: PatternId, out: SymbolId[]): void {
+    const pat = this.tree.pattern(patId);
+    if (pat.kind === PatternKind.Name) {
+      out.push(this.tree.extraNames[pat.a as usize].symbol);
+    } else if (pat.kind === PatternKind.Object) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const f = this.tree.extraObjPatFields[(pat.a + i) as usize].clone();
+        if (f.value !== NO_ID) {
+          this.patternSymbols(f.value, out);
+        } else {
+          out.push(f.key.symbol);
+        }
+      }
+      if (pat.c !== NO_ID) {
+        out.push(this.tree.extraNames[pat.c as usize].symbol);
+      }
+    } else if (pat.kind === PatternKind.Array) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const el = this.tree.extraArrPatElems[(pat.a + i) as usize].clone();
+        if (el.present) {
+          this.patternSymbols(el.pattern, out);
+        }
+      }
+      if (pat.c !== NO_ID) {
+        this.patternSymbols(pat.c, out);
+      }
+    }
+  }
+
+  patternDefaults(patId: PatternId): void {
+    const pat = this.tree.pattern(patId);
+    if (pat.kind === PatternKind.Object) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const f = this.tree.extraObjPatFields[(pat.a + i) as usize].clone();
+        if (f.value !== NO_ID) {
+          this.patternDefaults(f.value);
+        }
+        if (f.defaultExpr !== NO_ID) {
+          this.expr(f.defaultExpr);
+        }
+      }
+    } else if (pat.kind === PatternKind.Array) {
+      for (let i: u32 = 0; i < pat.b; i += 1) {
+        const el = this.tree.extraArrPatElems[(pat.a + i) as usize].clone();
+        if (el.present) {
+          this.patternDefaults(el.pattern);
+          if (el.defaultExpr !== NO_ID) {
+            this.expr(el.defaultExpr);
+          }
+        }
+      }
+      if (pat.c !== NO_ID) {
+        this.patternDefaults(pat.c);
+      }
+    }
+  }
+
+  readIds(start: u32, len: u32): u32[] {
+    const out: u32[] = [];
+    for (let i: u32 = 0; i < len; i += 1) {
+      out.push(this.tree.extraIds[(start + i) as usize]);
+    }
+    return out;
+  }
+
+  block(stmts: StmtId[]): void {
+    this.scopes.push();
+    this.statements(stmts);
+    this.scopes.pop();
+  }
+
+  statements(stmts: StmtId[]): void {
+    this.declareAhead(stmts.clone());
+    for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
+      this.stmt(stmts[i]);
+    }
+  }
+
+  body(stmtId: StmtId): void {
+    this.block([stmtId]);
+  }
+
+  openBlock(stmtId: StmtId): void {
+    const st = this.tree.stmt(stmtId);
+    if (st.kind === StmtKind.Block) {
+      this.statements(this.readIds(st.a, st.b));
+    } else {
+      this.statements([stmtId]);
+    }
+  }
+
+  stmt(id: StmtId): void {
+    const atTop = this.atTopLevel;
+    this.atTopLevel = false;
+    const st = this.tree.stmt(id);
+    switch (st.kind) {
+      case StmtKind.Error:
+      case StmtKind.Empty:
+      case StmtKind.Break:
+      case StmtKind.Continue:
+      case StmtKind.Import:
+        break;
+      case StmtKind.Expr:
+        this.expr(st.a);
+        break;
+      case StmtKind.Block:
+      case StmtKind.Unsafe:
+        this.block(this.readIds(st.a, st.b));
+        break;
+      case StmtKind.Item: {
+        const it = this.tree.itemNode(st.a);
+        if (it.exported && !atTop) {
+          this.exportInsideBlock(id);
+        }
+        this.item(id, it);
+        break;
+      }
+      case StmtKind.If:
+        this.expr(st.a);
+        this.body(st.b);
+        if (st.c !== NO_ID) {
+          this.body(st.c);
+        }
+        break;
+      case StmtKind.For:
+        this.scopes.push();
+        if (st.a !== NO_ID) {
+          this.statements([st.a]);
+        }
+        if (st.b !== NO_ID) { this.expr(st.b); }
+        if (st.c !== NO_ID) { this.expr(st.c); }
+        this.body(st.d);
+        this.scopes.pop();
+        break;
+      case StmtKind.ForOf: {
+        const isConst = (st.flags & 1) === 0;
+        this.expr(st.b);
+        this.scopes.push();
+        this.declarePattern(st.a, isConst, true);
+        this.patternDefaults(st.a);
+        this.body(st.c);
+        this.scopes.pop();
+        break;
+      }
+      case StmtKind.While:
+        this.expr(st.a);
+        this.body(st.b);
+        break;
+      case StmtKind.DoWhile:
+        this.body(st.a);
+        this.expr(st.b);
+        break;
+      case StmtKind.Switch: {
+        this.expr(st.a);
+        for (let i: u32 = 0; i < st.c; i += 1) {
+          const c = this.tree.extraCases[(st.b + i) as usize].clone();
+          if (c.test !== NO_ID) {
+            this.expr(c.test);
+          }
+          this.block(this.readIds(c.body.start, c.body.len));
+        }
+        break;
+      }
+      case StmtKind.Return: {
+        if (st.a !== NO_ID) {
+          const valExpr = this.tree.expr(st.a);
+          if (valExpr.kind === ExprKind.Function && this.functions.length > 0) {
+            const by = this.functions[(this.functions.length as usize) - 1];
+            this.names.returnedBy.set(valExpr.a, by);
+          }
+          this.expr(st.a);
+        }
+        break;
+      }
+      case StmtKind.ExportList: {
+        if (!atTop) {
+          this.exportInsideBlock(id);
+          return;
+        }
+        if (st.c !== NO_ID) {
+          const off = this.tree.stmtSpan(id).start;
+          if (this.tree.fileAt(off) !== null || this.tree.libraryAt(off) !== null) {
+            return;
+          }
+          const ms = this.moduleSource(id, st.c);
+          if (ms.module === null) { return; }
+          if (ms.library !== null) {
+            this.recordImport(id, ms.library.clone());
+          }
+          const shown = ms.library !== null ? ms.library.clone() : ms.sourceText.clone();
+          for (let i: u32 = 0; i < st.b; i += 1) {
+            const ex = this.tree.extraImportNames[(st.a + i) as usize].clone();
+            if (this.names.exported(this.tree, ms.module.clone(), ex.name.symbol) === null) {
+              const text = this.tree.text(ex.name.symbol);
+              this.names.diagnostics.push(
+                new Diagnostic(
+                  ErrorName.UnknownName,
+                  `\`${shown}\` has no \`${text}\``,
+                  ex.name.span,
+                  `not exported by \`${shown}\``,
+                ),
+              );
+            }
+          }
+          return;
+        }
+        for (let i: u32 = 0; i < st.b; i += 1) {
+          const ex = this.tree.extraImportNames[(st.a + i) as usize].clone();
+          if (
+            this.scopes.ty(ex.name.symbol) === null &&
+            this.scopes.declaredValue(ex.name.symbol) === null
+          ) {
+            this.value(ex.name);
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  item(stmtId: StmtId, it: ItemNode): void {
+    for (let i: u32 = 0; i < it.attributes.len; i += 1) {
+      const attr = this.tree.extraAttrs[(it.attributes.start + i) as usize].clone();
+      for (let j: u32 = 0; j < attr.args.len; j += 1) {
+        this.expr(this.tree.extraArgs[(attr.args.start + j) as usize].value);
+      }
+    }
+    switch (it.kind) {
+      case ItemKind.Variable: {
+        const isConst = it.flags === (VariableKind.Const as u8);
+        for (let i: u32 = 0; i < it.b; i += 1) {
+          const d = this.tree.extraDeclarators[(it.a + i) as usize].clone();
+          if (d.ty !== NO_ID) {
+            this.ty(d.ty);
+          }
+          this.patternDefaults(d.pattern);
+          if (d.init !== NO_ID) {
+            this.closure(isConst, d.pattern, d.init);
+            const b = this.names.binding(d.pattern);
+            if (b !== null && this.names.closure(b) !== null) {
+              const syms: SymbolId[] = [];
+              this.patternSymbols(d.pattern, syms);
+              for (let s: usize = 0; s < (syms.length as usize); s += 1) {
+                this.scopes.markDeclared(syms[s]);
+              }
+            }
+            this.expr(d.init);
+            this.secondNameOfFunction(isConst, d.pattern, d.init);
+          }
+          const syms: SymbolId[] = [];
+          this.patternSymbols(d.pattern, syms);
+          for (let s: usize = 0; s < (syms.length as usize); s += 1) {
+            this.scopes.markDeclared(syms[s]);
+          }
+        }
+        break;
+      }
+      case ItemKind.Function: {
+        if (this.functions.length > 0) {
+          const fn = this.tree.fnNode(it.a);
+          if (fn.hasName) {
+            this.scopes.markDeclared(fn.name.symbol);
+          }
+          this.names.local.push(it.a);
+        }
+        this.functionNode(it.a);
+        const instCount = this.tree.fnInstances.length as usize;
+        for (let i: usize = 0; i < instCount; i += 1) {
+          if (this.tree.fnInstances[i].of === it.a) {
+            this.functionNode(this.tree.fnInstances[i].functionId);
+          }
+        }
+        break;
+      }
+      case ItemKind.Class: {
+        this.classItem(stmtId, it.clone());
+        const cCount = this.tree.classInstances.length as usize;
+        for (let i: usize = 0; i < cCount; i += 1) {
+          if (this.tree.classInstances[i].of === stmtId) {
+            const copyStmt = this.tree.classInstances[i].classStmt;
+            const st = this.tree.stmt(copyStmt);
+            if (st.kind === StmtKind.Item) {
+              const ci = this.tree.itemNode(st.a);
+              if (ci.kind === ItemKind.Class) {
+                this.classItem(copyStmt, ci);
+              }
+            }
+          }
+        }
+        break;
+      }
+      case ItemKind.Interface: {
+        this.scopes.push();
+        this.typeParams({ start: it.a, len: it.b }, GenericKind.Type, stmtId);
+        for (let i: u32 = 0; i < it.d; i += 1) {
+          this.ty(this.tree.extraIds[(it.c + i) as usize]);
+        }
+        this.typeMembers({ start: it.e, len: it.f });
+        this.scopes.pop();
+        break;
+      }
+      case ItemKind.TypeAlias: {
+        this.scopes.push();
+        this.typeParams({ start: it.a, len: it.b }, GenericKind.Type, stmtId);
+        this.ty(it.c);
+        this.scopes.pop();
+        break;
+      }
+      case ItemKind.Enum: {
+        if (it.a !== NO_ID) {
+          this.ty(it.a);
+        }
+        this.scopes.push();
+        for (let i: u32 = 0; i < it.c; i += 1) {
+          const m = this.tree.extraEnumMembers[(it.b + i) as usize].clone();
+          if (m.value !== NO_ID) {
+            this.expr(m.value);
+          }
+          this.declareVariable(m.name, true, true);
+        }
+        this.scopes.pop();
+        break;
+      }
+    }
+  }
+
+  classItem(stmtId: StmtId, it: ItemNode): void {
+    this.scopes.push();
+    this.typeParams({ start: it.a, len: it.b }, GenericKind.Class, stmtId);
+    for (let i: u32 = 0; i < it.d; i += 1) {
+      this.ty(this.tree.extraIds[(it.c + i) as usize]);
+    }
+    for (let i: u32 = 0; i < it.f; i += 1) {
+      const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
+      if (m.kind === ClassMemberKind.Field) {
+        this.propertyName(m.name);
+        if (m.a !== NO_ID) { this.ty(m.a); }
+        if (m.b !== NO_ID) { this.expr(m.b); }
+      } else {
+        this.propertyName(m.name.clone());
+        if (!m.modifiers.isStatic) {
+          this.names.methods.push({
+            method: m.a,
+            classStmt: stmtId,
+            hasStaticName: false,
+            staticName: 0,
+          });
+        }
+        if (m.name.kind === PropertyNameKind.Computed && this.names.namesCleanup(this.tree, m.name.id)) {
+          this.names.cleanups.add(m.a);
+        }
+        this.functionNode(m.a);
+        const instCount = this.tree.fnInstances.length as usize;
+        for (let j: usize = 0; j < instCount; j += 1) {
+          if (this.tree.fnInstances[j].of === m.a) {
+            const copyFn = this.tree.fnInstances[j].functionId;
+            if (!m.modifiers.isStatic) {
+              this.names.methods.push({
+                method: copyFn,
+                classStmt: stmtId,
+                hasStaticName: false,
+                staticName: 0,
+              });
+            }
+            this.functionNode(copyFn);
+          }
+        }
+      }
+    }
+    this.scopes.pop();
+  }
+
+  typeParams(r: Range, gKind: GenericKind, owner: u32): void {
+    for (let i: u32 = 0; i < r.len; i += 1) {
+      const tp = this.tree.extraTypeParams[(r.start + i) as usize].clone();
+      this.declareType(tp.name, typeDefParam(gKind, owner, i));
+    }
+    for (let i: u32 = 0; i < r.len; i += 1) {
+      const tp = this.tree.extraTypeParams[(r.start + i) as usize].clone();
+      if (tp.constraint !== NO_ID) { this.ty(tp.constraint); }
+      if (tp.defaultType !== NO_ID) { this.ty(tp.defaultType); }
+    }
+  }
+
+  closure(isConst: boolean, patId: PatternId, init: ExprId): void {
+    const v = this.names.binding(patId);
+    if (v === null) { return; }
+    const initExpr = this.tree.expr(init);
+    if (initExpr.kind !== ExprKind.Function) { return; }
+    if (isConst && this.functions.length > 0) {
+      this.names.closures.set(v, initExpr.a);
+      this.names.closureNames.set(initExpr.a, v);
+    } else if (!isConst) {
+      this.names.heldIn.set(initExpr.a, v);
+    }
+  }
+
+  secondNameOfFunction(isConst: boolean, patId: PatternId, init: ExprId): void {
+    if (!isConst || this.functions.length === 0) { return; }
+    if (this.tree.expr(init).kind !== ExprKind.Name) { return; }
+    const fnId = this.names.functionCalled(init);
+    const v = this.names.binding(patId);
+    if (v !== null && fnId !== null) {
+      this.names.closures.set(v, fnId);
+    }
+  }
+
+  captured(sym: SymbolId, def: Definition, at: ExprId): void {
+    if (def.kind !== DefKind.Variable) { return; }
+    const reaching = this.scopes.functionsReachingFor(sym);
+    const total = this.functions.length as usize;
+    if (reaching === 0 || reaching > total) { return; }
+    const outermost = total - reaching;
+    let idx = total;
+    while (idx > outermost) {
+      idx -= 1;
+      this.names.capture(this.functions[idx], def.id, at);
+    }
+  }
+
+  functionNode(id: FunctionId): void {
+    const fn = this.tree.fnNode(id);
+    this.functions.push(id);
+    this.scopes.pushFunction();
+    if (fn.kind === FunctionKind.Expression && fn.hasName) {
+      this.declare(fn.name.clone(), defFunction(id), true);
+      this.scopes.push();
+    }
+    let cls = this.names.classOf(id);
+    if (cls === null) {
+      let idx = (this.functions.length as usize) - 1;
+      while (idx > 0) {
+        idx -= 1;
+        const found = this.names.classAround(this.functions[idx]);
+        if (found !== null) {
+          cls = found;
+          break;
+        }
+      }
+    }
+    if (cls !== null) {
+      this.names.insideClass.set(id, cls);
+    }
+    const isArrayMethod = this.tree.isLibrary(id) && fn.hasReceiver;
+    if (this.names.hasReceiver(id) || isArrayMethod) {
+      const span = fn.hasName ? fn.name.span.clone() : makeSpan(0, 0);
+      const sym = this.tree.thisSymbol();
+      const thisVar = this.names.addVariable({
+        name: { symbol: sym, span: span.clone() },
+        isConst: true,
+        isResult: false,
+      });
+      this.names.receivers.set(id, thisVar);
+      this.declare({ symbol: sym, span }, defVariable(thisVar), true);
+    }
+    this.typeParams(fn.typeParams.clone(), GenericKind.Function, id);
+    if (fn.hasReceiver) {
+      const recv = this.tree.extraParams[fn.receiverIndex as usize].clone();
+      if (recv.ty !== NO_ID) {
+        this.ty(recv.ty);
+      }
+    }
+    for (let i: u32 = 0; i < fn.params.len; i += 1) {
+      const p = this.tree.extraParams[(fn.params.start + i) as usize].clone();
+      if (p.ty !== NO_ID) {
+        this.ty(p.ty);
+      }
+      if (this.tree.pattern(p.pattern).kind !== PatternKind.Name) {
+        const hidden = this.names.addVariable({
+          name: { symbol: this.tree.thisSymbol(), span: this.tree.patternSpan(p.pattern) },
+          isConst: false,
+          isResult: false,
+        });
+        this.names.bindings.set(p.pattern, hidden);
+      }
+      this.declarePattern(p.pattern, false, false);
+    }
+    for (let i: u32 = 0; i < fn.params.len; i += 1) {
+      const p = this.tree.extraParams[(fn.params.start + i) as usize].clone();
+      this.patternDefaults(p.pattern);
+      if (p.defaultExpr !== NO_ID) {
+        this.expr(p.defaultExpr);
+      }
+      const syms: SymbolId[] = [];
+      this.patternSymbols(p.pattern, syms);
+      for (let s: usize = 0; s < (syms.length as usize); s += 1) {
+        this.scopes.markDeclared(syms[s]);
+      }
+    }
+    if (fn.hasResult) {
+      this.ty(fn.resultType);
+    }
+    if (fn.bodyKind === FunctionBodyKind.Block) {
+      this.openBlock(fn.bodyId);
+    } else if (fn.bodyKind === FunctionBodyKind.Expr) {
+      this.expr(fn.bodyId);
+    }
+    if (fn.kind === FunctionKind.Expression && fn.hasName) {
+      this.scopes.pop();
+    }
+    this.scopes.pop();
+    this.functions.pop();
+  }
+
+  ty(id: TypeId): void {
+    const t = this.tree.ty(id);
+    switch (t.kind) {
+      case TypeKind.Error:
+      case TypeKind.Null:
+      case TypeKind.Bool:
+      case TypeKind.Number:
+      case TypeKind.String:
+        break;
+      case TypeKind.Name: {
+        this.typeName(id, { start: t.a, len: t.b });
+        const td = this.names.typeDefinition(id);
+        const isFixedArray =
+          td !== null &&
+          td.kind === TypeDefKind.Global &&
+          td.id === (GlobalType.Library as u32) &&
+          t.b === 1 &&
+          this.tree.text(this.tree.extraNames[t.a as usize].symbol) === "Array" &&
+          t.d === 2;
+        for (let i: u32 = 0; i < t.d; i += 1) {
+          const arg = this.tree.extraIds[(t.c + i) as usize];
+          if (isFixedArray && i === 1) {
+            const at = this.tree.ty(arg);
+            if (at.kind === TypeKind.Name && at.b === 1 && at.d === 0) {
+              const lenName = this.tree.extraNames[at.a as usize].clone();
+              const def = this.value(lenName);
+              if (def !== null && def.kind === DefKind.Variable) {
+                this.names.arrayLengths.set(arg, def.id);
+              }
+              continue;
+            }
+          }
+          this.ty(arg);
+        }
+        break;
+      }
+      case TypeKind.Object:
+        this.typeMembers({ start: t.a, len: t.b });
+        break;
+      case TypeKind.Tuple:
+      case TypeKind.Union: {
+        for (let i: u32 = 0; i < t.b; i += 1) {
+          this.ty(this.tree.extraIds[(t.a + i) as usize]);
+        }
+        break;
+      }
+      case TypeKind.Array:
+      case TypeKind.Optional:
+        this.ty(t.a);
+        break;
+      case TypeKind.FixedArray: {
+        this.ty(t.a);
+        if (t.flags === 1) {
+          const n = this.tree.extraNames[t.b as usize].clone();
+          const def = this.value(n);
+          if (def !== null && def.kind === DefKind.Variable) {
+            this.names.arrayLengths.set(id, def.id);
+          }
+        }
+        break;
+      }
+      case TypeKind.Function: {
+        for (let i: u32 = 0; i < t.b; i += 1) {
+          const p = this.tree.extraParams[(t.a + i) as usize].clone();
+          if (p.ty !== NO_ID) {
+            this.ty(p.ty);
+          }
+        }
+        this.ty(t.c);
+        break;
+      }
+    }
+  }
+
+  typeName(id: TypeId, pathRange: Range): void {
+    if (pathRange.len === 0) { return; }
+    const first = this.tree.extraNames[pathRange.start as usize].clone();
+    if (pathRange.len > 1) {
+      if (pathRange.len === 2) {
+        const member = this.tree.extraNames[(pathRange.start + 1) as usize].clone();
+        const def = this.value(first);
+        if (def !== null && def.kind === DefKind.Item) {
+          const mod = this.names.namespaceModule(def.id);
+          if (mod !== null) {
+            const exp = this.names.exported(this.tree, mod.clone(), member.symbol);
+            if (exp !== null && exp.hasType) {
+              this.names.typeUses.set(id, exp.ty);
+            } else {
+              const shownOpt = this.names.namespaceShown(def.id);
+              const shown = shownOpt !== null ? shownOpt : mod;
+              const text = this.tree.text(member.symbol);
+              this.names.diagnostics.push(
+                new Diagnostic(
+                  ErrorName.UnknownType,
+                  `\`${shown}\` has no type named \`${text}\``,
+                  member.span,
+                  `not a type exported by \`${shown}\``,
+                ),
+              );
+            }
+            return;
+          }
+        }
+        return;
+      }
+      this.value(first);
+      return;
+    }
+    const text = this.tree.text(first.symbol);
+    let def = this.scopes.ty(first.symbol);
+    if (def === null) {
+      const builtIn = this.names.exported(this.tree, "", first.symbol);
+      if (builtIn !== null && builtIn.hasType) {
+        def = builtIn.ty;
+      }
+    }
+    if (def === null) {
+      const g = globalTypeFromText(text.clone());
+      if (g !== null) {
+        def = typeDefGlobal(g);
+      }
+    }
+    if (def !== null) {
+      this.names.typeUses.set(id, def);
+    } else {
+      const syms = this.scopes.typeSymbols();
+      const candidates = allGlobalTypeNames();
+      for (let i: usize = 0; i < (syms.length as usize); i += 1) {
+        candidates.push(this.tree.text(syms[i]));
+      }
+      const similar = closest(text.clone(), candidates);
+      const d = new Diagnostic(
+        ErrorName.UnknownType,
+        `there is no type named \`${text}\``,
+        first.span.clone(),
+        "not declared in this file and not imported",
+      );
+      if (similar !== null) {
+        d.setFix(`\`${similar}\` has a similar name`, [{ span: first.span, replacement: similar }]);
+      }
+      this.names.diagnostics.push(d);
+    }
+  }
+
+  typeMembers(r: Range): void {
+    for (let i: u32 = 0; i < r.len; i += 1) {
+      const m = this.tree.extraTypeMembers[(r.start + i) as usize].clone();
+      this.propertyName(m.name);
+      if (m.kind === TypeMemberKind.Field) {
+        this.ty(m.id);
+      } else {
+        this.functionNode(m.id);
+      }
+    }
+  }
+
+  propertyName(n: PropertyName): void {
+    if (n.kind === PropertyNameKind.Computed) {
+      this.expr(n.id);
+    }
+  }
+
+  value(name: Name): Definition? {
+    const text = this.tree.text(name.symbol);
+    const found = this.scopes.value(name.symbol);
+    if (found.kind === FoundKind.Value) {
+      return found.definition;
+    }
+    if (found.kind === FoundKind.NotYetDeclared) {
+      const d = new Diagnostic(
+        ErrorName.UsedBeforeDeclared,
+        `\`${text}\` is used before it is declared`,
+        name.span,
+        "used here",
+      );
+      d.addSecondary(found.span, "declared here");
+      this.names.diagnostics.push(d);
+      return null;
+    }
+    const builtIn = this.names.exported(this.tree, "", name.symbol);
+    if (builtIn !== null && builtIn.hasValue) {
+      return builtIn.value;
+    }
+    const g = globalFromText(text.clone());
+    if (g !== null) {
+      return defGlobal(g);
+    }
+    const gt = globalTypeFromText(text.clone());
+    if (gt === GlobalType.Number || gt === GlobalType.SizedNumber) {
+      return defGlobal(Global.Library);
+    }
+    const d = new Diagnostic(
+      ErrorName.UnknownName,
+      `\`${text}\` is not declared`,
+      name.span.clone(),
+      "no variable, function or import has this name here",
+    );
+    const help = writtenInPlaceOf(text.clone());
+    if (help !== null) {
+      d.setHelp(help);
+    } else {
+      const syms = this.scopes.valueSymbols();
+      const candidates = allGlobalNames();
+      for (let i: usize = 0; i < (syms.length as usize); i += 1) {
+        candidates.push(this.tree.text(syms[i]));
+      }
+      const similar = closest(text, candidates);
+      if (similar !== null) {
+        d.setFix(`\`${similar}\` has a similar name`, [{ span: name.span, replacement: similar }]);
+      }
+    }
+    this.names.diagnostics.push(d);
+    return null;
+  }
+
+  expr(id: ExprId): void {
+    const e = this.tree.expr(id);
+    switch (e.kind) {
+      case ExprKind.Error:
+      case ExprKind.Null:
+      case ExprKind.Bool:
+      case ExprKind.Number:
+      case ExprKind.String:
+        break;
+      case ExprKind.This: {
+        const sym = this.tree.thisSymbol();
+        const found = this.scopes.value(sym);
+        if (found.kind === FoundKind.Value) {
+          this.names.uses.set(id, found.definition.clone());
+          this.captured(sym, found.definition, id);
+        }
+        break;
+      }
+      case ExprKind.Name: {
+        const def = this.value({ symbol: e.a, span: this.tree.exprSpan(id) });
+        if (def !== null) {
+          this.names.uses.set(id, def.clone());
+          this.captured(e.a, def, id);
+        }
+        break;
+      }
+      case ExprKind.Template: {
+        for (let i: u32 = 0; i < e.d; i += 1) {
+          this.expr(this.tree.extraIds[(e.c + i) as usize]);
+        }
+        break;
+      }
+      case ExprKind.Array: {
+        for (let i: u32 = 0; i < e.b; i += 1) {
+          this.expr(this.tree.extraArgs[(e.a + i) as usize].value);
+        }
+        break;
+      }
+      case ExprKind.Object: {
+        for (let i: u32 = 0; i < e.b; i += 1) {
+          this.property(this.tree.extraProps[(e.a + i) as usize].clone());
+        }
+        break;
+      }
+      case ExprKind.Function: {
+        if (this.functions.length > 0) {
+          this.names.local.push(e.a);
+        }
+        this.functionNode(e.a);
+        const instCount = this.tree.fnInstances.length as usize;
+        for (let i: usize = 0; i < instCount; i += 1) {
+          if (this.tree.fnInstances[i].of === e.a) {
+            const copyFn = this.tree.fnInstances[i].functionId;
+            if (this.functions.length > 0) {
+              this.names.local.push(copyFn);
+            }
+            this.functionNode(copyFn);
+          }
+        }
+        break;
+      }
+      case ExprKind.Unary: {
+        this.expr(e.a);
+        if (e.op === (UnaryOp.Await as u8)) {
+          const tasks = this.names.tasksOfMap(this.tree, e.a);
+          if (tasks !== null) {
+            const inner = this.tree.expr(tasks.call);
+            if (inner.kind === ExprKind.Call) {
+              this.names.lentThroughMap.add(tasks.call);
+              this.names.lentThroughMap.add(inner.a);
+            }
+          }
+        }
+        break;
+      }
+      case ExprKind.Postfix:
+        this.expr(e.a);
+        break;
+      case ExprKind.Binary:
+      case ExprKind.Assign:
+        this.expr(e.a);
+        this.expr(e.b);
+        break;
+      case ExprKind.Conditional:
+        this.expr(e.a);
+        this.expr(e.b);
+        this.expr(e.c);
+        break;
+      case ExprKind.As:
+        this.expr(e.a);
+        this.ty(e.b);
+        break;
+      case ExprKind.Catch:
+        this.expr(e.a);
+        this.catchHandler(id, e.op, e.b, e.c);
+        break;
+      case ExprKind.Member: {
+        this.expr(e.a);
+        const memberName = this.tree.extraNames[e.b as usize].clone();
+        const objDef = this.names.definition(e.a);
+        if (objDef !== null && objDef.kind === DefKind.Item) {
+          const mod = this.names.namespaceModule(objDef.id);
+          if (mod !== null) {
+            if (e.flags !== 0) {
+              this.names.diagnostics.push(
+                new Diagnostic(
+                  ErrorName.NeverNull,
+                  "`?.` reads a field unless the object is `null`, and an imported module is never `null`",
+                  this.tree.exprSpan(e.a),
+                  "this is never `null`",
+                ),
+              );
+            } else {
+              const exp = this.names.exported(this.tree, mod.clone(), memberName.symbol);
+              if (exp !== null && exp.hasValue) {
+                this.names.uses.set(id, exp.value);
+              } else if (exp !== null) {
+                const shownOpt = this.names.namespaceShown(objDef.id);
+                const shown = shownOpt !== null ? shownOpt : mod;
+                const text = this.tree.text(memberName.symbol);
+                this.names.diagnostics.push(
+                  new Diagnostic(
+                    ErrorName.UnknownMember,
+                    `\`${text}\` in \`${shown}\` is a type, not a value`,
+                    memberName.span,
+                    "types cannot be used as values",
+                  ),
+                );
+              } else {
+                const shownOpt = this.names.namespaceShown(objDef.id);
+                const shown = shownOpt !== null ? shownOpt : mod;
+                const text = this.tree.text(memberName.symbol);
+                this.names.diagnostics.push(
+                  new Diagnostic(
+                    ErrorName.UnknownMember,
+                    `\`${shown}\` has no \`${text}\``,
+                    memberName.span,
+                    `not exported by \`${shown}\``,
+                  ),
+                );
+              }
+            }
+            return;
+          }
+          const staticM = this.names.staticMethod(objDef.id, memberName.symbol);
+          if (staticM !== null) {
+            this.names.uses.set(id, defFunction(staticM));
+          }
+        }
+        break;
+      }
+      case ExprKind.Index:
+        this.expr(e.a);
+        this.expr(e.b);
+        break;
+      case ExprKind.Call:
+      case ExprKind.New: {
+        this.expr(e.a);
+        if (e.kind === ExprKind.Call) {
+          const cDef = this.names.definition(e.a);
+          let givesResult = false;
+          if (cDef !== null && cDef.kind === DefKind.Function) {
+            givesResult = true;
+          } else if (cDef !== null && cDef.kind === DefKind.Variable) {
+            givesResult = this.names.closure(cDef.id) !== null;
+          } else {
+            givesResult = this.names.isSpawn(this.tree, e.a) || this.names.isIsolate(this.tree, e.a);
+          }
+          const ce = this.tree.expr(e.a);
+          if (givesResult && ce.kind === ExprKind.Name) {
+            this.names.nameResult(id, { symbol: ce.a, span: this.tree.exprSpan(e.a) });
+          }
+          if (ce.kind === ExprKind.Member) {
+            const od = this.names.definition(ce.a);
+            if (od === null || od.kind !== DefKind.Global) {
+              this.names.nameResult(id, this.tree.extraNames[ce.b as usize].clone());
+            }
+          }
+        }
+        for (let i: u32 = 0; i < e.c; i += 1) {
+          this.ty(this.tree.extraIds[(e.b + i) as usize]);
+        }
+        for (let i: u32 = 0; i < e.e; i += 1) {
+          const argVal = this.tree.extraArgs[(e.d + i) as usize].value;
+          const ae = this.tree.expr(argVal);
+          if (ae.kind === ExprKind.Function && this.functions.length > 0) {
+            this.names.passedTo.set(ae.a, e.a);
+          }
+          this.expr(argVal);
+        }
+        break;
+      }
+    }
+  }
+
+  property(p: Property): void {
+    if (p.kind === PropertyKind.Field) {
+      this.propertyName(p.name);
+      this.expr(p.value);
+    } else if (p.kind === PropertyKind.Shorthand || p.kind === PropertyKind.Spread) {
+      this.expr(p.value);
+    } else {
+      this.propertyName(p.name);
+      this.functionNode(p.value);
+    }
+  }
+
+  catchHandler(catchId: ExprId, kindByte: u8, target: u32, bindIdx: u32): void {
+    if (kindByte === (CatchKind.Fallback as u8)) {
+      this.expr(target);
+    } else if (kindByte === (CatchKind.Block as u8)) {
+      this.scopes.push();
+      if (bindIdx !== NO_ID) {
+        const b = this.tree.extraNames[bindIdx as usize].clone();
+        const v = this.names.addVariable({ name: b.clone(), isConst: true, isResult: false });
+        this.names.caught.set(catchId, v);
+        this.declare(b, defVariable(v), true);
+      }
+      this.openBlock(target);
+      this.scopes.pop();
+    } else {
+      if (this.functions.length > 0) {
+        this.names.local.push(target);
+      }
+      this.names.handlers.add(target);
+      this.functionNode(target);
+    }
+  }
+}
+
+function closest(text: string, candidates: string[]): string? {
+  let len: usize = 0;
+  for (const _ of text) {
+    len += 1;
+  }
+  const limit: usize = len < 3 ? (0 as usize) : Math.floor(((len as number) + 2) / 3) as usize;
+  let bestDist: usize = 0xffff_ffff;
+  let bestText = "";
+  let found = false;
+  for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+    const cand = candidates[i].clone();
+    const d = editDistance(text.clone(), cand.clone());
+    if (!found || d < bestDist || (d === bestDist && cand < bestText)) {
+      found = true;
+      bestDist = d;
+      bestText = cand;
+    }
+  }
+  if (found && bestDist <= limit) {
+    return bestText;
+  }
+  return null;
+}
+
+function editDistance(from: string, to: string): usize {
+  const toChars: string[] = [];
+  for (const ch of to) {
+    toChars.push(ch);
+  }
+  const toLen = toChars.length as usize;
+  const row: usize[] = [];
+  for (let j: usize = 0; j <= toLen; j += 1) {
+    row.push(j);
+  }
+  let i: usize = 0;
+  for (const fc of from) {
+    let diag = row[0];
+    row[0] = i + 1;
+    for (let j: usize = 0; j < toLen; j += 1) {
+      const replaced = diag + (fc === toChars[j] ? 0 : 1);
+      diag = row[j + 1];
+      let best = replaced;
+      if (diag + 1 < best) { best = diag + 1; }
+      if (row[j] + 1 < best) { best = row[j] + 1; }
+      row[j + 1] = best;
+    }
+    i += 1;
+  }
+  return row[toLen];
+}
+
+export function resolveNames(tree: Tree): Names {
+  const resolver = new Resolver(tree.clone());
+  resolver.run();
+  resolver.names.useThroughClosures();
+  return resolver.names;
+}

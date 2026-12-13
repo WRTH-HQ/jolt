@@ -1,0 +1,800 @@
+import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
+import { decodeStringLiteral } from "../syntax/literal.jt";
+import { Span } from "../syntax/source.jt";
+import {
+  BinaryOp,
+  CatchKind,
+  ClassMemberKind,
+  ExprId,
+  ExprKind,
+  FunctionBodyKind,
+  FunctionId,
+  ItemKind,
+  NO_ID,
+  PatternId,
+  PatternKind,
+  PropertyKind,
+  PropertyNameKind,
+  StmtId,
+  StmtKind,
+  Tree,
+  TypeId,
+  TypeKind as SyntaxTypeKind,
+  TypeMemberKind,
+  UnaryOp,
+  binaryOpFromU8,
+  unaryOpFromU8,
+} from "../syntax/tree.jt";
+import { Builtin, DefKind, Global, Names, builtinFromId } from "./names.jt";
+import { Types } from "./types/tables.jt";
+import { Ty, TypeKind } from "./types/ty.jt";
+
+function spanKey(span: Span): u64 {
+  return ((span.start as u64) << 32) | (span.end as u64);
+}
+
+class Checker {
+  diagnostics: Diagnostic[];
+  reported: Set<u64>;
+
+  constructor() {
+    this.diagnostics = [];
+    this.reported = new Set<u64>();
+  }
+
+  reject(span: Span, message: string, label: string, help: string?): void {
+    const key = spanKey(span);
+    if (this.reported.has(key)) {
+      return;
+    }
+    this.reported.add(key);
+    const diagnostic = new Diagnostic(ErrorName.RuntimeRequired, message, span, label);
+    if (help !== null) {
+      diagnostic.setHelp(help);
+    }
+    this.diagnostics.push(diagnostic);
+  }
+
+  checkType(types: Types, ty: Ty, span: Span, allowInterface: boolean): void {
+    const seen = new Set<u32>();
+    this.checkTypeSeen(types, ty, span, allowInterface, seen);
+  }
+
+  checkTypeSeen(
+    types: Types,
+    ty: Ty,
+    span: Span,
+    allowInterface: boolean,
+    seen: Set<u32>,
+  ): void {
+    switch (ty.kind) {
+      case TypeKind.Array:
+        this.reject(
+          span,
+          "growable arrays need the runtime allocator, which is turned off by `\"runtime\": \"none\"`",
+          "needs the runtime allocator",
+          "use a fixed-size array `Array<T, N>` instead",
+        );
+        break;
+      case TypeKind.Object: {
+        const isMap = types.collections.get(ty.id);
+        if (isMap !== null && isMap) {
+          this.reject(
+            span,
+            "`Map` needs the runtime allocator, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime allocator",
+            null,
+          );
+        } else if (isMap !== null) {
+          this.reject(
+            span,
+            "`Set` needs the runtime allocator, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime allocator",
+            null,
+          );
+        } else if (types.objects.isRecursive(ty.id)) {
+          this.reject(
+            span,
+            "recursive types are boxed on the heap and need the runtime allocator",
+            "needs heap boxing from the runtime",
+            null,
+          );
+        } else if (!allowInterface && types.interfaces.hasMethods(ty.id)) {
+          this.reject(
+            span,
+            "interface values are boxed on the heap and need the runtime allocator",
+            "needs heap boxing from the runtime",
+            null,
+          );
+        } else {
+          if (seen.has(ty.id)) {
+            return;
+          }
+          seen.add(ty.id);
+          const fields = types.objects.fields(ty.id);
+          for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+            this.checkTypeSeen(types, fields[i].ty, span.clone(), false, seen);
+          }
+        }
+        break;
+      }
+      case TypeKind.Promise:
+        this.reject(
+          span,
+          "`Promise` needs the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+          "needs the runtime scheduler",
+          null,
+        );
+        break;
+      case TypeKind.Channel:
+        this.reject(
+          span,
+          "`Channel` needs the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+          "needs the runtime scheduler",
+          null,
+        );
+        break;
+      case TypeKind.Shared:
+      case TypeKind.Weak:
+        this.reject(
+          span,
+          "`Shared` needs the runtime allocator, which is turned off by `\"runtime\": \"none\"`",
+          "needs the runtime allocator",
+          null,
+        );
+        break;
+      case TypeKind.TaskGroup:
+        this.reject(
+          span,
+          "`TaskGroup` needs the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+          "needs the runtime scheduler",
+          null,
+        );
+        break;
+      case TypeKind.FixedArray:
+        this.checkTypeSeen(types, types.fixedArrays.element(ty.id), span, false, seen);
+        break;
+      case TypeKind.Optional:
+        this.checkTypeSeen(types, types.optionals.inner(ty.id), span, allowInterface, seen);
+        break;
+      case TypeKind.Union: {
+        const members = types.unions.members(ty.id);
+        for (let i: usize = 0; i < (members.length as usize); i += 1) {
+          this.checkTypeSeen(types, members[i], span.clone(), false, seen);
+        }
+        break;
+      }
+      case TypeKind.View:
+        this.checkTypeSeen(types, types.arrays.element(ty.id), span, false, seen);
+        break;
+      case TypeKind.Pointer:
+        this.checkTypeSeen(types, types.pointers[ty.id as usize].clone(), span, false, seen);
+        break;
+      default:
+        break;
+    }
+  }
+
+  stmt(tree: Tree, names: Names, types: Types, id: StmtId): void {
+    const span = tree.stmtSpan(id);
+    const st = tree.stmt(id);
+    switch (st.kind) {
+      case StmtKind.Error:
+      case StmtKind.Empty:
+      case StmtKind.Break:
+      case StmtKind.Continue:
+      case StmtKind.ExportList:
+        break;
+      case StmtKind.Expr:
+        this.expr(tree, names, types, st.a, false);
+        break;
+      case StmtKind.Block:
+      case StmtKind.Unsafe:
+        for (let i: u32 = 0; i < st.b; i += 1) {
+          this.stmt(tree, names, types, tree.extraIds[(st.a + i) as usize]);
+        }
+        break;
+      case StmtKind.Import: {
+        const imp = tree.importNode(st.a);
+        const decoded = decodeStringLiteral(tree.text(imp.source));
+        if (decoded.ok) {
+          const module = decoded.value;
+          if (module.startsWith("std/") && module !== "std/math" && module !== "std/mem") {
+            this.reject(
+              span,
+              `\`${module}\` needs the runtime, which is turned off by \`"runtime": "none"\``,
+              "needs the runtime",
+              "only `std/math` and `std/mem` are available without the runtime",
+            );
+          }
+        }
+        break;
+      }
+      case StmtKind.If:
+        this.expr(tree, names, types, st.a, false);
+        this.stmt(tree, names, types, st.b);
+        if (st.c !== NO_ID) {
+          this.stmt(tree, names, types, st.c);
+        }
+        break;
+      case StmtKind.For:
+        if (st.a !== NO_ID) {
+          this.stmt(tree, names, types, st.a);
+        }
+        if (st.b !== NO_ID) {
+          this.expr(tree, names, types, st.b, false);
+        }
+        if (st.c !== NO_ID) {
+          this.expr(tree, names, types, st.c, false);
+        }
+        this.stmt(tree, names, types, st.d);
+        break;
+      case StmtKind.ForOf:
+        if ((st.flags & 2) !== 0) {
+          this.reject(
+            span,
+            "`for await` needs the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime scheduler",
+            null,
+          );
+        }
+        if (types.usedAs(st.b).kind === TypeKind.String) {
+          this.reject(
+            tree.exprSpan(st.b),
+            "iterating over a `string` needs the runtime",
+            "needs the runtime",
+            null,
+          );
+        }
+        this.pattern(tree, names, types, st.a);
+        this.expr(tree, names, types, st.b, false);
+        this.stmt(tree, names, types, st.c);
+        break;
+      case StmtKind.While:
+        this.expr(tree, names, types, st.a, false);
+        this.stmt(tree, names, types, st.b);
+        break;
+      case StmtKind.DoWhile:
+        this.expr(tree, names, types, st.b, false);
+        this.stmt(tree, names, types, st.a);
+        break;
+      case StmtKind.Switch:
+        this.expr(tree, names, types, st.a, false);
+        for (let i: u32 = 0; i < st.c; i += 1) {
+          const c = tree.extraCases[(st.b + i) as usize].clone();
+          if (c.test !== NO_ID) {
+            this.expr(tree, names, types, c.test, false);
+          }
+          for (let k: u32 = 0; k < c.body.len; k += 1) {
+            this.stmt(tree, names, types, tree.extraIds[(c.body.start + k) as usize]);
+          }
+        }
+        break;
+      case StmtKind.Return:
+        if (st.a !== NO_ID) {
+          this.expr(tree, names, types, st.a, false);
+        }
+        break;
+      case StmtKind.Item: {
+        const item = tree.itemNode(st.a);
+        switch (item.kind) {
+          case ItemKind.Variable:
+            for (let i: u32 = 0; i < item.b; i += 1) {
+              const decl = tree.extraDeclarators[(item.a + i) as usize].clone();
+              this.pattern(tree, names, types, decl.pattern);
+              if (decl.init !== NO_ID) {
+                this.expr(tree, names, types, decl.init, false);
+              }
+            }
+            break;
+          case ItemKind.Function:
+            this.functionNode(tree, names, types, item.a, span);
+            break;
+          case ItemKind.Class:
+            for (let i: u32 = 0; i < item.f; i += 1) {
+              const m = tree.extraClassMembers[(item.e + i) as usize].clone();
+              if (m.kind === ClassMemberKind.Field) {
+                if (m.b !== NO_ID) {
+                  this.expr(tree, names, types, m.b, false);
+                }
+              } else {
+                this.functionNode(tree, names, types, m.a, m.span);
+              }
+            }
+            break;
+          case ItemKind.TypeAlias:
+            this.typeAnnotation(tree, item.c);
+            break;
+          case ItemKind.Interface:
+            for (let i: u32 = 0; i < item.f; i += 1) {
+              const m = tree.extraTypeMembers[(item.e + i) as usize].clone();
+              if (m.kind === TypeMemberKind.Field) {
+                this.typeAnnotation(tree, m.id);
+              }
+            }
+            break;
+          case ItemKind.Enum:
+            for (let i: u32 = 0; i < item.c; i += 1) {
+              const m = tree.extraEnumMembers[(item.b + i) as usize].clone();
+              if (m.value !== NO_ID) {
+                this.expr(tree, names, types, m.value, false);
+              }
+            }
+            break;
+        }
+        break;
+      }
+    }
+  }
+
+  typeAnnotation(tree: Tree, id: TypeId): void {
+    const span = tree.typeSpan(id);
+    const ty = tree.ty(id);
+    switch (ty.kind) {
+      case SyntaxTypeKind.Array:
+        this.reject(
+          span,
+          "growable arrays need the runtime allocator, which is turned off by `\"runtime\": \"none\"`",
+          "needs the runtime allocator",
+          "use a fixed-size array `Array<T, N>` instead",
+        );
+        break;
+      case SyntaxTypeKind.Name:
+        if (ty.b === 1) {
+          const name = tree.text(tree.extraNames[ty.a as usize].symbol);
+          if (
+            name === "Bytes" ||
+            name === "Map" ||
+            name === "Set" ||
+            name === "Promise" ||
+            name === "Channel" ||
+            name === "Shared" ||
+            name === "Weak" ||
+            name === "TaskGroup"
+          ) {
+            const help: string? =
+              name === "Bytes" ? "use a fixed-size array `Array<u8, N>` instead" : null;
+            this.reject(
+              span,
+              `\`${name}\` needs the runtime, which is turned off by \`"runtime": "none"\``,
+              "needs the runtime",
+              help,
+            );
+          }
+        }
+        for (let i: u32 = 0; i < ty.d; i += 1) {
+          this.typeAnnotation(tree, tree.extraIds[(ty.c + i) as usize]);
+        }
+        break;
+      case SyntaxTypeKind.Object:
+        for (let i: u32 = 0; i < ty.b; i += 1) {
+          const m = tree.extraTypeMembers[(ty.a + i) as usize].clone();
+          if (m.kind === TypeMemberKind.Field) {
+            this.typeAnnotation(tree, m.id);
+          }
+        }
+        break;
+      case SyntaxTypeKind.Tuple:
+      case SyntaxTypeKind.Union:
+        for (let i: u32 = 0; i < ty.b; i += 1) {
+          this.typeAnnotation(tree, tree.extraIds[(ty.a + i) as usize]);
+        }
+        break;
+      case SyntaxTypeKind.FixedArray:
+      case SyntaxTypeKind.Optional:
+        this.typeAnnotation(tree, ty.a);
+        break;
+      case SyntaxTypeKind.Function:
+        for (let i: u32 = 0; i < ty.b; i += 1) {
+          const p = tree.extraParams[(ty.a + i) as usize].clone();
+          if (p.ty !== NO_ID) {
+            this.typeAnnotation(tree, p.ty);
+          }
+        }
+        this.typeAnnotation(tree, ty.c);
+        break;
+      default:
+        break;
+    }
+  }
+
+  pattern(tree: Tree, names: Names, types: Types, id: PatternId): void {
+    const span = tree.patternSpan(id);
+    const bindingVar = names.binding(id);
+    if (bindingVar !== null) {
+      this.checkType(types, types.variable(bindingVar), span, false);
+    }
+    const pat = tree.pattern(id);
+    switch (pat.kind) {
+      case PatternKind.Error:
+      case PatternKind.Name:
+      case PatternKind.This:
+        break;
+      case PatternKind.Object:
+        for (let i: u32 = 0; i < pat.b; i += 1) {
+          const field = tree.extraObjPatFields[(pat.a + i) as usize].clone();
+          const fieldVar = names.nameBinding(id, field.key.clone());
+          if (fieldVar !== null) {
+            this.checkType(types, types.variable(fieldVar), field.key.span.clone(), false);
+          }
+          if (field.value !== NO_ID) {
+            this.pattern(tree, names, types, field.value);
+          }
+          if (field.defaultExpr !== NO_ID) {
+            this.expr(tree, names, types, field.defaultExpr, false);
+          }
+        }
+        if (pat.c !== NO_ID) {
+          const rest = tree.extraNames[pat.c as usize].clone();
+          const restVar = names.nameBinding(id, rest.clone());
+          if (restVar !== null) {
+            this.checkType(types, types.variable(restVar), rest.span.clone(), false);
+          }
+        }
+        break;
+      case PatternKind.Array:
+        for (let i: u32 = 0; i < pat.b; i += 1) {
+          const elem = tree.extraArrPatElems[(pat.a + i) as usize].clone();
+          if (elem.present) {
+            this.pattern(tree, names, types, elem.pattern);
+            if (elem.defaultExpr !== NO_ID) {
+              this.expr(tree, names, types, elem.defaultExpr, false);
+            }
+          }
+        }
+        if (pat.c !== NO_ID) {
+          this.pattern(tree, names, types, pat.c);
+        }
+        break;
+    }
+  }
+
+  functionNode(tree: Tree, names: Names, types: Types, id: FunctionId, span: Span): void {
+    const fn = tree.fnNode(id);
+    if (fn.isAsync) {
+      this.reject(
+        span.clone(),
+        "`async` functions need the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+        "needs the runtime scheduler",
+        null,
+      );
+    }
+    const allowInterface = types.isCopied(id);
+    const paramTys = types.paramsOf(id);
+    for (let i: u32 = 0; i < fn.params.len; i += 1) {
+      const param = tree.extraParams[(fn.params.start + i) as usize].clone();
+      const paramSpan =
+        param.ty !== NO_ID ? tree.typeSpan(param.ty) : tree.patternSpan(param.pattern);
+      if ((i as usize) < (paramTys.length as usize)) {
+        this.checkType(types, paramTys[i as usize].clone(), paramSpan, allowInterface);
+      }
+      if (param.defaultExpr !== NO_ID) {
+        this.expr(tree, names, types, param.defaultExpr, false);
+      }
+    }
+    const resultSpan = fn.hasResult ? tree.typeSpan(fn.resultType) : span;
+    this.checkType(types, types.resultOf(id), resultSpan, false);
+    if (fn.bodyKind === FunctionBodyKind.Block) {
+      this.stmt(tree, names, types, fn.bodyId);
+    } else if (fn.bodyKind === FunctionBodyKind.Expr) {
+      this.expr(tree, names, types, fn.bodyId, false);
+    }
+  }
+
+  args(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    start: u32,
+    len: u32,
+    lentCallbacks: boolean,
+  ): void {
+    for (let i: u32 = 0; i < len; i += 1) {
+      this.expr(tree, names, types, tree.extraArgs[(start + i) as usize].value, lentCallbacks);
+    }
+  }
+
+  expr(tree: Tree, names: Names, types: Types, id: ExprId, lentCallback: boolean): void {
+    const span = tree.exprSpan(id);
+    const e = tree.expr(id);
+    switch (e.kind) {
+      case ExprKind.Error:
+      case ExprKind.This:
+      case ExprKind.Null:
+      case ExprKind.Bool:
+      case ExprKind.Number:
+      case ExprKind.String:
+        break;
+      case ExprKind.Name: {
+        const def = names.definition(id);
+        if (def !== null && def.kind === DefKind.Global && def.id === (Global.Console as u32)) {
+          this.reject(
+            span.clone(),
+            "`console` needs the runtime, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime",
+            "declare an `@extern(\"C\")` function to write output",
+          );
+        }
+        break;
+      }
+      case ExprKind.Template:
+        this.reject(
+          span.clone(),
+          "template strings build new text on the heap and need the runtime",
+          "needs the runtime allocator",
+          null,
+        );
+        for (let i: u32 = 0; i < e.d; i += 1) {
+          this.expr(tree, names, types, tree.extraIds[(e.c + i) as usize], false);
+        }
+        break;
+      case ExprKind.Array:
+        if (types.of(id).kind === TypeKind.Array) {
+          this.reject(
+            span.clone(),
+            "growable arrays need the runtime allocator, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime allocator",
+            "give it a fixed-size array type like `Array<T, N>`",
+          );
+        }
+        this.args(tree, names, types, e.a, e.b, false);
+        break;
+      case ExprKind.Object:
+        for (let i: u32 = 0; i < e.b; i += 1) {
+          const prop = tree.extraProps[(e.a + i) as usize].clone();
+          if (prop.kind === PropertyKind.Field) {
+            if (prop.name.kind === PropertyNameKind.Computed) {
+              this.expr(tree, names, types, prop.name.id, false);
+            }
+            this.expr(tree, names, types, prop.value, false);
+          } else if (prop.kind === PropertyKind.Shorthand || prop.kind === PropertyKind.Spread) {
+            this.expr(tree, names, types, prop.value, false);
+          } else {
+            this.functionNode(tree, names, types, prop.value, prop.span);
+          }
+        }
+        break;
+      case ExprKind.Function:
+        if (!lentCallback && names.captures(e.a).length > 0) {
+          this.reject(
+            span.clone(),
+            "a closure that captures variables and is kept needs the runtime allocator",
+            "needs the runtime allocator",
+            null,
+          );
+        }
+        this.functionNode(tree, names, types, e.a, span.clone());
+        break;
+      case ExprKind.Unary:
+        if (unaryOpFromU8(e.op) === UnaryOp.Await) {
+          this.reject(
+            span.clone(),
+            "`await` needs the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime scheduler",
+            null,
+          );
+        }
+        this.expr(tree, names, types, e.a, false);
+        break;
+      case ExprKind.Postfix:
+        this.expr(tree, names, types, e.a, false);
+        break;
+      case ExprKind.Binary: {
+        const op = binaryOpFromU8(e.op);
+        if (op === BinaryOp.Add && types.of(id).kind === TypeKind.String) {
+          this.reject(
+            span.clone(),
+            "joining strings builds new text on the heap and needs the runtime",
+            "needs the runtime allocator",
+            null,
+          );
+        } else if (op === BinaryOp.Power) {
+          this.reject(
+            span.clone(),
+            "exponentiation `**` needs the runtime",
+            "needs the runtime",
+            null,
+          );
+        } else if (
+          (op === BinaryOp.Equal ||
+            op === BinaryOp.NotEqual ||
+            op === BinaryOp.Less ||
+            op === BinaryOp.Greater ||
+            op === BinaryOp.LessEqual ||
+            op === BinaryOp.GreaterEqual) &&
+          (types.usedAs(e.a).kind === TypeKind.String || types.usedAs(e.b).kind === TypeKind.String)
+        ) {
+          this.reject(
+            span.clone(),
+            "comparing `string` values needs the runtime",
+            "needs the runtime",
+            null,
+          );
+        }
+        this.expr(tree, names, types, e.a, false);
+        this.expr(tree, names, types, e.b, false);
+        break;
+      }
+      case ExprKind.Assign:
+        if (e.flags === 1) {
+          const op = binaryOpFromU8(e.op);
+          if (op === BinaryOp.Add && types.of(e.a).kind === TypeKind.String) {
+            this.reject(
+              span.clone(),
+              "joining strings builds new text on the heap and needs the runtime",
+              "needs the runtime allocator",
+              null,
+            );
+          }
+          if (op === BinaryOp.Power) {
+            this.reject(
+              span.clone(),
+              "exponentiation `**=` needs the runtime",
+              "needs the runtime",
+              null,
+            );
+          }
+        }
+        this.expr(tree, names, types, e.a, false);
+        this.expr(tree, names, types, e.b, false);
+        break;
+      case ExprKind.Conditional:
+        this.expr(tree, names, types, e.a, false);
+        this.expr(tree, names, types, e.b, false);
+        this.expr(tree, names, types, e.c, false);
+        break;
+      case ExprKind.As:
+        this.expr(tree, names, types, e.a, false);
+        this.typeAnnotation(tree, e.b);
+        break;
+      case ExprKind.Catch:
+        this.expr(tree, names, types, e.a, false);
+        if (e.op === (CatchKind.Fallback as u8)) {
+          this.expr(tree, names, types, e.b, false);
+        } else if (e.op === (CatchKind.Block as u8)) {
+          this.stmt(tree, names, types, e.b);
+        } else {
+          this.functionNode(tree, names, types, e.b, span.clone());
+        }
+        break;
+      case ExprKind.Member:
+        this.expr(tree, names, types, e.a, false);
+        break;
+      case ExprKind.Index:
+        this.expr(tree, names, types, e.a, false);
+        this.expr(tree, names, types, e.b, false);
+        break;
+      case ExprKind.Call: {
+        if (names.isPanic(tree, id)) {
+          this.reject(
+            span.clone(),
+            "`panic` needs the runtime, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime",
+            null,
+          );
+        } else if (names.isSpawn(tree, e.a)) {
+          this.reject(
+            span.clone(),
+            "`spawn` needs the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime scheduler",
+            null,
+          );
+        } else if (names.waitsTogether(tree, e.a) !== null) {
+          this.reject(
+            span.clone(),
+            "waiting on tasks needs the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime scheduler",
+            null,
+          );
+        } else if (names.isIsolate(tree, e.a)) {
+          this.reject(
+            span.clone(),
+            "`isolate` needs the runtime, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime",
+            null,
+          );
+        } else {
+          const lm = names.libraryMember(tree, e.a);
+          if (lm !== null) {
+            const memberName = tree.text(lm.name.symbol);
+            const base = lm.object;
+            if (
+              (base === "Number" && (memberName === "parse" || memberName === "isInteger")) ||
+              (base === "Math" &&
+                (memberName === "round" ||
+                  memberName === "sign" ||
+                  memberName === "cbrt" ||
+                  memberName === "tan" ||
+                  memberName === "asin" ||
+                  memberName === "acos" ||
+                  memberName === "atan" ||
+                  memberName === "atan2" ||
+                  memberName === "hypot" ||
+                  memberName === "pow")) ||
+              base === "Promise" ||
+              base === "Shared" ||
+              base === "TaskGroup" ||
+              base === "Channel" ||
+              base === "Map" ||
+              base === "Set"
+            ) {
+              this.reject(
+                span.clone(),
+                `\`${base}.${memberName}\` needs the runtime`,
+                "needs the runtime",
+                null,
+              );
+            }
+          } else {
+            const calleeNode = tree.expr(e.a);
+            if (calleeNode.kind === ExprKind.Member) {
+              const method = tree.text(tree.extraNames[calleeNode.b as usize].symbol);
+              if (types.usedAs(calleeNode.a).kind === TypeKind.String) {
+                this.reject(
+                  span.clone(),
+                  `string method \`${method}\` needs the runtime`,
+                  "needs the runtime",
+                  null,
+                );
+              } else if (method === "toString" || method === "toFixed" || method === "parse") {
+                this.reject(
+                  span.clone(),
+                  `\`${method}\` needs the runtime`,
+                  "needs the runtime",
+                  null,
+                );
+              }
+            }
+          }
+        }
+        const calleeDef = names.definition(e.a);
+        if (calleeDef !== null && calleeDef.kind === DefKind.Builtin) {
+          const b = builtinFromId(calleeDef.id);
+          if (b === Builtin.MemAlloc || b === Builtin.MemRealloc || b === Builtin.MemFree) {
+            this.reject(
+              span.clone(),
+              "heap allocation needs the runtime, which is turned off by `\"runtime\": \"none\"`",
+              "needs the runtime",
+              "use `Arena.fromBuffer(ptr, size)` for freestanding memory",
+            );
+          }
+        }
+        this.expr(tree, names, types, e.a, false);
+        this.args(tree, names, types, e.d, e.e, true);
+        break;
+      }
+      case ExprKind.New: {
+        const calleeDef = names.definition(e.a);
+        if (
+          calleeDef !== null &&
+          calleeDef.kind === DefKind.Builtin &&
+          builtinFromId(calleeDef.id) === Builtin.Arena
+        ) {
+          this.reject(
+            span.clone(),
+            "`new Arena(...)` allocates on the heap and needs the runtime",
+            "needs the runtime",
+            "use `Arena.fromBuffer(ptr, size)` with a stack or static buffer",
+          );
+        }
+        this.expr(tree, names, types, e.a, false);
+        this.args(tree, names, types, e.d, e.e, false);
+        break;
+      }
+    }
+    this.checkType(types, types.of(id), span.clone(), false);
+    this.checkType(types, types.usedAs(id), span, false);
+  }
+}
+
+export function checkFreestanding(tree: Tree, names: Names, types: Types): Diagnostic[] {
+  const checker = new Checker();
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const stmt = tree.root[i];
+    if (tree.libraryAt(tree.stmtSpan(stmt).start) !== null) {
+      continue;
+    }
+    checker.stmt(tree, names, types, stmt);
+  }
+  return checker.diagnostics;
+}

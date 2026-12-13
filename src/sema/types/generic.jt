@@ -1,0 +1,2243 @@
+import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { Span, makeSpan, spanTo } from "../../syntax/source.jt";
+import {
+  Argument,
+  Declarator,
+  ExprId,
+  ExprKind,
+  FunctionId,
+  FunctionKind,
+  ItemKind,
+  NO_ID,
+  ParamMode,
+  PatternKind,
+  StmtId,
+  StmtKind,
+  Tree,
+  TypeId,
+  TypeKind as AstTypeKind,
+  TypeMember,
+  TypeParam,
+} from "../../syntax/tree.jt";
+import { DefKind, GenericKind, Names, VariableId } from "../names.jt";
+import { Flows, paramKey } from "../flow.jt";
+import { Path, pathVariable } from "../path.jt";
+import {
+  Ty,
+  TypeKind,
+  tyEquals,
+  tyError,
+  tyFunction,
+  tyIsNumber,
+  tyNumber,
+  tyObject,
+  tyUndecided,
+  tyView,
+  viewKindFromExtra,
+} from "./ty.jt";
+import { Field, FunctionType } from "./tables.jt";
+import {
+  Body,
+  BuiltIn,
+  ClosureChanged,
+  Passing,
+  Side,
+  TypeEngine,
+  TypeState,
+  becauseWith,
+  builtInCompares,
+  builtInName,
+  builtInNamed,
+  genericParamKey,
+  stmtTypesKey,
+} from "./state.jt";
+
+export type BoundParam = {
+  param: u32;
+  ty: Ty;
+};
+
+type ParamOwner = {
+  debug: string;
+  index: usize;
+};
+
+const FROM_AROUND = "using a function that a function around this one was passed";
+
+function hasErrorTy(list: Ty[]): boolean {
+  for (let i: usize = 0; i < (list.length as usize); i += 1) {
+    if (list[i].kind === TypeKind.Error) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function tyListEquals(a: Ty[], b: Ty[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < (a.length as usize); i += 1) {
+    if (!tyEquals(a[i], b[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasBound(bound: BoundParam[], param: u32): boolean {
+  for (let i: usize = 0; i < (bound.length as usize); i += 1) {
+    if (bound[i].param === param) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findBound(bound: BoundParam[], param: u32): Ty? {
+  for (let i: usize = 0; i < (bound.length as usize); i += 1) {
+    if (bound[i].param === param) {
+      return bound[i].ty.clone();
+    }
+  }
+  return null;
+}
+
+function truncateDiagnostics(mut c: TypeState, len: usize): void {
+  while ((c.diagnostics.length as usize) > len) {
+    c.diagnostics.pop();
+  }
+}
+
+function trimBackticks(text: string): string {
+  let out = text;
+  while (out.startsWith("`")) {
+    const a = out.next(out.start);
+    out = out.slice(a, out.end);
+  }
+  while (out.endsWith("`")) {
+    const b = out.prev(out.end);
+    out = out.slice(out.start, b);
+  }
+  return out;
+}
+
+function counted(count: usize, one: string, many: string): string {
+  const word = count === 1 ? one : many;
+  return `${count} ${word}`;
+}
+
+function argumentCountExact(
+  mut c: TypeState,
+  tree: Tree,
+  span: Span,
+  name: string,
+  declaredAt: Span,
+  params: Ty[],
+  args: Argument[],
+): void {
+  const wanted = params.length as usize;
+  let needed: usize = 0;
+  for (let i: usize = 0; i < wanted; i += 1) {
+    const r = c.resolve(params[i].clone());
+    if (r.kind !== TypeKind.Optional && r.kind !== TypeKind.Error) {
+      needed = i + 1;
+    }
+  }
+  const argLen = args.length as usize;
+  if (argLen >= needed && argLen <= wanted) {
+    return;
+  }
+  let place = makeSpan(span.end > 0 ? span.end - 1 : 0, span.end);
+  let label = "";
+  if (argLen > wanted) {
+    const first = args[wanted].value;
+    const last = args[argLen - 1].value;
+    place = spanTo(tree.exprSpan(first), tree.exprSpan(last));
+    const these = argLen - wanted === 1 ? "this" : "these";
+    label = `${name} does not take ${these}`;
+  } else {
+    const missing = needed - argLen;
+    label = `${counted(missing, "argument is", "arguments are")} missing`;
+  }
+  const diff = wanted - needed;
+  let rangePrefix = "";
+  if (diff === 1) {
+    rangePrefix = `${needed} or `;
+  } else if (diff > 1) {
+    rangePrefix = `${needed} to `;
+  }
+  const diag = new Diagnostic(
+    ErrorName.WrongArgumentCount,
+    `${name} takes ${rangePrefix}${counted(wanted, "argument", "arguments")}, and ${counted(argLen, "is", "are")} given`,
+    place,
+    label,
+  );
+  let declaredText = `${name} is declared with ${counted(wanted, "parameter", "parameters")}`;
+  if (needed < wanted) {
+    const last = diff === 1 ? "the last" : `the last ${diff}`;
+    declaredText = `${declaredText}, and ${last} may be left out`;
+  }
+  diag.addSecondary(declaredAt, declaredText);
+  c.diagnostics.push(diag);
+}
+
+export function builtIn(tree: Tree, constraint: TypeId): BuiltIn? {
+  const tn = tree.ty(constraint);
+  if (tn.kind !== AstTypeKind.Name || tn.b !== 1 || tn.d !== 0) {
+    return null;
+  }
+  const seg = tree.extraNames[tn.a as usize];
+  return builtInNamed(tree.text(seg.symbol));
+}
+
+export function promisedOf(c: TypeState, ty: Ty): BuiltIn? {
+  const r = c.resolve(ty.clone());
+  if (r.kind === TypeKind.Object) {
+    return c.promised.get(r.id);
+  }
+  return null;
+}
+
+export function isNotCompared(c: TypeState, ty: Ty): boolean {
+  const r = c.resolve(ty.clone());
+  if (r.kind === TypeKind.Object && c.isTypeParameter(r.id)) {
+    const p = promisedOf(c, ty.clone());
+    return p === null || !builtInCompares(p);
+  }
+  return false;
+}
+
+export function areOrdered(c: TypeState, leftIn: Ty, rightIn: Ty): boolean {
+  const left = c.resolve(leftIn.clone());
+  const right = c.resolve(rightIn.clone());
+  const p = promisedOf(c, left.clone());
+  return tyEquals(left, right) && p !== null && p === BuiltIn.Comparable;
+}
+
+export function isNotCloned(c: TypeState, ty: Ty): boolean {
+  const r = c.resolve(ty.clone());
+  if (r.kind === TypeKind.Object && c.isTypeParameter(r.id)) {
+    const p = c.promised.get(r.id);
+    return p === null || (p !== BuiltIn.Clone && p !== BuiltIn.Copy);
+  }
+  return false;
+}
+
+export function isTypeParameter(c: TypeState, object: u32): boolean {
+  return c.isTypeParameter(object);
+}
+
+function lacksBuiltIn(c: TypeState, to: Ty, asked: BuiltIn): string? {
+  const promised = promisedOf(c, to.clone());
+  if (promised !== null) {
+    const has =
+      promised === asked ||
+      (builtInCompares(asked) && builtInCompares(promised)) ||
+      (asked === BuiltIn.Clone && promised === BuiltIn.Copy);
+    return has ? null : "is a type parameter that does not extend it";
+  }
+  const resolved = c.resolve(to.clone());
+  if (resolved.kind === TypeKind.Object && c.isTypeParameter(resolved.id)) {
+    return "is a type parameter that extends nothing";
+  }
+  switch (asked) {
+    case BuiltIn.Equatable:
+    case BuiltIn.Hashable: {
+      const nc = notComparedIn(c, to.clone());
+      if (nc === null) {
+        return null;
+      }
+      if (nc === "a promise") {
+        return "holds a promise, which has nothing to compare";
+      }
+      if (nc === "a channel") {
+        return "holds a channel, which has nothing to compare";
+      }
+      if (nc === "a shared object") {
+        return "holds a handle to a shared object, which has nothing to compare";
+      }
+      return "holds a function, which has nothing to compare";
+    }
+    case BuiltIn.Comparable: {
+      const ordered = tyIsNumber(resolved) || resolved.kind === TypeKind.String;
+      return ordered ? null : "is no number and no string, which `<` and `>` put in order";
+    }
+    case BuiltIn.Clone:
+      return c.hasCleanup(to.clone()) ? "holds an object with a cleanup, which is not copied" : null;
+    case BuiltIn.Copy:
+      return c.holdsObject(to.clone()) ? "is an owned type that moves rather than copies" : null;
+  }
+}
+
+function typeParamsOf(tree: Tree, kind: GenericKind, owner: u32): TypeParam[] {
+  let start: u32 = 0;
+  let len: u32 = 0;
+  if (kind === GenericKind.Function) {
+    const fn = tree.fnNode(owner);
+    start = fn.typeParams.start;
+    len = fn.typeParams.len;
+  } else if (kind === GenericKind.Class || kind === GenericKind.Type) {
+    const st = tree.stmt(owner);
+    if (st.kind === StmtKind.Item) {
+      const it = tree.itemNode(st.a);
+      if (
+        it.kind === ItemKind.Class ||
+        it.kind === ItemKind.Interface ||
+        it.kind === ItemKind.TypeAlias
+      ) {
+        start = it.a;
+        len = it.b;
+      }
+    }
+  }
+  const out: TypeParam[] = [];
+  for (let i: usize = 0; i < (len as usize); i += 1) {
+    out.push(tree.extraTypeParams[(start as usize) + i].clone());
+  }
+  return out;
+}
+
+function genericName(c: TypeState, tree: Tree, names: Names, kind: GenericKind, owner: u32): string {
+  if (kind === GenericKind.Function) {
+    return c.functionName(tree, names, owner);
+  }
+  if (kind === GenericKind.Class || kind === GenericKind.Type) {
+    const st = tree.stmt(owner);
+    if (st.kind === StmtKind.Item) {
+      const it = tree.itemNode(st.a);
+      if (
+        it.kind === ItemKind.Class ||
+        it.kind === ItemKind.Interface ||
+        it.kind === ItemKind.TypeAlias
+      ) {
+        return `\`${tree.text(it.name.symbol)}\``;
+      }
+    }
+  }
+  return "the type";
+}
+
+export function typeParameter(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  kind: GenericKind,
+  owner: u32,
+  index: usize,
+): Ty {
+  if (kind === GenericKind.Function && tree.isCopy(owner)) {
+    const b = c.bound.get(owner);
+    if (b !== null && index < (b.length as usize)) {
+      return b[index].clone();
+    }
+    return tyError();
+  }
+  if (kind === GenericKind.Class && tree.classCopied(owner) !== null) {
+    const b = c.boundClasses.get(owner);
+    if (b !== null && index < (b.length as usize)) {
+      return b[index].clone();
+    }
+    return tyError();
+  }
+  if (kind === GenericKind.Type) {
+    let i = c.typesRead.length as usize;
+    while (i > 0) {
+      i -= 1;
+      if (c.typesRead[i].stmt === owner) {
+        if (index < (c.typesRead[i].args.length as usize)) {
+          return c.typesRead[i].args[index].clone();
+        }
+        return tyError();
+      }
+    }
+  }
+  const key = genericParamKey(kind, owner, index);
+  const known = c.typeParameters.get(key);
+  if (known !== null) {
+    return known.clone();
+  }
+  const written = typeParamsOf(tree, kind, owner)[index].clone();
+  let promised: BuiltIn? = null;
+  if (written.constraint !== NO_ID) {
+    promised = builtIn(tree, written.constraint);
+  }
+  let hasAsked = false;
+  let asked: u32 = 0;
+  if (written.constraint !== NO_ID && promised === null) {
+    c.interfaceAllowed = true;
+    const askedTy = eng.writtenType(c, tree, names, flows, written.constraint);
+    c.interfaceAllowed = false;
+    if (askedTy.kind === TypeKind.Object && c.classes.of(askedTy.id) === null) {
+      hasAsked = true;
+      asked = askedTy.id;
+    } else if (askedTy.kind !== TypeKind.Error) {
+      const span = tree.typeSpan(written.constraint);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        "a type parameter extends an interface or an object type, and this is another type",
+        span,
+        "not a type that says what a value has",
+      ));
+    }
+  }
+  const fields: Field[] = hasAsked ? c.objects.fields(asked) : [];
+  const object = c.objects.declare(fields, written.name.symbol);
+  c.parameterTypesSet.add(object);
+  if (promised !== null) {
+    c.promised.set(object, promised);
+    if (promised === BuiltIn.Copy) {
+      c.copyParameters.add(object);
+    }
+  }
+  if (hasAsked) {
+    c.extended.set(object, asked);
+    eng.extendsInterface(c, tree, names, flows, object, asked);
+  }
+  const ty = tyObject(object);
+  c.typeParameters.set(key, ty.clone());
+  return ty;
+}
+
+function extendedTypesFit(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: ExprId,
+  kind: GenericKind,
+  owner: u32,
+  bound: BoundParam[],
+): boolean {
+  let fits = true;
+  for (let i: usize = 0; i < (bound.length as usize); i += 1) {
+    const parameter = bound[i].param;
+    const toRaw = bound[i].ty.clone();
+    const promisedAsked = c.promised.get(parameter);
+    if (promisedAsked !== null) {
+      if (!hasBuiltIn(c, tree, names, id, kind, owner, parameter, toRaw, promisedAsked)) {
+        fits = false;
+      }
+      continue;
+    }
+    const asked = c.extended.get(parameter);
+    if (asked === null) {
+      continue;
+    }
+    const to = c.resolve(toRaw.clone());
+    let lacks: string? = null;
+    if (to.kind === TypeKind.Object) {
+      lacks = eng.lacks(c, tree, names, flows, to.id, asked);
+    } else if (to.kind !== TypeKind.Error) {
+      lacks = "is no object";
+    }
+    if (lacks === null) {
+      continue;
+    }
+    fits = false;
+    const e = tree.expr(id);
+    const name = genericName(c, tree, names, kind, owner);
+    const paramText = c.typeText(tree, tyObject(parameter));
+    const askedText = c.typeText(tree, tyObject(asked));
+    const found = c.typeText(tree, to.clone());
+    const d = new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`${paramText}\` of ${name} extends \`${askedText}\`, and this call uses it with ${c.described(tree, to.clone())}`,
+      tree.exprSpan(e.a),
+      `\`${paramText}\` is \`${found}\` in this call`,
+    );
+    d.setHelp(`\`${found}\` ${lacks}`);
+    c.diagnostics.push(d);
+  }
+  return fits;
+}
+
+function hasBuiltIn(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  id: ExprId,
+  kind: GenericKind,
+  owner: u32,
+  parameter: u32,
+  toRaw: Ty,
+  asked: BuiltIn,
+): boolean {
+  const to = c.resolve(toRaw.clone());
+  if (to.kind === TypeKind.Error) {
+    return true;
+  }
+  const lacks = lacksBuiltIn(c, to.clone(), asked);
+  if (lacks === null) {
+    return true;
+  }
+  const e = tree.expr(id);
+  const at =
+    e.kind === ExprKind.Call || e.kind === ExprKind.New
+      ? tree.exprSpan(e.a)
+      : tree.exprSpan(id);
+  const name = genericName(c, tree, names, kind, owner);
+  const paramText = c.typeText(tree, tyObject(parameter));
+  const askedText = builtInName(asked);
+  const found = c.typeText(tree, to.clone());
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `\`${paramText}\` of ${name} extends \`${askedText}\`, and this uses it with ${c.described(tree, to.clone())}`,
+    at,
+    `\`${paramText}\` is \`${found}\` here`,
+  );
+  d.setHelp(`\`${found}\` ${lacks}`);
+  c.diagnostics.push(d);
+  return false;
+}
+
+export function classTypesFit(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  cls: StmtId,
+  types: Ty[],
+  span: Span,
+): boolean {
+  const tps = typeParamsOf(tree, GenericKind.Class, cls);
+  let fits = true;
+  for (let index: usize = 0; index < (types.length as usize); index += 1) {
+    if (index >= (tps.length as usize)) {
+      continue;
+    }
+    const written = tps[index].clone();
+    if (written.constraint === NO_ID) {
+      continue;
+    }
+    const asked = builtIn(tree, written.constraint);
+    if (asked === null) {
+      continue;
+    }
+    const to = c.resolve(types[index].clone());
+    if (to.kind === TypeKind.Error) {
+      continue;
+    }
+    const lacks = lacksBuiltIn(c, to.clone(), asked);
+    if (lacks === null) {
+      continue;
+    }
+    fits = false;
+    const name = genericName(c, tree, names, GenericKind.Class, cls);
+    const paramText = tree.text(written.name.symbol);
+    const askedText = builtInName(asked);
+    const found = c.typeText(tree, to.clone());
+    const d = new Diagnostic(
+      ErrorName.TypeMismatch,
+      `\`${paramText}\` of ${name} extends \`${askedText}\`, and this uses it with ${c.described(tree, to.clone())}`,
+      span.clone(),
+      `\`${paramText}\` is \`${found}\` here`,
+    );
+    d.setHelp(`\`${found}\` ${lacks}`);
+    c.diagnostics.push(d);
+  }
+  return fits;
+}
+
+export function typeParametersBuilt(mut c: TypeState, tree: Tree, fnId: FunctionId): boolean {
+  const written = tree.fnNode(fnId);
+  if (written.typeParams.len === 0) {
+    return true;
+  }
+  const first = tree.extraTypeParams[written.typeParams.start as usize].clone();
+  const allowed =
+    written.kind === FunctionKind.Declaration ||
+    written.kind === FunctionKind.Method ||
+    written.kind === FunctionKind.Arrow ||
+    written.kind === FunctionKind.Expression;
+  if (!allowed) {
+    c.unbuilt(first.name.span, "type parameters on this kind of function");
+    return false;
+  }
+  return true;
+}
+
+export function mentionsTypeParameter(c: TypeState, ty: Ty): boolean {
+  const seen = new Set<u32>();
+  return mentionsTypeParameterSeen(c, ty.clone(), seen);
+}
+
+function mentionsTypeParameterSeen(c: TypeState, ty: Ty, mut seen: Set<u32>): boolean {
+  const r = c.resolve(ty.clone());
+  switch (r.kind) {
+    case TypeKind.Object: {
+      if (c.isTypeParameter(r.id)) {
+        return true;
+      }
+      if (seen.has(r.id)) {
+        return false;
+      }
+      seen.add(r.id);
+      const ca = c.classArgs.get(r.id);
+      if (ca !== null) {
+        const args = ca.args.clone();
+        for (let i: usize = 0; i < (args.length as usize); i += 1) {
+          if (mentionsTypeParameterSeen(c, args[i].clone(), seen)) {
+            return true;
+          }
+        }
+      }
+      const fields = c.objects.fields(r.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (mentionsTypeParameterSeen(c, fields[i].ty.clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case TypeKind.Optional: {
+      const inner = c.optionals.inner(r.id);
+      return mentionsTypeParameterSeen(c, inner, seen);
+    }
+    case TypeKind.Array:
+    case TypeKind.View: {
+      const elem = c.arrays.element(r.id);
+      return mentionsTypeParameterSeen(c, elem, seen);
+    }
+    case TypeKind.FixedArray: {
+      const elem = c.fixedArrays.element(r.id);
+      return mentionsTypeParameterSeen(c, elem, seen);
+    }
+    case TypeKind.Pointer: {
+      const inner = c.pointee(r.id).clone();
+      return mentionsTypeParameterSeen(c, inner, seen);
+    }
+    case TypeKind.Atomic: {
+      const inner = c.atomicInner(r.id).clone();
+      return mentionsTypeParameterSeen(c, inner, seen);
+    }
+    case TypeKind.Union: {
+      const members = c.unions.members(r.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        if (mentionsTypeParameterSeen(c, members[i].clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case TypeKind.Function: {
+      const fn = c.callables.get(r.id);
+      for (let i: usize = 0; i < (fn.params.length as usize); i += 1) {
+        if (mentionsTypeParameterSeen(c, fn.params[i].clone(), seen)) {
+          return true;
+        }
+      }
+      return mentionsTypeParameterSeen(c, fn.result.clone(), seen);
+    }
+    default:
+      return false;
+  }
+}
+
+export function withBound(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  tyIn: Ty,
+  bound: BoundParam[],
+): Ty? {
+  const ty = c.resolve(tyIn.clone());
+  if (!mentionsTypeParameter(c, ty.clone())) {
+    return ty;
+  }
+  switch (ty.kind) {
+    case TypeKind.Object: {
+      if (c.isTypeParameter(ty.id)) {
+        return findBound(bound, ty.id) ?? ty;
+      }
+      const ca = c.classArgs.get(ty.id);
+      if (ca === null && !c.isMadeByClass(ty.id)) {
+        const fields = c.objects.fields(ty.id);
+        const mapped: Field[] = [];
+        for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+          const f = fields[i].clone();
+          const fty = withBound(c, tree, names, flows, eng, f.ty.clone(), bound);
+          if (fty === null) {
+            return null;
+          }
+          mapped.push({
+            name: f.name,
+            ty: fty,
+            readonly: f.readonly,
+            always: f.always.clone(),
+          });
+        }
+        return tyObject(c.objects.listed(mapped, 0));
+      }
+      if (ca === null) {
+        return null;
+      }
+      const cls = ca.stmt;
+      const caArgs = ca.args.clone();
+      const types: Ty[] = [];
+      for (let i: usize = 0; i < (caArgs.length as usize); i += 1) {
+        const argTy = withBound(c, tree, names, flows, eng, caArgs[i].clone(), bound);
+        if (argTy === null) {
+          return null;
+        }
+        types.push(argTy);
+      }
+      return classFor(c, tree, names, flows, eng, cls, types, makeSpan(0, 0));
+    }
+    case TypeKind.Optional: {
+      const inner = withBound(c, tree, names, flows, eng, c.optionals.inner(ty.id), bound);
+      if (inner === null) {
+        return null;
+      }
+      return c.optional(inner);
+    }
+    case TypeKind.Array: {
+      const elem = withBound(c, tree, names, flows, eng, c.arrays.element(ty.id), bound);
+      if (elem === null) {
+        return null;
+      }
+      return c.arrayOf(elem);
+    }
+    case TypeKind.FixedArray: {
+      const len = c.fixedArrays.length(ty.id);
+      const elem = withBound(c, tree, names, flows, eng, c.fixedArrays.element(ty.id), bound);
+      if (elem === null) {
+        return null;
+      }
+      return c.fixedArrayOf(elem, len);
+    }
+    case TypeKind.View: {
+      const elem = withBound(c, tree, names, flows, eng, c.arrays.element(ty.id), bound);
+      if (elem === null) {
+        return null;
+      }
+      const arr = c.arrayOf(elem);
+      return tyView(arr.id, viewKindFromExtra(ty.extra));
+    }
+    case TypeKind.Pointer: {
+      const pInner = c.pointee(ty.id).clone();
+      const inner = withBound(c, tree, names, flows, eng, pInner, bound);
+      if (inner === null) {
+        return null;
+      }
+      return c.pointerOf(inner);
+    }
+    case TypeKind.Atomic: {
+      const aInner = c.atomicInner(ty.id).clone();
+      const inner = withBound(c, tree, names, flows, eng, aInner, bound);
+      if (inner === null) {
+        return null;
+      }
+      return c.atomicOf(inner);
+    }
+    case TypeKind.Function: {
+      const fn = c.callables.get(ty.id);
+      const params: Ty[] = [];
+      for (let i: usize = 0; i < (fn.params.length as usize); i += 1) {
+        const paramTy = withBound(c, tree, names, flows, eng, fn.params[i].clone(), bound);
+        if (paramTy === null) {
+          return null;
+        }
+        params.push(paramTy);
+      }
+      const result = withBound(c, tree, names, flows, eng, fn.result.clone(), bound);
+      if (result === null) {
+        return null;
+      }
+      return c.functionType({ params, result });
+    }
+    case TypeKind.Union: {
+      const oc = c.outcome(ty);
+      if (oc === null) {
+        return null;
+      }
+      const value = withBound(c, tree, names, flows, eng, oc.value.clone(), bound);
+      if (value === null) {
+        return null;
+      }
+      const err = withBound(c, tree, names, flows, eng, oc.error.clone(), bound);
+      if (err === null) {
+        return null;
+      }
+      return eng.resultMadeOf(c, tree, value, err, 0);
+    }
+    default:
+      return null;
+  }
+}
+
+function boundByArray(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: ExprId,
+  kind: GenericKind,
+  owner: u32,
+): BoundParam[] {
+  if (kind !== GenericKind.Function) {
+    return [];
+  }
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Call) {
+    return [];
+  }
+  const thisVar = names.receiver(owner);
+  if (thisVar === null) {
+    return [];
+  }
+  const callee = tree.expr(e.a);
+  if (callee.kind !== ExprKind.Member) {
+    return [];
+  }
+  if (!tree.isLibrary(owner)) {
+    return [];
+  }
+  eng.signature(c, tree, names, flows, owner);
+  const askedRaw = c.variables.get(thisVar);
+  const asked = askedRaw !== null ? c.elementsOf(askedRaw.clone()) : null;
+  const foundRaw = c.exprs.get(callee.a);
+  const found = foundRaw !== null ? c.elementsOf(foundRaw.clone()) : null;
+  if (asked !== null && found !== null) {
+    const ar = c.resolve(asked);
+    if (ar.kind === TypeKind.Object && c.isTypeParameter(ar.id)) {
+      return [{ param: ar.id, ty: found }];
+    }
+  }
+  return [];
+}
+
+export function boundByCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  kind: GenericKind,
+  owner: u32,
+  args: Argument[],
+  params: Ty[],
+): BoundParam[]? {
+  const writtenParams = typeParamsOf(tree, kind, owner);
+  const count = writtenParams.length as usize;
+  const parameters: Ty[] = [];
+  for (let index: usize = 0; index < count; index += 1) {
+    parameters.push(typeParameter(c, tree, names, flows, eng, kind, owner, index));
+  }
+  const callExpr = tree.expr(id);
+  const typeArgs: TypeId[] = [];
+  if (callExpr.kind === ExprKind.Call || callExpr.kind === ExprKind.New) {
+    for (let i: usize = 0; i < (callExpr.c as usize); i += 1) {
+      typeArgs.push(tree.extraIds[(callExpr.b as usize) + i]);
+    }
+  }
+  const name = genericName(c, tree, names, kind, owner);
+  const bound = boundByArray(c, tree, names, flows, eng, id, kind, owner);
+  if (typeArgs.length > 0) {
+    const openIndices: usize[] = [];
+    for (let index: usize = 0; index < (parameters.length as usize); index += 1) {
+      if (!hasBound(bound, parameters[index].id)) {
+        openIndices.push(index);
+      }
+    }
+    let required: usize = 0;
+    for (let i: usize = 0; i < (openIndices.length as usize); i += 1) {
+      if (writtenParams[openIndices[i]].defaultType === NO_ID) {
+        required = i + 1;
+      }
+    }
+    const max = openIndices.length as usize;
+    const taLen = typeArgs.length as usize;
+    if (taLen < required || taLen > max) {
+      const span = spanTo(tree.typeSpan(typeArgs[0]), tree.typeSpan(typeArgs[taLen - 1]));
+      const plural = max === 1 ? "" : "s";
+      const verb = taLen === 1 ? "is" : "are";
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        `${name} takes ${max} type argument${plural}, and ${taLen} ${verb} given`,
+        span,
+        "one for each type parameter",
+      ));
+      return null;
+    }
+    for (let i: usize = 0; i < taLen; i += 1) {
+      const index = openIndices[i];
+      bound.push({
+        param: parameters[index].id,
+        ty: eng.writtenType(c, tree, names, flows, typeArgs[i]),
+      });
+    }
+    for (let i = taLen; i < max; i += 1) {
+      const index = openIndices[i];
+      const defaultId = writtenParams[index].defaultType;
+      if (defaultId !== NO_ID) {
+        const defaultTy = eng.writtenType(c, tree, names, flows, defaultId);
+        const resolved = withBound(c, tree, names, flows, eng, defaultTy.clone(), bound) ?? defaultTy;
+        bound.push({ param: parameters[index].id, ty: resolved });
+      }
+    }
+    const inOrder: BoundParam[] = [];
+    for (let i: usize = 0; i < (parameters.length as usize); i += 1) {
+      const pObj = parameters[i].id;
+      inOrder.push({ param: pObj, ty: findBound(bound, pObj) ?? tyError() });
+    }
+    return extendedTypesFit(c, tree, names, flows, eng, id, kind, owner, inOrder)
+      ? inOrder
+      : null;
+  }
+  const pairLen = (params.length < args.length ? params.length : args.length) as usize;
+  for (let index: usize = 0; index < pairLen; index += 1) {
+    const resolvedParam = c.resolve(params[index].clone());
+    let asked = resolvedParam.clone();
+    let takesNull = false;
+    if (resolvedParam.kind === TypeKind.Optional) {
+      asked = c.optionals.inner(resolvedParam.id);
+      takesNull = true;
+    }
+    if (asked.kind === TypeKind.Array || asked.kind === TypeKind.View) {
+      const takesView = asked.kind === TypeKind.View;
+      const elemRes = c.resolve(c.arrays.element(asked.id));
+      if (elemRes.kind !== TypeKind.Object) {
+        continue;
+      }
+      const wanted = elemRes.id;
+      if (!c.isTypeParameter(wanted) || hasBound(bound, wanted)) {
+        continue;
+      }
+      let isRest = false;
+      if (kind === GenericKind.Function) {
+        const fnNode = tree.fnNode(owner);
+        if (index < (fnNode.params.len as usize)) {
+          isRest = tree.extraParams[(fnNode.params.start as usize) + index].rest;
+        }
+      }
+      const reported = c.diagnostics.length as usize;
+      const found = eng.value(c, tree, names, flows, body, args[index].value);
+      truncateDiagnostics(c, reported);
+      const fr = c.resolve(found);
+      let element: Ty? = null;
+      if (isRest && !args[index].spread) {
+        if (fr.kind === TypeKind.Undecided) {
+          element = tyNumber();
+        } else if (fr.kind !== TypeKind.Error) {
+          element = fr;
+        }
+      } else if (fr.kind === TypeKind.View && takesView) {
+        element = c.arrays.element(fr.id);
+      } else {
+        element = c.elementOf(fr);
+      }
+      if (element !== null) {
+        bound.push({ param: wanted, ty: element });
+      }
+      continue;
+    }
+    if (asked.kind === TypeKind.Pointer) {
+      const pInner = c.pointee(asked.id).clone();
+      const pointeeRes = c.resolve(pInner);
+      if (pointeeRes.kind !== TypeKind.Object) {
+        continue;
+      }
+      const wanted = pointeeRes.id;
+      if (!c.isTypeParameter(wanted) || hasBound(bound, wanted)) {
+        continue;
+      }
+      const reported = c.diagnostics.length as usize;
+      const found = eng.value(c, tree, names, flows, body, args[index].value);
+      truncateDiagnostics(c, reported);
+      let fr = c.resolve(found);
+      if (fr.kind === TypeKind.Optional && takesNull) {
+        fr = c.optionals.inner(fr.id);
+      }
+      fr = c.resolve(fr);
+      if (fr.kind === TypeKind.Pointer) {
+        bound.push({ param: wanted, ty: c.pointee(fr.id).clone() });
+      }
+      continue;
+    }
+    if (asked.kind === TypeKind.Atomic) {
+      const aInner = c.atomicInner(asked.id).clone();
+      const innerRes = c.resolve(aInner);
+      if (innerRes.kind !== TypeKind.Object) {
+        continue;
+      }
+      const wanted = innerRes.id;
+      if (!c.isTypeParameter(wanted) || hasBound(bound, wanted)) {
+        continue;
+      }
+      const reported = c.diagnostics.length as usize;
+      const found = eng.value(c, tree, names, flows, body, args[index].value);
+      truncateDiagnostics(c, reported);
+      let fr = c.resolve(found);
+      if (fr.kind === TypeKind.Optional && takesNull) {
+        fr = c.optionals.inner(fr.id);
+      }
+      fr = c.resolve(fr);
+      if (fr.kind === TypeKind.Atomic) {
+        bound.push({ param: wanted, ty: c.atomicInner(fr.id).clone() });
+      }
+      continue;
+    }
+    if (asked.kind !== TypeKind.Object) {
+      continue;
+    }
+    const askedObj = asked.id;
+    const askedCa = c.classArgs.get(askedObj);
+    if (askedCa !== null) {
+      const clsStmt = askedCa.stmt;
+      const wantedArgs = askedCa.args.clone();
+      const reported = c.diagnostics.length as usize;
+      const found = eng.value(c, tree, names, flows, body, args[index].value);
+      truncateDiagnostics(c, reported);
+      let fr = c.resolve(found);
+      if (fr.kind === TypeKind.Optional && takesNull) {
+        fr = c.optionals.inner(fr.id);
+      }
+      if (fr.kind !== TypeKind.Object) {
+        continue;
+      }
+      const foundCa = c.classArgs.get(fr.id);
+      if (foundCa === null || foundCa.stmt !== clsStmt) {
+        continue;
+      }
+      const givenArgs = foundCa.args.clone();
+      const argPairLen =
+        (wantedArgs.length < givenArgs.length ? wantedArgs.length : givenArgs.length) as usize;
+      for (let j: usize = 0; j < argPairLen; j += 1) {
+        const w = c.resolve(wantedArgs[j].clone());
+        if (w.kind === TypeKind.Object && c.isTypeParameter(w.id) && !hasBound(bound, w.id)) {
+          bound.push({ param: w.id, ty: givenArgs[j].clone() });
+        }
+      }
+      continue;
+    }
+    if (!c.isTypeParameter(askedObj) && mentionsTypeParameter(c, tyObject(askedObj))) {
+      const reported = c.diagnostics.length as usize;
+      const found = eng.value(c, tree, names, flows, body, args[index].value);
+      truncateDiagnostics(c, reported);
+      const fr = c.resolve(found);
+      if (fr.kind !== TypeKind.Object) {
+        continue;
+      }
+      const fields = c.objects.fields(askedObj);
+      for (let fi: usize = 0; fi < (fields.length as usize); fi += 1) {
+        const field = fields[fi].clone();
+        const w = c.resolve(field.ty.clone());
+        if (w.kind !== TypeKind.Object) {
+          continue;
+        }
+        const given = c.objects.field(fr.id, field.name);
+        if (c.isTypeParameter(w.id) && !hasBound(bound, w.id) && given !== null) {
+          const gr = c.resolve(given.ty);
+          bound.push({
+            param: w.id,
+            ty: gr.kind === TypeKind.Undecided ? tyNumber() : gr,
+          });
+        }
+      }
+      continue;
+    }
+    if (!c.isTypeParameter(askedObj) || hasBound(bound, askedObj)) {
+      continue;
+    }
+    const reported = c.diagnostics.length as usize;
+    const found = eng.value(c, tree, names, flows, body, args[index].value);
+    truncateDiagnostics(c, reported);
+    const fr = c.resolve(found);
+    if (fr.kind === TypeKind.Null || fr.kind === TypeKind.Error || fr.kind === TypeKind.Void) {
+      continue;
+    }
+    let resolvedFound = fr.clone();
+    if (fr.kind === TypeKind.Undecided) {
+      resolvedFound = tyNumber();
+    } else if (fr.kind === TypeKind.Optional && takesNull) {
+      resolvedFound = c.optionals.inner(fr.id);
+    }
+    bound.push({ param: askedObj, ty: resolvedFound });
+  }
+  for (let index: usize = 0; index < pairLen; index += 1) {
+    const pr = c.resolve(params[index].clone());
+    if (pr.kind !== TypeKind.Function) {
+      continue;
+    }
+    const asked = c.callables.get(pr.id);
+    const resTy = c.resolve(asked.result.clone());
+    if (resTy.kind !== TypeKind.Object) {
+      continue;
+    }
+    const resultObj = resTy.id;
+    if (!c.isTypeParameter(resultObj) || hasBound(bound, resultObj)) {
+      continue;
+    }
+    const passed = names.functionPassed(tree, args[index].value);
+    if (passed === null) {
+      continue;
+    }
+    const taken: Ty[] = [];
+    let allBound = true;
+    for (let pi: usize = 0; pi < (asked.params.length as usize); pi += 1) {
+      const bp = withBound(c, tree, names, flows, eng, asked.params[pi].clone(), bound);
+      if (bp === null) {
+        allBound = false;
+        break;
+      }
+      taken.push(bp);
+    }
+    if (!allBound) {
+      continue;
+    }
+    const argExpr = tree.expr(args[index].value);
+    if (argExpr.kind === ExprKind.Function) {
+      c.contextual.set(argExpr.a, taken);
+      closureChecked(c, tree, names, flows, eng, body, argExpr.a);
+    }
+    const givesRaw = eng.result(c, tree, names, flows, passed);
+    if (givesRaw === null) {
+      continue;
+    }
+    const givesRes = c.resolve(givesRaw);
+    if (givesRes.kind === TypeKind.Error || givesRes.kind === TypeKind.Void) {
+      continue;
+    }
+    bound.push({
+      param: resultObj,
+      ty: givesRes.kind === TypeKind.Undecided ? tyNumber() : givesRes,
+    });
+  }
+  for (let index: usize = 0; index < (parameters.length as usize); index += 1) {
+    const paramObj = parameters[index].id;
+    if (hasBound(bound, paramObj)) {
+      continue;
+    }
+    const defaultId = writtenParams[index].defaultType;
+    if (defaultId !== NO_ID) {
+      const defaultTy = eng.writtenType(c, tree, names, flows, defaultId);
+      const resolved = withBound(c, tree, names, flows, eng, defaultTy.clone(), bound) ?? defaultTy;
+      bound.push({ param: paramObj, ty: resolved });
+    }
+  }
+  for (let index: usize = 0; index < (parameters.length as usize); index += 1) {
+    if (!hasBound(bound, parameters[index].id)) {
+      const written = writtenParams[index].name.clone();
+      const text = tree.text(written.symbol);
+      const calleeSpan = tree.exprSpan(callExpr.a);
+      const prefix = kind === GenericKind.Class ? "new " : "";
+      const trimmed = trimBackticks(name);
+      const d = new Diagnostic(
+        ErrorName.TypeArguments,
+        `this call does not say what \`${text}\` is`,
+        calleeSpan,
+        `no argument of the call has the type \`${text}\``,
+      );
+      d.addSecondary(written.span, `\`${text}\` is declared here`);
+      d.setHelp(`write the type after the name, as in \`${prefix}${trimmed}<number>(...)\``);
+      c.diagnostics.push(d);
+      return null;
+    }
+  }
+  const inOrder: BoundParam[] = [];
+  for (let i: usize = 0; i < (parameters.length as usize); i += 1) {
+    const pObj = parameters[i].id;
+    inOrder.push({ param: pObj, ty: findBound(bound, pObj) ?? tyError() });
+  }
+  for (let i: usize = 0; i < (inOrder.length as usize); i += 1) {
+    if (c.resolve(inOrder[i].ty.clone()).kind === TypeKind.View) {
+      const written = writtenParams[i].name.clone();
+      const text = tree.text(written.symbol);
+      const found = c.described(tree, inOrder[i].ty.clone());
+      const d = new Diagnostic(
+        ErrorName.TypeArguments,
+        `\`${text}\` cannot stand for a view, and this call gives it ${found}`,
+        tree.exprSpan(callExpr.a),
+        `\`${text}\` would be ${found} here`,
+      );
+      d.setHelp(
+        `a view borrows its array, and a value of the type \`${text}\` can be kept: \`.clone()\` gives an array of the same elements to pass`,
+      );
+      c.diagnostics.push(d);
+      return null;
+    }
+  }
+  const ofLibrary = kind === GenericKind.Function && tree.isLibrary(owner);
+  if (!ofLibrary) {
+    for (let i: usize = 0; i < (inOrder.length as usize); i += 1) {
+      if (c.holdsPromise(inOrder[i].ty.clone())) {
+        c.unbuilt(tree.exprSpan(callExpr.a), "a type parameter that stands for a promise");
+        return null;
+      }
+    }
+  }
+  return extendedTypesFit(c, tree, names, flows, eng, id, kind, owner, inOrder) ? inOrder : null;
+}
+
+function resolveWrittenTypeArgs(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  kind: GenericKind,
+  owner: u32,
+  args: TypeId[],
+  span: Span,
+): Ty[]? {
+  const params = typeParamsOf(tree, kind, owner);
+  const count = params.length as usize;
+  let required: usize = 0;
+  for (let i: usize = 0; i < count; i += 1) {
+    if (params[i].defaultType === NO_ID) {
+      required = i + 1;
+    }
+  }
+  const argsLen = args.length as usize;
+  if (argsLen < required || argsLen > count) {
+    const name = genericName(c, tree, names, kind, owner);
+    const plural = count === 1 ? "" : "s";
+    const verb = argsLen === 1 ? "is" : "are";
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `${name} takes ${count} type argument${plural}, and ${argsLen} ${verb} given`,
+      span.clone(),
+      "one for each type parameter",
+    ));
+    return null;
+  }
+  const types: Ty[] = [];
+  for (let i: usize = 0; i < argsLen; i += 1) {
+    types.push(eng.writtenType(c, tree, names, flows, args[i]));
+  }
+  if ((types.length as usize) < count) {
+    const bound: BoundParam[] = [];
+    for (let i: usize = 0; i < (types.length as usize); i += 1) {
+      const tp = typeParameter(c, tree, names, flows, eng, kind, owner, i);
+      if (tp.kind === TypeKind.Object) {
+        bound.push({ param: tp.id, ty: types[i].clone() });
+      }
+    }
+    for (let i = types.length as usize; i < count; i += 1) {
+      const defaultId = params[i].defaultType;
+      const defaultTy =
+        defaultId !== NO_ID ? eng.writtenType(c, tree, names, flows, defaultId) : tyError();
+      const resolved = withBound(c, tree, names, flows, eng, defaultTy.clone(), bound) ?? defaultTy;
+      const tp = typeParameter(c, tree, names, flows, eng, kind, owner, i);
+      if (tp.kind === TypeKind.Object) {
+        bound.push({ param: tp.id, ty: resolved.clone() });
+      }
+      types.push(resolved);
+    }
+  }
+  return types;
+}
+
+export function classUsedWith(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  cls: StmtId,
+  args: TypeId[],
+  span: Span,
+): Ty {
+  const types = resolveWrittenTypeArgs(
+    c,
+    tree,
+    names,
+    flows,
+    eng,
+    GenericKind.Class,
+    cls,
+    args,
+    span.clone(),
+  );
+  if (types === null) {
+    return tyError();
+  }
+  if (!classTypesFit(c, tree, names, cls, types.clone(), span.clone())) {
+    return tyError();
+  }
+  return classFor(c, tree, names, flows, eng, cls, types, span);
+}
+
+export function typeUsedWith(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  declared: StmtId,
+  args: TypeId[],
+  span: Span,
+): Ty {
+  const types = resolveWrittenTypeArgs(
+    c,
+    tree,
+    names,
+    flows,
+    eng,
+    GenericKind.Type,
+    declared,
+    args,
+    span.clone(),
+  );
+  if (types === null || hasErrorTy(types)) {
+    return tyError();
+  }
+  const key = stmtTypesKey(declared, types);
+  const cached = c.typesMade.get(key);
+  if (cached !== null) {
+    return cached.clone();
+  }
+  for (let i: usize = 0; i < (c.typesRead.length as usize); i += 1) {
+    if (c.typesRead[i].stmt === declared && tyListEquals(c.typesRead[i].args, types)) {
+      return eng.partOfItself(c, tree, declared, span);
+    }
+  }
+  c.typesRead.push({ stmt: declared, args: types.clone() });
+  const made = genericTypeRead(c, tree, names, flows, eng, declared);
+  c.typesRead.pop();
+  c.typesMade.set(key, made.clone());
+  return made;
+}
+
+export function genericTypeRead(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  declared: StmtId,
+): Ty {
+  const st = tree.stmt(declared);
+  if (st.kind !== StmtKind.Item) {
+    return tyError();
+  }
+  const tps = typeParamsOf(tree, GenericKind.Type, declared);
+  for (let i: usize = 0; i < (tps.length as usize); i += 1) {
+    if (tps[i].constraint !== NO_ID) {
+      return c.unbuilt(tree.typeSpan(tps[i].constraint), "a type parameter of a type with `extends`");
+    }
+  }
+  const it = tree.itemNode(st.a);
+  if (it.kind === ItemKind.TypeAlias) {
+    return eng.writtenType(c, tree, names, flows, it.c);
+  }
+  if (it.kind === ItemKind.Interface) {
+    const extendsIds: TypeId[] = [];
+    for (let i: usize = 0; i < (it.d as usize); i += 1) {
+      extendsIds.push(tree.extraIds[(it.c as usize) + i]);
+    }
+    const members: TypeMember[] = [];
+    for (let i: usize = 0; i < (it.f as usize); i += 1) {
+      members.push(tree.extraTypeMembers[(it.e as usize) + i].clone());
+    }
+    return eng.interfaceType(c, tree, names, flows, it.name.clone(), extendsIds, members);
+  }
+  return tyError();
+}
+
+export function classFor(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  cls: StmtId,
+  types: Ty[],
+  span: Span,
+): Ty {
+  if (hasErrorTy(types)) {
+    return tyError();
+  }
+  const own: Ty[] = [];
+  for (let index: usize = 0; index < (types.length as usize); index += 1) {
+    own.push(typeParameter(c, tree, names, flows, eng, GenericKind.Class, cls, index));
+  }
+  if (tyListEquals(own, types) && tree.classCopied(cls) === null) {
+    return eng.declaredType(c, tree, names, flows, cls, span);
+  }
+  const key = keyOf(c, tree, types.clone());
+  const copy = tree.classInstanceFor(cls, key);
+  if (copy === null) {
+    c.classInstancesWanted.push({ stmtId: cls, madeFor: key });
+    return tyError();
+  }
+  c.boundClasses.set(copy, types.clone());
+  const ty = eng.declaredType(c, tree, names, flows, copy, span);
+  if (ty.kind === TypeKind.Object) {
+    c.classArgs.set(ty.id, { stmt: cls, args: types });
+    eng.receiversOf(c, tree, names, flows, copy, ty.clone());
+  }
+  return ty;
+}
+
+function parseGenericKey(key: string): ParamOwner {
+  const parts = key.split(":");
+  const kindNum = parts.length > 0 ? (u32.parse(parts[0]) ?? 0) : 0;
+  const ownerStr = parts.length > 1 ? parts[1] : "0";
+  const index = parts.length > 2 ? (usize.parse(parts[2]) ?? 0) : 0;
+  let debug = `Type(StmtId(${ownerStr}))`;
+  if (kindNum === (GenericKind.Function as u32)) {
+    debug = `Function(FunctionId(${ownerStr}))`;
+  } else if (kindNum === (GenericKind.Class as u32)) {
+    debug = `Class(StmtId(${ownerStr}))`;
+  }
+  return { debug, index };
+}
+
+function keyOf(c: TypeState, tree: Tree, types: Ty[]): string {
+  const texts: string[] = [];
+  for (let i: usize = 0; i < (types.length as usize); i += 1) {
+    let text = c.typeText(tree, types[i].clone());
+    const owners: ParamOwner[] = [];
+    parametersIn(c, types[i].clone(), owners);
+    for (let j: usize = 0; j < (owners.length as usize); j += 1) {
+      text += ` #${owners[j].debug}.${owners[j].index}`;
+    }
+    texts.push(text);
+  }
+  return texts.join(", ");
+}
+
+function parametersIn(c: TypeState, ty: Ty, mut found: ParamOwner[]): void {
+  const seen = new Set<u32>();
+  parametersInSeen(c, ty.clone(), found, seen);
+}
+
+function parametersInSeen(c: TypeState, ty: Ty, mut found: ParamOwner[], mut seen: Set<u32>): void {
+  const r = c.resolve(ty.clone());
+  switch (r.kind) {
+    case TypeKind.Object: {
+      if (c.isTypeParameter(r.id)) {
+        const keys = c.typeParameters.keys().clone();
+        const declared: ParamOwner[] = [];
+        for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+          const known = c.typeParameters.get(keys[i]);
+          if (known !== null && tyEquals(known, tyObject(r.id))) {
+            declared.push(parseGenericKey(keys[i]));
+          }
+        }
+        declared.sort((a: ParamOwner, b: ParamOwner): number => {
+          if (a.debug < b.debug) { return -1; }
+          if (a.debug > b.debug) { return 1; }
+          if (a.index < b.index) { return -1; }
+          if (a.index > b.index) { return 1; }
+          return 0;
+        });
+        for (let i: usize = 0; i < (declared.length as usize); i += 1) {
+          found.push(declared[i].clone());
+        }
+        return;
+      }
+      if (seen.has(r.id)) {
+        return;
+      }
+      seen.add(r.id);
+      const ca = c.classArgs.get(r.id);
+      if (ca !== null) {
+        const args = ca.args.clone();
+        for (let i: usize = 0; i < (args.length as usize); i += 1) {
+          parametersInSeen(c, args[i].clone(), found, seen);
+        }
+      } else {
+        const fields = c.objects.fields(r.id);
+        for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+          parametersInSeen(c, fields[i].ty.clone(), found, seen);
+        }
+      }
+      return;
+    }
+    case TypeKind.Optional: {
+      const inner = c.optionals.inner(r.id);
+      parametersInSeen(c, inner, found, seen);
+      return;
+    }
+    case TypeKind.Array:
+    case TypeKind.View: {
+      const elem = c.arrays.element(r.id);
+      parametersInSeen(c, elem, found, seen);
+      return;
+    }
+    case TypeKind.FixedArray: {
+      const elem = c.fixedArrays.element(r.id);
+      parametersInSeen(c, elem, found, seen);
+      return;
+    }
+    case TypeKind.Union: {
+      const members = c.unions.members(r.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        parametersInSeen(c, members[i].clone(), found, seen);
+      }
+      return;
+    }
+    case TypeKind.Function: {
+      const fn = c.callables.get(r.id);
+      for (let i: usize = 0; i < (fn.params.length as usize); i += 1) {
+        parametersInSeen(c, fn.params[i].clone(), found, seen);
+      }
+      parametersInSeen(c, fn.result.clone(), found, seen);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+export function genericClassMade(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  cls: StmtId,
+  args: Argument[],
+  hasExpected: boolean,
+  expected: Ty,
+): Ty? {
+  const span = tree.exprSpan(id);
+  const expr = tree.expr(id);
+  const saysTypes = args.length > 0 || (expr.kind === ExprKind.New && expr.c > 0);
+  let expectedArgs: Ty[]? = null;
+  if (!saysTypes && hasExpected) {
+    const wanted = c.withoutNull(expected.clone());
+    if (wanted.kind === TypeKind.Object) {
+      const ca = c.classArgs.get(wanted.id);
+      if (ca !== null && ca.stmt === cls) {
+        expectedArgs = ca.args.clone();
+      }
+    }
+  }
+  if (expectedArgs !== null) {
+    return classFor(c, tree, names, flows, eng, cls, expectedArgs, span);
+  }
+  const written = eng.declaredType(c, tree, names, flows, cls, span.clone());
+  const ctor = written.kind === TypeKind.Object ? c.classes.constructorOf(written.id) : null;
+  let params: Ty[] = [];
+  if (ctor !== null) {
+    const sig = eng.signature(c, tree, names, flows, ctor);
+    if (!sig.hasParams) {
+      return null;
+    }
+    params = sig.params.clone();
+  }
+  const bound = boundByCall(c, tree, names, flows, eng, body, id, GenericKind.Class, cls, args, params);
+  if (bound === null) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return null;
+  }
+  const types: Ty[] = [];
+  for (let i: usize = 0; i < (bound.length as usize); i += 1) {
+    types.push(bound[i].ty.clone());
+  }
+  return classFor(c, tree, names, flows, eng, cls, types, span);
+}
+
+export function placeType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  return eng.writtenType(c, tree, names, flows, id);
+}
+
+export function writtenFunctionType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const tn = tree.ty(id);
+  const span = tree.typeSpan(id);
+  if ((tn.flags & 7) !== (ParamMode.None as u8)) {
+    return c.unbuilt(span, "a mode on a function type");
+  }
+  const taken: Ty[] = [];
+  for (let i: usize = 0; i < (tn.b as usize); i += 1) {
+    const param = tree.extraParams[(tn.a as usize) + i].clone();
+    const pSpan = tree.patternSpan(param.pattern);
+    let what: string? = null;
+    if (param.rest) {
+      what = "rest parameters";
+    } else if (param.defaultExpr !== NO_ID) {
+      what = "a default in a function type";
+    } else if (param.mode !== ParamMode.None) {
+      what = "a mode on a parameter of a function type";
+    } else if (tree.pattern(param.pattern).kind !== PatternKind.Name) {
+      what = "parameters that take a value apart";
+    }
+    if (what !== null) {
+      return c.unbuilt(pSpan, what);
+    }
+    let ty: Ty = tyError();
+    if (param.ty !== NO_ID) {
+      const written = eng.writtenType(c, tree, names, flows, param.ty);
+      ty = written.kind === TypeKind.Void ? c.noValueType(tree.typeSpan(param.ty)) : written;
+    } else {
+      ty = c.parameterNeedsType(pSpan);
+    }
+    taken.push(ty);
+  }
+  if ((tn.flags & 8) !== 0) {
+    return c.unbuilt(tree.typeSpan(tn.c), "a function type that returns a borrow");
+  }
+  const result = eng.writtenType(c, tree, names, flows, tn.c);
+  if (result.kind === TypeKind.Error || hasErrorTy(taken)) {
+    return tyError();
+  }
+  return tyFunction(c.callables.of({ params: taken, result }));
+}
+
+export function callbackArgument(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  argument: ExprId,
+  expected: u32,
+  taker: Passing,
+): void {
+  const passed = names.functionPassed(tree, argument);
+  const argExpr = tree.expr(argument);
+  if (argExpr.kind === ExprKind.Function && passed !== null) {
+    const params = c.callables.get(expected).params.clone();
+    c.contextual.set(argExpr.a, params);
+    closureChecked(c, tree, names, flows, eng, body, argExpr.a);
+  }
+  let found: u32? = null;
+  const def = names.definition(argument);
+  if (passed !== null) {
+    const expectedFt = c.callables.get(expected);
+    const wanted = expectedFt.result.clone();
+    const pf = passedFunction(c, tree, names, flows, eng, argument, passed, true, wanted);
+    if (pf !== null) {
+      found = c.callables.of(pf);
+    }
+  } else if (def !== null && def.kind === DefKind.Variable && isCallback(c, def.id)) {
+    const foundId = c.variableType(def.id).id;
+    if (isFromAround(flows, body, def.id)) {
+      c.unbuilt(tree.exprSpan(argument), FROM_AROUND);
+      found = null;
+    } else {
+      found = heldAs(c, tree, argument, foundId, expected);
+    }
+  } else {
+    const fVal = eng.value(c, tree, names, flows, body, argument);
+    const fr = c.resolve(fVal);
+    if (fr.kind === TypeKind.Error) {
+      found = null;
+    } else if (fr.kind === TypeKind.Function) {
+      found = heldAs(c, tree, argument, fr.id, expected);
+    } else {
+      const desc = c.described(tree, fr.clone());
+      notACallback(c, tree, argument, expected, taker.clone(), desc, null);
+      found = null;
+    }
+  }
+  c.exprs.set(argument, tyFunction(expected));
+  if (found === null) {
+    return;
+  }
+  const reason = misfit(c, tree, passed, found, expected);
+  if (reason !== null) {
+    const foundText = `a \`${c.callableText(tree, found)}\``;
+    notACallback(c, tree, argument, expected, taker, foundText, reason);
+    return;
+  }
+  const gives = c.callables.get(expected).result.kind !== TypeKind.Void;
+  if (passed !== null && gives) {
+    c.passedForResult.push({ call: argument, fnId: passed });
+  }
+}
+
+export function closureOfType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  body: Body,
+  declarator: Declarator,
+  fnId: FunctionId,
+  written: TypeId,
+): void {
+  const init = declarator.init;
+  const place = placeType(c, tree, names, flows, eng, written);
+  if (place.kind === TypeKind.Error) {
+    return;
+  }
+  if (place.kind !== TypeKind.Function) {
+    const described = c.described(tree, place.clone());
+    const d = new Diagnostic(
+      ErrorName.TypeMismatch,
+      `expected ${described}, found a function`,
+      tree.exprSpan(init),
+      "this is a function",
+    );
+    d.addSecondary(tree.typeSpan(written), `declared as ${described} here`);
+    c.diagnostics.push(d);
+    return;
+  }
+  const expected = place.id;
+  const params = c.callables.get(expected).params.clone();
+  const takes = params.length as usize;
+  if (tree.expr(init).kind === ExprKind.Function) {
+    c.contextual.set(fnId, params);
+    closureChecked(c, tree, names, flows, eng, body, fnId);
+  }
+  const expectedFt = c.callables.get(expected);
+  const wanted = expectedFt.result.clone();
+  const foundFn = passedFunction(c, tree, names, flows, eng, init, fnId, true, wanted);
+  if (foundFn === null) {
+    return;
+  }
+  const found = c.callables.of(foundFn);
+  const writtenCount = c.callables.get(found).params.length as usize;
+  const reason =
+    writtenCount < takes
+      ? `this takes ${writtenCount} of the ${takes} values its type names`
+      : misfit(c, tree, fnId, found, expected);
+  if (reason !== null) {
+    const expectedText = c.callableText(tree, expected);
+    const foundText = c.callableText(tree, found);
+    const d = new Diagnostic(
+      ErrorName.TypeMismatch,
+      `expected a \`${expectedText}\`, found a \`${foundText}\``,
+      tree.exprSpan(init),
+      reason,
+    );
+    d.addSecondary(tree.typeSpan(written), `declared as a \`${expectedText}\` here`);
+    c.diagnostics.push(d);
+  }
+}
+
+function heldAs(
+  mut c: TypeState,
+  tree: Tree,
+  argument: ExprId,
+  found: u32,
+  expected: u32,
+): u32? {
+  if (found !== expected && misfit(c, tree, null, found, expected) === null) {
+    c.unbuilt(tree.exprSpan(argument), "passing a function on as a function of another type");
+    return null;
+  }
+  return found;
+}
+
+export function borrowsPassedForResult(mut c: TypeState, tree: Tree): void {
+  const list = c.passedForResult.clone();
+  c.passedForResult = [];
+  for (let i: usize = 0; i < (list.length as usize); i += 1) {
+    const pair = list[i];
+    const br = c.borrowedResults.get(pair.fnId);
+    if (br !== null && br !== NO_ID) {
+      c.unbuilt(tree.exprSpan(pair.call), "using a function that returns a borrow as a value");
+    }
+  }
+}
+
+function isFromAround(flows: Flows, body: Body, variable: VariableId): boolean {
+  const of = flows.writtenParameter(variable);
+  if (of === null) {
+    return false;
+  }
+  return !body.hasFunction || of.fnId !== body.fnId;
+}
+
+export function functionToKeep(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  value: ExprId,
+  hasExpected: boolean,
+  expectedIn: Ty,
+): Ty? {
+  const fnId = names.functionPassed(tree, value);
+  if (fnId === null) {
+    return null;
+  }
+  let expected: u32? = null;
+  if (hasExpected) {
+    const wn = c.withoutNull(expectedIn.clone());
+    if (wn.kind === TypeKind.Function) {
+      expected = wn.id;
+    }
+  }
+  const isFnExpr = tree.expr(value).kind === ExprKind.Function;
+  if (isFnExpr && expected !== null) {
+    c.contextual.set(fnId, c.callables.get(expected).params.clone());
+  }
+  if (isFnExpr) {
+    closureChecked(c, tree, names, flows, eng, body, fnId);
+  }
+  const hasWanted = expected !== null;
+  let wanted = tyError();
+  if (expected !== null) {
+    const expectedFt = c.callables.get(expected);
+    wanted = expectedFt.result.clone();
+  }
+  const foundFn = passedFunction(c, tree, names, flows, eng, value, fnId, hasWanted, wanted);
+  const found: u32? = foundFn !== null ? c.callables.of(foundFn) : null;
+  let ty = found !== null ? tyFunction(found) : tyError();
+  if (expected !== null && found !== null && misfit(c, tree, null, found, expected) === null) {
+    ty = tyFunction(expected);
+  }
+  if (ty.kind === TypeKind.Function && c.callables.get(ty.id).result.kind !== TypeKind.Void) {
+    c.passedForResult.push({ call: value, fnId });
+  }
+  c.exprs.set(value, ty.clone());
+  return ty;
+}
+
+export function functionExpr(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+): Ty {
+  return functionToKeep(c, tree, names, flows, eng, body, id, false, tyError()) ?? tyError();
+}
+
+export function notForFunction(mut c: TypeState, tree: Tree, what: string, side: Side): boolean {
+  const r = c.resolve(side.ty.clone());
+  if (r.kind === TypeKind.Channel) {
+    const described = c.described(tree, side.ty.clone());
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      `a channel cannot be ${what}, and this is ${described}`,
+      tree.exprSpan(side.expr),
+      `this is ${described}`,
+    );
+    d.setHelp("a channel is a handle to a queue: `receive` gives the values in it");
+    c.diagnostics.push(d);
+    return true;
+  }
+  if (r.kind === TypeKind.Shared || r.kind === TypeKind.Weak) {
+    const described = c.described(tree, side.ty.clone());
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      `a handle to a shared object cannot be ${what}, and this is ${described}`,
+      tree.exprSpan(side.expr),
+      `this is ${described}`,
+    );
+    d.setHelp("`read` reaches the object, as in `shared.read((value) => value.count)`");
+    c.diagnostics.push(d);
+    return true;
+  }
+  if (r.kind === TypeKind.Promise) {
+    const described = c.described(tree, side.ty.clone());
+    const d = new Diagnostic(
+      ErrorName.InvalidOperand,
+      `a promise cannot be ${what}, and this is ${described}`,
+      tree.exprSpan(side.expr),
+      `this is ${described}`,
+    );
+    d.setHelp("`await` gives what its task gives");
+    c.diagnostics.push(d);
+    return true;
+  }
+  if (r.kind !== TypeKind.Function) {
+    return false;
+  }
+  const described = c.described(tree, side.ty.clone());
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    `a function cannot be ${what}, and this is ${described}`,
+    tree.exprSpan(side.expr),
+    `this is ${described}`,
+  );
+  const gives = c.callables.get(r.id);
+  const e = tree.expr(side.expr);
+  if (e.kind === ExprKind.Name && gives.params.length === 0 && gives.result.kind !== TypeKind.Void) {
+    const name = tree.text(e.a);
+    d.setHelp(`\`${name}()\` calls it, for what it returns`);
+  }
+  c.diagnostics.push(d);
+  return true;
+}
+
+export function notWithFunctionIn(mut c: TypeState, tree: Tree, side: Side): boolean {
+  if (!functionIn(c, side.ty.clone())) {
+    return false;
+  }
+  const described = c.described(tree, side.ty.clone());
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.InvalidOperand,
+    `a value that holds a function cannot be compared, and this is ${described}`,
+    tree.exprSpan(side.expr),
+    `this is ${described}`,
+  ));
+  return true;
+}
+
+export function functionIn(c: TypeState, ty: Ty): boolean {
+  return notComparedIn(c, ty.clone()) !== null;
+}
+
+export function notComparedIn(c: TypeState, ty: Ty): string? {
+  const seen = new Set<u32>();
+  return notComparedInSeen(c, ty.clone(), seen);
+}
+
+function notComparedInSeen(c: TypeState, ty: Ty, mut seen: Set<u32>): string? {
+  const r = c.resolve(ty.clone());
+  switch (r.kind) {
+    case TypeKind.Function:
+      return "a function";
+    case TypeKind.Promise:
+      return "a promise";
+    case TypeKind.Channel:
+      return "a channel";
+    case TypeKind.Shared:
+    case TypeKind.Weak:
+      return "a shared object";
+    case TypeKind.Array:
+    case TypeKind.View:
+      return notComparedInSeen(c, c.arrays.element(r.id), seen);
+    case TypeKind.FixedArray:
+      return notComparedInSeen(c, c.fixedArrays.element(r.id), seen);
+    case TypeKind.Object: {
+      if (c.isInterface(tyObject(r.id))) {
+        return "an interface value";
+      }
+      if (seen.has(r.id)) {
+        return null;
+      }
+      seen.add(r.id);
+      const fields = c.objects.fields(r.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        const found = notComparedInSeen(c, fields[i].ty.clone(), seen);
+        if (found !== null) {
+          return found;
+        }
+      }
+      return null;
+    }
+    case TypeKind.Optional:
+      return notComparedInSeen(c, c.optionals.inner(r.id), seen);
+    case TypeKind.Union: {
+      const members = c.unions.members(r.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        const found = notComparedInSeen(c, members[i].clone(), seen);
+        if (found !== null) {
+          return found;
+        }
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+export function isCallback(c: TypeState, variable: VariableId): boolean {
+  const t = c.variables.get(variable);
+  return t !== null && c.resolve(t.clone()).kind === TypeKind.Function;
+}
+
+function passedFunction(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  at: ExprId,
+  fnId: FunctionId,
+  hasWanted: boolean,
+  wanted: Ty,
+): FunctionType? {
+  if (tree.fnNode(fnId).isAsync) {
+    c.unbuilt(tree.exprSpan(at), "an `async` function used as a value");
+    return null;
+  }
+  const sig = eng.signature(c, tree, names, flows, fnId);
+  if (!sig.hasParams) {
+    return null;
+  }
+  const rawResult = eng.result(c, tree, names, flows, fnId);
+  if (rawResult === null) {
+    return null;
+  }
+  const params: Ty[] = [];
+  for (let i: usize = 0; i < (sig.params.length as usize); i += 1) {
+    params.push(c.resolve(sig.params[i].clone()));
+  }
+  const result = decidedResult(c, rawResult, hasWanted, wanted);
+  if (result.kind === TypeKind.Error || hasErrorTy(params)) {
+    return null;
+  }
+  return { params, result };
+}
+
+export function decidedResult(
+  mut c: TypeState,
+  result: Ty,
+  hasWanted: boolean,
+  wanted: Ty,
+): Ty {
+  const r = c.resolve(result.clone());
+  if (r.kind !== TypeKind.Undecided) {
+    return r;
+  }
+  const open = r.id;
+  const integer = c.decisions.needsInteger(open);
+  let ty = c.decisions.unforced(open);
+  if (hasWanted) {
+    if (wanted.kind === TypeKind.Void) {
+      return tyUndecided(open);
+    }
+    if (wanted.kind === TypeKind.Integer) {
+      ty = wanted.clone();
+    } else if ((wanted.kind === TypeKind.Number || wanted.kind === TypeKind.F32) && !integer) {
+      ty = wanted.clone();
+    }
+  }
+  c.decisions.decide(open, ty.clone());
+  return ty;
+}
+
+function misfit(
+  c: TypeState,
+  tree: Tree,
+  fnId: FunctionId?,
+  foundId: u32,
+  wantedId: u32,
+): string? {
+  const found = c.callables.get(foundId);
+  const wanted = c.callables.get(wantedId);
+  if (found.params.length > wanted.params.length) {
+    return `this takes ${found.params.length} values, and is passed ${wanted.params.length}`;
+  }
+  const pairLen =
+    (found.params.length < wanted.params.length ? found.params.length : wanted.params.length) as usize;
+  for (let index: usize = 0; index < pairLen; index += 1) {
+    const takes = found.params[index].clone();
+    const passed = wanted.params[index].clone();
+    if (tyEquals(takes, passed)) {
+      continue;
+    }
+    let paramName: string? = null;
+    if (fnId !== null) {
+      const fnNode = tree.fnNode(fnId);
+      const param = tree.extraParams[(fnNode.params.start as usize) + index];
+      const pat = tree.pattern(param.pattern);
+      if (pat.kind === PatternKind.Name) {
+        paramName = tree.text(tree.extraNames[pat.a as usize].symbol);
+      }
+    }
+    const takesDesc = c.described(tree, takes);
+    const passedDesc = c.described(tree, passed);
+    if (paramName !== null) {
+      return `\`${paramName}\` is ${takesDesc}, and it is passed ${passedDesc}`;
+    }
+    return `this takes ${takesDesc} where it is passed ${passedDesc}`;
+  }
+  if (wanted.result.kind !== TypeKind.Void && !tyEquals(found.result, wanted.result)) {
+    const gives = c.described(tree, found.result.clone());
+    const needed = c.described(tree, wanted.result.clone());
+    return `this gives ${gives}, and the call needs ${needed}`;
+  }
+  return null;
+}
+
+function notACallback(
+  mut c: TypeState,
+  tree: Tree,
+  argument: ExprId,
+  expected: u32,
+  taker: Passing,
+  found: string,
+  reason: string?,
+): void {
+  const expectedText = c.callableText(tree, expected);
+  const label = reason !== null ? reason : `this is ${found}`;
+  const d = new Diagnostic(
+    ErrorName.TypeMismatch,
+    `expected a \`${expectedText}\`, found ${found}`,
+    tree.exprSpan(argument),
+    label,
+  );
+  d.addSecondary(taker.at.clone(), `${taker.name} takes a \`${expectedText}\` here`);
+  c.diagnostics.push(d);
+}
+
+export function callCallback(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  variable: VariableId,
+  callable: u32,
+  args: Argument[],
+): Ty {
+  const declared = names.variable(variable).name.clone();
+  const name = `\`${tree.text(declared.symbol)}\``;
+  if (isFromAround(flows, body, variable)) {
+    return c.unbuilt(span, FROM_AROUND);
+  }
+  return callCallableArgs(c, tree, names, flows, eng, body, span, name, declared.span, callable, args);
+}
+
+export function callCallableArgs(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  span: Span,
+  name: string,
+  declared: Span,
+  callable: u32,
+  args: Argument[],
+): Ty {
+  const ft = c.callables.get(callable);
+  const params = ft.params.clone();
+  const result = ft.result.clone();
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (args[i].spread) {
+      return c.unbuilt(tree.exprSpan(args[i].value), "arguments spread from an array");
+    }
+  }
+  for (let index: usize = 0; index < (args.length as usize); index += 1) {
+    if (index >= (params.length as usize)) {
+      eng.value(c, tree, names, flows, body, args[index].value);
+      continue;
+    }
+    const expected = params[index].clone();
+    const because = becauseWith(declared.clone(), `${name} takes `, " here");
+    if (c.holdsObject(expected.clone()) && expected.kind !== TypeKind.Object) {
+      const found = eng.lentValue(c, tree, names, flows, body, args[index].value, expected.clone());
+      eng.expectFound(c, tree, names, flows, args[index].value, found, expected, because);
+    } else {
+      const found = eng.valueFor(c, tree, names, flows, body, args[index].value, true, expected.clone());
+      if (eng.hasExtraFields(c, found.clone(), expected.clone())) {
+        c.unbuilt(tree.exprSpan(args[index].value), "passing an object with extra fields");
+      } else {
+        eng.expectFound(c, tree, names, flows, args[index].value, found, expected, because);
+      }
+    }
+  }
+  eng.lentToCallback(c, tree, names, flows, body, args);
+  argumentCountExact(c, tree, span, name, declared, params, args);
+  return result;
+}
+
+export function closureDeclared(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  body: Body,
+  declarator: Declarator,
+): boolean {
+  const variable = names.binding(declarator.pattern);
+  if (variable === null) {
+    return false;
+  }
+  const fnId = names.closure(variable);
+  if (fnId === null) {
+    return false;
+  }
+  c.variables.set(variable, tyError());
+  const isWritten =
+    declarator.init !== NO_ID && tree.expr(declarator.init).kind === ExprKind.Function;
+  if (declarator.ty !== NO_ID) {
+    closureOfType(c, tree, names, flows, eng, body, declarator, fnId, declarator.ty);
+  } else if (isWritten) {
+    closureChecked(c, tree, names, flows, eng, body, fnId);
+  }
+  return true;
+}
+
+export function closureChecked(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  body: Body,
+  fnId: FunctionId,
+): void {
+  const lastingKnown = eng.lasting(c, names, body.known);
+  eng.fnCheckKnowing(c, tree, names, flows, fnId, lastingKnown);
+}
+
+export function closureAsValue(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  id: ExprId,
+): Ty? {
+  if (names.closureCalled(id) === null) {
+    return null;
+  }
+  return c.unbuilt(tree.exprSpan(id), "a closure used as a value");
+}
+
+export function callbackAsValue(
+  _c: TypeState,
+  _id: ExprId,
+  _variable: VariableId,
+): Ty? {
+  return null;
+}
+
+export function changedByClosure(
+  _c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  callee: ExprId,
+  fnId: FunctionId,
+): ClosureChanged {
+  const written: Path[] = [];
+  const lent: Path[] = [];
+  const hasRecv = names.receiverParameter(tree, fnId) !== null;
+  const base = (tree.fnNode(fnId).params.len as usize) + (hasRecv ? 1 : 0);
+  const caps = names.captures(fnId);
+  for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+    const param = base + i;
+    const path = pathVariable(caps[i]);
+    if (flows.givenNew(fnId, param)) {
+      written.push(path);
+    } else {
+      const pk = paramKey({ fnId, index: param });
+      const changes = flows.withChanging.has(callee)
+        ? flows.changedChange.get(pk) !== null
+        : flows.changedRead.get(pk) !== null;
+      if (changes) {
+        lent.push(path);
+      }
+    }
+  }
+  return { written, lent };
+}

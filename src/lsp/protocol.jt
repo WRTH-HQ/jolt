@@ -1,0 +1,255 @@
+import { TextEncoder } from "std/io";
+import { Pointer, alloc, free } from "std/mem";
+import { cwd } from "std/process";
+import { Span, decodeUtf8At, decodeUtf8Lossy, utf8CharWidth } from "../syntax/source.jt";
+import { Json, jsonNumber, jsonObject, jsonSet, parseJson } from "./json.jt";
+
+@extern("C")
+declare function read(fd: i32, buf: Pointer<u8>, count: usize): isize;
+
+@extern("C")
+declare function write(fd: i32, buf: Pointer<u8>, count: usize): isize;
+
+export type LspPos = {
+  line: u32;
+  character: u32;
+};
+
+function readByteStdin(): i32 {
+  const buf = unsafe alloc<u8>(1);
+  const n = unsafe read(0, buf, 1);
+  let res: i32 = -1;
+  if (n === 1) {
+    res = (unsafe buf.read()) as i32;
+  }
+  unsafe free(buf);
+  return res;
+}
+
+function readExactStdin(len: usize): u8[]? {
+  const out: u8[] = [];
+  if (len === 0) { return out; }
+  const buf = unsafe alloc<u8>(len);
+  let got: usize = 0;
+  while (got < len) {
+    const n = unsafe read(0, unsafe buf.add(got), len - got);
+    if (n <= 0) {
+      unsafe free(buf);
+      return null;
+    }
+    got += n as usize;
+  }
+  for (let i: usize = 0; i < len; i += 1) {
+    out.push(unsafe buf.add(i).read());
+  }
+  unsafe free(buf);
+  return out;
+}
+
+function readLineStdin(): string? {
+  const bytes: u8[] = [];
+  while (true) {
+    const b = readByteStdin();
+    if (b < 0) {
+      if (bytes.length === 0) { return null; }
+      break;
+    }
+    bytes.push(b as u8);
+    if (b === 10) { break; }
+  }
+  return decodeUtf8Lossy(bytes);
+}
+
+function writeAllStdout(text: string): void {
+  const bytes = TextEncoder.encode(text);
+  const len = bytes.length as usize;
+  if (len === 0) { return; }
+  const buf = unsafe alloc<u8>(len);
+  for (let i: usize = 0; i < len; i += 1) {
+    unsafe buf.add(i).write(bytes[i]);
+  }
+  let written: usize = 0;
+  while (written < len) {
+    const n = unsafe write(1, unsafe buf.add(written), len - written);
+    if (n <= 0) { break; }
+    written += n as usize;
+  }
+  unsafe free(buf);
+}
+
+export function readLspMessage(): Json? {
+  let hasLength = false;
+  let contentLength: usize = 0;
+  while (true) {
+    const line = readLineStdin();
+    if (line === null) { return null; }
+    let trimmed = line;
+    while (trimmed.endsWith("\n") || trimmed.endsWith("\r")) {
+      trimmed = trimmed.slice(trimmed.start, trimmed.prev(trimmed.end));
+    }
+    if (trimmed.byteLength === 0) { break; }
+    const colon = trimmed.indexOf(":");
+    if (colon !== null) {
+      const name = trimmed.slice(trimmed.start, colon).trim().toLowerCase();
+      const val = trimmed.slice(trimmed.next(colon), trimmed.end).trim();
+      if (name === "content-length") {
+        const parsed = usize.parse(val);
+        if (parsed !== null) {
+          hasLength = true;
+          contentLength = parsed;
+        }
+      }
+    }
+  }
+  if (!hasLength) { return null; }
+  const body = readExactStdin(contentLength);
+  if (body === null) { return null; }
+  return parseJson(decodeUtf8Lossy(body));
+}
+
+export function writeLspMessage(message: Json): void {
+  const body = message.stringify();
+  const header = `Content-Length: ${body.byteLength}\r\n\r\n`;
+  writeAllStdout(header);
+  writeAllStdout(body);
+}
+
+export function offsetToPosition(text: string, offset: u32): LspPos {
+  const bytes = TextEncoder.encode(text);
+  const len = bytes.length as usize;
+  const target = (offset as usize) < len ? (offset as usize) : len;
+  let line: u32 = 0;
+  let lineStart: usize = 0;
+  let i: usize = 0;
+  while (i < target) {
+    const w = utf8CharWidth(bytes[i]);
+    if (bytes[i] === 10) {
+      line += 1;
+      lineStart = i + 1;
+    }
+    i += w;
+  }
+  let col: u32 = 0;
+  let j = lineStart;
+  while (j < target) {
+    const cp = decodeUtf8At(bytes, j);
+    const w = utf8CharWidth(bytes[j]);
+    col += cp >= 0x10000 ? 2 : 1;
+    j += w;
+  }
+  return { line, character: col };
+}
+
+export function positionToOffset(text: string, targetLine: u32, targetCol: u32): u32 {
+  const bytes = TextEncoder.encode(text);
+  const len = bytes.length as usize;
+  let line: u32 = 0;
+  let i: usize = 0;
+  while (i < len && line < targetLine) {
+    if (bytes[i] === 10) { line += 1; }
+    i += 1;
+  }
+  if (line !== targetLine) { return len as u32; }
+  let col: u32 = 0;
+  while (i < len) {
+    const b = bytes[i];
+    if (b === 10 || b === 13 || col >= targetCol) {
+      return i as u32;
+    }
+    const cp = decodeUtf8At(bytes, i);
+    const w = utf8CharWidth(b);
+    col += cp >= 0x10000 ? 2 : 1;
+    i += w;
+  }
+  return i as u32;
+}
+
+export function spanToRange(text: string, span: Span): Json {
+  const startPos = offsetToPosition(text, span.start);
+  const endOffset = span.end > span.start ? span.end : span.start;
+  const endPos = offsetToPosition(text, endOffset);
+  const startObj = jsonObject();
+  jsonSet(startObj, "line", jsonNumber(startPos.line as number));
+  jsonSet(startObj, "character", jsonNumber(startPos.character as number));
+  const endObj = jsonObject();
+  jsonSet(endObj, "line", jsonNumber(endPos.line as number));
+  jsonSet(endObj, "character", jsonNumber(endPos.character as number));
+  const rangeObj = jsonObject();
+  jsonSet(rangeObj, "start", startObj);
+  jsonSet(rangeObj, "end", endObj);
+  return rangeObj;
+}
+
+function hexValByte(b: u8): i32 {
+  if (b >= 48 && b <= 57) { return (b - 48) as i32; }
+  if (b >= 65 && b <= 70) { return (b - 55) as i32; }
+  if (b >= 97 && b <= 102) { return (b - 87) as i32; }
+  return -1;
+}
+
+function hexUpper(n: u8): u8 {
+  return n < 10 ? 48 + n : 55 + n;
+}
+
+function percentDecode(input: string): string {
+  const bytes = TextEncoder.encode(input);
+  const len = bytes.length as usize;
+  const out: u8[] = [];
+  let i: usize = 0;
+  while (i < len) {
+    if (bytes[i] === 37 && i + 2 < len) {
+      const hi = hexValByte(bytes[i + 1]);
+      const lo = hexValByte(bytes[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        out.push(((hi << 4) | lo) as u8);
+        i += 3;
+        continue;
+      }
+    }
+    out.push(bytes[i]);
+    i += 1;
+  }
+  return decodeUtf8Lossy(out);
+}
+
+export function uriToPath(uri: string): string {
+  let stripped = uri;
+  if (uri.startsWith("file://")) {
+    let p = uri.start;
+    for (let k: usize = 0; k < 7; k += 1) { p = uri.next(p); }
+    stripped = uri.slice(p, uri.end);
+  }
+  return percentDecode(stripped);
+}
+
+export function pathToUri(path: string): string {
+  let abs = path;
+  if (!path.startsWith("/")) {
+    const dir = cwd();
+    if (dir.ok) {
+      abs = `${dir.value}/${path}`;
+    }
+  }
+  const normalized = abs.replaceAll("\\", "/");
+  const bytes = TextEncoder.encode(normalized);
+  const out: u8[] = [];
+  const prefix = TextEncoder.encode("file://");
+  for (let i: usize = 0; i < (prefix.length as usize); i += 1) {
+    out.push(prefix[i]);
+  }
+  for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
+    const b = bytes[i];
+    const ok = (b >= 65 && b <= 90)
+      || (b >= 97 && b <= 122)
+      || (b >= 48 && b <= 57)
+      || b === 45 || b === 95 || b === 46 || b === 126 || b === 47 || b === 58;
+    if (ok) {
+      out.push(b);
+    } else {
+      out.push(37);
+      out.push(hexUpper((b >> 4) & 15));
+      out.push(hexUpper(b & 15));
+    }
+  }
+  return decodeUtf8Lossy(out);
+}

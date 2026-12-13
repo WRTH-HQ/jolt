@@ -1,0 +1,417 @@
+export enum TypeKind {
+  Number,
+  F32,
+  Integer,
+  Boolean,
+  String,
+  StringPos,
+  Object,
+  Optional,
+  StringSet,
+  Union,
+  Enum,
+  Array,
+  FixedArray,
+  View,
+  Function,
+  Promise,
+  Channel,
+  Shared,
+  Weak,
+  TaskGroup,
+  Pointer,
+  Atomic,
+  Arena,
+  Null,
+  Void,
+  Error,
+  Undecided,
+}
+
+export enum ViewKind {
+  Reads,
+  Writes,
+  Picks,
+}
+
+export enum Integer {
+  I8,
+  I16,
+  I32,
+  I64,
+  Isize,
+  U8,
+  U16,
+  U32,
+  U64,
+  Usize,
+}
+
+export type Ty = {
+  kind: TypeKind;
+  id: u32;
+  extra: u8;
+};
+
+export function tyEquals(a: Ty, b: Ty): boolean {
+  return a.kind === b.kind && a.id === b.id && a.extra === b.extra;
+}
+
+export function tyKey(t: Ty): u64 {
+  return ((t.kind as u64) << 40) | ((t.extra as u64) << 32) | (t.id as u64);
+}
+
+export function tyNumber(): Ty { return { kind: TypeKind.Number, id: 0, extra: 0 }; }
+export function tyF32(): Ty { return { kind: TypeKind.F32, id: 0, extra: 0 }; }
+export function tyInteger(i: Integer): Ty { return { kind: TypeKind.Integer, id: i as u32, extra: 0 }; }
+export function tyBoolean(): Ty { return { kind: TypeKind.Boolean, id: 0, extra: 0 }; }
+export function tyString(): Ty { return { kind: TypeKind.String, id: 0, extra: 0 }; }
+export function tyStringPos(): Ty { return { kind: TypeKind.StringPos, id: 0, extra: 0 }; }
+export function tyObject(id: u32): Ty { return { kind: TypeKind.Object, id, extra: 0 }; }
+export function tyOptional(id: u32): Ty { return { kind: TypeKind.Optional, id, extra: 0 }; }
+export function tyStringSet(id: u32): Ty { return { kind: TypeKind.StringSet, id, extra: 0 }; }
+export function tyUnion(id: u32): Ty { return { kind: TypeKind.Union, id, extra: 0 }; }
+export function tyEnum(id: u32): Ty { return { kind: TypeKind.Enum, id, extra: 0 }; }
+export function tyArray(id: u32): Ty { return { kind: TypeKind.Array, id, extra: 0 }; }
+export function tyFixedArray(id: u32): Ty { return { kind: TypeKind.FixedArray, id, extra: 0 }; }
+export function tyView(id: u32, vk: ViewKind): Ty { return { kind: TypeKind.View, id, extra: vk as u8 }; }
+export function tyFunction(id: u32): Ty { return { kind: TypeKind.Function, id, extra: 0 }; }
+export function tyPromise(id: u32): Ty { return { kind: TypeKind.Promise, id, extra: 0 }; }
+export function tyChannel(id: u32): Ty { return { kind: TypeKind.Channel, id, extra: 0 }; }
+export function tyShared(id: u32): Ty { return { kind: TypeKind.Shared, id, extra: 0 }; }
+export function tyWeak(id: u32): Ty { return { kind: TypeKind.Weak, id, extra: 0 }; }
+export function tyTaskGroup(): Ty { return { kind: TypeKind.TaskGroup, id: 0, extra: 0 }; }
+export function tyPointer(id: u32): Ty { return { kind: TypeKind.Pointer, id, extra: 0 }; }
+export function tyAtomic(id: u32): Ty { return { kind: TypeKind.Atomic, id, extra: 0 }; }
+export function tyArena(): Ty { return { kind: TypeKind.Arena, id: 0, extra: 0 }; }
+export function tyNull(): Ty { return { kind: TypeKind.Null, id: 0, extra: 0 }; }
+export function tyVoid(): Ty { return { kind: TypeKind.Void, id: 0, extra: 0 }; }
+export function tyError(): Ty { return { kind: TypeKind.Error, id: 0, extra: 0 }; }
+export function tyUndecided(id: u32): Ty { return { kind: TypeKind.Undecided, id, extra: 0 }; }
+
+export function integerFromId(id: u32): Integer {
+  if (id === (Integer.I8 as u32)) { return Integer.I8; }
+  if (id === (Integer.I16 as u32)) { return Integer.I16; }
+  if (id === (Integer.I32 as u32)) { return Integer.I32; }
+  if (id === (Integer.I64 as u32)) { return Integer.I64; }
+  if (id === (Integer.Isize as u32)) { return Integer.Isize; }
+  if (id === (Integer.U8 as u32)) { return Integer.U8; }
+  if (id === (Integer.U16 as u32)) { return Integer.U16; }
+  if (id === (Integer.U32 as u32)) { return Integer.U32; }
+  if (id === (Integer.U64 as u32)) { return Integer.U64; }
+  return Integer.Usize;
+}
+
+export function viewKindFromExtra(extra: u8): ViewKind {
+  if (extra === (ViewKind.Reads as u8)) { return ViewKind.Reads; }
+  if (extra === (ViewKind.Writes as u8)) { return ViewKind.Writes; }
+  return ViewKind.Picks;
+}
+
+export function integerNamed(name: string): Integer? {
+  if (name === "i8") { return Integer.I8; }
+  if (name === "i16") { return Integer.I16; }
+  if (name === "i32") { return Integer.I32; }
+  if (name === "i64") { return Integer.I64; }
+  if (name === "isize") { return Integer.Isize; }
+  if (name === "u8") { return Integer.U8; }
+  if (name === "u16") { return Integer.U16; }
+  if (name === "u32") { return Integer.U32; }
+  if (name === "u64") { return Integer.U64; }
+  if (name === "usize") { return Integer.Usize; }
+  return null;
+}
+
+export function numberTypeNamed(name: string): Ty? {
+  if (name === "number" || name === "f64") { return tyNumber(); }
+  if (name === "f32") { return tyF32(); }
+  const i = integerNamed(name);
+  if (i !== null) { return tyInteger(i); }
+  return null;
+}
+
+export function integerName(i: Integer): string {
+  switch (i) {
+    case Integer.I8: return "i8";
+    case Integer.I16: return "i16";
+    case Integer.I32: return "i32";
+    case Integer.I64: return "i64";
+    case Integer.Isize: return "isize";
+    case Integer.U8: return "u8";
+    case Integer.U16: return "u16";
+    case Integer.U32: return "u32";
+    case Integer.U64: return "u64";
+    case Integer.Usize: return "usize";
+  }
+}
+
+export function integerDescribed(i: Integer): string {
+  switch (i) {
+    case Integer.I8: return "an `i8`";
+    case Integer.I16: return "an `i16`";
+    case Integer.I32: return "an `i32`";
+    case Integer.I64: return "an `i64`";
+    case Integer.Isize: return "an `isize`";
+    case Integer.U8: return "a `u8`";
+    case Integer.U16: return "a `u16`";
+    case Integer.U32: return "a `u32`";
+    case Integer.U64: return "a `u64`";
+    case Integer.Usize: return "a `usize`";
+  }
+}
+
+export function integerBits(i: Integer): u32 {
+  switch (i) {
+    case Integer.I8:
+    case Integer.U8: return 8;
+    case Integer.I16:
+    case Integer.U16: return 16;
+    case Integer.I32:
+    case Integer.U32: return 32;
+    case Integer.I64:
+    case Integer.U64:
+    case Integer.Isize:
+    case Integer.Usize: return 64;
+  }
+}
+
+export function integerIsSigned(i: Integer): boolean {
+  return (
+    i === Integer.I8 ||
+    i === Integer.I16 ||
+    i === Integer.I32 ||
+    i === Integer.I64 ||
+    i === Integer.Isize
+  );
+}
+
+export function integerWidensTo(from: Integer, wider: Integer): boolean {
+  return integerIsSigned(from) === integerIsSigned(wider) && integerBits(from) < integerBits(wider);
+}
+
+export type IntLiteral = {
+  neg: boolean;
+  mag: u64;
+};
+
+export function intLitZero(): IntLiteral {
+  return { neg: false, mag: 0 };
+}
+
+export function intLitFromU64(mag: u64): IntLiteral {
+  return { neg: false, mag };
+}
+
+export function intLitNegate(v: IntLiteral): IntLiteral {
+  if (v.mag === 0) {
+    return { neg: false, mag: 0 };
+  }
+  return { neg: !v.neg, mag: v.mag };
+}
+
+export function intLitEquals(a: IntLiteral, b: IntLiteral): boolean {
+  return a.neg === b.neg && a.mag === b.mag;
+}
+
+export function intLitFitsInteger(v: IntLiteral, intTy: Integer): boolean {
+  const bits = integerBits(intTy);
+  if (integerIsSigned(intTy)) {
+    const maxMag: u64 = bits === 64 ? 0x7fff_ffff_ffff_ffff : ((1 as u64) << (bits - 1)) - 1;
+    if (!v.neg) {
+      return v.mag <= maxMag;
+    }
+    const minMag: u64 = bits === 64 ? 0x8000_0000_0000_0000 : ((1 as u64) << (bits - 1));
+    return v.mag <= minMag;
+  }
+  if (v.neg && v.mag > 0) {
+    return false;
+  }
+  const maxU: u64 = bits === 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << bits) - 1;
+  return v.mag <= maxU;
+}
+
+export function intLitToText(v: IntLiteral): string {
+  if (v.neg && v.mag > 0) {
+    return `-${v.mag}`;
+  }
+  return `${v.mag}`;
+}
+
+export function integerMinText(intTy: Integer): string {
+  switch (intTy) {
+    case Integer.I8: return "-128";
+    case Integer.I16: return "-32768";
+    case Integer.I32: return "-2147483648";
+    case Integer.I64:
+    case Integer.Isize: return "-9223372036854775808";
+    default: return "0";
+  }
+}
+
+export function integerMaxText(intTy: Integer): string {
+  switch (intTy) {
+    case Integer.I8: return "127";
+    case Integer.I16: return "32767";
+    case Integer.I32: return "2147483647";
+    case Integer.I64:
+    case Integer.Isize: return "9223372036854775807";
+    case Integer.U8: return "255";
+    case Integer.U16: return "65535";
+    case Integer.U32: return "4294967295";
+    case Integer.U64:
+    case Integer.Usize: return "18446744073709551615";
+  }
+}
+
+export function tyDescribed(t: Ty): string {
+  switch (t.kind) {
+    case TypeKind.Number:
+    case TypeKind.Undecided: return "a `number`";
+    case TypeKind.F32: return "an `f32`";
+    case TypeKind.Integer: return integerDescribed(integerFromId(t.id));
+    case TypeKind.Boolean: return "a `boolean`";
+    case TypeKind.String: return "a `string`";
+    case TypeKind.StringPos: return "a `StringPos`";
+    case TypeKind.Object: return "an object";
+    case TypeKind.Optional: return "a value that may be `null`";
+    case TypeKind.Array: return "an array";
+    case TypeKind.FixedArray: return "a fixed-size array";
+    case TypeKind.View: {
+      const vk = viewKindFromExtra(t.extra);
+      if (vk === ViewKind.Reads) { return "a view"; }
+      if (vk === ViewKind.Writes) { return "a `mut` view"; }
+      return "a lazy view";
+    }
+    case TypeKind.StringSet: return "one of a set of strings";
+    case TypeKind.Union: return "a value of one of several types";
+    case TypeKind.Enum: return "a member of an `enum`";
+    case TypeKind.Function: return "a function";
+    case TypeKind.Promise: return "a promise";
+    case TypeKind.Channel: return "a channel";
+    case TypeKind.Shared: return "a shared object";
+    case TypeKind.Weak: return "a weak handle";
+    case TypeKind.TaskGroup: return "a `TaskGroup`";
+    case TypeKind.Pointer: return "a pointer";
+    case TypeKind.Atomic: return "an `Atomic`";
+    case TypeKind.Arena: return "an `Arena`";
+    case TypeKind.Null: return "`null`";
+    case TypeKind.Void: return "nothing";
+    case TypeKind.Error: return "unknown";
+  }
+}
+
+export function tyIsNumber(t: Ty): boolean {
+  return (
+    t.kind === TypeKind.Number ||
+    t.kind === TypeKind.F32 ||
+    t.kind === TypeKind.Integer ||
+    t.kind === TypeKind.Undecided ||
+    t.kind === TypeKind.Error
+  );
+}
+
+enum DecisionStateKind {
+  Open,
+  Decided,
+}
+
+type DecisionState = {
+  kind: DecisionStateKind;
+  integer: boolean;
+  ty: Ty;
+};
+
+export class Decisions {
+  states: DecisionState[];
+  forVariable: boolean[];
+
+  constructor() {
+    this.states = [];
+    this.forVariable = [];
+  }
+
+  open(): u32 {
+    const id = this.states.length as u32;
+    this.states.push({ kind: DecisionStateKind.Open, integer: false, ty: tyNumber() });
+    this.forVariable.push(false);
+    return id;
+  }
+
+  count(): usize {
+    return this.states.length as usize;
+  }
+
+  resolve(tyIn: Ty): Ty {
+    let ty: Ty = { kind: tyIn.kind, id: tyIn.id, extra: tyIn.extra };
+    while (ty.kind === TypeKind.Undecided) {
+      const st = this.states[ty.id as usize];
+      if (st.kind === DecisionStateKind.Open) {
+        break;
+      }
+      ty = { kind: st.ty.kind, id: st.ty.id, extra: st.ty.extra };
+    }
+    return ty;
+  }
+
+  decide(open: u32, ty: Ty): void {
+    this.states[open as usize] = {
+      kind: DecisionStateKind.Decided,
+      integer: false,
+      ty: { kind: ty.kind, id: ty.id, extra: ty.extra },
+    };
+  }
+
+  join(first: u32, second: u32): void {
+    if (first === second) { return; }
+    if (this.needsInteger(first)) {
+      this.needInteger(second);
+    }
+    if (this.forVariable[first as usize]) {
+      this.forVariable[second as usize] = true;
+    }
+    this.decide(first, tyUndecided(second));
+  }
+
+  last(start: u32): u32 {
+    let cur = start;
+    while (true) {
+      const st = this.states[cur as usize];
+      if (st.kind === DecisionStateKind.Decided && st.ty.kind === TypeKind.Undecided) {
+        cur = st.ty.id;
+      } else {
+        return cur;
+      }
+    }
+  }
+
+  markForVariable(open: u32): void {
+    this.forVariable[open as usize] = true;
+  }
+
+  isForVariable(ty: Ty): boolean {
+    if (ty.kind !== TypeKind.Undecided) { return false; }
+    return this.forVariable[this.last(ty.id) as usize];
+  }
+
+  needInteger(open: u32): void {
+    this.states[open as usize] = { kind: DecisionStateKind.Open, integer: true, ty: tyNumber() };
+  }
+
+  needsInteger(open: u32): boolean {
+    const st = this.states[open as usize];
+    return st.kind === DecisionStateKind.Open && st.integer;
+  }
+
+  unforced(open: u32): Ty {
+    return this.needsInteger(open) ? tyInteger(Integer.Isize) : tyNumber();
+  }
+
+  settle(first: usize): void {
+    for (let i = first; i < (this.states.length as usize); i += 1) {
+      if (this.states[i].kind === DecisionStateKind.Open) {
+        const ty = this.states[i].integer ? tyInteger(Integer.Isize) : tyNumber();
+        this.states[i] = { kind: DecisionStateKind.Decided, integer: false, ty };
+      }
+    }
+  }
+}

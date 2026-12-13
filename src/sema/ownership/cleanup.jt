@@ -1,0 +1,220 @@
+import { Diagnostic, ErrorName, notBuiltDiagnostic } from "../../syntax/diagnostic.jt";
+import { ExprId, FunctionId, NO_ID, Tree } from "../../syntax/tree.jt";
+import { DefKind, Names, VariableId } from "../names.jt";
+import { Path } from "../path.jt";
+import { Flow, StepKind, TakerKind, ToKind } from "../flowGraph.jt";
+import { Flows, doneLabel } from "../flow.jt";
+import { Types } from "../types/tables.jt";
+import { Modes } from "./modes.jt";
+
+// objects #classes
+export function givenAwayByCleanup(
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  modes: Modes,
+): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  for (let i: usize = 0; i < (names.methods.length as usize); i += 1) {
+    const cleanup = names.methods[i].method;
+    if (!names.isCleanup(cleanup)) {
+      continue;
+    }
+    const recv = names.receiverParameter(tree, cleanup);
+    if (recv === null) {
+      continue;
+    }
+    const kept = modes.keptAt(flows, cleanup, recv.index);
+    if (kept === null) {
+      continue;
+    }
+    const name = names.functionName(tree, cleanup);
+    const d = new Diagnostic(
+      ErrorName.MovedOutOfBorrow,
+      `${name} gives away what it cleans up, and a cleanup leaves its object whole`,
+      kept.at.clone(),
+      doneLabel(kept, name, "keeps"),
+    );
+    d.setHelp(
+      "the fields are cleaned up once the cleanup returns; to keep what one holds, move a copy of it, with `clone`",
+    );
+    out.push(d);
+  }
+  return out;
+}
+
+export type ExprVarPair = {
+  expr: ExprId;
+  variable: VariableId;
+};
+
+export class Moved {
+  diagnostics: Diagnostic[];
+  handedOn: ExprId[];
+  emptied: ExprId[];
+  givenUp: ExprVarPair[];
+
+  constructor() {
+    this.diagnostics = [];
+    this.handedOn = [];
+    this.emptied = [];
+    this.givenUp = [];
+  }
+}
+
+enum Held {
+  Variable,
+  Parameter,
+  Other,
+}
+
+function heldPlace(
+  flows: Flows,
+  borrowing: Set<VariableId>,
+  fnId: FunctionId,
+  path: Path,
+): Held {
+  if (path.fields.length > 0 || borrowing.has(path.root)) {
+    return Held.Other;
+  }
+  const written = flows.writtenParameter(path.root);
+  const pIn = flows.parameterIn(fnId, path.root);
+  if (pIn === null) {
+    return Held.Variable;
+  }
+  if (written !== null && written.fnId === fnId) {
+    return Held.Parameter;
+  }
+  return Held.Other;
+}
+
+function definesVariable(names: Names, at: ExprId, variable: VariableId): boolean {
+  const def = names.definition(at);
+  return def !== null && def.kind === DefKind.Variable && def.id === variable;
+}
+
+export function movedWithCleanup(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  flows: Flows,
+  modes: Modes,
+  borrowing: Set<VariableId>,
+  fnId: FunctionId,
+  flow: Flow,
+): Moved {
+  const moved = new Moved();
+  const outOfField = "moving an object with a cleanup out of a field";
+  const intoClosure = "an object with a cleanup that a kept function or a task takes";
+
+  for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+    const steps = flow.blocks[bi].steps;
+    for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+      const s = steps[si];
+      if ((s.kind === StepKind.Take || s.kind === StepKind.Pass) && names.variable(s.path.root).isResult) {
+        continue;
+      }
+
+      if (s.kind === StepKind.Take) {
+        const namesVar = definesVariable(names, s.at, s.path.root);
+        if (
+          s.taker.kind === TakerKind.Closure &&
+          !namesVar &&
+          s.path.fields.length === 0 &&
+          types.hasCleanup(types.variable(s.path.root))
+        ) {
+          moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), intoClosure));
+          continue;
+        }
+        if (
+          s.taker.kind === TakerKind.Task &&
+          !namesVar &&
+          s.path.fields.length === 0 &&
+          types.canBeObject(types.variable(s.path.root))
+        ) {
+          if (heldPlace(flows, borrowing, fnId, s.path) === Held.Variable) {
+            moved.givenUp.push({ expr: s.at, variable: s.path.root });
+          }
+          continue;
+        }
+        if (s.taker.kind === TakerKind.Return && types.returnsBorrow(fnId)) {
+          continue;
+        }
+        const exprTy = types.of(s.at);
+        const exprHasCleanup = types.hasCleanup(exprTy);
+        if (
+          !exprHasCleanup &&
+          types.canBeObject(exprTy) &&
+          (s.taker.kind === TakerKind.Place ||
+            s.taker.kind === TakerKind.Object ||
+            s.taker.kind === TakerKind.Array ||
+            s.taker.kind === TakerKind.Task) &&
+          namesVar
+        ) {
+          if (heldPlace(flows, borrowing, fnId, s.path) === Held.Variable) {
+            moved.emptied.push(s.at);
+          }
+          continue;
+        }
+        if (exprHasCleanup) {
+          const span = tree.exprSpan(s.at);
+          if (s.taker.kind === TakerKind.Closure) {
+            moved.diagnostics.push(notBuiltDiagnostic(span, intoClosure));
+            continue;
+          }
+          const h = heldPlace(flows, borrowing, fnId, s.path);
+          if (h === Held.Variable) {
+            if (s.taker.kind === TakerKind.Return || s.taker.kind === TakerKind.Result) {
+              continue;
+            }
+            if (s.taker.kind === TakerKind.Task || s.taker.kind === TakerKind.Await) {
+              moved.handedOn.push(s.at);
+              if (namesVar) {
+                moved.emptied.push(s.at);
+              }
+            } else {
+              moved.handedOn.push(s.at);
+            }
+          } else if (h === Held.Other) {
+            moved.diagnostics.push(notBuiltDiagnostic(span, outOfField));
+          }
+        }
+      } else if (
+        s.kind === StepKind.Named &&
+        s.at !== NO_ID &&
+        types.hasCleanup(types.variable(s.variable)) &&
+        !borrowing.has(s.variable)
+      ) {
+        const h = heldPlace(flows, borrowing, fnId, s.path);
+        if (h === Held.Variable) {
+          moved.handedOn.push(s.at);
+        } else if (h === Held.Other) {
+          moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), outOfField));
+        }
+      } else if (s.kind === StepKind.Pass && s.to.kind === ToKind.Parameter) {
+        const exprTy = types.of(s.at);
+        const exprHasCleanup = types.hasCleanup(exprTy);
+        const isKept = modes.keptAt(flows, s.to.owner, s.to.index) !== null;
+        if (!exprHasCleanup) {
+          if (
+            types.canBeObject(exprTy) &&
+            isKept &&
+            definesVariable(names, s.at, s.path.root) &&
+            heldPlace(flows, borrowing, fnId, s.path) === Held.Variable
+          ) {
+            moved.emptied.push(s.at);
+          }
+        } else if (isKept) {
+          const namesIt = definesVariable(names, s.at, s.path.root);
+          const h = heldPlace(flows, borrowing, fnId, s.path);
+          if (h === Held.Variable && namesIt) {
+            moved.handedOn.push(s.at);
+          } else if (h !== Held.Parameter) {
+            moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), outOfField));
+          }
+        }
+      }
+    }
+  }
+  return moved;
+}

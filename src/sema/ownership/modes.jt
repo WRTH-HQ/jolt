@@ -1,0 +1,944 @@
+import {
+  Diagnostic,
+  Edit,
+  ErrorName,
+  cloneDiagnostic,
+  notBuiltDiagnostic,
+} from "../../syntax/diagnostic.jt";
+import { Span, makeSpan } from "../../syntax/source.jt";
+import { ExprId, ExprKind, FunctionId, NO_ID, ParamMode, Tree } from "../../syntax/tree.jt";
+import { Names, VariableId } from "../names.jt";
+import { Path } from "../path.jt";
+import { StepKind, Taker, TakerKind, ToKind, ToTarget } from "../flowGraph.jt";
+import { ByKind, Done, FlowSource, Flows, firstDone, paramFromKey, paramKey } from "../flow.jt";
+import { TypeKind } from "../types/ty.jt";
+import { Types } from "../types/tables.jt";
+
+export enum SecondNameKind {
+  Copy,
+  Apart,
+  Owner,
+  Borrow,
+}
+
+export type SecondName = {
+  kind: SecondNameKind;
+  changes: boolean;
+};
+
+export type CapturedParam = {
+  param: usize;
+  variable: VariableId;
+};
+
+export function capturedParameters(tree: Tree, names: Names, fnId: FunctionId): CapturedParam[] {
+  const receiver = names.receiverParameter(tree, fnId);
+  const written = (tree.fnNode(fnId).params.len as usize) + (receiver !== null ? 1 : 0);
+  const captures = names.captures(fnId);
+  const out: CapturedParam[] = [];
+  for (let i: usize = 0; i < (captures.length as usize); i += 1) {
+    out.push({ param: written + i, variable: captures[i] });
+  }
+  return out;
+}
+
+export function hasConstant(types: Types, v: VariableId): boolean {
+  const c = types.constants.get(v);
+  return c !== null && c !== NO_ID;
+}
+
+export function containsVar(list: VariableId[], v: VariableId): boolean {
+  for (let i: usize = 0; i < (list.length as usize); i += 1) {
+    if (list[i] === v) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function passesObjectValue(types: Types, flows: Flows, path: Path, at: ExprId): boolean {
+  if (flows.closureUsed(at) !== null) {
+    return types.canBeObject(types.variable(path.root));
+  }
+  return types.canBeObject(types.of(at));
+}
+
+type KeyChange = {
+  at: Span;
+  hasBy: boolean;
+  by: Span;
+};
+
+type ConstantChange = {
+  at: Span;
+  constant: VariableId;
+  hasBy: boolean;
+  by: Span;
+};
+
+export class Modes {
+  kept: Map<u64, Done>;
+  keptKeys: u64[];
+  owners: Map<VariableId, Span>;
+  changing: Set<VariableId>;
+  ofMade: Set<VariableId>;
+  givenAgain: Set<VariableId>;
+  keyChanges: KeyChange[];
+  constantChanges: ConstantChange[];
+
+  constructor(kept: Map<u64, Done>, keptKeys: u64[]) {
+    this.kept = kept;
+    this.keptKeys = keptKeys;
+    this.owners = new Map<VariableId, Span>();
+    this.changing = new Set<VariableId>();
+    this.ofMade = new Set<VariableId>();
+    this.givenAgain = new Set<VariableId>();
+    this.keyChanges = [];
+    this.constantChanges = [];
+  }
+
+  constantsChanged(tree: Tree, names: Names): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (let i: usize = 0; i < (this.constantChanges.length as usize); i += 1) {
+      const ch = this.constantChanges[i];
+      const declared = names.variable(ch.constant);
+      const text = tree.text(declared.name.symbol);
+      const label = ch.hasBy ? "passed to a function that changes it" : "changed here";
+      const d = new Diagnostic(
+        ErrorName.AssignToConst,
+        `\`${text}\` is a module-level constant and cannot be changed`,
+        ch.at.clone(),
+        label,
+      );
+      d.addSecondary(declared.name.span.clone(), "declared with `const`");
+      d.setHelp("copy the constant into a local `let` variable if you need to change it");
+      if (ch.hasBy) {
+        d.addSecondary(ch.by.clone(), "changed here");
+      }
+      out.push(d);
+    }
+    return out;
+  }
+
+  // errors #containing-a-bug-to-one-task
+  isolatedChanges(tree: Tree, names: Names, flows: Flows): Diagnostic[] {
+    const diagnostics: Diagnostic[] = [];
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      const isolated = flows.functions[fi].flow.isolated;
+      for (let ii: usize = 0; ii < (isolated.length as usize); ii += 1) {
+        const at = isolated[ii].expr;
+        const closure = isolated[ii].fnId;
+        const caps = capturedParameters(tree, names, closure);
+        for (let ci: usize = 0; ci < (caps.length as usize); ci += 1) {
+          const param = caps[ci].param;
+          const variable = caps[ci].variable;
+          if (this.keptAt(flows, closure, param) !== null) {
+            continue;
+          }
+          const changed = flows.changes({ fnId: closure, index: param });
+          let hasChangedAt = false;
+          let changedAt = makeSpan(0, 0);
+          if (changed !== null) {
+            hasChangedAt = true;
+            changedAt = changed.at.clone();
+          } else if (flows.givenNew(closure, param)) {
+            const reassigned = this.givesNewValue(flows, closure, variable);
+            if (reassigned !== null) {
+              hasChangedAt = true;
+              changedAt = tree.exprSpan(reassigned);
+            }
+          }
+          if (hasChangedAt) {
+            const text = tree.text(names.variable(variable).name.symbol);
+            const d = new Diagnostic(
+              ErrorName.NotAssignable,
+              `a function given to \`isolate\` cannot change \`${text}\` while borrowing it`,
+              changedAt,
+              `\`${text}\` is changed here`,
+            );
+            d.addSecondary(
+              tree.exprSpan(at),
+              "isolated here: a crash halfway through would leave borrowed state half-changed",
+            );
+            d.setHelp("put state that must change inside `isolate` in `new Shared(...)`");
+            diagnostics.push(d);
+          }
+        }
+      }
+    }
+    return diagnostics;
+  }
+
+  keysChanged(): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (let i: usize = 0; i < (this.keyChanges.length as usize); i += 1) {
+      const ch = this.keyChanges[i];
+      const label = ch.hasBy
+        ? "this function is handed each key where the collection keeps it"
+        : "this changes the key where the collection keeps it";
+      const d = new Diagnostic(
+        ErrorName.KeyChanged,
+        "a key is changed while its `Map` or `Set` holds it",
+        ch.at.clone(),
+        label,
+      );
+      d.setHelp(
+        "a collection finds a key by what it holds, so a key that changes is lost in it: take the key out with `delete`, and put the changed one in",
+      );
+      if (ch.hasBy) {
+        d.addSecondary(ch.by.clone(), "the key is changed here");
+      }
+      out.push(d);
+    }
+    return out;
+  }
+
+  passesObject(types: Types, flows: Flows, path: Path, at: ExprId): boolean {
+    return passesObjectValue(types, flows, path, at);
+  }
+
+  // ownership #6, concurrency #A
+  takenWithFunction(flows: Flows, variable: VariableId, at: ExprId, into: Taker): boolean {
+    const withFunction = flows.closureUsed(at) !== null;
+    const keeps = into.kind === TakerKind.Task || into.kind === TakerKind.Closure;
+    return keeps && withFunction && this.givenAgain.has(variable);
+  }
+
+  isFunction(types: Types, path: Path): boolean {
+    const held = types.variable(path.root);
+    return path.fields.length === 0 && held.kind === TypeKind.Function;
+  }
+
+  owns(types: Types, flows: Flows, name: VariableId, movedOn: Span): void {
+    // The object of a borrowed result stays where it is.
+    const br = this.borrowedResultName(types, flows, name);
+    if (br !== null && br === name) {
+      return;
+    }
+    const existing = this.owners.get(name);
+    if (existing === null || movedOn.start < existing.start) {
+      this.owners.set(name, movedOn);
+    }
+  }
+
+  movedOn(name: VariableId): Span? {
+    const s = this.owners.get(name);
+    return s !== null ? s.clone() : null;
+  }
+
+  keptAt(flows: Flows, fnId: FunctionId, param: usize): Done? {
+    const m = flows.mode({ fnId, index: param });
+    if (m !== null && m === ParamMode.Mut) {
+      return null;
+    }
+    const d = this.kept.get(paramKey({ fnId, index: param }));
+    return d !== null ? d.clone() : null;
+  }
+
+  keptThoughLent(tree: Tree, names: Names, flows: Flows): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    const lentKeys: u64[] = [];
+    const lent = flows.marked(ParamMode.Mut, lentKeys);
+    for (let i: usize = 0; i < (lentKeys.length as usize); i += 1) {
+      const k = lentKeys[i];
+      const marked = lent.get(k);
+      const kept = this.kept.get(k);
+      if (marked === null || kept === null) {
+        continue;
+      }
+      const p = paramFromKey(k);
+      const fn = tree.fnNode(p.fnId);
+      let name = "this";
+      if (p.index < (fn.params.len as usize)) {
+        const param = tree.extraParams[(fn.params.start as usize) + p.index];
+        const binding = names.binding(param.pattern);
+        if (binding !== null) {
+          name = tree.text(names.variable(binding).name.symbol);
+        }
+      }
+      const fnName = names.functionName(tree, p.fnId);
+      const label =
+        kept.by === ByKind.PassingOn ? "passed on here, to a function that keeps it" : "kept here";
+      const edit: Edit = { span: marked.at.clone(), replacement: "own" };
+      const d = new Diagnostic(
+        ErrorName.MovedOutOfBorrow,
+        `\`${name}\` is written \`mut\`, so ${fnName} borrows it, and a borrowed object cannot be kept`,
+        kept.at.clone(),
+        label,
+      );
+      d.addSecondary(marked.at.clone(), `\`${name}\` is written \`mut\` here`);
+      d.setFix("to take the object over, write `own`", [edit]);
+      out.push(d);
+    }
+    return out;
+  }
+
+  keptByPassed(tree: Tree, names: Names, types: Types, flows: Flows): Diagnostic[] {
+    const diagnostics: Diagnostic[] = [];
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      const flow = flows.functions[fi].flow;
+      for (let ci: usize = 0; ci < (flow.calls.length as usize); ci += 1) {
+        const call = flow.calls[ci];
+        const callee = call.hasFn ? names.functionName(tree, call.fnId) : "a function";
+        for (let pi: usize = 0; pi < (call.functions.length as usize); pi += 1) {
+          const pf = call.functions[pi];
+          const fnName = names.functionName(tree, pf.fnId);
+          const lends = `${fnName} is passed to ${callee}, which lends it`;
+          const handedLabel = `passed to ${callee} here`;
+          const found = this.keepsLent(tree, names, types, flows, pf.fnId, lends, pf.arg, handedLabel);
+          for (let di: usize = 0; di < (found.length as usize); di += 1) {
+            diagnostics.push(cloneDiagnostic(found[di]));
+          }
+        }
+      }
+      for (let ki: usize = 0; ki < (flow.kept.length as usize); ki += 1) {
+        const pair = flow.kept[ki];
+        const fnName = names.functionName(tree, pair.fnId);
+        const lends = `${fnName} is returned, and what calls it then lends it`;
+        const found = this.keepsLent(tree, names, types, flows, pair.fnId, lends, pair.expr, "returned here");
+        for (let di: usize = 0; di < (found.length as usize); di += 1) {
+          diagnostics.push(cloneDiagnostic(found[di]));
+        }
+      }
+    }
+    return diagnostics;
+  }
+
+  keepsLent(
+    tree: Tree,
+    names: Names,
+    types: Types,
+    flows: Flows,
+    fnId: FunctionId,
+    lends: string,
+    handedAt: ExprId,
+    handedLabel: string,
+  ): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    const fn = tree.fnNode(fnId);
+    const hasName = names.hasName(tree, fnId);
+    for (let index: usize = 0; index < (fn.params.len as usize); index += 1) {
+      const kept = this.keptAt(flows, fnId, index);
+      if (kept === null) {
+        continue;
+      }
+      const param = tree.extraParams[(fn.params.start as usize) + index];
+      const binding = names.binding(param.pattern);
+      const name = binding !== null ? tree.text(names.variable(binding).name.symbol) : "what it is passed";
+      const message = hasName
+        ? `${lends} \`${name}\`, and a borrowed object cannot be kept`
+        : `${names.functionName(tree, fnId)} is lent \`${name}\`, and a borrowed object cannot be kept`;
+      let label = "kept here";
+      if (kept.by === ByKind.PassingOn) {
+        label = "passed on here, to a function that keeps it";
+      } else if (kept.by === ByKind.Mode) {
+        label = "`own` says here that it is kept";
+      }
+      const d = new Diagnostic(ErrorName.MovedOutOfBorrow, message, kept.at.clone(), label);
+      if (hasName) {
+        d.addSecondary(tree.exprSpan(handedAt), handedLabel.clone());
+      }
+      if (kept.by === ByKind.Code && kept.expr !== NO_ID) {
+        const edits = this.copied(tree, types, kept.expr);
+        if (edits !== null) {
+          d.setFix("keep a copy of it", edits);
+        }
+      }
+      out.push(d);
+    }
+    return out;
+  }
+
+  keptClosuresNotBuilt(tree: Tree, names: Names, types: Types, flows: Flows): Diagnostic[] {
+    const diagnostics: Diagnostic[] = [];
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      const fnId = flows.functions[fi].fnId;
+      const flow = flows.functions[fi].flow;
+      for (let ki: usize = 0; ki < (flow.kept.length as usize); ki += 1) {
+        const closure = flow.kept[ki].fnId;
+        const caps = capturedParameters(tree, names, closure);
+        for (let ci: usize = 0; ci < (caps.length as usize); ci += 1) {
+          const done = this.keptAt(flows, closure, caps[ci].param);
+          if (done !== null) {
+            diagnostics.push(
+              notBuiltDiagnostic(
+                done.at.clone(),
+                "keeping a function that gives away a variable it uses",
+              ),
+            );
+            break;
+          }
+        }
+      }
+      const fromAround = names.captures(fnId);
+      const allLen = (flow.kept.length as usize) + (flow.started.length as usize);
+      for (let idx: usize = 0; idx < allLen; idx += 1) {
+        const closure =
+          idx < (flow.kept.length as usize)
+            ? flow.kept[idx].fnId
+            : flow.started[idx - (flow.kept.length as usize)].fnId;
+        const used = names.captures(closure);
+        for (let ui: usize = 0; ui < (used.length as usize); ui += 1) {
+          const variable = used[ui];
+          const isObject = types.canBeObject(types.variable(variable));
+          const shared = this.givenAgain.has(variable);
+          if (!containsVar(fromAround, variable) || isObject || !shared) {
+            continue;
+          }
+          const at = names.capturedAt(closure, variable);
+          if (at === null) {
+            continue;
+          }
+          diagnostics.push(
+            notBuiltDiagnostic(
+              tree.exprSpan(at),
+              "keeping a function that shares a variable that is no object with the code around it",
+            ),
+          );
+        }
+      }
+    }
+    return diagnostics;
+  }
+
+  // concurrency #B
+  givesNewValue(flows: Flows, fnId: FunctionId, variable: VariableId): ExprId? {
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      if (flows.functions[fi].fnId !== fnId) {
+        continue;
+      }
+      const blocks = flows.functions[fi].flow.blocks;
+      for (let bi: usize = 0; bi < (blocks.length as usize); bi += 1) {
+        const steps = blocks[bi].steps;
+        for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+          const s = steps[si];
+          if (s.kind === StepKind.Set && s.at !== NO_ID && s.variable === variable) {
+            return s.at;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // concurrency #two-ways-for-tasks-to-exchange-data
+  changedThroughRead(types: Types, flows: Flows): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (let i: usize = 0; i < (types.sharedCalls.length as usize); i += 1) {
+      const call = types.sharedCalls[i];
+      if (call.changes) {
+        continue;
+      }
+      const done = flows.changes({ fnId: call.fnId, index: 0 });
+      if (done === null) {
+        continue;
+      }
+      const d = new Diagnostic(
+        ErrorName.NotAssignable,
+        "a shared object that is reached with `read` cannot be changed",
+        done.at.clone(),
+        "this changes the object",
+      );
+      d.setHelp("`update` reaches the object to change it");
+      out.push(d);
+    }
+    return out;
+  }
+
+  isChannel(types: Types, name: VariableId): boolean {
+    return types.variable(name).kind === TypeKind.Channel;
+  }
+
+  isView(types: Types, name: VariableId): boolean {
+    return types.variable(name).kind === TypeKind.View;
+  }
+
+  passesView(types: Types, at: ExprId): boolean {
+    return types.of(at).kind === TypeKind.View;
+  }
+
+  // types #a-part-of-an-array-is-a-view
+  viewsKept(tree: Tree, names: Names, types: Types, flows: Flows): Diagnostic[] {
+    const diagnostics: Diagnostic[] = [];
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      const flow = flows.functions[fi].flow;
+      const keptLen = flow.kept.length as usize;
+      const total = keptLen + (flow.started.length as usize);
+      for (let idx: usize = 0; idx < total; idx += 1) {
+        const isTask = idx >= keptLen;
+        const at = isTask ? flow.started[idx - keptLen].expr : flow.kept[idx].expr;
+        const closure = isTask ? flow.started[idx - keptLen].fnId : flow.kept[idx].fnId;
+        const caps = names.captures(closure);
+        for (let ci: usize = 0; ci < (caps.length as usize); ci += 1) {
+          const variable = caps[ci];
+          if (!this.isView(types, variable)) {
+            continue;
+          }
+          const used = names.capturedAt(closure, variable);
+          if (used === null) {
+            continue;
+          }
+          let declared = NO_ID;
+          for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
+            const steps = flow.blocks[bi].steps;
+            for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+              const s = steps[si];
+              if (s.kind === StepKind.Named && s.variable === variable && s.at !== NO_ID) {
+                declared = s.at;
+                break;
+              }
+              if (s.kind === StepKind.NamedResult && s.variable === variable) {
+                declared = s.at;
+                break;
+              }
+            }
+            if (declared !== NO_ID) {
+              break;
+            }
+          }
+          diagnostics.push(this.viewKept(tree, names, variable, used, at, isTask, declared));
+        }
+      }
+    }
+    return diagnostics;
+  }
+
+  viewKept(
+    tree: Tree,
+    names: Names,
+    variable: VariableId,
+    used: ExprId,
+    at: ExprId,
+    isTask: boolean,
+    declared: ExprId,
+  ): Diagnostic {
+    const name = tree.text(names.variable(variable).name.symbol);
+    const message = isTask
+      ? "a view borrows the array it is a part of, and cannot move into a task"
+      : "a view borrows the array it is a part of, and cannot be kept by a function";
+    const label = isTask
+      ? `\`${name}\` is a view, and the task would keep it`
+      : `\`${name}\` is a view, and the function would keep it`;
+    const keeps = isTask
+      ? "no `await` stands before this call, so its task keeps what the function uses"
+      : "the function is kept here, past the array";
+    const d = new Diagnostic(ErrorName.MovedOutOfBorrow, message, tree.exprSpan(used), label);
+    d.addSecondary(tree.exprSpan(at), keeps);
+    const help = "`.clone()` gives an array of the same elements, which the function keeps";
+    if (declared !== NO_ID) {
+      const end = tree.exprSpan(declared).end;
+      const copy: Edit = { span: makeSpan(end, end), replacement: ".clone()" };
+      d.setFix(`${help}: declare \`${name}\` with it`, [copy]);
+    } else {
+      d.setHelp(`${help}: use \`${name}.clone()\` in a \`const\``);
+    }
+    return d;
+  }
+
+  copied(tree: Tree, types: Types, value: ExprId): Edit[]? {
+    const ty = types.of(value);
+    if (
+      ty.kind === TypeKind.Optional ||
+      ty.kind === TypeKind.Function ||
+      ty.kind === TypeKind.Promise
+    ) {
+      return null;
+    }
+    const span = tree.exprSpan(value);
+    // `u = next.clone()` would copy `next`, not what `u` holds.
+    if (tree.expr(value).kind === ExprKind.Assign) {
+      return [
+        { span: makeSpan(span.start, span.start), replacement: "(" },
+        { span: makeSpan(span.end, span.end), replacement: ").clone()" },
+      ];
+    }
+    return [{ span: makeSpan(span.end, span.end), replacement: ".clone()" }];
+  }
+
+  keptBy(flows: Flows, to: ToTarget): Done? {
+    if (to.kind === ToKind.Parameter) {
+      return this.keptAt(flows, to.owner, to.index);
+    }
+    return null;
+  }
+
+  changedBy(tree: Tree, flows: Flows, at: ExprId, to: ToTarget): Done? {
+    if (to.kind === ToKind.Parameter) {
+      const callee = flows.calleeOf.get(at);
+      const changing = callee !== null && flows.withChanging.has(callee);
+      const k = paramKey({ fnId: to.owner, index: to.index });
+      if (changing) {
+        const d = flows.changedChange.get(k);
+        return d !== null ? d.clone() : null;
+      }
+      const d = flows.changedRead.get(k);
+      return d !== null ? d.clone() : null;
+    }
+    return { at: tree.exprSpan(at), by: ByKind.Callback, expr: NO_ID };
+  }
+
+  taker(tree: Tree, names: Names, to: ToTarget): string {
+    if (to.kind === ToKind.Parameter) {
+      return names.functionName(tree, to.owner);
+    }
+    const v = names.variable(to.owner);
+    return `\`${tree.text(v.name.symbol)}\``;
+  }
+
+  borrowing(types: Types, flows: Flows): Set<VariableId> {
+    const out = new Set<VariableId>();
+    for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+      const blocks = flows.functions[fi].flow.blocks;
+      for (let bi: usize = 0; bi < (blocks.length as usize); bi += 1) {
+        if (!blocks[bi].runs) {
+          continue;
+        }
+        const steps = blocks[bi].steps;
+        for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+          const s = steps[si];
+          if (s.kind === StepKind.Named || s.kind === StepKind.NamedResult) {
+            if (this.secondName(types, flows, s.variable).kind === SecondNameKind.Borrow) {
+              out.add(s.variable);
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  ownedPlaces(types: Types, flows: Flows, path: Path): FlowSource[] {
+    return flows.sources(
+      path,
+      (name: VariableId): boolean => this.secondName(types, flows, name).kind === SecondNameKind.Borrow,
+    );
+  }
+
+  firstPlaces(types: Types, flows: Flows, path: Path): FlowSource[] {
+    return flows.sources(
+      path,
+      (name: VariableId): boolean => this.namedFrom(types, flows, name).length > 0,
+    );
+  }
+
+  // ownership #3, concurrency #A
+  returnsBorrowOf(tree: Tree, types: Types, flows: Flows, fnId: FunctionId, path: Path): boolean {
+    return !tree.fnNode(fnId).isAsync && this.isOfParameter(types, flows, fnId, path);
+  }
+
+  isOfParameter(types: Types, flows: Flows, fnId: FunctionId, path: Path): boolean {
+    if (flows.lentParameterIn(fnId, path.root) !== null) {
+      return true;
+    }
+    // An object made for a call is the function's own.
+    const before = this.namesBefore(types, flows, path.root);
+    for (let i: usize = 0; i < (before.length as usize); i += 1) {
+      if (this.ofMade.has(before[i])) {
+        return false;
+      }
+    }
+    const sources = this.firstPlaces(types, flows, path);
+    for (let i: usize = 0; i < (sources.length as usize); i += 1) {
+      if (flows.lentParameterIn(fnId, sources[i].path.root) === null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  isOfMadeObject(name: VariableId): boolean {
+    return this.ofMade.has(name);
+  }
+
+  keptParameterOf(types: Types, flows: Flows, fnId: FunctionId, path: Path): Done? {
+    const root = path.root;
+    const sources = this.firstPlaces(types, flows, path);
+    for (let i: usize = 0; i < (sources.length as usize); i += 1) {
+      const param = flows.parameterIn(fnId, sources[i].path.root);
+      if (param !== null) {
+        const d = this.kept.get(paramKey(param));
+        if (d !== null) {
+          return d.clone();
+        }
+      }
+    }
+    const rootParam = flows.parameterIn(fnId, root);
+    if (rootParam !== null) {
+      const d = this.kept.get(paramKey(rootParam));
+      if (d !== null) {
+        return d.clone();
+      }
+    }
+    return null;
+  }
+
+  secondName(types: Types, flows: Flows, name: VariableId): SecondName {
+    const holdsObject = types.canBeObject(types.variable(name));
+    if (!holdsObject && !types.entryNames.has(name)) {
+      return { kind: SecondNameKind.Copy, changes: false };
+    }
+    if (this.namedFrom(types, flows, name).length === 0) {
+      return { kind: SecondNameKind.Apart, changes: false };
+    }
+    if (this.owners.get(name) !== null) {
+      return { kind: SecondNameKind.Owner, changes: false };
+    }
+    return { kind: SecondNameKind.Borrow, changes: this.changing.has(name) };
+  }
+
+  namedFrom(types: Types, flows: Flows, name: VariableId): VariableId[] {
+    const resultOf = flows.namedResultOf(name);
+    if (resultOf !== null && !types.returnsBorrow(resultOf)) {
+      return [];
+    }
+    return flows.namedFrom(name);
+  }
+
+  namesBefore(types: Types, flows: Flows, variable: VariableId): VariableId[] {
+    const result: VariableId[] = [variable];
+    let followed: usize = 0;
+    while (followed < (result.length as usize)) {
+      const name = result[followed];
+      const froms = this.namedFrom(types, flows, name);
+      for (let i: usize = 0; i < (froms.length as usize); i += 1) {
+        if (!containsVar(result, froms[i])) {
+          result.push(froms[i]);
+        }
+      }
+      followed += 1;
+    }
+    return result;
+  }
+
+  namesMovedWith(types: Types, flows: Flows, variable: VariableId): VariableId[] {
+    const result: VariableId[] = [variable];
+    let last = variable;
+    while (flows.namedResultOf(last) === null) {
+      const froms = this.namedFrom(types, flows, last);
+      if (froms.length !== 1) {
+        break;
+      }
+      const from = froms[0];
+      if (containsVar(result, from)) {
+        break;
+      }
+      result.push(from);
+      last = from;
+    }
+    return result;
+  }
+
+  borrowedResultName(types: Types, flows: Flows, variable: VariableId): VariableId? {
+    const chain = this.namesMovedWith(types, flows, variable);
+    if (chain.length === 0) {
+      return null;
+    }
+    const last = chain[(chain.length as usize) - 1];
+    if (flows.namedResultOf(last) === null) {
+      return null;
+    }
+    if (this.namedFrom(types, flows, last).length > 0) {
+      return last;
+    }
+    return null;
+  }
+}
+
+// ownership #2
+export function computeModes(tree: Tree, types: Types, flows: Flows): Modes {
+  const keptKeys: u64[] = [];
+  const kept = flows.marked(ParamMode.Own, keptKeys);
+  const modes = new Modes(kept, keptKeys);
+
+  const keyViews = new Set<VariableId>();
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const blocks = flows.functions[fi].flow.blocks;
+    for (let bi: usize = 0; bi < (blocks.length as usize); bi += 1) {
+      if (!blocks[bi].runs) {
+        continue;
+      }
+      const steps = blocks[bi].steps;
+      for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+        const s = steps[si];
+        if (s.kind === StepKind.NamedResult && types.keyViews.has(s.at)) {
+          keyViews.add(s.variable);
+        }
+      }
+    }
+  }
+
+  for (let i: usize = 0; i < (types.keyTakers.length as usize); i += 1) {
+    const kt = types.keyTakers[i];
+    const changed = flows.changes({ fnId: kt.fnId, index: kt.param });
+    if (changed !== null) {
+      modes.keyChanges.push({
+        at: tree.exprSpan(kt.arg),
+        hasBy: true,
+        by: changed.at.clone(),
+      });
+    }
+  }
+
+  const nextRound = new Set<ExprId>();
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const nr = flows.functions[fi].flow.nextRound;
+    for (let ni: usize = 0; ni < (nr.length as usize); ni += 1) {
+      nextRound.add(nr[ni]);
+    }
+  }
+
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const inside = flows.functions[fi].fnId;
+    const blocks = flows.functions[fi].flow.blocks;
+    for (let bi: usize = 0; bi < (blocks.length as usize); bi += 1) {
+      if (!blocks[bi].runs) {
+        continue;
+      }
+      const steps = blocks[bi].steps;
+      for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+        const s = steps[si];
+        if (s.kind === StepKind.Take) {
+          if (
+            s.taker.kind === TakerKind.Return &&
+            modes.returnsBorrowOf(tree, types, flows, inside, s.path.clone())
+          ) {
+            continue;
+          }
+          if (passesObjectValue(types, flows, s.path, s.at)) {
+            const moved = modes.namesMovedWith(types, flows, s.path.root);
+            for (let mi: usize = 0; mi < (moved.length as usize); mi += 1) {
+              const v = moved[mi];
+              const param = flows.parameterIn(inside, v);
+              if (param !== null) {
+                firstDone(modes.kept, modes.keptKeys, param, tree, s.at);
+              }
+              modes.owns(types, flows, v, tree.exprSpan(s.at));
+            }
+          }
+        } else if (s.kind === StepKind.NamedResult) {
+          if (types.borrowsMade.has(s.at)) {
+            modes.ofMade.add(s.variable);
+          }
+        } else if (s.kind === StepKind.Named) {
+          // ownership #1
+          if (s.at !== NO_ID && types.widened.has(s.at)) {
+            modes.owns(types, flows, s.variable, tree.exprSpan(s.at));
+          }
+        } else if (s.kind === StepKind.Change) {
+          const before = modes.namesBefore(types, flows, s.path.root);
+          let hasKey = false;
+          let foundConst = false;
+          let constVar: VariableId = 0;
+          for (let ni: usize = 0; ni < (before.length as usize); ni += 1) {
+            const v = before[ni];
+            if (!hasKey && (types.keyNames.has(v) || keyViews.has(v))) {
+              hasKey = true;
+            }
+            if (!foundConst && hasConstant(types, v)) {
+              foundConst = true;
+              constVar = v;
+            }
+            modes.changing.add(v);
+          }
+          if (hasKey) {
+            modes.keyChanges.push({ at: tree.exprSpan(s.at), hasBy: false, by: makeSpan(0, 0) });
+          }
+          if (foundConst) {
+            modes.constantChanges.push({
+              at: tree.exprSpan(s.at),
+              constant: constVar,
+              hasBy: false,
+              by: makeSpan(0, 0),
+            });
+          }
+        } else if (s.kind === StepKind.Set) {
+          // ownership #6
+          if (s.at !== NO_ID && !nextRound.has(s.at)) {
+            modes.givenAgain.add(s.variable);
+          }
+        }
+      }
+    }
+  }
+
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const fnId = flows.functions[fi].fnId;
+    const fn = tree.fnNode(fnId);
+    for (let index: usize = 0; index < (fn.params.len as usize); index += 1) {
+      const pk = paramKey({ fnId, index });
+      if (types.movedParamPatterns.has(pk)) {
+        const param = tree.extraParams[(fn.params.start as usize) + index];
+        if (modes.kept.get(pk) === null) {
+          modes.kept.set(pk, { at: tree.patternSpan(param.pattern), by: ByKind.Mode, expr: NO_ID });
+          modes.keptKeys.push(pk);
+        }
+      }
+    }
+  }
+
+  // A string passed on to a function that keeps objects is copied.
+  flows.passedOn(modes.kept, modes.keptKeys, (path: Path, argument: ExprId): boolean =>
+    passesObjectValue(types, flows, path, argument),
+  );
+
+  for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
+    const blocks = flows.functions[fi].flow.blocks;
+    for (let bi: usize = 0; bi < (blocks.length as usize); bi += 1) {
+      if (!blocks[bi].runs) {
+        continue;
+      }
+      const steps = blocks[bi].steps;
+      for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+        const s = steps[si];
+        if (s.kind !== StepKind.Pass) {
+          continue;
+        }
+        if (!passesObjectValue(types, flows, s.path, s.at)) {
+          continue;
+        }
+        const keeps =
+          s.to.kind === ToKind.Parameter &&
+          modes.kept.get(paramKey({ fnId: s.to.owner, index: s.to.index })) !== null;
+        if (keeps) {
+          const moved = modes.namesMovedWith(types, flows, s.path.root);
+          for (let mi: usize = 0; mi < (moved.length as usize); mi += 1) {
+            modes.owns(types, flows, moved[mi], tree.exprSpan(s.at));
+          }
+        } else {
+          const changed = modes.changedBy(tree, flows, s.at, s.to);
+          if (changed !== null) {
+            const before = modes.namesBefore(types, flows, s.path.root);
+            let hasKey = false;
+            let foundConst = false;
+            let constVar: VariableId = 0;
+            for (let ni: usize = 0; ni < (before.length as usize); ni += 1) {
+              const v = before[ni];
+              if (!hasKey && (types.keyNames.has(v) || keyViews.has(v))) {
+                hasKey = true;
+              }
+              if (!foundConst && hasConstant(types, v)) {
+                foundConst = true;
+                constVar = v;
+              }
+              modes.changing.add(v);
+            }
+            // What a function does with a key it is handed is found where the function is passed.
+            if (s.to.kind === ToKind.Parameter && hasKey) {
+              modes.keyChanges.push({ at: tree.exprSpan(s.at), hasBy: false, by: makeSpan(0, 0) });
+            }
+            if (foundConst) {
+              modes.constantChanges.push({
+                at: tree.exprSpan(s.at),
+                constant: constVar,
+                hasBy: true,
+                by: changed.at.clone(),
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return modes;
+}
