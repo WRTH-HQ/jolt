@@ -3,6 +3,32 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.7.0
+
+Jolt is now fully self-hosted: the entire compiler (`src/`), native C-ABI
+runtime (`runtime/`, 280 exported symbols), formatter (`jolt fmt`), language
+server (`jolt lsp`), package manager, and CLI are written in pure Jolt (`.jt`)
+with zero Rust dependency. Both the runtime and the compiler compile themselves
+to a byte-for-byte identical Stage 2 == Stage 3 fixed point via LLVM 18, and
+the full test suite passes under `JOLT_CHECK_MEMORY=1` (611/611 conformance
+programs, 144 documentation samples, freestanding builds, showcase apps,
+HTTPS/TLS, C ABI, DWARF debug info, package permissions, formatting, and LSP).
+The Rust bootstrap workspace has been retired in favor of the self-hosted
+`Makefile` and `scripts/test.py` toolchain.
+
+feat:
+- add C-ABI exports, Pointer helpers, Atomic globals, and obj/link flags (607604f)
+- port entire runtime to pure Jolt (d3ac125)
+- port syntax frontend and formatter to pure Jolt (9e79986)
+- port semantic analyzer and LSP to Jolt (aa819cc)
+- port codegen, cli, and driver to Jolt (070e798)
+
+refactor:
+- retire Rust bootstrap and switch to self-hosted build (a30d4b4)
+
+docs:
+- cut releases only for milestones, major features, or fix batches (29d2cd1)
+
 ## v0.6.27
 
 Three end-to-end showcase applications now live in `examples/` and run under
