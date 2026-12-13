@@ -1,0 +1,4370 @@
+import { TextDecoder, TextEncoder } from "std/io";
+import { Pointer, alloc, free } from "std/mem";
+
+export type LlvmContext = Pointer<u8>;
+export type LlvmModule = Pointer<u8>;
+export type LlvmBuilder = Pointer<u8>;
+export type LlvmType = Pointer<u8>;
+export type LlvmValue = Pointer<u8>;
+export type LlvmBlock = Pointer<u8>;
+export type LlvmTarget = Pointer<u8>;
+export type LlvmTargetMachine = Pointer<u8>;
+export type LlvmTargetData = Pointer<u8>;
+export type LlvmAttribute = Pointer<u8>;
+export type LlvmMetadata = Pointer<u8>;
+export type LlvmDiBuilder = Pointer<u8>;
+export type LlvmPassBuilderOptions = Pointer<u8>;
+export type LlvmError = Pointer<u8>;
+export type LlvmMemoryBuffer = Pointer<u8>;
+
+export enum TypeKind: u32 {
+  Void = 0,
+  Half = 1,
+  Float = 2,
+  Double = 3,
+  X86Fp80 = 4,
+  Fp128 = 5,
+  PpcFp128 = 6,
+  Label = 7,
+  Integer = 8,
+  Function = 9,
+  Struct = 10,
+  Array = 11,
+  Pointer = 12,
+  Vector = 13,
+  Metadata = 14,
+  X86Mmx = 15,
+  Token = 16,
+  ScalableVector = 17,
+  BFloat = 18,
+  X86Amx = 19,
+  TargetExt = 20,
+}
+
+export enum Linkage: u32 {
+  External = 0,
+  AvailableExternally = 1,
+  LinkOnceAny = 2,
+  LinkOnceOdr = 3,
+  LinkOnceOdrAutoHide = 4,
+  WeakAny = 5,
+  WeakOdr = 6,
+  Appending = 7,
+  Internal = 8,
+  Private = 9,
+  DllImport = 10,
+  DllExport = 11,
+  ExternalWeak = 12,
+  Ghost = 13,
+  Common = 14,
+  LinkerPrivate = 15,
+  LinkerPrivateWeak = 16,
+}
+
+export enum Visibility: u32 {
+  Default = 0,
+  Hidden = 1,
+  Protected = 2,
+}
+
+export enum UnnamedAddr: u32 {
+  No = 0,
+  Local = 1,
+  Global = 2,
+}
+
+export enum CallConv: u32 {
+  C = 0,
+  Fast = 8,
+  Cold = 9,
+  Ghc = 10,
+  HiPe = 11,
+  AnyReg = 13,
+  PreserveMost = 14,
+  PreserveAll = 15,
+  Swift = 16,
+  CxxFastTls = 17,
+  X86Stdcall = 64,
+  X86Fastcall = 65,
+  ArmApcs = 66,
+  ArmAapcs = 67,
+  ArmAapcsVfp = 68,
+  X8664SysV = 78,
+  Win64 = 79,
+}
+
+export enum IntPredicate: u32 {
+  Eq = 32,
+  Ne = 33,
+  Ugt = 34,
+  Uge = 35,
+  Ult = 36,
+  Ule = 37,
+  Sgt = 38,
+  Sge = 39,
+  Slt = 40,
+  Sle = 41,
+}
+
+export enum RealPredicate: u32 {
+  PredicateFalse = 0,
+  Oeq = 1,
+  Ogt = 2,
+  Oge = 3,
+  Olt = 4,
+  Ole = 5,
+  One = 6,
+  Ord = 7,
+  Uno = 8,
+  Ueq = 9,
+  Ugt = 10,
+  Uge = 11,
+  Ult = 12,
+  Ule = 13,
+  Une = 14,
+  PredicateTrue = 15,
+}
+
+export enum LandingPadClauseTy: u32 {
+  Catch = 0,
+  Filter = 1,
+}
+
+export enum ThreadLocalMode: u32 {
+  NotThreadLocal = 0,
+  GeneralDynamic = 1,
+  LocalDynamic = 2,
+  InitialExec = 3,
+  LocalExec = 4,
+}
+
+export enum AtomicOrdering: u32 {
+  NotAtomic = 0,
+  Unordered = 1,
+  Monotonic = 2,
+  Acquire = 4,
+  Release = 5,
+  AcquireRelease = 6,
+  SequentiallyConsistent = 7,
+}
+
+export enum AtomicRMWBinOp: u32 {
+  Xchg = 0,
+  Add = 1,
+  Sub = 2,
+  And = 3,
+  Nand = 4,
+  Or = 5,
+  Xor = 6,
+  Max = 7,
+  Min = 8,
+  UMax = 9,
+  UMin = 10,
+  FAdd = 11,
+  FSub = 12,
+  FMax = 13,
+  FMin = 14,
+}
+
+export enum InlineAsmDialect: u32 {
+  Att = 0,
+  Intel = 1,
+}
+
+export enum ModuleFlagBehavior: u32 {
+  Error = 0,
+  Warning = 1,
+  Require = 2,
+  Override = 3,
+  Append = 4,
+  AppendUnique = 5,
+}
+
+export enum TailCallKind: u32 {
+  None = 0,
+  Tail = 1,
+  MustTail = 2,
+  NoTail = 3,
+}
+
+export enum VerifierFailureAction: u32 {
+  AbortProcess = 0,
+  PrintMessage = 1,
+  ReturnStatus = 2,
+}
+
+export enum CodeGenOptLevel: u32 {
+  None = 0,
+  Less = 1,
+  Default = 2,
+  Aggressive = 3,
+}
+
+export enum RelocMode: u32 {
+  Default = 0,
+  Static = 1,
+  Pic = 2,
+  DynamicNoPic = 3,
+  Ropi = 4,
+  Rwpi = 5,
+  RopiRwpi = 6,
+}
+
+export enum CodeModel: u32 {
+  Default = 0,
+  JitDefault = 1,
+  Tiny = 2,
+  Small = 3,
+  Kernel = 4,
+  Medium = 5,
+  Large = 6,
+}
+
+export enum CodeGenFileType: u32 {
+  Assembly = 0,
+  Object = 1,
+}
+
+export enum DwarfSourceLanguage: u32 {
+  C89 = 0,
+  C = 1,
+  CPlusPlus = 3,
+  C99 = 11,
+  Rust = 27,
+  C11 = 28,
+}
+
+export enum DwarfEmissionKind: u32 {
+  None = 0,
+  Full = 1,
+  LineTablesOnly = 2,
+}
+
+export enum DwarfTypeEncoding: u32 {
+  Boolean = 2,
+  Float = 4,
+  Signed = 5,
+  Unsigned = 7,
+}
+
+export enum DiFlags: u32 {
+  Zero = 0,
+  Private = 1,
+  Protected = 2,
+  Public = 3,
+  FwdDecl = 4,
+  AppleBlock = 8,
+  Virtual = 32,
+  Artificial = 64,
+  Explicit = 128,
+  Prototyped = 256,
+  ObjcClassComplete = 512,
+  ObjectPointer = 1024,
+  Vector = 2048,
+  StaticMember = 4096,
+  LValueReference = 8192,
+  RValueReference = 16384,
+  NoReturn = 1048576,
+}
+
+// LLVM attribute indices use 0 for return, ~0u for function, and 1-based slots for parameters.
+export enum AttrIndex: u32 {
+  Return = 0,
+  Function = 4294967295,
+}
+
+export function attrIndexParam(paramIndex: u32): u32 {
+  return paramIndex + 1;
+}
+
+@extern("C")
+export declare function LLVMContextCreate(): LlvmContext;
+
+@extern("C")
+export declare function LLVMContextDispose(c: LlvmContext): void;
+
+@extern("C")
+export declare function LLVMModuleCreateWithNameInContext(
+  moduleId: Pointer<u8>,
+  c: LlvmContext,
+): LlvmModule;
+
+@extern("C")
+export declare function LLVMDisposeModule(m: LlvmModule): void;
+
+@extern("C")
+export declare function LLVMSetTarget(m: LlvmModule, triple: Pointer<u8>): void;
+
+@extern("C")
+export declare function LLVMGetTarget(m: LlvmModule): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMSetDataLayout(
+  m: LlvmModule,
+  dataLayoutStr: Pointer<u8>,
+): void;
+
+@extern("C")
+export declare function LLVMGetDataLayoutStr(m: LlvmModule): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMPrintModuleToString(m: LlvmModule): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMPrintValueToString(val: LlvmValue): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMPrintTypeToString(ty: LlvmType): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMDisposeMessage(message: Pointer<u8>): void;
+
+@extern("C")
+export declare function LLVMAddModuleFlag(
+  m: LlvmModule,
+  behavior: u32,
+  key: Pointer<u8>,
+  keyLen: usize,
+  val: LlvmMetadata,
+): void;
+
+@extern("C")
+export declare function LLVMGetMDKindIDInContext(
+  c: LlvmContext,
+  name: Pointer<u8>,
+  sLen: u32,
+): u32;
+
+@extern("C")
+export declare function LLVMMDStringInContext2(
+  c: LlvmContext,
+  str: Pointer<u8>,
+  sLen: usize,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMMDNodeInContext2(
+  c: LlvmContext,
+  mds: Pointer<LlvmMetadata>,
+  count: usize,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMValueAsMetadata(val: LlvmValue): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMMetadataAsValue(
+  c: LlvmContext,
+  md: LlvmMetadata,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMSetMetadata(
+  val: LlvmValue,
+  kindId: u32,
+  node: LlvmValue,
+): void;
+
+@extern("C")
+export declare function LLVMVoidTypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMInt1TypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMInt8TypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMInt16TypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMInt32TypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMInt64TypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMInt128TypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMIntTypeInContext(
+  c: LlvmContext,
+  numBits: u32,
+): LlvmType;
+
+@extern("C")
+export declare function LLVMFloatTypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMDoubleTypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMPointerTypeInContext(
+  c: LlvmContext,
+  addressSpace: u32,
+): LlvmType;
+
+@extern("C")
+export declare function LLVMTokenTypeInContext(c: LlvmContext): LlvmType;
+
+@extern("C")
+export declare function LLVMFunctionType(
+  returnType: LlvmType,
+  paramTypes: Pointer<LlvmType>,
+  paramCount: u32,
+  isVarArg: i32,
+): LlvmType;
+
+@extern("C")
+export declare function LLVMStructTypeInContext(
+  c: LlvmContext,
+  elementTypes: Pointer<LlvmType>,
+  elementCount: u32,
+  packed: i32,
+): LlvmType;
+
+@extern("C")
+export declare function LLVMStructCreateNamed(
+  c: LlvmContext,
+  name: Pointer<u8>,
+): LlvmType;
+
+@extern("C")
+export declare function LLVMStructSetBody(
+  structTy: LlvmType,
+  elementTypes: Pointer<LlvmType>,
+  elementCount: u32,
+  packed: i32,
+): void;
+
+@extern("C")
+export declare function LLVMStructGetTypeAtIndex(
+  structTy: LlvmType,
+  i: u32,
+): LlvmType;
+
+@extern("C")
+export declare function LLVMCountStructElementTypes(structTy: LlvmType): u32;
+
+@extern("C")
+export declare function LLVMGetStructElementTypes(
+  structTy: LlvmType,
+  dest: Pointer<LlvmType>,
+): void;
+
+@extern("C")
+export declare function LLVMIsOpaqueStruct(structTy: LlvmType): i32;
+
+@extern("C")
+export declare function LLVMIsPackedStruct(structTy: LlvmType): i32;
+
+@extern("C")
+export declare function LLVMArrayType2(
+  elementType: LlvmType,
+  elementCount: u64,
+): LlvmType;
+
+@extern("C")
+export declare function LLVMGetTypeKind(ty: LlvmType): u32;
+
+@extern("C")
+export declare function LLVMGetIntTypeWidth(integerTy: LlvmType): u32;
+
+@extern("C")
+export declare function LLVMTypeOf(val: LlvmValue): LlvmType;
+
+@extern("C")
+export declare function LLVMGlobalGetValueType(global: LlvmValue): LlvmType;
+
+@extern("C")
+export declare function LLVMGetReturnType(functionTy: LlvmType): LlvmType;
+
+@extern("C")
+export declare function LLVMCountParamTypes(functionTy: LlvmType): u32;
+
+@extern("C")
+export declare function LLVMGetParamTypes(
+  functionTy: LlvmType,
+  dest: Pointer<LlvmType>,
+): void;
+
+@extern("C")
+export declare function LLVMConstInt(
+  intTy: LlvmType,
+  n: u64,
+  signExtend: i32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstReal(realTy: LlvmType, n: f64): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstNull(ty: LlvmType): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstPointerNull(ty: LlvmType): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstAllOnes(ty: LlvmType): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetUndef(ty: LlvmType): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetPoison(ty: LlvmType): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstStringInContext(
+  c: LlvmContext,
+  str: Pointer<u8>,
+  length: u32,
+  dontNullTerminate: i32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstArray2(
+  elementTy: LlvmType,
+  constantVals: Pointer<LlvmValue>,
+  length: u64,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstStructInContext(
+  c: LlvmContext,
+  constantVals: Pointer<LlvmValue>,
+  count: u32,
+  packed: i32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstNamedStruct(
+  structTy: LlvmType,
+  constantVals: Pointer<LlvmValue>,
+  count: u32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstGEP2(
+  ty: LlvmType,
+  constantVal: LlvmValue,
+  constantIndices: Pointer<LlvmValue>,
+  numIndices: u32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstInBoundsGEP2(
+  ty: LlvmType,
+  constantVal: LlvmValue,
+  constantIndices: Pointer<LlvmValue>,
+  numIndices: u32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstBitCast(
+  constantVal: LlvmValue,
+  toType: LlvmType,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstIntToPtr(
+  constantVal: LlvmValue,
+  toType: LlvmType,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstPtrToInt(
+  constantVal: LlvmValue,
+  toType: LlvmType,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMSizeOf(ty: LlvmType): LlvmValue;
+
+@extern("C")
+export declare function LLVMAlignOf(ty: LlvmType): LlvmValue;
+
+@extern("C")
+export declare function LLVMConstIntGetZExtValue(constantVal: LlvmValue): u64;
+
+@extern("C")
+export declare function LLVMConstIntGetSExtValue(constantVal: LlvmValue): i64;
+
+@extern("C")
+export declare function LLVMIsAConstantInt(val: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMAddGlobal(
+  m: LlvmModule,
+  ty: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMAddGlobalInAddressSpace(
+  m: LlvmModule,
+  ty: LlvmType,
+  name: Pointer<u8>,
+  addressSpace: u32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetNamedGlobal(
+  m: LlvmModule,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMSetInitializer(
+  globalVar: LlvmValue,
+  constantVal: LlvmValue,
+): void;
+
+@extern("C")
+export declare function LLVMGetInitializer(globalVar: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMSetGlobalConstant(
+  globalVar: LlvmValue,
+  isConstant: i32,
+): void;
+
+@extern("C")
+export declare function LLVMSetLinkage(global: LlvmValue, linkage: u32): void;
+
+@extern("C")
+export declare function LLVMGetLinkage(global: LlvmValue): u32;
+
+@extern("C")
+export declare function LLVMSetVisibility(global: LlvmValue, viz: u32): void;
+
+@extern("C")
+export declare function LLVMSetUnnamedAddress(
+  global: LlvmValue,
+  unnamedAddr: u32,
+): void;
+
+@extern("C")
+export declare function LLVMSetAlignment(v: LlvmValue, bytes: u32): void;
+
+@extern("C")
+export declare function LLVMSetThreadLocal(
+  globalVar: LlvmValue,
+  isThreadLocal: i32,
+): void;
+
+@extern("C")
+export declare function LLVMSetThreadLocalMode(
+  globalVar: LlvmValue,
+  mode: u32,
+): void;
+
+@extern("C")
+export declare function LLVMSetSection(
+  global: LlvmValue,
+  section: Pointer<u8>,
+): void;
+
+@extern("C")
+export declare function LLVMAddFunction(
+  m: LlvmModule,
+  name: Pointer<u8>,
+  functionTy: LlvmType,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetNamedFunction(
+  m: LlvmModule,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetFirstFunction(m: LlvmModule): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetNextFunction(fn: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetFirstBasicBlock(fn: LlvmValue): LlvmBlock;
+
+@extern("C")
+export declare function LLVMGetLastBasicBlock(fn: LlvmValue): LlvmBlock;
+
+@extern("C")
+export declare function LLVMGetEntryBasicBlock(fn: LlvmValue): LlvmBlock;
+
+@extern("C")
+export declare function LLVMCountParams(fn: LlvmValue): u32;
+
+@extern("C")
+export declare function LLVMGetParam(fn: LlvmValue, index: u32): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetFirstParam(fn: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetLastParam(fn: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetNextParam(arg: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetValueName2(
+  val: LlvmValue,
+  length: Pointer<usize>,
+): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMSetValueName2(
+  val: LlvmValue,
+  name: Pointer<u8>,
+  nameLen: usize,
+): void;
+
+@extern("C")
+export declare function LLVMSetFunctionCallConv(fn: LlvmValue, cc: u32): void;
+
+@extern("C")
+export declare function LLVMDeleteFunction(fn: LlvmValue): void;
+
+@extern("C")
+export declare function LLVMGetEnumAttributeKindForName(
+  name: Pointer<u8>,
+  sLen: usize,
+): u32;
+
+@extern("C")
+export declare function LLVMCreateEnumAttribute(
+  c: LlvmContext,
+  kindId: u32,
+  val: u64,
+): LlvmAttribute;
+
+@extern("C")
+export declare function LLVMCreateTypeAttribute(
+  c: LlvmContext,
+  kindId: u32,
+  typeRef: LlvmType,
+): LlvmAttribute;
+
+@extern("C")
+export declare function LLVMCreateStringAttribute(
+  c: LlvmContext,
+  k: Pointer<u8>,
+  kLength: u32,
+  v: Pointer<u8>,
+  vLength: u32,
+): LlvmAttribute;
+
+@extern("C")
+export declare function LLVMAddAttributeAtIndex(
+  f: LlvmValue,
+  idx: u32,
+  a: LlvmAttribute,
+): void;
+
+@extern("C")
+export declare function LLVMAddCallSiteAttribute(
+  c: LlvmValue,
+  idx: u32,
+  a: LlvmAttribute,
+): void;
+
+@extern("C")
+export declare function LLVMLookupIntrinsicID(
+  name: Pointer<u8>,
+  nameLen: usize,
+): u32;
+
+@extern("C")
+export declare function LLVMGetIntrinsicDeclaration(
+  mod: LlvmModule,
+  id: u32,
+  paramTypes: Pointer<LlvmType>,
+  paramCount: usize,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMIntrinsicGetType(
+  ctx: LlvmContext,
+  id: u32,
+  paramTypes: Pointer<LlvmType>,
+  paramCount: usize,
+): LlvmType;
+
+@extern("C")
+export declare function LLVMAppendBasicBlockInContext(
+  c: LlvmContext,
+  fn: LlvmValue,
+  name: Pointer<u8>,
+): LlvmBlock;
+
+@extern("C")
+export declare function LLVMInsertBasicBlockInContext(
+  c: LlvmContext,
+  bb: LlvmBlock,
+  name: Pointer<u8>,
+): LlvmBlock;
+
+@extern("C")
+export declare function LLVMGetBasicBlockParent(bb: LlvmBlock): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetBasicBlockTerminator(bb: LlvmBlock): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetFirstInstruction(bb: LlvmBlock): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetLastInstruction(bb: LlvmBlock): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetNextInstruction(inst: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetPreviousInstruction(inst: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetInstructionParent(inst: LlvmValue): LlvmBlock;
+
+@extern("C")
+export declare function LLVMInstructionEraseFromParent(inst: LlvmValue): void;
+
+@extern("C")
+export declare function LLVMSetVolatile(
+  memoryAccessInst: LlvmValue,
+  isVolatile: i32,
+): void;
+
+@extern("C")
+export declare function LLVMSetOrdering(
+  memoryAccessInst: LlvmValue,
+  ordering: u32,
+): void;
+
+@extern("C")
+export declare function LLVMSetTailCall(
+  callInst: LlvmValue,
+  isTailCall: i32,
+): void;
+
+@extern("C")
+export declare function LLVMSetTailCallKind(
+  callInst: LlvmValue,
+  kind: u32,
+): void;
+
+@extern("C")
+export declare function LLVMSetInstructionCallConv(
+  instr: LlvmValue,
+  cc: u32,
+): void;
+
+@extern("C")
+export declare function LLVMGetCurrentDebugLocation2(
+  builder: LlvmBuilder,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMSetCurrentDebugLocation2(
+  builder: LlvmBuilder,
+  loc: LlvmMetadata,
+): void;
+
+@extern("C")
+export declare function LLVMInstructionSetDebugLoc(
+  inst: LlvmValue,
+  loc: LlvmMetadata,
+): void;
+
+@extern("C")
+export declare function LLVMCreateBuilderInContext(c: LlvmContext): LlvmBuilder;
+
+@extern("C")
+export declare function LLVMDisposeBuilder(builder: LlvmBuilder): void;
+
+@extern("C")
+export declare function LLVMPositionBuilderAtEnd(
+  builder: LlvmBuilder,
+  block: LlvmBlock,
+): void;
+
+@extern("C")
+export declare function LLVMPositionBuilderBefore(
+  builder: LlvmBuilder,
+  instr: LlvmValue,
+): void;
+
+@extern("C")
+export declare function LLVMPositionBuilder(
+  builder: LlvmBuilder,
+  block: LlvmBlock,
+  instr: LlvmValue,
+): void;
+
+@extern("C")
+export declare function LLVMGetInsertBlock(builder: LlvmBuilder): LlvmBlock;
+
+@extern("C")
+export declare function LLVMClearInsertionPosition(builder: LlvmBuilder): void;
+
+@extern("C")
+export declare function LLVMBuildRetVoid(b: LlvmBuilder): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildRet(b: LlvmBuilder, v: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildBr(b: LlvmBuilder, dest: LlvmBlock): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildCondBr(
+  b: LlvmBuilder,
+  cond: LlvmValue,
+  thenBlock: LlvmBlock,
+  elseBlock: LlvmBlock,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildSwitch(
+  b: LlvmBuilder,
+  v: LlvmValue,
+  elseBlock: LlvmBlock,
+  numCases: u32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMAddCase(
+  switchInst: LlvmValue,
+  onVal: LlvmValue,
+  dest: LlvmBlock,
+): void;
+
+@extern("C")
+export declare function LLVMBuildUnreachable(b: LlvmBuilder): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildInvoke2(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  fn: LlvmValue,
+  args: Pointer<LlvmValue>,
+  numArgs: u32,
+  thenBlock: LlvmBlock,
+  catchBlock: LlvmBlock,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildLandingPad(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  persFn: LlvmValue,
+  numClauses: u32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMAddClause(
+  landingPad: LlvmValue,
+  clauseVal: LlvmValue,
+): void;
+
+@extern("C")
+export declare function LLVMSetCleanup(landingPad: LlvmValue, val: i32): void;
+
+@extern("C")
+export declare function LLVMBuildResume(
+  b: LlvmBuilder,
+  exn: LlvmValue,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildAdd(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNSWAdd(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNUWAdd(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildSub(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNSWSub(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNUWSub(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildMul(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNSWMul(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNUWMul(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildUDiv(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildSDiv(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildURem(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildSRem(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildShl(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildLShr(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildAShr(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildAnd(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildOr(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildXor(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNeg(
+  b: LlvmBuilder,
+  v: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNSWNeg(
+  b: LlvmBuilder,
+  v: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildNot(
+  b: LlvmBuilder,
+  v: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFAdd(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFSub(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFMul(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFDiv(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFRem(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFNeg(
+  b: LlvmBuilder,
+  v: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildAlloca(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildArrayAlloca(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  val: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildLoad2(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  pointerVal: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildStore(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  ptr: LlvmValue,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildGEP2(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  pointer: LlvmValue,
+  indices: Pointer<LlvmValue>,
+  numIndices: u32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildInBoundsGEP2(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  pointer: LlvmValue,
+  indices: Pointer<LlvmValue>,
+  numIndices: u32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildStructGEP2(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  pointer: LlvmValue,
+  idx: u32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildMemCpy(
+  b: LlvmBuilder,
+  dst: LlvmValue,
+  dstAlign: u32,
+  src: LlvmValue,
+  srcAlign: u32,
+  size: LlvmValue,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildMemMove(
+  b: LlvmBuilder,
+  dst: LlvmValue,
+  dstAlign: u32,
+  src: LlvmValue,
+  srcAlign: u32,
+  size: LlvmValue,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildMemSet(
+  b: LlvmBuilder,
+  ptr: LlvmValue,
+  val: LlvmValue,
+  len: LlvmValue,
+  align: u32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildAtomicRMW(
+  b: LlvmBuilder,
+  op: u32,
+  ptr: LlvmValue,
+  val: LlvmValue,
+  ordering: u32,
+  singleThread: i32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildAtomicCmpXchg(
+  b: LlvmBuilder,
+  ptr: LlvmValue,
+  cmp: LlvmValue,
+  newVal: LlvmValue,
+  successOrdering: u32,
+  failureOrdering: u32,
+  singleThread: i32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFence(
+  b: LlvmBuilder,
+  ordering: u32,
+  singleThread: i32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildTrunc(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildZExt(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildSExt(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFPToUI(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFPToSI(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildUIToFP(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildSIToFP(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFPTrunc(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFPExt(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildPtrToInt(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildIntToPtr(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildBitCast(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildZExtOrBitCast(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildSExtOrBitCast(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildTruncOrBitCast(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildIntCast2(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  isSigned: i32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFPCast(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildPointerCast(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildICmp(
+  b: LlvmBuilder,
+  op: u32,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFCmp(
+  b: LlvmBuilder,
+  op: u32,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildSelect(
+  b: LlvmBuilder,
+  cond: LlvmValue,
+  thenVal: LlvmValue,
+  elseVal: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildIsNull(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildIsNotNull(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildPhi(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMAddIncoming(
+  phiNode: LlvmValue,
+  incomingValues: Pointer<LlvmValue>,
+  incomingBlocks: Pointer<LlvmBlock>,
+  count: u32,
+): void;
+
+@extern("C")
+export declare function LLVMBuildCall2(
+  b: LlvmBuilder,
+  ty: LlvmType,
+  fn: LlvmValue,
+  args: Pointer<LlvmValue>,
+  numArgs: u32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildExtractValue(
+  b: LlvmBuilder,
+  aggVal: LlvmValue,
+  index: u32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildInsertValue(
+  b: LlvmBuilder,
+  aggVal: LlvmValue,
+  eltVal: LlvmValue,
+  index: u32,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMBuildFreeze(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetInlineAsm(
+  ty: LlvmType,
+  asmString: Pointer<u8>,
+  asmStringSize: usize,
+  constraints: Pointer<u8>,
+  constraintsSize: usize,
+  hasSideEffects: i32,
+  isAlignStack: i32,
+  dialect: u32,
+  canThrow: i32,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMVerifyModule(
+  m: LlvmModule,
+  action: u32,
+  outMessage: Pointer<Pointer<u8>>,
+): i32;
+
+@extern("C")
+export declare function LLVMVerifyFunction(fn: LlvmValue, action: u32): i32;
+
+// LLVMInitializeNativeTarget is a static inline C macro in Target.h, so we bind the exported target entry points directly.
+@extern("C")
+export declare function LLVMInitializeX86TargetInfo(): void;
+
+@extern("C")
+export declare function LLVMInitializeX86Target(): void;
+
+@extern("C")
+export declare function LLVMInitializeX86TargetMC(): void;
+
+@extern("C")
+export declare function LLVMInitializeX86AsmPrinter(): void;
+
+@extern("C")
+export declare function LLVMInitializeX86AsmParser(): void;
+
+@extern("C")
+export declare function LLVMInitializeAArch64TargetInfo(): void;
+
+@extern("C")
+export declare function LLVMInitializeAArch64Target(): void;
+
+@extern("C")
+export declare function LLVMInitializeAArch64TargetMC(): void;
+
+@extern("C")
+export declare function LLVMInitializeAArch64AsmPrinter(): void;
+
+@extern("C")
+export declare function LLVMInitializeAArch64AsmParser(): void;
+
+@extern("C")
+export declare function LLVMGetDefaultTargetTriple(): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMNormalizeTargetTriple(triple: Pointer<u8>): Pointer<
+  u8,
+>;
+
+@extern("C")
+export declare function LLVMGetHostCPUName(): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMGetHostCPUFeatures(): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMGetTargetFromTriple(
+  triple: Pointer<u8>,
+  targetOut: Pointer<LlvmTarget>,
+  errorMessage: Pointer<Pointer<u8>>,
+): i32;
+
+@extern("C")
+export declare function LLVMCreateTargetMachine(
+  t: LlvmTarget,
+  triple: Pointer<u8>,
+  cpu: Pointer<u8>,
+  features: Pointer<u8>,
+  level: u32,
+  reloc: u32,
+  codeModel: u32,
+): LlvmTargetMachine;
+
+@extern("C")
+export declare function LLVMDisposeTargetMachine(t: LlvmTargetMachine): void;
+
+@extern("C")
+export declare function LLVMCreateTargetDataLayout(
+  t: LlvmTargetMachine,
+): LlvmTargetData;
+
+@extern("C")
+export declare function LLVMSetModuleDataLayout(
+  m: LlvmModule,
+  dl: LlvmTargetData,
+): void;
+
+@extern("C")
+export declare function LLVMGetModuleDataLayout(m: LlvmModule): LlvmTargetData;
+
+@extern("C")
+export declare function LLVMDisposeTargetData(td: LlvmTargetData): void;
+
+@extern("C")
+export declare function LLVMCopyStringRepOfTargetData(
+  td: LlvmTargetData,
+): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMPointerSize(td: LlvmTargetData): u32;
+
+@extern("C")
+export declare function LLVMSizeOfTypeInBits(
+  td: LlvmTargetData,
+  ty: LlvmType,
+): u64;
+
+@extern("C")
+export declare function LLVMStoreSizeOfType(
+  td: LlvmTargetData,
+  ty: LlvmType,
+): u64;
+
+@extern("C")
+export declare function LLVMABISizeOfType(
+  td: LlvmTargetData,
+  ty: LlvmType,
+): u64;
+
+@extern("C")
+export declare function LLVMABIAlignmentOfType(
+  td: LlvmTargetData,
+  ty: LlvmType,
+): u32;
+
+@extern("C")
+export declare function LLVMOffsetOfElement(
+  td: LlvmTargetData,
+  structTy: LlvmType,
+  element: u32,
+): u64;
+
+@extern("C")
+export declare function LLVMTargetMachineEmitToFile(
+  t: LlvmTargetMachine,
+  m: LlvmModule,
+  filename: Pointer<u8>,
+  codegen: u32,
+  errorMessage: Pointer<Pointer<u8>>,
+): i32;
+
+@extern("C")
+export declare function LLVMCreatePassBuilderOptions(): LlvmPassBuilderOptions;
+
+@extern("C")
+export declare function LLVMDisposePassBuilderOptions(
+  options: LlvmPassBuilderOptions,
+): void;
+
+@extern("C")
+export declare function LLVMRunPasses(
+  m: LlvmModule,
+  passes: Pointer<u8>,
+  tm: LlvmTargetMachine,
+  options: LlvmPassBuilderOptions,
+): LlvmError;
+
+@extern("C")
+export declare function LLVMPassBuilderOptionsSetVerifyEach(
+  options: LlvmPassBuilderOptions,
+  verifyEach: i32,
+): void;
+
+@extern("C")
+export declare function LLVMPassBuilderOptionsSetDebugLogging(
+  options: LlvmPassBuilderOptions,
+  debugLogging: i32,
+): void;
+
+@extern("C")
+export declare function LLVMPassBuilderOptionsSetLoopInterleaving(
+  options: LlvmPassBuilderOptions,
+  loopInterleaving: i32,
+): void;
+
+@extern("C")
+export declare function LLVMPassBuilderOptionsSetLoopVectorization(
+  options: LlvmPassBuilderOptions,
+  loopVectorization: i32,
+): void;
+
+@extern("C")
+export declare function LLVMPassBuilderOptionsSetSLPVectorization(
+  options: LlvmPassBuilderOptions,
+  slpVectorization: i32,
+): void;
+
+@extern("C")
+export declare function LLVMPassBuilderOptionsSetLoopUnrolling(
+  options: LlvmPassBuilderOptions,
+  loopUnrolling: i32,
+): void;
+
+@extern("C")
+export declare function LLVMPassBuilderOptionsSetMergeFunctions(
+  options: LlvmPassBuilderOptions,
+  mergeFunctions: i32,
+): void;
+
+@extern("C")
+export declare function LLVMConsumeError(err: LlvmError): void;
+
+@extern("C")
+export declare function LLVMGetErrorMessage(err: LlvmError): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMDisposeErrorMessage(errMsg: Pointer<u8>): void;
+
+@extern("C")
+export declare function LLVMDebugMetadataVersion(): u32;
+
+@extern("C")
+export declare function LLVMCreateDIBuilder(m: LlvmModule): LlvmDiBuilder;
+
+@extern("C")
+export declare function LLVMCreateDIBuilderDisallowUnresolved(
+  m: LlvmModule,
+): LlvmDiBuilder;
+
+@extern("C")
+export declare function LLVMDisposeDIBuilder(builder: LlvmDiBuilder): void;
+
+@extern("C")
+export declare function LLVMDIBuilderFinalize(builder: LlvmDiBuilder): void;
+
+@extern("C")
+export declare function LLVMDIBuilderFinalizeSubprogram(
+  builder: LlvmDiBuilder,
+  subprogram: LlvmMetadata,
+): void;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateCompileUnit(
+  builder: LlvmDiBuilder,
+  lang: u32,
+  fileRef: LlvmMetadata,
+  producer: Pointer<u8>,
+  producerLen: usize,
+  isOptimized: i32,
+  flags: Pointer<u8>,
+  flagsLen: usize,
+  runtimeVer: u32,
+  splitName: Pointer<u8>,
+  splitNameLen: usize,
+  kind: u32,
+  dwoId: u32,
+  splitDebugInlining: i32,
+  debugInfoForProfiling: i32,
+  sysRoot: Pointer<u8>,
+  sysRootLen: usize,
+  sdk: Pointer<u8>,
+  sdkLen: usize,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateFile(
+  builder: LlvmDiBuilder,
+  filename: Pointer<u8>,
+  filenameLen: usize,
+  directory: Pointer<u8>,
+  directoryLen: usize,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateFunction(
+  builder: LlvmDiBuilder,
+  scope: LlvmMetadata,
+  name: Pointer<u8>,
+  nameLen: usize,
+  linkageName: Pointer<u8>,
+  linkageNameLen: usize,
+  file: LlvmMetadata,
+  lineNo: u32,
+  ty: LlvmMetadata,
+  isLocalToUnit: i32,
+  isDefinition: i32,
+  scopeLine: u32,
+  flags: u32,
+  isOptimized: i32,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateLexicalBlock(
+  builder: LlvmDiBuilder,
+  scope: LlvmMetadata,
+  file: LlvmMetadata,
+  line: u32,
+  column: u32,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateSubroutineType(
+  builder: LlvmDiBuilder,
+  file: LlvmMetadata,
+  parameterTypes: Pointer<LlvmMetadata>,
+  numParameterTypes: u32,
+  flags: u32,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateBasicType(
+  builder: LlvmDiBuilder,
+  name: Pointer<u8>,
+  nameLen: usize,
+  sizeInBits: u64,
+  encoding: u32,
+  flags: u32,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreatePointerType(
+  builder: LlvmDiBuilder,
+  pointeeTy: LlvmMetadata,
+  sizeInBits: u64,
+  alignInBits: u32,
+  addressSpace: u32,
+  name: Pointer<u8>,
+  nameLen: usize,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateAutoVariable(
+  builder: LlvmDiBuilder,
+  scope: LlvmMetadata,
+  name: Pointer<u8>,
+  nameLen: usize,
+  file: LlvmMetadata,
+  lineNo: u32,
+  ty: LlvmMetadata,
+  alwaysPreserve: i32,
+  flags: u32,
+  alignInBits: u32,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateParameterVariable(
+  builder: LlvmDiBuilder,
+  scope: LlvmMetadata,
+  name: Pointer<u8>,
+  nameLen: usize,
+  argNo: u32,
+  file: LlvmMetadata,
+  lineNo: u32,
+  ty: LlvmMetadata,
+  alwaysPreserve: i32,
+  flags: u32,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateExpression(
+  builder: LlvmDiBuilder,
+  addr: Pointer<u64>,
+  length: usize,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderCreateDebugLocation(
+  ctx: LlvmContext,
+  line: u32,
+  column: u32,
+  scope: LlvmMetadata,
+  inlinedAt: LlvmMetadata,
+): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIBuilderInsertDeclareBefore(
+  builder: LlvmDiBuilder,
+  storage: LlvmValue,
+  varInfo: LlvmMetadata,
+  expr: LlvmMetadata,
+  debugLoc: LlvmMetadata,
+  instr: LlvmValue,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMDIBuilderInsertDeclareAtEnd(
+  builder: LlvmDiBuilder,
+  storage: LlvmValue,
+  varInfo: LlvmMetadata,
+  expr: LlvmMetadata,
+  debugLoc: LlvmMetadata,
+  block: LlvmBlock,
+): LlvmValue;
+
+@extern("C")
+export declare function LLVMDIScopeGetFile(scope: LlvmMetadata): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMDIFileGetDirectory(
+  file: LlvmMetadata,
+  len: Pointer<u32>,
+): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMDIFileGetFilename(
+  file: LlvmMetadata,
+  len: Pointer<u32>,
+): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMGetSubprogram(fn: LlvmValue): LlvmMetadata;
+
+@extern("C")
+export declare function LLVMSetSubprogram(
+  fn: LlvmValue,
+  sp: LlvmMetadata,
+): void;
+
+@extern("C")
+export declare function LLVMDILocationGetLine(location: LlvmMetadata): u32;
+
+@extern("C")
+export declare function LLVMDILocationGetColumn(location: LlvmMetadata): u32;
+
+function toBool(v: boolean): i32 {
+  return v ? 1 : 0;
+}
+
+function cstrBytes(text: string): Bytes {
+  const bytes = TextEncoder.encode(text);
+  bytes.push(0);
+  return bytes;
+}
+
+export function toCString(text: string): Pointer<u8> {
+  const bytes = TextEncoder.encode(text);
+  const len = bytes.length;
+  const buf = unsafe alloc<u8>(len + 1);
+  let i: usize = 0;
+  while (i < len) {
+    unsafe {
+      buf[i] = bytes[i];
+    }
+    i += 1;
+  }
+  unsafe {
+    buf[len] = 0;
+  }
+  return buf;
+}
+
+export function freeCString(ptr: Pointer<u8>): void {
+  if (!ptr.isNull()) {
+    unsafe free(ptr);
+  }
+}
+
+export function fromCString(ptr: Pointer<u8>): string {
+  if (ptr.isNull()) {
+    return "";
+  }
+  const bytes: Bytes = [];
+  let i: usize = 0;
+  while (true) {
+    const b = unsafe ptr.add(i).read();
+    if (b === 0) {
+      break;
+    }
+    bytes.push(b);
+    i += 1;
+  }
+  return TextDecoder.decode(bytes) catch "";
+}
+
+export function fromCStringLen(ptr: Pointer<u8>, len: usize): string {
+  if (ptr.isNull() || len === 0) {
+    return "";
+  }
+  const bytes: Bytes = [];
+  let i: usize = 0;
+  while (i < len) {
+    bytes.push(unsafe ptr.add(i).read());
+    i += 1;
+  }
+  return TextDecoder.decode(bytes) catch "";
+}
+
+export function takeLlvmMessage(ptr: Pointer<u8>): string {
+  if (ptr.isNull()) {
+    return "";
+  }
+  const text = fromCString(ptr);
+  unsafe LLVMDisposeMessage(ptr);
+  return text;
+}
+
+export function takeLlvmError(err: LlvmError): string? {
+  if (err.isNull()) {
+    return null;
+  }
+  const msg = unsafe LLVMGetErrorMessage(err);
+  const text = fromCString(msg);
+  unsafe LLVMDisposeErrorMessage(msg);
+  return text;
+}
+
+export function llvmNull(): Pointer<u8> {
+  return Pointer.null<u8>();
+}
+
+export function llvmIsNull(ptr: Pointer<u8>): boolean {
+  return ptr.isNull();
+}
+
+export function llvmContextCreate(): LlvmContext {
+  return unsafe LLVMContextCreate();
+}
+
+export function llvmContextDispose(ctx: LlvmContext): void {
+  unsafe LLVMContextDispose(ctx);
+}
+
+export function llvmModuleCreate(name: string, ctx: LlvmContext): LlvmModule {
+  const cName = cstrBytes(name);
+  return unsafe LLVMModuleCreateWithNameInContext(cName.pointer(), ctx);
+}
+
+export function llvmModuleDispose(mod: LlvmModule): void {
+  unsafe LLVMDisposeModule(mod);
+}
+
+export function llvmSetTarget(mod: LlvmModule, triple: string): void {
+  const cTriple = cstrBytes(triple);
+  unsafe LLVMSetTarget(mod, cTriple.pointer());
+}
+
+export function llvmGetTarget(mod: LlvmModule): string {
+  return fromCString(unsafe LLVMGetTarget(mod));
+}
+
+export function llvmSetDataLayout(mod: LlvmModule, dataLayout: string): void {
+  const cLayout = cstrBytes(dataLayout);
+  unsafe LLVMSetDataLayout(mod, cLayout.pointer());
+}
+
+export function llvmGetDataLayoutStr(mod: LlvmModule): string {
+  return fromCString(unsafe LLVMGetDataLayoutStr(mod));
+}
+
+export function llvmPrintModuleToString(mod: LlvmModule): string {
+  return takeLlvmMessage(unsafe LLVMPrintModuleToString(mod));
+}
+
+export function llvmPrintValueToString(val: LlvmValue): string {
+  return takeLlvmMessage(unsafe LLVMPrintValueToString(val));
+}
+
+export function llvmPrintTypeToString(ty: LlvmType): string {
+  return takeLlvmMessage(unsafe LLVMPrintTypeToString(ty));
+}
+
+export function llvmAddModuleFlag(
+  mod: LlvmModule,
+  behavior: ModuleFlagBehavior,
+  key: string,
+  val: LlvmMetadata,
+): void {
+  const kBytes = cstrBytes(key);
+  unsafe LLVMAddModuleFlag(
+    mod,
+    behavior as u32,
+    kBytes.pointer(),
+    (kBytes.length - 1) as usize,
+    val,
+  );
+}
+
+export function llvmGetMdKindId(ctx: LlvmContext, name: string): u32 {
+  const nBytes = cstrBytes(name);
+  return unsafe LLVMGetMDKindIDInContext(
+    ctx,
+    nBytes.pointer(),
+    (nBytes.length - 1) as u32,
+  );
+}
+
+export function llvmMdString(ctx: LlvmContext, text: string): LlvmMetadata {
+  const bytes = cstrBytes(text);
+  return unsafe LLVMMDStringInContext2(
+    ctx,
+    bytes.pointer(),
+    (bytes.length - 1) as usize,
+  );
+}
+
+export function llvmMdNode(
+  ctx: LlvmContext,
+  items: LlvmMetadata[],
+): LlvmMetadata {
+  const ptr = items.length === 0
+    ? Pointer.null<LlvmMetadata>()
+    : items.pointer();
+  return unsafe LLVMMDNodeInContext2(ctx, ptr, items.length as usize);
+}
+
+export function llvmValueAsMetadata(val: LlvmValue): LlvmMetadata {
+  return unsafe LLVMValueAsMetadata(val);
+}
+
+export function llvmMetadataAsValue(
+  ctx: LlvmContext,
+  md: LlvmMetadata,
+): LlvmValue {
+  return unsafe LLVMMetadataAsValue(ctx, md);
+}
+
+export function llvmSetMetadata(
+  inst: LlvmValue,
+  kindId: u32,
+  node: LlvmValue,
+): void {
+  unsafe LLVMSetMetadata(inst, kindId, node);
+}
+
+export function llvmVoidType(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMVoidTypeInContext(ctx);
+}
+
+export function llvmInt1Type(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMInt1TypeInContext(ctx);
+}
+
+export function llvmInt8Type(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMInt8TypeInContext(ctx);
+}
+
+export function llvmInt16Type(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMInt16TypeInContext(ctx);
+}
+
+export function llvmInt32Type(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMInt32TypeInContext(ctx);
+}
+
+export function llvmInt64Type(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMInt64TypeInContext(ctx);
+}
+
+export function llvmInt128Type(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMInt128TypeInContext(ctx);
+}
+
+export function llvmIntType(ctx: LlvmContext, numBits: u32): LlvmType {
+  return unsafe LLVMIntTypeInContext(ctx, numBits);
+}
+
+export function llvmFloatType(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMFloatTypeInContext(ctx);
+}
+
+export function llvmDoubleType(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMDoubleTypeInContext(ctx);
+}
+
+export function llvmPointerType(ctx: LlvmContext, addressSpace: u32): LlvmType {
+  return unsafe LLVMPointerTypeInContext(ctx, addressSpace);
+}
+
+export function llvmTokenType(ctx: LlvmContext): LlvmType {
+  return unsafe LLVMTokenTypeInContext(ctx);
+}
+
+export function llvmFunctionType(
+  returnType: LlvmType,
+  paramTypes: LlvmType[],
+  isVarArg: boolean,
+): LlvmType {
+  const ptr = paramTypes.length === 0
+    ? Pointer.null<LlvmType>()
+    : paramTypes.pointer();
+  return unsafe LLVMFunctionType(
+    returnType,
+    ptr,
+    paramTypes.length as u32,
+    toBool(isVarArg),
+  );
+}
+
+export function llvmStructType(
+  ctx: LlvmContext,
+  elementTypes: LlvmType[],
+  packed: boolean,
+): LlvmType {
+  const ptr = elementTypes.length === 0
+    ? Pointer.null<LlvmType>()
+    : elementTypes.pointer();
+  return unsafe LLVMStructTypeInContext(
+    ctx,
+    ptr,
+    elementTypes.length as u32,
+    toBool(packed),
+  );
+}
+
+export function llvmStructCreateNamed(
+  ctx: LlvmContext,
+  name: string,
+): LlvmType {
+  const cName = cstrBytes(name);
+  return unsafe LLVMStructCreateNamed(ctx, cName.pointer());
+}
+
+export function llvmStructSetBody(
+  structTy: LlvmType,
+  elementTypes: LlvmType[],
+  packed: boolean,
+): void {
+  const ptr = elementTypes.length === 0
+    ? Pointer.null<LlvmType>()
+    : elementTypes.pointer();
+  unsafe LLVMStructSetBody(
+    structTy,
+    ptr,
+    elementTypes.length as u32,
+    toBool(packed),
+  );
+}
+
+export function llvmStructGetTypeAtIndex(
+  structTy: LlvmType,
+  index: u32,
+): LlvmType {
+  return unsafe LLVMStructGetTypeAtIndex(structTy, index);
+}
+
+export function llvmCountStructElementTypes(structTy: LlvmType): u32 {
+  return unsafe LLVMCountStructElementTypes(structTy);
+}
+
+export function llvmIsOpaqueStruct(structTy: LlvmType): boolean {
+  return unsafe LLVMIsOpaqueStruct(structTy) !== 0;
+}
+
+export function llvmIsPackedStruct(structTy: LlvmType): boolean {
+  return unsafe LLVMIsPackedStruct(structTy) !== 0;
+}
+
+export function llvmArrayType(
+  elementType: LlvmType,
+  elementCount: u64,
+): LlvmType {
+  return unsafe LLVMArrayType2(elementType, elementCount);
+}
+
+export function llvmGetTypeKind(ty: LlvmType): u32 {
+  return unsafe LLVMGetTypeKind(ty);
+}
+
+export function llvmGetIntTypeWidth(intTy: LlvmType): u32 {
+  return unsafe LLVMGetIntTypeWidth(intTy);
+}
+
+export function llvmTypeOf(val: LlvmValue): LlvmType {
+  return unsafe LLVMTypeOf(val);
+}
+
+export function llvmGlobalGetValueType(global: LlvmValue): LlvmType {
+  return unsafe LLVMGlobalGetValueType(global);
+}
+
+export function llvmGetReturnType(fnTy: LlvmType): LlvmType {
+  return unsafe LLVMGetReturnType(fnTy);
+}
+
+export function llvmCountParamTypes(fnTy: LlvmType): u32 {
+  return unsafe LLVMCountParamTypes(fnTy);
+}
+
+export function llvmConstInt(
+  intTy: LlvmType,
+  value: u64,
+  signExtend: boolean,
+): LlvmValue {
+  return unsafe LLVMConstInt(intTy, value, toBool(signExtend));
+}
+
+export function llvmConstReal(realTy: LlvmType, value: f64): LlvmValue {
+  return unsafe LLVMConstReal(realTy, value);
+}
+
+export function llvmConstNull(ty: LlvmType): LlvmValue {
+  return unsafe LLVMConstNull(ty);
+}
+
+export function llvmConstPointerNull(ty: LlvmType): LlvmValue {
+  return unsafe LLVMConstPointerNull(ty);
+}
+
+export function llvmConstAllOnes(ty: LlvmType): LlvmValue {
+  return unsafe LLVMConstAllOnes(ty);
+}
+
+export function llvmGetUndef(ty: LlvmType): LlvmValue {
+  return unsafe LLVMGetUndef(ty);
+}
+
+export function llvmGetPoison(ty: LlvmType): LlvmValue {
+  return unsafe LLVMGetPoison(ty);
+}
+
+export function llvmConstString(
+  ctx: LlvmContext,
+  text: string,
+  dontNullTerminate: boolean,
+): LlvmValue {
+  const bytes = cstrBytes(text);
+  return unsafe LLVMConstStringInContext(
+    ctx,
+    bytes.pointer(),
+    (bytes.length - 1) as u32,
+    toBool(dontNullTerminate),
+  );
+}
+
+export function llvmConstBytes(
+  ctx: LlvmContext,
+  bytes: Bytes,
+  dontNullTerminate: boolean,
+): LlvmValue {
+  let empty: u8 = 0;
+  const ptr = bytes.length === 0 ? Pointer.of(empty) : bytes.pointer();
+  return unsafe LLVMConstStringInContext(
+    ctx,
+    ptr,
+    bytes.length as u32,
+    toBool(dontNullTerminate),
+  );
+}
+
+export function llvmConstArray(
+  elementTy: LlvmType,
+  vals: LlvmValue[],
+): LlvmValue {
+  const ptr = vals.length === 0 ? Pointer.null<LlvmValue>() : vals.pointer();
+  return unsafe LLVMConstArray2(elementTy, ptr, vals.length as u64);
+}
+
+export function llvmConstStruct(
+  ctx: LlvmContext,
+  vals: LlvmValue[],
+  packed: boolean,
+): LlvmValue {
+  const ptr = vals.length === 0 ? Pointer.null<LlvmValue>() : vals.pointer();
+  return unsafe LLVMConstStructInContext(
+    ctx,
+    ptr,
+    vals.length as u32,
+    toBool(packed),
+  );
+}
+
+export function llvmConstNamedStruct(
+  structTy: LlvmType,
+  vals: LlvmValue[],
+): LlvmValue {
+  const ptr = vals.length === 0 ? Pointer.null<LlvmValue>() : vals.pointer();
+  return unsafe LLVMConstNamedStruct(structTy, ptr, vals.length as u32);
+}
+
+export function llvmConstGep2(
+  ty: LlvmType,
+  constantVal: LlvmValue,
+  indices: LlvmValue[],
+): LlvmValue {
+  const ptr = indices.length === 0
+    ? Pointer.null<LlvmValue>()
+    : indices.pointer();
+  return unsafe LLVMConstGEP2(ty, constantVal, ptr, indices.length as u32);
+}
+
+export function llvmConstInBoundsGep2(
+  ty: LlvmType,
+  constantVal: LlvmValue,
+  indices: LlvmValue[],
+): LlvmValue {
+  const ptr = indices.length === 0
+    ? Pointer.null<LlvmValue>()
+    : indices.pointer();
+  return unsafe LLVMConstInBoundsGEP2(
+    ty,
+    constantVal,
+    ptr,
+    indices.length as u32,
+  );
+}
+
+export function llvmConstBitCast(val: LlvmValue, toTy: LlvmType): LlvmValue {
+  return unsafe LLVMConstBitCast(val, toTy);
+}
+
+export function llvmConstIntToPtr(val: LlvmValue, toTy: LlvmType): LlvmValue {
+  return unsafe LLVMConstIntToPtr(val, toTy);
+}
+
+export function llvmConstPtrToInt(val: LlvmValue, toTy: LlvmType): LlvmValue {
+  return unsafe LLVMConstPtrToInt(val, toTy);
+}
+
+export function llvmSizeOf(ty: LlvmType): LlvmValue {
+  return unsafe LLVMSizeOf(ty);
+}
+
+export function llvmAlignOf(ty: LlvmType): LlvmValue {
+  return unsafe LLVMAlignOf(ty);
+}
+
+export function llvmConstIntGetZExtValue(val: LlvmValue): u64 {
+  return unsafe LLVMConstIntGetZExtValue(val);
+}
+
+export function llvmConstIntGetSExtValue(val: LlvmValue): i64 {
+  return unsafe LLVMConstIntGetSExtValue(val);
+}
+
+export function llvmIsConstantInt(val: LlvmValue): boolean {
+  return !(unsafe LLVMIsAConstantInt(val)).isNull();
+}
+
+export function llvmAddGlobal(
+  mod: LlvmModule,
+  ty: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMAddGlobal(mod, ty, cName.pointer());
+}
+
+export function llvmAddGlobalInAddressSpace(
+  mod: LlvmModule,
+  ty: LlvmType,
+  name: string,
+  addressSpace: u32,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMAddGlobalInAddressSpace(
+    mod,
+    ty,
+    cName.pointer(),
+    addressSpace,
+  );
+}
+
+export function llvmGetNamedGlobal(mod: LlvmModule, name: string): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMGetNamedGlobal(mod, cName.pointer());
+}
+
+export function llvmSetInitializer(
+  globalVar: LlvmValue,
+  constantVal: LlvmValue,
+): void {
+  unsafe LLVMSetInitializer(globalVar, constantVal);
+}
+
+export function llvmGetInitializer(globalVar: LlvmValue): LlvmValue {
+  return unsafe LLVMGetInitializer(globalVar);
+}
+
+export function llvmSetGlobalConstant(
+  globalVar: LlvmValue,
+  isConstant: boolean,
+): void {
+  unsafe LLVMSetGlobalConstant(globalVar, toBool(isConstant));
+}
+
+export function llvmSetLinkage(global: LlvmValue, linkage: Linkage): void {
+  unsafe LLVMSetLinkage(global, linkage as u32);
+}
+
+export function llvmGetLinkage(global: LlvmValue): u32 {
+  return unsafe LLVMGetLinkage(global);
+}
+
+export function llvmSetVisibility(
+  global: LlvmValue,
+  visibility: Visibility,
+): void {
+  unsafe LLVMSetVisibility(global, visibility as u32);
+}
+
+export function llvmSetUnnamedAddress(
+  global: LlvmValue,
+  unnamedAddr: UnnamedAddr,
+): void {
+  unsafe LLVMSetUnnamedAddress(global, unnamedAddr as u32);
+}
+
+export function llvmSetAlignment(val: LlvmValue, bytes: u32): void {
+  unsafe LLVMSetAlignment(val, bytes);
+}
+
+export function llvmSetThreadLocal(
+  globalVar: LlvmValue,
+  isThreadLocal: boolean,
+): void {
+  unsafe LLVMSetThreadLocal(globalVar, toBool(isThreadLocal));
+}
+
+export function llvmSetThreadLocalMode(
+  globalVar: LlvmValue,
+  mode: ThreadLocalMode,
+): void {
+  unsafe LLVMSetThreadLocalMode(globalVar, mode as u32);
+}
+
+export function llvmSetSection(global: LlvmValue, section: string): void {
+  const cSection = cstrBytes(section);
+  unsafe LLVMSetSection(global, cSection.pointer());
+}
+
+export function llvmAddFunction(
+  mod: LlvmModule,
+  name: string,
+  fnTy: LlvmType,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMAddFunction(mod, cName.pointer(), fnTy);
+}
+
+export function llvmGetNamedFunction(mod: LlvmModule, name: string): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMGetNamedFunction(mod, cName.pointer());
+}
+
+export function llvmGetFirstFunction(mod: LlvmModule): LlvmValue {
+  return unsafe LLVMGetFirstFunction(mod);
+}
+
+export function llvmGetNextFunction(fn: LlvmValue): LlvmValue {
+  return unsafe LLVMGetNextFunction(fn);
+}
+
+export function llvmGetFirstBasicBlock(fn: LlvmValue): LlvmBlock {
+  return unsafe LLVMGetFirstBasicBlock(fn);
+}
+
+export function llvmGetLastBasicBlock(fn: LlvmValue): LlvmBlock {
+  return unsafe LLVMGetLastBasicBlock(fn);
+}
+
+export function llvmGetEntryBasicBlock(fn: LlvmValue): LlvmBlock {
+  return unsafe LLVMGetEntryBasicBlock(fn);
+}
+
+export function llvmCountParams(fn: LlvmValue): u32 {
+  return unsafe LLVMCountParams(fn);
+}
+
+export function llvmGetParam(fn: LlvmValue, index: u32): LlvmValue {
+  return unsafe LLVMGetParam(fn, index);
+}
+
+export function llvmGetFirstParam(fn: LlvmValue): LlvmValue {
+  return unsafe LLVMGetFirstParam(fn);
+}
+
+export function llvmGetLastParam(fn: LlvmValue): LlvmValue {
+  return unsafe LLVMGetLastParam(fn);
+}
+
+export function llvmGetNextParam(arg: LlvmValue): LlvmValue {
+  return unsafe LLVMGetNextParam(arg);
+}
+
+export function llvmGetValueName(val: LlvmValue): string {
+  let len: usize = 0;
+  const ptr = unsafe LLVMGetValueName2(val, Pointer.of(len));
+  return fromCStringLen(ptr, len);
+}
+
+export function llvmSetValueName(val: LlvmValue, name: string): void {
+  const bytes = cstrBytes(name);
+  unsafe LLVMSetValueName2(val, bytes.pointer(), (bytes.length - 1) as usize);
+}
+
+export function llvmSetFunctionCallConv(fn: LlvmValue, cc: CallConv): void {
+  unsafe LLVMSetFunctionCallConv(fn, cc as u32);
+}
+
+export function llvmDeleteFunction(fn: LlvmValue): void {
+  unsafe LLVMDeleteFunction(fn);
+}
+
+export function llvmGetEnumAttributeKind(name: string): u32 {
+  const bytes = cstrBytes(name);
+  return unsafe LLVMGetEnumAttributeKindForName(
+    bytes.pointer(),
+    (bytes.length - 1) as usize,
+  );
+}
+
+export function llvmCreateEnumAttribute(
+  ctx: LlvmContext,
+  kindId: u32,
+  val: u64,
+): LlvmAttribute {
+  return unsafe LLVMCreateEnumAttribute(ctx, kindId, val);
+}
+
+export function llvmCreateTypeAttribute(
+  ctx: LlvmContext,
+  kindId: u32,
+  ty: LlvmType,
+): LlvmAttribute {
+  return unsafe LLVMCreateTypeAttribute(ctx, kindId, ty);
+}
+
+export function llvmCreateStringAttribute(
+  ctx: LlvmContext,
+  key: string,
+  val: string,
+): LlvmAttribute {
+  const kBytes = cstrBytes(key);
+  const vBytes = cstrBytes(val);
+  return unsafe LLVMCreateStringAttribute(
+    ctx,
+    kBytes.pointer(),
+    (kBytes.length - 1) as u32,
+    vBytes.pointer(),
+    (vBytes.length - 1) as u32,
+  );
+}
+
+export function llvmAddAttributeAtIndex(
+  fn: LlvmValue,
+  index: u32,
+  attr: LlvmAttribute,
+): void {
+  unsafe LLVMAddAttributeAtIndex(fn, index, attr);
+}
+
+export function llvmAddFunctionAttribute(
+  fn: LlvmValue,
+  attr: LlvmAttribute,
+): void {
+  unsafe LLVMAddAttributeAtIndex(fn, AttrIndex.Function as u32, attr);
+}
+
+export function llvmAddParamAttribute(
+  fn: LlvmValue,
+  paramIndex: u32,
+  attr: LlvmAttribute,
+): void {
+  unsafe LLVMAddAttributeAtIndex(fn, attrIndexParam(paramIndex), attr);
+}
+
+export function llvmAddCallSiteAttribute(
+  call: LlvmValue,
+  index: u32,
+  attr: LlvmAttribute,
+): void {
+  unsafe LLVMAddCallSiteAttribute(call, index, attr);
+}
+
+export function llvmAddCallSiteParamAttribute(
+  call: LlvmValue,
+  paramIndex: u32,
+  attr: LlvmAttribute,
+): void {
+  unsafe LLVMAddCallSiteAttribute(call, attrIndexParam(paramIndex), attr);
+}
+
+export function llvmLookupIntrinsicId(name: string): u32 {
+  const bytes = cstrBytes(name);
+  return unsafe LLVMLookupIntrinsicID(
+    bytes.pointer(),
+    (bytes.length - 1) as usize,
+  );
+}
+
+export function llvmGetIntrinsicDeclaration(
+  mod: LlvmModule,
+  id: u32,
+  paramTypes: LlvmType[],
+): LlvmValue {
+  const ptr = paramTypes.length === 0
+    ? Pointer.null<LlvmType>()
+    : paramTypes.pointer();
+  return unsafe LLVMGetIntrinsicDeclaration(
+    mod,
+    id,
+    ptr,
+    paramTypes.length as usize,
+  );
+}
+
+export function llvmIntrinsicGetType(
+  ctx: LlvmContext,
+  id: u32,
+  paramTypes: LlvmType[],
+): LlvmType {
+  const ptr = paramTypes.length === 0
+    ? Pointer.null<LlvmType>()
+    : paramTypes.pointer();
+  return unsafe LLVMIntrinsicGetType(ctx, id, ptr, paramTypes.length as usize);
+}
+
+export function llvmAppendBasicBlock(
+  ctx: LlvmContext,
+  fn: LlvmValue,
+  name: string,
+): LlvmBlock {
+  const cName = cstrBytes(name);
+  return unsafe LLVMAppendBasicBlockInContext(ctx, fn, cName.pointer());
+}
+
+export function llvmInsertBasicBlock(
+  ctx: LlvmContext,
+  bb: LlvmBlock,
+  name: string,
+): LlvmBlock {
+  const cName = cstrBytes(name);
+  return unsafe LLVMInsertBasicBlockInContext(ctx, bb, cName.pointer());
+}
+
+export function llvmGetBasicBlockParent(bb: LlvmBlock): LlvmValue {
+  return unsafe LLVMGetBasicBlockParent(bb);
+}
+
+export function llvmGetBasicBlockTerminator(bb: LlvmBlock): LlvmValue {
+  return unsafe LLVMGetBasicBlockTerminator(bb);
+}
+
+export function llvmGetFirstInstruction(bb: LlvmBlock): LlvmValue {
+  return unsafe LLVMGetFirstInstruction(bb);
+}
+
+export function llvmGetLastInstruction(bb: LlvmBlock): LlvmValue {
+  return unsafe LLVMGetLastInstruction(bb);
+}
+
+export function llvmGetNextInstruction(inst: LlvmValue): LlvmValue {
+  return unsafe LLVMGetNextInstruction(inst);
+}
+
+export function llvmGetPreviousInstruction(inst: LlvmValue): LlvmValue {
+  return unsafe LLVMGetPreviousInstruction(inst);
+}
+
+export function llvmGetInstructionParent(inst: LlvmValue): LlvmBlock {
+  return unsafe LLVMGetInstructionParent(inst);
+}
+
+export function llvmInstructionEraseFromParent(inst: LlvmValue): void {
+  unsafe LLVMInstructionEraseFromParent(inst);
+}
+
+export function llvmSetVolatile(inst: LlvmValue, isVolatile: boolean): void {
+  unsafe LLVMSetVolatile(inst, toBool(isVolatile));
+}
+
+export function llvmSetOrdering(
+  inst: LlvmValue,
+  ordering: AtomicOrdering,
+): void {
+  unsafe LLVMSetOrdering(inst, ordering as u32);
+}
+
+export function llvmSetTailCall(
+  callInst: LlvmValue,
+  isTailCall: boolean,
+): void {
+  unsafe LLVMSetTailCall(callInst, toBool(isTailCall));
+}
+
+export function llvmSetTailCallKind(
+  callInst: LlvmValue,
+  kind: TailCallKind,
+): void {
+  unsafe LLVMSetTailCallKind(callInst, kind as u32);
+}
+
+export function llvmSetInstructionCallConv(
+  instr: LlvmValue,
+  cc: CallConv,
+): void {
+  unsafe LLVMSetInstructionCallConv(instr, cc as u32);
+}
+
+export function llvmGetCurrentDebugLocation(
+  builder: LlvmBuilder,
+): LlvmMetadata {
+  return unsafe LLVMGetCurrentDebugLocation2(builder);
+}
+
+export function llvmSetCurrentDebugLocation(
+  builder: LlvmBuilder,
+  loc: LlvmMetadata,
+): void {
+  unsafe LLVMSetCurrentDebugLocation2(builder, loc);
+}
+
+export function llvmUnsetCurrentDebugLocation(builder: LlvmBuilder): void {
+  unsafe LLVMSetCurrentDebugLocation2(builder, Pointer.null<u8>());
+}
+
+export function llvmInstructionSetDebugLoc(
+  inst: LlvmValue,
+  loc: LlvmMetadata,
+): void {
+  unsafe LLVMInstructionSetDebugLoc(inst, loc);
+}
+
+export function llvmCreateBuilder(ctx: LlvmContext): LlvmBuilder {
+  return unsafe LLVMCreateBuilderInContext(ctx);
+}
+
+export function llvmDisposeBuilder(builder: LlvmBuilder): void {
+  unsafe LLVMDisposeBuilder(builder);
+}
+
+export function llvmPositionAtEnd(
+  builder: LlvmBuilder,
+  block: LlvmBlock,
+): void {
+  unsafe LLVMPositionBuilderAtEnd(builder, block);
+}
+
+export function llvmPositionBefore(
+  builder: LlvmBuilder,
+  instr: LlvmValue,
+): void {
+  unsafe LLVMPositionBuilderBefore(builder, instr);
+}
+
+export function llvmPositionBuilder(
+  builder: LlvmBuilder,
+  block: LlvmBlock,
+  instr: LlvmValue,
+): void {
+  unsafe LLVMPositionBuilder(builder, block, instr);
+}
+
+export function llvmGetInsertBlock(builder: LlvmBuilder): LlvmBlock {
+  return unsafe LLVMGetInsertBlock(builder);
+}
+
+export function llvmClearInsertionPosition(builder: LlvmBuilder): void {
+  unsafe LLVMClearInsertionPosition(builder);
+}
+
+export function llvmBuildRetVoid(builder: LlvmBuilder): LlvmValue {
+  return unsafe LLVMBuildRetVoid(builder);
+}
+
+export function llvmBuildRet(builder: LlvmBuilder, val: LlvmValue): LlvmValue {
+  return unsafe LLVMBuildRet(builder, val);
+}
+
+export function llvmBuildBr(builder: LlvmBuilder, dest: LlvmBlock): LlvmValue {
+  return unsafe LLVMBuildBr(builder, dest);
+}
+
+export function llvmBuildCondBr(
+  builder: LlvmBuilder,
+  cond: LlvmValue,
+  thenBlock: LlvmBlock,
+  elseBlock: LlvmBlock,
+): LlvmValue {
+  return unsafe LLVMBuildCondBr(builder, cond, thenBlock, elseBlock);
+}
+
+export function llvmBuildSwitch(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  elseBlock: LlvmBlock,
+  numCases: u32,
+): LlvmValue {
+  return unsafe LLVMBuildSwitch(builder, val, elseBlock, numCases);
+}
+
+export function llvmAddCase(
+  switchInst: LlvmValue,
+  onVal: LlvmValue,
+  dest: LlvmBlock,
+): void {
+  unsafe LLVMAddCase(switchInst, onVal, dest);
+}
+
+export function llvmBuildUnreachable(builder: LlvmBuilder): LlvmValue {
+  return unsafe LLVMBuildUnreachable(builder);
+}
+
+export function llvmBuildInvoke2(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  fn: LlvmValue,
+  args: LlvmValue[],
+  thenBlock: LlvmBlock,
+  catchBlock: LlvmBlock,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  const ptr = args.length === 0 ? Pointer.null<LlvmValue>() : args.pointer();
+  return unsafe LLVMBuildInvoke2(
+    builder,
+    ty,
+    fn,
+    ptr,
+    args.length as u32,
+    thenBlock,
+    catchBlock,
+    cName.pointer(),
+  );
+}
+
+export function llvmBuildLandingPad(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  persFn: LlvmValue,
+  numClauses: u32,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildLandingPad(
+    builder,
+    ty,
+    persFn,
+    numClauses,
+    cName.pointer(),
+  );
+}
+
+export function llvmAddClause(
+  landingPad: LlvmValue,
+  clauseVal: LlvmValue,
+): void {
+  unsafe LLVMAddClause(landingPad, clauseVal);
+}
+
+export function llvmSetCleanup(
+  landingPad: LlvmValue,
+  isCleanup: boolean,
+): void {
+  unsafe LLVMSetCleanup(landingPad, toBool(isCleanup));
+}
+
+export function llvmBuildResume(
+  builder: LlvmBuilder,
+  exn: LlvmValue,
+): LlvmValue {
+  return unsafe LLVMBuildResume(builder, exn);
+}
+
+export function llvmBuildAdd(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildAdd(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNswAdd(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNSWAdd(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNuwAdd(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNUWAdd(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildSub(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildSub(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNswSub(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNSWSub(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNuwSub(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNUWSub(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildMul(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildMul(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNswMul(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNSWMul(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNuwMul(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNUWMul(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildUDiv(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildUDiv(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildSDiv(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildSDiv(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildURem(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildURem(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildSRem(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildSRem(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildShl(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildShl(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildLShr(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildLShr(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildAShr(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildAShr(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildAnd(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildAnd(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildOr(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildOr(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildXor(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildXor(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNeg(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNeg(builder, val, cName.pointer());
+}
+
+export function llvmBuildNswNeg(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNSWNeg(builder, val, cName.pointer());
+}
+
+export function llvmBuildNot(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNot(builder, val, cName.pointer());
+}
+
+export function llvmBuildFAdd(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFAdd(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildFSub(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFSub(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildFMul(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFMul(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildFDiv(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFDiv(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildFRem(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFRem(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildFNeg(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFNeg(builder, val, cName.pointer());
+}
+
+export function llvmBuildAlloca(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildAlloca(builder, ty, cName.pointer());
+}
+
+export function llvmBuildArrayAlloca(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  count: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildArrayAlloca(builder, ty, count, cName.pointer());
+}
+
+export function llvmBuildLoad2(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  ptr: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildLoad2(builder, ty, ptr, cName.pointer());
+}
+
+export function llvmBuildStore(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  ptr: LlvmValue,
+): LlvmValue {
+  return unsafe LLVMBuildStore(builder, val, ptr);
+}
+
+export function llvmBuildGEP2(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  ptr: LlvmValue,
+  indices: LlvmValue[],
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  const idxPtr = indices.length === 0
+    ? Pointer.null<LlvmValue>()
+    : indices.pointer();
+  return unsafe LLVMBuildGEP2(
+    builder,
+    ty,
+    ptr,
+    idxPtr,
+    indices.length as u32,
+    cName.pointer(),
+  );
+}
+
+export function llvmBuildInBoundsGEP2(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  ptr: LlvmValue,
+  indices: LlvmValue[],
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  const idxPtr = indices.length === 0
+    ? Pointer.null<LlvmValue>()
+    : indices.pointer();
+  return unsafe LLVMBuildInBoundsGEP2(
+    builder,
+    ty,
+    ptr,
+    idxPtr,
+    indices.length as u32,
+    cName.pointer(),
+  );
+}
+
+export function llvmBuildStructGEP2(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  ptr: LlvmValue,
+  index: u32,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildStructGEP2(builder, ty, ptr, index, cName.pointer());
+}
+
+export function llvmBuildMemCpy(
+  builder: LlvmBuilder,
+  dst: LlvmValue,
+  dstAlign: u32,
+  src: LlvmValue,
+  srcAlign: u32,
+  size: LlvmValue,
+): LlvmValue {
+  return unsafe LLVMBuildMemCpy(builder, dst, dstAlign, src, srcAlign, size);
+}
+
+export function llvmBuildMemMove(
+  builder: LlvmBuilder,
+  dst: LlvmValue,
+  dstAlign: u32,
+  src: LlvmValue,
+  srcAlign: u32,
+  size: LlvmValue,
+): LlvmValue {
+  return unsafe LLVMBuildMemMove(builder, dst, dstAlign, src, srcAlign, size);
+}
+
+export function llvmBuildMemSet(
+  builder: LlvmBuilder,
+  ptr: LlvmValue,
+  val: LlvmValue,
+  len: LlvmValue,
+  align: u32,
+): LlvmValue {
+  return unsafe LLVMBuildMemSet(builder, ptr, val, len, align);
+}
+
+export function llvmBuildAtomicRMW(
+  builder: LlvmBuilder,
+  op: AtomicRMWBinOp,
+  ptr: LlvmValue,
+  val: LlvmValue,
+  ordering: AtomicOrdering,
+  singleThread: boolean,
+): LlvmValue {
+  return unsafe LLVMBuildAtomicRMW(
+    builder,
+    op as u32,
+    ptr,
+    val,
+    ordering as u32,
+    toBool(singleThread),
+  );
+}
+
+export function llvmBuildAtomicCmpXchg(
+  builder: LlvmBuilder,
+  ptr: LlvmValue,
+  cmp: LlvmValue,
+  newVal: LlvmValue,
+  successOrdering: AtomicOrdering,
+  failureOrdering: AtomicOrdering,
+  singleThread: boolean,
+): LlvmValue {
+  return unsafe LLVMBuildAtomicCmpXchg(
+    builder,
+    ptr,
+    cmp,
+    newVal,
+    successOrdering as u32,
+    failureOrdering as u32,
+    toBool(singleThread),
+  );
+}
+
+export function llvmBuildFence(
+  builder: LlvmBuilder,
+  ordering: AtomicOrdering,
+  singleThread: boolean,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFence(
+    builder,
+    ordering as u32,
+    toBool(singleThread),
+    cName.pointer(),
+  );
+}
+
+export function llvmBuildTrunc(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildTrunc(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildZExt(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildZExt(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildSExt(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildSExt(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildFPToUI(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFPToUI(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildFPToSI(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFPToSI(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildUIToFP(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildUIToFP(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildSIToFP(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildSIToFP(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildFPTrunc(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFPTrunc(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildFPExt(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFPExt(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildPtrToInt(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildPtrToInt(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildIntToPtr(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildIntToPtr(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildBitCast(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildBitCast(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildZExtOrBitCast(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildZExtOrBitCast(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildSExtOrBitCast(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildSExtOrBitCast(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildTruncOrBitCast(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildTruncOrBitCast(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildIntCast2(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  isSigned: boolean,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildIntCast2(
+    builder,
+    val,
+    destTy,
+    toBool(isSigned),
+    cName.pointer(),
+  );
+}
+
+export function llvmBuildFPCast(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFPCast(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildPointerCast(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildPointerCast(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildICmp(
+  builder: LlvmBuilder,
+  op: IntPredicate,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildICmp(builder, op as u32, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildFCmp(
+  builder: LlvmBuilder,
+  op: RealPredicate,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFCmp(builder, op as u32, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildSelect(
+  builder: LlvmBuilder,
+  cond: LlvmValue,
+  thenVal: LlvmValue,
+  elseVal: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildSelect(
+    builder,
+    cond,
+    thenVal,
+    elseVal,
+    cName.pointer(),
+  );
+}
+
+export function llvmBuildIsNull(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildIsNull(builder, val, cName.pointer());
+}
+
+export function llvmBuildIsNotNull(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildIsNotNull(builder, val, cName.pointer());
+}
+
+export function llvmBuildPhi(
+  builder: LlvmBuilder,
+  ty: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildPhi(builder, ty, cName.pointer());
+}
+
+export function llvmAddIncoming(
+  phi: LlvmValue,
+  values: LlvmValue[],
+  blocks: LlvmBlock[],
+): void {
+  const count = values.length < blocks.length ? values.length : blocks.length;
+  if (count === 0) {
+    return;
+  }
+  unsafe LLVMAddIncoming(phi, values.pointer(), blocks.pointer(), count as u32);
+}
+
+export function llvmBuildCall2(
+  builder: LlvmBuilder,
+  fnTy: LlvmType,
+  fn: LlvmValue,
+  args: LlvmValue[],
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  const argPtr = args.length === 0 ? Pointer.null<LlvmValue>() : args.pointer();
+  return unsafe LLVMBuildCall2(
+    builder,
+    fnTy,
+    fn,
+    argPtr,
+    args.length as u32,
+    cName.pointer(),
+  );
+}
+
+export function llvmBuildExtractValue(
+  builder: LlvmBuilder,
+  aggVal: LlvmValue,
+  index: u32,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildExtractValue(builder, aggVal, index, cName.pointer());
+}
+
+export function llvmBuildInsertValue(
+  builder: LlvmBuilder,
+  aggVal: LlvmValue,
+  eltVal: LlvmValue,
+  index: u32,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildInsertValue(
+    builder,
+    aggVal,
+    eltVal,
+    index,
+    cName.pointer(),
+  );
+}
+
+export function llvmBuildFreeze(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildFreeze(builder, val, cName.pointer());
+}
+
+export function llvmGetInlineAsm(
+  ty: LlvmType,
+  asmString: string,
+  constraints: string,
+  hasSideEffects: boolean,
+  isAlignStack: boolean,
+  dialect: InlineAsmDialect,
+  canThrow: boolean,
+): LlvmValue {
+  const aBytes = cstrBytes(asmString);
+  const cBytes = cstrBytes(constraints);
+  return unsafe LLVMGetInlineAsm(
+    ty,
+    aBytes.pointer(),
+    (aBytes.length - 1) as usize,
+    cBytes.pointer(),
+    (cBytes.length - 1) as usize,
+    toBool(hasSideEffects),
+    toBool(isAlignStack),
+    dialect as u32,
+    toBool(canThrow),
+  );
+}
+
+export function llvmVerifyModule(
+  mod: LlvmModule,
+  action: VerifierFailureAction,
+): string? {
+  let errMsg: Pointer<u8> = Pointer.null<u8>();
+  const failed = unsafe LLVMVerifyModule(
+    mod,
+    action as u32,
+    Pointer.of(errMsg),
+  );
+  if (failed !== 0) {
+    return takeLlvmMessage(errMsg);
+  }
+  if (!errMsg.isNull()) {
+    unsafe LLVMDisposeMessage(errMsg);
+  }
+  return null;
+}
+
+export function llvmVerifyFunction(
+  fn: LlvmValue,
+  action: VerifierFailureAction,
+): boolean {
+  return unsafe LLVMVerifyFunction(fn, action as u32) === 0;
+}
+
+export function llvmInitX86Target(): void {
+  unsafe {
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeX86Target();
+    LLVMInitializeX86TargetMC();
+    LLVMInitializeX86AsmPrinter();
+    LLVMInitializeX86AsmParser();
+  }
+}
+
+export function llvmInitAArch64Target(): void {
+  unsafe {
+    LLVMInitializeAArch64TargetInfo();
+    LLVMInitializeAArch64Target();
+    LLVMInitializeAArch64TargetMC();
+    LLVMInitializeAArch64AsmPrinter();
+    LLVMInitializeAArch64AsmParser();
+  }
+}
+
+export function llvmInitNativeTarget(): void {
+  llvmInitX86Target();
+  llvmInitAArch64Target();
+}
+
+export function llvmGetDefaultTargetTriple(): string {
+  return takeLlvmMessage(unsafe LLVMGetDefaultTargetTriple());
+}
+
+export function llvmNormalizeTargetTriple(triple: string): string {
+  const cTriple = cstrBytes(triple);
+  return takeLlvmMessage(unsafe LLVMNormalizeTargetTriple(cTriple.pointer()));
+}
+
+export function llvmGetHostCpuName(): string {
+  return takeLlvmMessage(unsafe LLVMGetHostCPUName());
+}
+
+export function llvmGetHostCpuFeatures(): string {
+  return takeLlvmMessage(unsafe LLVMGetHostCPUFeatures());
+}
+
+export function llvmGetTargetFromTriple(triple: string): Result<
+  LlvmTarget,
+  string,
+> {
+  const cTriple = cstrBytes(triple);
+  let target: LlvmTarget = Pointer.null<u8>();
+  let errMsg: Pointer<u8> = Pointer.null<u8>();
+  const failed = unsafe LLVMGetTargetFromTriple(
+    cTriple.pointer(),
+    Pointer.of(target),
+    Pointer.of(errMsg),
+  );
+  if (failed !== 0) {
+    return Err(takeLlvmMessage(errMsg));
+  }
+  if (!errMsg.isNull()) {
+    unsafe LLVMDisposeMessage(errMsg);
+  }
+  return Ok(target);
+}
+
+export function llvmCreateTargetMachine(
+  target: LlvmTarget,
+  triple: string,
+  cpu: string,
+  features: string,
+  level: CodeGenOptLevel,
+  reloc: RelocMode,
+  codeModel: CodeModel,
+): LlvmTargetMachine {
+  const cTriple = cstrBytes(triple);
+  const cCpu = cstrBytes(cpu);
+  const cFeatures = cstrBytes(features);
+  return unsafe LLVMCreateTargetMachine(
+    target,
+    cTriple.pointer(),
+    cCpu.pointer(),
+    cFeatures.pointer(),
+    level as u32,
+    reloc as u32,
+    codeModel as u32,
+  );
+}
+
+export function llvmDisposeTargetMachine(machine: LlvmTargetMachine): void {
+  unsafe LLVMDisposeTargetMachine(machine);
+}
+
+export function llvmCreateTargetDataLayout(
+  machine: LlvmTargetMachine,
+): LlvmTargetData {
+  return unsafe LLVMCreateTargetDataLayout(machine);
+}
+
+export function llvmSetModuleDataLayout(
+  mod: LlvmModule,
+  dl: LlvmTargetData,
+): void {
+  unsafe LLVMSetModuleDataLayout(mod, dl);
+}
+
+export function llvmGetModuleDataLayout(mod: LlvmModule): LlvmTargetData {
+  return unsafe LLVMGetModuleDataLayout(mod);
+}
+
+export function llvmDisposeTargetData(td: LlvmTargetData): void {
+  unsafe LLVMDisposeTargetData(td);
+}
+
+export function llvmCopyStringRepOfTargetData(td: LlvmTargetData): string {
+  return takeLlvmMessage(unsafe LLVMCopyStringRepOfTargetData(td));
+}
+
+export function llvmPointerSize(td: LlvmTargetData): u32 {
+  return unsafe LLVMPointerSize(td);
+}
+
+export function llvmSizeOfTypeInBits(td: LlvmTargetData, ty: LlvmType): u64 {
+  return unsafe LLVMSizeOfTypeInBits(td, ty);
+}
+
+export function llvmStoreSizeOfType(td: LlvmTargetData, ty: LlvmType): u64 {
+  return unsafe LLVMStoreSizeOfType(td, ty);
+}
+
+export function llvmAbiSizeOfType(td: LlvmTargetData, ty: LlvmType): u64 {
+  return unsafe LLVMABISizeOfType(td, ty);
+}
+
+export function llvmAbiAlignmentOfType(td: LlvmTargetData, ty: LlvmType): u32 {
+  return unsafe LLVMABIAlignmentOfType(td, ty);
+}
+
+export function llvmOffsetOfElement(
+  td: LlvmTargetData,
+  structTy: LlvmType,
+  element: u32,
+): u64 {
+  return unsafe LLVMOffsetOfElement(td, structTy, element);
+}
+
+export function llvmEmitToFile(
+  machine: LlvmTargetMachine,
+  mod: LlvmModule,
+  filename: string,
+  fileType: CodeGenFileType,
+): string? {
+  const cFile = cstrBytes(filename);
+  let errMsg: Pointer<u8> = Pointer.null<u8>();
+  const failed = unsafe LLVMTargetMachineEmitToFile(
+    machine,
+    mod,
+    cFile.pointer(),
+    fileType as u32,
+    Pointer.of(errMsg),
+  );
+  if (failed !== 0) {
+    return takeLlvmMessage(errMsg);
+  }
+  if (!errMsg.isNull()) {
+    unsafe LLVMDisposeMessage(errMsg);
+  }
+  return null;
+}
+
+export function llvmEmitObjectFile(
+  machine: LlvmTargetMachine,
+  mod: LlvmModule,
+  filename: string,
+): string? {
+  return llvmEmitToFile(machine, mod, filename, CodeGenFileType.Object);
+}
+
+export function llvmEmitAsmFile(
+  machine: LlvmTargetMachine,
+  mod: LlvmModule,
+  filename: string,
+): string? {
+  return llvmEmitToFile(machine, mod, filename, CodeGenFileType.Assembly);
+}
+
+export function llvmCreatePassBuilderOptions(): LlvmPassBuilderOptions {
+  return unsafe LLVMCreatePassBuilderOptions();
+}
+
+export function llvmDisposePassBuilderOptions(
+  options: LlvmPassBuilderOptions,
+): void {
+  unsafe LLVMDisposePassBuilderOptions(options);
+}
+
+export function llvmRunPasses(
+  mod: LlvmModule,
+  passes: string,
+  machine: LlvmTargetMachine,
+  options: LlvmPassBuilderOptions,
+): string? {
+  const cPasses = cstrBytes(passes);
+  const err = unsafe LLVMRunPasses(mod, cPasses.pointer(), machine, options);
+  return takeLlvmError(err);
+}
+
+export function llvmPassBuilderOptionsSetVerifyEach(
+  options: LlvmPassBuilderOptions,
+  verifyEach: boolean,
+): void {
+  unsafe LLVMPassBuilderOptionsSetVerifyEach(options, toBool(verifyEach));
+}
+
+export function llvmPassBuilderOptionsSetDebugLogging(
+  options: LlvmPassBuilderOptions,
+  debugLogging: boolean,
+): void {
+  unsafe LLVMPassBuilderOptionsSetDebugLogging(options, toBool(debugLogging));
+}
+
+export function llvmDebugMetadataVersion(): u32 {
+  return unsafe LLVMDebugMetadataVersion();
+}
+
+export function llvmDiCreateBuilder(mod: LlvmModule): LlvmDiBuilder {
+  return unsafe LLVMCreateDIBuilder(mod);
+}
+
+export function llvmDiCreateBuilderDisallowUnresolved(
+  mod: LlvmModule,
+): LlvmDiBuilder {
+  return unsafe LLVMCreateDIBuilderDisallowUnresolved(mod);
+}
+
+export function llvmDiDisposeBuilder(builder: LlvmDiBuilder): void {
+  unsafe LLVMDisposeDIBuilder(builder);
+}
+
+export function llvmDiFinalize(builder: LlvmDiBuilder): void {
+  unsafe LLVMDIBuilderFinalize(builder);
+}
+
+export function llvmDiFinalizeSubprogram(
+  builder: LlvmDiBuilder,
+  subprogram: LlvmMetadata,
+): void {
+  unsafe LLVMDIBuilderFinalizeSubprogram(builder, subprogram);
+}
+
+export function llvmDiCreateFile(
+  builder: LlvmDiBuilder,
+  filename: string,
+  directory: string,
+): LlvmMetadata {
+  const fBytes = cstrBytes(filename);
+  const dBytes = cstrBytes(directory);
+  return unsafe LLVMDIBuilderCreateFile(
+    builder,
+    fBytes.pointer(),
+    (fBytes.length - 1) as usize,
+    dBytes.pointer(),
+    (dBytes.length - 1) as usize,
+  );
+}
+
+export function llvmDiCreateCompileUnit(
+  builder: LlvmDiBuilder,
+  lang: DwarfSourceLanguage,
+  fileRef: LlvmMetadata,
+  producer: string,
+  isOptimized: boolean,
+  flags: string,
+  runtimeVer: u32,
+  splitName: string,
+  kind: DwarfEmissionKind,
+  dwoId: u32,
+  splitDebugInlining: boolean,
+  debugInfoForProfiling: boolean,
+  sysRoot: string,
+  sdk: string,
+): LlvmMetadata {
+  const pBytes = cstrBytes(producer);
+  const fBytes = cstrBytes(flags);
+  const sBytes = cstrBytes(splitName);
+  const rBytes = cstrBytes(sysRoot);
+  const kBytes = cstrBytes(sdk);
+  return unsafe LLVMDIBuilderCreateCompileUnit(
+    builder,
+    lang as u32,
+    fileRef,
+    pBytes.pointer(),
+    (pBytes.length - 1) as usize,
+    toBool(isOptimized),
+    fBytes.pointer(),
+    (fBytes.length - 1) as usize,
+    runtimeVer,
+    sBytes.pointer(),
+    (sBytes.length - 1) as usize,
+    kind as u32,
+    dwoId,
+    toBool(splitDebugInlining),
+    toBool(debugInfoForProfiling),
+    rBytes.pointer(),
+    (rBytes.length - 1) as usize,
+    kBytes.pointer(),
+    (kBytes.length - 1) as usize,
+  );
+}
+
+export function llvmDiCreateFunction(
+  builder: LlvmDiBuilder,
+  scope: LlvmMetadata,
+  name: string,
+  linkageName: string,
+  file: LlvmMetadata,
+  lineNo: u32,
+  ty: LlvmMetadata,
+  isLocalToUnit: boolean,
+  isDefinition: boolean,
+  scopeLine: u32,
+  flags: DiFlags,
+  isOptimized: boolean,
+): LlvmMetadata {
+  const nBytes = cstrBytes(name);
+  const lBytes = cstrBytes(linkageName);
+  return unsafe LLVMDIBuilderCreateFunction(
+    builder,
+    scope,
+    nBytes.pointer(),
+    (nBytes.length - 1) as usize,
+    lBytes.pointer(),
+    (lBytes.length - 1) as usize,
+    file,
+    lineNo,
+    ty,
+    toBool(isLocalToUnit),
+    toBool(isDefinition),
+    scopeLine,
+    flags as u32,
+    toBool(isOptimized),
+  );
+}
+
+export function llvmDiCreateLexicalBlock(
+  builder: LlvmDiBuilder,
+  scope: LlvmMetadata,
+  file: LlvmMetadata,
+  line: u32,
+  column: u32,
+): LlvmMetadata {
+  return unsafe LLVMDIBuilderCreateLexicalBlock(
+    builder,
+    scope,
+    file,
+    line,
+    column,
+  );
+}
+
+export function llvmDiCreateSubroutineType(
+  builder: LlvmDiBuilder,
+  file: LlvmMetadata,
+  parameterTypes: LlvmMetadata[],
+  flags: DiFlags,
+): LlvmMetadata {
+  const ptr = parameterTypes.length === 0
+    ? Pointer.null<LlvmMetadata>()
+    : parameterTypes.pointer();
+  return unsafe LLVMDIBuilderCreateSubroutineType(
+    builder,
+    file,
+    ptr,
+    parameterTypes.length as u32,
+    flags as u32,
+  );
+}
+
+export function llvmDiCreateBasicType(
+  builder: LlvmDiBuilder,
+  name: string,
+  sizeInBits: u64,
+  encoding: DwarfTypeEncoding,
+  flags: DiFlags,
+): LlvmMetadata {
+  const nBytes = cstrBytes(name);
+  return unsafe LLVMDIBuilderCreateBasicType(
+    builder,
+    nBytes.pointer(),
+    (nBytes.length - 1) as usize,
+    sizeInBits,
+    encoding as u32,
+    flags as u32,
+  );
+}
+
+export function llvmDiCreatePointerType(
+  builder: LlvmDiBuilder,
+  pointeeTy: LlvmMetadata,
+  sizeInBits: u64,
+  alignInBits: u32,
+  addressSpace: u32,
+  name: string,
+): LlvmMetadata {
+  const nBytes = cstrBytes(name);
+  return unsafe LLVMDIBuilderCreatePointerType(
+    builder,
+    pointeeTy,
+    sizeInBits,
+    alignInBits,
+    addressSpace,
+    nBytes.pointer(),
+    (nBytes.length - 1) as usize,
+  );
+}
+
+export function llvmDiCreateAutoVariable(
+  builder: LlvmDiBuilder,
+  scope: LlvmMetadata,
+  name: string,
+  file: LlvmMetadata,
+  lineNo: u32,
+  ty: LlvmMetadata,
+  alwaysPreserve: boolean,
+  flags: DiFlags,
+  alignInBits: u32,
+): LlvmMetadata {
+  const nBytes = cstrBytes(name);
+  return unsafe LLVMDIBuilderCreateAutoVariable(
+    builder,
+    scope,
+    nBytes.pointer(),
+    (nBytes.length - 1) as usize,
+    file,
+    lineNo,
+    ty,
+    toBool(alwaysPreserve),
+    flags as u32,
+    alignInBits,
+  );
+}
+
+export function llvmDiCreateParameterVariable(
+  builder: LlvmDiBuilder,
+  scope: LlvmMetadata,
+  name: string,
+  argNo: u32,
+  file: LlvmMetadata,
+  lineNo: u32,
+  ty: LlvmMetadata,
+  alwaysPreserve: boolean,
+  flags: DiFlags,
+): LlvmMetadata {
+  const nBytes = cstrBytes(name);
+  return unsafe LLVMDIBuilderCreateParameterVariable(
+    builder,
+    scope,
+    nBytes.pointer(),
+    (nBytes.length - 1) as usize,
+    argNo,
+    file,
+    lineNo,
+    ty,
+    toBool(alwaysPreserve),
+    flags as u32,
+  );
+}
+
+export function llvmDiCreateExpression(
+  builder: LlvmDiBuilder,
+  addr: u64[],
+): LlvmMetadata {
+  const ptr = addr.length === 0 ? Pointer.null<u64>() : addr.pointer();
+  return unsafe LLVMDIBuilderCreateExpression(
+    builder,
+    ptr,
+    addr.length as usize,
+  );
+}
+
+export function llvmDiCreateDebugLocation(
+  ctx: LlvmContext,
+  line: u32,
+  column: u32,
+  scope: LlvmMetadata,
+  inlinedAt: LlvmMetadata,
+): LlvmMetadata {
+  return unsafe LLVMDIBuilderCreateDebugLocation(
+    ctx,
+    line,
+    column,
+    scope,
+    inlinedAt,
+  );
+}
+
+export function llvmDiInsertDeclareBefore(
+  builder: LlvmDiBuilder,
+  storage: LlvmValue,
+  varInfo: LlvmMetadata,
+  expr: LlvmMetadata,
+  debugLoc: LlvmMetadata,
+  instr: LlvmValue,
+): LlvmValue {
+  return unsafe LLVMDIBuilderInsertDeclareBefore(
+    builder,
+    storage,
+    varInfo,
+    expr,
+    debugLoc,
+    instr,
+  );
+}
+
+export function llvmDiInsertDeclareAtEnd(
+  builder: LlvmDiBuilder,
+  storage: LlvmValue,
+  varInfo: LlvmMetadata,
+  expr: LlvmMetadata,
+  debugLoc: LlvmMetadata,
+  block: LlvmBlock,
+): LlvmValue {
+  return unsafe LLVMDIBuilderInsertDeclareAtEnd(
+    builder,
+    storage,
+    varInfo,
+    expr,
+    debugLoc,
+    block,
+  );
+}
+
+export function llvmDiScopeGetFile(scope: LlvmMetadata): LlvmMetadata {
+  return unsafe LLVMDIScopeGetFile(scope);
+}
+
+export function llvmSetSubprogram(fn: LlvmValue, sp: LlvmMetadata): void {
+  unsafe LLVMSetSubprogram(fn, sp);
+}
+
+export function llvmGetSubprogram(fn: LlvmValue): LlvmMetadata {
+  return unsafe LLVMGetSubprogram(fn);
+}

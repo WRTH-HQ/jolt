@@ -1,0 +1,2427 @@
+import { Pointer } from "std/mem";
+import {
+  Argument,
+  ExprId,
+  ExprKind,
+  FunctionId,
+  Name,
+  PatternId,
+  Range,
+  StmtId,
+} from "../syntax/tree.jt";
+import { DefKind, Together, VariableId } from "../sema/names.jt";
+import {
+  Ty,
+  TypeKind,
+  tyError,
+  tyFunction,
+  tyKey,
+  tyVoid,
+} from "../sema/types/ty.jt";
+import {
+  IntPredicate,
+  Linkage,
+  LlvmType,
+  LlvmValue,
+  RealPredicate,
+  llvmAbiSizeOfType,
+  llvmAddCase,
+  llvmAddFunction,
+  llvmAddFunctionAttribute,
+  llvmAddIncoming,
+  llvmAppendBasicBlock,
+  llvmArrayType,
+  llvmBuildAdd,
+  llvmBuildAlloca,
+  llvmBuildAnd,
+  llvmBuildBr,
+  llvmBuildCall2,
+  llvmBuildCondBr,
+  llvmBuildExtractValue,
+  llvmBuildFCmp,
+  llvmBuildFPToUI,
+  llvmBuildGEP2,
+  llvmBuildICmp,
+  llvmBuildInsertValue,
+  llvmBuildIsNotNull,
+  llvmBuildLoad2,
+  llvmBuildNot,
+  llvmBuildPhi,
+  llvmBuildRet,
+  llvmBuildRetVoid,
+  llvmBuildSelect,
+  llvmBuildStore,
+  llvmBuildStructGEP2,
+  llvmBuildSwitch,
+  llvmBuildZExt,
+  llvmConstAllOnes,
+  llvmConstInt,
+  llvmConstNull,
+  llvmConstPointerNull,
+  llvmConstReal,
+  llvmCountParams,
+  llvmCreateEnumAttribute,
+  llvmDoubleType,
+  llvmFunctionType,
+  llvmGetEnumAttributeKind,
+  llvmGetFirstParam,
+  llvmGetInsertBlock,
+  llvmGetIntrinsicDeclaration,
+  llvmGetLastParam,
+  llvmGetNamedFunction,
+  llvmGetParam,
+  llvmGetUndef,
+  llvmInt1Type,
+  llvmInt8Type,
+  llvmInt32Type,
+  llvmInt64Type,
+  llvmLookupIntrinsicId,
+  llvmPositionAtEnd,
+  llvmSetAlignment,
+  llvmSetLinkage,
+  llvmStructType,
+  llvmTokenType,
+  llvmVoidType,
+} from "./llvm.jt";
+import {
+  Bug,
+  CallValueResult,
+  ChannelCode,
+  CodegenEngine,
+  CodegenState,
+  GroupCode,
+  Held,
+  HeldKind,
+  Holds,
+  IsolatedTargetKind,
+  IsolatedTask,
+  Lent,
+  Program,
+  Spawned,
+  SpawnedKind,
+  isolatedTaskKey,
+  lentBorrowed,
+  lentTemporary,
+  spawnedKey,
+} from "./state.jt";
+import { isCount } from "./values.jt";
+import { outcomeObject } from "./objects.jt";
+
+const KEPT_AT: u64 = 16;
+const EVERY: u64 = 0;
+const EVERY_OR_FAILURE: u64 = 1;
+const FIRST: u64 = 2;
+const CLOSURE_HEADER: u32 = 3;
+
+function noValue(): CallValueResult {
+  return { hasValue: false, value: Pointer.null<u8>() };
+}
+
+function someResult(value: LlvmValue): CallValueResult {
+  return { hasValue: true, value };
+}
+
+function lookupFunction(g: CodegenState, fnId: FunctionId): LlvmValue {
+  const fnVal = g.functions.get(fnId);
+  return fnVal !== null ? fnVal : Pointer.null<u8>();
+}
+
+function lookupVariable(g: CodegenState, variable: VariableId): LlvmValue {
+  const place = g.variables.get(variable);
+  return place !== null ? place : Pointer.null<u8>();
+}
+
+function coroutineInstruction(g: CodegenState, name: string, over: LlvmType[]): LlvmValue {
+  const id = llvmLookupIntrinsicId(name);
+  return llvmGetIntrinsicDeclaration(g.module, id, over);
+}
+
+function noToken(g: CodegenState): LlvmValue {
+  return llvmConstNull(llvmTokenType(g.context));
+}
+
+function coroutineId(g: CodegenState, kept: LlvmValue): LlvmValue {
+  const ptrTy = g.ptrType();
+  const align = llvmConstInt(llvmInt32Type(g.context), 16, false);
+  const none = llvmConstPointerNull(ptrTy);
+  const idFn = coroutineInstruction(g, "llvm.coro.id", []);
+  return g.call(idFn, [align, kept, none, none], "");
+}
+
+function coroutineNeedsRoom(g: CodegenState, id: LlvmValue): LlvmValue {
+  const allocFn = coroutineInstruction(g, "llvm.coro.alloc", []);
+  return g.call(allocFn, [id], "");
+}
+
+function coroutineSize(g: CodegenState): LlvmValue {
+  const sizeFn = coroutineInstruction(g, "llvm.coro.size", [g.sizeType]);
+  return g.call(sizeFn, [], "size");
+}
+
+function coroutineBegin(g: CodegenState, id: LlvmValue, room: LlvmValue): LlvmValue {
+  const beginFn = coroutineInstruction(g, "llvm.coro.begin", []);
+  return g.call(beginFn, [id, room], "");
+}
+
+function coroutineSave(g: CodegenState, handle: LlvmValue): LlvmValue {
+  const saveFn = coroutineInstruction(g, "llvm.coro.save", []);
+  return g.call(saveFn, [handle], "");
+}
+
+function coroutineSuspend(g: CodegenState, save: LlvmValue, last: boolean): LlvmValue {
+  const lastVal = llvmConstInt(llvmInt1Type(g.context), last ? 1 : 0, false);
+  const suspendFn = coroutineInstruction(g, "llvm.coro.suspend", []);
+  return g.call(suspendFn, [save, lastVal], "");
+}
+
+function coroutineRoom(g: CodegenState, id: LlvmValue, handle: LlvmValue): LlvmValue {
+  const freeFn = coroutineInstruction(g, "llvm.coro.free", []);
+  return g.call(freeFn, [id, handle], "");
+}
+
+function coroutineEnd(g: CodegenState, handle: LlvmValue): void {
+  const unwinds = llvmConstNull(llvmInt1Type(g.context));
+  const endFn = coroutineInstruction(g, "llvm.coro.end", []);
+  g.call(endFn, [handle, unwinds, noToken(g)], "");
+}
+
+function markCoroutine(g: CodegenState, fn: LlvmValue): void {
+  const kind = llvmGetEnumAttributeKind("presplitcoroutine");
+  const attr = llvmCreateEnumAttribute(g.context, kind, 0);
+  llvmAddFunctionAttribute(fn, attr);
+}
+
+// concurrency #starting-tasks
+function taskLayout(g: CodegenState, prog: Program, gives: Ty): LlvmType {
+  const noted = llvmArrayType(llvmInt64Type(g.context), 4);
+  if (gives.kind === TypeKind.Void) {
+    return llvmStructType(g.context, [noted], false);
+  }
+  return llvmStructType(g.context, [noted, g.llvmType(prog.types, gives)], false);
+}
+
+export function taskValuePlace(
+  g: CodegenState,
+  prog: Program,
+  task: LlvmValue,
+  gives: Ty,
+): LlvmValue {
+  const byteTy = llvmInt8Type(g.context);
+  const at = llvmConstInt(llvmInt64Type(g.context), KEPT_AT, false);
+  const kept = llvmBuildGEP2(g.builder, byteTy, task, [at], "kept");
+  return llvmBuildStructGEP2(g.builder, taskLayout(g, prog, gives), kept, 1, "given");
+}
+
+export function returnedBy(g: CodegenState, prog: Program, fnId: FunctionId): Ty {
+  const result = prog.types.resultOf(fnId);
+  if (result.kind === TypeKind.Promise && prog.tree.fnNode(fnId).isAsync) {
+    return prog.types.promises.awaited(result.id);
+  }
+  return result;
+}
+
+export function taskBegin(mut g: CodegenState, prog: Program, gives: Ty): void {
+  const fn = g.currentFunction();
+  markCoroutine(g, fn);
+  const ptrTy = g.ptrType();
+  const kept = llvmBuildAlloca(g.builder, taskLayout(g, prog, gives.clone()), "task");
+  llvmSetAlignment(kept, 16);
+  const coro = coroutineId(g, kept);
+  const needsRoom = coroutineNeedsRoom(g, coro);
+  const entry = llvmGetInsertBlock(g.builder);
+  const make = llvmAppendBasicBlock(g.context, fn, "make");
+  const begin = llvmAppendBasicBlock(g.context, fn, "begin");
+  llvmBuildCondBr(g.builder, needsRoom, make, begin);
+
+  llvmPositionAtEnd(g.builder, make);
+  const size = coroutineSize(g);
+  const made = g.call(g.runtime.taskRoom, [size], "room");
+  llvmBuildBr(g.builder, begin);
+
+  llvmPositionAtEnd(g.builder, begin);
+  const room = llvmBuildPhi(g.builder, ptrTy, "room");
+  llvmAddIncoming(room, [llvmConstPointerNull(ptrTy), made], [entry, make]);
+  const handle = coroutineBegin(g, coro, room);
+  g.call(g.runtime.taskBegin, [handle], "");
+  const done = llvmAppendBasicBlock(g.context, fn, "done");
+  const freed = llvmAppendBasicBlock(g.context, fn, "freed");
+  const left = llvmAppendBasicBlock(g.context, fn, "left");
+  g.hasTask = true;
+  g.task = { id: coro, handle, kept, gives, done, freed, left };
+}
+
+export function taskHandle(g: CodegenState): LlvmValue {
+  return g.task.handle;
+}
+
+export function taskParameter(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  caller: LlvmValue,
+  ty: Ty,
+  owns: LlvmValue,
+): LlvmValue {
+  const own = g.room(prog.types, ty.clone());
+  const isOwn = g.roomOf(llvmInt1Type(g.context));
+  llvmBuildStore(g.builder, owns, isOwn);
+  const fn = g.currentFunction();
+  const copy = llvmAppendBasicBlock(g.context, fn, "copy");
+  const after = llvmAppendBasicBlock(g.context, fn, "after");
+  llvmBuildCondBr(g.builder, owns, copy, after);
+
+  llvmPositionAtEnd(g.builder, copy);
+  const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), caller, "passed");
+  eng.retain(g, prog, held, ty.clone());
+  llvmBuildStore(g.builder, held, own);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+  if (eng.isHeld(g, prog, ty.clone())) {
+    eng.armPlace(g, prog, own, ty.clone());
+    g.made.set(own.address(), isOwn);
+    eng.ownPlace(g, own, ty);
+  }
+  return llvmBuildSelect(g.builder, owns, own, caller, "param");
+}
+
+export function taskOwns(
+  g: CodegenState,
+  prog: Program,
+  fnId: FunctionId,
+  paramIndex: usize,
+): LlvmValue {
+  if (prog.ownership.keeps(fnId, paramIndex)) {
+    return llvmConstAllOnes(llvmInt1Type(g.context));
+  }
+  return taskGoesOn(g);
+}
+
+export function taskGoesOn(g: CodegenState): LlvmValue {
+  const fn = g.currentFunction();
+  return llvmGetParam(fn, llvmCountParams(fn) - 2);
+}
+
+export function taskWaitsToStart(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  hasLater: boolean,
+  later: LlvmValue,
+): void {
+  const handle = g.task.handle;
+  const freed = g.task.freed;
+  const left = g.task.left;
+  const fn = g.currentFunction();
+  const byteTy = llvmInt8Type(g.context);
+  const wait = llvmAppendBasicBlock(g.context, fn, "start_later");
+  const never = llvmAppendBasicBlock(g.context, fn, "never_started");
+  const start = llvmAppendBasicBlock(g.context, fn, "start");
+  if (hasLater) {
+    llvmBuildCondBr(g.builder, later, wait, start);
+  } else {
+    llvmBuildBr(g.builder, wait);
+  }
+
+  llvmPositionAtEnd(g.builder, wait);
+  const save = coroutineSave(g, handle);
+  g.call(g.runtime.taskLater, [handle], "");
+  const how = coroutineSuspend(g, save, false);
+  const sw = llvmBuildSwitch(g.builder, how, left, 2);
+  llvmAddCase(sw, llvmConstNull(byteTy), start);
+  llvmAddCase(sw, llvmConstInt(byteTy, 1, false), never);
+
+  llvmPositionAtEnd(g.builder, never);
+  eng.releaseScopes(g, prog);
+  llvmBuildBr(g.builder, freed);
+
+  llvmPositionAtEnd(g.builder, start);
+}
+
+export function giveBack(
+  mut g: CodegenState,
+  prog: Program,
+  hasVal: boolean,
+  val: LlvmValue,
+): void {
+  if (!g.hasTask) {
+    if (hasVal) {
+      llvmBuildRet(g.builder, val);
+    } else {
+      llvmBuildRetVoid(g.builder);
+    }
+    return;
+  }
+  const kept = g.task.kept;
+  const gives = g.task.gives.clone();
+  const done = g.task.done;
+  if (hasVal && gives.kind !== TypeKind.Void) {
+    const given = llvmBuildStructGEP2(g.builder, taskLayout(g, prog, gives), kept, 1, "given");
+    llvmBuildStore(g.builder, val, given);
+  }
+  llvmBuildBr(g.builder, done);
+}
+
+export function taskEnd(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+): void {
+  if (!g.hasTask) {
+    return;
+  }
+  const id = g.task.id;
+  const handle = g.task.handle;
+  const kept = g.task.kept;
+  const gives = g.task.gives.clone();
+  const done = g.task.done;
+  const freed = g.task.freed;
+  const left = g.task.left;
+  g.hasTask = false;
+
+  const fn = g.currentFunction();
+  const byteTy = llvmInt8Type(g.context);
+  const dropped = llvmAppendBasicBlock(g.context, fn, "dropped");
+  const unread = llvmAppendBasicBlock(g.context, fn, "unread");
+
+  llvmPositionAtEnd(g.builder, done);
+  const save = coroutineSave(g, handle);
+  g.call(g.runtime.taskFinished, [handle], "");
+  const how = coroutineSuspend(g, save, true);
+  const sw = llvmBuildSwitch(g.builder, how, left, 1);
+  llvmAddCase(sw, llvmConstInt(byteTy, 1, false), dropped);
+
+  llvmPositionAtEnd(g.builder, dropped);
+  const holdsByte = g.call(g.runtime.taskHoldsValue, [handle], "holds");
+  const holds = llvmBuildICmp(g.builder, IntPredicate.Ne, holdsByte, llvmConstNull(byteTy), "holds");
+  llvmBuildCondBr(g.builder, holds, unread, freed);
+
+  llvmPositionAtEnd(g.builder, unread);
+  if (gives.kind !== TypeKind.Void && eng.isHeld(g, prog, gives.clone())) {
+    const layout = taskLayout(g, prog, gives.clone());
+    const given = llvmBuildStructGEP2(g.builder, layout, kept, 1, "given");
+    const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives.clone()), given, "unread");
+    eng.endValue(g, prog, val, gives);
+  }
+  llvmBuildBr(g.builder, freed);
+
+  llvmPositionAtEnd(g.builder, freed);
+  const room = coroutineRoom(g, id, handle);
+  g.call(g.runtime.taskFree, [room], "");
+  llvmBuildBr(g.builder, left);
+
+  llvmPositionAtEnd(g.builder, left);
+  coroutineEnd(g, handle);
+  llvmBuildRet(g.builder, handle);
+}
+
+export function awaited(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  operand: ExprId,
+): CallValueResult {
+  // concurrency #A
+  if (prog.tree.expr(operand).kind === ExprKind.Call) {
+    g.hasAwaitedCall = true;
+    g.awaitedCall = operand;
+  }
+  const soFar = heldSoFar(g);
+  const around = g.lentToTask.clone();
+  g.lentToTask = [];
+  const promise = eng.value(g, prog, operand);
+  const lent = g.lentToTask.clone();
+  g.lentToTask = around;
+  const val = waitedFor(g, prog, eng, promise, prog.types.of(id));
+  usedHeld(g, soFar);
+  for (let i: usize = 0; i < (lent.length as usize); i += 1) {
+    eng.takeBack(g, prog, lent[i].clone());
+  }
+  return val;
+}
+
+export function waitedFor(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  promise: LlvmValue,
+  gives: Ty,
+): CallValueResult {
+  const handle = g.task.handle;
+  const freed = g.task.freed;
+  const left = g.task.left;
+  const fn = g.currentFunction();
+  const byteTy = llvmInt8Type(g.context);
+  const wait = llvmAppendBasicBlock(g.context, fn, "wait");
+  const letGo = llvmAppendBasicBlock(g.context, fn, "let_go");
+  const got = llvmAppendBasicBlock(g.context, fn, "got");
+
+  const isDoneByte = g.call(g.runtime.taskDone, [promise], "is_done");
+  const isDone = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    isDoneByte,
+    llvmConstNull(byteTy),
+    "is_done",
+  );
+  llvmBuildCondBr(g.builder, isDone, got, wait);
+
+  llvmPositionAtEnd(g.builder, wait);
+  const save = coroutineSave(g, handle);
+  g.call(g.runtime.taskAwait, [handle, promise], "");
+  const how = coroutineSuspend(g, save, false);
+  const sw = llvmBuildSwitch(g.builder, how, left, 2);
+  llvmAddCase(sw, llvmConstNull(byteTy), got);
+  llvmAddCase(sw, llvmConstInt(byteTy, 1, false), letGo);
+
+  llvmPositionAtEnd(g.builder, letGo);
+  g.call(g.runtime.taskRelease, [promise], "");
+  letGoOfHeld(g, prog, eng);
+  eng.releaseScopes(g, prog);
+  llvmBuildBr(g.builder, freed);
+
+  llvmPositionAtEnd(g.builder, got);
+  let res = noValue();
+  if (gives.kind !== TypeKind.Void) {
+    const given = taskValuePlace(g, prog, promise, gives.clone());
+    const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives), given, "awaited");
+    res = someResult(val);
+  }
+  g.call(g.runtime.taskTake, [promise], "");
+  g.call(g.runtime.taskRelease, [promise], "");
+  return res;
+}
+
+export function heldSoFar(g: CodegenState): usize {
+  return g.held.length as usize;
+}
+
+export function holdValue(mut g: CodegenState, val: LlvmValue, ty: Ty): void {
+  g.held.push({
+    kind: HeldKind.Value,
+    val,
+    ty: { kind: ty.kind, id: ty.id, extra: ty.extra },
+    lent: lentBorrowed(),
+  });
+}
+
+export function holdKept(mut g: CodegenState, place: LlvmValue, ty: Ty): void {
+  g.held.push({
+    kind: HeldKind.Kept,
+    val: place,
+    ty: { kind: ty.kind, id: ty.id, extra: ty.extra },
+    lent: lentBorrowed(),
+  });
+}
+
+export function holdText(mut g: CodegenState, text: LlvmValue): void {
+  g.held.push({
+    kind: HeldKind.Text,
+    val: text,
+    ty: tyVoid(),
+    lent: lentBorrowed(),
+  });
+}
+
+export function usedHeld(mut g: CodegenState, mark: usize): void {
+  while ((g.held.length as usize) > mark) {
+    g.held.pop();
+  }
+}
+
+export function usedButLent(mut g: CodegenState, mark: usize): void {
+  const kept: Held[] = [];
+  for (let i: usize = 0; i < (g.held.length as usize); i += 1) {
+    if (i < mark || g.held[i].kind === HeldKind.Lent) {
+      kept.push(g.held[i].clone());
+    }
+  }
+  g.held = kept;
+}
+
+export function letGoOfHeld(mut g: CodegenState, prog: Program, eng: CodegenEngine): void {
+  const snapshot = g.held.clone();
+  for (let i = snapshot.length as usize; i > 0; i -= 1) {
+    const entry = snapshot[i - 1];
+    switch (entry.kind) {
+      case HeldKind.Value: {
+        if (eng.isHeld(g, prog, entry.ty.clone())) {
+          eng.release(g, prog, entry.val, entry.ty.clone());
+        }
+        break;
+      }
+      case HeldKind.Kept: {
+        if (eng.isHeld(g, prog, entry.ty.clone())) {
+          const val = llvmBuildLoad2(
+            g.builder,
+            g.llvmType(prog.types, entry.ty.clone()),
+            entry.val,
+            "held",
+          );
+          eng.release(g, prog, val, entry.ty.clone());
+        }
+        break;
+      }
+      case HeldKind.Text: {
+        g.call(g.runtime.textDrop, [entry.val], "");
+        break;
+      }
+      case HeldKind.Lent: {
+        eng.takeBack(g, prog, entry.lent.clone());
+        break;
+      }
+    }
+  }
+}
+
+// projects #the-program-entry
+export function mainTask(mut g: CodegenState, prog: Program): CallValueResult {
+  const main = prog.mainFn;
+  const no = llvmConstNull(llvmInt1Type(g.context));
+  const task = g.call(lookupFunction(g, main), [no, no], "main");
+  g.call(g.runtime.tasksRun, [task], "");
+  const gives = returnedBy(g, prog, main);
+  let res = noValue();
+  if (gives.kind !== TypeKind.Void) {
+    const given = taskValuePlace(g, prog, task, gives.clone());
+    const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives), given, "given");
+    res = someResult(val);
+  }
+  g.call(g.runtime.taskTake, [task], "");
+  g.call(g.runtime.taskRelease, [task], "");
+  return res;
+}
+
+export function tasksCode(mut g: CodegenState): void {
+  const ptrTy = g.ptrType();
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy], false);
+  const names = ["jolt.task.resume", "jolt.task.destroy"];
+  const intrinsics = ["llvm.coro.resume", "llvm.coro.destroy"];
+  const written: LlvmValue[] = [];
+  for (let i: usize = 0; i < 2; i += 1) {
+    const fn = llvmAddFunction(g.module, names[i], fnTy);
+    const entry = llvmAppendBasicBlock(g.context, fn, "entry");
+    const outside = g.enterInternalFunction();
+    llvmPositionAtEnd(g.builder, entry);
+    const declared = coroutineInstruction(g, intrinsics[i], []);
+    const task = llvmGetFirstParam(fn);
+    g.call(declared, [task], "");
+    llvmBuildRetVoid(g.builder);
+    g.leaveInternalFunction(outside);
+    written.push(fn);
+  }
+  g.call(g.runtime.tasksCode, [written[0], written[1]], "");
+}
+
+function emptiedPlace(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  declared: Ty,
+): void {
+  const nothing = eng.nothingHeld(g, prog, declared.clone());
+  if (nothing === null) {
+    return;
+  }
+  const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, declared.clone()), place, "held");
+  eng.release(g, prog, held, declared);
+  llvmBuildStore(g.builder, nothing, place);
+}
+
+export function emptiedAfter(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+): void {
+  if (!prog.ownership.empties(id)) {
+    return;
+  }
+  const vp = eng.variablePlace(g, prog, id);
+  emptiedPlace(g, prog, eng, vp.place, vp.ty);
+}
+
+export function givenToTask(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  at: ExprId,
+  used: VariableId[],
+): void {
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    const variable = used[i];
+    if (prog.ownership.givesUp(at, variable)) {
+      const place = lookupVariable(g, variable);
+      const declared = prog.types.variable(variable);
+      emptiedPlace(g, prog, eng, place, declared);
+      const flag = g.armed.get(place.address());
+      if (flag !== null) {
+        llvmBuildStore(g.builder, llvmConstNull(llvmInt1Type(g.context)), flag);
+      }
+    }
+  }
+}
+
+function resetFunctionState(mut g: CodegenState): void {
+  g.variables.clear();
+  g.scopes = [];
+  g.made.clear();
+  g.armed.clear();
+  g.held = [];
+  g.hasBorrowedResult = false;
+  g.hasMaking = false;
+}
+
+// concurrency #starting-tasks
+export function spawned(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  args: Argument[],
+): LlvmValue {
+  // concurrency #A
+  const lends = g.hasAwaitedCall && g.awaitedCall === id;
+  const flagTy = llvmInt1Type(g.context);
+  const goesOn = llvmConstInt(flagTy, lends ? 0 : 1, false);
+  const value = args[0].value;
+  const passedFn = prog.names.functionPassed(prog.tree, value);
+  if (passedFn === null) {
+    const callable = prog.types.of(value).id;
+    const code = spawnedCode(g, prog, { kind: SpawnedKind.Held, id: callable });
+    const lp = eng.lend(g, prog, value);
+    const task = g.call(code, [lp.place, goesOn], "task");
+    if (lends) {
+      g.lentToTask.push(lp.lent.clone());
+      g.held.push({
+        kind: HeldKind.Lent,
+        val: Pointer.null<u8>(),
+        ty: tyVoid(),
+        lent: lp.lent,
+      });
+    } else {
+      eng.handOver(g, prog, lp.lent);
+      emptiedAfter(g, prog, eng, value);
+    }
+    return task;
+  }
+  const isAsync = prog.tree.fnNode(passedFn).isAsync;
+  const code = isAsync
+    ? lookupFunction(g, passedFn)
+    : spawnedCode(g, prog, { kind: SpawnedKind.Function, id: passedFn });
+  const used = prog.names.captures(passedFn);
+  const values: LlvmValue[] = [];
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    values.push(lookupVariable(g, used[i]));
+  }
+  values.push(goesOn);
+  if (isAsync) {
+    values.push(llvmConstAllOnes(flagTy));
+  }
+  const task = g.call(code, values, "task");
+  if (!lends) {
+    givenToTask(g, prog, eng, value, used);
+  }
+  return task;
+}
+
+function workedWith(prog: Program, s: Spawned): Ty[] {
+  if (s.kind === SpawnedKind.Held) {
+    return [tyFunction(s.id)];
+  }
+  const used = prog.names.captures(s.id);
+  const out: Ty[] = [];
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    out.push(prog.types.variable(used[i]));
+  }
+  return out;
+}
+
+function spawnedCode(mut g: CodegenState, prog: Program, s: Spawned): LlvmValue {
+  const key = spawnedKey(s);
+  const existing = g.spawned.get(key);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const count = workedWith(prog, s).length as usize;
+  const params: LlvmType[] = [];
+  for (let i: usize = 0; i < count; i += 1) {
+    params.push(ptrTy);
+  }
+  params.push(llvmInt1Type(g.context));
+  const fnTy = llvmFunctionType(ptrTy, params, false);
+  const code = llvmAddFunction(g.module, "jolt.spawned", fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.spawned.set(key, code);
+  g.spawnedUnwritten.push(s);
+  return code;
+}
+
+export function writeSpawned(mut g: CodegenState, prog: Program, eng: CodegenEngine): void {
+  while (g.spawnedUnwritten.length > 0) {
+    const next = g.spawnedUnwritten.pop();
+    if (next !== null) {
+      defineSpawned(g, prog, eng, next);
+    }
+  }
+}
+
+function defineSpawned(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  s: Spawned,
+): void {
+  const codeOpt = g.spawned.get(spawnedKey(s));
+  if (codeOpt === null) {
+    return;
+  }
+  const code = codeOpt;
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  resetFunctionState(g);
+
+  let result = tyVoid();
+  if (s.kind === SpawnedKind.Function) {
+    result = prog.types.resultOf(s.id);
+  } else {
+    result = prog.types.callables.get(s.id).result.clone();
+  }
+  const gives = result.kind === TypeKind.Promise
+    ? prog.types.promises.awaited(result.id)
+    : result.clone();
+  g.returning = gives.clone();
+  taskBegin(g, prog, gives.clone());
+  eng.enterScope(g);
+  const goesOn = llvmGetLastParam(code);
+  const worked = workedWith(prog, s);
+  const places: LlvmValue[] = [];
+  for (let i: usize = 0; i < (worked.length as usize); i += 1) {
+    const caller = llvmGetParam(code, i as u32);
+    places.push(taskParameter(g, prog, eng, caller, worked[i].clone(), goesOn));
+  }
+  taskWaitsToStart(g, prog, eng, false, Pointer.null<u8>());
+
+  let given = noValue();
+  if (s.kind === SpawnedKind.Function) {
+    const raw = g.call(lookupFunction(g, s.id), places, "");
+    if (result.kind !== TypeKind.Void) {
+      // ownership #3
+      if (prog.types.returnsPlace(s.id)) {
+        const own = llvmBuildLoad2(g.builder, g.llvmType(prog.types, result.clone()), raw, "given");
+        eng.retain(g, prog, own, result.clone());
+        given = someResult(own);
+      } else {
+        given = someResult(raw);
+      }
+    }
+  } else {
+    const held = llvmBuildLoad2(
+      g.builder,
+      g.llvmType(prog.types, tyFunction(s.id)),
+      places[0],
+      "held",
+    );
+    given = callHeld(g, prog, held, s.id, []);
+  }
+
+  let val = noValue();
+  if (result.kind === TypeKind.Promise) {
+    val = waitedFor(g, prog, eng, given.value, gives);
+  } else if (result.kind !== TypeKind.Void) {
+    val = given;
+  }
+  eng.leaveScope(g, prog);
+  giveBack(g, prog, val.hasValue, val.value);
+  taskEnd(g, prog, eng);
+}
+
+function pushToArray(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  arrayPlace: LlvmValue,
+  arrayTy: Ty,
+  val: LlvmValue,
+): void {
+  const arrayId = arrayTy.id;
+  const elemTy = prog.types.arrays.element(arrayId);
+  const elemSize = eng.elementSize(g, prog, elemTy);
+  const dropped = eng.runOf(g, prog, arrayId, false);
+  const held = eng.runOf(g, prog, arrayId, true);
+  const slot = g.call(g.runtime.arrayGrow, [arrayPlace, elemSize, dropped, held], "array");
+  const store = llvmBuildStore(g.builder, val, slot);
+  g.tagData(store);
+}
+
+export function waitedTogether(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  callee: ExprId,
+  args: Argument[],
+): LlvmValue {
+  const callNode = prog.tree.expr(id);
+  const argsRange: Range = { start: callNode.d, len: callNode.e };
+  const found = prog.names.waitedTogether(prog.tree, callee, argsRange);
+  if (found === null) {
+    return llvmConstPointerNull(g.ptrType());
+  }
+  const together = found.together;
+  const tasks = found.args;
+  // concurrency #A
+  const lends = g.hasAwaitedCall && g.awaitedCall === id;
+  const ptrTy = g.ptrType();
+  const soFar = heldSoFar(g);
+  const members: LlvmValue[] = [];
+  const hasWait = together === Together.Timeout;
+  const wait = hasWait ? eng.value(g, prog, args[0].value) : Pointer.null<u8>();
+
+  let promise = tyError();
+  for (let i: usize = 0; i < (tasks.length as usize); i += 1) {
+    const taskArg = tasks[i];
+    if (lends && prog.tree.expr(taskArg.value).kind === ExprKind.Call) {
+      g.hasAwaitedCall = true;
+      g.awaitedCall = taskArg.value;
+    }
+    promise = prog.types.of(taskArg.value);
+    const member = eng.value(g, prog, taskArg.value);
+    holdValue(g, member, promise.clone());
+    members.push(member);
+  }
+  if (hasWait) {
+    let sleep = llvmGetNamedFunction(g.module, "jolt_time_sleep");
+    if (sleep.isNull()) {
+      const sleepTy = llvmFunctionType(ptrTy, [llvmDoubleType(g.context)], false);
+      sleep = llvmAddFunction(g.module, "jolt_time_sleep", sleepTy);
+    }
+    const timer = g.call(sleep, [wait], "timer");
+    members.push(timer);
+  }
+  const each = prog.types.promises.awaited(promise.id);
+  const gives = prog.types.promises.awaited(prog.types.of(id).id);
+  const code = groupCode(g, prog, eng, together, each.clone(), gives.clone());
+
+  const count = members.length as u64;
+  const buffer = g.roomOf(llvmArrayType(ptrTy, count as u32));
+  for (let at: usize = 0; at < (members.length as usize); at += 1) {
+    const idx = llvmConstInt(g.sizeType, at as u64, false);
+    const slot = llvmBuildGEP2(g.builder, ptrTy, buffer, [idx], "member");
+    llvmBuildStore(g.builder, members[at], slot);
+  }
+  const countVal = llvmConstInt(g.sizeType, count, false);
+  const group = startedGroup(g, prog, together, each, gives, code, buffer, countVal);
+  usedButLent(g, soFar);
+  return group;
+}
+
+export function waitedInArray(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  callee: ExprId,
+  arrayExpr: ExprId,
+): LlvmValue {
+  const together = prog.names.waitsTogether(prog.tree, callee);
+  if (together === null) {
+    return llvmConstPointerNull(g.ptrType());
+  }
+  const ptrTy = g.ptrType();
+  const arrTy = prog.types.of(arrayExpr);
+  const promise = prog.types.arrays.element(arrTy.id);
+  const each = prog.types.promises.awaited(promise.id);
+  const gives = prog.types.promises.awaited(prog.types.of(id).id);
+  const lp = eng.lend(g, prog, arrayExpr);
+  const code = groupCode(g, prog, eng, together, each.clone(), gives.clone());
+  const held = llvmBuildLoad2(g.builder, ptrTy, lp.place, "tasks");
+  const count = g.call(g.runtime.arrayLength, [held], "count");
+  if (together === Together.Race) {
+    const zero = llvmConstNull(g.sizeType);
+    const hasTask = llvmBuildICmp(g.builder, IntPredicate.Ne, count, zero, "has_task");
+    eng.guard(
+      g,
+      prog,
+      hasTask,
+      Bug.EmptyRace,
+      prog.tree.exprSpan(id),
+      "`Promise.race` was given no task to wait for",
+    );
+  }
+  const members = g.call(g.runtime.arrayElements, [held], "members");
+  const group = startedGroup(g, prog, together, each, gives, code, members, count);
+  g.call(g.runtime.arrayEmptied, [held], "");
+  eng.takeBack(g, prog, lp.lent);
+  return group;
+}
+
+function startedGroup(
+  g: CodegenState,
+  prog: Program,
+  together: Together,
+  each: Ty,
+  gives: Ty,
+  code: GroupCode,
+  members: LlvmValue,
+  count: LlvmValue,
+): LlvmValue {
+  const ptrTy = g.ptrType();
+  let waits = FIRST;
+  if (together === Together.All && prog.types.outcomes.of(each) !== null) {
+    waits = EVERY_OR_FAILURE;
+  } else if (together === Together.All || together === Together.AllSettled) {
+    waits = EVERY;
+  }
+  const valueSize = gives.kind === TypeKind.Void
+    ? (0 as u64)
+    : llvmAbiSizeOfType(g.target, g.llvmType(prog.types, gives));
+  const failedPtr = code.hasFailed ? code.failed : llvmConstPointerNull(ptrTy);
+  const letGoPtr = code.hasLetGo ? code.letGo : llvmConstPointerNull(ptrTy);
+  return g.call(
+    g.runtime.tasksGroup,
+    [
+      llvmConstInt(g.sizeType, waits, false),
+      members,
+      count,
+      llvmConstInt(g.sizeType, valueSize, false),
+      failedPtr,
+      code.finish,
+      letGoPtr,
+    ],
+    "group",
+  );
+}
+
+function groupCode(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  together: Together,
+  each: Ty,
+  gives: Ty,
+): GroupCode {
+  const isTuple = gives.kind === TypeKind.Object && prog.types.objects.isTuple(gives.id);
+  const keyTy = isTuple ? gives.clone() : each.clone();
+  const key = `${together as u8}:${tyKey(keyTy)}`;
+  const existing = g.groups.get(key);
+  if (existing !== null) {
+    return existing.clone();
+  }
+  const outside = g.enterInternalFunction();
+  const ptrTy = g.ptrType();
+  const voidTy = llvmVoidType(g.context);
+  const byteTy = llvmInt8Type(g.context);
+
+  const finishTy = llvmFunctionType(voidTy, [ptrTy, g.sizeType, ptrTy, g.sizeType], false);
+  const finish = llvmAddFunction(g.module, "jolt.group.finish", finishTy);
+  llvmSetLinkage(finish, Linkage.Internal);
+  const entry = llvmAppendBasicBlock(g.context, finish, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const members = llvmGetParam(finish, 0);
+  const count = llvmGetParam(finish, 1);
+  const out = llvmGetParam(finish, 2);
+  const decidedBy = llvmGetParam(finish, 3);
+
+  let val = noValue();
+  if (together === Together.All || together === Together.AllSettled) {
+    val = givenByEvery(g, prog, eng, members, count, decidedBy, each.clone(), gives.clone());
+  } else if (together === Together.Race) {
+    val = givenByMember(g, prog, members, decidedBy, each.clone());
+  } else {
+    val = givenInTime(g, prog, eng, members, decidedBy, each.clone(), gives.clone());
+  }
+  if (val.hasValue) {
+    llvmBuildStore(g.builder, val.value, out);
+  }
+  llvmBuildRetVoid(g.builder);
+
+  let hasFailed = false;
+  let failedFn = Pointer.null<u8>();
+  if (together === Together.All && !isTuple && prog.types.outcomes.of(each.clone()) !== null) {
+    const failedTy = llvmFunctionType(byteTy, [ptrTy], false);
+    failedFn = llvmAddFunction(g.module, "jolt.group.failed", failedTy);
+    llvmSetLinkage(failedFn, Linkage.Internal);
+    const fEntry = llvmAppendBasicBlock(g.context, failedFn, "entry");
+    llvmPositionAtEnd(g.builder, fEntry);
+    const givenPtr = llvmGetFirstParam(failedFn);
+    const given = llvmBuildLoad2(g.builder, g.llvmType(prog.types, each.clone()), givenPtr, "");
+    const ok = eng.worked(g, prog, given, each);
+    const failedBit = llvmBuildNot(g.builder, ok, "failed");
+    const failedByte = llvmBuildZExt(g.builder, failedBit, byteTy, "");
+    llvmBuildRet(g.builder, failedByte);
+    hasFailed = true;
+  }
+
+  let hasLetGo = false;
+  let letGoFn = Pointer.null<u8>();
+  if (gives.kind !== TypeKind.Void && eng.isHeld(g, prog, gives.clone())) {
+    const letGoTy = llvmFunctionType(voidTy, [ptrTy], false);
+    letGoFn = llvmAddFunction(g.module, "jolt.group.let_go", letGoTy);
+    llvmSetLinkage(letGoFn, Linkage.Internal);
+    const lEntry = llvmAppendBasicBlock(g.context, letGoFn, "entry");
+    llvmPositionAtEnd(g.builder, lEntry);
+    const keptPtr = llvmGetFirstParam(letGoFn);
+    const kept = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives.clone()), keptPtr, "");
+    eng.endValue(g, prog, kept, gives);
+    llvmBuildRetVoid(g.builder);
+    hasLetGo = true;
+  }
+
+  g.leaveInternalFunction(outside);
+  const code: GroupCode = {
+    hasFailed,
+    failed: failedFn,
+    finish,
+    hasLetGo,
+    letGo: letGoFn,
+  };
+  g.groups.set(key, code.clone());
+  return code;
+}
+
+function givenByMember(
+  g: CodegenState,
+  prog: Program,
+  members: LlvmValue,
+  at: LlvmValue,
+  each: Ty,
+): CallValueResult {
+  if (each.kind === TypeKind.Void) {
+    return noValue();
+  }
+  const ptrTy = g.ptrType();
+  const slot = llvmBuildGEP2(g.builder, ptrTy, members, [at], "member");
+  const member = llvmBuildLoad2(g.builder, ptrTy, slot, "member");
+  const givenPtr = taskValuePlace(g, prog, member, each.clone());
+  const given = llvmBuildLoad2(g.builder, g.llvmType(prog.types, each), givenPtr, "given");
+  return someResult(given);
+}
+
+function givenByEvery(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  members: LlvmValue,
+  count: LlvmValue,
+  decidedBy: LlvmValue,
+  each: Ty,
+  gives: Ty,
+): CallValueResult {
+  if (gives.kind === TypeKind.Object && prog.types.objects.isTuple(gives.id)) {
+    const fields = prog.types.objects.fields(gives.id);
+    let made = llvmGetUndef(g.objectType(prog.types, gives.id));
+    for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+      const at = llvmConstInt(g.sizeType, i as u64, false);
+      const val = givenByMember(g, prog, members, at, fields[i].ty.clone());
+      made = llvmBuildInsertValue(g.builder, made, val.value, i as u32, "slot");
+    }
+    return someResult(made);
+  }
+  const sides = prog.types.outcomes.of(each.clone());
+  const made = prog.types.outcomes.of(gives.clone());
+  if (sides === null || made === null) {
+    return valuesOfEvery(g, prog, eng, members, count, each, gives, false);
+  }
+  const fn = g.currentFunction();
+  const failed = llvmAppendBasicBlock(g.context, fn, "failed");
+  const worked = llvmAppendBasicBlock(g.context, fn, "worked");
+  const zero = llvmConstNull(g.sizeType);
+  const noneFailed = llvmBuildICmp(g.builder, IntPredicate.Slt, decidedBy, zero, "none_failed");
+  llvmBuildCondBr(g.builder, noneFailed, worked, failed);
+
+  llvmPositionAtEnd(g.builder, failed);
+  const result = givenByMember(g, prog, members, decidedBy, each.clone());
+  const error = eng.heldIn(g, prog, result.value, each.clone(), false);
+  const errObj = outcomeObject(g, prog, made.err.clone(), false, true, error);
+  const errUnion = eng.widen(g, prog, errObj, made.err.clone(), gives.clone());
+  const out = llvmGetParam(fn, 2);
+  llvmBuildStore(g.builder, errUnion, out);
+  llvmBuildRetVoid(g.builder);
+
+  llvmPositionAtEnd(g.builder, worked);
+  const values = valuesOfEvery(g, prog, eng, members, count, each, made.value.clone(), true);
+  const okObj = outcomeObject(g, prog, made.ok.clone(), true, values.hasValue, values.value);
+  return someResult(eng.widen(g, prog, okObj, made.ok, gives));
+}
+
+function valuesOfEvery(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  members: LlvmValue,
+  count: LlvmValue,
+  each: Ty,
+  arrayTy: Ty,
+  extractOk: boolean,
+): CallValueResult {
+  if (arrayTy.kind === TypeKind.Void) {
+    return noValue();
+  }
+  const fn = g.currentFunction();
+  const ptrTy = g.ptrType();
+  const place = g.roomOf(ptrTy);
+  llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), place);
+  const at = g.roomOf(g.sizeType);
+  llvmBuildStore(g.builder, llvmConstNull(g.sizeType), at);
+  const test = llvmAppendBasicBlock(g.context, fn, "test");
+  const next = llvmAppendBasicBlock(g.context, fn, "next");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, test);
+  const index = llvmBuildLoad2(g.builder, g.sizeType, at, "index");
+  const more = llvmBuildICmp(g.builder, IntPredicate.Ult, index, count, "more");
+  llvmBuildCondBr(g.builder, more, next, end);
+
+  llvmPositionAtEnd(g.builder, next);
+  const given = givenByMember(g, prog, members, index, each.clone());
+  const val = extractOk ? eng.heldIn(g, prog, given.value, each, true) : given.value;
+  pushToArray(g, prog, eng, place, arrayTy, val);
+  const after = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
+  llvmBuildStore(g.builder, after, at);
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, end);
+  return someResult(llvmBuildLoad2(g.builder, ptrTy, place, "values"));
+}
+
+function givenInTime(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  members: LlvmValue,
+  decidedBy: LlvmValue,
+  each: Ty,
+  gives: Ty,
+): CallValueResult {
+  const fn = g.currentFunction();
+  const made = prog.types.outcomes.of(gives.clone());
+  if (made === null) {
+    return noValue();
+  }
+  const inTime = llvmAppendBasicBlock(g.context, fn, "in_time");
+  const late = llvmAppendBasicBlock(g.context, fn, "late");
+  const zero = llvmConstNull(g.sizeType);
+  const isTask = llvmBuildICmp(g.builder, IntPredicate.Eq, decidedBy, zero, "in_time");
+  llvmBuildCondBr(g.builder, isTask, inTime, late);
+
+  llvmPositionAtEnd(g.builder, late);
+  const error = llvmConstNull(g.llvmType(prog.types, made.error.clone()));
+  const errObj = outcomeObject(g, prog, made.err.clone(), false, true, error);
+  const errUnion = eng.widen(g, prog, errObj, made.err.clone(), gives.clone());
+  const out = llvmGetParam(fn, 2);
+  llvmBuildStore(g.builder, errUnion, out);
+  llvmBuildRetVoid(g.builder);
+
+  llvmPositionAtEnd(g.builder, inTime);
+  const val = givenByMember(g, prog, members, zero, each);
+  const okObj = outcomeObject(g, prog, made.ok.clone(), true, val.hasValue, val.value);
+  return someResult(eng.widen(g, prog, okObj, made.ok, gives));
+}
+
+// concurrency #two-ways-for-tasks-to-exchange-data
+export function channelMade(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  args: Argument[],
+): LlvmValue {
+  const channelId = prog.types.of(id).id;
+  let capacity = llvmConstInt(g.sizeType, 1, false);
+  if (args.length > 0) {
+    const num = eng.value(g, prog, args[0].value);
+    const whole = isCount(g, num);
+    const one = llvmConstReal(llvmDoubleType(g.context), 1.0);
+    const holdsOne = llvmBuildFCmp(g.builder, RealPredicate.Oge, num, one, "holds_one");
+    const fine = llvmBuildAnd(g.builder, whole, holdsOne, "fine");
+    eng.guard(
+      g,
+      prog,
+      fine,
+      Bug.InvalidCount,
+      prog.tree.exprSpan(args[0].value),
+      "a channel was given a capacity that is not a whole number from 1 up",
+    );
+    capacity = llvmBuildFPToUI(g.builder, num, g.sizeType, "capacity");
+  }
+  const code = channelCode(g, prog, eng, channelId);
+  const sent = prog.types.channels.sent(channelId);
+  const elemSize = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, sent));
+  const ptrTy = g.ptrType();
+  const letGo = code.hasLetGo ? code.letGo : llvmConstPointerNull(ptrTy);
+  return g.call(
+    g.runtime.channelNew,
+    [
+      capacity,
+      llvmConstInt(g.sizeType, elemSize, false),
+      code.received,
+      code.ended,
+      code.unreceived,
+      letGo,
+    ],
+    "channel",
+  );
+}
+
+export function channelMethod(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): CallValueResult {
+  const ty = prog.types.of(object);
+  const channelId = ty.id;
+  const handle = eng.value(g, prog, object);
+  const method = prog.tree.text(name.symbol);
+  let given = noValue();
+  if (method === "send") {
+    const closed = g.call(g.runtime.channelClosed, [handle], "closed");
+    const open = llvmBuildICmp(
+      g.builder,
+      IntPredicate.Eq,
+      closed,
+      llvmConstNull(llvmInt8Type(g.context)),
+      "open",
+    );
+    eng.guard(
+      g,
+      prog,
+      open,
+      Bug.ClosedChannel,
+      prog.tree.exprSpan(id),
+      "the channel is closed, and nothing more is sent on it",
+    );
+    const sent = eng.value(g, prog, args[0].value);
+    const place = g.room(prog.types, prog.types.channels.sent(channelId));
+    llvmBuildStore(g.builder, sent, place);
+    given = someResult(g.call(g.runtime.channelSend, [handle, place], "sending"));
+  } else if (method === "receive") {
+    const recvTy = prog.types.channels.received(channelId);
+    const size = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, recvTy));
+    const sizeVal = llvmConstInt(g.sizeType, size, false);
+    given = someResult(g.call(g.runtime.channelReceive, [handle, sizeVal], "receiving"));
+  } else if (method === "close") {
+    g.call(g.runtime.channelClose, [handle], "");
+  }
+  eng.release(g, prog, handle, ty);
+  return given;
+}
+
+function beginInternalHelper(mut g: CodegenState, name: string, fnTy: LlvmType): LlvmValue {
+  const fn = llvmAddFunction(g.module, name, fnTy);
+  llvmSetLinkage(fn, Linkage.Internal);
+  const entry = llvmAppendBasicBlock(g.context, fn, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  return fn;
+}
+
+function channelCode(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  channelId: u32,
+): ChannelCode {
+  const existing = g.channels.get(channelId);
+  if (existing !== null) {
+    return existing.clone();
+  }
+  const outside = g.enterInternalFunction();
+  const ptrTy = g.ptrType();
+  const voidTy = llvmVoidType(g.context);
+  const byteTy = llvmInt8Type(g.context);
+  const sent = prog.types.channels.sent(channelId);
+  const given = prog.types.channels.received(channelId);
+  const sentLlvm = g.llvmType(prog.types, sent.clone());
+  const givenLlvm = g.llvmType(prog.types, given.clone());
+  const twoTy = llvmFunctionType(voidTy, [ptrTy, ptrTy], false);
+  const oneTy = llvmFunctionType(voidTy, [ptrTy], false);
+
+  const received = beginInternalHelper(g, "jolt.channel.received", twoTy);
+  const val = llvmBuildLoad2(g.builder, sentLlvm, llvmGetParam(received, 0), "sent");
+  const some = eng.someValue(g, prog, val, given.clone());
+  llvmBuildStore(g.builder, some, llvmGetParam(received, 1));
+  llvmBuildRetVoid(g.builder);
+
+  const ended = beginInternalHelper(g, "jolt.channel.ended", oneTy);
+  llvmBuildStore(g.builder, eng.nullValue(g, prog, given.clone()), llvmGetParam(ended, 0));
+  llvmBuildRetVoid(g.builder);
+
+  const backTy = llvmFunctionType(byteTy, [ptrTy, ptrTy], false);
+  const unreceived = beginInternalHelper(g, "jolt.channel.unreceived", backTy);
+  const held = llvmBuildLoad2(g.builder, givenLlvm, llvmGetParam(unreceived, 0), "given");
+  const present = eng.isPresent(g, prog, held, given.clone());
+  const has = llvmAppendBasicBlock(g.context, unreceived, "has");
+  const end = llvmAppendBasicBlock(g.context, unreceived, "end");
+  llvmBuildCondBr(g.builder, present, has, end);
+
+  llvmPositionAtEnd(g.builder, has);
+  const inside = eng.unwrapped(g, prog, held, given);
+  llvmBuildStore(g.builder, inside, llvmGetParam(unreceived, 1));
+  llvmBuildBr(g.builder, end);
+
+  llvmPositionAtEnd(g.builder, end);
+  const presentByte = llvmBuildZExt(g.builder, present, byteTy, "present");
+  llvmBuildRet(g.builder, presentByte);
+
+  let hasLetGo = false;
+  let letGoFn = Pointer.null<u8>();
+  if (eng.isHeld(g, prog, sent.clone())) {
+    letGoFn = beginInternalHelper(g, "jolt.channel.let_go", oneTy);
+    const dropVal = llvmBuildLoad2(g.builder, sentLlvm, llvmGetParam(letGoFn, 0), "sent");
+    eng.endValue(g, prog, dropVal, sent);
+    llvmBuildRetVoid(g.builder);
+    hasLetGo = true;
+  }
+
+  g.leaveInternalFunction(outside);
+  const code: ChannelCode = {
+    received,
+    ended,
+    unreceived,
+    hasLetGo,
+    letGo: letGoFn,
+  };
+  g.channels.set(channelId, code.clone());
+  return code;
+}
+
+export function forAwait(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  pattern: PatternId,
+  iterable: ExprId,
+  body: StmtId,
+): void {
+  const ty = prog.types.of(iterable);
+  const channelId = ty.id;
+  const sent = prog.types.channels.sent(channelId);
+  const given = prog.types.channels.received(channelId);
+  const variable = prog.names.binding(pattern);
+  if (variable === null) {
+    return;
+  }
+  eng.enterScope(g);
+  const handle = eng.value(g, prog, iterable);
+  const held = g.room(prog.types, ty.clone());
+  llvmBuildStore(g.builder, handle, held);
+  if (eng.isHeld(g, prog, ty.clone())) {
+    eng.ownPlace(g, held, ty);
+  }
+  const fn = g.currentFunction();
+  const round = llvmAppendBasicBlock(g.context, fn, "round");
+  const run = llvmAppendBasicBlock(g.context, fn, "run");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+  llvmBuildBr(g.builder, round);
+
+  llvmPositionAtEnd(g.builder, round);
+  const size = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, given.clone()));
+  const sizeVal = llvmConstInt(g.sizeType, size, false);
+  const task = g.call(g.runtime.channelReceive, [handle, sizeVal], "receiving");
+  const next = waitedFor(g, prog, eng, task, given.clone());
+  const present = eng.isPresent(g, prog, next.value, given.clone());
+  llvmBuildCondBr(g.builder, present, run, end);
+
+  llvmPositionAtEnd(g.builder, run);
+  g.breakables.push({
+    hasNext: true,
+    next: round,
+    end,
+    depth: g.scopes.length as usize,
+  });
+  eng.enterScope(g);
+  const place = g.room(prog.types, sent.clone());
+  const val = eng.unwrapped(g, prog, next.value, given);
+  llvmBuildStore(g.builder, val, place);
+  g.variables.set(variable, place);
+  if (eng.isHeld(g, prog, sent.clone())) {
+    eng.ownPlace(g, place, sent);
+  }
+  eng.stmt(g, prog, body);
+  eng.leaveScope(g, prog);
+  g.breakables.pop();
+  if (!g.ended()) {
+    llvmBuildBr(g.builder, round);
+  }
+
+  llvmPositionAtEnd(g.builder, end);
+  eng.leaveScope(g, prog);
+}
+
+// concurrency #two-ways-for-tasks-to-exchange-data
+export function sharedMade(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  args: Argument[],
+): LlvmValue {
+  const sharedId = prog.types.of(id).id;
+  const held = prog.types.shareds.held(sharedId);
+  const obj = eng.value(g, prog, args[0].value);
+  const size = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, held.clone()));
+  const sizeVal = llvmConstInt(g.sizeType, size, false);
+  const letGo = sharedLetGo(g, prog, eng, held);
+  const block = g.call(g.runtime.sharedNew, [sizeVal, letGo], "shared");
+  const inside = sharedInside(g, block);
+  llvmBuildStore(g.builder, obj, inside);
+  return block;
+}
+
+function sharedInside(g: CodegenState, block: LlvmValue): LlvmValue {
+  return g.call(g.runtime.sharedInside, [block], "inside");
+}
+
+function sharedLetGo(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  held: Ty,
+): LlvmValue {
+  const ptrTy = g.ptrType();
+  if (!eng.isHeld(g, prog, held.clone())) {
+    return llvmConstPointerNull(ptrTy);
+  }
+  const key = tyKey(held);
+  const existing = g.sharedDropped.get(key);
+  if (existing !== null) {
+    return existing;
+  }
+  const outside = g.enterInternalFunction();
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy], false);
+  const code = llvmAddFunction(g.module, "jolt.shared.let_go", fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.sharedDropped.set(key, code);
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const inside = llvmGetFirstParam(code);
+  const obj = llvmBuildLoad2(g.builder, g.llvmType(prog.types, held.clone()), inside, "object");
+  eng.endValue(g, prog, obj, held);
+  llvmBuildRetVoid(g.builder);
+  g.leaveInternalFunction(outside);
+  return code;
+}
+
+export function sharedMethod(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): CallValueResult {
+  const ty = prog.types.of(object);
+  const handle = eng.value(g, prog, object);
+  const method = prog.tree.text(name.symbol);
+  let given = noValue();
+  if (method === "read" || method === "update") {
+    given = sharedReached(g, prog, eng, id, handle, method === "update", args);
+  } else if (method === "weak") {
+    given = someResult(g.call(g.runtime.sharedWeak, [handle], "weak"));
+  } else if (method === "deref") {
+    const kept = g.call(g.runtime.weakDeref, [handle], "kept");
+    const orNull = prog.types.of(id);
+    const isKept = llvmBuildIsNotNull(g.builder, kept, "is_kept");
+    const some = eng.someValue(g, prog, kept, orNull.clone());
+    const found = llvmBuildSelect(
+      g.builder,
+      isKept,
+      some,
+      eng.nullValue(g, prog, orNull),
+      "found",
+    );
+    given = someResult(found);
+  }
+  eng.release(g, prog, handle, ty);
+  return given;
+}
+
+function sharedReached(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  handle: LlvmValue,
+  changes: boolean,
+  args: Argument[],
+): CallValueResult {
+  const byteTy = llvmInt8Type(g.context);
+  const changesFlag = llvmConstInt(byteTy, changes ? 1 : 0, false);
+  const locked = g.call(g.runtime.sharedLock, [handle, changesFlag], "locked");
+  const isLocked = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    locked,
+    llvmConstNull(byteTy),
+    "is_locked",
+  );
+  const what = changes
+    ? "the shared object is being read or changed, and `update` changes it"
+    : "the shared object is being changed, and `read` reads it";
+  eng.guard(g, prog, isLocked, Bug.SharedInUse, prog.tree.exprSpan(id), what);
+  const inside = sharedInside(g, handle);
+  const fnExpr = prog.tree.expr(args[0].value);
+  const fnId = fnExpr.a;
+  const values: LlvmValue[] = [inside];
+  const captures = prog.names.captures(fnId);
+  for (let i: usize = 0; i < (captures.length as usize); i += 1) {
+    values.push(lookupVariable(g, captures[i]));
+  }
+  const call = g.call(lookupFunction(g, fnId), values, "");
+  g.call(g.runtime.sharedUnlock, [handle, changesFlag], "");
+  if (prog.types.resultOf(fnId).kind === TypeKind.Void) {
+    return noValue();
+  }
+  return someResult(call);
+}
+
+// concurrency #keeping-a-changing-set-of-tasks
+export function taskGroupMade(g: CodegenState): LlvmValue {
+  return g.call(g.runtime.tasksetNew, [], "group");
+}
+
+export function taskGroupMethod(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): CallValueResult {
+  const ptrTy = g.ptrType();
+  const vp = eng.variablePlace(g, prog, object);
+  const group = llvmBuildLoad2(g.builder, ptrTy, vp.place, "group");
+  const method = prog.tree.text(name.symbol);
+  if (method === "add") {
+    const task = eng.value(g, prog, args[0].value);
+    g.call(g.runtime.tasksetAdd, [group, task], "");
+    return noValue();
+  }
+  if (method === "join") {
+    return someResult(g.call(g.runtime.tasksetJoin, [group], "join"));
+  }
+  return noValue();
+}
+
+// errors #containing-a-bug-to-one-task
+export function isolated(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  args: Argument[],
+): LlvmValue {
+  const ty = prog.types.of(id);
+  const value = args[0].value;
+  if (ty.kind === TypeKind.Promise) {
+    const resultTy = prog.types.promises.awaited(ty.id);
+    return isolatedAsync(g, prog, eng, id, value, resultTy);
+  }
+  return isolatedSync(g, prog, eng, value, ty);
+}
+
+function isolatedSync(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  value: ExprId,
+  resultTy: Ty,
+): LlvmValue {
+  const outcome = prog.types.outcomes.of(resultTy.clone());
+  if (outcome === null) {
+    return llvmConstNull(g.llvmType(prog.types, resultTy));
+  }
+  const ptrTy = g.ptrType();
+  const passedFn = prog.names.functionPassed(prog.tree, value);
+  let trampoline = Pointer.null<u8>();
+  let envPtr = llvmConstPointerNull(ptrTy);
+  let hasHeldTemp = false;
+  let heldTempVal = Pointer.null<u8>();
+  let heldTempTy = tyVoid();
+
+  if (passedFn !== null) {
+    const used = prog.names.captures(passedFn);
+    if (used.length > 0) {
+      const fields: LlvmType[] = [];
+      for (let i: usize = 0; i < (used.length as usize); i += 1) {
+        fields.push(ptrTy);
+      }
+      const envTy = llvmStructType(g.context, fields, false);
+      const env = g.roomOf(envTy);
+      for (let i: usize = 0; i < (used.length as usize); i += 1) {
+        const slot = llvmBuildStructGEP2(g.builder, envTy, env, i as u32, "cap");
+        llvmBuildStore(g.builder, lookupVariable(g, used[i]), slot);
+      }
+      envPtr = env;
+    }
+    trampoline = isolatedSyncTrampolineFn(g, prog, eng, passedFn, outcome.value.clone());
+  } else {
+    const fnTy = prog.types.of(value);
+    const held = eng.value(g, prog, value);
+    const env = g.room(prog.types, fnTy.clone());
+    llvmBuildStore(g.builder, held, env);
+    trampoline = isolatedSyncTrampolineHeld(g, prog, fnTy.id, outcome.value.clone());
+    envPtr = env;
+    hasHeldTemp = true;
+    heldTempVal = held;
+    heldTempTy = fnTy;
+  }
+
+  const outPtr = outcome.value.kind === TypeKind.Void
+    ? llvmConstPointerNull(ptrTy)
+    : g.room(prog.types, outcome.value.clone());
+  const errPlace = g.roomOf(g.stringType);
+  const okByte = g.call(g.runtime.isolateRun, [trampoline, envPtr, outPtr, errPlace], "isolated");
+  if (hasHeldTemp) {
+    eng.release(g, prog, heldTempVal, heldTempTy);
+  }
+
+  const succeeded = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    okByte,
+    llvmConstNull(llvmInt8Type(g.context)),
+    "ok",
+  );
+  const fn = g.currentFunction();
+  const okBlock = llvmAppendBasicBlock(g.context, fn, "isolate_ok");
+  const errBlock = llvmAppendBasicBlock(g.context, fn, "isolate_err");
+  const after = llvmAppendBasicBlock(g.context, fn, "isolate_after");
+  const resultPlace = g.room(prog.types, resultTy.clone());
+  llvmBuildCondBr(g.builder, succeeded, okBlock, errBlock);
+
+  llvmPositionAtEnd(g.builder, okBlock);
+  const hasOkVal = outcome.value.kind !== TypeKind.Void;
+  const okVal = hasOkVal
+    ? llvmBuildLoad2(g.builder, g.llvmType(prog.types, outcome.value.clone()), outPtr, "val")
+    : Pointer.null<u8>();
+  const okObj = outcomeObject(g, prog, outcome.ok.clone(), true, hasOkVal, okVal);
+  const okUnion = eng.widen(g, prog, okObj, outcome.ok, resultTy.clone());
+  llvmBuildStore(g.builder, okUnion, resultPlace);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, errBlock);
+  const msg = llvmBuildLoad2(g.builder, g.stringType, errPlace, "msg");
+  const errUnion = crashResultUnion(g, prog, eng, resultTy.clone(), msg);
+  llvmBuildStore(g.builder, errUnion, resultPlace);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+  return llvmBuildLoad2(g.builder, g.llvmType(prog.types, resultTy), resultPlace, "result");
+}
+
+function isolatedSyncTrampolineFn(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  fnId: FunctionId,
+  gives: Ty,
+): LlvmValue {
+  const ptrTy = g.ptrType();
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy, ptrTy], false);
+  const trampoline = llvmAddFunction(g.module, "jolt.isolate.body", fnTy);
+  llvmSetLinkage(trampoline, Linkage.Internal);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, trampoline, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+
+  const env = llvmGetParam(trampoline, 0);
+  const out = llvmGetParam(trampoline, 1);
+  const used = prog.names.captures(fnId);
+  const callArgs: LlvmValue[] = [];
+  if (used.length > 0) {
+    const fields: LlvmType[] = [];
+    for (let i: usize = 0; i < (used.length as usize); i += 1) {
+      fields.push(ptrTy);
+    }
+    const envTy = llvmStructType(g.context, fields, false);
+    for (let i: usize = 0; i < (used.length as usize); i += 1) {
+      const slot = llvmBuildStructGEP2(g.builder, envTy, env, i as u32, "cap");
+      callArgs.push(llvmBuildLoad2(g.builder, ptrTy, slot, "ptr"));
+    }
+  }
+  const given = g.call(lookupFunction(g, fnId), callArgs, "");
+  if (gives.kind !== TypeKind.Void) {
+    let val = given;
+    if (prog.types.returnsPlace(fnId)) {
+      val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives.clone()), given, "val");
+      eng.retain(g, prog, val, gives);
+    }
+    llvmBuildStore(g.builder, val, out);
+  }
+  llvmBuildRetVoid(g.builder);
+  g.leaveInternalFunction(outside);
+  return trampoline;
+}
+
+function isolatedSyncTrampolineHeld(
+  mut g: CodegenState,
+  prog: Program,
+  callable: u32,
+  gives: Ty,
+): LlvmValue {
+  const ptrTy = g.ptrType();
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy, ptrTy], false);
+  const trampoline = llvmAddFunction(g.module, "jolt.isolate.held", fnTy);
+  llvmSetLinkage(trampoline, Linkage.Internal);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, trampoline, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+
+  const env = llvmGetParam(trampoline, 0);
+  const out = llvmGetParam(trampoline, 1);
+  const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, tyFunction(callable)), env, "held");
+  const given = callHeld(g, prog, held, callable, []);
+  if (gives.kind !== TypeKind.Void && given.hasValue) {
+    llvmBuildStore(g.builder, given.value, out);
+  }
+  llvmBuildRetVoid(g.builder);
+  g.leaveInternalFunction(outside);
+  return trampoline;
+}
+
+function isolatedAsync(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  value: ExprId,
+  resultTy: Ty,
+): LlvmValue {
+  const lends = g.hasAwaitedCall && g.awaitedCall === id;
+  const goesOn = llvmConstInt(llvmInt1Type(g.context), lends ? 0 : 1, false);
+  const passedFn = prog.names.functionPassed(prog.tree, value);
+  if (passedFn === null) {
+    const callable = prog.types.of(value).id;
+    const taskKey: IsolatedTask = {
+      targetKind: IsolatedTargetKind.Held,
+      targetId: callable,
+      resultTy,
+    };
+    const code = isolatedTaskCode(g, prog, taskKey);
+    const lp = eng.lend(g, prog, value);
+    const task = g.call(code, [lp.place, goesOn], "isolated_task");
+    if (lends) {
+      g.lentToTask.push(lp.lent.clone());
+      g.held.push({
+        kind: HeldKind.Lent,
+        val: Pointer.null<u8>(),
+        ty: tyVoid(),
+        lent: lp.lent,
+      });
+    } else {
+      eng.handOver(g, prog, lp.lent);
+      emptiedAfter(g, prog, eng, value);
+    }
+    return task;
+  }
+  const taskKey: IsolatedTask = {
+    targetKind: IsolatedTargetKind.Function,
+    targetId: passedFn,
+    resultTy,
+  };
+  const code = isolatedTaskCode(g, prog, taskKey);
+  const used = prog.names.captures(passedFn);
+  const values: LlvmValue[] = [];
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    values.push(lookupVariable(g, used[i]));
+  }
+  values.push(goesOn);
+  const task = g.call(code, values, "isolated_task");
+  if (!lends) {
+    givenToTask(g, prog, eng, value, used);
+  }
+  return task;
+}
+
+function isolatedWorkedWith(prog: Program, targetKind: IsolatedTargetKind, targetId: u32): Ty[] {
+  if (targetKind === IsolatedTargetKind.Held) {
+    return [tyFunction(targetId)];
+  }
+  const used = prog.names.captures(targetId);
+  const out: Ty[] = [];
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    out.push(prog.types.variable(used[i]));
+  }
+  return out;
+}
+
+function isolatedTaskCode(mut g: CodegenState, prog: Program, key: IsolatedTask): LlvmValue {
+  const keyStr = isolatedTaskKey(key);
+  const existing = g.isolatedTasks.get(keyStr);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const count = isolatedWorkedWith(prog, key.targetKind, key.targetId).length as usize;
+  const params: LlvmType[] = [];
+  for (let i: usize = 0; i < count; i += 1) {
+    params.push(ptrTy);
+  }
+  params.push(llvmInt1Type(g.context));
+  const fnTy = llvmFunctionType(ptrTy, params, false);
+  const code = llvmAddFunction(g.module, "jolt.isolate.task", fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.isolatedTasks.set(keyStr, code);
+  g.isolatedUnwritten.push(key);
+  return code;
+}
+
+export function writeIsolated(mut g: CodegenState, prog: Program, eng: CodegenEngine): void {
+  while (g.isolatedUnwritten.length > 0) {
+    const next = g.isolatedUnwritten.pop();
+    if (next !== null) {
+      defineIsolated(g, prog, eng, next);
+    }
+  }
+}
+
+function defineIsolated(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  key: IsolatedTask,
+): void {
+  const codeOpt = g.isolatedTasks.get(isolatedTaskKey(key));
+  if (codeOpt === null) {
+    return;
+  }
+  const code = codeOpt;
+  const resultTy = key.resultTy.clone();
+  const outcome = prog.types.outcomes.of(resultTy.clone());
+  if (outcome === null) {
+    return;
+  }
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  resetFunctionState(g);
+  g.returning = resultTy.clone();
+
+  taskBegin(g, prog, resultTy.clone());
+  const handle = taskHandle(g);
+  const onCrash = isolatedCrashHandler(g, prog, eng, resultTy.clone());
+  g.call(g.runtime.taskIsolate, [handle, onCrash], "");
+  eng.enterScope(g);
+  const goesOn = llvmGetLastParam(code);
+  const worked = isolatedWorkedWith(prog, key.targetKind, key.targetId);
+  const places: LlvmValue[] = [];
+  for (let i: usize = 0; i < (worked.length as usize); i += 1) {
+    const caller = llvmGetParam(code, i as u32);
+    places.push(taskParameter(g, prog, eng, caller, worked[i].clone(), goesOn));
+  }
+  taskWaitsToStart(g, prog, eng, false, Pointer.null<u8>());
+
+  let innerVal = noValue();
+  if (key.targetKind === IsolatedTargetKind.Function) {
+    const values = places.clone();
+    if (prog.tree.fnNode(key.targetId).isAsync) {
+      const zero = llvmConstNull(llvmInt1Type(g.context));
+      values.push(zero);
+      values.push(zero);
+    }
+    const promise = g.call(lookupFunction(g, key.targetId), values, "");
+    innerVal = waitedFor(g, prog, eng, promise, outcome.value.clone());
+  } else {
+    const held = llvmBuildLoad2(
+      g.builder,
+      g.llvmType(prog.types, tyFunction(key.targetId)),
+      places[0],
+      "held",
+    );
+    const promise = callHeld(g, prog, held, key.targetId, []);
+    innerVal = waitedFor(g, prog, eng, promise.value, outcome.value.clone());
+  }
+
+  const okObj = outcomeObject(g, prog, outcome.ok.clone(), true, innerVal.hasValue, innerVal.value);
+  const okUnion = eng.widen(g, prog, okObj, outcome.ok, resultTy);
+  eng.leaveScope(g, prog);
+  giveBack(g, prog, true, okUnion);
+  taskEnd(g, prog, eng);
+}
+
+function isolatedCrashHandler(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  resultTy: Ty,
+): LlvmValue {
+  const key = tyKey(resultTy);
+  const existing = g.isolatedCrashHandlers.get(key);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy, ptrTy], false);
+  const handler = llvmAddFunction(g.module, "jolt.isolate.crash", fnTy);
+  llvmSetLinkage(handler, Linkage.Internal);
+  g.isolatedCrashHandlers.set(key, handler);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, handler, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+
+  const task = llvmGetParam(handler, 0);
+  const msgPtr = llvmGetParam(handler, 1);
+  const msg = llvmBuildLoad2(g.builder, g.stringType, msgPtr, "msg");
+  const errUnion = crashResultUnion(g, prog, eng, resultTy.clone(), msg);
+  const dst = taskValuePlace(g, prog, task, resultTy);
+  llvmBuildStore(g.builder, errUnion, dst);
+  llvmBuildRetVoid(g.builder);
+
+  g.leaveInternalFunction(outside);
+  return handler;
+}
+
+function crashResultUnion(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  resultTy: Ty,
+  message: LlvmValue,
+): LlvmValue {
+  const outcome = prog.types.outcomes.of(resultTy.clone());
+  if (outcome === null) {
+    return llvmConstNull(g.llvmType(prog.types, resultTy));
+  }
+  const crashStruct = llvmGetUndef(g.objectType(prog.types, outcome.error.id));
+  const crashVal = llvmBuildInsertValue(g.builder, crashStruct, message, 0, "crash");
+  const errObj = outcomeObject(g, prog, outcome.err.clone(), false, true, crashVal);
+  return eng.widen(g, prog, errObj, outcome.err, resultTy);
+}
+
+// ownership #6
+export function lentFunction(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  fnId: FunctionId,
+  callable: u32,
+): LlvmValue {
+  const code = passedAs(g, prog, eng, fnId, callable, Holds.Places);
+  const ptrTy = g.ptrType();
+  const used = prog.names.captures(fnId);
+  let places = llvmConstPointerNull(ptrTy);
+  if (used.length > 0) {
+    const placesTy = blockType(g, prog, used, Holds.Places);
+    places = g.roomOf(placesTy);
+    for (let i: usize = 0; i < (used.length as usize); i += 1) {
+      const slot = llvmBuildStructGEP2(g.builder, placesTy, places, i as u32, "place");
+      llvmBuildStore(g.builder, lookupVariable(g, used[i]), slot);
+    }
+  }
+  return functionValue(g, prog, callable, code, places);
+}
+
+export function keptFunction(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  fnId: FunctionId,
+  callable: u32,
+): LlvmValue {
+  const used = prog.names.captures(fnId);
+  if (used.length === 0) {
+    return lentFunction(g, prog, eng, fnId, callable);
+  }
+  const code = passedAs(g, prog, eng, fnId, callable, Holds.Variables);
+  const blockTy = blockType(g, prog, used, Holds.Variables);
+  const size = llvmConstInt(g.sizeType, llvmAbiSizeOfType(g.target, blockTy), false);
+  const dropFn = dropped(g, prog, eng, fnId);
+  const block = g.call(g.runtime.closureNew, [size, dropFn], "kept");
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    const variable = used[i];
+    const ty = prog.types.variable(variable);
+    const held = llvmBuildLoad2(
+      g.builder,
+      g.llvmType(prog.types, ty.clone()),
+      lookupVariable(g, variable),
+      "held",
+    );
+    eng.retain(g, prog, held, ty);
+    const place = llvmBuildStructGEP2(
+      g.builder,
+      blockTy,
+      block,
+      CLOSURE_HEADER + (i as u32),
+      "variable",
+    );
+    llvmBuildStore(g.builder, held, place);
+  }
+  return functionValue(g, prog, callable, code, block);
+}
+
+function functionValue(
+  g: CodegenState,
+  prog: Program,
+  callable: u32,
+  code: LlvmValue,
+  block: LlvmValue,
+): LlvmValue {
+  const fnValTy = g.llvmType(prog.types, tyFunction(callable));
+  let val = llvmBuildInsertValue(g.builder, llvmGetUndef(fnValTy), code, 0, "function");
+  val = llvmBuildInsertValue(g.builder, val, block, 1, "function");
+  return val;
+}
+
+function blockType(g: CodegenState, prog: Program, used: VariableId[], holds: Holds): LlvmType {
+  const ptrTy = g.ptrType();
+  const fields: LlvmType[] = [];
+  if (holds === Holds.Places) {
+    for (let i: usize = 0; i < (used.length as usize); i += 1) {
+      fields.push(ptrTy);
+    }
+  } else {
+    fields.push(g.sizeType);
+    fields.push(g.sizeType);
+    fields.push(ptrTy);
+    for (let i: usize = 0; i < (used.length as usize); i += 1) {
+      fields.push(g.llvmType(prog.types, prog.types.variable(used[i])));
+    }
+  }
+  return llvmStructType(g.context, fields, false);
+}
+
+function dropped(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  kept: FunctionId,
+): LlvmValue {
+  const ptrTy = g.ptrType();
+  if (g.hasDroppedEntry.has(kept)) {
+    const existing = g.dropped.get(kept);
+    return existing !== null ? existing : llvmConstPointerNull(ptrTy);
+  }
+  const used = prog.names.captures(kept);
+  const varTypes: Ty[] = [];
+  let anyCounted = false;
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    const ty = prog.types.variable(used[i]);
+    if (eng.holdsCounted(g, prog, ty.clone())) {
+      anyCounted = true;
+    }
+    varTypes.push(ty);
+  }
+  g.hasDroppedEntry.add(kept);
+  if (!anyCounted) {
+    return llvmConstPointerNull(ptrTy);
+  }
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy], false);
+  const code = llvmAddFunction(g.module, "jolt.dropped", fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.dropped.set(kept, code);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+
+  const blockTy = blockType(g, prog, used, Holds.Variables);
+  const block = llvmGetParam(code, 0);
+  for (let i: usize = 0; i < (varTypes.length as usize); i += 1) {
+    const ty = varTypes[i].clone();
+    if (!eng.holdsCounted(g, prog, ty.clone())) {
+      continue;
+    }
+    const place = llvmBuildStructGEP2(
+      g.builder,
+      blockTy,
+      block,
+      CLOSURE_HEADER + (i as u32),
+      "variable",
+    );
+    const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
+    eng.release(g, prog, held, ty);
+  }
+  llvmBuildRetVoid(g.builder);
+  g.leaveInternalFunction(outside);
+  return code;
+}
+
+function callableType(g: CodegenState, prog: Program, callable: u32): LlvmType {
+  const sig = prog.types.callables.get(callable);
+  const ptrTy = g.ptrType();
+  const params: LlvmType[] = [];
+  for (let i: usize = 0; i < (sig.params.length as usize); i += 1) {
+    params.push(g.paramType(prog.types, sig.params[i].clone()));
+  }
+  params.push(ptrTy);
+  const retTy = sig.result.kind === TypeKind.Void
+    ? llvmVoidType(g.context)
+    : g.llvmType(prog.types, sig.result);
+  return llvmFunctionType(retTy, params, false);
+}
+
+function passedAs(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  fnId: FunctionId,
+  callable: u32,
+  holds: Holds,
+): LlvmValue {
+  const key = `${fnId}:${callable}:${holds as u8}`;
+  const existing = g.passed.get(key);
+  if (existing !== null) {
+    return existing;
+  }
+  const fnTy = callableType(g, prog, callable);
+  const code = llvmAddFunction(g.module, "jolt.passed", fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.passed.set(key, code);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+
+  const wanted = prog.types.callables.get(callable);
+  const taken = g.paramTypes(prog.tree, prog.names, prog.types, fnId).length as usize;
+  const values: LlvmValue[] = [];
+  for (let i: usize = 0; i < taken; i += 1) {
+    values.push(llvmGetParam(code, i as u32));
+  }
+  const used = prog.names.captures(fnId);
+  const blockTy = blockType(g, prog, used, holds);
+  const block = llvmGetParam(code, wanted.params.length as u32);
+  const ptrTy = g.ptrType();
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    if (holds === Holds.Places) {
+      const slot = llvmBuildStructGEP2(g.builder, blockTy, block, i as u32, "place");
+      values.push(llvmBuildLoad2(g.builder, ptrTy, slot, "place"));
+    } else {
+      values.push(
+        llvmBuildStructGEP2(
+          g.builder,
+          blockTy,
+          block,
+          CLOSURE_HEADER + (i as u32),
+          "variable",
+        ),
+      );
+    }
+  }
+  const call = g.call(lookupFunction(g, fnId), values, "");
+  for (let i = taken; i < (wanted.params.length as usize); i += 1) {
+    const paramTy = wanted.params[i].clone();
+    if (!g.isLent(prog.types, paramTy.clone())) {
+      eng.release(g, prog, llvmGetParam(code, i as u32), paramTy);
+    }
+  }
+  const fnResult = prog.types.resultOf(fnId);
+  if (wanted.result.kind === TypeKind.Void) {
+    if (fnResult.kind !== TypeKind.Void && !prog.types.returnsBorrow(fnId)) {
+      eng.endValue(g, prog, call, fnResult);
+    }
+    llvmBuildRetVoid(g.builder);
+  } else {
+    llvmBuildRet(g.builder, call);
+  }
+  g.leaveInternalFunction(outside);
+  return code;
+}
+
+export function callPassed(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  callee: ExprId,
+  args: Argument[],
+): CallValueResult {
+  const def = prog.names.definition(callee);
+  if (def === null || def.kind !== DefKind.Variable) {
+    return noValue();
+  }
+  const declared = prog.types.variable(def.id);
+  const ty = prog.types.of(callee);
+  const held = llvmBuildLoad2(
+    g.builder,
+    g.llvmType(prog.types, declared.clone()),
+    lookupVariable(g, def.id),
+    "function",
+  );
+  const narrowed = eng.narrowed(g, prog, held, declared, ty.clone());
+  return callHeldArgs(g, prog, eng, narrowed, ty.id, args);
+}
+
+export function callReturned(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  callee: ExprId,
+  args: Argument[],
+): CallValueResult {
+  const ty = prog.types.of(callee);
+  const held = eng.value(g, prog, callee);
+  const result = callHeldArgs(g, prog, eng, held, ty.id, args);
+  eng.release(g, prog, held, ty);
+  return result;
+}
+
+// types #a-part-of-an-array-is-a-view
+export function callHeld(
+  mut g: CodegenState,
+  prog: Program,
+  heldVal: LlvmValue,
+  callable: u32,
+  values: LlvmValue[],
+): CallValueResult {
+  const code = llvmBuildExtractValue(g.builder, heldVal, 0, "code");
+  const block = llvmBuildExtractValue(g.builder, heldVal, 1, "block");
+  const allArgs = values.clone();
+  allArgs.push(block);
+  const fnTy = callableType(g, prog, callable);
+  const call = llvmBuildCall2(g.builder, fnTy, code, allArgs, "");
+  if (prog.types.callables.get(callable).result.kind === TypeKind.Void) {
+    return noValue();
+  }
+  return someResult(call);
+}
+
+function pushOmittedCallableArg(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  mut values: LlvmValue[],
+  ty: Ty,
+): void {
+  if (g.isLent(prog.types, ty.clone())) {
+    values.push(eng.nullPlace(g, prog, ty));
+  } else {
+    values.push(eng.nullValue(g, prog, ty));
+  }
+}
+
+function pushDirectCallableArg(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  mut values: LlvmValue[],
+  mut lent: Lent[],
+  ty: Ty,
+  valueId: ExprId,
+): void {
+  const passedFn = prog.names.functionPassed(prog.tree, valueId);
+  if (ty.kind === TypeKind.Function && passedFn !== null) {
+    const fnVal = lentFunction(g, prog, eng, passedFn, ty.id);
+    const p = g.room(prog.types, ty);
+    llvmBuildStore(g.builder, fnVal, p);
+    values.push(p);
+    return;
+  }
+  if (
+    ty.kind === TypeKind.Optional &&
+    passedFn !== null &&
+    prog.types.optionals.inner(ty.id).kind === TypeKind.Function
+  ) {
+    const inner = prog.types.optionals.inner(ty.id);
+    const fnVal = lentFunction(g, prog, eng, passedFn, inner.id);
+    const wrapped = eng.someValue(g, prog, fnVal, ty.clone());
+    const p = g.room(prog.types, ty);
+    llvmBuildStore(g.builder, wrapped, p);
+    values.push(p);
+    return;
+  }
+  if (g.isLent(prog.types, ty.clone())) {
+    const lp = eng.lend(g, prog, valueId);
+    eng.holdLent(g, lp.lent.clone());
+    values.push(lp.place);
+    lent.push(lp.lent);
+    return;
+  }
+  const val = eng.value(g, prog, valueId);
+  holdValue(g, val, ty);
+  values.push(val);
+}
+
+export function callHeldArgs(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  heldVal: LlvmValue,
+  callable: u32,
+  args: Argument[],
+): CallValueResult {
+  const code = llvmBuildExtractValue(g.builder, heldVal, 0, "code");
+  const block = llvmBuildExtractValue(g.builder, heldVal, 1, "block");
+  const sig = prog.types.callables.get(callable);
+  const params = sig.params;
+  const soFar = heldSoFar(g);
+
+  const values: LlvmValue[] = [];
+  const lent: Lent[] = [];
+  let hasSpread = false;
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (args[i].spread) {
+      hasSpread = true;
+      break;
+    }
+  }
+  if (!hasSpread) {
+    for (let i: usize = 0; i < (params.length as usize); i += 1) {
+      if (i >= (args.length as usize)) {
+        pushOmittedCallableArg(g, prog, eng, values, params[i].clone());
+      } else {
+        pushDirectCallableArg(g, prog, eng, values, lent, params[i].clone(), args[i].value);
+      }
+    }
+  } else {
+    let slot: usize = 0;
+    const fixedCount = params.length as usize;
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      const arg = args[i];
+      if (!arg.spread) {
+        if (slot < fixedCount) {
+          pushDirectCallableArg(g, prog, eng, values, lent, params[slot].clone(), arg.value);
+          slot += 1;
+        }
+        continue;
+      }
+      if (slot < fixedCount) {
+        const srcTy = prog.types.of(arg.value);
+        const tupleVal = eng.value(g, prog, arg.value);
+        const fields = prog.types.objects.fields(srcTy.id);
+        for (let f: usize = 0; f < (fields.length as usize); f += 1) {
+          if (slot >= fixedCount) {
+            break;
+          }
+          const extracted = llvmBuildExtractValue(g.builder, tupleVal, f as u32, "spread");
+          const paramTy = params[slot].clone();
+          const wide = eng.widen(g, prog, extracted, fields[f].ty.clone(), paramTy.clone());
+          if (g.isLent(prog.types, paramTy.clone())) {
+            const p = g.room(prog.types, paramTy.clone());
+            llvmBuildStore(g.builder, wide, p);
+            const argLent = lentTemporary(p, paramTy);
+            eng.holdLent(g, argLent.clone());
+            values.push(p);
+            lent.push(argLent);
+          } else {
+            holdValue(g, wide, paramTy);
+            values.push(wide);
+          }
+          slot += 1;
+        }
+      }
+    }
+    while (slot < fixedCount) {
+      pushOmittedCallableArg(g, prog, eng, values, params[slot].clone());
+      slot += 1;
+    }
+  }
+
+  usedHeld(g, soFar);
+  values.push(block);
+  const fnTy = callableType(g, prog, callable);
+  const call = llvmBuildCall2(g.builder, fnTy, code, values, "");
+  for (let i: usize = 0; i < (lent.length as usize); i += 1) {
+    eng.takeBack(g, prog, lent[i].clone());
+  }
+  if (sig.result.kind === TypeKind.Void) {
+    return noValue();
+  }
+  return someResult(call);
+}

@@ -1237,8 +1237,8 @@ function isKnownWhileCompiling(mut c: TypeState, tree: Tree, names: Names, id: E
       }
       if (allowCall) {
         c.worksOut = true;
-        const start = e.b as usize;
-        const len = e.c as usize;
+        const start = e.d as usize;
+        const len = e.e as usize;
         for (let i: usize = 0; i < len; i += 1) {
           if (!isKnownWhileCompiling(c, tree, names, tree.extraArgs[start + i].value)) { return false; }
         }
@@ -1251,8 +1251,8 @@ function isKnownWhileCompiling(mut c: TypeState, tree: Tree, names: Names, id: E
       const t = c.exprs.get(id);
       if (t !== null && c.resolve(t).kind === TypeKind.Atomic) {
         c.worksOut = true;
-        const start = e.b as usize;
-        const len = e.c as usize;
+        const start = e.d as usize;
+        const len = e.e as usize;
         for (let i: usize = 0; i < len; i += 1) {
           if (!isKnownWhileCompiling(c, tree, names, tree.extraArgs[start + i].value)) { return false; }
         }

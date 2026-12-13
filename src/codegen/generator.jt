@@ -1,0 +1,1377 @@
+import { Atomic, Pointer } from "std/mem";
+import { Span } from "../syntax/source.jt";
+import {
+  Argument,
+  ExprId,
+  FunctionBodyKind,
+  FunctionId,
+  FunctionKind,
+  ItemKind,
+  NO_ID,
+  Name,
+  PatternId,
+  PatternKind,
+  StmtId,
+  StmtKind,
+} from "../syntax/tree.jt";
+import { VariableId } from "../sema/names.jt";
+import { Ty, TypeKind, tyEquals, tyVoid } from "../sema/types/ty.jt";
+import {
+  arrayElements,
+  arrayLengthVal,
+  arrayMethodOn,
+  arraysEqual,
+  copied,
+  copyFixedArray,
+  elementPlace,
+  elementSize,
+  fixedArrayPlace,
+  fixedArraysEqual,
+  runOf,
+  showElements,
+  showFixedElements,
+  showViewed,
+  viewMethodOn,
+  viewParts,
+} from "./arrays.jt";
+import {
+  arguments as exprArguments,
+  blank,
+  booleanValue,
+  calledOn,
+  calledWith,
+  constLlvmValue,
+  constantGlobalPlace,
+  discard,
+  equal,
+  expr,
+  log,
+  made,
+  ownValue,
+  returned,
+  stmt,
+  value,
+  valueCalledOnPlace,
+} from "./expr.jt";
+import {
+  CodeGenOptLevel,
+  CodeModel,
+  Linkage,
+  LlvmType,
+  LlvmValue,
+  RelocMode,
+  VerifierFailureAction,
+  llvmAddFunction,
+  llvmAddFunctionAttribute,
+  llvmAddIncoming,
+  llvmAppendBasicBlock,
+  llvmBuildBr,
+  llvmBuildCondBr,
+  llvmBuildLoad2,
+  llvmBuildPhi,
+  llvmBuildRet,
+  llvmBuildRetVoid,
+  llvmBuildStore,
+  llvmBuildUnreachable,
+  llvmConstInt,
+  llvmContextCreate,
+  llvmContextDispose,
+  llvmCreateEnumAttribute,
+  llvmCreatePassBuilderOptions,
+  llvmCreateTargetDataLayout,
+  llvmCreateTargetMachine,
+  llvmDisposeBuilder,
+  llvmDisposePassBuilderOptions,
+  llvmDisposeTargetData,
+  llvmDisposeTargetMachine,
+  llvmEmitObjectFile,
+  llvmFunctionType,
+  llvmGetDefaultTargetTriple,
+  llvmGetEnumAttributeKind,
+  llvmGetFirstBasicBlock,
+  llvmGetFirstFunction,
+  llvmGetInsertBlock,
+  llvmGetLastParam,
+  llvmGetNextFunction,
+  llvmGetParam,
+  llvmGetReturnType,
+  llvmGetTargetFromTriple,
+  llvmGetTypeKind,
+  llvmGlobalGetValueType,
+  llvmInitNativeTarget,
+  llvmInt1Type,
+  llvmInt32Type,
+  llvmModuleCreate,
+  llvmModuleDispose,
+  llvmPositionAtEnd,
+  llvmRunPasses,
+  llvmSetLinkage,
+  llvmSetModuleDataLayout,
+  llvmSetTarget,
+  llvmVerifyModule,
+  llvmVoidType,
+} from "./llvm.jt";
+import {
+  arenaRelease,
+  declareExportedExtern,
+  defineExportedExtern,
+  pointerElementPlace,
+} from "./lowlevel.jt";
+import {
+  bindPatternFromPlace,
+  bindPatternFromValue,
+  boxForInterface,
+  boxValue,
+  cloneBoxedOptional,
+  cloneInterfaceValue,
+  declaredPlace,
+  defineBoxedHelpers,
+  fieldPlace,
+  fieldSlot,
+  handOver,
+  hasObject,
+  hasPlace,
+  heldIn,
+  holdLent,
+  interfaceFieldPlace,
+  interfaceMethodCallOnPlace,
+  isBoxedOptional,
+  isLentOrNull,
+  lend,
+  lentAddress,
+  lentValue,
+  mainReturned,
+  objectPlace,
+  objectsEqual,
+  place,
+  releaseTemporary,
+  showInterfaceValue,
+  showValue,
+  takeBack,
+  takeBackLater,
+  variablePlace,
+  worked,
+} from "./objects.jt";
+import {
+  Bug,
+  CallValueResult,
+  CodegenEngine,
+  CodegenState,
+  FieldSlot,
+  Lent,
+  LentPlace,
+  PlaceTy,
+  Program,
+  StringParts,
+  ViewParts,
+  Writers,
+} from "./state.jt";
+import {
+  callHeld,
+  callHeldArgs,
+  giveBack,
+  heldSoFar,
+  holdKept,
+  holdText,
+  holdValue,
+  keptFunction,
+  lentFunction,
+  letGoOfHeld,
+  mainTask,
+  returnedBy,
+  taskBegin,
+  taskEnd,
+  taskGoesOn,
+  taskOwns,
+  taskParameter,
+  taskWaitsToStart,
+  tasksCode,
+  usedButLent,
+  usedHeld,
+  writeIsolated,
+  writeSpawned,
+} from "./tasks.jt";
+import {
+  armPlace,
+  convert,
+  defineStringOfSet,
+  endValue,
+  enterScope,
+  finishText,
+  guard,
+  handedOn,
+  hashOf,
+  holdsCounted,
+  isHeld,
+  leaveScope,
+  letGo,
+  newText,
+  nothingHeld,
+  ownOnceMade,
+  ownPlace,
+  release,
+  releaseScopes,
+  releaseScopesFrom,
+  replacePacked,
+  replacePlace,
+  retain,
+  stringBuffer,
+  stringEqualInline,
+  stringLength,
+  stringLiteral,
+  stringMethodOn,
+  stringOfSet,
+  stringOwned,
+  stringParts,
+  textMethodOn,
+  toNumber,
+  widen,
+  writeValue,
+} from "./values.jt";
+import {
+  Kept,
+  ObjectPlace,
+  OptionalOps,
+  clonedOptionalValue,
+  countInUnion,
+  fieldPlaceInUnion,
+  heldTag,
+  inUnion,
+  inner,
+  isPresent,
+  narrowed,
+  narrowedPlace,
+  nullPlace,
+  nullValue,
+  optionalsEqual,
+  outOfUnion,
+  placeInUnion,
+  someValue,
+  tagValue,
+  unionHash,
+  unionsEqual,
+  unwrapped,
+  writeUnion,
+} from "./variants.jt";
+
+const nativeInitialized = new Atomic<u32>(0);
+
+class EngineOps implements OptionalOps {
+  constructor() {}
+
+  declaredPlace(mut g: CodegenState, prog: Program, id: ExprId): Kept? {
+    const eng = new Engine();
+    const k = declaredPlace(g, prog, eng, id);
+    if (k === null) { return null; }
+    return {
+      place: k.place,
+      ty: k.ty.clone(),
+      temp: { present: k.temp.present, place: k.temp.place, ty: k.temp.ty.clone() },
+    };
+  }
+
+  objectPlace(mut g: CodegenState, prog: Program, id: ExprId): ObjectPlace {
+    const eng = new Engine();
+    const o = objectPlace(g, prog, eng, id);
+    return {
+      place: o.place,
+      temp: { present: o.temp.present, place: o.temp.place, ty: o.temp.ty.clone() },
+    };
+  }
+
+  arrayMethodOn(
+    mut g: CodegenState,
+    prog: Program,
+    id: ExprId,
+    placeVal: LlvmValue,
+    ty: Ty,
+    name: Name,
+    args: Argument[],
+  ): CallValueResult {
+    const eng = new Engine();
+    return arrayMethodOn(g, prog, eng, id, placeVal, ty.clone(), name.clone(), args);
+  }
+
+  viewMethodOn(
+    mut g: CodegenState,
+    prog: Program,
+    id: ExprId,
+    view: LlvmValue,
+    ty: Ty,
+    name: Name,
+    args: Argument[],
+  ): CallValueResult {
+    const eng = new Engine();
+    return viewMethodOn(g, prog, eng, id, view, ty.clone(), name.clone(), args);
+  }
+
+  stringMethodOn(
+    mut g: CodegenState,
+    prog: Program,
+    id: ExprId,
+    strVal: LlvmValue,
+    name: Name,
+    args: Argument[],
+  ): LlvmValue {
+    const eng = new Engine();
+    return stringMethodOn(g, prog, eng, id, strVal, name.clone(), args);
+  }
+
+  textMethodOn(
+    mut g: CodegenState,
+    prog: Program,
+    id: ExprId,
+    val: LlvmValue,
+    ty: Ty,
+    name: Name,
+    args: Argument[],
+  ): LlvmValue {
+    const eng = new Engine();
+    return textMethodOn(g, prog, eng, id, val, ty.clone(), name.clone(), args);
+  }
+
+  callHeldArgs(
+    mut g: CodegenState,
+    prog: Program,
+    heldVal: LlvmValue,
+    callable: u32,
+    args: Argument[],
+  ): CallValueResult {
+    const eng = new Engine();
+    return callHeldArgs(g, prog, eng, heldVal, callable, args);
+  }
+}
+
+class Engine implements CodegenEngine {
+  constructor() {}
+
+  expr(mut g: CodegenState, prog: Program, id: ExprId): CallValueResult {
+    return expr(g, prog, this, new EngineOps(), id);
+  }
+
+  value(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue {
+    return value(g, prog, this, id);
+  }
+
+  ownValue(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue {
+    return ownValue(g, prog, this, new EngineOps(), id);
+  }
+
+  discard(mut g: CodegenState, prog: Program, id: ExprId): void {
+    discard(g, prog, this, id);
+  }
+
+  boolean(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue {
+    return booleanValue(g, prog, this, new EngineOps(), id);
+  }
+
+  equal(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, ty: Ty): LlvmValue {
+    return equal(g, prog, this, left, right, ty.clone());
+  }
+
+  stmt(mut g: CodegenState, prog: Program, id: StmtId): void {
+    stmt(g, prog, this, id);
+  }
+
+  returned(mut g: CodegenState, prog: Program, hasValue: boolean, valueId: ExprId): void {
+    returned(g, prog, this, hasValue, valueId);
+  }
+
+  blank(mut g: CodegenState, prog: Program, ty: Ty): LlvmValue {
+    return blank(g, prog, this, ty.clone());
+  }
+
+  calledWith(mut g: CodegenState, prog: Program, fnId: FunctionId, args: LlvmValue[], hasResult: boolean): CallValueResult {
+    return calledWith(g, prog, fnId, args, hasResult);
+  }
+
+  valueCalledOnPlace(mut g: CodegenState, prog: Program, id: ExprId, fnId: FunctionId, receiver: LlvmValue, args: Argument[]): CallValueResult {
+    return valueCalledOnPlace(g, prog, this, id, fnId, receiver, args);
+  }
+
+  calledOn(mut g: CodegenState, prog: Program, id: ExprId, fnId: FunctionId, receiver: ExprId, args: Argument[]): CallValueResult {
+    return calledOn(g, prog, this, id, fnId, receiver, args);
+  }
+
+  constantGlobalPlace(mut g: CodegenState, prog: Program, variable: VariableId, ty: Ty): LlvmValue {
+    return constantGlobalPlace(g, prog, variable, ty.clone());
+  }
+
+  constLlvmValue(mut g: CodegenState, prog: Program, exprId: ExprId, ty: Ty): LlvmValue? {
+    return constLlvmValue(g, prog, exprId, ty.clone());
+  }
+
+  arguments(mut g: CodegenState, prog: Program, fnId: FunctionId, args: Argument[]): LlvmValue[] {
+    return exprArguments(g, prog, this, fnId, args);
+  }
+
+  log(mut g: CodegenState, prog: Program, stream: u32, args: Argument[]): void {
+    log(g, prog, this, stream, args);
+  }
+
+  guard(mut g: CodegenState, prog: Program, ok: LlvmValue, bug: Bug, span: Span, what: string): void {
+    guard(g, prog, ok, bug, span.clone(), what.clone());
+  }
+
+  widen(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue {
+    return widen(g, prog, this, val, from.clone(), to.clone());
+  }
+
+  toNumber(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty): LlvmValue {
+    return toNumber(g, prog, val, from.clone());
+  }
+
+  convert(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty, span: Span): LlvmValue {
+    return convert(g, prog, this, val, from.clone(), to.clone(), span.clone());
+  }
+
+  stringLiteral(mut g: CodegenState, prog: Program, text: string): LlvmValue {
+    return stringLiteral(g, prog, text.clone());
+  }
+
+  stringParts(mut g: CodegenState, prog: Program, val: LlvmValue): StringParts {
+    return stringParts(g, prog, val);
+  }
+
+  stringBuffer(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue {
+    return stringBuffer(g, prog, val);
+  }
+
+  stringLength(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue {
+    return stringLength(g, prog, val);
+  }
+
+  stringOfSet(mut g: CodegenState, prog: Program, setVal: LlvmValue): LlvmValue {
+    return stringOfSet(g, prog, setVal);
+  }
+
+  stringEqualInline(mut g: CodegenState, prog: Program, a: LlvmValue, b: LlvmValue): LlvmValue {
+    return stringEqualInline(g, prog, a, b);
+  }
+
+  stringOwned(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue {
+    return stringOwned(g, prog, this, val);
+  }
+
+  newText(mut g: CodegenState, prog: Program): LlvmValue {
+    return newText(g, prog);
+  }
+
+  finishText(mut g: CodegenState, prog: Program, text: LlvmValue): LlvmValue {
+    return finishText(g, prog, text);
+  }
+
+  writeValue(mut g: CodegenState, prog: Program, writers: Writers, before: LlvmValue[], val: LlvmValue, ty: Ty): void {
+    writeValue(g, prog, this, writers, before, val, ty.clone());
+  }
+
+  hashOf(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): LlvmValue {
+    return hashOf(g, prog, this, val, ty.clone());
+  }
+
+  holdsCounted(g: CodegenState, prog: Program, ty: Ty): boolean {
+    return holdsCounted(g, prog, this, ty.clone());
+  }
+
+  isHeld(g: CodegenState, prog: Program, ty: Ty): boolean {
+    return isHeld(g, prog, this, ty.clone());
+  }
+
+  endValue(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void {
+    endValue(g, prog, this, val, ty.clone());
+  }
+
+  letGo(mut g: CodegenState, prog: Program, placeVal: LlvmValue, ty: Ty): void {
+    letGo(g, prog, this, placeVal, ty.clone());
+  }
+
+  nothingHeld(mut g: CodegenState, prog: Program, ty: Ty): LlvmValue? {
+    return nothingHeld(g, prog, this, ty.clone());
+  }
+
+  retain(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void {
+    retain(g, prog, this, val, ty.clone());
+  }
+
+  release(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void {
+    release(g, prog, this, val, ty.clone());
+  }
+
+  enterScope(mut g: CodegenState): void {
+    enterScope(g);
+  }
+
+  leaveScope(mut g: CodegenState, prog: Program): void {
+    leaveScope(g, prog, this);
+  }
+
+  ownPlace(mut g: CodegenState, placeVal: LlvmValue, ty: Ty): void {
+    ownPlace(g, placeVal, ty.clone());
+  }
+
+  releaseScopesFrom(mut g: CodegenState, prog: Program, depth: usize): void {
+    releaseScopesFrom(g, prog, this, depth);
+  }
+
+  releaseScopes(mut g: CodegenState, prog: Program): void {
+    releaseScopes(g, prog, this);
+  }
+
+  armPlace(mut g: CodegenState, prog: Program, placeVal: LlvmValue, ty: Ty): void {
+    armPlace(g, prog, placeVal, ty.clone());
+  }
+
+  handedOn(mut g: CodegenState, prog: Program, placeVal: LlvmValue, ty: Ty): void {
+    handedOn(g, prog, placeVal, ty.clone());
+  }
+
+  ownOnceMade(mut g: CodegenState, prog: Program, placeVal: LlvmValue, ty: Ty): void {
+    ownOnceMade(g, prog, this, placeVal, ty.clone());
+  }
+
+  replacePlace(mut g: CodegenState, prog: Program, placeVal: LlvmValue, val: LlvmValue, ty: Ty): void {
+    replacePlace(g, prog, this, placeVal, val, ty.clone());
+  }
+
+  replacePacked(mut g: CodegenState, prog: Program, placeVal: LlvmValue, val: LlvmValue, ty: Ty): void {
+    replacePacked(g, prog, this, placeVal, val, ty.clone());
+  }
+
+  fieldSlot(g: CodegenState, prog: Program, ty: Ty, name: Name): FieldSlot {
+    return fieldSlot(g, prog, ty.clone(), name.clone());
+  }
+
+  hasPlace(g: CodegenState, prog: Program, id: ExprId): boolean {
+    return hasPlace(g, prog, id);
+  }
+
+  place(mut g: CodegenState, prog: Program, id: ExprId): PlaceTy {
+    return place(g, prog, this, id);
+  }
+
+  variablePlace(g: CodegenState, prog: Program, id: ExprId): PlaceTy {
+    return variablePlace(g, prog, id);
+  }
+
+  fieldPlace(mut g: CodegenState, prog: Program, objPlace: LlvmValue, ty: Ty, name: Name): PlaceTy {
+    return fieldPlace(g, prog, this, objPlace, ty.clone(), name.clone());
+  }
+
+  lend(mut g: CodegenState, prog: Program, id: ExprId): LentPlace {
+    return lend(g, prog, this, id);
+  }
+
+  takeBack(mut g: CodegenState, prog: Program, lent: Lent): void {
+    takeBack(g, prog, this, lent.clone());
+  }
+
+  takeBackLater(mut g: CodegenState, prog: Program, lent: Lent): void {
+    takeBackLater(g, prog, this, lent.clone());
+  }
+
+  handOver(mut g: CodegenState, prog: Program, lent: Lent): void {
+    handOver(g, prog, this, lent.clone());
+  }
+
+  holdLent(mut g: CodegenState, lent: Lent): void {
+    holdLent(g, this, lent.clone());
+  }
+
+  releaseTemporary(mut g: CodegenState, prog: Program, placeVal: LlvmValue, ty: Ty): void {
+    releaseTemporary(g, prog, this, placeVal, ty.clone());
+  }
+
+  showValue(mut g: CodegenState, prog: Program, shown: LlvmValue, val: LlvmValue, ty: Ty): void {
+    showValue(g, prog, this, shown, val, ty.clone());
+  }
+
+  objectsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, obj: u32): LlvmValue {
+    return objectsEqual(g, prog, this, left, right, obj);
+  }
+
+  isBoxedOptional(g: CodegenState, prog: Program, ty: Ty): boolean {
+    return isBoxedOptional(g, prog, ty.clone());
+  }
+
+  boxValue(mut g: CodegenState, prog: Program, val: LlvmValue, obj: u32): LlvmValue {
+    return boxValue(g, prog, val, obj);
+  }
+
+  boxForInterface(mut g: CodegenState, prog: Program, val: LlvmValue, concrete: u32, iface: u32): LlvmValue {
+    return boxForInterface(g, prog, val, concrete, iface);
+  }
+
+  cloneBoxedOptional(mut g: CodegenState, prog: Program, val: LlvmValue, obj: u32): LlvmValue {
+    return cloneBoxedOptional(g, prog, val, obj);
+  }
+
+  cloneInterfaceValue(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue {
+    return cloneInterfaceValue(g, prog, val);
+  }
+
+  showInterfaceValue(mut g: CodegenState, prog: Program, shown: LlvmValue, val: LlvmValue): void {
+    showInterfaceValue(g, prog, shown, val);
+  }
+
+  interfaceFieldPlace(mut g: CodegenState, prog: Program, ifacePlace: LlvmValue, iface: u32, name: Name): PlaceTy {
+    return interfaceFieldPlace(g, prog, ifacePlace, iface, name.clone());
+  }
+
+  interfaceMethodCallOnPlace(
+    mut g: CodegenState,
+    prog: Program,
+    id: ExprId,
+    ifacePlace: LlvmValue,
+    iface: u32,
+    name: Name,
+    args: Argument[],
+  ): CallValueResult {
+    return interfaceMethodCallOnPlace(g, prog, this, id, ifacePlace, iface, name.clone(), args);
+  }
+
+  isLentOrNull(g: CodegenState, prog: Program, id: ExprId): boolean {
+    return isLentOrNull(g, prog, id);
+  }
+
+  lentAddress(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue {
+    return lentAddress(g, prog, this, id);
+  }
+
+  hasObject(mut g: CodegenState, prog: Program, ptr: LlvmValue): LlvmValue {
+    return hasObject(g, prog, ptr);
+  }
+
+  lentValue(mut g: CodegenState, prog: Program, ptr: LlvmValue, ty: Ty): LlvmValue {
+    return lentValue(g, prog, this, ptr, ty.clone());
+  }
+
+  worked(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): LlvmValue {
+    return worked(g, prog, this, val, ty.clone());
+  }
+
+  heldIn(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty, isOk: boolean): LlvmValue {
+    return heldIn(g, prog, this, val, ty.clone(), isOk);
+  }
+
+  bindPatternFromValue(mut g: CodegenState, prog: Program, pat: PatternId, val: LlvmValue, ty: Ty): void {
+    bindPatternFromValue(g, prog, this, pat, val, ty.clone());
+  }
+
+  bindPatternFromPlace(mut g: CodegenState, prog: Program, pat: PatternId, placeVal: LlvmValue, ty: Ty): void {
+    bindPatternFromPlace(g, prog, this, pat, placeVal, ty.clone());
+  }
+
+  nullValue(g: CodegenState, prog: Program, ty: Ty): LlvmValue {
+    return nullValue(g, prog, ty.clone());
+  }
+
+  nullPlace(mut g: CodegenState, prog: Program, ty: Ty): LlvmValue {
+    return nullPlace(g, prog, ty.clone());
+  }
+
+  someValue(mut g: CodegenState, prog: Program, val: LlvmValue, optTy: Ty): LlvmValue {
+    return someValue(g, prog, this, val, optTy.clone());
+  }
+
+  isPresent(mut g: CodegenState, prog: Program, val: LlvmValue, optTy: Ty): LlvmValue {
+    return isPresent(g, prog, this, val, optTy.clone());
+  }
+
+  unwrapped(mut g: CodegenState, prog: Program, val: LlvmValue, optTy: Ty): LlvmValue {
+    return unwrapped(g, prog, this, val, optTy.clone());
+  }
+
+  narrowed(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue {
+    return narrowed(g, prog, this, val, from.clone(), to.clone());
+  }
+
+  narrowedPlace(mut g: CodegenState, prog: Program, placeVal: LlvmValue, from: Ty, to: Ty): LlvmValue {
+    return narrowedPlace(g, prog, this, placeVal, from.clone(), to.clone());
+  }
+
+  nonNullPlace(mut g: CodegenState, prog: Program, placeVal: LlvmValue, optTy: Ty): LlvmValue {
+    return narrowedPlace(g, prog, this, placeVal, optTy.clone(), inner(prog, optTy.clone()));
+  }
+
+  optionalsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, optTy: Ty): LlvmValue {
+    return optionalsEqual(g, prog, this, left, right, optTy.clone());
+  }
+
+  clonedWherePresent(mut g: CodegenState, prog: Program, val: LlvmValue, optTy: Ty): LlvmValue {
+    return clonedOptionalValue(g, prog, this, val, optTy.clone());
+  }
+
+  tagValue(g: CodegenState, prog: Program, unionTy: Ty, member: Ty): LlvmValue {
+    return tagValue(g, prog, unionTy.clone(), member.clone());
+  }
+
+  placeInUnion(mut g: CodegenState, prog: Program, placeVal: LlvmValue, unionTy: Ty, member: Ty): LlvmValue {
+    return placeInUnion(g, prog, placeVal, unionTy.clone(), member.clone());
+  }
+
+  fieldPlaceInUnion(mut g: CodegenState, prog: Program, placeVal: LlvmValue, unionTy: Ty, name: Name): PlaceTy {
+    return fieldPlaceInUnion(g, prog, this, placeVal, unionTy.clone(), name.clone());
+  }
+
+  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue {
+    return heldTag(g, prog, val);
+  }
+
+  inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue {
+    return inUnion(g, prog, this, val, member.clone(), unionTy.clone());
+  }
+
+  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue {
+    return outOfUnion(g, prog, val, member.clone());
+  }
+
+  countInUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, doRetain: boolean): void {
+    countInUnion(g, prog, this, val, unionTy.clone(), doRetain);
+  }
+
+  unionsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, unionTy: Ty): LlvmValue {
+    return unionsEqual(g, prog, this, left, right, unionTy.clone());
+  }
+
+  unionHash(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty): LlvmValue {
+    return unionHash(g, prog, this, val, unionTy.clone());
+  }
+
+  writeUnion(mut g: CodegenState, prog: Program, writers: Writers, before: LlvmValue[], val: LlvmValue, unionTy: Ty): void {
+    writeUnion(g, prog, this, writers, before, val, unionTy.clone());
+  }
+
+  arrayElements(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue {
+    return arrayElements(g, prog, block);
+  }
+
+  arrayLengthVal(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue {
+    return arrayLengthVal(g, prog, block);
+  }
+
+  elementSize(g: CodegenState, prog: Program, elemTy: Ty): LlvmValue {
+    return elementSize(g, prog, elemTy.clone());
+  }
+
+  runOf(mut g: CodegenState, prog: Program, arrayId: u32, doRetain: boolean): LlvmValue {
+    return runOf(g, prog, this, arrayId, doRetain);
+  }
+
+  arraysEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, arrayId: u32): LlvmValue {
+    return arraysEqual(g, prog, this, left, right, arrayId);
+  }
+
+  elementPlace(mut g: CodegenState, prog: Program, id: ExprId, objExpr: ExprId, indexExpr: ExprId): PlaceTy {
+    return elementPlace(g, prog, this, id, objExpr, indexExpr);
+  }
+
+  copied(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): LlvmValue {
+    return copied(g, prog, this, val, ty.clone());
+  }
+
+  showElements(mut g: CodegenState, prog: Program, shown: LlvmValue, ptr: LlvmValue, len: LlvmValue, elemTy: Ty): void {
+    showElements(g, prog, this, shown, ptr, len, elemTy.clone());
+  }
+
+  fixedArraysEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, fixedId: u32): LlvmValue {
+    return fixedArraysEqual(g, prog, this, left, right, fixedId);
+  }
+
+  showFixedElements(mut g: CodegenState, prog: Program, shown: LlvmValue, val: LlvmValue, fixedId: u32): void {
+    showFixedElements(g, prog, this, shown, val, fixedId);
+  }
+
+  copyFixedArray(mut g: CodegenState, prog: Program, val: LlvmValue, fixedId: u32): LlvmValue {
+    return copyFixedArray(g, prog, this, val, fixedId);
+  }
+
+  fixedArrayPlace(mut g: CodegenState, prog: Program, id: ExprId, objExpr: ExprId, indexExpr: ExprId): PlaceTy {
+    return fixedArrayPlace(g, prog, this, id, objExpr, indexExpr);
+  }
+
+  viewParts(mut g: CodegenState, prog: Program, val: LlvmValue): ViewParts {
+    return viewParts(g, prog, val);
+  }
+
+  showViewed(mut g: CodegenState, prog: Program, shown: LlvmValue, val: LlvmValue, arrayId: u32): void {
+    showViewed(g, prog, this, shown, val, arrayId);
+  }
+
+  returnedBy(g: CodegenState, prog: Program, fnId: FunctionId): Ty {
+    return returnedBy(g, prog, fnId);
+  }
+
+  taskBegin(mut g: CodegenState, prog: Program, gives: Ty): void {
+    taskBegin(g, prog, gives.clone());
+  }
+
+  taskParameter(mut g: CodegenState, prog: Program, caller: LlvmValue, ty: Ty, owns: LlvmValue): LlvmValue {
+    return taskParameter(g, prog, this, caller, ty.clone(), owns);
+  }
+
+  taskOwns(g: CodegenState, prog: Program, fnId: FunctionId, paramIndex: usize): LlvmValue {
+    return taskOwns(g, prog, fnId, paramIndex);
+  }
+
+  taskGoesOn(g: CodegenState): LlvmValue {
+    return taskGoesOn(g);
+  }
+
+  taskWaitsToStart(mut g: CodegenState, prog: Program, hasLater: boolean, later: LlvmValue): void {
+    taskWaitsToStart(g, prog, this, hasLater, later);
+  }
+
+  giveBack(mut g: CodegenState, prog: Program, hasVal: boolean, val: LlvmValue): void {
+    giveBack(g, prog, hasVal, val);
+  }
+
+  taskEnd(mut g: CodegenState, prog: Program): void {
+    taskEnd(g, prog, this);
+  }
+
+  heldSoFar(g: CodegenState): usize {
+    return heldSoFar(g);
+  }
+
+  holdValue(mut g: CodegenState, val: LlvmValue, ty: Ty): void {
+    holdValue(g, val, ty.clone());
+  }
+
+  holdKept(mut g: CodegenState, placeVal: LlvmValue, ty: Ty): void {
+    holdKept(g, placeVal, ty.clone());
+  }
+
+  holdText(mut g: CodegenState, text: LlvmValue): void {
+    holdText(g, text);
+  }
+
+  usedHeld(mut g: CodegenState, mark: usize): void {
+    usedHeld(g, mark);
+  }
+
+  usedButLent(mut g: CodegenState, mark: usize): void {
+    usedButLent(g, mark);
+  }
+
+  letGoOfHeld(mut g: CodegenState, prog: Program): void {
+    letGoOfHeld(g, prog, this);
+  }
+
+  lentFunction(mut g: CodegenState, prog: Program, fnId: FunctionId, callable: u32): LlvmValue {
+    return lentFunction(g, prog, this, fnId, callable);
+  }
+
+  keptFunction(mut g: CodegenState, prog: Program, fnId: FunctionId, callable: u32): LlvmValue {
+    return keptFunction(g, prog, this, fnId, callable);
+  }
+
+  callHeld(mut g: CodegenState, prog: Program, heldVal: LlvmValue, callable: u32, args: LlvmValue[]): CallValueResult {
+    return callHeld(g, prog, heldVal, callable, args);
+  }
+
+  arenaRelease(mut g: CodegenState, prog: Program, placeVal: LlvmValue): void {
+    arenaRelease(g, prog, placeVal);
+  }
+
+  pointerElementPlace(mut g: CodegenState, prog: Program, id: ExprId, ptrExpr: ExprId, indexExpr: ExprId): PlaceTy {
+    return pointerElementPlace(g, prog, this, id, ptrExpr, indexExpr);
+  }
+}
+
+type MadeInfo = {
+  variable: VariableId;
+  ty: Ty;
+};
+
+function madeBy(prog: Program, fnId: FunctionId): MadeInfo? {
+  if (prog.tree.fnNode(fnId).kind !== FunctionKind.Constructor) {
+    return null;
+  }
+  const thisVar = prog.names.receiver(fnId);
+  if (thisVar === null) {
+    return null;
+  }
+  return { variable: thisVar, ty: prog.types.variable(thisVar) };
+}
+
+function isWrittenToCopy(prog: Program, fnId: FunctionId): boolean {
+  const cls = prog.names.classOf(fnId);
+  if (cls !== null) {
+    const st = prog.tree.stmt(cls);
+    let isGeneric = false;
+    if (st.kind === StmtKind.Item) {
+      const it = prog.tree.itemNode(st.a);
+      if (it.kind === ItemKind.Class && it.b > 0) {
+        isGeneric = true;
+      }
+    }
+    if ((isGeneric && prog.tree.classCopied(cls) === null) || prog.types.classPatterns.has(cls)) {
+      return true;
+    }
+  }
+  const fnNode = prog.tree.fnNode(fnId);
+  const generic = fnNode.typeParams.len > 0;
+  return !prog.tree.isCopy(fnId) && (generic || prog.types.isCopied(fnId));
+}
+
+function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): void {
+  const written = g.paramTypes(prog.tree, prog.names, prog.types, id);
+  const params: LlvmType[] = [];
+  for (let i: usize = 0; i < (written.length as usize); i += 1) {
+    params.push(g.paramType(prog.types, written[i].ty));
+  }
+  const ptr = g.ptrType();
+  const recv = prog.names.receiverParameter(prog.tree, id);
+  if (recv !== null) {
+    params.push(ptr);
+  }
+  const caps = prog.names.captures(id);
+  for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+    params.push(ptr);
+  }
+  const fnNode = prog.tree.fnNode(id);
+  if (fnNode.isAsync) {
+    const i1 = llvmInt1Type(g.context);
+    params.push(i1);
+    params.push(i1);
+  }
+  const madeInfo = madeBy(prog, id);
+  let retTy = llvmVoidType(g.context);
+  if (madeInfo !== null) {
+    retTy = g.llvmType(prog.types, madeInfo.ty);
+  } else {
+    const resTy = prog.types.resultOf(id);
+    if (resTy.kind === TypeKind.Void) {
+      retTy = llvmVoidType(g.context);
+    } else if (prog.types.returnsPlace(id)) {
+      retTy = ptr;
+    } else {
+      retTy = g.llvmType(prog.types, resTy);
+    }
+  }
+  const fnTy = llvmFunctionType(retTy, params, false);
+  const name = fnNode.hasName ? `jolt.${prog.tree.text(fnNode.name.symbol)}` : "jolt.closure";
+  const fnVal = llvmAddFunction(g.module, name, fnTy);
+  llvmSetLinkage(fnVal, Linkage.Internal);
+  g.functions.set(id, fnVal);
+}
+
+function enterFunctionDebug(mut g: CodegenState, prog: Program, id: FunctionId, fnVal: LlvmValue): void {
+  const decl = prog.tree.fnNode(id);
+  let name = "<closure>";
+  let offset: u32 = 0;
+  if (decl.hasName) {
+    name = prog.tree.text(decl.name.symbol);
+    offset = decl.name.span.start;
+  } else if (decl.bodyKind === FunctionBodyKind.Block) {
+    offset = prog.tree.stmtSpan(decl.bodyId).start;
+  } else if (decl.bodyKind === FunctionBodyKind.Expr) {
+    offset = prog.tree.exprSpan(decl.bodyId).start;
+  }
+  const returnTy = prog.types.resultOf(id);
+  const paramTys = prog.types.paramsOf(id);
+  g.debug.enterFunction(g.builder, prog.source, fnVal, {
+    name,
+    offset,
+    returnTy,
+    paramTys,
+  });
+}
+
+function parameterOrDefault(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  variable: VariableId,
+  argument: LlvmValue,
+  taken: Ty,
+  defaultExpr: ExprId,
+  hasOwns: boolean,
+  ownsVal: LlvmValue,
+): void {
+  const kept = prog.types.variable(variable);
+  const fnVal = g.currentFunction();
+  const absent = llvmAppendBasicBlock(g.context, fnVal, "absent");
+  const after = llvmAppendBasicBlock(g.context, fnVal, "after");
+  const lent = g.isLent(prog.types, taken);
+  let given = argument;
+  let placeVal = argument;
+  if (lent) {
+    const own = g.room(prog.types, taken);
+    llvmBuildStore(g.builder, nullValue(g, prog, taken.clone()), own);
+    ownPlace(g, own, taken.clone());
+    given = llvmBuildLoad2(g.builder, g.llvmType(prog.types, taken), argument, "given");
+    placeVal = own;
+  } else {
+    const p = g.room(prog.types, kept);
+    const inside = narrowed(g, prog, eng, argument, taken.clone(), kept.clone());
+    llvmBuildStore(g.builder, inside, p);
+    ownPlace(g, p, kept.clone());
+    given = argument;
+    placeVal = p;
+  }
+  const present = isPresent(g, prog, eng, given, taken.clone());
+  const startBlock = llvmGetInsertBlock(g.builder);
+  llvmBuildCondBr(g.builder, present, after, absent);
+
+  llvmPositionAtEnd(g.builder, absent);
+  let val = value(g, prog, eng, defaultExpr);
+  if (lent && !tyEquals(kept, taken)) {
+    val = someValue(g, prog, eng, val, taken.clone());
+  }
+  llvmBuildStore(g.builder, val, placeVal);
+  const absentEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+  if (!lent) {
+    g.variables.set(variable, placeVal);
+    return;
+  }
+  const chosen = llvmBuildPhi(g.builder, g.ptrType(), "kept");
+  llvmAddIncoming(chosen, [argument, placeVal], [startBlock, absentEnd]);
+  let keptPlace = narrowedPlace(g, prog, eng, chosen, taken.clone(), kept.clone());
+  if (hasOwns) {
+    keptPlace = taskParameter(g, prog, eng, keptPlace, kept.clone(), ownsVal);
+  }
+  g.variables.set(variable, keptPlace);
+}
+
+function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: FunctionId): void {
+  const fnNode = prog.tree.fnNode(id);
+  const fnValOpt = g.functions.get(id);
+  if (fnValOpt === null) { return; }
+  const fnVal = fnValOpt;
+  const entry = llvmAppendBasicBlock(g.context, fnVal, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  enterFunctionDebug(g, prog, id, fnVal);
+  g.variables.clear();
+  g.scopes = [];
+  g.made.clear();
+  g.armed.clear();
+  g.returning = returnedBy(g, prog, id);
+  const returnsPlace = prog.types.returnsPlace(id);
+  g.hasBorrowedResult = returnsPlace;
+  g.borrowedResult = returnsPlace ? prog.types.resultOf(id) : tyVoid();
+  g.hasTask = false;
+  g.held = [];
+  const isAsync = fnNode.isAsync;
+  if (isAsync) {
+    taskBegin(g, prog, returnedBy(g, prog, id));
+  }
+  enterScope(g);
+  const pTypes = g.paramTypes(prog.tree, prog.names, prog.types, id);
+  for (let idx: usize = 0; idx < (pTypes.length as usize); idx += 1) {
+    const variable = pTypes[idx].variable;
+    const ty = pTypes[idx].ty.clone();
+    const argVal = llvmGetParam(fnVal, idx as u32);
+    const param = prog.tree.extraParams[(fnNode.params.start as usize) + idx];
+    if (param.defaultExpr !== NO_ID) {
+      const ownsVal = isAsync ? taskOwns(g, prog, id, idx) : Pointer.null<u8>();
+      parameterOrDefault(g, prog, eng, variable, argVal, ty, param.defaultExpr, isAsync, ownsVal);
+    } else if (g.isLent(prog.types, ty)) {
+      const placeVal = isAsync
+        ? taskParameter(g, prog, eng, argVal, ty.clone(), taskOwns(g, prog, id, idx))
+        : argVal;
+      g.variables.set(variable, placeVal);
+    } else {
+      const placeVal = g.room(prog.types, ty);
+      llvmBuildStore(g.builder, argVal, placeVal);
+      g.declareLocalDebug(prog.source, prog.tree, prog.names, variable, placeVal, ty.clone(), true, (idx as u32) + 1);
+      g.variables.set(variable, placeVal);
+      ownPlace(g, placeVal, ty);
+    }
+    if (prog.tree.pattern(param.pattern).kind !== PatternKind.Name) {
+      const varPlace = g.variables.get(variable);
+      if (varPlace !== null) {
+        bindPatternFromPlace(g, prog, eng, param.pattern, varPlace, prog.types.variable(variable));
+      }
+    }
+  }
+  const recv = prog.names.receiverParameter(prog.tree, id);
+  if (recv !== null) {
+    const caller = llvmGetParam(fnVal, recv.index as u32);
+    const placeVal = isAsync
+      ? taskParameter(g, prog, eng, caller, prog.types.variable(recv.variable), taskOwns(g, prog, id, recv.index))
+      : caller;
+    g.variables.set(recv.variable, placeVal);
+  }
+  g.hasMaking = false;
+  const madeInfo = madeBy(prog, id);
+  if (madeInfo !== null) {
+    const placeVal = made(g, prog, eng, madeInfo.ty.clone());
+    g.variables.set(madeInfo.variable, placeVal);
+    g.hasMaking = true;
+    g.makingPlace = placeVal;
+    g.makingTy = madeInfo.ty;
+  }
+  const caps = prog.names.captures(id);
+  const capBase = (pTypes.length as usize) + (recv !== null ? 1 : 0);
+  for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+    const capVar = caps[i];
+    const capArg = llvmGetParam(fnVal, (capBase + i) as u32);
+    const placeVal = isAsync
+      ? taskParameter(g, prog, eng, capArg, prog.types.variable(capVar), taskGoesOn(g))
+      : capArg;
+    g.variables.set(capVar, placeVal);
+  }
+  if (isAsync) {
+    const later = llvmGetLastParam(fnVal);
+    taskWaitsToStart(g, prog, eng, true, later);
+  }
+  if (fnNode.bodyKind === FunctionBodyKind.Block) {
+    stmt(g, prog, eng, fnNode.bodyId);
+  } else if (fnNode.bodyKind === FunctionBodyKind.Expr) {
+    if (prog.names.isPanic(prog.tree, fnNode.bodyId)) {
+      expr(g, prog, eng, new EngineOps(), fnNode.bodyId);
+    } else {
+      returned(g, prog, eng, true, fnNode.bodyId);
+    }
+  }
+  leaveScope(g, prog, eng);
+  if (isAsync) {
+    if (!g.ended()) {
+      giveBack(g, prog, false, Pointer.null<u8>());
+    }
+    taskEnd(g, prog, eng);
+    return;
+  }
+  if (!g.ended()) {
+    if (g.hasMaking) {
+      const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, g.makingTy), g.makingPlace, "made");
+      llvmBuildRet(g.builder, val);
+    } else if (prog.types.resultOf(id).kind === TypeKind.Void) {
+      llvmBuildRetVoid(g.builder);
+    } else {
+      llvmBuildUnreachable(g.builder);
+    }
+  }
+}
+
+function hasTasks(g: CodegenState, prog: Program): boolean {
+  if (g.spawned.size > 0 || g.isolatedTasks.size > 0) {
+    return true;
+  }
+  const keys = g.functions.keys();
+  for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+    if (prog.tree.fnNode(keys[i]).isAsync) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function emitEntry(mut g: CodegenState, prog: Program, eng: CodegenEngine, mainId: FunctionId): void {
+  const i32Ty = llvmInt32Type(g.context);
+  const entryFn = llvmAddFunction(g.module, "main", llvmFunctionType(i32Ty, [], false));
+  const entryBlock = llvmAppendBasicBlock(g.context, entryFn, "entry");
+  llvmPositionAtEnd(g.builder, entryBlock);
+  if (hasTasks(g, prog)) {
+    tasksCode(g);
+  }
+  let res: CallValueResult = { hasValue: false, value: Pointer.null<u8>() };
+  if (prog.tree.fnNode(mainId).isAsync) {
+    res = mainTask(g, prog);
+  } else {
+    const mainValOpt = g.functions.get(mainId);
+    if (mainValOpt !== null) {
+      const fnTy = llvmGlobalGetValueType(mainValOpt);
+      const isVoid = llvmGetTypeKind(llvmGetReturnType(fnTy)) === 0;
+      const callVal = g.call(mainValOpt, [], "");
+      if (!isVoid) {
+        res = { hasValue: true, value: callVal };
+      }
+    }
+  }
+  if (res.hasValue) {
+    mainReturned(g, prog, eng, res.value, returnedBy(g, prog, mainId));
+  }
+  if (!g.noRuntime) {
+    g.call(g.runtime.end, [], "");
+  }
+  llvmBuildRet(g.builder, llvmConstInt(i32Ty, 0, false));
+}
+
+function emitProgram(mut g: CodegenState, prog: Program, eng: CodegenEngine): void {
+  const allFns: FunctionId[] = [];
+  for (let i: usize = 0; i < (prog.tree.root.length as usize); i += 1) {
+    const st = prog.tree.stmt(prog.tree.root[i]);
+    if (st.kind === StmtKind.Item) {
+      const it = prog.tree.itemNode(st.a);
+      if (it.kind === ItemKind.Function) {
+        allFns.push(it.a);
+      }
+    }
+  }
+  for (let i: usize = 0; i < (prog.tree.fnInstances.length as usize); i += 1) {
+    allFns.push(prog.tree.fnInstances[i].functionId);
+  }
+  for (let i: usize = 0; i < (prog.names.methods.length as usize); i += 1) {
+    allFns.push(prog.names.methods[i].method);
+  }
+  const locals = prog.names.localFunctions();
+  for (let i: usize = 0; i < (locals.length as usize); i += 1) {
+    allFns.push(locals[i]);
+  }
+  const copied: FunctionId[] = [];
+  for (let i: usize = 0; i < (allFns.length as usize); i += 1) {
+    if (isWrittenToCopy(prog, allFns[i])) {
+      copied.push(allFns[i]);
+    }
+  }
+  const seen = new Set<FunctionId>();
+  const functions: FunctionId[] = [];
+  for (let i: usize = 0; i < (allFns.length as usize); i += 1) {
+    const fnId = allFns[i];
+    if (seen.has(fnId)) { continue; }
+    let skip = false;
+    for (let j: usize = 0; j < (copied.length as usize); j += 1) {
+      const outer = copied[j];
+      if (fnId === outer || prog.tree.isInside(fnId, outer)) {
+        skip = true;
+        break;
+      }
+    }
+    if (skip) { continue; }
+    const fnNode = prog.tree.fnNode(fnId);
+    let bodyAt: u32 = 0;
+    if (fnNode.bodyKind === FunctionBodyKind.None) {
+      continue;
+    } else if (fnNode.bodyKind === FunctionBodyKind.Block) {
+      bodyAt = prog.tree.stmtSpan(fnNode.bodyId).start;
+    } else {
+      bodyAt = prog.tree.exprSpan(fnNode.bodyId).start;
+    }
+    const lib = prog.tree.libraryAt(bodyAt);
+    if (lib !== null) {
+      const keep = (!g.noRuntime && lib.byteLength === 0) || prog.names.imports(lib);
+      if (!keep) { continue; }
+    }
+    seen.add(fnId);
+    functions.push(fnId);
+  }
+  for (let i: usize = 0; i < (functions.length as usize); i += 1) {
+    declareFunction(g, prog, functions[i]);
+  }
+  for (let i: usize = 0; i < (functions.length as usize); i += 1) {
+    if (prog.types.exportedExternFunctions.has(functions[i])) {
+      declareExportedExtern(g, prog, functions[i]);
+    }
+  }
+  defineStringOfSet(g, prog);
+  if (!g.noRuntime) {
+    defineBoxedHelpers(g, prog, eng);
+  }
+  for (let i: usize = 0; i < (functions.length as usize); i += 1) {
+    defineBody(g, prog, eng, functions[i]);
+    g.debug.leaveFunction(g.builder);
+  }
+  for (let i: usize = 0; i < (functions.length as usize); i += 1) {
+    if (prog.types.exportedExternFunctions.has(functions[i])) {
+      defineExportedExtern(g, prog, functions[i]);
+    }
+  }
+  writeSpawned(g, prog, eng);
+  writeIsolated(g, prog, eng);
+  if (prog.hasMain) {
+    emitEntry(g, prog, eng, prog.mainFn);
+  }
+}
+
+export function writeObject(
+  prog: Program,
+  objectPath: string,
+  optimize: boolean,
+): Result<void, string> {
+  if (nativeInitialized.exchange(1) === 0) {
+    llvmInitNativeTarget();
+  }
+  const triple = llvmGetDefaultTargetTriple();
+  const targetRes = llvmGetTargetFromTriple(triple);
+  if (!targetRes.ok) {
+    return Err(targetRes.error);
+  }
+  const level = optimize ? CodeGenOptLevel.Aggressive : CodeGenOptLevel.None;
+  const machine = llvmCreateTargetMachine(
+    targetRes.value,
+    triple,
+    "generic",
+    "",
+    level,
+    RelocMode.Pic,
+    CodeModel.Default,
+  );
+  if (machine.isNull()) {
+    return Err("LLVM cannot make code for this computer");
+  }
+  const ctx = llvmContextCreate();
+  const mod = llvmModuleCreate(prog.source.path, ctx);
+  llvmSetTarget(mod, triple);
+  const targetData = llvmCreateTargetDataLayout(machine);
+  llvmSetModuleDataLayout(mod, targetData);
+
+  const g = new CodegenState(
+    ctx,
+    mod,
+    targetData,
+    prog.source,
+    prog.parts,
+    prog.hasMain,
+    prog.mainFn,
+    prog.noRuntime,
+    optimize,
+  );
+  const eng = new Engine();
+  emitProgram(g, prog, eng);
+  g.debug.finalize();
+  g.debug.dispose();
+  const programHasTasks = hasTasks(g, prog);
+  llvmDisposeBuilder(g.builder);
+
+  const uwtableKind = llvmGetEnumAttributeKind("uwtable");
+  const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
+  let curFn = llvmGetFirstFunction(mod);
+  while (!curFn.isNull()) {
+    if (!llvmGetFirstBasicBlock(curFn).isNull()) {
+      llvmAddFunctionAttribute(curFn, uwtable);
+    }
+    curFn = llvmGetNextFunction(curFn);
+  }
+
+  const verifyErr = llvmVerifyModule(mod, VerifierFailureAction.ReturnStatus);
+  if (verifyErr !== null) {
+    llvmModuleDispose(mod);
+    llvmDisposeTargetData(targetData);
+    llvmDisposeTargetMachine(machine);
+    llvmContextDispose(ctx);
+    return Err(`the code generator made wrong code:\n${verifyErr}`);
+  }
+
+  const passes = optimize
+    ? "default<O3>"
+    : programHasTasks
+    ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
+    : "";
+  if (passes.byteLength > 0) {
+    const passOpts = llvmCreatePassBuilderOptions();
+    const passErr = llvmRunPasses(mod, passes, machine, passOpts);
+    llvmDisposePassBuilderOptions(passOpts);
+    if (passErr !== null) {
+      llvmModuleDispose(mod);
+      llvmDisposeTargetData(targetData);
+      llvmDisposeTargetMachine(machine);
+      llvmContextDispose(ctx);
+      return Err(passErr);
+    }
+  }
+
+  const emitErr = llvmEmitObjectFile(machine, mod, objectPath);
+  llvmModuleDispose(mod);
+  llvmDisposeTargetData(targetData);
+  llvmDisposeTargetMachine(machine);
+  llvmContextDispose(ctx);
+  if (emitErr !== null) {
+    return Err(emitErr);
+  }
+  return Ok();
+}

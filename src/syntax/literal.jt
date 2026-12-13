@@ -45,7 +45,11 @@ export function parseNumberLiteral(text: string): number {
     radix = 8;
     start = 2;
   } else {
-    const parsed = number.parse(clean);
+    let dec = clean.startsWith(".") ? `0${clean}` : clean;
+    if (dec.endsWith(".")) {
+      dec = `${dec}0`;
+    }
+    const parsed = number.parse(dec);
     return parsed ?? 0.0;
   }
   const bytes = TextEncoder.encode(clean);

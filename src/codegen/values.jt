@@ -1,0 +1,3026 @@
+import { Pointer } from "std/mem";
+import { Span } from "../syntax/source.jt";
+import { libraryMember } from "../syntax/library.jt";
+import { decodeStringLiteral, decodeTemplatePiece } from "../syntax/literal.jt";
+import {
+  Argument,
+  BinaryOp,
+  ExprId,
+  ExprKind,
+  FunctionId,
+  Name,
+  PatternId,
+  StmtId,
+  binaryOpFromU8,
+} from "../syntax/tree.jt";
+import { Builtin, DefKind } from "../sema/names.jt";
+import {
+  Integer,
+  Ty,
+  TypeKind,
+  integerBits,
+  integerDescribed,
+  integerFromId,
+  integerIsSigned,
+  integerName,
+  tyEquals,
+  tyInteger,
+  tyNull,
+  tyNumber,
+  tyString,
+} from "../sema/types/ty.jt";
+import {
+  IntPredicate,
+  Linkage,
+  LlvmBlock,
+  LlvmType,
+  LlvmValue,
+  RealPredicate,
+  UnnamedAddr,
+  llvmAddCase,
+  llvmAddFunction,
+  llvmAddGlobal,
+  llvmAddIncoming,
+  llvmAppendBasicBlock,
+  llvmBuildAShr,
+  llvmBuildAdd,
+  llvmBuildAnd,
+  llvmBuildBr,
+  llvmBuildCondBr,
+  llvmBuildExtractValue,
+  llvmBuildFCmp,
+  llvmBuildFPExt,
+  llvmBuildFPToSI,
+  llvmBuildFPToUI,
+  llvmBuildFPTrunc,
+  llvmBuildGEP2,
+  llvmBuildICmp,
+  llvmBuildInBoundsGEP2,
+  llvmBuildInsertValue,
+  llvmBuildIsNotNull,
+  llvmBuildLShr,
+  llvmBuildLoad2,
+  llvmBuildMul,
+  llvmBuildNot,
+  llvmBuildOr,
+  llvmBuildPhi,
+  llvmBuildPtrToInt,
+  llvmBuildRet,
+  llvmBuildSDiv,
+  llvmBuildSExt,
+  llvmBuildSIToFP,
+  llvmBuildSRem,
+  llvmBuildSelect,
+  llvmBuildShl,
+  llvmBuildStore,
+  llvmBuildStructGEP2,
+  llvmBuildSub,
+  llvmBuildSwitch,
+  llvmBuildTrunc,
+  llvmBuildTruncOrBitCast,
+  llvmBuildUDiv,
+  llvmBuildUIToFP,
+  llvmBuildURem,
+  llvmBuildUnreachable,
+  llvmBuildXor,
+  llvmBuildZExt,
+  llvmBuildZExtOrBitCast,
+  llvmConstAllOnes,
+  llvmConstInBoundsGep2,
+  llvmConstInt,
+  llvmConstNamedStruct,
+  llvmConstNull,
+  llvmConstPointerNull,
+  llvmConstReal,
+  llvmConstString,
+  llvmConstStruct,
+  llvmCreateBuilder,
+  llvmDisposeBuilder,
+  llvmDoubleType,
+  llvmFloatType,
+  llvmFunctionType,
+  llvmGetFirstBasicBlock,
+  llvmGetInsertBlock,
+  llvmGetIntTypeWidth,
+  llvmGetIntrinsicDeclaration,
+  llvmGetNamedFunction,
+  llvmGetNextInstruction,
+  llvmGetParam,
+  llvmGetUndef,
+  llvmInt1Type,
+  llvmInt8Type,
+  llvmInt32Type,
+  llvmInt64Type,
+  llvmLookupIntrinsicId,
+  llvmPositionAtEnd,
+  llvmPositionBefore,
+  llvmSetAlignment,
+  llvmSetGlobalConstant,
+  llvmSetInitializer,
+  llvmSetLinkage,
+  llvmSetUnnamedAddress,
+  llvmStructType,
+  llvmTypeOf,
+  llvmVoidType,
+} from "./llvm.jt";
+import {
+  Bug,
+  CallValueResult,
+  CodegenEngine,
+  CodegenState,
+  Program,
+  ScopeEntry,
+  StringParts,
+  Writers,
+  bugMessage,
+} from "./state.jt";
+
+@extern("C")
+declare function LLVMIsConstant(val: LlvmValue): i32;
+
+@extern("C")
+declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
+
+function isConstValue(val: LlvmValue): boolean {
+  return (unsafe LLVMIsConstant(val)) !== 0;
+}
+
+function isInstructionValue(val: LlvmValue): boolean {
+  return !(unsafe LLVMIsAInstruction(val)).isNull();
+}
+
+const ARRAY_ELEMENTS_OFFSET: u64 = 48;
+
+export type BorrowedString = {
+  value: LlvmValue;
+  owned: boolean;
+};
+
+type Pieces = {
+  args: LlvmValue[];
+  piece: LlvmValue;
+};
+
+type SwitchCase = {
+  value: LlvmValue;
+  block: LlvmBlock;
+};
+
+type HeldValue = {
+  val: LlvmValue;
+  ty: Ty;
+};
+
+enum CountMode {
+  OneMore,
+  OneFewer,
+  Ended,
+}
+
+export function libraryNumber(
+  g: CodegenState,
+  prog: Program,
+  object: string,
+  name: Name,
+): LlvmValue {
+  const num = libraryMember(object, prog.tree.text(name.symbol));
+  return llvmConstReal(llvmDoubleType(g.context), num ?? 0.0);
+}
+
+export function mathCalled(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  name: Name,
+  args: Argument[],
+): LlvmValue {
+  const given: LlvmValue[] = [];
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    given.push(eng.value(g, prog, args[i].value));
+  }
+  const text = prog.tree.text(name.symbol);
+  if (
+    text === "floor" ||
+    text === "ceil" ||
+    text === "trunc" ||
+    text === "sqrt" ||
+    text === "exp" ||
+    text === "log" ||
+    text === "log2" ||
+    text === "log10" ||
+    text === "sin" ||
+    text === "cos"
+  ) {
+    return mathInstruction(g, `llvm.${text}`, given);
+  }
+  if (text === "abs") {
+    return mathInstruction(g, "llvm.fabs", given);
+  }
+  if (text === "min" || text === "max") {
+    const instruction = text === "min" ? "llvm.minimum" : "llvm.maximum";
+    let picked = given[0];
+    for (let i: usize = 1; i < (given.length as usize); i += 1) {
+      picked = mathInstruction(g, instruction, [picked, given[i]]);
+    }
+    return picked;
+  }
+  if (text === "hypot") {
+    const hypotFn = g.runtime.math.hypot;
+    let length = mathInstruction(g, "llvm.fabs", [given[0]]);
+    for (let i: usize = 1; i < (given.length as usize); i += 1) {
+      length = mathFunction(g, hypotFn, [length, given[i]]);
+    }
+    return length;
+  }
+  if (text === "pow") {
+    return mathFunction(g, g.runtime.numberPower, given);
+  }
+  if (text === "atan2") {
+    return mathFunction(g, g.runtime.math.atan2, given);
+  }
+  let fnVal = g.runtime.math.round;
+  if (text === "sign") {
+    fnVal = g.runtime.math.sign;
+  } else if (text === "cbrt") {
+    fnVal = g.runtime.math.cbrt;
+  } else if (text === "tan") {
+    fnVal = g.runtime.math.tan;
+  } else if (text === "asin") {
+    fnVal = g.runtime.math.asin;
+  } else if (text === "acos") {
+    fnVal = g.runtime.math.acos;
+  } else if (text === "atan") {
+    fnVal = g.runtime.math.atan;
+  }
+  return mathFunction(g, fnVal, given);
+}
+
+function mathFunction(mut g: CodegenState, fnVal: LlvmValue, args: LlvmValue[]): LlvmValue {
+  return g.call(fnVal, args, "number");
+}
+
+export function mathInstruction(
+  mut g: CodegenState,
+  name: string,
+  args: LlvmValue[],
+): LlvmValue {
+  const id = llvmLookupIntrinsicId(name);
+  const numTy = llvmDoubleType(g.context);
+  const declared = llvmGetIntrinsicDeclaration(g.module, id, [numTy]);
+  return mathFunction(g, declared, args);
+}
+
+function integerMinF64(i: Integer): number {
+  switch (i) {
+    case Integer.I8: return -128.0;
+    case Integer.I16: return -32768.0;
+    case Integer.I32: return -2147483648.0;
+    case Integer.I64:
+    case Integer.Isize: return -9223372036854775808.0;
+    default: return 0.0;
+  }
+}
+
+function integerAboveF64(i: Integer): number {
+  switch (i) {
+    case Integer.I8: return 128.0;
+    case Integer.I16: return 32768.0;
+    case Integer.I32: return 2147483648.0;
+    case Integer.I64:
+    case Integer.Isize: return 9223372036854775808.0;
+    case Integer.U8: return 256.0;
+    case Integer.U16: return 65536.0;
+    case Integer.U32: return 4294967296.0;
+    case Integer.U64:
+    case Integer.Usize: return 18446744073709551616.0;
+  }
+}
+
+function integerMinBits(i: Integer): u64 {
+  switch (i) {
+    case Integer.I8: return 0xffff_ffff_ffff_ff80;
+    case Integer.I16: return 0xffff_ffff_ffff_8000;
+    case Integer.I32: return 0xffff_ffff_8000_0000;
+    case Integer.I64:
+    case Integer.Isize: return 0x8000_0000_0000_0000;
+    default: return 0;
+  }
+}
+
+function integerMaxBits(i: Integer): u64 {
+  switch (i) {
+    case Integer.I8: return 127;
+    case Integer.I16: return 32767;
+    case Integer.I32: return 2147483647;
+    case Integer.I64:
+    case Integer.Isize: return 0x7fff_ffff_ffff_ffff;
+    case Integer.U8: return 255;
+    case Integer.U16: return 65535;
+    case Integer.U32: return 4294967295;
+    case Integer.U64:
+    case Integer.Usize: return 0xffff_ffff_ffff_ffff;
+  }
+}
+
+function integerMinGreater(to: Integer, from: Integer): boolean {
+  if (!integerIsSigned(from)) {
+    return false;
+  }
+  if (!integerIsSigned(to)) {
+    return true;
+  }
+  return integerBits(to) < integerBits(from);
+}
+
+export function expectBool(
+  mut g: CodegenState,
+  condition: LlvmValue,
+  likely: boolean,
+): LlvmValue {
+  const boolTy = llvmInt1Type(g.context);
+  const id = llvmLookupIntrinsicId("llvm.expect");
+  if (id === 0) {
+    return condition;
+  }
+  const expect = llvmGetIntrinsicDeclaration(g.module, id, [boolTy]);
+  if (expect.isNull()) {
+    return condition;
+  }
+  const expected = llvmConstInt(boolTy, likely ? 1 : 0, false);
+  return g.call(expect, [condition, expected], "likely");
+}
+
+export function guard(
+  mut g: CodegenState,
+  prog: Program,
+  fine: LlvmValue,
+  bug: Bug,
+  span: Span,
+  what: string,
+): void {
+  const fn = g.currentFunction();
+  const stop = llvmAppendBasicBlock(g.context, fn, "stop");
+  const go = llvmAppendBasicBlock(g.context, fn, "go");
+  const likelyFine = expectBool(g, fine, true);
+  llvmBuildCondBr(g.builder, likelyFine, go, stop);
+
+  llvmPositionAtEnd(g.builder, stop);
+  if (g.noRuntime) {
+    const trapId = llvmLookupIntrinsicId("llvm.trap");
+    const trap = llvmGetIntrinsicDeclaration(g.module, trapId, []);
+    g.call(trap, [], "");
+  } else {
+    const message = bugMessage(bug, prog.source, span, what);
+    const msgVal = stringConstant(g, message);
+    const parts = stringParts(g, prog, msgVal);
+    g.call(g.runtime.bug, [parts.bytes, parts.length], "");
+  }
+  llvmBuildUnreachable(g.builder);
+
+  llvmPositionAtEnd(g.builder, go);
+}
+
+function widenOptional(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  from: Ty,
+  to: Ty,
+): LlvmValue {
+  const fn = g.currentFunction();
+  const there = llvmAppendBasicBlock(g.context, fn, "there");
+  const after = llvmAppendBasicBlock(g.context, fn, "after");
+  const present = eng.isPresent(g, prog, val, from.clone());
+  const start = llvmGetInsertBlock(g.builder);
+  llvmBuildCondBr(g.builder, present, there, after);
+
+  llvmPositionAtEnd(g.builder, there);
+  const inside = eng.unwrapped(g, prog, val, from.clone());
+  const widened = widen(
+    g,
+    prog,
+    eng,
+    inside,
+    prog.types.optionals.inner(from.id),
+    prog.types.optionals.inner(to.id),
+  );
+  const wider = eng.someValue(g, prog, widened, to.clone());
+  const thereEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+  const result = llvmBuildPhi(g.builder, g.llvmType(prog.types, to.clone()), "wider");
+  llvmAddIncoming(result, [eng.nullValue(g, prog, to), wider], [start, thereEnd]);
+  return result;
+}
+
+export function widen(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  from: Ty,
+  to: Ty,
+): LlvmValue {
+  if (tyEquals(from, to)) {
+    return val;
+  }
+  if (from.kind === TypeKind.Integer && to.kind === TypeKind.Number) {
+    return intToNumber(g, val, integerFromId(from.id));
+  }
+  if (from.kind === TypeKind.F32 && to.kind === TypeKind.Number) {
+    return llvmBuildFPExt(g.builder, val, llvmDoubleType(g.context), "number");
+  }
+  if (from.kind === TypeKind.Number && to.kind === TypeKind.F32) {
+    return toF32(g, val);
+  }
+  if (from.kind === TypeKind.Integer && to.kind === TypeKind.Integer) {
+    return resizeInteger(g, val, integerFromId(from.id), integerFromId(to.id));
+  }
+  if (
+    from.kind === TypeKind.Enum &&
+    (to.kind === TypeKind.Number || to.kind === TypeKind.Integer || to.kind === TypeKind.String)
+  ) {
+    return widen(g, prog, eng, val, prog.types.enums.keptAs(from.id), to);
+  }
+  if (from.kind === TypeKind.View && to.kind === TypeKind.View) {
+    return val;
+  }
+  if (from.kind === TypeKind.StringSet && to.kind === TypeKind.StringSet) {
+    return val;
+  }
+  if (from.kind === TypeKind.StringSet && to.kind === TypeKind.String) {
+    return stringOfSet(g, prog, val);
+  }
+  if (to.kind === TypeKind.Union) {
+    return eng.inUnion(g, prog, val, from, to);
+  }
+  if (from.kind === TypeKind.Null && to.kind === TypeKind.Optional) {
+    return eng.nullValue(g, prog, to);
+  }
+  if (from.kind === TypeKind.Optional && to.kind === TypeKind.Optional) {
+    return widenOptional(g, prog, eng, val, from, to);
+  }
+  if (to.kind === TypeKind.Optional) {
+    const inner = prog.types.optionals.inner(to.id);
+    const widened = widen(g, prog, eng, val, from, inner);
+    return eng.someValue(g, prog, widened, to);
+  }
+  if (
+    from.kind === TypeKind.Object &&
+    to.kind === TypeKind.Object &&
+    prog.types.interfaces.hasMethods(to.id)
+  ) {
+    return eng.boxForInterface(g, prog, val, from.id, to.id);
+  }
+  if (to.kind === TypeKind.Object) {
+    const fields = prog.types.objects.fields(to.id);
+    if (fields.length === 1 && tyEquals(fields[0].ty, from)) {
+      const made = llvmGetUndef(g.objectType(prog.types, to.id));
+      return llvmBuildInsertValue(g.builder, made, val, 0, "held");
+    }
+  }
+  return val;
+}
+
+export function intToNumber(g: CodegenState, val: LlvmValue, from: Integer): LlvmValue {
+  const numTy = llvmDoubleType(g.context);
+  if (integerIsSigned(from)) {
+    return llvmBuildSIToFP(g.builder, val, numTy, "number");
+  }
+  return llvmBuildUIToFP(g.builder, val, numTy, "number");
+}
+
+export function toNumber(
+  mut g: CodegenState,
+  prog: Program,
+  val: LlvmValue,
+  from: Ty,
+): LlvmValue {
+  if (from.kind === TypeKind.Integer) {
+    return intToNumber(g, val, integerFromId(from.id));
+  }
+  if (from.kind === TypeKind.F32) {
+    return llvmBuildFPExt(g.builder, val, llvmDoubleType(g.context), "number");
+  }
+  if (from.kind === TypeKind.Enum) {
+    return toNumber(g, prog, val, prog.types.enums.keptAs(from.id));
+  }
+  return val;
+}
+
+function toF32(g: CodegenState, val: LlvmValue): LlvmValue {
+  return llvmBuildFPTrunc(g.builder, val, llvmFloatType(g.context), "f32");
+}
+
+function resizeInteger(
+  g: CodegenState,
+  val: LlvmValue,
+  from: Integer,
+  to: Integer,
+): LlvmValue {
+  const ty = g.integerType(to);
+  const fromBits = integerBits(from);
+  const toBits = integerBits(to);
+  if (toBits < fromBits) {
+    return llvmBuildTrunc(g.builder, val, ty, "narrowed");
+  }
+  if (toBits === fromBits) {
+    return val;
+  }
+  if (integerIsSigned(from)) {
+    return llvmBuildSExt(g.builder, val, ty, "widened");
+  }
+  return llvmBuildZExt(g.builder, val, ty, "widened");
+}
+
+export function convert(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  from: Ty,
+  to: Ty,
+  span: Span,
+): LlvmValue {
+  if (tyEquals(from, to)) {
+    return val;
+  }
+  if (from.kind === TypeKind.Integer && to.kind === TypeKind.Number) {
+    return intToNumber(g, val, integerFromId(from.id));
+  }
+  if (from.kind === TypeKind.Number && to.kind === TypeKind.Integer) {
+    return numberToInteger(g, prog, val, integerFromId(to.id), span);
+  }
+  if (
+    (from.kind === TypeKind.F32 && to.kind === TypeKind.Number) ||
+    (from.kind === TypeKind.Number && to.kind === TypeKind.F32)
+  ) {
+    return widen(g, prog, eng, val, from, to);
+  }
+  if (from.kind === TypeKind.Integer && to.kind === TypeKind.F32) {
+    const f32Ty = llvmFloatType(g.context);
+    if (integerIsSigned(integerFromId(from.id))) {
+      return llvmBuildSIToFP(g.builder, val, f32Ty, "f32");
+    }
+    return llvmBuildUIToFP(g.builder, val, f32Ty, "f32");
+  }
+  if (from.kind === TypeKind.F32 && to.kind === TypeKind.Integer) {
+    const number = widen(g, prog, eng, val, from, tyNumber());
+    return numberToInteger(g, prog, number, integerFromId(to.id), span);
+  }
+  if (from.kind === TypeKind.Integer && to.kind === TypeKind.Integer) {
+    const fromInt = integerFromId(from.id);
+    const toInt = integerFromId(to.id);
+    guardRange(g, prog, val, fromInt, toInt, span);
+    return resizeInteger(g, val, fromInt, toInt);
+  }
+  return val;
+}
+
+function failedConversionMessage(to: Integer): string {
+  return `\`as ${integerName(to)}\` was given a number that ${integerDescribed(to)} cannot hold`;
+}
+
+function numberToInteger(
+  mut g: CodegenState,
+  prog: Program,
+  val: LlvmValue,
+  to: Integer,
+  span: Span,
+): LlvmValue {
+  const numTy = llvmDoubleType(g.context);
+  const truncId = llvmLookupIntrinsicId("llvm.trunc");
+  const truncFn = llvmGetIntrinsicDeclaration(g.module, truncId, [numTy]);
+  const wholePart = g.call(truncFn, [val], "whole");
+  const isWhole = llvmBuildFCmp(g.builder, RealPredicate.Oeq, val, wholePart, "is_whole");
+  const low = llvmConstReal(numTy, integerMinF64(to));
+  const above = llvmConstReal(numTy, integerAboveF64(to));
+  const notBelow = llvmBuildFCmp(g.builder, RealPredicate.Oge, val, low, "not_below");
+  const notAbove = llvmBuildFCmp(g.builder, RealPredicate.Olt, val, above, "not_above");
+  const inRange = llvmBuildAnd(g.builder, notBelow, notAbove, "in_range");
+  const fine = llvmBuildAnd(g.builder, isWhole, inRange, "fine");
+  guard(g, prog, fine, Bug.FailedConversion, span, failedConversionMessage(to));
+
+  const ty = g.integerType(to);
+  if (integerIsSigned(to)) {
+    return llvmBuildFPToSI(g.builder, val, ty, "integer");
+  }
+  return llvmBuildFPToUI(g.builder, val, ty, "integer");
+}
+
+function guardRange(
+  mut g: CodegenState,
+  prog: Program,
+  val: LlvmValue,
+  from: Integer,
+  to: Integer,
+  span: Span,
+): void {
+  const fromSigned = integerIsSigned(from);
+  const atLeast = fromSigned ? IntPredicate.Sge : IntPredicate.Uge;
+  const atMost = fromSigned ? IntPredicate.Sle : IntPredicate.Ule;
+  let hasFine = false;
+  let fine = Pointer.null<u8>();
+  if (integerMinGreater(to, from)) {
+    const low = g.integerConstant(from, integerMinBits(to));
+    fine = llvmBuildICmp(g.builder, atLeast, val, low, "not_below");
+    hasFine = true;
+  }
+  if (integerMaxBits(to) < integerMaxBits(from)) {
+    const high = g.integerConstant(from, integerMaxBits(to));
+    const notAbove = llvmBuildICmp(g.builder, atMost, val, high, "not_above");
+    if (hasFine) {
+      fine = llvmBuildAnd(g.builder, fine, notAbove, "fine");
+    } else {
+      fine = notAbove;
+      hasFine = true;
+    }
+  }
+  if (hasFine) {
+    guard(g, prog, fine, Bug.FailedConversion, span, failedConversionMessage(to));
+  }
+}
+
+export function integerOperator(
+  mut g: CodegenState,
+  prog: Program,
+  op: BinaryOp,
+  written: string,
+  intTy: Integer,
+  left: LlvmValue,
+  right: LlvmValue,
+  span: Span,
+): LlvmValue {
+  const signed = integerIsSigned(intTy);
+  if (op === BinaryOp.Add) {
+    return checked(g, prog, "add", written, intTy, left, right, span);
+  }
+  if (op === BinaryOp.Subtract) {
+    return checked(g, prog, "sub", written, intTy, left, right, span);
+  }
+  if (op === BinaryOp.Multiply) {
+    return checked(g, prog, "mul", written, intTy, left, right, span);
+  }
+  if (op === BinaryOp.BitAnd) {
+    return llvmBuildAnd(g.builder, left, right, "and");
+  }
+  if (op === BinaryOp.BitOr) {
+    return llvmBuildOr(g.builder, left, right, "or");
+  }
+  if (op === BinaryOp.BitXor) {
+    return llvmBuildXor(g.builder, left, right, "xor");
+  }
+  if (op === BinaryOp.Remainder) {
+    return integerRemainder(g, prog, written, intTy, left, right, span);
+  }
+  if (op === BinaryOp.Power) {
+    return integerPower(g, prog, written, intTy, left, right, span);
+  }
+  let pred = IntPredicate.Eq;
+  if (op === BinaryOp.Less) {
+    pred = signed ? IntPredicate.Slt : IntPredicate.Ult;
+  } else if (op === BinaryOp.Greater) {
+    pred = signed ? IntPredicate.Sgt : IntPredicate.Ugt;
+  } else if (op === BinaryOp.LessEqual) {
+    pred = signed ? IntPredicate.Sle : IntPredicate.Ule;
+  } else if (op === BinaryOp.GreaterEqual) {
+    pred = signed ? IntPredicate.Sge : IntPredicate.Uge;
+  }
+  return llvmBuildICmp(g.builder, pred, left, right, "compared");
+}
+
+export function shift(
+  mut g: CodegenState,
+  prog: Program,
+  op: BinaryOp,
+  written: string,
+  intTy: Integer,
+  left: LlvmValue,
+  amount: LlvmValue,
+  amountTy: Integer,
+  span: Span,
+): LlvmValue {
+  const width = g.integerConstant(amountTy, integerBits(intTy) as u64);
+  const fine = llvmBuildICmp(g.builder, IntPredicate.Ult, amount, width, "fine");
+  const what = `\`${written}\` was asked to move the bits of ${integerDescribed(intTy)} by ${integerBits(intTy)} places or more`;
+  guard(g, prog, fine, Bug.ShiftTooFar, span, what);
+  const resized = resizeInteger(g, amount, amountTy, intTy);
+  if (op === BinaryOp.ShiftLeft) {
+    return llvmBuildShl(g.builder, left, resized, "shifted");
+  }
+  if (integerIsSigned(intTy)) {
+    return llvmBuildAShr(g.builder, left, resized, "shifted");
+  }
+  return llvmBuildLShr(g.builder, left, resized, "shifted");
+}
+
+function overflowMessage(op: string, intTy: Integer): string {
+  return `\`${op}\` gave a number that does not fit in ${integerDescribed(intTy)}`;
+}
+
+export function checked(
+  mut g: CodegenState,
+  prog: Program,
+  instruction: string,
+  op: string,
+  intTy: Integer,
+  left: LlvmValue,
+  right: LlvmValue,
+  span: Span,
+): LlvmValue {
+  if (g.optimize) {
+    if (instruction === "add") {
+      return llvmBuildAdd(g.builder, left, right, "added");
+    }
+    if (instruction === "sub") {
+      return llvmBuildSub(g.builder, left, right, "subtracted");
+    }
+    return llvmBuildMul(g.builder, left, right, "multiplied");
+  }
+  const sign = integerIsSigned(intTy) ? "s" : "u";
+  const name = `llvm.${sign}${instruction}.with.overflow`;
+  const intrinsicId = llvmLookupIntrinsicId(name);
+  const ty = g.integerType(intTy);
+  const fnVal = llvmGetIntrinsicDeclaration(g.module, intrinsicId, [ty]);
+  const both = g.call(fnVal, [left, right], "checked");
+  const result = llvmBuildExtractValue(g.builder, both, 0, "result");
+  const overflowed = llvmBuildExtractValue(g.builder, both, 1, "overflowed");
+  const fine = llvmBuildNot(g.builder, overflowed, "fine");
+  guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage(op, intTy));
+  return result;
+}
+
+export function integerMath(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  builtin: Builtin,
+  name: Name,
+  args: Argument[],
+): LlvmValue {
+  const arg0Ty = prog.types.usedAs(args[0].value);
+  const intTy = integerFromId(arg0Ty.id);
+  const left = eng.value(g, prog, args[0].value);
+  const right = eng.value(g, prog, args[1].value);
+  const sign = integerIsSigned(intTy) ? "s" : "u";
+  const llvmTy = g.integerType(intTy);
+  const op = prog.tree.text(name.symbol);
+  if (builtin === Builtin.Wrap) {
+    if (op === "add") {
+      return llvmBuildAdd(g.builder, left, right, "wrapped");
+    }
+    if (op === "sub") {
+      return llvmBuildSub(g.builder, left, right, "wrapped");
+    }
+    return llvmBuildMul(g.builder, left, right, "wrapped");
+  }
+  if (builtin === Builtin.Clamp) {
+    const intrinsicName = `llvm.${sign}${op}.sat`;
+    const intrinsicId = llvmLookupIntrinsicId(intrinsicName);
+    const fnVal = llvmGetIntrinsicDeclaration(g.module, intrinsicId, [llvmTy]);
+    return g.call(fnVal, [left, right], "clamped");
+  }
+  const intrinsicName = `llvm.${sign}${op}.with.overflow`;
+  const intrinsicId = llvmLookupIntrinsicId(intrinsicName);
+  const fnVal = llvmGetIntrinsicDeclaration(g.module, intrinsicId, [llvmTy]);
+  const both = g.call(fnVal, [left, right], "safe");
+  const val = llvmBuildExtractValue(g.builder, both, 0, "result");
+  const overflowed = llvmBuildExtractValue(g.builder, both, 1, "overflowed");
+  const resultTy = prog.types.of(id);
+  const some = eng.someValue(g, prog, val, resultTy.clone());
+  const nullVal = eng.nullValue(g, prog, resultTy);
+  return llvmBuildSelect(g.builder, overflowed, nullVal, some, "safe_opt");
+}
+
+function guardDivisor(
+  mut g: CodegenState,
+  prog: Program,
+  op: string,
+  right: LlvmValue,
+  span: Span,
+): void {
+  const zero = llvmConstNull(llvmTypeOf(right));
+  const fine = llvmBuildICmp(g.builder, IntPredicate.Ne, right, zero, "not_zero");
+  const what = `\`${op}\` was given zero to divide by`;
+  guard(g, prog, fine, Bug.DivisionByZero, span, what);
+}
+
+function integerRemainder(
+  mut g: CodegenState,
+  prog: Program,
+  written: string,
+  intTy: Integer,
+  left: LlvmValue,
+  right: LlvmValue,
+  span: Span,
+): LlvmValue {
+  guardDivisor(g, prog, written, right, span);
+  if (!integerIsSigned(intTy)) {
+    return llvmBuildURem(g.builder, left, right, "remainder");
+  }
+  // Signed MIN % -1 traps on x86, though its mathematical remainder is 0.
+  const ty = g.integerType(intTy);
+  const minusOne = g.integerConstant(intTy, 0xffff_ffff_ffff_ffff);
+  const byMinusOne = llvmBuildICmp(g.builder, IntPredicate.Eq, right, minusOne, "by_minus_one");
+  const divisor = llvmBuildSelect(g.builder, byMinusOne, llvmConstInt(ty, 1, false), right, "divisor");
+  const rem = llvmBuildSRem(g.builder, left, divisor, "remainder");
+  return llvmBuildSelect(g.builder, byMinusOne, llvmConstNull(ty), rem, "result");
+}
+
+export function divide(
+  mut g: CodegenState,
+  prog: Program,
+  intTy: Integer,
+  left: LlvmValue,
+  right: LlvmValue,
+  span: Span,
+): LlvmValue {
+  guardDivisor(g, prog, "div", right, span.clone());
+  if (!integerIsSigned(intTy)) {
+    return llvmBuildUDiv(g.builder, left, right, "quotient");
+  }
+  const lowest = g.integerConstant(intTy, integerMinBits(intTy));
+  const minusOne = g.integerConstant(intTy, 0xffff_ffff_ffff_ffff);
+  const notLowest = llvmBuildICmp(g.builder, IntPredicate.Ne, left, lowest, "not_lowest");
+  const notByMinusOne = llvmBuildICmp(g.builder, IntPredicate.Ne, right, minusOne, "not_by_minus_one");
+  const fine = llvmBuildOr(g.builder, notLowest, notByMinusOne, "fine");
+  guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage("div", intTy));
+  return llvmBuildSDiv(g.builder, left, right, "quotient");
+}
+
+function integerPower(
+  mut g: CodegenState,
+  prog: Program,
+  written: string,
+  intTy: Integer,
+  left: LlvmValue,
+  right: LlvmValue,
+  span: Span,
+): LlvmValue {
+  const widest = integerIsSigned(intTy) ? Integer.I64 : Integer.U64;
+  const wideLeft = resizeInteger(g, left, intTy, widest);
+  const wideRight = resizeInteger(g, right, intTy, widest);
+  const bits = llvmConstInt(llvmInt32Type(g.context), integerBits(intTy) as u64, false);
+  const signedVal = llvmConstInt(llvmInt8Type(g.context), integerIsSigned(intTy) ? 1 : 0, false);
+  const result = g.room(prog.types, tyInteger(widest));
+  const fits = g.call(
+    g.runtime.integerPower,
+    [wideLeft, wideRight, bits, signedVal, result],
+    "fits",
+  );
+  const fine = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    fits,
+    llvmConstNull(llvmTypeOf(fits)),
+    "fine",
+  );
+  guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage(written, intTy));
+  const power = llvmBuildLoad2(g.builder, g.integerType(widest), result, "power");
+  return resizeInteger(g, power, widest, intTy);
+}
+
+export function conversionCalled(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  args: Argument[],
+): LlvmValue {
+  return textOf(g, prog, eng, args[0].value);
+}
+
+export function parseCalled(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  args: Argument[],
+): LlvmValue {
+  const optional = prog.types.of(id);
+  const target = prog.types.optionals.inner(optional.id);
+  const span = prog.tree.exprSpan(id);
+  const text = eng.value(g, prog, args[0].value);
+  const parts = stringParts(g, prog, text);
+  const byteTy = llvmInt8Type(g.context);
+  let code = Pointer.null<u8>();
+  let read = Pointer.null<u8>();
+  if (target.kind === TypeKind.Integer) {
+    const intTy = integerFromId(target.id);
+    const base = args.length > 1
+      ? eng.value(g, prog, args[1].value)
+      : llvmConstReal(llvmDoubleType(g.context), 10.0);
+    const widest = llvmInt64Type(g.context);
+    const place = g.roomOf(widest);
+    llvmBuildStore(g.builder, llvmConstNull(widest), place);
+    const bits = llvmConstInt(llvmInt32Type(g.context), integerBits(intTy) as u64, false);
+    const isSigned = llvmConstInt(byteTy, integerIsSigned(intTy) ? 1 : 0, false);
+    code = parseCode(g, g.runtime.integerParse, [
+      parts.bytes,
+      parts.length,
+      base,
+      bits,
+      isSigned,
+      place,
+    ]);
+    // The runtime answers 2 for a base it cannot read in.
+    const fine = llvmBuildICmp(
+      g.builder,
+      IntPredicate.Ne,
+      code,
+      llvmConstInt(byteTy, 2, false),
+      "fine",
+    );
+    guard(
+      g,
+      prog,
+      fine,
+      Bug.InvalidBase,
+      span,
+      "`parse` was given a base that is no whole number from 2 to 36",
+    );
+    const wideRead = llvmBuildLoad2(g.builder, widest, place, "read");
+    const narrow = g.integerType(intTy);
+    read = llvmBuildTruncOrBitCast(g.builder, wideRead, narrow, "read");
+  } else {
+    const parseFn = target.kind === TypeKind.F32 ? g.runtime.f32Parse : g.runtime.numberParse;
+    const llvmTy = g.llvmType(prog.types, target.clone());
+    const place = g.room(prog.types, target);
+    llvmBuildStore(g.builder, llvmConstNull(llvmTy), place);
+    code = parseCode(g, parseFn, [parts.bytes, parts.length, place]);
+    read = llvmBuildLoad2(g.builder, llvmTy, place, "read");
+  }
+  release(g, prog, eng, text, tyString());
+  const isRead = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    code,
+    llvmConstInt(byteTy, 1, false),
+    "is_read",
+  );
+  const some = eng.someValue(g, prog, read, optional.clone());
+  return llvmBuildSelect(g.builder, isRead, some, eng.nullValue(g, prog, optional), "parsed");
+}
+
+function parseCode(mut g: CodegenState, fnVal: LlvmValue, args: LlvmValue[]): LlvmValue {
+  return g.call(fnVal, args, "code");
+}
+
+function textOf(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+): LlvmValue {
+  const ty = prog.types.usedAs(id);
+  const val = eng.value(g, prog, id);
+  if (ty.kind === TypeKind.String) {
+    return val;
+  }
+  const text = newText(g, prog);
+  const textAdd = g.runtime.textAdd.clone();
+  writeValue(g, prog, eng, textAdd, [text], val, ty);
+  return finishText(g, prog, text);
+}
+
+export function runtimeCalled(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  fnId: FunctionId,
+  args: Argument[],
+): CallValueResult {
+  const ptrTy = g.ptrType();
+  const byteTy = llvmInt8Type(g.context);
+  const held: HeldValue[] = [];
+  const passed: LlvmValue[] = [];
+  const taken: LlvmType[] = [];
+  const soFar = eng.heldSoFar(g);
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    const ty = prog.types.usedAs(args[i].value);
+    const val = eng.value(g, prog, args[i].value);
+    eng.holdValue(g, val, ty.clone());
+    held.push({ val, ty: ty.clone() });
+    if (ty.kind === TypeKind.String) {
+      const parts = stringParts(g, prog, val);
+      passed.push(parts.bytes);
+      passed.push(parts.length);
+      taken.push(ptrTy);
+      taken.push(g.sizeType);
+    } else if (ty.kind === TypeKind.Boolean) {
+      const ext = llvmBuildZExt(g.builder, val, byteTy, "byte");
+      passed.push(ext);
+      taken.push(byteTy);
+    } else {
+      passed.push(val);
+      taken.push(g.llvmType(prog.types, ty));
+    }
+  }
+  eng.usedHeld(g, soFar);
+  const result = prog.types.of(id);
+  const givesString = result.kind === TypeKind.String || result.kind === TypeKind.Optional;
+  let place = Pointer.null<u8>();
+  if (givesString) {
+    place = g.room(prog.types, result.clone());
+    passed.push(place);
+    taken.push(ptrTy);
+  }
+  let retTy = llvmVoidType(g.context);
+  let hasBasicReturn = false;
+  if (result.kind === TypeKind.Number) {
+    retTy = llvmDoubleType(g.context);
+    hasBasicReturn = true;
+  } else if (result.kind === TypeKind.F32) {
+    retTy = llvmFloatType(g.context);
+    hasBasicReturn = true;
+  } else if (result.kind === TypeKind.Integer) {
+    retTy = g.integerType(integerFromId(result.id));
+    hasBasicReturn = true;
+  } else if (result.kind === TypeKind.Boolean) {
+    retTy = byteTy;
+    hasBasicReturn = true;
+  } else if (result.kind === TypeKind.Array || result.kind === TypeKind.Promise) {
+    retTy = ptrTy;
+    hasBasicReturn = true;
+  }
+  const fnTy = llvmFunctionType(retTy, taken, false);
+  const fnNode = prog.tree.fnNode(fnId);
+  const name = prog.tree.text(fnNode.name.symbol);
+  let declared = llvmGetNamedFunction(g.module, name);
+  if (declared.isNull()) {
+    declared = llvmAddFunction(g.module, name, fnTy);
+  }
+  const callVal = g.call(declared, passed, "");
+  for (let i: usize = 0; i < (held.length as usize); i += 1) {
+    release(g, prog, eng, held[i].val, held[i].ty.clone());
+  }
+  if (givesString) {
+    const llvmTy = g.llvmType(prog.types, result);
+    return { hasValue: true, value: llvmBuildLoad2(g.builder, llvmTy, place, "given") };
+  }
+  if (result.kind === TypeKind.Boolean) {
+    const answer = llvmBuildICmp(
+      g.builder,
+      IntPredicate.Ne,
+      callVal,
+      llvmConstNull(byteTy),
+      "answer",
+    );
+    return { hasValue: true, value: answer };
+  }
+  if (hasBasicReturn) {
+    return { hasValue: true, value: callVal };
+  }
+  return { hasValue: false, value: Pointer.null<u8>() };
+}
+
+export function numberAsked(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  name: Name,
+  args: Argument[],
+): LlvmValue {
+  const val = eng.value(g, prog, args[0].value);
+  const numTy = llvmDoubleType(g.context);
+  const text = prog.tree.text(name.symbol);
+  if (text === "isNaN") {
+    return llvmBuildFCmp(g.builder, RealPredicate.Uno, val, val, "is_nan");
+  }
+  if (text === "isFinite") {
+    const below = llvmBuildFCmp(
+      g.builder,
+      RealPredicate.Olt,
+      val,
+      llvmConstReal(numTy, Number.POSITIVE_INFINITY),
+      "below",
+    );
+    const above = llvmBuildFCmp(
+      g.builder,
+      RealPredicate.Ogt,
+      val,
+      llvmConstReal(numTy, Number.NEGATIVE_INFINITY),
+      "above",
+    );
+    return llvmBuildAnd(g.builder, below, above, "is_finite");
+  }
+  const answer = g.call(g.runtime.numberIsInteger, [val], "answer");
+  return llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    answer,
+    llvmConstNull(llvmInt8Type(g.context)),
+    "is_integer",
+  );
+}
+
+export function textMethod(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): LlvmValue {
+  const ty = prog.types.usedAs(object);
+  const val = eng.value(g, prog, object);
+  return textMethodOn(g, prog, eng, id, val, ty, name, args);
+}
+
+export function textMethodOn(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  val: LlvmValue,
+  ty: Ty,
+  name: Name,
+  args: Argument[],
+): LlvmValue {
+  if (args.length === 0) {
+    if (ty.kind === TypeKind.String) {
+      return val;
+    }
+    const text = newText(g, prog);
+    const textAdd = g.runtime.textAdd.clone();
+    writeValue(g, prog, eng, textAdd, [text], val, ty);
+    return finishText(g, prog, text);
+  }
+  const span = prog.tree.exprSpan(id);
+  const numTy = llvmDoubleType(g.context);
+  const digits = eng.value(g, prog, args[0].value);
+  const validCount = isCount(g, digits);
+  const notAbove = llvmBuildFCmp(
+    g.builder,
+    RealPredicate.Ole,
+    digits,
+    llvmConstReal(numTy, 100.0),
+    "not_above",
+  );
+  const fine = llvmBuildAnd(g.builder, validCount, notAbove, "fine");
+  const method = prog.tree.text(name.symbol);
+  const what = `\`${method}\` was given a count of digits that is not a whole number from 0 to 100`;
+  guard(g, prog, fine, Bug.InvalidCount, span, what);
+  const result = g.room(prog.types, tyString());
+  g.call(g.runtime.numberFixed, [val, digits, result], "");
+  return llvmBuildLoad2(g.builder, g.stringType, result, "fixed");
+}
+
+export function stringLiteral(
+  mut g: CodegenState,
+  prog: Program,
+  literal: string,
+): LlvmValue {
+  const decoded = decodeStringLiteral(literal);
+  const text = decoded.ok ? decoded.value : "";
+  return stringConstant(g, text);
+}
+
+export function stringConstant(g: CodegenState, text: string): LlvmValue {
+  const length = llvmConstInt(g.sizeType, text.byteLength as u64, false);
+  // A count of zero marks a static string that the runtime never frees.
+  const count = llvmConstNull(g.sizeType);
+  const bytes = llvmConstString(g.context, text, true);
+  const counted = llvmConstStruct(g.context, [count, length, bytes], false);
+  const countedTy = llvmTypeOf(counted);
+  const global = llvmAddGlobal(g.module, countedTy, "string");
+  llvmSetInitializer(global, counted);
+  llvmSetGlobalConstant(global, true);
+  llvmSetLinkage(global, Linkage.Private);
+  llvmSetUnnamedAddress(global, UnnamedAddr.Global);
+  const i32Ty = llvmInt32Type(g.context);
+  const zero = llvmConstNull(i32Ty);
+  const two = llvmConstInt(i32Ty, 2, false);
+  const start = llvmConstInBoundsGep2(countedTy, global, [zero, two]);
+  return llvmConstNamedStruct(g.stringType, [start, length, start]);
+}
+
+export function stringInSet(g: CodegenState, prog: Program, literal: string): LlvmValue {
+  const decoded = decodeStringLiteral(literal);
+  const text = decoded.ok ? decoded.value : "";
+  const num = prog.types.stringSets.number(text);
+  return llvmConstInt(llvmInt32Type(g.context), (num ?? 0) as u64, false);
+}
+
+export function defineStringOfSet(mut g: CodegenState, prog: Program): void {
+  const strings = prog.types.stringSets.texts;
+  if (strings.length === 0) {
+    return;
+  }
+  const i32Ty = llvmInt32Type(g.context);
+  const fnTy = llvmFunctionType(g.stringType, [i32Ty], false);
+  const fnVal = llvmAddFunction(g.module, "jolt:string_of_set", fnTy);
+  llvmSetLinkage(fnVal, Linkage.Internal);
+  const entry = llvmAppendBasicBlock(g.context, fnVal, "entry");
+  const cases: SwitchCase[] = [];
+  for (let i: usize = 0; i < (strings.length as usize); i += 1) {
+    const block = llvmAppendBasicBlock(g.context, fnVal, "string");
+    llvmPositionAtEnd(g.builder, block);
+    const strVal = stringConstant(g, strings[i]);
+    llvmBuildRet(g.builder, strVal);
+    cases.push({ value: llvmConstInt(i32Ty, i as u64, false), block });
+  }
+  const unknown = llvmAppendBasicBlock(g.context, fnVal, "unknown");
+  llvmPositionAtEnd(g.builder, unknown);
+  llvmBuildUnreachable(g.builder);
+
+  llvmPositionAtEnd(g.builder, entry);
+  const val = llvmGetParam(fnVal, 0);
+  const sw = llvmBuildSwitch(g.builder, val, unknown, cases.length as u32);
+  for (let i: usize = 0; i < (cases.length as usize); i += 1) {
+    llvmAddCase(sw, cases[i].value, cases[i].block);
+  }
+  g.hasStringOfSet = true;
+  g.stringOfSet = fnVal;
+}
+
+export function stringOfSet(
+  mut g: CodegenState,
+  prog: Program,
+  setVal: LlvmValue,
+): LlvmValue {
+  return g.call(g.stringOfSet, [setVal], "text");
+}
+
+export function stringLength(
+  mut g: CodegenState,
+  prog: Program,
+  strVal: LlvmValue,
+): LlvmValue {
+  const heapLen = llvmBuildExtractValue(g.builder, strVal, 1, "length");
+  if (isConstValue(strVal)) {
+    return heapLen;
+  }
+  const buf = llvmBuildExtractValue(g.builder, strVal, 2, "buffer");
+  const bufInt = llvmBuildPtrToInt(g.builder, buf, g.sizeType, "buf_int");
+  const isSso = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Slt,
+    bufInt,
+    llvmConstNull(g.sizeType),
+    "is_sso",
+  );
+  const shiftAmt = llvmConstInt(g.sizeType, (llvmGetIntTypeWidth(g.sizeType) - 8) as u64, false);
+  const tag = llvmBuildLShr(g.builder, bufInt, shiftAmt, "tag");
+  const ssoLen = llvmBuildAnd(g.builder, tag, llvmConstInt(g.sizeType, 0x7f, false), "sso_len");
+  return llvmBuildSelect(g.builder, isSso, ssoLen, heapLen, "str_len");
+}
+
+export function stringParts(
+  mut g: CodegenState,
+  prog: Program,
+  strVal: LlvmValue,
+): StringParts {
+  const heapStart = llvmBuildExtractValue(g.builder, strVal, 0, "start");
+  const heapLen = llvmBuildExtractValue(g.builder, strVal, 1, "length");
+  if (isConstValue(strVal)) {
+    return { bytes: heapStart, length: heapLen };
+  }
+  const buf = llvmBuildExtractValue(g.builder, strVal, 2, "buffer");
+  const bufInt = llvmBuildPtrToInt(g.builder, buf, g.sizeType, "buf_int");
+  const isSso = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Slt,
+    bufInt,
+    llvmConstNull(g.sizeType),
+    "is_sso",
+  );
+  const shiftAmt = llvmConstInt(g.sizeType, (llvmGetIntTypeWidth(g.sizeType) - 8) as u64, false);
+  const tag = llvmBuildLShr(g.builder, bufInt, shiftAmt, "tag");
+  const ssoLen = llvmBuildAnd(g.builder, tag, llvmConstInt(g.sizeType, 0x7f, false), "sso_len");
+  const slot = g.room(prog.types, tyString());
+  const store = llvmBuildStore(g.builder, strVal, slot);
+  g.tagData(store);
+  const start = llvmBuildSelect(g.builder, isSso, slot, heapStart, "str_start");
+  const length = llvmBuildSelect(g.builder, isSso, ssoLen, heapLen, "str_len");
+  return { bytes: start, length };
+}
+
+export function stringBuffer(
+  mut g: CodegenState,
+  prog: Program,
+  strVal: LlvmValue,
+): LlvmValue {
+  return llvmBuildExtractValue(g.builder, strVal, 2, "buffer");
+}
+
+export function stringOwned(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  strVal: LlvmValue,
+): LlvmValue {
+  const parts = stringParts(g, prog, strVal);
+  const buffer = stringBuffer(g, prog, strVal);
+  const owned = stringGiven(g, prog, g.runtime.stringMethods.own, [
+    parts.bytes,
+    parts.length,
+    buffer,
+  ]);
+  release(g, prog, eng, strVal, tyString());
+  return owned;
+}
+
+export function ordered(
+  mut g: CodegenState,
+  prog: Program,
+  op: BinaryOp,
+  left: LlvmValue,
+  right: LlvmValue,
+): LlvmValue {
+  const leftParts = stringParts(g, prog, left);
+  const rightParts = stringParts(g, prog, right);
+  const order = g.call(
+    g.runtime.stringCompare,
+    [leftParts.bytes, leftParts.length, rightParts.bytes, rightParts.length],
+    "order",
+  );
+  let pred = IntPredicate.Slt;
+  if (op === BinaryOp.Greater) {
+    pred = IntPredicate.Sgt;
+  } else if (op === BinaryOp.LessEqual) {
+    pred = IntPredicate.Sle;
+  } else if (op === BinaryOp.GreaterEqual) {
+    pred = IntPredicate.Sge;
+  }
+  return llvmBuildICmp(
+    g.builder,
+    pred,
+    order,
+    llvmConstNull(llvmInt32Type(g.context)),
+    "ordered",
+  );
+}
+
+export function joined(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+): LlvmValue {
+  const text = newText(g, prog);
+  const soFar = eng.heldSoFar(g);
+  eng.holdText(g, text);
+  addToText(g, prog, eng, text, id);
+  eng.usedHeld(g, soFar);
+  return finishText(g, prog, text);
+}
+
+export function joinedOnto(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  old: LlvmValue,
+  valueExpr: ExprId,
+): LlvmValue {
+  const text = newText(g, prog);
+  const textAdd = g.runtime.textAdd.clone();
+  writeValue(g, prog, eng, textAdd, [text], old, tyString());
+  const soFar = eng.heldSoFar(g);
+  eng.holdText(g, text);
+  addToText(g, prog, eng, text, valueExpr);
+  eng.usedHeld(g, soFar);
+  return finishText(g, prog, text);
+}
+
+export function borrowedString(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  requireConst: boolean,
+): BorrowedString {
+  if (
+    prog.tree.expr(id).kind === ExprKind.Name &&
+    prog.types.of(id).kind === TypeKind.String &&
+    prog.types.usedAs(id).kind === TypeKind.String
+  ) {
+    const def = prog.names.definition(id);
+    if (def !== null && def.kind === DefKind.Variable) {
+      const place = g.variables.get(def.id);
+      if (
+        place !== null &&
+        prog.types.variable(def.id).kind === TypeKind.String &&
+        (!requireConst || prog.names.variable(def.id).isConst)
+      ) {
+        const val = llvmBuildLoad2(g.builder, g.stringType, place, "borrowed");
+        return { value: val, owned: false };
+      }
+    }
+  }
+  return { value: eng.value(g, prog, id), owned: true };
+}
+
+export function stringEqualInline(
+  mut g: CodegenState,
+  prog: Program,
+  left: LlvmValue,
+  right: LlvmValue,
+): LlvmValue {
+  const leftParts = stringParts(g, prog, left);
+  const rightParts = stringParts(g, prog, right);
+  const boolTy = llvmInt1Type(g.context);
+  const fn = g.currentFunction();
+  const entry = llvmGetInsertBlock(g.builder);
+  const sameLen = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    leftParts.length,
+    rightParts.length,
+    "same_len",
+  );
+  const checkQuick = llvmAppendBasicBlock(g.context, fn, "str.eq.quick");
+  const cmpBytes = llvmAppendBasicBlock(g.context, fn, "str.eq.bytes");
+  const done = llvmAppendBasicBlock(g.context, fn, "str.eq.done");
+  llvmBuildCondBr(g.builder, sameLen, checkQuick, done);
+
+  llvmPositionAtEnd(g.builder, checkQuick);
+  const isEmpty = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    leftParts.length,
+    llvmConstNull(g.sizeType),
+    "empty",
+  );
+  const samePtr = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    leftParts.bytes,
+    rightParts.bytes,
+    "same_ptr",
+  );
+  const quickEq = llvmBuildOr(g.builder, isEmpty, samePtr, "quick_eq");
+  llvmBuildCondBr(g.builder, quickEq, done, cmpBytes);
+
+  llvmPositionAtEnd(g.builder, cmpBytes);
+  const cmp = g.call(
+    g.memcmp,
+    [leftParts.bytes, rightParts.bytes, leftParts.length],
+    "cmp",
+  );
+  const bytesEq = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    cmp,
+    llvmConstNull(llvmInt32Type(g.context)),
+    "bytes_eq",
+  );
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, done);
+  const phi = llvmBuildPhi(g.builder, boolTy, "str_eq");
+  const no = llvmConstNull(boolTy);
+  const yes = llvmConstAllOnes(boolTy);
+  llvmAddIncoming(phi, [no, yes, bytesEq], [entry, checkQuick, cmpBytes]);
+  return phi;
+}
+
+export function stringMember(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  object: ExprId,
+  name: Name,
+): LlvmValue {
+  const b = borrowedString(g, prog, eng, object, false);
+  const result = stringMemberOf(g, prog, b.value, name);
+  if (b.owned) {
+    release(g, prog, eng, b.value, tyString());
+  }
+  return result;
+}
+
+export function stringMemberOf(
+  mut g: CodegenState,
+  prog: Program,
+  strVal: LlvmValue,
+  name: Name,
+): LlvmValue {
+  const length = stringLength(g, prog, strVal);
+  const text = prog.tree.text(name.symbol);
+  if (text === "start") {
+    return llvmConstNull(g.sizeType);
+  }
+  if (text === "end") {
+    return length;
+  }
+  return llvmBuildUIToFP(g.builder, length, llvmDoubleType(g.context), "length");
+}
+
+function checkedPosition(
+  mut g: CodegenState,
+  prog: Program,
+  start: LlvmValue,
+  length: LlvmValue,
+  at: LlvmValue,
+  method: string,
+  span: Span,
+): void {
+  const answer = g.call(g.runtime.stringMethods.isPosition, [start, length, at], "is_position");
+  const fine = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    answer,
+    llvmConstNull(llvmInt8Type(g.context)),
+    "fine",
+  );
+  const what = `\`${method}\` was given a position that is not one of this string`;
+  guard(g, prog, fine, Bug.InvalidPosition, span, what);
+}
+
+function positionGiven(mut g: CodegenState, fnVal: LlvmValue, args: LlvmValue[]): LlvmValue {
+  return g.call(fnVal, args, "position");
+}
+
+export function stringMethod(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): LlvmValue {
+  const b = borrowedString(g, prog, eng, object, args.length > 0);
+  return stringMethodWithOwnership(g, prog, eng, id, b.value, b.owned, name, args);
+}
+
+export function stringMethodOn(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  strVal: LlvmValue,
+  name: Name,
+  args: Argument[],
+): LlvmValue {
+  return stringMethodWithOwnership(g, prog, eng, id, strVal, true, name, args);
+}
+
+function stringMethodWithOwnership(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  strVal: LlvmValue,
+  ownedReceiver: boolean,
+  name: Name,
+  args: Argument[],
+): LlvmValue {
+  const span = prog.tree.exprSpan(id);
+  const soFar = eng.heldSoFar(g);
+  if (ownedReceiver) {
+    eng.holdValue(g, strVal, tyString());
+  }
+  const given: LlvmValue[] = [];
+  const ownedArgs: boolean[] = [];
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    const argTy = prog.types.usedAs(args[i].value);
+    let val = Pointer.null<u8>();
+    let owned = true;
+    if (argTy.kind === TypeKind.String) {
+      const b = borrowedString(g, prog, eng, args[i].value, true);
+      val = b.value;
+      owned = b.owned;
+    } else {
+      val = eng.value(g, prog, args[i].value);
+      owned = true;
+    }
+    if (owned) {
+      eng.holdValue(g, val, argTy);
+    }
+    given.push(val);
+    ownedArgs.push(owned);
+  }
+  eng.usedHeld(g, soFar);
+  const parts = stringParts(g, prog, strVal);
+  const start = parts.bytes;
+  const length = parts.length;
+  const buffer = stringBuffer(g, prog, strVal);
+  const byteTy = llvmInt8Type(g.context);
+  const sm = g.runtime.stringMethods.clone();
+  const method = prog.tree.text(name.symbol);
+
+  let result = Pointer.null<u8>();
+  if (method === "includes" || method === "startsWith" || method === "endsWith") {
+    const asked = method === "includes"
+      ? sm.includes
+      : (method === "startsWith" ? sm.startsWith : sm.endsWith);
+    const searched = stringParts(g, prog, given[0]);
+    const ans = g.call(asked, [start, length, searched.bytes, searched.length], "answer");
+    result = llvmBuildICmp(g.builder, IntPredicate.Ne, ans, llvmConstNull(byteTy), "answer");
+  } else if (method === "trim") {
+    result = stringGiven(g, prog, sm.trim, [start, length, buffer, llvmConstInt(byteTy, 0, false)]);
+  } else if (method === "trimStart") {
+    result = stringGiven(g, prog, sm.trim, [start, length, buffer, llvmConstInt(byteTy, 1, false)]);
+  } else if (method === "trimEnd") {
+    result = stringGiven(g, prog, sm.trim, [start, length, buffer, llvmConstInt(byteTy, 2, false)]);
+  } else if (method === "toLowerCase") {
+    result = stringGiven(g, prog, sm.cased, [start, length, llvmConstInt(byteTy, 0, false)]);
+  } else if (method === "toUpperCase") {
+    result = stringGiven(g, prog, sm.cased, [start, length, llvmConstInt(byteTy, 1, false)]);
+  } else if (method === "repeat") {
+    countGiven(g, prog, given[0], method, "count", span);
+    result = stringGiven(g, prog, sm.repeat, [start, length, buffer, given[0]]);
+  } else if (method === "first" || method === "last") {
+    countGiven(g, prog, given[0], method, "count", span);
+    const fromEnd = llvmConstInt(byteTy, method === "last" ? 1 : 0, false);
+    result = stringGiven(g, prog, sm.first, [start, length, buffer, given[0], fromEnd]);
+  } else if (method === "padStart" || method === "padEnd") {
+    countGiven(g, prog, given[0], method, "length", span);
+    const fill = given.length > 1 ? given[1] : stringConstant(g, " ");
+    const fillParts = stringParts(g, prog, fill);
+    const atEnd = llvmConstInt(byteTy, method === "padEnd" ? 1 : 0, false);
+    result = stringGiven(g, prog, sm.pad, [
+      start,
+      length,
+      buffer,
+      given[0],
+      fillParts.bytes,
+      fillParts.length,
+      atEnd,
+    ]);
+  } else if (method === "replace" || method === "replaceAll") {
+    const fromParts = stringParts(g, prog, given[0]);
+    const toParts = stringParts(g, prog, given[1]);
+    const every = llvmConstInt(byteTy, method === "replaceAll" ? 1 : 0, false);
+    result = stringGiven(g, prog, sm.replace, [
+      start,
+      length,
+      fromParts.bytes,
+      fromParts.length,
+      toParts.bytes,
+      toParts.length,
+      every,
+    ]);
+  } else if (method === "split") {
+    let ty = prog.types.of(id);
+    if (ty.kind === TypeKind.Optional) {
+      ty = prog.types.optionals.inner(ty.id);
+    }
+    const ptrTy = g.ptrType();
+    const made = g.roomOf(ptrTy);
+    llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), made);
+    piecesInto(g, prog, eng, made, ty, strVal, given[0]);
+    result = llvmBuildLoad2(g.builder, ptrTy, made, "pieces");
+  } else if (method === "indexOf" || method === "lastIndexOf") {
+    const searched = stringParts(g, prog, given[0]);
+    let found = Pointer.null<u8>();
+    if (method === "lastIndexOf") {
+      found = positionGiven(g, sm.lastIndexOf, [start, length, searched.bytes, searched.length]);
+    } else {
+      let fromPos = llvmConstNull(g.sizeType);
+      if (given.length > 1) {
+        checkedPosition(g, prog, start, length, given[1], method, span);
+        fromPos = given[1];
+      }
+      found = positionGiven(g, sm.indexOf, [
+        start,
+        length,
+        searched.bytes,
+        searched.length,
+        fromPos,
+      ]);
+    }
+    // The runtime returns usize::MAX when nothing is found.
+    const optional = prog.types.of(id);
+    const none = llvmConstAllOnes(g.sizeType);
+    const isFound = llvmBuildICmp(g.builder, IntPredicate.Ne, found, none, "is_found");
+    const some = eng.someValue(g, prog, found, optional.clone());
+    result = llvmBuildSelect(g.builder, isFound, some, eng.nullValue(g, prog, optional), "found");
+  } else if (method === "slice") {
+    checkedPosition(g, prog, start, length, given[0], method, span.clone());
+    let toPos = length;
+    if (given.length > 1) {
+      checkedPosition(g, prog, start, length, given[1], method, span);
+      toPos = given[1];
+    }
+    result = stringGiven(g, prog, sm.slice, [start, length, buffer, given[0], toPos]);
+  } else if (method === "charAt") {
+    checkedPosition(g, prog, start, length, given[0], method, span);
+    result = stringGiven(g, prog, sm.charAt, [start, length, buffer, given[0]]);
+  } else if (method === "next" || method === "prev") {
+    checkedPosition(g, prog, start, length, given[0], method, span);
+    const back = llvmConstInt(byteTy, method === "prev" ? 1 : 0, false);
+    result = positionGiven(g, sm.step, [start, length, given[0], back]);
+  }
+
+  if (ownedReceiver) {
+    release(g, prog, eng, strVal, tyString());
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (ownedArgs[i]) {
+      release(g, prog, eng, given[i], prog.types.usedAs(args[i].value));
+    }
+  }
+  return result;
+}
+
+export function isCount(mut g: CodegenState, numVal: LlvmValue): LlvmValue {
+  const numTy = llvmDoubleType(g.context);
+  const zero = llvmConstNull(numTy);
+  const infinity = llvmConstReal(numTy, Number.POSITIVE_INFINITY);
+  const whole = mathInstruction(g, "llvm.trunc", [numVal]);
+  let fine = llvmConstAllOnes(llvmInt1Type(g.context));
+  const notBelow = llvmBuildFCmp(g.builder, RealPredicate.Oge, numVal, zero, "not_below");
+  fine = llvmBuildAnd(g.builder, fine, notBelow, "is_count");
+  const ends = llvmBuildFCmp(g.builder, RealPredicate.Olt, numVal, infinity, "ends");
+  fine = llvmBuildAnd(g.builder, fine, ends, "is_count");
+  const isWhole = llvmBuildFCmp(g.builder, RealPredicate.Oeq, numVal, whole, "is_whole");
+  return llvmBuildAnd(g.builder, fine, isWhole, "is_count");
+}
+
+function countGiven(
+  mut g: CodegenState,
+  prog: Program,
+  numVal: LlvmValue,
+  method: string,
+  named: string,
+  span: Span,
+): void {
+  const fine = isCount(g, numVal);
+  const what = `\`${method}\` was given a ${named} that is not a whole number from zero up`;
+  guard(g, prog, fine, Bug.InvalidCount, span, what);
+}
+
+function stringGiven(
+  mut g: CodegenState,
+  prog: Program,
+  fnVal: LlvmValue,
+  args: LlvmValue[],
+): LlvmValue {
+  const result = g.room(prog.types, tyString());
+  const callArgs = args.clone();
+  callArgs.push(result);
+  g.call(fnVal, callArgs, "");
+  return llvmBuildLoad2(g.builder, g.stringType, result, "given");
+}
+
+function makePieces(
+  mut g: CodegenState,
+  prog: Program,
+  strVal: LlvmValue,
+  separator: LlvmValue,
+): Pieces {
+  const strParts = stringParts(g, prog, strVal);
+  const buffer = stringBuffer(g, prog, strVal);
+  const sepParts = stringParts(g, prog, separator);
+  const at = g.roomOf(g.sizeType);
+  llvmBuildStore(g.builder, llvmConstNull(g.sizeType), at);
+  const piece = g.room(prog.types, tyString());
+  return {
+    args: [
+      strParts.bytes,
+      strParts.length,
+      buffer,
+      sepParts.bytes,
+      sepParts.length,
+      at,
+      piece,
+    ],
+    piece,
+  };
+}
+
+function nextPiece(mut g: CodegenState, pieces: Pieces): LlvmValue {
+  const more = g.call(g.runtime.stringMethods.splitNext, pieces.args.clone(), "more");
+  return llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    more,
+    llvmConstNull(llvmInt8Type(g.context)),
+    "more",
+  );
+}
+
+function pushElement(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  ty: Ty,
+  val: LlvmValue,
+): void {
+  const arrayId = ty.id;
+  const elemTy = prog.types.arrays.element(arrayId);
+  const ptrTy = g.ptrType();
+  const headerTy = llvmStructType(g.context, [g.sizeType, g.sizeType, g.sizeType], false);
+  const fn = g.currentFunction();
+  const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
+  const nonNull = expectBool(g, llvmBuildIsNotNull(g.builder, block, "has_block"), true);
+  const check = llvmAppendBasicBlock(g.context, fn, "push.check");
+  const fast = llvmAppendBasicBlock(g.context, fn, "push.fast");
+  const slow = llvmAppendBasicBlock(g.context, fn, "push.slow");
+  const done = llvmAppendBasicBlock(g.context, fn, "push.done");
+  llvmBuildCondBr(g.builder, nonNull, check, slow);
+
+  llvmPositionAtEnd(g.builder, check);
+  const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
+  const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
+  if (isInstructionValue(count)) {
+    g.tagArrayHeader(count);
+  }
+  const unique = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    count,
+    llvmConstInt(g.sizeType, 1, false),
+    "unique",
+  );
+  const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
+  const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
+  if (isInstructionValue(len)) {
+    g.tagArrayHeader(len);
+  }
+  const capPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 2, "cap_ptr");
+  const cap = llvmBuildLoad2(g.builder, g.sizeType, capPtr, "cap");
+  if (isInstructionValue(cap)) {
+    g.tagArrayHeader(cap);
+  }
+  const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");
+  const fastOk = expectBool(g, llvmBuildAnd(g.builder, unique, hasRoom, "fast_ok"), true);
+  llvmBuildCondBr(g.builder, fastOk, fast, slow);
+
+  llvmPositionAtEnd(g.builder, fast);
+  const nextLen = llvmBuildAdd(g.builder, len, llvmConstInt(g.sizeType, 1, false), "next_len");
+  const lenStore = llvmBuildStore(g.builder, nextLen, lenPtr);
+  g.tagArrayHeader(lenStore);
+  const elems = llvmBuildInBoundsGEP2(
+    g.builder,
+    llvmInt8Type(g.context),
+    block,
+    [llvmConstInt(g.sizeType, ARRAY_ELEMENTS_OFFSET, false)],
+    "elements",
+  );
+  const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+  const fastSlot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [len], "slot");
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, slow);
+  const elemSize = eng.elementSize(g, prog, elemTy);
+  const dropped = eng.runOf(g, prog, arrayId, false);
+  const held = eng.runOf(g, prog, arrayId, true);
+  const slowSlot = g.call(g.runtime.arrayGrow, [place, elemSize, dropped, held], "array");
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, done);
+  const at = llvmBuildPhi(g.builder, ptrTy, "at");
+  llvmAddIncoming(at, [fastSlot, slowSlot], [fast, slow]);
+  const store = llvmBuildStore(g.builder, val, at);
+  g.tagData(store);
+}
+
+export function piecesInto(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  made: LlvmValue,
+  ty: Ty,
+  strVal: LlvmValue,
+  separator: LlvmValue,
+): void {
+  const pieces = makePieces(g, prog, strVal, separator);
+  const fn = g.currentFunction();
+  const test = llvmAppendBasicBlock(g.context, fn, "test");
+  const piece = llvmAppendBasicBlock(g.context, fn, "piece");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+  llvmBuildBr(g.builder, test);
+  llvmPositionAtEnd(g.builder, test);
+  const next = nextPiece(g, pieces);
+  llvmBuildCondBr(g.builder, next, piece, end);
+  llvmPositionAtEnd(g.builder, piece);
+  const found = llvmBuildLoad2(g.builder, g.stringType, pieces.piece, "piece");
+  pushElement(g, prog, eng, made, ty, found);
+  llvmBuildBr(g.builder, test);
+  llvmPositionAtEnd(g.builder, end);
+}
+
+export function forOfString(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  pattern: PatternId,
+  iterable: ExprId,
+  body: StmtId,
+): void {
+  const varId = prog.names.binding(pattern);
+  enterScope(g);
+  const strVal = eng.value(g, prog, iterable);
+  const held = g.room(prog.types, tyString());
+  llvmBuildStore(g.builder, strVal, held);
+  own(g, prog, eng, held, tyString());
+  const everyChar = stringConstant(g, "");
+  const pieces = makePieces(g, prog, strVal, everyChar);
+  const fn = g.currentFunction();
+  const test = llvmAppendBasicBlock(g.context, fn, "test");
+  const round = llvmAppendBasicBlock(g.context, fn, "round");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, test);
+  const next = nextPiece(g, pieces);
+  llvmBuildCondBr(g.builder, next, round, end);
+
+  llvmPositionAtEnd(g.builder, round);
+  g.breakables.push({
+    hasNext: true,
+    next: test,
+    end,
+    depth: g.scopes.length as usize,
+  });
+  enterScope(g);
+  if (varId !== null) {
+    g.variables.set(varId, pieces.piece);
+  }
+  own(g, prog, eng, pieces.piece, tyString());
+  eng.stmt(g, prog, body);
+  leaveScope(g, prog, eng);
+  g.breakables.pop();
+  if (!g.ended()) {
+    llvmBuildBr(g.builder, test);
+  }
+
+  llvmPositionAtEnd(g.builder, end);
+  leaveScope(g, prog, eng);
+}
+
+export function newText(mut g: CodegenState, prog: Program): LlvmValue {
+  return g.call(g.runtime.textNew, [], "text");
+}
+
+function addToText(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  text: LlvmValue,
+  id: ExprId,
+): void {
+  const e = prog.tree.expr(id);
+  if (
+    e.kind === ExprKind.Binary &&
+    binaryOpFromU8(e.op) === BinaryOp.Add &&
+    prog.types.of(id).kind === TypeKind.String
+  ) {
+    addToText(g, prog, eng, text, e.a);
+    addToText(g, prog, eng, text, e.b);
+    return;
+  }
+  if (e.kind === ExprKind.Template) {
+    for (let i: u32 = 0; i < e.b; i += 1) {
+      const pieceName = prog.tree.extraNames[(e.a + i) as usize].clone();
+      const decoded = decodeTemplatePiece(prog.tree.text(pieceName.symbol));
+      const piece = decoded.ok ? decoded.value : "";
+      if (piece.byteLength > 0) {
+        const pieceVal = stringConstant(g, piece);
+        const textAdd = g.runtime.textAdd.clone();
+        writeValue(g, prog, eng, textAdd, [text], pieceVal, tyString());
+      }
+      if (i < e.d) {
+        const valExpr = prog.tree.extraIds[(e.c + i) as usize];
+        addToText(g, prog, eng, text, valExpr);
+      }
+    }
+    return;
+  }
+  const ty = prog.types.usedAs(id);
+  if (ty.kind === TypeKind.String) {
+    const b = borrowedString(g, prog, eng, id, false);
+    const textAdd = g.runtime.textAdd.clone();
+    writeValue(g, prog, eng, textAdd, [text], b.value, ty.clone());
+    if (b.owned) {
+      release(g, prog, eng, b.value, ty);
+    }
+    return;
+  }
+  const val = eng.value(g, prog, id);
+  const textAdd = g.runtime.textAdd.clone();
+  writeValue(g, prog, eng, textAdd, [text], val, ty.clone());
+  release(g, prog, eng, val, ty);
+}
+
+export function finishText(
+  mut g: CodegenState,
+  prog: Program,
+  text: LlvmValue,
+): LlvmValue {
+  const result = g.room(prog.types, tyString());
+  g.call(g.runtime.textFinish, [text, result], "");
+  return llvmBuildLoad2(g.builder, g.stringType, result, "joined");
+}
+
+function writeOptional(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  writers: Writers,
+  before: LlvmValue[],
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  const fn = g.currentFunction();
+  const there = llvmAppendBasicBlock(g.context, fn, "there");
+  const absent = llvmAppendBasicBlock(g.context, fn, "absent");
+  const after = llvmAppendBasicBlock(g.context, fn, "after");
+  const present = eng.isPresent(g, prog, val, ty.clone());
+  llvmBuildCondBr(g.builder, present, there, absent);
+
+  llvmPositionAtEnd(g.builder, there);
+  const inside = eng.unwrapped(g, prog, val, ty.clone());
+  writeValue(g, prog, eng, writers, before, inside, prog.types.optionals.inner(ty.id));
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, absent);
+  writeValue(g, prog, eng, writers, before, val, tyNull());
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+}
+
+export function writeValue(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  writers: Writers,
+  before: LlvmValue[],
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  if (ty.kind === TypeKind.StringSet) {
+    const text = stringOfSet(g, prog, val);
+    writeValue(g, prog, eng, writers, before, text, tyString());
+    return;
+  }
+  if (ty.kind === TypeKind.Null) {
+    const nullStr = stringConstant(g, "null");
+    writeValue(g, prog, eng, writers, before, nullStr, tyString());
+    return;
+  }
+  if (ty.kind === TypeKind.Enum) {
+    writeValue(g, prog, eng, writers, before, val, prog.types.enums.keptAs(ty.id));
+    return;
+  }
+  if (ty.kind === TypeKind.Optional) {
+    writeOptional(g, prog, eng, writers, before, val, ty);
+    return;
+  }
+  if (ty.kind === TypeKind.Union) {
+    eng.writeUnion(g, prog, writers, before, val, ty);
+    return;
+  }
+  let writer = writers.number;
+  const callArgs = before.clone();
+  if (ty.kind === TypeKind.Number) {
+    writer = writers.number;
+    callArgs.push(val);
+  } else if (ty.kind === TypeKind.F32) {
+    writer = writers.f32;
+    callArgs.push(val);
+  } else if (ty.kind === TypeKind.Integer) {
+    const widest = llvmInt64Type(g.context);
+    if (integerIsSigned(integerFromId(ty.id))) {
+      writer = writers.integer;
+      callArgs.push(llvmBuildSExt(g.builder, val, widest, "wide"));
+    } else {
+      writer = writers.unsigned;
+      callArgs.push(llvmBuildZExt(g.builder, val, widest, "wide"));
+    }
+  } else if (ty.kind === TypeKind.Boolean) {
+    writer = writers.boolean;
+    callArgs.push(llvmBuildZExt(g.builder, val, llvmInt8Type(g.context), "byte"));
+  } else if (ty.kind === TypeKind.String) {
+    writer = writers.string;
+    const parts = stringParts(g, prog, val);
+    callArgs.push(parts.bytes);
+    callArgs.push(parts.length);
+  } else if (ty.kind === TypeKind.StringPos) {
+    writer = writers.unsigned;
+    callArgs.push(llvmBuildZExt(g.builder, val, llvmInt64Type(g.context), "wide"));
+  } else if (ty.kind === TypeKind.Pointer) {
+    writer = writers.unsigned;
+    callArgs.push(llvmBuildPtrToInt(g.builder, val, llvmInt64Type(g.context), "addr"));
+  } else {
+    return;
+  }
+  g.call(writer, callArgs, "");
+}
+
+export function hashCalled(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  object: ExprId,
+): LlvmValue {
+  const ty = prog.types.usedAs(object);
+  const val = eng.value(g, prog, object);
+  const hash = hashOf(g, prog, eng, val, ty.clone());
+  release(g, prog, eng, val, ty);
+  return hash;
+}
+
+export function sameKeyCalled(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  left: ExprId,
+  right: ExprId,
+): LlvmValue {
+  const ty = prog.types.usedAs(left);
+  const held = eng.value(g, prog, left);
+  const wanted = eng.value(g, prog, right);
+  let same = eng.equal(g, prog, held, wanted, ty.clone());
+  if (ty.kind === TypeKind.Number || ty.kind === TypeKind.F32) {
+    const heldNan = llvmBuildFCmp(g.builder, RealPredicate.Uno, held, held, "is_nan");
+    const wantedNan = llvmBuildFCmp(g.builder, RealPredicate.Uno, wanted, wanted, "is_nan");
+    const both = llvmBuildAnd(g.builder, heldNan, wantedNan, "both");
+    same = llvmBuildOr(g.builder, same, both, "same");
+  }
+  release(g, prog, eng, held, ty.clone());
+  release(g, prog, eng, wanted, ty);
+  return same;
+}
+
+export function hashOf(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  ty: Ty,
+): LlvmValue {
+  const word = llvmInt64Type(g.context);
+  switch (ty.kind) {
+    case TypeKind.Enum:
+      return hashOf(g, prog, eng, val, prog.types.enums.keptAs(ty.id));
+    case TypeKind.Number:
+    case TypeKind.F32: {
+      const number = widen(g, prog, eng, val, ty, tyNumber());
+      return hashed(g, g.runtime.hashNumber, [number]);
+    }
+    case TypeKind.Boolean:
+    case TypeKind.Integer:
+    case TypeKind.StringSet:
+    case TypeKind.StringPos: {
+      const bits = llvmBuildZExtOrBitCast(g.builder, val, word, "bits");
+      return hashed(g, g.runtime.hashInteger, [bits]);
+    }
+    case TypeKind.Pointer: {
+      const bits = llvmBuildPtrToInt(g.builder, val, word, "bits");
+      return hashed(g, g.runtime.hashInteger, [bits]);
+    }
+    case TypeKind.String: {
+      const parts = stringParts(g, prog, val);
+      return hashed(g, g.runtime.hashString, [parts.bytes, parts.length]);
+    }
+    case TypeKind.Object: {
+      let hash = llvmConstNull(word);
+      const fields = prog.types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        const part = llvmBuildExtractValue(g.builder, val, i as u32, "part");
+        const partHash = hashOf(g, prog, eng, part, fields[i].ty.clone());
+        hash = hashed(g, g.runtime.hashBoth, [hash, partHash]);
+      }
+      return hash;
+    }
+    case TypeKind.Optional:
+      return optionalHash(g, prog, eng, val, ty);
+    case TypeKind.Union:
+      return eng.unionHash(g, prog, val, ty);
+    case TypeKind.Null:
+      return llvmConstNull(word);
+    case TypeKind.Array: {
+      const length = eng.arrayLengthVal(g, prog, val);
+      const first = eng.arrayElements(g, prog, val);
+      const code = hashCodeOf(g, prog, eng, ty.id);
+      return hashed(g, code, [first, length]);
+    }
+    case TypeKind.FixedArray: {
+      const acc = g.roomOf(word);
+      llvmBuildStore(g.builder, llvmConstNull(word), acc);
+      const len = prog.types.fixedArrays.length(ty.id);
+      if (len > 0) {
+        const elemTy = prog.types.fixedArrays.element(ty.id);
+        const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+        const place = g.room(prog.types, ty);
+        llvmBuildStore(g.builder, val, place);
+        const counter = g.roomOf(g.sizeType);
+        const count = llvmConstInt(g.sizeType, len as u64, false);
+        llvmBuildStore(g.builder, llvmConstNull(g.sizeType), counter);
+
+        const fn = g.currentFunction();
+        const header = llvmAppendBasicBlock(g.context, fn, "feach.head");
+        const body = llvmAppendBasicBlock(g.context, fn, "feach.body");
+        const done = llvmAppendBasicBlock(g.context, fn, "feach.done");
+        llvmBuildBr(g.builder, header);
+
+        llvmPositionAtEnd(g.builder, header);
+        const index = llvmBuildLoad2(g.builder, g.sizeType, counter, "index");
+        const more = llvmBuildICmp(g.builder, IntPredicate.Ult, index, count, "more");
+        llvmBuildCondBr(g.builder, more, body, done);
+
+        llvmPositionAtEnd(g.builder, body);
+        const slot = llvmBuildGEP2(g.builder, elemLlvm, place, [index], "slot");
+        const elem = llvmBuildLoad2(g.builder, elemLlvm, slot, "elem");
+        const prev = llvmBuildLoad2(g.builder, word, acc, "h");
+        const part = hashOf(g, prog, eng, elem, elemTy.clone());
+        const nextHash = hashed(g, g.runtime.hashBoth, [prev, part]);
+        llvmBuildStore(g.builder, nextHash, acc);
+        const nextIdx = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
+        llvmBuildStore(g.builder, nextIdx, counter);
+        llvmBuildBr(g.builder, header);
+
+        llvmPositionAtEnd(g.builder, done);
+      }
+      return llvmBuildLoad2(g.builder, word, acc, "hash");
+    }
+    default:
+      return llvmConstNull(word);
+  }
+}
+
+function hashCodeOf(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  arrayId: u32,
+): LlvmValue {
+  const existing = g.hashCode.get(arrayId);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const word = llvmInt64Type(g.context);
+  const fnTy = llvmFunctionType(word, [ptrTy, g.sizeType], false);
+  const code = llvmAddFunction(g.module, "jolt.elements.hash", fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.hashCode.set(arrayId, code);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const first = llvmGetParam(code, 0);
+  const length = llvmGetParam(code, 1);
+  const hashPlace = g.roomOf(word);
+  const countVal = llvmBuildZExtOrBitCast(g.builder, length, word, "count");
+  llvmBuildStore(g.builder, countVal, hashPlace);
+  const elemTy = prog.types.arrays.element(arrayId);
+  const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+
+  const sizeTy = g.sizeType;
+  const at = g.roomOf(sizeTy);
+  llvmBuildStore(g.builder, llvmConstNull(sizeTy), at);
+  const test = llvmAppendBasicBlock(g.context, code, "test");
+  const body = llvmAppendBasicBlock(g.context, code, "element");
+  const end = llvmAppendBasicBlock(g.context, code, "end");
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, test);
+  const index = llvmBuildLoad2(g.builder, sizeTy, at, "index");
+  const more = llvmBuildICmp(g.builder, IntPredicate.Ult, index, length, "more");
+  llvmBuildCondBr(g.builder, more, body, end);
+
+  llvmPositionAtEnd(g.builder, body);
+  const place = llvmBuildGEP2(g.builder, elemLlvm, first, [index], "place");
+  const held = llvmBuildLoad2(g.builder, elemLlvm, place, "held");
+  const part = hashOf(g, prog, eng, held, elemTy.clone());
+  const soFar = llvmBuildLoad2(g.builder, word, hashPlace, "so_far");
+  const both = hashed(g, g.runtime.hashBoth, [soFar, part]);
+  llvmBuildStore(g.builder, both, hashPlace);
+  const nextIdx = llvmBuildAdd(g.builder, index, llvmConstInt(sizeTy, 1, false), "next");
+  llvmBuildStore(g.builder, nextIdx, at);
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, end);
+  const finalHash = llvmBuildLoad2(g.builder, word, hashPlace, "hash");
+  llvmBuildRet(g.builder, finalHash);
+  g.leaveInternalFunction(outside);
+  return code;
+}
+
+export function hashed(mut g: CodegenState, fnVal: LlvmValue, args: LlvmValue[]): LlvmValue {
+  return g.call(fnVal, args, "hash");
+}
+
+function optionalHash(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  ty: Ty,
+): LlvmValue {
+  const word = llvmInt64Type(g.context);
+  const fn = g.currentFunction();
+  const there = llvmAppendBasicBlock(g.context, fn, "there");
+  const after = llvmAppendBasicBlock(g.context, fn, "after");
+  const present = eng.isPresent(g, prog, val, ty.clone());
+  const start = llvmGetInsertBlock(g.builder);
+  llvmBuildCondBr(g.builder, present, there, after);
+
+  llvmPositionAtEnd(g.builder, there);
+  const inside = eng.unwrapped(g, prog, val, ty.clone());
+  const insideHash = hashOf(g, prog, eng, inside, prog.types.optionals.inner(ty.id));
+  const one = llvmConstInt(word, 1, false);
+  const held = hashed(g, g.runtime.hashBoth, [one, insideHash]);
+  const thereEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+  const phi = llvmBuildPhi(g.builder, word, "hash");
+  llvmAddIncoming(phi, [llvmConstNull(word), held], [start, thereEnd]);
+  return phi;
+}
+
+export function holdsCounted(
+  g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  ty: Ty,
+): boolean {
+  const seen = new Set<u32>();
+  return holdsCountedSeen(g, prog, eng, ty, seen);
+}
+
+function holdsCountedSeen(
+  g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  ty: Ty,
+  mut seen: Set<u32>,
+): boolean {
+  if (eng.isBoxedOptional(g, prog, ty.clone())) {
+    return true;
+  }
+  switch (ty.kind) {
+    case TypeKind.String:
+    case TypeKind.Function:
+    case TypeKind.Arena:
+      return !g.noRuntime;
+    case TypeKind.Array:
+    case TypeKind.Promise:
+    case TypeKind.Channel:
+    case TypeKind.Shared:
+    case TypeKind.Weak:
+    case TypeKind.TaskGroup:
+      return true;
+    case TypeKind.Object: {
+      if (prog.types.interfaces.hasMethods(ty.id)) {
+        return true;
+      }
+      if (seen.has(ty.id)) {
+        return false;
+      }
+      seen.add(ty.id);
+      const fields = prog.types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (holdsCountedSeen(g, prog, eng, fields[i].ty.clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case TypeKind.FixedArray:
+      return holdsCountedSeen(g, prog, eng, prog.types.fixedArrays.element(ty.id), seen);
+    case TypeKind.Optional:
+      return holdsCountedSeen(g, prog, eng, prog.types.optionals.inner(ty.id), seen);
+    case TypeKind.Union: {
+      const members = prog.types.unions.members(ty.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        if (holdsCountedSeen(g, prog, eng, members[i].clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
+export function isHeld(
+  g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  ty: Ty,
+): boolean {
+  return holdsCounted(g, prog, eng, ty.clone()) || prog.types.hasCleanup(ty);
+}
+
+export function endValue(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  countValue(g, prog, eng, CountMode.Ended, val, ty);
+}
+
+export function letGoExpr(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  if (prog.types.hasCleanup(ty.clone()) && !eng.hasPlace(g, prog, id)) {
+    endValue(g, prog, eng, val, ty);
+  } else {
+    release(g, prog, eng, val, ty);
+  }
+}
+
+export function letGo(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  ty: Ty,
+): void {
+  const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
+  endOf(g, prog, eng, place, val, ty);
+}
+
+export function nothingHeld(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  ty: Ty,
+): LlvmValue? {
+  switch (ty.kind) {
+    case TypeKind.Number:
+    case TypeKind.F32:
+    case TypeKind.Integer:
+    case TypeKind.Boolean:
+    case TypeKind.StringSet:
+    case TypeKind.StringPos:
+    case TypeKind.Promise:
+    case TypeKind.Channel:
+    case TypeKind.Shared:
+    case TypeKind.Weak:
+    case TypeKind.TaskGroup:
+    case TypeKind.Array:
+    case TypeKind.Atomic:
+    case TypeKind.Arena:
+      return llvmConstNull(g.llvmType(prog.types, ty));
+    case TypeKind.String:
+      return stringConstant(g, "");
+    case TypeKind.Optional:
+      return eng.nullValue(g, prog, ty);
+    case TypeKind.Object: {
+      if (prog.types.interfaces.hasMethods(ty.id)) {
+        return llvmConstNull(g.interfaceFatType());
+      }
+      let nothing = llvmGetUndef(g.objectType(prog.types, ty.id));
+      const fields = prog.types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        const part = nothingHeld(g, prog, eng, fields[i].ty.clone());
+        if (part === null) {
+          return null;
+        }
+        nothing = llvmBuildInsertValue(g.builder, nothing, part, i as u32, "nothing");
+      }
+      return nothing;
+    }
+    case TypeKind.FixedArray: {
+      if (!holdsCounted(g, prog, eng, prog.types.fixedArrays.element(ty.id))) {
+        return llvmConstNull(g.llvmType(prog.types, ty));
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+export function retain(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  countValue(g, prog, eng, CountMode.OneMore, val, ty);
+}
+
+export function release(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  countValue(g, prog, eng, CountMode.OneFewer, val, ty);
+}
+
+function countsMode(
+  g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  mode: CountMode,
+  ty: Ty,
+): boolean {
+  return (
+    holdsCounted(g, prog, eng, ty.clone()) ||
+    (mode === CountMode.Ended && prog.types.hasCleanup(ty))
+  );
+}
+
+function countValue(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  mode: CountMode,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  if (eng.isBoxedOptional(g, prog, ty.clone())) {
+    const change = mode === CountMode.OneMore ? g.runtime.boxRetain : g.runtime.boxRelease;
+    g.call(change, [val], "");
+    return;
+  }
+  switch (ty.kind) {
+    case TypeKind.Object: {
+      if (prog.types.interfaces.hasMethods(ty.id)) {
+        const data = llvmBuildExtractValue(g.builder, val, 0, "data");
+        const change = mode === CountMode.OneMore ? g.runtime.boxRetain : g.runtime.boxRelease;
+        g.call(change, [data], "");
+        return;
+      }
+      // Cleanup receives a mutable borrow of the object and may replace its fields.
+      let currentVal = val;
+      if (mode === CountMode.Ended) {
+        const cleanup = prog.types.classes.cleanup(ty.id);
+        if (cleanup !== null) {
+          const cleanupFn = g.functions.get(cleanup);
+          if (cleanupFn !== null) {
+            const place = g.room(prog.types, ty.clone());
+            llvmBuildStore(g.builder, currentVal, place);
+            g.call(cleanupFn, [place], "");
+            currentVal = llvmBuildLoad2(
+              g.builder,
+              g.llvmType(prog.types, ty.clone()),
+              place,
+              "cleaned",
+            );
+          }
+        }
+      }
+      const fields = prog.types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        const fieldTy = fields[i].ty.clone();
+        if (!countsMode(g, prog, eng, mode, fieldTy.clone())) {
+          continue;
+        }
+        const inside = llvmBuildExtractValue(g.builder, currentVal, i as u32, "inside");
+        countValue(g, prog, eng, mode, inside, fieldTy);
+      }
+      return;
+    }
+    case TypeKind.Optional: {
+      if (!countsMode(g, prog, eng, mode, ty.clone()) || isConstValue(val)) {
+        return;
+      }
+      const fn = g.currentFunction();
+      const there = llvmAppendBasicBlock(g.context, fn, "there");
+      const absent = llvmAppendBasicBlock(g.context, fn, "absent");
+      const after = llvmAppendBasicBlock(g.context, fn, "after");
+      const present = eng.isPresent(g, prog, val, ty.clone());
+      llvmBuildCondBr(g.builder, present, there, absent);
+
+      llvmPositionAtEnd(g.builder, there);
+      const inside = eng.unwrapped(g, prog, val, ty.clone());
+      countValue(g, prog, eng, mode, inside, prog.types.optionals.inner(ty.id));
+      llvmBuildBr(g.builder, after);
+
+      llvmPositionAtEnd(g.builder, absent);
+      llvmBuildBr(g.builder, after);
+
+      llvmPositionAtEnd(g.builder, after);
+      return;
+    }
+    case TypeKind.Union: {
+      if (!countsMode(g, prog, eng, mode, ty.clone())) {
+        return;
+      }
+      const fn = g.currentFunction();
+      const after = llvmAppendBasicBlock(g.context, fn, "after");
+      const tag = eng.heldTag(g, prog, val);
+      const start = llvmGetInsertBlock(g.builder);
+      const members = prog.types.unions.members(ty.id);
+      const cases: SwitchCase[] = [];
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        const member = members[i].clone();
+        if (!countsMode(g, prog, eng, mode, member.clone())) {
+          continue;
+        }
+        const block = llvmAppendBasicBlock(g.context, fn, "holds");
+        cases.push({ value: eng.tagValue(g, prog, ty.clone(), member.clone()), block });
+        llvmPositionAtEnd(g.builder, block);
+        const inside = eng.outOfUnion(g, prog, val, member.clone());
+        countValue(g, prog, eng, mode, inside, member);
+        llvmBuildBr(g.builder, after);
+      }
+      llvmPositionAtEnd(g.builder, start);
+      const sw = llvmBuildSwitch(g.builder, tag, after, cases.length as u32);
+      for (let i: usize = 0; i < (cases.length as usize); i += 1) {
+        llvmAddCase(sw, cases[i].value, cases[i].block);
+      }
+      llvmPositionAtEnd(g.builder, after);
+      return;
+    }
+    case TypeKind.String: {
+      if (g.noRuntime || isConstValue(val)) {
+        return;
+      }
+      const buffer = llvmBuildExtractValue(g.builder, val, 2, "buffer");
+      const bufInt = llvmBuildPtrToInt(g.builder, buffer, g.sizeType, "buf_int");
+      const isHeap = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Sge,
+        bufInt,
+        llvmConstNull(g.sizeType),
+        "is_heap",
+      );
+      const fn = g.currentFunction();
+      const callBb = llvmAppendBasicBlock(g.context, fn, "str.rc");
+      const doneBb = llvmAppendBasicBlock(g.context, fn, "str.rc.done");
+      llvmBuildCondBr(g.builder, isHeap, callBb, doneBb);
+      llvmPositionAtEnd(g.builder, callBb);
+      const change = mode === CountMode.OneMore
+        ? g.runtime.stringRetain
+        : g.runtime.stringRelease;
+      g.call(change, [buffer], "");
+      llvmBuildBr(g.builder, doneBb);
+      llvmPositionAtEnd(g.builder, doneBb);
+      return;
+    }
+    case TypeKind.Promise: {
+      if (mode !== CountMode.OneMore) {
+        g.call(g.runtime.taskRelease, [val], "");
+      }
+      return;
+    }
+    case TypeKind.Channel: {
+      const change = mode === CountMode.OneMore
+        ? g.runtime.channelRetain
+        : g.runtime.channelRelease;
+      g.call(change, [val], "");
+      return;
+    }
+    case TypeKind.TaskGroup: {
+      if (mode !== CountMode.OneMore) {
+        g.call(g.runtime.tasksetRelease, [val], "");
+      }
+      return;
+    }
+    case TypeKind.Arena: {
+      if (mode !== CountMode.OneMore) {
+        eng.arenaRelease(g, prog, val);
+      }
+      return;
+    }
+    case TypeKind.Shared: {
+      const change = mode === CountMode.OneMore
+        ? g.runtime.sharedRetain
+        : g.runtime.sharedRelease;
+      g.call(change, [val], "");
+      return;
+    }
+    case TypeKind.Weak: {
+      const change = mode === CountMode.OneMore
+        ? g.runtime.weakRetain
+        : g.runtime.weakRelease;
+      g.call(change, [val], "");
+      return;
+    }
+    case TypeKind.Array: {
+      const change = mode === CountMode.OneMore
+        ? g.runtime.arrayRetain
+        : g.runtime.arrayRelease;
+      g.call(change, [val], "");
+      return;
+    }
+    case TypeKind.FixedArray: {
+      const elemTy = prog.types.fixedArrays.element(ty.id);
+      if (!countsMode(g, prog, eng, mode, elemTy.clone())) {
+        return;
+      }
+      const len = prog.types.fixedArrays.length(ty.id);
+      if (len === 0) {
+        return;
+      }
+      const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+      const place = g.room(prog.types, ty);
+      llvmBuildStore(g.builder, val, place);
+      const counter = g.roomOf(g.sizeType);
+      const count = llvmConstInt(g.sizeType, len as u64, false);
+      llvmBuildStore(g.builder, llvmConstNull(g.sizeType), counter);
+
+      const fn = g.currentFunction();
+      const header = llvmAppendBasicBlock(g.context, fn, "feach.head");
+      const body = llvmAppendBasicBlock(g.context, fn, "feach.body");
+      const done = llvmAppendBasicBlock(g.context, fn, "feach.done");
+      llvmBuildBr(g.builder, header);
+
+      llvmPositionAtEnd(g.builder, header);
+      const index = llvmBuildLoad2(g.builder, g.sizeType, counter, "index");
+      const more = llvmBuildICmp(g.builder, IntPredicate.Ult, index, count, "more");
+      llvmBuildCondBr(g.builder, more, body, done);
+
+      llvmPositionAtEnd(g.builder, body);
+      const slot = llvmBuildGEP2(g.builder, elemLlvm, place, [index], "slot");
+      const elem = llvmBuildLoad2(g.builder, elemLlvm, slot, "elem");
+      countValue(g, prog, eng, mode, elem, elemTy.clone());
+      const nextIdx = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
+      llvmBuildStore(g.builder, nextIdx, counter);
+      llvmBuildBr(g.builder, header);
+
+      llvmPositionAtEnd(g.builder, done);
+      return;
+    }
+    case TypeKind.Function: {
+      if (g.noRuntime) {
+        return;
+      }
+      const kept = llvmBuildExtractValue(g.builder, val, 1, "kept");
+      const change = mode === CountMode.OneMore
+        ? g.runtime.closureRetain
+        : g.runtime.closureRelease;
+      g.call(change, [kept], "");
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+export function enterScope(mut g: CodegenState): void {
+  g.scopes.push([]);
+}
+
+export function leaveScope(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+): void {
+  if (!g.ended()) {
+    releaseScopesFrom(g, prog, eng, (g.scopes.length as usize) - 1);
+  }
+  g.scopes.pop();
+}
+
+export function own(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  ty: Ty,
+): void {
+  if (isHeld(g, prog, eng, ty.clone())) {
+    ownPlace(g, place, ty);
+  }
+}
+
+export function ownPlace(mut g: CodegenState, place: LlvmValue, ty: Ty): void {
+  const lastIdx = (g.scopes.length as usize) - 1;
+  g.scopes[lastIdx].push({
+    place,
+    ty: { kind: ty.kind, id: ty.id, extra: ty.extra },
+  });
+}
+
+export function releaseScopesFrom(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  depth: usize,
+): void {
+  releaseScopesWithMoved(g, prog, eng, depth, false, Pointer.null<u8>());
+}
+
+export function releaseScopes(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+): void {
+  releaseScopesWithMoved(g, prog, eng, 0, false, Pointer.null<u8>());
+}
+
+export function releaseScopesWithMoved(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  depth: usize,
+  hasMoved: boolean,
+  moved: LlvmValue,
+): void {
+  const held: ScopeEntry[] = [];
+  for (let s = depth; s < (g.scopes.length as usize); s += 1) {
+    const scope = g.scopes[s];
+    for (let i: usize = 0; i < (scope.length as usize); i += 1) {
+      const e = scope[i];
+      held.push({
+        place: e.place,
+        ty: { kind: e.ty.kind, id: e.ty.id, extra: e.ty.extra },
+      });
+    }
+  }
+  for (let i = held.length as usize; i > 0; i -= 1) {
+    const entry = held[i - 1];
+    const place = entry.place;
+    const ty = entry.ty.clone();
+    if (hasMoved && place.address() === moved.address()) {
+      continue;
+    }
+    if (!isHeld(g, prog, eng, ty.clone())) {
+      continue;
+    }
+    // ownership #3
+    const madeFlag = g.made.get(place.address());
+    if (madeFlag !== null) {
+      releaseMade(g, prog, eng, place, ty, madeFlag);
+      continue;
+    }
+    const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
+    endOf(g, prog, eng, place, val, ty);
+  }
+}
+
+export function armPlace(
+  mut g: CodegenState,
+  prog: Program,
+  place: LlvmValue,
+  ty: Ty,
+): void {
+  if (!prog.types.hasCleanup(ty)) {
+    return;
+  }
+  const flagTy = llvmInt1Type(g.context);
+  const existing = g.armed.get(place.address());
+  const flag = existing !== null ? existing : g.roomOf(flagTy);
+  llvmBuildStore(g.builder, llvmConstAllOnes(flagTy), flag);
+  g.armed.set(place.address(), flag);
+}
+
+export function handedOnExpr(mut g: CodegenState, prog: Program, id: ExprId): void {
+  if (!prog.ownership.handsOn(id)) {
+    return;
+  }
+  const def = prog.names.definition(id);
+  if (def === null || def.kind !== DefKind.Variable) {
+    return;
+  }
+  const place = g.variables.get(def.id);
+  if (place === null) {
+    return;
+  }
+  const flag = g.armed.get(place.address());
+  if (flag !== null) {
+    llvmBuildStore(g.builder, llvmConstNull(llvmInt1Type(g.context)), flag);
+  }
+}
+
+export function handedOn(
+  mut g: CodegenState,
+  prog: Program,
+  place: LlvmValue,
+  ty: Ty,
+): void {
+  const flag = g.armed.get(place.address());
+  if (flag !== null) {
+    llvmBuildStore(g.builder, llvmConstNull(llvmInt1Type(g.context)), flag);
+  }
+}
+
+function endOf(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  const flag = g.armed.get(place.address());
+  if (flag === null) {
+    endValue(g, prog, eng, val, ty);
+    return;
+  }
+  const fn = g.currentFunction();
+  const mine = llvmAppendBasicBlock(g.context, fn, "mine");
+  const moved = llvmAppendBasicBlock(g.context, fn, "moved");
+  const after = llvmAppendBasicBlock(g.context, fn, "after");
+  const isMine = llvmBuildLoad2(g.builder, llvmInt1Type(g.context), flag, "is_mine");
+  llvmBuildCondBr(g.builder, isMine, mine, moved);
+
+  llvmPositionAtEnd(g.builder, mine);
+  endValue(g, prog, eng, val, ty.clone());
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, moved);
+  release(g, prog, eng, val, ty);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+}
+
+export function ownOnceMade(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  ty: Ty,
+): void {
+  if (!isHeld(g, prog, eng, ty.clone())) {
+    return;
+  }
+  const flagTy = llvmInt1Type(g.context);
+  const flag = g.roomOf(flagTy);
+  const entry = llvmGetFirstBasicBlock(g.currentFunction());
+  const atStart = llvmCreateBuilder(g.context);
+  const afterRoom = isInstructionValue(flag)
+    ? llvmGetNextInstruction(flag)
+    : Pointer.null<u8>();
+  if (!afterRoom.isNull()) {
+    llvmPositionBefore(atStart, afterRoom);
+  } else {
+    llvmPositionAtEnd(atStart, entry);
+  }
+  llvmBuildStore(atStart, llvmConstNull(flagTy), flag);
+  llvmDisposeBuilder(atStart);
+  llvmBuildStore(g.builder, llvmConstAllOnes(flagTy), flag);
+  g.made.set(place.address(), flag);
+  ownPlace(g, place, ty);
+}
+
+function releaseMade(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  ty: Ty,
+  flag: LlvmValue,
+): void {
+  const fn = g.currentFunction();
+  const held = llvmAppendBasicBlock(g.context, fn, "made");
+  const after = llvmAppendBasicBlock(g.context, fn, "after");
+  const flagTy = llvmInt1Type(g.context);
+  const isMade = llvmBuildLoad2(g.builder, flagTy, flag, "is_made");
+  llvmBuildCondBr(g.builder, isMade, held, after);
+
+  llvmPositionAtEnd(g.builder, held);
+  const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
+  endOf(g, prog, eng, place, val, ty);
+  llvmBuildStore(g.builder, llvmConstNull(flagTy), flag);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+}
+
+export function replacePlace(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  if (!isHeld(g, prog, eng, ty.clone())) {
+    const store = llvmBuildStore(g.builder, val, place);
+    g.tagData(store);
+    return;
+  }
+  const old = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "old");
+  const store = llvmBuildStore(g.builder, val, place);
+  g.tagData(store);
+  endOf(g, prog, eng, place, old, ty.clone());
+  if (g.armed.get(place.address()) !== null) {
+    armPlace(g, prog, place, ty);
+  }
+}
+
+export function replacePacked(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  if (!isHeld(g, prog, eng, ty.clone())) {
+    const store = llvmBuildStore(g.builder, val, place);
+    llvmSetAlignment(store, 1);
+    return;
+  }
+  const old = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "old");
+  if (isInstructionValue(old)) {
+    llvmSetAlignment(old, 1);
+  }
+  const store = llvmBuildStore(g.builder, val, place);
+  llvmSetAlignment(store, 1);
+  endOf(g, prog, eng, place, old, ty.clone());
+  if (g.armed.get(place.address()) !== null) {
+    armPlace(g, prog, place, ty);
+  }
+}

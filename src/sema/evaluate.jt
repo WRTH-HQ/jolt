@@ -202,16 +202,51 @@ export function valueEquals(a: Value, b: Value): boolean {
   }
 }
 
-export class Constants {
-  values: Map<VariableId, Value>;
+export class ValueMap {
+  index: Map<u32, usize>;
+  items: Value[];
 
-  constructor(values: Map<VariableId, Value>) {
+  constructor() {
+    this.index = new Map<u32, usize>();
+    this.items = [];
+  }
+
+  has(key: u32): boolean {
+    return this.index.has(key);
+  }
+
+  get(key: u32): Value? {
+    const at = this.index.get(key);
+    if (at === null) {
+      return null;
+    }
+    return cloneValue(this.items[at]);
+  }
+
+  set(key: u32, value: Value): void {
+    const at = this.index.get(key);
+    if (at === null) {
+      this.index.set(key, this.items.length as usize);
+      this.items.push(value);
+    } else {
+      this.items[at] = value;
+    }
+  }
+
+  delete(key: u32): boolean {
+    return this.index.delete(key);
+  }
+}
+
+export class Constants {
+  values: ValueMap;
+
+  constructor(values: ValueMap) {
     this.values = values;
   }
 
   value(variable: VariableId): Value? {
-    const v = this.values.get(variable);
-    return v !== null ? cloneValue(v) : null;
+    return this.values.get(variable);
   }
 }
 
@@ -249,17 +284,27 @@ enum EndsKind {
   Return,
 }
 
+type OptValue = {
+  hasValue: boolean;
+  value: Value;
+};
+
 type Ends = {
   kind: EndsKind;
-  value: Value?;
+  hasValue: boolean;
+  value: Value;
 };
 
 function endsSimple(kind: EndsKind): Ends {
-  return { kind, value: null };
+  return { kind, hasValue: false, value: valNull() };
 }
 
-function endsReturn(value: Value?): Ends {
-  return { kind: EndsKind.Return, value };
+function endsReturnValue(value: Value): Ends {
+  return { kind: EndsKind.Return, hasValue: true, value };
+}
+
+function endsReturnEmpty(): Ends {
+  return { kind: EndsKind.Return, hasValue: false, value: valNull() };
 }
 
 enum StepPathKind {
@@ -749,12 +794,12 @@ function typeLayout(types: Types, ty: Ty): TypeLayout {
 }
 
 class Evaluator {
-  constants: Map<VariableId, Value>;
+  constants: ValueMap;
   steps: u32;
   depth: u32;
 
   constructor() {
-    this.constants = new Map<VariableId, Value>();
+    this.constants = new ValueMap();
     this.steps = 0;
     this.depth = 0;
   }
@@ -771,7 +816,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     id: ExprId,
   ): Result<Value, Stopped> {
     const val = try this.expr(tree, names, types, locals, id);
@@ -942,7 +987,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     id: ExprId,
   ): Result<Value, Stopped> {
     const span = tree.exprSpan(id);
@@ -1099,7 +1144,7 @@ class Evaluator {
         if (ofTy.kind !== TypeKind.Object) {
           return Err(stoppedNotBuilt(span, "this object"));
         }
-        const map = new Map<SymbolId, Value>();
+        const map = new ValueMap();
         for (let i: u32 = 0; i < e.b; i += 1) {
           const prop = tree.extraProps[(e.a + i) as usize].clone();
           if (prop.kind === PropertyKind.Field) {
@@ -1231,7 +1276,7 @@ class Evaluator {
   }
 
   readVariable(
-    locals: Map<VariableId, Value>,
+    locals: ValueMap,
     variable: VariableId,
     span: Span,
   ): Result<Value, Stopped> {
@@ -1250,7 +1295,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     id: ExprId,
     callee: ExprId,
     argsStart: u32,
@@ -1348,17 +1393,17 @@ class Evaluator {
       passed.push(try this.value(tree, names, types, locals, arg.value));
     }
     const given = try this.call(tree, names, types, fnId, passed, span.clone());
-    if (given === null) {
+    if (!given.hasValue) {
       return Err(stoppedNotBuilt(span, "a call that gives no value"));
     }
-    return Ok(given);
+    return Ok(cloneValue(given.value));
   }
 
   placePath(
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     target: ExprId,
   ): Result<PlacePathResult, Stopped> {
     const revSteps: StepPath[] = [];
@@ -1413,7 +1458,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     target: ExprId,
     given: Value,
   ): Result<boolean, Stopped> {
@@ -1432,7 +1477,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     target: ExprId,
     by: BinaryOp,
     at: Span,
@@ -1461,7 +1506,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     id: ExprId,
     op: UnaryOp,
     operand: ExprId,
@@ -1513,7 +1558,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     op: BinaryOp,
     left: ExprId,
     right: ExprId,
@@ -1721,7 +1766,7 @@ class Evaluator {
     fnId: FunctionId,
     args: Value[],
     at: Span,
-  ): Result<Value?, Stopped> {
+  ): Result<OptValue, Stopped> {
     const written = tree.fnNode(fnId);
     if (written.isAsync || names.captures(fnId).length > 0) {
       return Err(stoppedNotBuilt(at, "a call of this kind"));
@@ -1729,7 +1774,7 @@ class Evaluator {
     if (this.depth >= DEPTH) {
       return Err(stoppedEndless(at));
     }
-    const locals = new Map<VariableId, Value>();
+    const locals = new ValueMap();
     for (let i: u32 = 0; i < written.params.len; i += 1) {
       const param = tree.extraParams[(written.params.start + i) as usize].clone();
       const variable = names.binding(param.pattern);
@@ -1739,15 +1784,17 @@ class Evaluator {
       locals.set(variable, cloneValue(args[i as usize]));
     }
     this.depth += 1;
-    let returned: Value? = null;
+    let hasReturned = false;
+    let returned = valNull();
     if (written.bodyKind === FunctionBodyKind.Block) {
       const ended = this.stmt(tree, names, types, locals, written.bodyId);
       if (!ended.ok) {
         this.depth -= 1;
         return Err(ended.error);
       }
-      if (ended.value.kind === EndsKind.Return) {
-        returned = ended.value.value;
+      if (ended.value.kind === EndsKind.Return && ended.value.hasValue) {
+        hasReturned = true;
+        returned = cloneValue(ended.value.value);
       }
     } else if (written.bodyKind === FunctionBodyKind.Expr) {
       const val = this.value(tree, names, types, locals, written.bodyId);
@@ -1755,20 +1802,21 @@ class Evaluator {
         this.depth -= 1;
         return Err(val.error);
       }
-      returned = val.value;
+      hasReturned = true;
+      returned = cloneValue(val.value);
     } else {
       this.depth -= 1;
       return Err(stoppedNotBuilt(at, "a call of this kind"));
     }
     this.depth -= 1;
-    return Ok(returned);
+    return Ok({ hasValue: hasReturned, value: returned });
   }
 
   block(
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     start: u32,
     len: u32,
   ): Result<Ends, Stopped> {
@@ -1791,7 +1839,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     id: ExprId,
   ): Result<boolean, Stopped> {
     const val = try this.value(tree, names, types, locals, id);
@@ -1805,7 +1853,7 @@ class Evaluator {
     tree: Tree,
     names: Names,
     types: Types,
-    mut locals: Map<VariableId, Value>,
+    mut locals: ValueMap,
     id: StmtId,
   ): Result<Ends, Stopped> {
     const span = tree.stmtSpan(id);
@@ -1966,9 +2014,9 @@ class Evaluator {
       case StmtKind.Return: {
         if (st.a !== NO_ID) {
           const val = try this.value(tree, names, types, locals, st.a);
-          return Ok(endsReturn(val));
+          return Ok(endsReturnValue(val));
         }
-        return Ok(endsReturn(null));
+        return Ok(endsReturnEmpty());
       }
       case StmtKind.Break:
         return Ok(endsSimple(EndsKind.Break));
@@ -2009,7 +2057,7 @@ export function evaluateConstants(
       }
       const name = tree.extraNames[pat.a as usize].clone();
       evaluator.steps = 0;
-      const locals = new Map<VariableId, Value>();
+      const locals = new ValueMap();
       let worked = evaluator.value(tree, names, types, locals, decl.init);
       if (worked.ok) {
         worked = evaluator.converted(

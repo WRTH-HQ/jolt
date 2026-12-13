@@ -1,0 +1,1320 @@
+import { Pointer } from "std/mem";
+import { SourceFile, Span } from "../syntax/source.jt";
+import {
+  Argument,
+  ExprId,
+  FunctionId,
+  NO_ID,
+  Name,
+  PatternId,
+  StmtId,
+  SymbolId,
+  Tree,
+} from "../syntax/tree.jt";
+import { Names, Together, VariableId } from "../sema/names.jt";
+import { Parts } from "../sema/parts.jt";
+import { Ownership } from "../sema/ownership.jt";
+import { Constants } from "../sema/evaluate.jt";
+import {
+  Integer,
+  Ty,
+  TypeKind,
+  integerBits,
+  integerFromId,
+  integerIsSigned,
+  tyObject,
+  tyVoid,
+} from "../sema/types/ty.jt";
+import { Types } from "../sema/types/tables.jt";
+import { alignOf, sizeOf } from "../sema/types/lowlevel.jt";
+import {
+  LlvmBlock,
+  LlvmBuilder,
+  LlvmContext,
+  LlvmMetadata,
+  LlvmModule,
+  LlvmTargetData,
+  LlvmType,
+  LlvmValue,
+  llvmAbiSizeOfType,
+  llvmAddFunction,
+  llvmAddFunctionAttribute,
+  llvmAddParamAttribute,
+  llvmArrayType,
+  llvmBuildAlloca,
+  llvmBuildCall2,
+  llvmConstInt,
+  llvmCreateBuilder,
+  llvmCreateEnumAttribute,
+  llvmDisposeBuilder,
+  llvmDoubleType,
+  llvmFloatType,
+  llvmFunctionType,
+  llvmGetBasicBlockParent,
+  llvmGetBasicBlockTerminator,
+  llvmGetCurrentDebugLocation,
+  llvmGetEnumAttributeKind,
+  llvmGetFirstBasicBlock,
+  llvmGetFirstInstruction,
+  llvmGetInsertBlock,
+  llvmGetMdKindId,
+  llvmGlobalGetValueType,
+  llvmInt1Type,
+  llvmInt8Type,
+  llvmInt16Type,
+  llvmInt32Type,
+  llvmInt64Type,
+  llvmIntType,
+  llvmMdNode,
+  llvmMdString,
+  llvmMetadataAsValue,
+  llvmPointerSize,
+  llvmPointerType,
+  llvmPositionAtEnd,
+  llvmPositionBefore,
+  llvmSetAlignment,
+  llvmSetCurrentDebugLocation,
+  llvmSetMetadata,
+  llvmStructType,
+  llvmValueAsMetadata,
+  llvmVoidType,
+} from "./llvm.jt";
+import { ActiveScope, DebugInfo } from "./debug.jt";
+
+export enum Bug {
+  IntegerOverflow,
+  DivisionByZero,
+  FailedConversion,
+  ShiftTooFar,
+  NullValue,
+  IndexOutOfRange,
+  InvalidCount,
+  InvalidPosition,
+  InvalidBase,
+  EmptyRace,
+  ClosedChannel,
+  SharedInUse,
+}
+
+export function bugName(bug: Bug): string {
+  switch (bug) {
+    case Bug.IntegerOverflow: return "integer-overflow";
+    case Bug.DivisionByZero: return "division-by-zero";
+    case Bug.FailedConversion: return "failed-conversion";
+    case Bug.ShiftTooFar: return "shift-too-far";
+    case Bug.NullValue: return "null-value";
+    case Bug.IndexOutOfRange: return "index-out-of-range";
+    case Bug.InvalidCount: return "invalid-count";
+    case Bug.InvalidPosition: return "invalid-position";
+    case Bug.InvalidBase: return "invalid-base";
+    case Bug.EmptyRace: return "empty-race";
+    case Bug.ClosedChannel: return "closed-channel";
+    case Bug.SharedInUse: return "shared-in-use";
+  }
+}
+
+export function bugMessage(bug: Bug, source: SourceFile, span: Span, what: string): string {
+  const pos = source.position(span.start);
+  return `bug[${bugName(bug)}]: ${what}\n --> ${source.path}:${pos.line}:${pos.column}\n`;
+}
+
+export type Writers = {
+  number: LlvmValue;
+  f32: LlvmValue;
+  integer: LlvmValue;
+  unsigned: LlvmValue;
+  boolean: LlvmValue;
+  string: LlvmValue;
+};
+
+export type MathFunctions = {
+  round: LlvmValue;
+  sign: LlvmValue;
+  cbrt: LlvmValue;
+  tan: LlvmValue;
+  asin: LlvmValue;
+  acos: LlvmValue;
+  atan: LlvmValue;
+  atan2: LlvmValue;
+  hypot: LlvmValue;
+};
+
+export type StringMethods = {
+  includes: LlvmValue;
+  startsWith: LlvmValue;
+  endsWith: LlvmValue;
+  trim: LlvmValue;
+  cased: LlvmValue;
+  repeat: LlvmValue;
+  first: LlvmValue;
+  own: LlvmValue;
+  pad: LlvmValue;
+  replace: LlvmValue;
+  splitNext: LlvmValue;
+  isPosition: LlvmValue;
+  indexOf: LlvmValue;
+  lastIndexOf: LlvmValue;
+  slice: LlvmValue;
+  charAt: LlvmValue;
+  step: LlvmValue;
+};
+
+export type Runtime = {
+  consoleLog: Writers;
+  consoleLogShown: LlvmValue;
+  consoleLogSpace: LlvmValue;
+  consoleLogEnd: LlvmValue;
+  shownNew: LlvmValue;
+  shownOpen: LlvmValue;
+  shownField: LlvmValue;
+  shownClass: LlvmValue;
+  shownOpenCollection: LlvmValue;
+  shownOpenCall: LlvmValue;
+  shownArrow: LlvmValue;
+  consoleBegin: LlvmValue;
+  shownClose: LlvmValue;
+  shownAdd: Writers;
+  shownAddNull: LlvmValue;
+  numberPower: LlvmValue;
+  numberParse: LlvmValue;
+  f32Parse: LlvmValue;
+  integerParse: LlvmValue;
+  numberFixed: LlvmValue;
+  numberIsInteger: LlvmValue;
+  math: MathFunctions;
+  integerPower: LlvmValue;
+  stringEqual: LlvmValue;
+  textDrop: LlvmValue;
+  taskRoom: LlvmValue;
+  taskFree: LlvmValue;
+  taskBegin: LlvmValue;
+  taskDone: LlvmValue;
+  taskAwait: LlvmValue;
+  taskFinished: LlvmValue;
+  taskLater: LlvmValue;
+  taskTake: LlvmValue;
+  taskHoldsValue: LlvmValue;
+  taskRelease: LlvmValue;
+  tasksCode: LlvmValue;
+  tasksGroup: LlvmValue;
+  channelNew: LlvmValue;
+  channelRetain: LlvmValue;
+  channelRelease: LlvmValue;
+  channelClosed: LlvmValue;
+  channelSend: LlvmValue;
+  channelReceive: LlvmValue;
+  channelClose: LlvmValue;
+  sharedNew: LlvmValue;
+  sharedInside: LlvmValue;
+  sharedRetain: LlvmValue;
+  sharedRelease: LlvmValue;
+  sharedWeak: LlvmValue;
+  sharedLock: LlvmValue;
+  sharedUnlock: LlvmValue;
+  weakRetain: LlvmValue;
+  weakRelease: LlvmValue;
+  weakDeref: LlvmValue;
+  tasksetNew: LlvmValue;
+  tasksetAdd: LlvmValue;
+  tasksetJoin: LlvmValue;
+  tasksetRelease: LlvmValue;
+  tasksRun: LlvmValue;
+  hashInteger: LlvmValue;
+  hashNumber: LlvmValue;
+  hashString: LlvmValue;
+  hashBoth: LlvmValue;
+  stringCompare: LlvmValue;
+  stringRetain: LlvmValue;
+  stringRelease: LlvmValue;
+  stringMethods: StringMethods;
+  arrayWithCapacity: LlvmValue;
+  arrayLength: LlvmValue;
+  arrayElements: LlvmValue;
+  arrayEmptied: LlvmValue;
+  arrayGrow: LlvmValue;
+  arrayShrink: LlvmValue;
+  arrayRange: LlvmValue;
+  arrayReverse: LlvmValue;
+  arrayShift: LlvmValue;
+  arrayGrowFront: LlvmValue;
+  arraySortStrings: LlvmValue;
+  arrayReorder: LlvmValue;
+  arrayRetain: LlvmValue;
+  arrayRelease: LlvmValue;
+  shownOpenArray: LlvmValue;
+  closureNew: LlvmValue;
+  closureRetain: LlvmValue;
+  closureRelease: LlvmValue;
+  boxNew: LlvmValue;
+  boxRetain: LlvmValue;
+  boxRelease: LlvmValue;
+  memAlloc: LlvmValue;
+  memRealloc: LlvmValue;
+  memFree: LlvmValue;
+  textNew: LlvmValue;
+  textAdd: Writers;
+  textFinish: LlvmValue;
+  bug: LlvmValue;
+  panic: LlvmValue;
+  isolateRun: LlvmValue;
+  taskIsolate: LlvmValue;
+  failed: LlvmValue;
+  end: LlvmValue;
+};
+
+export type Breakable = {
+  hasNext: boolean;
+  next: LlvmBlock;
+  end: LlvmBlock;
+  depth: usize;
+};
+
+export type SavedBuilder = {
+  hasBlock: boolean;
+  block: LlvmBlock;
+  hasLocation: boolean;
+  location: LlvmValue;
+  hasScope: boolean;
+  scope: ActiveScope;
+};
+
+export enum Holds {
+  Places,
+  Variables,
+}
+
+export type ScopeEntry = {
+  place: LlvmValue;
+  ty: Ty;
+};
+
+export type Lent = {
+  hasTemporary: boolean;
+  tempPlace: LlvmValue;
+  tempTy: Ty;
+  hasMoved: boolean;
+  movedPlace: LlvmValue;
+  movedTy: Ty;
+};
+
+export function lentBorrowed(): Lent {
+  return {
+    hasTemporary: false,
+    tempPlace: Pointer.null<u8>(),
+    tempTy: tyVoid(),
+    hasMoved: false,
+    movedPlace: Pointer.null<u8>(),
+    movedTy: tyVoid(),
+  };
+}
+
+export function lentTemporary(place: LlvmValue, ty: Ty): Lent {
+  return {
+    hasTemporary: true,
+    tempPlace: place,
+    tempTy: { kind: ty.kind, id: ty.id, extra: ty.extra },
+    hasMoved: false,
+    movedPlace: Pointer.null<u8>(),
+    movedTy: tyVoid(),
+  };
+}
+
+export function lentMoved(place: LlvmValue, ty: Ty): Lent {
+  return {
+    hasTemporary: false,
+    tempPlace: Pointer.null<u8>(),
+    tempTy: tyVoid(),
+    hasMoved: true,
+    movedPlace: place,
+    movedTy: { kind: ty.kind, id: ty.id, extra: ty.extra },
+  };
+}
+
+export type TaskState = {
+  id: LlvmValue;
+  handle: LlvmValue;
+  kept: LlvmValue;
+  gives: Ty;
+  done: LlvmBlock;
+  freed: LlvmBlock;
+  left: LlvmBlock;
+};
+
+export enum HeldKind {
+  Value,
+  Kept,
+  Text,
+  Lent,
+}
+
+export type Held = {
+  kind: HeldKind;
+  val: LlvmValue;
+  ty: Ty;
+  lent: Lent;
+};
+
+export enum SpawnedKind {
+  Function,
+  Held,
+}
+
+export type Spawned = {
+  kind: SpawnedKind;
+  id: u32;
+};
+
+export function spawnedKey(s: Spawned): u64 {
+  return ((s.kind as u64) << 32) | (s.id as u64);
+}
+
+export type GroupCode = {
+  hasFailed: boolean;
+  failed: LlvmValue;
+  finish: LlvmValue;
+  hasLetGo: boolean;
+  letGo: LlvmValue;
+};
+
+export type ChannelCode = {
+  received: LlvmValue;
+  ended: LlvmValue;
+  unreceived: LlvmValue;
+  hasLetGo: boolean;
+  letGo: LlvmValue;
+};
+
+export enum IsolatedTargetKind {
+  Function,
+  Held,
+}
+
+export type IsolatedTask = {
+  targetKind: IsolatedTargetKind;
+  targetId: u32;
+  resultTy: Ty;
+};
+
+export function isolatedTaskKey(t: IsolatedTask): string {
+  return `${t.targetKind as u8}:${t.targetId}:${t.resultTy.kind as u8}:${t.resultTy.id}:${t.resultTy.extra}`;
+}
+
+export type ParamBinding = {
+  variable: VariableId;
+  ty: Ty;
+};
+
+export type PlaceTy = {
+  place: LlvmValue;
+  ty: Ty;
+};
+
+export type FieldSlot = {
+  structTy: LlvmType;
+  index: u32;
+  fieldTy: Ty;
+};
+
+export type LentPlace = {
+  place: LlvmValue;
+  lent: Lent;
+};
+
+export type KeptPlace = {
+  place: LlvmValue;
+  ty: Ty;
+  temporary: boolean;
+};
+
+export type ElementInfo = {
+  arrayId: u32;
+  elementTy: Ty;
+};
+
+export type ViewParts = {
+  elements: LlvmValue;
+  length: LlvmValue;
+};
+
+export type StringParts = {
+  bytes: LlvmValue;
+  length: LlvmValue;
+};
+
+export type CallValueResult = {
+  hasValue: boolean;
+  value: LlvmValue;
+};
+
+export type Program = {
+  source: SourceFile;
+  parts: Parts;
+  tree: Tree;
+  names: Names;
+  types: Types;
+  ownership: Ownership;
+  constants: Constants;
+  hasMain: boolean;
+  mainFn: FunctionId;
+  noRuntime: boolean;
+};
+
+function declareFn(mod: LlvmModule, name: string, ret: LlvmType, params: LlvmType[]): LlvmValue {
+  const fnTy = llvmFunctionType(ret, params, false);
+  return llvmAddFunction(mod, name, fnTy);
+}
+
+function makeWriters(
+  ctx: LlvmContext,
+  mod: LlvmModule,
+  prefix: string,
+  before: LlvmType[],
+  sizeTy: LlvmType,
+): Writers {
+  const voidTy = llvmVoidType(ctx);
+  const f64Ty = llvmDoubleType(ctx);
+  const f32Ty = llvmFloatType(ctx);
+  const i64Ty = llvmInt64Type(ctx);
+  const i8Ty = llvmInt8Type(ctx);
+  const ptrTy = llvmPointerType(ctx, 0);
+
+  const pNum = before.clone();
+  pNum.push(f64Ty);
+  const pF32 = before.clone();
+  pF32.push(f32Ty);
+  const pInt = before.clone();
+  pInt.push(i64Ty);
+  const pUint = before.clone();
+  pUint.push(i64Ty);
+  const pBool = before.clone();
+  pBool.push(i8Ty);
+  const pStr = before.clone();
+  pStr.push(ptrTy);
+  pStr.push(sizeTy);
+
+  return {
+    number: declareFn(mod, `${prefix}_number`, voidTy, pNum),
+    f32: declareFn(mod, `${prefix}_f32`, voidTy, pF32),
+    integer: declareFn(mod, `${prefix}_integer`, voidTy, pInt),
+    unsigned: declareFn(mod, `${prefix}_unsigned`, voidTy, pUint),
+    boolean: declareFn(mod, `${prefix}_boolean`, voidTy, pBool),
+    string: declareFn(mod, `${prefix}_string`, voidTy, pStr),
+  };
+}
+
+function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Runtime {
+  const ptr = llvmPointerType(ctx, 0);
+  const num = llvmDoubleType(ctx);
+  const byte = llvmInt8Type(ctx);
+  const i32Ty = llvmInt32Type(ctx);
+  const widest = llvmInt64Type(ctx);
+  const nothing = llvmVoidType(ctx);
+
+  const stringMethods: StringMethods = {
+    includes: declareFn(mod, "jolt_string_includes", byte, [ptr, sizeTy, ptr, sizeTy]),
+    startsWith: declareFn(mod, "jolt_string_starts_with", byte, [ptr, sizeTy, ptr, sizeTy]),
+    endsWith: declareFn(mod, "jolt_string_ends_with", byte, [ptr, sizeTy, ptr, sizeTy]),
+    trim: declareFn(mod, "jolt_string_trim", nothing, [ptr, sizeTy, ptr, byte, ptr]),
+    cased: declareFn(mod, "jolt_string_cased", nothing, [ptr, sizeTy, byte, ptr]),
+    repeat: declareFn(mod, "jolt_string_repeat", nothing, [ptr, sizeTy, ptr, num, ptr]),
+    first: declareFn(mod, "jolt_string_first", nothing, [ptr, sizeTy, ptr, num, byte, ptr]),
+    own: declareFn(mod, "jolt_string_own", nothing, [ptr, sizeTy, ptr, ptr]),
+    pad: declareFn(mod, "jolt_string_pad", nothing, [ptr, sizeTy, ptr, num, ptr, sizeTy, byte, ptr]),
+    replace: declareFn(mod, "jolt_string_replace", nothing, [ptr, sizeTy, ptr, sizeTy, ptr, sizeTy, byte, ptr]),
+    isPosition: declareFn(mod, "jolt_string_is_position", byte, [ptr, sizeTy, sizeTy]),
+    indexOf: declareFn(mod, "jolt_string_index_of", sizeTy, [ptr, sizeTy, ptr, sizeTy, sizeTy]),
+    lastIndexOf: declareFn(mod, "jolt_string_last_index_of", sizeTy, [ptr, sizeTy, ptr, sizeTy]),
+    slice: declareFn(mod, "jolt_string_slice", nothing, [ptr, sizeTy, ptr, sizeTy, sizeTy, ptr]),
+    charAt: declareFn(mod, "jolt_string_char_at", nothing, [ptr, sizeTy, ptr, sizeTy, ptr]),
+    step: declareFn(mod, "jolt_string_step", sizeTy, [ptr, sizeTy, sizeTy, byte]),
+    splitNext: declareFn(mod, "jolt_string_split_next", byte, [ptr, sizeTy, ptr, ptr, sizeTy, ptr, ptr]),
+  };
+
+  const math: MathFunctions = {
+    round: declareFn(mod, "jolt_math_round", num, [num]),
+    sign: declareFn(mod, "jolt_math_sign", num, [num]),
+    cbrt: declareFn(mod, "jolt_math_cbrt", num, [num]),
+    tan: declareFn(mod, "jolt_math_tan", num, [num]),
+    asin: declareFn(mod, "jolt_math_asin", num, [num]),
+    acos: declareFn(mod, "jolt_math_acos", num, [num]),
+    atan: declareFn(mod, "jolt_math_atan", num, [num]),
+    atan2: declareFn(mod, "jolt_math_atan2", num, [num, num]),
+    hypot: declareFn(mod, "jolt_math_hypot", num, [num, num]),
+  };
+
+  const rt: Runtime = {
+    consoleLog: makeWriters(ctx, mod, "jolt_console_log", [i32Ty], sizeTy),
+    consoleLogShown: declareFn(mod, "jolt_console_log_shown", nothing, [i32Ty, ptr]),
+    shownNew: declareFn(mod, "jolt_shown_new", ptr, []),
+    shownOpen: declareFn(mod, "jolt_shown_open", nothing, [ptr]),
+    shownField: declareFn(mod, "jolt_shown_field", nothing, [ptr, ptr, sizeTy]),
+    shownClass: declareFn(mod, "jolt_shown_class", nothing, [ptr, ptr, sizeTy]),
+    shownOpenCollection: declareFn(mod, "jolt_shown_open_collection", nothing, [ptr, ptr, sizeTy]),
+    shownOpenCall: declareFn(mod, "jolt_shown_open_call", nothing, [ptr, ptr, sizeTy]),
+    shownClose: declareFn(mod, "jolt_shown_close", nothing, [ptr]),
+    shownAdd: makeWriters(ctx, mod, "jolt_shown_add", [ptr], sizeTy),
+    shownAddNull: declareFn(mod, "jolt_shown_add_null", nothing, [ptr]),
+    shownArrow: declareFn(mod, "jolt_shown_arrow", nothing, [ptr]),
+    consoleBegin: declareFn(mod, "jolt_console_begin", nothing, [i32Ty]),
+    consoleLogSpace: declareFn(mod, "jolt_console_log_space", nothing, [i32Ty]),
+    consoleLogEnd: declareFn(mod, "jolt_console_log_end", nothing, [i32Ty]),
+    numberPower: declareFn(mod, "jolt_number_power", num, [num, num]),
+    numberParse: declareFn(mod, "jolt_number_parse", byte, [ptr, sizeTy, ptr]),
+    f32Parse: declareFn(mod, "jolt_f32_parse", byte, [ptr, sizeTy, ptr]),
+    integerParse: declareFn(mod, "jolt_integer_parse", byte, [ptr, sizeTy, num, i32Ty, byte, ptr]),
+    numberFixed: declareFn(mod, "jolt_number_fixed", nothing, [num, num, ptr]),
+    numberIsInteger: declareFn(mod, "jolt_number_is_integer", byte, [num]),
+    math,
+    integerPower: declareFn(mod, "jolt_integer_power", byte, [widest, widest, i32Ty, byte, ptr]),
+    stringEqual: declareFn(mod, "jolt_string_equal", byte, [ptr, sizeTy, ptr, sizeTy]),
+    textDrop: declareFn(mod, "jolt_text_drop", nothing, [ptr]),
+    taskRoom: declareFn(mod, "jolt_task_room", ptr, [sizeTy]),
+    taskFree: declareFn(mod, "jolt_task_free", nothing, [ptr]),
+    taskBegin: declareFn(mod, "jolt_task_begin", nothing, [ptr]),
+    taskDone: declareFn(mod, "jolt_task_done", byte, [ptr]),
+    taskAwait: declareFn(mod, "jolt_task_await", nothing, [ptr, ptr]),
+    taskFinished: declareFn(mod, "jolt_task_finished", nothing, [ptr]),
+    taskLater: declareFn(mod, "jolt_task_later", nothing, [ptr]),
+    taskTake: declareFn(mod, "jolt_task_take", nothing, [ptr]),
+    taskHoldsValue: declareFn(mod, "jolt_task_holds_value", byte, [ptr]),
+    taskRelease: declareFn(mod, "jolt_task_release", nothing, [ptr]),
+    tasksCode: declareFn(mod, "jolt_tasks_code", nothing, [ptr, ptr]),
+    channelNew: declareFn(mod, "jolt_channel_new", ptr, [sizeTy, sizeTy, ptr, ptr, ptr, ptr]),
+    channelRetain: declareFn(mod, "jolt_channel_retain", nothing, [ptr]),
+    channelRelease: declareFn(mod, "jolt_channel_release", nothing, [ptr]),
+    channelClosed: declareFn(mod, "jolt_channel_closed", byte, [ptr]),
+    channelSend: declareFn(mod, "jolt_channel_send", ptr, [ptr, ptr]),
+    channelReceive: declareFn(mod, "jolt_channel_receive", ptr, [ptr, sizeTy]),
+    channelClose: declareFn(mod, "jolt_channel_close", nothing, [ptr]),
+    sharedNew: declareFn(mod, "jolt_shared_new", ptr, [sizeTy, ptr]),
+    sharedInside: declareFn(mod, "jolt_shared_inside", ptr, [ptr]),
+    sharedRetain: declareFn(mod, "jolt_shared_retain", nothing, [ptr]),
+    sharedRelease: declareFn(mod, "jolt_shared_release", nothing, [ptr]),
+    sharedWeak: declareFn(mod, "jolt_shared_weak", ptr, [ptr]),
+    sharedLock: declareFn(mod, "jolt_shared_lock", byte, [ptr, byte]),
+    sharedUnlock: declareFn(mod, "jolt_shared_unlock", nothing, [ptr, byte]),
+    weakRetain: declareFn(mod, "jolt_weak_retain", nothing, [ptr]),
+    weakRelease: declareFn(mod, "jolt_weak_release", nothing, [ptr]),
+    weakDeref: declareFn(mod, "jolt_weak_deref", ptr, [ptr]),
+    tasksetNew: declareFn(mod, "jolt_taskset_new", ptr, []),
+    tasksetAdd: declareFn(mod, "jolt_taskset_add", nothing, [ptr, ptr]),
+    tasksetJoin: declareFn(mod, "jolt_taskset_join", ptr, [ptr]),
+    tasksetRelease: declareFn(mod, "jolt_taskset_release", nothing, [ptr]),
+    tasksGroup: declareFn(mod, "jolt_tasks_group", ptr, [sizeTy, ptr, sizeTy, sizeTy, ptr, ptr, ptr]),
+    tasksRun: declareFn(mod, "jolt_tasks_run", nothing, [ptr]),
+    hashInteger: declareFn(mod, "jolt_hash_integer", widest, [widest]),
+    hashNumber: declareFn(mod, "jolt_hash_number", widest, [num]),
+    hashString: declareFn(mod, "jolt_hash_string", widest, [ptr, sizeTy]),
+    hashBoth: declareFn(mod, "jolt_hash_both", widest, [widest, widest]),
+    stringCompare: declareFn(mod, "jolt_string_compare", i32Ty, [ptr, sizeTy, ptr, sizeTy]),
+    stringRetain: declareFn(mod, "jolt_string_retain", nothing, [ptr]),
+    stringRelease: declareFn(mod, "jolt_string_release", nothing, [ptr]),
+    stringMethods,
+    arrayWithCapacity: declareFn(mod, "jolt_array_with_capacity", ptr, [sizeTy, sizeTy, ptr]),
+    arrayLength: declareFn(mod, "jolt_array_length", sizeTy, [ptr]),
+    arrayElements: declareFn(mod, "jolt_array_elements", ptr, [ptr]),
+    arrayEmptied: declareFn(mod, "jolt_array_emptied", nothing, [ptr]),
+    arrayGrow: declareFn(mod, "jolt_array_grow", ptr, [ptr, sizeTy, ptr, ptr]),
+    arrayShrink: declareFn(mod, "jolt_array_shrink", ptr, [ptr]),
+    arrayRange: declareFn(mod, "jolt_array_range", sizeTy, [sizeTy, num, num, byte, ptr]),
+    arrayReverse: declareFn(mod, "jolt_array_reverse", nothing, [ptr, sizeTy, sizeTy]),
+    arrayShift: declareFn(mod, "jolt_array_shift", byte, [ptr, ptr]),
+    arrayGrowFront: declareFn(mod, "jolt_array_grow_front", ptr, [ptr, sizeTy, ptr, ptr]),
+    arraySortStrings: declareFn(mod, "jolt_array_sort_strings", nothing, [ptr, sizeTy]),
+    arrayReorder: declareFn(mod, "jolt_array_reorder", nothing, [ptr, sizeTy, sizeTy, ptr]),
+    arrayRetain: declareFn(mod, "jolt_array_retain", nothing, [ptr]),
+    arrayRelease: declareFn(mod, "jolt_array_release", nothing, [ptr]),
+    shownOpenArray: declareFn(mod, "jolt_shown_open_array", nothing, [ptr]),
+    closureNew: declareFn(mod, "jolt_closure_new", ptr, [sizeTy, ptr]),
+    closureRetain: declareFn(mod, "jolt_closure_retain", nothing, [ptr]),
+    closureRelease: declareFn(mod, "jolt_closure_release", nothing, [ptr]),
+    boxNew: declareFn(mod, "jolt_box_new", ptr, [sizeTy, ptr]),
+    boxRetain: declareFn(mod, "jolt_box_retain", nothing, [ptr]),
+    boxRelease: declareFn(mod, "jolt_box_release", nothing, [ptr]),
+    memAlloc: declareFn(mod, "jolt_mem_alloc", ptr, [sizeTy, sizeTy]),
+    memRealloc: declareFn(mod, "jolt_mem_realloc", ptr, [ptr, sizeTy, sizeTy]),
+    memFree: declareFn(mod, "jolt_mem_free", nothing, [ptr]),
+    textNew: declareFn(mod, "jolt_text_new", ptr, []),
+    textAdd: makeWriters(ctx, mod, "jolt_text_add", [ptr], sizeTy),
+    textFinish: declareFn(mod, "jolt_text_finish", nothing, [ptr, ptr]),
+    bug: declareFn(mod, "jolt_bug", nothing, [ptr, sizeTy]),
+    panic: declareFn(mod, "jolt_panic", nothing, [ptr, sizeTy, ptr, sizeTy]),
+    isolateRun: declareFn(mod, "jolt_isolate_run", byte, [ptr, ptr, ptr, ptr]),
+    taskIsolate: declareFn(mod, "jolt_task_isolate", nothing, [ptr, ptr]),
+    failed: declareFn(mod, "jolt_failed", nothing, []),
+    end: declareFn(mod, "jolt_end", nothing, []),
+  };
+
+  const coldId = llvmGetEnumAttributeKind("cold");
+  const noreturnId = llvmGetEnumAttributeKind("noreturn");
+  const nocaptureId = llvmGetEnumAttributeKind("nocapture");
+  const cold = llvmCreateEnumAttribute(ctx, coldId, 0);
+  const noreturn = llvmCreateEnumAttribute(ctx, noreturnId, 0);
+  const nocapture = llvmCreateEnumAttribute(ctx, nocaptureId, 0);
+
+  llvmAddFunctionAttribute(rt.bug, cold);
+  llvmAddFunctionAttribute(rt.bug, noreturn);
+  llvmAddFunctionAttribute(rt.panic, cold);
+  llvmAddFunctionAttribute(rt.panic, noreturn);
+
+  llvmAddFunctionAttribute(rt.arrayGrow, cold);
+  llvmAddParamAttribute(rt.arrayGrow, 0, nocapture);
+  llvmAddFunctionAttribute(rt.arrayGrowFront, cold);
+  llvmAddParamAttribute(rt.arrayGrowFront, 0, nocapture);
+
+  const nocapture0: LlvmValue[] = [
+    rt.arrayLength,
+    rt.arrayElements,
+    rt.arrayEmptied,
+    rt.arrayShrink,
+    rt.arrayReverse,
+    rt.arrayShift,
+    rt.arraySortStrings,
+    rt.arrayReorder,
+    rt.arrayRetain,
+    rt.arrayRelease,
+    rt.stringRetain,
+    rt.stringRelease,
+    rt.stringEqual,
+    rt.stringCompare,
+    rt.stringMethods.includes,
+    rt.stringMethods.startsWith,
+    rt.stringMethods.endsWith,
+  ];
+  for (let i: usize = 0; i < (nocapture0.length as usize); i += 1) {
+    llvmAddParamAttribute(nocapture0[i], 0, nocapture);
+  }
+  const nocapture2: LlvmValue[] = [
+    rt.stringEqual,
+    rt.stringCompare,
+    rt.stringMethods.includes,
+    rt.stringMethods.startsWith,
+    rt.stringMethods.endsWith,
+  ];
+  for (let i: usize = 0; i < (nocapture2.length as usize); i += 1) {
+    llvmAddParamAttribute(nocapture2[i], 2, nocapture);
+  }
+  llvmAddParamAttribute(rt.textFinish, 1, nocapture);
+
+  return rt;
+}
+
+export class CodegenState {
+  context: LlvmContext;
+  module: LlvmModule;
+  builder: LlvmBuilder;
+  debug: DebugInfo;
+  hasMain: boolean;
+  mainFn: FunctionId;
+  noRuntime: boolean;
+  optimize: boolean;
+  memcmp: LlvmValue;
+  tbaaKind: u32;
+  tbaaArrayHeader: LlvmValue;
+  tbaaData: LlvmValue;
+  runtime: Runtime;
+  target: LlvmTargetData;
+  sizeType: LlvmType;
+  stringType: LlvmType;
+  viewType: LlvmType;
+  functions: Map<FunctionId, LlvmValue>;
+  hasStringOfSet: boolean;
+  stringOfSet: LlvmValue;
+  passed: Map<string, LlvmValue>;
+  dropped: Map<FunctionId, LlvmValue>;
+  hasDroppedEntry: Set<FunctionId>;
+  variables: Map<VariableId, LlvmValue>;
+  hasBorrowedResult: boolean;
+  borrowedResult: Ty;
+  breakables: Breakable[];
+  scopes: ScopeEntry[][];
+  made: Map<usize, LlvmValue>;
+  armed: Map<usize, LlvmValue>;
+  elementCode: Map<u64, LlvmValue>;
+  heldArrays: Map<ExprId, LlvmValue>;
+  held: Held[];
+  hasTask: boolean;
+  task: TaskState;
+  hasAwaitedCall: boolean;
+  awaitedCall: ExprId;
+  lendsToTask: boolean;
+  spawned: Map<u64, LlvmValue>;
+  spawnedUnwritten: Spawned[];
+  groups: Map<string, GroupCode>;
+  channels: Map<u32, ChannelCode>;
+  sharedDropped: Map<u64, LlvmValue>;
+  lentToTask: Lent[];
+  lendsThroughMap: boolean;
+  equalCode: Map<u32, LlvmValue>;
+  hashCode: Map<u32, LlvmValue>;
+  boxDrops: Map<u32, LlvmValue>;
+  boxClones: Map<u32, LlvmValue>;
+  recursiveClones: Map<u32, LlvmValue>;
+  recursiveEqs: Map<u32, LlvmValue>;
+  recursiveShows: Map<u32, LlvmValue>;
+  vtables: Map<u64, LlvmValue>;
+  constantGlobals: Map<VariableId, LlvmValue>;
+  isolatedTasks: Map<string, LlvmValue>;
+  isolatedUnwritten: IsolatedTask[];
+  isolatedCrashHandlers: Map<u64, LlvmValue>;
+  jsonWriters: Map<u64, LlvmValue>;
+  jsonReaders: Map<u64, LlvmValue>;
+  returning: Ty;
+  hasMaking: boolean;
+  makingPlace: LlvmValue;
+  makingTy: Ty;
+
+  constructor(
+    ctx: LlvmContext,
+    mod: LlvmModule,
+    target: LlvmTargetData,
+    source: SourceFile,
+    parts: Parts,
+    hasMain: boolean,
+    mainFn: FunctionId,
+    noRuntime: boolean,
+    optimize: boolean,
+  ) {
+    const ptrBits = (llvmPointerSize(target) * 8) as u32;
+    const sizeTy = llvmIntType(ctx, ptrBits);
+    const debug = new DebugInfo(ctx, mod, source, parts, ptrBits as u64, optimize);
+    const ptr = llvmPointerType(ctx, 0);
+    const i32Ty = llvmInt32Type(ctx);
+    const i64Ty = llvmInt64Type(ctx);
+
+    const rt = declareRuntime(ctx, mod, sizeTy);
+    const readonlyId = llvmGetEnumAttributeKind("readonly");
+    const nounwindId = llvmGetEnumAttributeKind("nounwind");
+    const nocaptureId = llvmGetEnumAttributeKind("nocapture");
+    const readonlyAttr = llvmCreateEnumAttribute(ctx, readonlyId, 0);
+    const nounwindAttr = llvmCreateEnumAttribute(ctx, nounwindId, 0);
+    const nocaptureAttr = llvmCreateEnumAttribute(ctx, nocaptureId, 0);
+
+    const memcmp = declareFn(mod, "memcmp", i32Ty, [ptr, ptr, sizeTy]);
+    llvmAddFunctionAttribute(memcmp, nounwindAttr);
+    llvmAddParamAttribute(memcmp, 0, nocaptureAttr);
+    llvmAddParamAttribute(memcmp, 0, readonlyAttr);
+    llvmAddParamAttribute(memcmp, 1, nocaptureAttr);
+    llvmAddParamAttribute(memcmp, 1, readonlyAttr);
+
+    const zeroI64 = llvmValueAsMetadata(llvmConstInt(i64Ty, 0, false));
+    const tbaaRoot = llvmMdNode(ctx, [llvmMdString(ctx, "Jolt TBAA")]);
+    const tbaaHeaderTy = llvmMdNode(ctx, [llvmMdString(ctx, "array_header"), tbaaRoot, zeroI64]);
+    const tbaaArrayHeader = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaHeaderTy, tbaaHeaderTy, zeroI64]));
+    const tbaaDataTy = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_data"), tbaaRoot, zeroI64]);
+    const tbaaData = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaDataTy, tbaaDataTy, zeroI64]));
+    const tbaaKind = llvmGetMdKindId(ctx, "tbaa");
+
+    this.context = ctx;
+    this.module = mod;
+    this.builder = llvmCreateBuilder(ctx);
+    this.debug = debug;
+    this.hasMain = hasMain;
+    this.mainFn = mainFn;
+    this.noRuntime = noRuntime;
+    this.optimize = optimize;
+    this.memcmp = memcmp;
+    this.tbaaKind = tbaaKind;
+    this.tbaaArrayHeader = tbaaArrayHeader;
+    this.tbaaData = tbaaData;
+    this.runtime = rt;
+    this.target = target;
+    this.sizeType = sizeTy;
+    this.stringType = llvmStructType(ctx, [ptr, sizeTy, ptr], false);
+    this.viewType = llvmStructType(ctx, [ptr, sizeTy], false);
+    this.functions = new Map<FunctionId, LlvmValue>();
+    this.hasStringOfSet = false;
+    this.stringOfSet = Pointer.null<u8>();
+    this.passed = new Map<string, LlvmValue>();
+    this.dropped = new Map<FunctionId, LlvmValue>();
+    this.hasDroppedEntry = new Set<FunctionId>();
+    this.variables = new Map<VariableId, LlvmValue>();
+    this.hasBorrowedResult = false;
+    this.borrowedResult = tyVoid();
+    this.breakables = [];
+    this.scopes = [];
+    this.made = new Map<usize, LlvmValue>();
+    this.armed = new Map<usize, LlvmValue>();
+    this.elementCode = new Map<u64, LlvmValue>();
+    this.heldArrays = new Map<ExprId, LlvmValue>();
+    this.held = [];
+    this.hasTask = false;
+    this.task = {
+      id: Pointer.null<u8>(),
+      handle: Pointer.null<u8>(),
+      kept: Pointer.null<u8>(),
+      gives: tyVoid(),
+      done: Pointer.null<u8>(),
+      freed: Pointer.null<u8>(),
+      left: Pointer.null<u8>(),
+    };
+    this.hasAwaitedCall = false;
+    this.awaitedCall = NO_ID;
+    this.lendsToTask = false;
+    this.spawned = new Map<u64, LlvmValue>();
+    this.spawnedUnwritten = [];
+    this.groups = new Map<string, GroupCode>();
+    this.channels = new Map<u32, ChannelCode>();
+    this.sharedDropped = new Map<u64, LlvmValue>();
+    this.lentToTask = [];
+    this.lendsThroughMap = false;
+    this.equalCode = new Map<u32, LlvmValue>();
+    this.hashCode = new Map<u32, LlvmValue>();
+    this.boxDrops = new Map<u32, LlvmValue>();
+    this.boxClones = new Map<u32, LlvmValue>();
+    this.recursiveClones = new Map<u32, LlvmValue>();
+    this.recursiveEqs = new Map<u32, LlvmValue>();
+    this.recursiveShows = new Map<u32, LlvmValue>();
+    this.vtables = new Map<u64, LlvmValue>();
+    this.constantGlobals = new Map<VariableId, LlvmValue>();
+    this.isolatedTasks = new Map<string, LlvmValue>();
+    this.isolatedUnwritten = [];
+    this.isolatedCrashHandlers = new Map<u64, LlvmValue>();
+    this.jsonWriters = new Map<u64, LlvmValue>();
+    this.jsonReaders = new Map<u64, LlvmValue>();
+    this.returning = tyVoid();
+    this.hasMaking = false;
+    this.makingPlace = Pointer.null<u8>();
+    this.makingTy = tyVoid();
+  }
+
+  disposeBuilder(): void {
+    llvmDisposeBuilder(this.builder);
+    this.debug.dispose();
+  }
+
+  ptrType(): LlvmType {
+    return llvmPointerType(this.context, 0);
+  }
+
+  integerType(intTy: Integer): LlvmType {
+    const bits = integerBits(intTy);
+    if (bits === 8) { return llvmInt8Type(this.context); }
+    if (bits === 16) { return llvmInt16Type(this.context); }
+    if (bits === 32) { return llvmInt32Type(this.context); }
+    return llvmInt64Type(this.context);
+  }
+
+  integerConstant(intTy: Integer, value: u64): LlvmValue {
+    return llvmConstInt(this.integerType(intTy), value, integerIsSigned(intTy));
+  }
+
+  interfaceFatType(): LlvmType {
+    const ptr = this.ptrType();
+    return llvmStructType(this.context, [ptr, ptr], false);
+  }
+
+  arenaType(): LlvmType {
+    const ptr = this.ptrType();
+    return llvmStructType(this.context, [ptr, this.sizeType, this.sizeType, llvmInt1Type(this.context)], false);
+  }
+
+  atomicStorageType(types: Types, atom: u32): LlvmType {
+    const inner = types.atomics[atom as usize];
+    if (inner.kind === TypeKind.Integer) {
+      return this.integerType(integerFromId(inner.id));
+    }
+    return llvmInt8Type(this.context);
+  }
+
+  objectType(types: Types, obj: u32): LlvmType {
+    if (types.interfaces.hasMethods(obj)) {
+      return this.interfaceFatType();
+    }
+    const layout = types.objects.layout(obj);
+    const objFields = types.objects.fields(obj);
+    const fields: LlvmType[] = [];
+    for (let i: usize = 0; i < (objFields.length as usize); i += 1) {
+      fields.push(this.llvmType(types, objFields[i].ty));
+    }
+    const raw = llvmStructType(this.context, fields, layout.packed);
+    if (layout.hasAlign) {
+      const natural = llvmAbiSizeOfType(this.target, raw);
+      const targetSize = sizeOf(types, tyObject(obj));
+      if (targetSize > natural) {
+        const pad = (targetSize - natural) as u32;
+        fields.push(llvmArrayType(llvmInt8Type(this.context), pad));
+        return llvmStructType(this.context, fields, layout.packed);
+      }
+    }
+    return raw;
+  }
+
+  fixedArrayType(types: Types, fixed: u32): LlvmType {
+    const elem = this.llvmType(types, types.fixedArrays.element(fixed));
+    const len = types.fixedArrays.length(fixed) as u32;
+    return llvmArrayType(elem, len);
+  }
+
+  optionalType(types: Types, opt: u32): LlvmType {
+    const inner = types.optionals.inner(opt);
+    if (inner.kind === TypeKind.String) {
+      return this.stringType;
+    }
+    if (inner.kind === TypeKind.Pointer) {
+      return this.ptrType();
+    }
+    if (inner.kind === TypeKind.Object && types.objects.isRecursive(inner.id)) {
+      return this.ptrType();
+    }
+    return llvmStructType(this.context, [llvmInt1Type(this.context), this.llvmType(types, inner)], false);
+  }
+
+  unionWords(types: Types, member: Ty): u32 {
+    const bytes = llvmAbiSizeOfType(this.target, this.llvmType(types, member));
+    const w = (bytes + 7).div(8);
+    return w > 0 ? (w as u32) : 1;
+  }
+
+  unionType(types: Types, unionId: u32): LlvmType {
+    const members = types.unions.members(unionId);
+    let maxWords: u32 = 1;
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const w = this.unionWords(types, members[i]);
+      if (w > maxWords) { maxWords = w; }
+    }
+    const room = llvmArrayType(llvmInt64Type(this.context), maxWords);
+    return llvmStructType(this.context, [llvmInt32Type(this.context), room], false);
+  }
+
+  llvmType(types: Types, ty: Ty): LlvmType {
+    switch (ty.kind) {
+      case TypeKind.Number:
+        return llvmDoubleType(this.context);
+      case TypeKind.F32:
+        return llvmFloatType(this.context);
+      case TypeKind.Integer:
+        return this.integerType(integerFromId(ty.id));
+      case TypeKind.Boolean:
+        return llvmInt1Type(this.context);
+      case TypeKind.String:
+        return this.stringType;
+      case TypeKind.StringPos:
+        return this.sizeType;
+      case TypeKind.Object:
+        return this.objectType(types, ty.id);
+      case TypeKind.Array:
+        return this.ptrType();
+      case TypeKind.FixedArray:
+        return this.fixedArrayType(types, ty.id);
+      case TypeKind.View:
+        return this.viewType;
+      case TypeKind.Optional:
+        return this.optionalType(types, ty.id);
+      case TypeKind.StringSet:
+        return llvmInt32Type(this.context);
+      case TypeKind.Enum:
+        return this.llvmType(types, types.enums.keptAs(ty.id));
+      case TypeKind.Function: {
+        const ptr = this.ptrType();
+        return llvmStructType(this.context, [ptr, ptr], false);
+      }
+      case TypeKind.Union:
+        return this.unionType(types, ty.id);
+      case TypeKind.Null:
+        return llvmInt1Type(this.context);
+      case TypeKind.Promise:
+      case TypeKind.Channel:
+      case TypeKind.Shared:
+      case TypeKind.Weak:
+      case TypeKind.TaskGroup:
+      case TypeKind.Pointer:
+        return this.ptrType();
+      case TypeKind.Atomic:
+        return this.atomicStorageType(types, ty.id);
+      case TypeKind.Arena:
+        return this.arenaType();
+      default:
+        return llvmInt8Type(this.context);
+    }
+  }
+
+  isLent(types: Types, ty: Ty): boolean {
+    if (
+      ty.kind === TypeKind.Object ||
+      ty.kind === TypeKind.Function ||
+      ty.kind === TypeKind.Array ||
+      ty.kind === TypeKind.FixedArray ||
+      ty.kind === TypeKind.Atomic ||
+      ty.kind === TypeKind.Arena
+    ) {
+      return true;
+    }
+    if (ty.kind === TypeKind.Union) {
+      return types.unions.holdsObject(ty.id);
+    }
+    if (ty.kind === TypeKind.Optional) {
+      return this.isLent(types, types.optionals.inner(ty.id));
+    }
+    return false;
+  }
+
+  paramType(types: Types, ty: Ty): LlvmType {
+    if (this.isLent(types, ty)) {
+      return this.ptrType();
+    }
+    return this.llvmType(types, ty);
+  }
+
+  paramTypes(tree: Tree, names: Names, types: Types, fnId: FunctionId): ParamBinding[] {
+    const fn = tree.fnNode(fnId);
+    const taken = types.paramsOf(fnId);
+    const out: ParamBinding[] = [];
+    for (let i: usize = 0; i < (fn.params.len as usize); i += 1) {
+      const p = tree.extraParams[(fn.params.start as usize) + i];
+      const v = names.binding(p.pattern);
+      if (v !== null && i < (taken.length as usize)) {
+        const t = taken[i];
+        out.push({ variable: v, ty: { kind: t.kind, id: t.id, extra: t.extra } });
+      }
+    }
+    return out;
+  }
+
+  currentFunction(): LlvmValue {
+    const block = llvmGetInsertBlock(this.builder);
+    return llvmGetBasicBlockParent(block);
+  }
+
+  ended(): boolean {
+    const block = llvmGetInsertBlock(this.builder);
+    if (block.isNull()) { return false; }
+    return !llvmGetBasicBlockTerminator(block).isNull();
+  }
+
+  roomOf(llvmTy: LlvmType): LlvmValue {
+    const entry = llvmGetFirstBasicBlock(this.currentFunction());
+    const tmp = llvmCreateBuilder(this.context);
+    const first = llvmGetFirstInstruction(entry);
+    if (!first.isNull()) {
+      llvmPositionBefore(tmp, first);
+    } else {
+      llvmPositionAtEnd(tmp, entry);
+    }
+    const alloca = llvmBuildAlloca(tmp, llvmTy, "variable");
+    llvmDisposeBuilder(tmp);
+    return alloca;
+  }
+
+  room(types: Types, ty: Ty): LlvmValue {
+    const place = this.roomOf(this.llvmType(types, ty));
+    const align = alignOf(types, ty);
+    if (align > 8) {
+      llvmSetAlignment(place, align as u32);
+    }
+    return place;
+  }
+
+  call(fn: LlvmValue, args: LlvmValue[], name: string): LlvmValue {
+    return llvmBuildCall2(this.builder, llvmGlobalGetValueType(fn), fn, args, name);
+  }
+
+  tagArrayHeader(instr: LlvmValue): void {
+    llvmSetMetadata(instr, this.tbaaKind, this.tbaaArrayHeader);
+  }
+
+  tagData(instr: LlvmValue): void {
+    llvmSetMetadata(instr, this.tbaaKind, this.tbaaData);
+  }
+
+  setDebugLocation(source: SourceFile, offset: u32): void {
+    this.debug.setLocation(this.builder, source, offset);
+  }
+
+  declareLocalDebug(
+    source: SourceFile,
+    tree: Tree,
+    names: Names,
+    variable: VariableId,
+    place: LlvmValue,
+    ty: Ty,
+    hasArgNo: boolean,
+    argNo: u32,
+  ): void {
+    const info = names.variable(variable);
+    this.debug.declareLocal(this.builder, source, {
+      name: tree.text(info.name.symbol),
+      offset: info.name.span.start,
+      place,
+      ty: { kind: ty.kind, id: ty.id, extra: ty.extra },
+      hasArgNo,
+      argNo,
+    });
+  }
+
+  enterInternalFunction(): SavedBuilder {
+    const block = llvmGetInsertBlock(this.builder);
+    const loc = llvmGetCurrentDebugLocation(this.builder);
+    const scope = this.debug.takeScope();
+    llvmSetCurrentDebugLocation(this.builder, Pointer.null<u8>());
+    return {
+      hasBlock: !block.isNull(),
+      block,
+      hasLocation: !loc.isNull(),
+      location: loc,
+      hasScope: scope !== null,
+      scope: scope !== null ? scope : { scope: Pointer.null<u8>(), file: Pointer.null<u8>() },
+    };
+  }
+
+  leaveInternalFunction(saved: SavedBuilder): void {
+    if (saved.hasScope) {
+      this.debug.restoreScope(saved.scope);
+    } else {
+      this.debug.restoreScope(null);
+    }
+    if (saved.hasBlock) {
+      llvmPositionAtEnd(this.builder, saved.block);
+    }
+    if (saved.hasLocation) {
+      llvmSetCurrentDebugLocation(this.builder, saved.location);
+    } else {
+      llvmSetCurrentDebugLocation(this.builder, Pointer.null<u8>());
+    }
+  }
+}
+
+export interface CodegenEngine {
+  // Expressions & statements
+  expr(mut g: CodegenState, prog: Program, id: ExprId): CallValueResult;
+  value(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue;
+  ownValue(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue;
+  discard(mut g: CodegenState, prog: Program, id: ExprId): void;
+  boolean(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue;
+  equal(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, ty: Ty): LlvmValue;
+  stmt(mut g: CodegenState, prog: Program, id: StmtId): void;
+  returned(mut g: CodegenState, prog: Program, hasValue: boolean, valueId: ExprId): void;
+  blank(mut g: CodegenState, prog: Program, ty: Ty): LlvmValue;
+  calledWith(mut g: CodegenState, prog: Program, fnId: FunctionId, args: LlvmValue[], hasResult: boolean): CallValueResult;
+  valueCalledOnPlace(mut g: CodegenState, prog: Program, id: ExprId, fnId: FunctionId, receiver: LlvmValue, args: Argument[]): CallValueResult;
+  calledOn(mut g: CodegenState, prog: Program, id: ExprId, fnId: FunctionId, receiver: ExprId, args: Argument[]): CallValueResult;
+  constantGlobalPlace(mut g: CodegenState, prog: Program, variable: VariableId, ty: Ty): LlvmValue;
+  constLlvmValue(mut g: CodegenState, prog: Program, exprId: ExprId, ty: Ty): LlvmValue?;
+  arguments(mut g: CodegenState, prog: Program, fnId: FunctionId, args: Argument[]): LlvmValue[];
+  log(mut g: CodegenState, prog: Program, stream: u32, args: Argument[]): void;
+
+  // Values: numbers, strings, conversions, math, hash, count, scope
+  guard(mut g: CodegenState, prog: Program, ok: LlvmValue, bug: Bug, span: Span, what: string): void;
+  widen(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue;
+  toNumber(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty): LlvmValue;
+  convert(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty, span: Span): LlvmValue;
+  stringLiteral(mut g: CodegenState, prog: Program, text: string): LlvmValue;
+  stringParts(mut g: CodegenState, prog: Program, val: LlvmValue): StringParts;
+  stringBuffer(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
+  stringLength(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
+  stringOfSet(mut g: CodegenState, prog: Program, setVal: LlvmValue): LlvmValue;
+  stringEqualInline(mut g: CodegenState, prog: Program, a: LlvmValue, b: LlvmValue): LlvmValue;
+  stringOwned(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
+  newText(mut g: CodegenState, prog: Program): LlvmValue;
+  finishText(mut g: CodegenState, prog: Program, text: LlvmValue): LlvmValue;
+  writeValue(mut g: CodegenState, prog: Program, writers: Writers, before: LlvmValue[], val: LlvmValue, ty: Ty): void;
+  hashOf(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): LlvmValue;
+  holdsCounted(g: CodegenState, prog: Program, ty: Ty): boolean;
+  isHeld(g: CodegenState, prog: Program, ty: Ty): boolean;
+  endValue(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void;
+  letGo(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty): void;
+  nothingHeld(mut g: CodegenState, prog: Program, ty: Ty): LlvmValue?;
+  retain(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void;
+  release(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void;
+  enterScope(mut g: CodegenState): void;
+  leaveScope(mut g: CodegenState, prog: Program): void;
+  ownPlace(mut g: CodegenState, place: LlvmValue, ty: Ty): void;
+  releaseScopesFrom(mut g: CodegenState, prog: Program, depth: usize): void;
+  releaseScopes(mut g: CodegenState, prog: Program): void;
+  armPlace(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty): void;
+  handedOn(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty): void;
+  ownOnceMade(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty): void;
+  replacePlace(mut g: CodegenState, prog: Program, place: LlvmValue, val: LlvmValue, ty: Ty): void;
+  replacePacked(mut g: CodegenState, prog: Program, place: LlvmValue, val: LlvmValue, ty: Ty): void;
+
+  // Objects, boxed, lent, failure, pattern
+  fieldSlot(g: CodegenState, prog: Program, ty: Ty, name: Name): FieldSlot;
+  hasPlace(g: CodegenState, prog: Program, id: ExprId): boolean;
+  place(mut g: CodegenState, prog: Program, id: ExprId): PlaceTy;
+  variablePlace(g: CodegenState, prog: Program, id: ExprId): PlaceTy;
+  fieldPlace(mut g: CodegenState, prog: Program, objPlace: LlvmValue, ty: Ty, name: Name): PlaceTy;
+  lend(mut g: CodegenState, prog: Program, id: ExprId): LentPlace;
+  takeBack(mut g: CodegenState, prog: Program, lent: Lent): void;
+  takeBackLater(mut g: CodegenState, prog: Program, lent: Lent): void;
+  handOver(mut g: CodegenState, prog: Program, lent: Lent): void;
+  holdLent(mut g: CodegenState, lent: Lent): void;
+  releaseTemporary(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty): void;
+  showValue(mut g: CodegenState, prog: Program, shown: LlvmValue, val: LlvmValue, ty: Ty): void;
+  objectsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, obj: u32): LlvmValue;
+  isBoxedOptional(g: CodegenState, prog: Program, ty: Ty): boolean;
+  boxValue(mut g: CodegenState, prog: Program, val: LlvmValue, obj: u32): LlvmValue;
+  boxForInterface(mut g: CodegenState, prog: Program, val: LlvmValue, concrete: u32, iface: u32): LlvmValue;
+  cloneBoxedOptional(mut g: CodegenState, prog: Program, val: LlvmValue, obj: u32): LlvmValue;
+  cloneInterfaceValue(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
+  showInterfaceValue(mut g: CodegenState, prog: Program, shown: LlvmValue, val: LlvmValue): void;
+  interfaceFieldPlace(mut g: CodegenState, prog: Program, ifacePlace: LlvmValue, iface: u32, name: Name): PlaceTy;
+  interfaceMethodCallOnPlace(mut g: CodegenState, prog: Program, id: ExprId, ifacePlace: LlvmValue, iface: u32, name: Name, args: Argument[]): CallValueResult;
+  isLentOrNull(g: CodegenState, prog: Program, id: ExprId): boolean;
+  lentAddress(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue;
+  hasObject(mut g: CodegenState, prog: Program, ptr: LlvmValue): LlvmValue;
+  lentValue(mut g: CodegenState, prog: Program, ptr: LlvmValue, ty: Ty): LlvmValue;
+  worked(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): LlvmValue;
+  heldIn(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty, isOk: boolean): LlvmValue;
+  bindPatternFromValue(mut g: CodegenState, prog: Program, pat: PatternId, val: LlvmValue, ty: Ty): void;
+  bindPatternFromPlace(mut g: CodegenState, prog: Program, pat: PatternId, place: LlvmValue, ty: Ty): void;
+
+  // Optionals & unions
+  nullValue(g: CodegenState, prog: Program, ty: Ty): LlvmValue;
+  nullPlace(mut g: CodegenState, prog: Program, ty: Ty): LlvmValue;
+  someValue(mut g: CodegenState, prog: Program, val: LlvmValue, optTy: Ty): LlvmValue;
+  isPresent(mut g: CodegenState, prog: Program, val: LlvmValue, optTy: Ty): LlvmValue;
+  unwrapped(mut g: CodegenState, prog: Program, val: LlvmValue, optTy: Ty): LlvmValue;
+  narrowed(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue;
+  narrowedPlace(mut g: CodegenState, prog: Program, place: LlvmValue, from: Ty, to: Ty): LlvmValue;
+  nonNullPlace(mut g: CodegenState, prog: Program, place: LlvmValue, optTy: Ty): LlvmValue;
+  optionalsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, optTy: Ty): LlvmValue;
+  clonedWherePresent(mut g: CodegenState, prog: Program, val: LlvmValue, optTy: Ty): LlvmValue;
+  tagValue(g: CodegenState, prog: Program, unionTy: Ty, member: Ty): LlvmValue;
+  placeInUnion(mut g: CodegenState, prog: Program, place: LlvmValue, unionTy: Ty, member: Ty): LlvmValue;
+  fieldPlaceInUnion(mut g: CodegenState, prog: Program, place: LlvmValue, unionTy: Ty, name: Name): PlaceTy;
+  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
+  inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue;
+  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue;
+  countInUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, retain: boolean): void;
+  unionsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, unionTy: Ty): LlvmValue;
+  unionHash(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty): LlvmValue;
+  writeUnion(mut g: CodegenState, prog: Program, writers: Writers, before: LlvmValue[], val: LlvmValue, unionTy: Ty): void;
+
+  // Arrays, fixed arrays & views
+  arrayElements(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue;
+  arrayLengthVal(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue;
+  elementSize(g: CodegenState, prog: Program, elemTy: Ty): LlvmValue;
+  runOf(mut g: CodegenState, prog: Program, arrayId: u32, retain: boolean): LlvmValue;
+  arraysEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, arrayId: u32): LlvmValue;
+  elementPlace(mut g: CodegenState, prog: Program, id: ExprId, objExpr: ExprId, indexExpr: ExprId): PlaceTy;
+  copied(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): LlvmValue;
+  showElements(mut g: CodegenState, prog: Program, shown: LlvmValue, ptr: LlvmValue, len: LlvmValue, elemTy: Ty): void;
+  fixedArraysEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, fixedId: u32): LlvmValue;
+  showFixedElements(mut g: CodegenState, prog: Program, shown: LlvmValue, val: LlvmValue, fixedId: u32): void;
+  copyFixedArray(mut g: CodegenState, prog: Program, val: LlvmValue, fixedId: u32): LlvmValue;
+  fixedArrayPlace(mut g: CodegenState, prog: Program, id: ExprId, objExpr: ExprId, indexExpr: ExprId): PlaceTy;
+  viewParts(mut g: CodegenState, prog: Program, val: LlvmValue): ViewParts;
+  showViewed(mut g: CodegenState, prog: Program, shown: LlvmValue, val: LlvmValue, arrayId: u32): void;
+
+  // Tasks, coroutines, callbacks, low-level
+  returnedBy(g: CodegenState, prog: Program, fnId: FunctionId): Ty;
+  taskBegin(mut g: CodegenState, prog: Program, gives: Ty): void;
+  taskParameter(mut g: CodegenState, prog: Program, caller: LlvmValue, ty: Ty, owns: LlvmValue): LlvmValue;
+  taskOwns(g: CodegenState, prog: Program, fnId: FunctionId, paramIndex: usize): LlvmValue;
+  taskGoesOn(g: CodegenState): LlvmValue;
+  taskWaitsToStart(mut g: CodegenState, prog: Program, hasLater: boolean, later: LlvmValue): void;
+  giveBack(mut g: CodegenState, prog: Program, hasVal: boolean, val: LlvmValue): void;
+  taskEnd(mut g: CodegenState, prog: Program): void;
+  heldSoFar(g: CodegenState): usize;
+  holdValue(mut g: CodegenState, val: LlvmValue, ty: Ty): void;
+  holdKept(mut g: CodegenState, place: LlvmValue, ty: Ty): void;
+  holdText(mut g: CodegenState, text: LlvmValue): void;
+  usedHeld(mut g: CodegenState, mark: usize): void;
+  usedButLent(mut g: CodegenState, mark: usize): void;
+  letGoOfHeld(mut g: CodegenState, prog: Program): void;
+  lentFunction(mut g: CodegenState, prog: Program, fnId: FunctionId, callable: u32): LlvmValue;
+  keptFunction(mut g: CodegenState, prog: Program, fnId: FunctionId, callable: u32): LlvmValue;
+  callHeld(mut g: CodegenState, prog: Program, heldVal: LlvmValue, callable: u32, args: LlvmValue[]): CallValueResult;
+  arenaRelease(mut g: CodegenState, prog: Program, place: LlvmValue): void;
+  pointerElementPlace(mut g: CodegenState, prog: Program, id: ExprId, ptrExpr: ExprId, indexExpr: ExprId): PlaceTy;
+}

@@ -1,0 +1,375 @@
+import { Pointer } from "std/mem";
+import { basename, dirname } from "std/path";
+import { SourceFile } from "../syntax/source.jt";
+import { Parts } from "../sema/parts.jt";
+import { Integer, Ty, TypeKind, integerFromId } from "../sema/types/ty.jt";
+import {
+  DiFlags,
+  DwarfEmissionKind,
+  DwarfSourceLanguage,
+  DwarfTypeEncoding,
+  LlvmBuilder,
+  LlvmContext,
+  LlvmDiBuilder,
+  LlvmMetadata,
+  LlvmModule,
+  LlvmValue,
+  ModuleFlagBehavior,
+  llvmAddModuleFlag,
+  llvmConstInt,
+  llvmDebugMetadataVersion,
+  llvmDiCreateAutoVariable,
+  llvmDiCreateBasicType,
+  llvmDiCreateBuilder,
+  llvmDiCreateCompileUnit,
+  llvmDiCreateDebugLocation,
+  llvmDiCreateExpression,
+  llvmDiCreateFile,
+  llvmDiCreateFunction,
+  llvmDiCreateParameterVariable,
+  llvmDiCreatePointerType,
+  llvmDiCreateSubroutineType,
+  llvmDiDisposeBuilder,
+  llvmDiFinalize,
+  llvmDiInsertDeclareAtEnd,
+  llvmGetBasicBlockTerminator,
+  llvmGetInsertBlock,
+  llvmGetValueName,
+  llvmInt32Type,
+  llvmMetadataAsValue,
+  llvmSetCurrentDebugLocation,
+  llvmSetSubprogram,
+  llvmValueAsMetadata,
+} from "./llvm.jt";
+
+type FileSegment = {
+  start: u32;
+  startLine: usize;
+  file: LlvmMetadata;
+};
+
+export type ActiveScope = {
+  scope: LlvmMetadata;
+  file: LlvmMetadata;
+};
+
+export type FunctionDebugInfo = {
+  name: string;
+  offset: u32;
+  returnTy: Ty;
+  paramTys: Ty[];
+};
+
+export type LocalDebugInfo = {
+  name: string;
+  offset: u32;
+  place: LlvmValue;
+  ty: Ty;
+  hasArgNo: boolean;
+  argNo: u32;
+};
+
+type PathSplit = {
+  dir: string;
+  file: string;
+};
+
+function splitPath(path: string): PathSplit {
+  const f = basename(path);
+  const d = dirname(path);
+  return {
+    dir: d.byteLength > 0 ? d : ".",
+    file: f.byteLength > 0 ? f : path.clone(),
+  };
+}
+
+type Located = {
+  file: LlvmMetadata;
+  line: u32;
+  column: u32;
+};
+
+export class DebugInfo {
+  context: LlvmContext;
+  builder: LlvmDiBuilder;
+  compileUnit: LlvmMetadata;
+  segments: FileSegment[];
+  pointerBits: u64;
+  optimize: boolean;
+  hasCurrent: boolean;
+  current: ActiveScope;
+
+  constructor(
+    context: LlvmContext,
+    mod: LlvmModule,
+    source: SourceFile,
+    parts: Parts,
+    pointerBits: u64,
+    optimize: boolean,
+  ) {
+    const i32Ty = llvmInt32Type(context);
+    llvmAddModuleFlag(
+      mod,
+      ModuleFlagBehavior.Warning,
+      "Dwarf Version",
+      llvmValueAsMetadata(llvmConstInt(i32Ty, 4, false)),
+    );
+    llvmAddModuleFlag(
+      mod,
+      ModuleFlagBehavior.Warning,
+      "Debug Info Version",
+      llvmValueAsMetadata(llvmConstInt(i32Ty, llvmDebugMetadataVersion() as u64, false)),
+    );
+
+    const split = splitPath(source.path);
+    const builder = llvmDiCreateBuilder(mod);
+    const rootFile = llvmDiCreateFile(builder, split.file, split.dir);
+    const cu = llvmDiCreateCompileUnit(
+      builder,
+      DwarfSourceLanguage.C,
+      rootFile,
+      "jolt",
+      optimize,
+      "",
+      0,
+      "",
+      DwarfEmissionKind.Full,
+      0,
+      false,
+      false,
+      "",
+      "",
+    );
+
+    const segments: FileSegment[] = [];
+    segments.push({ start: 0, startLine: 1, file: rootFile });
+    for (let i: usize = 0; i < (parts.files.length as usize); i += 1) {
+      const entry = parts.files[i];
+      const sp = splitPath(entry.source.path);
+      const file = llvmDiCreateFile(builder, sp.file, sp.dir);
+      segments.push({
+        start: entry.offset,
+        startLine: source.position(entry.offset).line,
+        file,
+      });
+    }
+    for (let i: usize = 0; i < (parts.modules.length as usize); i += 1) {
+      const m = parts.modules[i];
+      const filename = m.name.byteLength === 0 ? "std/core.jt" : `${m.name}.jt`;
+      const file = llvmDiCreateFile(builder, filename, ".");
+      segments.push({
+        start: m.offset,
+        startLine: source.position(m.offset).line,
+        file,
+      });
+    }
+
+    this.context = context;
+    this.builder = builder;
+    this.compileUnit = cu;
+    this.segments = segments;
+    this.pointerBits = pointerBits;
+    this.optimize = optimize;
+    this.hasCurrent = false;
+    this.current = { scope: Pointer.null<u8>(), file: Pointer.null<u8>() };
+  }
+
+  enterFunction(
+    irBuilder: LlvmBuilder,
+    source: SourceFile,
+    fnVal: LlvmValue,
+    info: FunctionDebugInfo,
+  ): void {
+    const loc = this.locate(source, info.offset);
+    const paramList: LlvmMetadata[] = [];
+    const retDi = this.diType(info.returnTy);
+    paramList.push(retDi !== null ? retDi : Pointer.null<u8>());
+    for (let i: usize = 0; i < (info.paramTys.length as usize); i += 1) {
+      const pdi = this.diType(info.paramTys[i]);
+      if (pdi !== null) {
+        paramList.push(pdi);
+      }
+    }
+    const subroutine = llvmDiCreateSubroutineType(this.builder, loc.file, paramList, DiFlags.Zero);
+    const linkage = llvmGetValueName(fnVal);
+    const subprogram = llvmDiCreateFunction(
+      this.builder,
+      loc.file,
+      info.name,
+      linkage,
+      loc.file,
+      loc.line,
+      subroutine,
+      true,
+      true,
+      loc.line,
+      DiFlags.Zero,
+      this.optimize,
+    );
+    llvmSetSubprogram(fnVal, subprogram);
+    this.hasCurrent = true;
+    this.current = { scope: subprogram, file: loc.file };
+    const debugLoc = llvmDiCreateDebugLocation(
+      this.context,
+      loc.line,
+      loc.column,
+      subprogram,
+      Pointer.null<u8>(),
+    );
+    llvmSetCurrentDebugLocation(irBuilder, debugLoc);
+  }
+
+  leaveFunction(irBuilder: LlvmBuilder): void {
+    this.hasCurrent = false;
+    llvmSetCurrentDebugLocation(irBuilder, Pointer.null<u8>());
+  }
+
+  takeScope(): ActiveScope? {
+    if (!this.hasCurrent) { return null; }
+    this.hasCurrent = false;
+    return { scope: this.current.scope, file: this.current.file };
+  }
+
+  restoreScope(scope: ActiveScope?): void {
+    if (scope === null) {
+      this.hasCurrent = false;
+    } else {
+      this.hasCurrent = true;
+      this.current = { scope: scope.scope, file: scope.file };
+    }
+  }
+
+  setLocation(irBuilder: LlvmBuilder, source: SourceFile, offset: u32): void {
+    if (!this.hasCurrent) { return; }
+    const loc = this.locate(source, offset);
+    if (loc.file.address() !== this.current.file.address()) { return; }
+    const debugLoc = llvmDiCreateDebugLocation(
+      this.context,
+      loc.line,
+      loc.column,
+      this.current.scope,
+      Pointer.null<u8>(),
+    );
+    llvmSetCurrentDebugLocation(irBuilder, debugLoc);
+  }
+
+  declareLocal(irBuilder: LlvmBuilder, source: SourceFile, local: LocalDebugInfo): void {
+    if (!this.hasCurrent) { return; }
+    const block = llvmGetInsertBlock(irBuilder);
+    if (block.isNull()) { return; }
+    if (!llvmGetBasicBlockTerminator(block).isNull()) { return; }
+    const diTy = this.diType(local.ty);
+    if (diTy === null) { return; }
+    const loc = this.locate(source, local.offset);
+    if (loc.file.address() !== this.current.file.address()) { return; }
+    const variable = local.hasArgNo
+      ? llvmDiCreateParameterVariable(
+          this.builder,
+          this.current.scope,
+          local.name,
+          local.argNo,
+          loc.file,
+          loc.line,
+          diTy,
+          true,
+          DiFlags.Zero,
+        )
+      : llvmDiCreateAutoVariable(
+          this.builder,
+          this.current.scope,
+          local.name,
+          loc.file,
+          loc.line,
+          diTy,
+          true,
+          DiFlags.Zero,
+          0,
+        );
+    const expr = llvmDiCreateExpression(this.builder, []);
+    const debugLoc = llvmDiCreateDebugLocation(
+      this.context,
+      loc.line,
+      loc.column,
+      this.current.scope,
+      Pointer.null<u8>(),
+    );
+    llvmDiInsertDeclareAtEnd(this.builder, local.place, variable, expr, debugLoc, block);
+  }
+
+  finalize(): void {
+    llvmDiFinalize(this.builder);
+  }
+
+  dispose(): void {
+    llvmDiDisposeBuilder(this.builder);
+  }
+
+  locate(source: SourceFile, offset: u32): Located {
+    const textLen = source.byteLen() as u32;
+    const clamped = offset < textLen ? offset : textLen;
+    let index: usize = 0;
+    for (let i: usize = 0; i < (this.segments.length as usize); i += 1) {
+      if (this.segments[i].start <= clamped) {
+        index = i;
+      } else {
+        break;
+      }
+    }
+    const seg = this.segments[index];
+    const pos = source.position(clamped);
+    const line = pos.line >= seg.startLine ? pos.line - seg.startLine + 1 : 1;
+    return {
+      file: seg.file,
+      line: line as u32,
+      column: pos.column as u32,
+    };
+  }
+
+  diType(ty: Ty): LlvmMetadata? {
+    if (ty.kind === TypeKind.Number) {
+      return llvmDiCreateBasicType(this.builder, "number", 64, DwarfTypeEncoding.Float, DiFlags.Zero);
+    }
+    if (ty.kind === TypeKind.F32) {
+      return llvmDiCreateBasicType(this.builder, "f32", 32, DwarfTypeEncoding.Float, DiFlags.Zero);
+    }
+    if (ty.kind === TypeKind.Boolean) {
+      return llvmDiCreateBasicType(this.builder, "boolean", 8, DwarfTypeEncoding.Boolean, DiFlags.Zero);
+    }
+    if (ty.kind === TypeKind.Integer) {
+      switch (integerFromId(ty.id)) {
+        case Integer.I8:
+          return llvmDiCreateBasicType(this.builder, "i8", 8, DwarfTypeEncoding.Signed, DiFlags.Zero);
+        case Integer.I16:
+          return llvmDiCreateBasicType(this.builder, "i16", 16, DwarfTypeEncoding.Signed, DiFlags.Zero);
+        case Integer.I32:
+          return llvmDiCreateBasicType(this.builder, "i32", 32, DwarfTypeEncoding.Signed, DiFlags.Zero);
+        case Integer.I64:
+          return llvmDiCreateBasicType(this.builder, "i64", 64, DwarfTypeEncoding.Signed, DiFlags.Zero);
+        case Integer.Isize:
+          return llvmDiCreateBasicType(this.builder, "isize", this.pointerBits, DwarfTypeEncoding.Signed, DiFlags.Zero);
+        case Integer.U8:
+          return llvmDiCreateBasicType(this.builder, "u8", 8, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
+        case Integer.U16:
+          return llvmDiCreateBasicType(this.builder, "u16", 16, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
+        case Integer.U32:
+          return llvmDiCreateBasicType(this.builder, "u32", 32, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
+        case Integer.U64:
+          return llvmDiCreateBasicType(this.builder, "u64", 64, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
+        case Integer.Usize:
+          return llvmDiCreateBasicType(this.builder, "usize", this.pointerBits, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
+      }
+    }
+    if (ty.kind === TypeKind.Pointer) {
+      const pointee = llvmDiCreateBasicType(this.builder, "u8", 8, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
+      return llvmDiCreatePointerType(
+        this.builder,
+        pointee,
+        this.pointerBits,
+        this.pointerBits as u32,
+        0,
+        "Pointer",
+      );
+    }
+    return null;
+  }
+}

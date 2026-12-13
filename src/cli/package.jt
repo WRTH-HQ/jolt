@@ -1,0 +1,443 @@
+import { createDir, exists, isDir, writeText } from "std/fs";
+import { TextEncoder } from "std/io";
+import { basename, dirname, join } from "std/path";
+import { Command, cwd } from "std/process";
+import { decodeUtf8Lossy } from "../syntax/source.jt";
+import {
+  DepSourceKind,
+  Dependency,
+  Permission,
+  ProjectConfig,
+  RuntimeMode,
+  dependencyPackageDir,
+  findProject,
+  parsePermission,
+  permissionName,
+} from "../syntax/project.jt";
+
+function escapeJson(s: string): string {
+  const bytes = TextEncoder.encode(s);
+  const out: u8[] = [];
+  for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
+    const b = bytes[i];
+    if (b === 34) {
+      out.push(92); out.push(34);
+    } else if (b === 92) {
+      out.push(92); out.push(92);
+    } else if (b === 10) {
+      out.push(92); out.push(110);
+    } else if (b === 13) {
+      out.push(92); out.push(114);
+    } else if (b === 9) {
+      out.push(92); out.push(116);
+    } else {
+      out.push(b);
+    }
+  }
+  return decodeUtf8Lossy(out);
+}
+
+function relativeDisplay(root: string, path: string): string {
+  const normRoot = root.replaceAll("\\", "/");
+  const normPath = path.replaceAll("\\", "/");
+  const prefix = normRoot.endsWith("/") ? normRoot : `${normRoot}/`;
+  if (normPath === normRoot) {
+    return ".";
+  }
+  if (normPath.startsWith(prefix)) {
+    let p = normPath.start;
+    let count: usize = 0;
+    const prefixLen = prefix.byteLength as usize;
+    let idx: usize = 0;
+    while (idx < prefixLen) {
+      p = normPath.next(p);
+      count += 1;
+      idx = count;
+    }
+    const stripped = normPath.slice(p, normPath.end);
+    return stripped.byteLength === 0 ? "." : stripped;
+  }
+  return normPath;
+}
+
+function formatManifest(config: ProjectConfig, root: string): string {
+  const lines: string[] = [];
+  if (config.name !== null) {
+    lines.push(`  "name": "${escapeJson(config.name)}"`);
+  }
+  if (config.version !== null) {
+    lines.push(`  "version": "${escapeJson(config.version)}"`);
+  }
+  if (config.entry !== null) {
+    lines.push(`  "entry": "${escapeJson(relativeDisplay(root, config.entry))}"`);
+  }
+  if (config.runtime === RuntimeMode.None) {
+    lines.push("  \"runtime\": \"none\"");
+  }
+  if (config.allowUnsafe) {
+    lines.push("  \"unsafe\": true");
+  }
+  if (config.dependencies.length === 0) {
+    lines.push("  \"dependencies\": {}");
+  } else {
+    const depLines: string[] = [];
+    for (let i: usize = 0; i < (config.dependencies.length as usize); i += 1) {
+      const dep = config.dependencies[i];
+      const fields: string[] = [];
+      if (dep.sourceKind === DepSourceKind.Path) {
+        fields.push(`"path": "${escapeJson(relativeDisplay(root, dep.path))}"`);
+      } else if (dep.sourceKind === DepSourceKind.Git) {
+        fields.push(`"git": "${escapeJson(dep.gitUrl)}"`);
+        if (dep.gitRev !== null) {
+          fields.push(`"rev": "${escapeJson(dep.gitRev)}"`);
+        }
+      }
+      if (dep.version !== null) {
+        fields.push(`"version": "${escapeJson(dep.version)}"`);
+      }
+      if (dep.allow.length > 0) {
+        const perms: string[] = [];
+        for (let j: usize = 0; j < (dep.allow.length as usize); j += 1) {
+          perms.push(`"${permissionName(dep.allow[j])}"`);
+        }
+        fields.push(`"allow": [${perms.join(", ")}]`);
+      }
+      depLines.push(`    "${escapeJson(dep.name)}": { ${fields.join(", ")} }`);
+    }
+    lines.push(`  "dependencies": {\n${depLines.join(",\n")}\n  }`);
+  }
+  return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+type LockedPackage = {
+  name: string;
+  kind: string;
+  source: string;
+  resolved: string;
+};
+
+function formatLockfile(packages: LockedPackage[]): string {
+  if (packages.length === 0) {
+    return "{\n  \"version\": 1,\n  \"packages\": {}\n}\n";
+  }
+  const entries: string[] = [];
+  for (let i: usize = 0; i < (packages.length as usize); i += 1) {
+    const pkg = packages[i];
+    entries.push(
+      `    "${escapeJson(pkg.name)}": {\n      "kind": "${escapeJson(pkg.kind)}",\n      "source": "${escapeJson(pkg.source)}",\n      "resolved": "${escapeJson(pkg.resolved)}"\n    }`,
+    );
+  }
+  return `{\n  "version": 1,\n  "packages": {\n${entries.join(",\n")}\n  }\n}\n`;
+}
+
+function ensureDirAll(dir: string): Result<void, string> {
+  if (dir.byteLength === 0 || dir === "." || dir === "/" || isDir(dir)) {
+    return Ok();
+  }
+  const parent = dirname(dir);
+  if (parent !== dir && parent.byteLength > 0 && parent !== ".") {
+    const pRes = ensureDirAll(parent);
+    if (!pRes.ok) { return pRes; }
+  }
+  const mk = createDir(dir);
+  if (!mk.ok && !isDir(dir)) {
+    return Err(mk.error.message);
+  }
+  return Ok();
+}
+
+function syncGitDep(name: string, url: string, rev: string?, target: string): Result<void, string> {
+  const parent = dirname(target);
+  if (parent.byteLength > 0 && parent !== ".") {
+    const mk = ensureDirAll(parent);
+    if (!mk.ok) {
+      return Err(`cannot create \`${parent}\`: ${mk.error}`);
+    }
+  }
+  if (exists(join(target, ".git"))) {
+    const cmd = new Command("git");
+    cmd.args(["fetch", "--all", "--tags", "--quiet"]);
+    cmd.cwd(target);
+    const out = cmd.output();
+    if (!out.ok) {
+      return Err(`failed to run \`git fetch\` for \`${name}\`: ${out.error.message}`);
+    }
+    if (!out.value.ok()) {
+      return Err(`\`git fetch\` failed for package \`${name}\``);
+    }
+  } else {
+    const cmd = new Command("git");
+    cmd.args(["clone", "--quiet", url, target]);
+    const out = cmd.output();
+    if (!out.ok) {
+      return Err(`failed to run \`git clone\` for \`${name}\`: ${out.error.message}`);
+    }
+    if (!out.value.ok()) {
+      return Err(`\`git clone ${url}\` failed for package \`${name}\``);
+    }
+  }
+  if (rev !== null) {
+    const cmd = new Command("git");
+    cmd.args(["checkout", "--quiet", rev]);
+    cmd.cwd(target);
+    const out = cmd.output();
+    if (!out.ok) {
+      return Err(`failed to run \`git checkout ${rev}\` for \`${name}\`: ${out.error.message}`);
+    }
+    if (!out.value.ok()) {
+      return Err(`\`git checkout ${rev}\` failed for package \`${name}\``);
+    }
+  }
+  return Ok();
+}
+
+function gitHeadSha(dir: string): string? {
+  const cmd = new Command("git");
+  cmd.args(["rev-parse", "HEAD"]);
+  cmd.cwd(dir);
+  const out = cmd.output();
+  if (!out.ok || !out.value.ok()) { return null; }
+  return out.value.stdout.trim();
+}
+
+function installConfig(root: string, config: ProjectConfig): i32 {
+  const locked: LockedPackage[] = [];
+  for (let i: usize = 0; i < (config.dependencies.length as usize); i += 1) {
+    const dep = config.dependencies[i];
+    if (dep.sourceKind === DepSourceKind.Path) {
+      if (!isDir(dep.path)) {
+        console.error(`error: path dependency \`${dep.name}\` does not exist at \`${dep.path}\``);
+        return 1;
+      }
+      const rel = relativeDisplay(root, dep.path);
+      locked.push({
+        name: dep.name.clone(),
+        kind: "path",
+        source: rel.clone(),
+        resolved: rel,
+      });
+    } else if (dep.sourceKind === DepSourceKind.Git) {
+      const target = dependencyPackageDir(dep, root);
+      const sync = syncGitDep(dep.name, dep.gitUrl, dep.gitRev, target);
+      if (!sync.ok) {
+        console.error(`error: ${sync.error}`);
+        return 1;
+      }
+      const sha = gitHeadSha(target) ?? "unknown";
+      locked.push({
+        name: dep.name.clone(),
+        kind: "git",
+        source: dep.gitUrl.clone(),
+        resolved: sha,
+      });
+    }
+  }
+  const lockPath = join(root, "jolt.lock");
+  const w = writeText(lockPath, formatLockfile(locked));
+  if (!w.ok) {
+    console.error(`error: cannot write \`${lockPath}\`: ${w.error.message}`);
+    return 1;
+  }
+  console.log(`installed ${locked.length} package(s) and wrote \`jolt.lock\``);
+  return 0;
+}
+
+export function initCommand(args: string[]): i32 {
+  if (args.length > 1) {
+    console.error("usage: jolt init [<name>]");
+    return 2;
+  }
+  const cwdRes = cwd();
+  if (!cwdRes.ok) {
+    console.error(`error: cannot read current directory: ${cwdRes.error.message}`);
+    return 1;
+  }
+  const dir = cwdRes.value;
+  const manifest = join(dir, "jolt.json");
+  if (exists(manifest)) {
+    console.error("error: `jolt.json` already exists in this directory");
+    return 1;
+  }
+  let name = "app";
+  if (args.length === 1) {
+    name = args[0].clone();
+  } else {
+    const base = basename(dir);
+    if (base.byteLength > 0) { name = base; }
+  }
+  const config: ProjectConfig = {
+    name: name.clone(),
+    version: "0.1.0",
+    entry: join(dir, "src/main.jt"),
+    runtime: RuntimeMode.Default,
+    allowUnsafe: false,
+    link: [],
+    dependencies: [],
+  };
+  const wm = writeText(manifest, formatManifest(config, dir));
+  if (!wm.ok) {
+    console.error(`error: cannot write \`jolt.json\`: ${wm.error.message}`);
+    return 1;
+  }
+  const srcDir = join(dir, "src");
+  const mainFile = join(srcDir, "main.jt");
+  if (!exists(mainFile)) {
+    const mk = ensureDirAll(srcDir);
+    if (!mk.ok) {
+      console.error(`error: cannot create \`src/\`: ${mk.error}`);
+      return 1;
+    }
+    const starter = `function main() {\n  console.log("hello from ${escapeJson(name)}");\n}\n`;
+    const wf = writeText(mainFile, starter);
+    if (!wf.ok) {
+      console.error(`error: cannot write \`src/main.jt\`: ${wf.error.message}`);
+      return 1;
+    }
+  }
+  console.log(`initialized Jolt package \`${name}\``);
+  return 0;
+}
+
+export function addCommand(args: string[]): i32 {
+  if (args.length === 0) {
+    console.error(
+      "usage: jolt add <name> (--path <dir> | --git <url> [--tag <ref> | --rev <ref>]) [--allow <perms>]",
+    );
+    return 2;
+  }
+  const depName = args[0].clone();
+  let pathArg: string? = null;
+  let gitArg: string? = null;
+  let revArg: string? = null;
+  const allow: Permission[] = [];
+  let i: usize = 1;
+  while (i < (args.length as usize)) {
+    const flag = args[i];
+    if (flag === "--path") {
+      if (i + 1 >= (args.length as usize)) {
+        console.error("error: `--path` requires a directory");
+        return 2;
+      }
+      pathArg = args[i + 1].clone();
+      i += 2;
+    } else if (flag === "--git") {
+      if (i + 1 >= (args.length as usize)) {
+        console.error("error: `--git` requires a repository URL");
+        return 2;
+      }
+      gitArg = args[i + 1].clone();
+      i += 2;
+    } else if (flag === "--tag" || flag === "--rev" || flag === "--branch") {
+      if (i + 1 >= (args.length as usize)) {
+        console.error(`error: \`${flag}\` requires a value`);
+        return 2;
+      }
+      revArg = args[i + 1].clone();
+      i += 2;
+    } else if (flag === "--allow") {
+      if (i + 1 >= (args.length as usize)) {
+        console.error("error: `--allow` requires a comma-separated permission list");
+        return 2;
+      }
+      const parts = args[i + 1].split(",");
+      for (let j: usize = 0; j < (parts.length as usize); j += 1) {
+        const raw = parts[j];
+        if (raw.byteLength === 0) { continue; }
+        const perm = parsePermission(raw.trim());
+        if (perm === null) {
+          console.error(`error: unknown permission \`${raw}\` (expected: fs, net, os, io, unsafe)`);
+          return 2;
+        }
+        let seen = false;
+        for (let k: usize = 0; k < (allow.length as usize); k += 1) {
+          if (allow[k] === perm) { seen = true; break; }
+        }
+        if (!seen) { allow.push(perm); }
+      }
+      i += 2;
+    } else {
+      console.error(`error: unknown option \`${flag}\` for \`jolt add\``);
+      return 2;
+    }
+  }
+
+  const foundRes = findProject(".");
+  if (!foundRes.ok) {
+    console.error(`error: ${foundRes.error}`);
+    return 1;
+  }
+  const found = foundRes.value;
+  if (found === null) {
+    console.error("error: no `jolt.json` found (run `jolt init` first)");
+    return 1;
+  }
+  const manifestPath = found.manifestPath.clone();
+  const config = found.config;
+  const root = dirname(manifestPath);
+  const rootDir = root.byteLength > 0 ? root : ".";
+
+  let sourceKind = DepSourceKind.None;
+  let depPath = "";
+  let gitUrl = "";
+  if (pathArg !== null && gitArg !== null) {
+    console.error("error: pass either `--path` or `--git`, not both");
+    return 2;
+  } else if (pathArg !== null) {
+    sourceKind = DepSourceKind.Path;
+    depPath = join(rootDir, pathArg);
+  } else if (gitArg !== null) {
+    sourceKind = DepSourceKind.Git;
+    gitUrl = gitArg;
+  } else {
+    console.error("error: `jolt add` requires `--path <dir>` or `--git <url>`");
+    return 2;
+  }
+
+  const dep: Dependency = {
+    name: depName.clone(),
+    version: null,
+    sourceKind,
+    path: depPath,
+    gitUrl,
+    gitRev: revArg,
+    allow,
+  };
+  let replaceIdx: i64 = -1;
+  for (let idx: usize = 0; idx < (config.dependencies.length as usize); idx += 1) {
+    if (config.dependencies[idx].name === depName) {
+      replaceIdx = idx as i64;
+      break;
+    }
+  }
+  if (replaceIdx >= 0) {
+    config.dependencies[replaceIdx as usize] = dep;
+  } else {
+    config.dependencies.push(dep);
+  }
+  const wm = writeText(manifestPath, formatManifest(config, rootDir));
+  if (!wm.ok) {
+    console.error(`error: cannot write \`${manifestPath}\`: ${wm.error.message}`);
+    return 1;
+  }
+  return installConfig(rootDir, config);
+}
+
+export function installCommand(args: string[]): i32 {
+  if (args.length > 0) {
+    console.error("usage: jolt install");
+    return 2;
+  }
+  const foundRes = findProject(".");
+  if (!foundRes.ok) {
+    console.error(`error: ${foundRes.error}`);
+    return 1;
+  }
+  const found = foundRes.value;
+  if (found === null) {
+    console.error("error: no `jolt.json` found");
+    return 1;
+  }
+  const root = dirname(found.manifestPath);
+  const rootDir = root.byteLength > 0 ? root : ".";
+  return installConfig(rootDir, found.config);
+}

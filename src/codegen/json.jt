@@ -1,0 +1,1564 @@
+// projects #the-standard-library
+import { Pointer } from "std/mem";
+import { Argument, ExprId, NO_ID } from "../syntax/tree.jt";
+import {
+  Integer,
+  Ty,
+  TypeKind,
+  integerBits,
+  integerFromId,
+  integerIsSigned,
+  tyKey,
+  tyString,
+} from "../sema/types/ty.jt";
+import { Field, JsonCall, JsonCallKind } from "../sema/types/tables.jt";
+import {
+  IntPredicate,
+  Linkage,
+  LlvmType,
+  LlvmValue,
+  RealPredicate,
+  llvmAddFunction,
+  llvmAddIncoming,
+  llvmAppendBasicBlock,
+  llvmBuildAdd,
+  llvmBuildAnd,
+  llvmBuildBr,
+  llvmBuildCondBr,
+  llvmBuildExtractValue,
+  llvmBuildFCmp,
+  llvmBuildFPExt,
+  llvmBuildFPTrunc,
+  llvmBuildGEP2,
+  llvmBuildICmp,
+  llvmBuildInBoundsGEP2,
+  llvmBuildInsertValue,
+  llvmBuildIsNotNull,
+  llvmBuildLoad2,
+  llvmBuildPhi,
+  llvmBuildRet,
+  llvmBuildRetVoid,
+  llvmBuildSExt,
+  llvmBuildStore,
+  llvmBuildStructGEP2,
+  llvmBuildTruncOrBitCast,
+  llvmBuildZExt,
+  llvmConstAllOnes,
+  llvmConstInt,
+  llvmConstNull,
+  llvmConstPointerNull,
+  llvmConstReal,
+  llvmDoubleType,
+  llvmFloatType,
+  llvmFunctionType,
+  llvmGetInsertBlock,
+  llvmGetNamedFunction,
+  llvmGetParam,
+  llvmGetUndef,
+  llvmInt1Type,
+  llvmInt8Type,
+  llvmInt32Type,
+  llvmInt64Type,
+  llvmPositionAtEnd,
+  llvmSetLinkage,
+  llvmStructType,
+  llvmVoidType,
+} from "./llvm.jt";
+import { CodegenEngine, CodegenState, Program } from "./state.jt";
+import { expectBool, stringConstant } from "./values.jt";
+import { outcomeObject } from "./objects.jt";
+
+@extern("C")
+declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
+
+const ARRAY_ELEMENTS_OFFSET: u64 = 48;
+
+function isInstructionValue(val: LlvmValue): boolean {
+  return !(unsafe LLVMIsAInstruction(val)).isNull();
+}
+
+function signedMinBits(intTy: Integer): u64 {
+  switch (intTy) {
+    case Integer.I8: return 0xffff_ffff_ffff_ff80;
+    case Integer.I16: return 0xffff_ffff_ffff_8000;
+    case Integer.I32: return 0xffff_ffff_8000_0000;
+    default: return 0x8000_0000_0000_0000;
+  }
+}
+
+function signedMaxBits(intTy: Integer): u64 {
+  switch (intTy) {
+    case Integer.I8: return 127;
+    case Integer.I16: return 32767;
+    case Integer.I32: return 2147483647;
+    default: return 0x7fff_ffff_ffff_ffff;
+  }
+}
+
+function unsignedMaxBits(intTy: Integer): u64 {
+  switch (intTy) {
+    case Integer.U8: return 255;
+    case Integer.U16: return 65535;
+    case Integer.U32: return 4294967295;
+    default: return 0xffff_ffff_ffff_ffff;
+  }
+}
+
+function jsonFn(g: CodegenState, name: string, sig: LlvmType): LlvmValue {
+  const existing = llvmGetNamedFunction(g.module, name);
+  if (!existing.isNull()) {
+    return existing;
+  }
+  return llvmAddFunction(g.module, name, sig);
+}
+
+function isJsonValueObject(prog: Program, object: u32): boolean {
+  if (prog.names.jsonValueStmt === NO_ID) {
+    return false;
+  }
+  const clsStmt = prog.types.classes.of(object);
+  return clsStmt !== null && clsStmt === prog.names.jsonValueStmt;
+}
+
+function jsonWriteRawLiteral(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  writer: LlvmValue,
+  text: string,
+): void {
+  const constant = stringConstant(g, text);
+  const parts = eng.stringParts(g, prog, constant);
+  const ptrTy = g.ptrType();
+  const sig = llvmFunctionType(llvmVoidType(g.context), [g.sizeType, ptrTy, g.sizeType], false);
+  const func = jsonFn(g, "jolt_json_write_raw", sig);
+  g.call(func, [writer, parts.bytes, parts.length], "");
+}
+
+function jsonWriteStringValue(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  writer: LlvmValue,
+  text: LlvmValue,
+): void {
+  const parts = eng.stringParts(g, prog, text);
+  const ptrTy = g.ptrType();
+  const sig = llvmFunctionType(llvmVoidType(g.context), [g.sizeType, ptrTy, g.sizeType], false);
+  const func = jsonFn(g, "jolt_json_write_string", sig);
+  g.call(func, [writer, parts.bytes, parts.length], "");
+}
+
+function jsonSetErrorLiteral(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  reader: LlvmValue,
+  message: string,
+): void {
+  const constant = stringConstant(g, message);
+  const parts = eng.stringParts(g, prog, constant);
+  const ptrTy = g.ptrType();
+  const sig = llvmFunctionType(llvmVoidType(g.context), [g.sizeType, ptrTy, g.sizeType], false);
+  const func = jsonFn(g, "jolt_json_set_error", sig);
+  g.call(func, [reader, parts.bytes, parts.length], "");
+}
+
+function stringEqualsLiteral(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  literal: string,
+): LlvmValue {
+  const constant = stringConstant(g, literal);
+  return eng.stringEqualInline(g, prog, val, constant);
+}
+
+function pushToArray(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  arrayPlace: LlvmValue,
+  ty: Ty,
+  val: LlvmValue,
+): void {
+  const arrayId = ty.id;
+  const elemTy = prog.types.arrays.element(arrayId);
+  const ptrTy = g.ptrType();
+  const headerTy = llvmStructType(g.context, [g.sizeType, g.sizeType, g.sizeType], false);
+  const fn = g.currentFunction();
+  const block = llvmBuildLoad2(g.builder, ptrTy, arrayPlace, "array");
+  const nonNull = expectBool(g, llvmBuildIsNotNull(g.builder, block, "has_block"), true);
+  const check = llvmAppendBasicBlock(g.context, fn, "push.check");
+  const fast = llvmAppendBasicBlock(g.context, fn, "push.fast");
+  const slow = llvmAppendBasicBlock(g.context, fn, "push.slow");
+  const done = llvmAppendBasicBlock(g.context, fn, "push.done");
+  llvmBuildCondBr(g.builder, nonNull, check, slow);
+
+  llvmPositionAtEnd(g.builder, check);
+  const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
+  const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
+  if (isInstructionValue(count)) {
+    g.tagArrayHeader(count);
+  }
+  const unique = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    count,
+    llvmConstInt(g.sizeType, 1, false),
+    "unique",
+  );
+  const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
+  const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
+  if (isInstructionValue(len)) {
+    g.tagArrayHeader(len);
+  }
+  const capPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 2, "cap_ptr");
+  const cap = llvmBuildLoad2(g.builder, g.sizeType, capPtr, "cap");
+  if (isInstructionValue(cap)) {
+    g.tagArrayHeader(cap);
+  }
+  const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");
+  const fastOk = expectBool(g, llvmBuildAnd(g.builder, unique, hasRoom, "fast_ok"), true);
+  llvmBuildCondBr(g.builder, fastOk, fast, slow);
+
+  llvmPositionAtEnd(g.builder, fast);
+  const nextLen = llvmBuildAdd(g.builder, len, llvmConstInt(g.sizeType, 1, false), "next_len");
+  const lenStore = llvmBuildStore(g.builder, nextLen, lenPtr);
+  g.tagArrayHeader(lenStore);
+  const elems = llvmBuildInBoundsGEP2(
+    g.builder,
+    llvmInt8Type(g.context),
+    block,
+    [llvmConstInt(g.sizeType, ARRAY_ELEMENTS_OFFSET, false)],
+    "elements",
+  );
+  const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+  const fastSlot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [len], "slot");
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, slow);
+  const elemSize = eng.elementSize(g, prog, elemTy);
+  const dropped = eng.runOf(g, prog, arrayId, false);
+  const held = eng.runOf(g, prog, arrayId, true);
+  const slowSlot = g.call(g.runtime.arrayGrow, [arrayPlace, elemSize, dropped, held], "array");
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, done);
+  const at = llvmBuildPhi(g.builder, ptrTy, "at");
+  llvmAddIncoming(at, [fastSlot, slowSlot], [fast, slow]);
+  const store = llvmBuildStore(g.builder, val, at);
+  g.tagData(store);
+}
+
+export function jsonCalled(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  call: JsonCall,
+  args: Argument[],
+): LlvmValue {
+  if (call.kind === JsonCallKind.Stringify) {
+    return jsonStringify(g, prog, eng, args[0].value, call.target.clone());
+  }
+  return jsonParse(g, prog, eng, id, args[0].value, call.target.clone(), call.error.clone());
+}
+
+export function jsonStringify(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  arg: ExprId,
+  ty: Ty,
+): LlvmValue {
+  const hasVal = ty.kind !== TypeKind.Null;
+  const val = hasVal ? eng.value(g, prog, arg) : Pointer.null<u8>();
+  const writerNew = jsonFn(g, "jolt_json_writer_new", llvmFunctionType(g.sizeType, [], false));
+  const writer = g.call(writerNew, [], "writer");
+
+  if (hasVal) {
+    emitJsonWrite(g, prog, eng, writer, val, ty.clone());
+    eng.release(g, prog, val, ty);
+  } else {
+    const writeNull = jsonFn(
+      g,
+      "jolt_json_write_null",
+      llvmFunctionType(llvmVoidType(g.context), [g.sizeType], false),
+    );
+    g.call(writeNull, [writer], "");
+  }
+
+  const ptrTy = g.ptrType();
+  const finish = jsonFn(
+    g,
+    "jolt_json_writer_finish",
+    llvmFunctionType(llvmVoidType(g.context), [g.sizeType, ptrTy], false),
+  );
+  const out = g.roomOf(g.stringType);
+  g.call(finish, [writer, out], "");
+  return llvmBuildLoad2(g.builder, g.stringType, out, "json");
+}
+
+function emitJsonWrite(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  writer: LlvmValue,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  const helper = jsonWriterFor(g, prog, eng, ty.clone());
+  const place = g.room(prog.types, ty);
+  llvmBuildStore(g.builder, val, place);
+  g.call(helper, [writer, place], "");
+}
+
+function jsonWriterFor(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  ty: Ty,
+): LlvmValue {
+  const key = tyKey(ty);
+  const existing = g.jsonWriters.get(key);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const sig = llvmFunctionType(llvmVoidType(g.context), [g.sizeType, ptrTy], false);
+  const func = llvmAddFunction(g.module, "jolt.json.write", sig);
+  llvmSetLinkage(func, Linkage.Internal);
+  g.jsonWriters.set(key, func);
+
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, func, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const writer = llvmGetParam(func, 0);
+  const place = llvmGetParam(func, 1);
+  const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "val");
+  writeJsonBody(g, prog, eng, writer, place, val, ty);
+  llvmBuildRetVoid(g.builder);
+  g.leaveInternalFunction(outside);
+  return func;
+}
+
+function writeJsonBody(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  writer: LlvmValue,
+  place: LlvmValue,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  const voidTy = llvmVoidType(g.context);
+  const byteTy = llvmInt8Type(g.context);
+  const f64Ty = llvmDoubleType(g.context);
+  const sizeTy = g.sizeType;
+
+  switch (ty.kind) {
+    case TypeKind.Null: {
+      const func = jsonFn(g, "jolt_json_write_null", llvmFunctionType(voidTy, [sizeTy], false));
+      g.call(func, [writer], "");
+      return;
+    }
+    case TypeKind.Boolean: {
+      const b = llvmBuildZExt(g.builder, val, byteTy, "b");
+      const func = jsonFn(
+        g,
+        "jolt_json_write_bool",
+        llvmFunctionType(voidTy, [sizeTy, byteTy], false),
+      );
+      g.call(func, [writer, b], "");
+      return;
+    }
+    case TypeKind.Number: {
+      const func = jsonFn(
+        g,
+        "jolt_json_write_number",
+        llvmFunctionType(voidTy, [sizeTy, f64Ty], false),
+      );
+      g.call(func, [writer, val], "");
+      return;
+    }
+    case TypeKind.F32: {
+      const wide = llvmBuildFPExt(g.builder, val, f64Ty, "wide");
+      const func = jsonFn(
+        g,
+        "jolt_json_write_number",
+        llvmFunctionType(voidTy, [sizeTy, f64Ty], false),
+      );
+      g.call(func, [writer, wide], "");
+      return;
+    }
+    case TypeKind.Integer: {
+      const intTy = integerFromId(ty.id);
+      const i64Ty = llvmInt64Type(g.context);
+      if (integerIsSigned(intTy)) {
+        const wide = llvmBuildSExt(g.builder, val, i64Ty, "wide");
+        const func = jsonFn(
+          g,
+          "jolt_json_write_i64",
+          llvmFunctionType(voidTy, [sizeTy, i64Ty], false),
+        );
+        g.call(func, [writer, wide], "");
+      } else {
+        const wide = llvmBuildZExt(g.builder, val, i64Ty, "wide");
+        const func = jsonFn(
+          g,
+          "jolt_json_write_u64",
+          llvmFunctionType(voidTy, [sizeTy, i64Ty], false),
+        );
+        g.call(func, [writer, wide], "");
+      }
+      return;
+    }
+    case TypeKind.String: {
+      jsonWriteStringValue(g, prog, eng, writer, val);
+      return;
+    }
+    case TypeKind.StringSet: {
+      const text = eng.stringOfSet(g, prog, val);
+      jsonWriteStringValue(g, prog, eng, writer, text);
+      return;
+    }
+    case TypeKind.Enum: {
+      const kept = prog.types.enums.keptAs(ty.id);
+      emitJsonWrite(g, prog, eng, writer, val, kept);
+      return;
+    }
+    case TypeKind.Optional: {
+      const innerTy = prog.types.optionals.inner(ty.id);
+      const writeNull = jsonFn(
+        g,
+        "jolt_json_write_null",
+        llvmFunctionType(voidTy, [sizeTy], false),
+      );
+      const current = g.currentFunction();
+      const there = llvmAppendBasicBlock(g.context, current, "there");
+      const absent = llvmAppendBasicBlock(g.context, current, "absent");
+      const after = llvmAppendBasicBlock(g.context, current, "after");
+      const present = eng.isPresent(g, prog, val, ty.clone());
+      llvmBuildCondBr(g.builder, present, there, absent);
+
+      llvmPositionAtEnd(g.builder, there);
+      const inside = eng.unwrapped(g, prog, val, ty);
+      emitJsonWrite(g, prog, eng, writer, inside, innerTy);
+      llvmBuildBr(g.builder, after);
+
+      llvmPositionAtEnd(g.builder, absent);
+      g.call(writeNull, [writer], "");
+      llvmBuildBr(g.builder, after);
+
+      llvmPositionAtEnd(g.builder, after);
+      return;
+    }
+    case TypeKind.Array: {
+      const elemTy = prog.types.arrays.element(ty.id);
+      const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+      const len = eng.arrayLengthVal(g, prog, val);
+      const elements = eng.arrayElements(g, prog, val);
+      jsonWriteRawLiteral(g, prog, eng, writer, "[");
+      const idxPlace = g.roomOf(sizeTy);
+      llvmBuildStore(g.builder, llvmConstNull(sizeTy), idxPlace);
+
+      const current = g.currentFunction();
+      const condBb = llvmAppendBasicBlock(g.context, current, "arr.cond");
+      const bodyBb = llvmAppendBasicBlock(g.context, current, "arr.body");
+      const commaBb = llvmAppendBasicBlock(g.context, current, "comma");
+      const elemBb = llvmAppendBasicBlock(g.context, current, "elem");
+      const endBb = llvmAppendBasicBlock(g.context, current, "arr.end");
+      llvmBuildBr(g.builder, condBb);
+
+      llvmPositionAtEnd(g.builder, condBb);
+      const idx = llvmBuildLoad2(g.builder, sizeTy, idxPlace, "idx");
+      const more = llvmBuildICmp(g.builder, IntPredicate.Ult, idx, len, "more");
+      llvmBuildCondBr(g.builder, more, bodyBb, endBb);
+
+      llvmPositionAtEnd(g.builder, bodyBb);
+      const needComma = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Ne,
+        idx,
+        llvmConstNull(sizeTy),
+        "need_comma",
+      );
+      llvmBuildCondBr(g.builder, needComma, commaBb, elemBb);
+
+      llvmPositionAtEnd(g.builder, commaBb);
+      jsonWriteRawLiteral(g, prog, eng, writer, ",");
+      llvmBuildBr(g.builder, elemBb);
+
+      llvmPositionAtEnd(g.builder, elemBb);
+      const elemPtr = llvmBuildGEP2(g.builder, elemLlvm, elements, [idx], "place");
+      const elem = llvmBuildLoad2(g.builder, elemLlvm, elemPtr, "elem");
+      emitJsonWrite(g, prog, eng, writer, elem, elemTy.clone());
+      const nextIdx = llvmBuildAdd(g.builder, idx, llvmConstInt(sizeTy, 1, false), "next_idx");
+      llvmBuildStore(g.builder, nextIdx, idxPlace);
+      llvmBuildBr(g.builder, condBb);
+
+      llvmPositionAtEnd(g.builder, endBb);
+      jsonWriteRawLiteral(g, prog, eng, writer, "]");
+      return;
+    }
+    case TypeKind.FixedArray: {
+      const elemTy = prog.types.fixedArrays.element(ty.id);
+      const count = prog.types.fixedArrays.length(ty.id);
+      const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+      const arrLlvm = g.llvmType(prog.types, ty);
+      jsonWriteRawLiteral(g, prog, eng, writer, "[");
+      const idxPlace = g.roomOf(sizeTy);
+      llvmBuildStore(g.builder, llvmConstNull(sizeTy), idxPlace);
+
+      const current = g.currentFunction();
+      const condBb = llvmAppendBasicBlock(g.context, current, "fixed.cond");
+      const bodyBb = llvmAppendBasicBlock(g.context, current, "fixed.body");
+      const commaBb = llvmAppendBasicBlock(g.context, current, "fixed.comma");
+      const writeBb = llvmAppendBasicBlock(g.context, current, "fixed.write");
+      const endBb = llvmAppendBasicBlock(g.context, current, "fixed.end");
+      llvmBuildBr(g.builder, condBb);
+
+      llvmPositionAtEnd(g.builder, condBb);
+      const idx = llvmBuildLoad2(g.builder, sizeTy, idxPlace, "idx");
+      const more = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Ult,
+        idx,
+        llvmConstInt(sizeTy, count as u64, false),
+        "more",
+      );
+      llvmBuildCondBr(g.builder, more, bodyBb, endBb);
+
+      llvmPositionAtEnd(g.builder, bodyBb);
+      const needComma = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Ne,
+        idx,
+        llvmConstNull(sizeTy),
+        "need_comma",
+      );
+      llvmBuildCondBr(g.builder, needComma, commaBb, writeBb);
+
+      llvmPositionAtEnd(g.builder, commaBb);
+      jsonWriteRawLiteral(g, prog, eng, writer, ",");
+      llvmBuildBr(g.builder, writeBb);
+
+      llvmPositionAtEnd(g.builder, writeBb);
+      const elemPtr = llvmBuildInBoundsGEP2(
+        g.builder,
+        arrLlvm,
+        place,
+        [llvmConstNull(sizeTy), idx],
+        "elem_ptr",
+      );
+      const elem = llvmBuildLoad2(g.builder, elemLlvm, elemPtr, "elem");
+      emitJsonWrite(g, prog, eng, writer, elem, elemTy.clone());
+      const nextIdx = llvmBuildAdd(g.builder, idx, llvmConstInt(sizeTy, 1, false), "next");
+      llvmBuildStore(g.builder, nextIdx, idxPlace);
+      llvmBuildBr(g.builder, condBb);
+
+      llvmPositionAtEnd(g.builder, endBb);
+      jsonWriteRawLiteral(g, prog, eng, writer, "]");
+      return;
+    }
+    case TypeKind.Object: {
+      if (isJsonValueObject(prog, ty.id)) {
+        const helperId = prog.names.jsonWriteValueFn;
+        const helper = g.functions.get(helperId);
+        if (helper !== null) {
+          g.call(helper, [writer, place], "");
+        }
+        return;
+      }
+      if (prog.types.objects.isTuple(ty.id)) {
+        const fields = prog.types.objects.fields(ty.id);
+        jsonWriteRawLiteral(g, prog, eng, writer, "[");
+        for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+          if (i > 0) {
+            jsonWriteRawLiteral(g, prog, eng, writer, ",");
+          }
+          const elem = llvmBuildExtractValue(g.builder, val, i as u32, "elem");
+          emitJsonWrite(g, prog, eng, writer, elem, fields[i].ty.clone());
+        }
+        jsonWriteRawLiteral(g, prog, eng, writer, "]");
+        return;
+      }
+      const fields = prog.types.objects.fields(ty.id);
+      jsonWriteRawLiteral(g, prog, eng, writer, "{");
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (i > 0) {
+          jsonWriteRawLiteral(g, prog, eng, writer, ",");
+        }
+        const keyName = prog.tree.text(fields[i].name);
+        const keyConst = stringConstant(g, keyName);
+        jsonWriteStringValue(g, prog, eng, writer, keyConst);
+        jsonWriteRawLiteral(g, prog, eng, writer, ":");
+        const fval = llvmBuildExtractValue(g.builder, val, i as u32, "field");
+        emitJsonWrite(g, prog, eng, writer, fval, fields[i].ty.clone());
+      }
+      jsonWriteRawLiteral(g, prog, eng, writer, "}");
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+export function jsonParse(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  arg: ExprId,
+  target: Ty,
+  error: Ty,
+): LlvmValue {
+  const resultTy = prog.types.of(id);
+  const outcome = prog.types.outcomes.of(resultTy.clone());
+  if (outcome === null) {
+    return llvmConstNull(g.llvmType(prog.types, resultTy));
+  }
+
+  const raw = eng.value(g, prog, arg);
+  const parts = eng.stringParts(g, prog, raw);
+
+  const ptrTy = g.ptrType();
+  const byteTy = llvmInt8Type(g.context);
+  const voidTy = llvmVoidType(g.context);
+  const f64Ty = llvmDoubleType(g.context);
+  const sizeTy = g.sizeType;
+
+  const readerNew = jsonFn(
+    g,
+    "jolt_json_reader_new",
+    llvmFunctionType(sizeTy, [ptrTy, sizeTy], false),
+  );
+  const reader = g.call(readerNew, [parts.bytes, parts.length], "reader");
+  eng.release(g, prog, raw, tyString());
+
+  const targetLlvm = g.llvmType(prog.types, target.clone());
+  const outPlace = g.room(prog.types, target.clone());
+  llvmBuildStore(g.builder, llvmConstNull(targetLlvm), outPlace);
+
+  const readOk = emitJsonRead(g, prog, eng, reader, target.clone(), outPlace);
+  const current = g.currentFunction();
+  const checkEofBb = llvmAppendBasicBlock(g.context, current, "json.eof");
+  const eofFailBb = llvmAppendBasicBlock(g.context, current, "json.eof_fail");
+  const okBb = llvmAppendBasicBlock(g.context, current, "json.ok");
+  const errBb = llvmAppendBasicBlock(g.context, current, "json.err");
+  const doneBb = llvmAppendBasicBlock(g.context, current, "json.done");
+  llvmBuildCondBr(g.builder, readOk, checkEofBb, errBb);
+
+  llvmPositionAtEnd(g.builder, checkEofBb);
+  const readerEof = jsonFn(g, "jolt_json_reader_eof", llvmFunctionType(byteTy, [sizeTy], false));
+  const eofByte = g.call(readerEof, [reader], "eof");
+  const isEof = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    eofByte,
+    llvmConstNull(byteTy),
+    "is_eof",
+  );
+  llvmBuildCondBr(g.builder, isEof, okBb, eofFailBb);
+
+  llvmPositionAtEnd(g.builder, eofFailBb);
+  const parsedDiscard = llvmBuildLoad2(g.builder, targetLlvm, outPlace, "discard");
+  eng.endValue(g, prog, parsedDiscard, target);
+  llvmBuildBr(g.builder, errBb);
+
+  const readerFree = jsonFn(
+    g,
+    "jolt_json_reader_free",
+    llvmFunctionType(voidTy, [sizeTy], false),
+  );
+
+  llvmPositionAtEnd(g.builder, okBb);
+  g.call(readerFree, [reader], "");
+  const parsed = llvmBuildLoad2(g.builder, targetLlvm, outPlace, "parsed");
+  const okObj = outcomeObject(g, prog, outcome.ok.clone(), true, true, parsed);
+  const okRes = eng.widen(g, prog, okObj, outcome.ok.clone(), resultTy.clone());
+  const okEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, doneBb);
+
+  llvmPositionAtEnd(g.builder, errBb);
+  const errMsgFn = jsonFn(
+    g,
+    "jolt_json_reader_error",
+    llvmFunctionType(voidTy, [sizeTy, ptrTy], false),
+  );
+  const errOffFn = jsonFn(
+    g,
+    "jolt_json_reader_error_offset",
+    llvmFunctionType(f64Ty, [sizeTy], false),
+  );
+  const msgPlace = g.roomOf(g.stringType);
+  g.call(errMsgFn, [reader, msgPlace], "");
+  const message = llvmBuildLoad2(g.builder, g.stringType, msgPlace, "msg");
+  const offset = g.call(errOffFn, [reader], "offset");
+  g.call(readerFree, [reader], "");
+
+  const errObjId = error.id;
+  let errStruct = llvmGetUndef(g.objectType(prog.types, errObjId));
+  const errFields = prog.types.objects.fields(errObjId);
+  for (let idx: usize = 0; idx < (errFields.length as usize); idx += 1) {
+    const fname = prog.tree.text(errFields[idx].name);
+    const fval = fname === "message" ? message : offset;
+    errStruct = llvmBuildInsertValue(g.builder, errStruct, fval, idx as u32, "err");
+  }
+  const errObj = outcomeObject(g, prog, outcome.err.clone(), false, true, errStruct);
+  const errRes = eng.widen(g, prog, errObj, outcome.err.clone(), resultTy.clone());
+  const errEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, doneBb);
+
+  llvmPositionAtEnd(g.builder, doneBb);
+  const phi = llvmBuildPhi(g.builder, g.llvmType(prog.types, resultTy), "parsed_result");
+  llvmAddIncoming(phi, [okRes, errRes], [okEnd, errEnd]);
+  return phi;
+}
+
+function emitJsonRead(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  reader: LlvmValue,
+  ty: Ty,
+  outPlace: LlvmValue,
+): LlvmValue {
+  const helper = jsonReaderFor(g, prog, eng, ty);
+  return g.call(helper, [reader, outPlace], "read_ok");
+}
+
+function jsonReaderFor(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  ty: Ty,
+): LlvmValue {
+  const key = tyKey(ty);
+  const existing = g.jsonReaders.get(key);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const sig = llvmFunctionType(llvmInt1Type(g.context), [g.sizeType, ptrTy], false);
+  const func = llvmAddFunction(g.module, "jolt.json.read", sig);
+  llvmSetLinkage(func, Linkage.Internal);
+  g.jsonReaders.set(key, func);
+
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, func, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const reader = llvmGetParam(func, 0);
+  const out = llvmGetParam(func, 1);
+  readJsonBody(g, prog, eng, reader, out, ty);
+  g.leaveInternalFunction(outside);
+  return func;
+}
+
+function readJsonBody(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  reader: LlvmValue,
+  out: LlvmValue,
+  ty: Ty,
+): void {
+  const ptrTy = g.ptrType();
+  const byteTy = llvmInt8Type(g.context);
+  const boolTy = llvmInt1Type(g.context);
+  const f64Ty = llvmDoubleType(g.context);
+  const sizeTy = g.sizeType;
+  const current = g.currentFunction();
+
+  switch (ty.kind) {
+    case TypeKind.Boolean: {
+      const tmp = g.roomOf(byteTy);
+      const func = jsonFn(
+        g,
+        "jolt_json_read_bool",
+        llvmFunctionType(byteTy, [sizeTy, ptrTy], false),
+      );
+      const okByte = g.call(func, [reader, tmp], "ok");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, okByte, llvmConstNull(byteTy), "ok");
+      const okBb = llvmAppendBasicBlock(g.context, current, "bool.ok");
+      const failBb = llvmAppendBasicBlock(g.context, current, "bool.fail");
+      llvmBuildCondBr(g.builder, ok, okBb, failBb);
+
+      llvmPositionAtEnd(g.builder, okBb);
+      const loaded = llvmBuildLoad2(g.builder, byteTy, tmp, "b");
+      const asBool = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Ne,
+        loaded,
+        llvmConstNull(byteTy),
+        "flag",
+      );
+      llvmBuildStore(g.builder, asBool, out);
+      llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+      llvmPositionAtEnd(g.builder, failBb);
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+    case TypeKind.Number: {
+      const func = jsonFn(
+        g,
+        "jolt_json_read_number",
+        llvmFunctionType(byteTy, [sizeTy, ptrTy], false),
+      );
+      const okByte = g.call(func, [reader, out], "ok");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, okByte, llvmConstNull(byteTy), "ok");
+      llvmBuildRet(g.builder, ok);
+      return;
+    }
+    case TypeKind.F32: {
+      const tmp = g.roomOf(f64Ty);
+      const func = jsonFn(
+        g,
+        "jolt_json_read_number",
+        llvmFunctionType(byteTy, [sizeTy, ptrTy], false),
+      );
+      const okByte = g.call(func, [reader, tmp], "ok");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, okByte, llvmConstNull(byteTy), "ok");
+      const okBb = llvmAppendBasicBlock(g.context, current, "f32.ok");
+      const failBb = llvmAppendBasicBlock(g.context, current, "f32.fail");
+      llvmBuildCondBr(g.builder, ok, okBb, failBb);
+
+      llvmPositionAtEnd(g.builder, okBb);
+      const wide = llvmBuildLoad2(g.builder, f64Ty, tmp, "n");
+      const narrow = llvmBuildFPTrunc(g.builder, wide, llvmFloatType(g.context), "f");
+      llvmBuildStore(g.builder, narrow, out);
+      llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+      llvmPositionAtEnd(g.builder, failBb);
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+    case TypeKind.Integer: {
+      const intTy = integerFromId(ty.id);
+      const i64Ty = llvmInt64Type(g.context);
+      const tmp = g.roomOf(i64Ty);
+      const fnName = integerIsSigned(intTy) ? "jolt_json_read_i64" : "jolt_json_read_u64";
+      const func = jsonFn(g, fnName, llvmFunctionType(byteTy, [sizeTy, ptrTy], false));
+      const okByte = g.call(func, [reader, tmp], "ok");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, okByte, llvmConstNull(byteTy), "ok");
+      const checkBb = llvmAppendBasicBlock(g.context, current, "int.check");
+      const okBb = llvmAppendBasicBlock(g.context, current, "int.ok");
+      const rangeErrBb = llvmAppendBasicBlock(g.context, current, "int.range_err");
+      const failBb = llvmAppendBasicBlock(g.context, current, "int.fail");
+      llvmBuildCondBr(g.builder, ok, checkBb, failBb);
+
+      llvmPositionAtEnd(g.builder, checkBb);
+      const rawVal = llvmBuildLoad2(g.builder, i64Ty, tmp, "raw");
+      const bits = integerBits(intTy);
+      if (bits < 64) {
+        let inRange = llvmConstAllOnes(boolTy);
+        if (integerIsSigned(intTy)) {
+          const ge = llvmBuildICmp(
+            g.builder,
+            IntPredicate.Sge,
+            rawVal,
+            llvmConstInt(i64Ty, signedMinBits(intTy), true),
+            "ge",
+          );
+          const le = llvmBuildICmp(
+            g.builder,
+            IntPredicate.Sle,
+            rawVal,
+            llvmConstInt(i64Ty, signedMaxBits(intTy), true),
+            "le",
+          );
+          inRange = llvmBuildAnd(g.builder, ge, le, "in_range");
+        } else {
+          inRange = llvmBuildICmp(
+            g.builder,
+            IntPredicate.Ule,
+            rawVal,
+            llvmConstInt(i64Ty, unsignedMaxBits(intTy), false),
+            "in_range",
+          );
+        }
+        llvmBuildCondBr(g.builder, inRange, okBb, rangeErrBb);
+      } else {
+        llvmBuildBr(g.builder, okBb);
+      }
+
+      llvmPositionAtEnd(g.builder, rangeErrBb);
+      jsonSetErrorLiteral(g, prog, eng, reader, "integer value out of range for target type");
+      llvmBuildBr(g.builder, failBb);
+
+      llvmPositionAtEnd(g.builder, okBb);
+      const targetInt = g.integerType(intTy);
+      const narrowed = llvmBuildTruncOrBitCast(g.builder, rawVal, targetInt, "int");
+      llvmBuildStore(g.builder, narrowed, out);
+      llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+      llvmPositionAtEnd(g.builder, failBb);
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+    case TypeKind.String: {
+      const func = jsonFn(
+        g,
+        "jolt_json_read_string",
+        llvmFunctionType(byteTy, [sizeTy, ptrTy], false),
+      );
+      const okByte = g.call(func, [reader, out], "ok");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, okByte, llvmConstNull(byteTy), "ok");
+      llvmBuildRet(g.builder, ok);
+      return;
+    }
+    case TypeKind.StringSet: {
+      const tmp = g.roomOf(g.stringType);
+      const func = jsonFn(
+        g,
+        "jolt_json_read_string",
+        llvmFunctionType(byteTy, [sizeTy, ptrTy], false),
+      );
+      const okByte = g.call(func, [reader, tmp], "ok");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, okByte, llvmConstNull(byteTy), "ok");
+      const matchBb = llvmAppendBasicBlock(g.context, current, "set.match");
+      const failBb = llvmAppendBasicBlock(g.context, current, "set.fail");
+      llvmBuildCondBr(g.builder, ok, matchBb, failBb);
+
+      llvmPositionAtEnd(g.builder, matchBb);
+      const readStr = llvmBuildLoad2(g.builder, g.stringType, tmp, "s");
+      const members = prog.types.stringSets.members(ty.id);
+      const i32Ty = llvmInt32Type(g.context);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        const num = members[i];
+        const text = prog.types.stringSets.texts[num as usize];
+        const eq = stringEqualsLiteral(g, prog, eng, readStr, text);
+        const hitBb = llvmAppendBasicBlock(g.context, current, "set.hit");
+        const nextBb = llvmAppendBasicBlock(g.context, current, "set.next");
+        llvmBuildCondBr(g.builder, eq, hitBb, nextBb);
+
+        llvmPositionAtEnd(g.builder, hitBb);
+        eng.release(g, prog, readStr, tyString());
+        llvmBuildStore(g.builder, llvmConstInt(i32Ty, num as u64, false), out);
+        llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+        llvmPositionAtEnd(g.builder, nextBb);
+      }
+      eng.release(g, prog, readStr, tyString());
+      jsonSetErrorLiteral(g, prog, eng, reader, "string does not match any allowed value");
+      llvmBuildBr(g.builder, failBb);
+
+      llvmPositionAtEnd(g.builder, failBb);
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+    case TypeKind.Enum: {
+      const kept = prog.types.enums.keptAs(ty.id);
+      const ok = emitJsonRead(g, prog, eng, reader, kept, out);
+      llvmBuildRet(g.builder, ok);
+      return;
+    }
+    case TypeKind.Optional: {
+      const innerTy = prog.types.optionals.inner(ty.id);
+      const peekFn = jsonFn(g, "jolt_json_peek_kind", llvmFunctionType(f64Ty, [sizeTy], false));
+      const kind = g.call(peekFn, [reader], "kind");
+      const isNull = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Oeq,
+        kind,
+        llvmConstReal(f64Ty, 0.0),
+        "is_null",
+      );
+      const nullBb = llvmAppendBasicBlock(g.context, current, "opt.null");
+      const someBb = llvmAppendBasicBlock(g.context, current, "opt.some");
+      const someOkBb = llvmAppendBasicBlock(g.context, current, "opt.some_ok");
+      const failBb = llvmAppendBasicBlock(g.context, current, "opt.fail");
+      llvmBuildCondBr(g.builder, isNull, nullBb, someBb);
+
+      llvmPositionAtEnd(g.builder, nullBb);
+      const readNull = jsonFn(g, "jolt_json_read_null", llvmFunctionType(byteTy, [sizeTy], false));
+      const nullOk = g.call(readNull, [reader], "null_ok");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, nullOk, llvmConstNull(byteTy), "ok");
+      llvmBuildStore(g.builder, eng.nullValue(g, prog, ty.clone()), out);
+      llvmBuildRet(g.builder, ok);
+
+      llvmPositionAtEnd(g.builder, someBb);
+      const innerLlvm = g.llvmType(prog.types, innerTy.clone());
+      const innerPlace = g.room(prog.types, innerTy.clone());
+      llvmBuildStore(g.builder, llvmConstNull(innerLlvm), innerPlace);
+      const innerOk = emitJsonRead(g, prog, eng, reader, innerTy.clone(), innerPlace);
+      llvmBuildCondBr(g.builder, innerOk, someOkBb, failBb);
+
+      llvmPositionAtEnd(g.builder, someOkBb);
+      const innerVal = llvmBuildLoad2(g.builder, innerLlvm, innerPlace, "inner");
+      const wrapped = eng.someValue(g, prog, innerVal, ty);
+      llvmBuildStore(g.builder, wrapped, out);
+      llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+      llvmPositionAtEnd(g.builder, failBb);
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+    case TypeKind.Array: {
+      const elemTy = prog.types.arrays.element(ty.id);
+      const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+      const arrPlace = g.roomOf(ptrTy);
+      llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), arrPlace);
+      const firstPlace = g.roomOf(byteTy);
+      llvmBuildStore(g.builder, llvmConstInt(byteTy, 1, false), firstPlace);
+      const elemPlace = g.room(prog.types, elemTy.clone());
+
+      const beginFn = jsonFn(
+        g,
+        "jolt_json_begin_array",
+        llvmFunctionType(byteTy, [sizeTy], false),
+      );
+      const began = g.call(beginFn, [reader], "began");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, began, llvmConstNull(byteTy), "ok");
+      const loopBb = llvmAppendBasicBlock(g.context, current, "arr.loop");
+      const checkEndBb = llvmAppendBasicBlock(g.context, current, "arr.check_end");
+      const readElemBb = llvmAppendBasicBlock(g.context, current, "arr.elem");
+      const pushBb = llvmAppendBasicBlock(g.context, current, "arr.push");
+      const doneBb = llvmAppendBasicBlock(g.context, current, "arr.done");
+      const cleanupBb = llvmAppendBasicBlock(g.context, current, "arr.cleanup");
+      const failBb = llvmAppendBasicBlock(g.context, current, "arr.fail");
+      llvmBuildCondBr(g.builder, ok, loopBb, failBb);
+
+      llvmPositionAtEnd(g.builder, loopBb);
+      const first = llvmBuildLoad2(g.builder, byteTy, firstPlace, "first");
+      llvmBuildStore(g.builder, llvmConstNull(byteTy), firstPlace);
+      const nextFn = jsonFn(
+        g,
+        "jolt_json_next_element",
+        llvmFunctionType(f64Ty, [sizeTy, byteTy], false),
+      );
+      const next = g.call(nextFn, [reader, first], "next");
+      const isMore = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Ogt,
+        next,
+        llvmConstReal(f64Ty, 0.0),
+        "more",
+      );
+      llvmBuildCondBr(g.builder, isMore, readElemBb, checkEndBb);
+
+      llvmPositionAtEnd(g.builder, checkEndBb);
+      const isEnd = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Oeq,
+        next,
+        llvmConstReal(f64Ty, 0.0),
+        "end",
+      );
+      llvmBuildCondBr(g.builder, isEnd, doneBb, cleanupBb);
+
+      llvmPositionAtEnd(g.builder, readElemBb);
+      llvmBuildStore(g.builder, llvmConstNull(elemLlvm), elemPlace);
+      const elemOk = emitJsonRead(g, prog, eng, reader, elemTy.clone(), elemPlace);
+      llvmBuildCondBr(g.builder, elemOk, pushBb, cleanupBb);
+
+      llvmPositionAtEnd(g.builder, pushBb);
+      const elemVal = llvmBuildLoad2(g.builder, elemLlvm, elemPlace, "elem");
+      pushToArray(g, prog, eng, arrPlace, ty.clone(), elemVal);
+      llvmBuildBr(g.builder, loopBb);
+
+      llvmPositionAtEnd(g.builder, doneBb);
+      const arrVal = llvmBuildLoad2(g.builder, ptrTy, arrPlace, "arr");
+      llvmBuildStore(g.builder, arrVal, out);
+      llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+      llvmPositionAtEnd(g.builder, cleanupBb);
+      const partial = llvmBuildLoad2(g.builder, ptrTy, arrPlace, "partial");
+      eng.endValue(g, prog, partial, ty);
+      llvmBuildBr(g.builder, failBb);
+
+      llvmPositionAtEnd(g.builder, failBb);
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+    case TypeKind.FixedArray: {
+      const elemTy = prog.types.fixedArrays.element(ty.id);
+      const count = prog.types.fixedArrays.length(ty.id);
+      const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+      const arrLlvm = g.llvmType(prog.types, ty.clone());
+      const arrPlace = g.room(prog.types, ty);
+      llvmBuildStore(g.builder, llvmConstNull(arrLlvm), arrPlace);
+      const idxPlace = g.roomOf(sizeTy);
+      llvmBuildStore(g.builder, llvmConstNull(sizeTy), idxPlace);
+      const elemPlace = g.room(prog.types, elemTy.clone());
+
+      const beginFn = jsonFn(
+        g,
+        "jolt_json_begin_array",
+        llvmFunctionType(byteTy, [sizeTy], false),
+      );
+      const began = g.call(beginFn, [reader], "began");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, began, llvmConstNull(byteTy), "ok");
+      const condBb = llvmAppendBasicBlock(g.context, current, "fix.cond");
+      const stepBb = llvmAppendBasicBlock(g.context, current, "fix.step");
+      const shortBb = llvmAppendBasicBlock(g.context, current, "fix.short");
+      const readBb = llvmAppendBasicBlock(g.context, current, "fix.read");
+      const storeBb = llvmAppendBasicBlock(g.context, current, "fix.store");
+      const closeBb = llvmAppendBasicBlock(g.context, current, "fix.close");
+      const longBb = llvmAppendBasicBlock(g.context, current, "fix.long");
+      const doneBb = llvmAppendBasicBlock(g.context, current, "fix.done");
+      const cleanupBb = llvmAppendBasicBlock(g.context, current, "fix.cleanup");
+      const failBb = llvmAppendBasicBlock(g.context, current, "fix.fail");
+      llvmBuildCondBr(g.builder, ok, condBb, failBb);
+
+      const nextFn = jsonFn(
+        g,
+        "jolt_json_next_element",
+        llvmFunctionType(f64Ty, [sizeTy, byteTy], false),
+      );
+
+      llvmPositionAtEnd(g.builder, condBb);
+      const idx = llvmBuildLoad2(g.builder, sizeTy, idxPlace, "idx");
+      const more = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Ult,
+        idx,
+        llvmConstInt(sizeTy, count as u64, false),
+        "more",
+      );
+      llvmBuildCondBr(g.builder, more, stepBb, closeBb);
+
+      llvmPositionAtEnd(g.builder, stepBb);
+      const isFirst = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Eq,
+        idx,
+        llvmConstNull(sizeTy),
+        "is_first",
+      );
+      const firstByte = llvmBuildZExt(g.builder, isFirst, byteTy, "first");
+      const next = g.call(nextFn, [reader, firstByte], "next");
+      const hasElem = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Ogt,
+        next,
+        llvmConstReal(f64Ty, 0.0),
+        "has_elem",
+      );
+      llvmBuildCondBr(g.builder, hasElem, readBb, shortBb);
+
+      llvmPositionAtEnd(g.builder, shortBb);
+      const endedEarly = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Oeq,
+        next,
+        llvmConstReal(f64Ty, 0.0),
+        "ended_early",
+      );
+      const setShortBb = llvmAppendBasicBlock(g.context, current, "fix.set_short");
+      llvmBuildCondBr(g.builder, endedEarly, setShortBb, cleanupBb);
+      llvmPositionAtEnd(g.builder, setShortBb);
+      jsonSetErrorLiteral(g, prog, eng, reader, "JSON array has too few elements");
+      llvmBuildBr(g.builder, cleanupBb);
+
+      llvmPositionAtEnd(g.builder, readBb);
+      llvmBuildStore(g.builder, llvmConstNull(elemLlvm), elemPlace);
+      const elemOk = emitJsonRead(g, prog, eng, reader, elemTy.clone(), elemPlace);
+      llvmBuildCondBr(g.builder, elemOk, storeBb, cleanupBb);
+
+      llvmPositionAtEnd(g.builder, storeBb);
+      const elemVal = llvmBuildLoad2(g.builder, elemLlvm, elemPlace, "elem");
+      const slot = llvmBuildInBoundsGEP2(
+        g.builder,
+        arrLlvm,
+        arrPlace,
+        [llvmConstNull(sizeTy), idx],
+        "slot",
+      );
+      llvmBuildStore(g.builder, elemVal, slot);
+      const nextIdx = llvmBuildAdd(g.builder, idx, llvmConstInt(sizeTy, 1, false), "next_idx");
+      llvmBuildStore(g.builder, nextIdx, idxPlace);
+      llvmBuildBr(g.builder, condBb);
+
+      llvmPositionAtEnd(g.builder, closeBb);
+      const firstClose = llvmConstInt(byteTy, count === 0 ? 1 : 0, false);
+      const closeStatus = g.call(nextFn, [reader, firstClose], "close");
+      const closed = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Oeq,
+        closeStatus,
+        llvmConstReal(f64Ty, 0.0),
+        "closed",
+      );
+      llvmBuildCondBr(g.builder, closed, doneBb, longBb);
+
+      llvmPositionAtEnd(g.builder, longBb);
+      const tooMany = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Ogt,
+        closeStatus,
+        llvmConstReal(f64Ty, 0.0),
+        "too_many",
+      );
+      const setLongBb = llvmAppendBasicBlock(g.context, current, "fix.set_long");
+      llvmBuildCondBr(g.builder, tooMany, setLongBb, cleanupBb);
+      llvmPositionAtEnd(g.builder, setLongBb);
+      jsonSetErrorLiteral(g, prog, eng, reader, "JSON array has too many elements");
+      llvmBuildBr(g.builder, cleanupBb);
+
+      llvmPositionAtEnd(g.builder, doneBb);
+      const finished = llvmBuildLoad2(g.builder, arrLlvm, arrPlace, "fixed");
+      llvmBuildStore(g.builder, finished, out);
+      llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+      llvmPositionAtEnd(g.builder, cleanupBb);
+      const filled = llvmBuildLoad2(g.builder, sizeTy, idxPlace, "filled");
+      const cleanAt = g.roomOf(sizeTy);
+      llvmBuildStore(g.builder, llvmConstNull(sizeTy), cleanAt);
+      const cleanTest = llvmAppendBasicBlock(g.context, current, "clean.test");
+      const cleanBody = llvmAppendBasicBlock(g.context, current, "clean.elem");
+      const cleanEnd = llvmAppendBasicBlock(g.context, current, "clean.end");
+      llvmBuildBr(g.builder, cleanTest);
+
+      llvmPositionAtEnd(g.builder, cleanTest);
+      const cleanIdx = llvmBuildLoad2(g.builder, sizeTy, cleanAt, "index");
+      const cleanMore = llvmBuildICmp(g.builder, IntPredicate.Ult, cleanIdx, filled, "more");
+      llvmBuildCondBr(g.builder, cleanMore, cleanBody, cleanEnd);
+
+      llvmPositionAtEnd(g.builder, cleanBody);
+      const slotPtr = llvmBuildGEP2(g.builder, elemLlvm, arrPlace, [cleanIdx], "place");
+      const cleanVal = llvmBuildLoad2(g.builder, elemLlvm, slotPtr, "clean_elem");
+      eng.endValue(g, prog, cleanVal, elemTy.clone());
+      const cleanNext = llvmBuildAdd(g.builder, cleanIdx, llvmConstInt(sizeTy, 1, false), "next");
+      llvmBuildStore(g.builder, cleanNext, cleanAt);
+      llvmBuildBr(g.builder, cleanTest);
+
+      llvmPositionAtEnd(g.builder, cleanEnd);
+      llvmBuildBr(g.builder, failBb);
+
+      llvmPositionAtEnd(g.builder, failBb);
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+    case TypeKind.Object: {
+      if (isJsonValueObject(prog, ty.id)) {
+        const helperId = prog.names.jsonReadValueFn;
+        const helper = g.functions.get(helperId);
+        if (helper === null) {
+          llvmBuildRet(g.builder, llvmConstNull(boolTy));
+          return;
+        }
+        const optTy = prog.types.resultOf(helperId);
+        const optVal = g.call(helper, [reader], "val_opt");
+        const present = eng.isPresent(g, prog, optVal, optTy.clone());
+        const okBb = llvmAppendBasicBlock(g.context, current, "jv.ok");
+        const failBb = llvmAppendBasicBlock(g.context, current, "jv.fail");
+        llvmBuildCondBr(g.builder, present, okBb, failBb);
+
+        llvmPositionAtEnd(g.builder, okBb);
+        const unwrapped = eng.unwrapped(g, prog, optVal, optTy.clone());
+        if (eng.isBoxedOptional(g, prog, optTy.clone())) {
+          eng.retain(g, prog, unwrapped, ty);
+          eng.release(g, prog, optVal, optTy);
+        }
+        llvmBuildStore(g.builder, unwrapped, out);
+        llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+        llvmPositionAtEnd(g.builder, failBb);
+        llvmBuildRet(g.builder, llvmConstNull(boolTy));
+        return;
+      }
+
+      if (prog.types.objects.isTuple(ty.id)) {
+        const fields = prog.types.objects.fields(ty.id);
+        const structTy = g.objectType(prog.types, ty.id);
+        const tuplePlace = g.room(prog.types, ty);
+        llvmBuildStore(g.builder, llvmConstNull(structTy), tuplePlace);
+        const seenPlaces: LlvmValue[] = [];
+        for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+          const flag = g.roomOf(boolTy);
+          llvmBuildStore(g.builder, llvmConstNull(boolTy), flag);
+          seenPlaces.push(flag);
+        }
+
+        const beginFn = jsonFn(
+          g,
+          "jolt_json_begin_array",
+          llvmFunctionType(byteTy, [sizeTy], false),
+        );
+        const began = g.call(beginFn, [reader], "began");
+        const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, began, llvmConstNull(byteTy), "ok");
+        const bodyBb = llvmAppendBasicBlock(g.context, current, "tup.body");
+        const cleanupBb = llvmAppendBasicBlock(g.context, current, "tup.cleanup");
+        const failBb = llvmAppendBasicBlock(g.context, current, "tup.fail");
+        llvmBuildCondBr(g.builder, ok, bodyBb, failBb);
+
+        const nextFn = jsonFn(
+          g,
+          "jolt_json_next_element",
+          llvmFunctionType(f64Ty, [sizeTy, byteTy], false),
+        );
+        llvmPositionAtEnd(g.builder, bodyBb);
+        for (let index: usize = 0; index < (fields.length as usize); index += 1) {
+          const first = llvmConstInt(byteTy, index === 0 ? 1 : 0, false);
+          const next = g.call(nextFn, [reader, first], "next");
+          const hasElem = llvmBuildFCmp(
+            g.builder,
+            RealPredicate.Ogt,
+            next,
+            llvmConstReal(f64Ty, 0.0),
+            "has",
+          );
+          const elemBb = llvmAppendBasicBlock(g.context, current, "tup.elem");
+          const missBb = llvmAppendBasicBlock(g.context, current, "tup.miss");
+          const contBb = llvmAppendBasicBlock(g.context, current, "tup.cont");
+          llvmBuildCondBr(g.builder, hasElem, elemBb, missBb);
+
+          llvmPositionAtEnd(g.builder, missBb);
+          const ended = llvmBuildFCmp(
+            g.builder,
+            RealPredicate.Oeq,
+            next,
+            llvmConstReal(f64Ty, 0.0),
+            "ended",
+          );
+          const setErrBb = llvmAppendBasicBlock(g.context, current, "tup.short");
+          llvmBuildCondBr(g.builder, ended, setErrBb, cleanupBb);
+          llvmPositionAtEnd(g.builder, setErrBb);
+          jsonSetErrorLiteral(g, prog, eng, reader, "JSON array has too few elements for tuple");
+          llvmBuildBr(g.builder, cleanupBb);
+
+          llvmPositionAtEnd(g.builder, elemBb);
+          const fptr = llvmBuildStructGEP2(g.builder, structTy, tuplePlace, index as u32, "fptr");
+          const elemOk = emitJsonRead(g, prog, eng, reader, fields[index].ty.clone(), fptr);
+          llvmBuildCondBr(g.builder, elemOk, contBb, cleanupBb);
+
+          llvmPositionAtEnd(g.builder, contBb);
+          llvmBuildStore(g.builder, llvmConstAllOnes(boolTy), seenPlaces[index]);
+        }
+
+        const firstClose = llvmConstInt(byteTy, fields.length === 0 ? 1 : 0, false);
+        const closeStatus = g.call(nextFn, [reader, firstClose], "close");
+        const closed = llvmBuildFCmp(
+          g.builder,
+          RealPredicate.Oeq,
+          closeStatus,
+          llvmConstReal(f64Ty, 0.0),
+          "closed",
+        );
+        const doneBb = llvmAppendBasicBlock(g.context, current, "tup.done");
+        const extraBb = llvmAppendBasicBlock(g.context, current, "tup.extra");
+        llvmBuildCondBr(g.builder, closed, doneBb, extraBb);
+
+        llvmPositionAtEnd(g.builder, extraBb);
+        const tooMany = llvmBuildFCmp(
+          g.builder,
+          RealPredicate.Ogt,
+          closeStatus,
+          llvmConstReal(f64Ty, 0.0),
+          "too_many",
+        );
+        const setLongBb = llvmAppendBasicBlock(g.context, current, "tup.long");
+        llvmBuildCondBr(g.builder, tooMany, setLongBb, cleanupBb);
+        llvmPositionAtEnd(g.builder, setLongBb);
+        jsonSetErrorLiteral(g, prog, eng, reader, "JSON array has too many elements for tuple");
+        llvmBuildBr(g.builder, cleanupBb);
+
+        llvmPositionAtEnd(g.builder, doneBb);
+        const loaded = llvmBuildLoad2(g.builder, structTy, tuplePlace, "tup");
+        llvmBuildStore(g.builder, loaded, out);
+        llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+        llvmPositionAtEnd(g.builder, cleanupBb);
+        cleanupSeenFields(g, prog, eng, structTy, tuplePlace, fields, seenPlaces);
+        llvmBuildBr(g.builder, failBb);
+
+        llvmPositionAtEnd(g.builder, failBb);
+        llvmBuildRet(g.builder, llvmConstNull(boolTy));
+        return;
+      }
+
+      const fields = prog.types.objects.fields(ty.id);
+      const structTy = g.objectType(prog.types, ty.id);
+      const objPlace = g.room(prog.types, ty);
+      llvmBuildStore(g.builder, llvmConstNull(structTy), objPlace);
+      const firstPlace = g.roomOf(byteTy);
+      llvmBuildStore(g.builder, llvmConstInt(byteTy, 1, false), firstPlace);
+      const keyPlace = g.roomOf(g.stringType);
+      const seenPlaces: LlvmValue[] = [];
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        const flag = g.roomOf(boolTy);
+        llvmBuildStore(g.builder, llvmConstNull(boolTy), flag);
+        seenPlaces.push(flag);
+      }
+
+      const beginFn = jsonFn(
+        g,
+        "jolt_json_begin_object",
+        llvmFunctionType(byteTy, [sizeTy], false),
+      );
+      const began = g.call(beginFn, [reader], "began");
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, began, llvmConstNull(byteTy), "ok");
+      const loopBb = llvmAppendBasicBlock(g.context, current, "obj.loop");
+      const checkEndBb = llvmAppendBasicBlock(g.context, current, "obj.check_end");
+      const dispatchBb = llvmAppendBasicBlock(g.context, current, "obj.dispatch");
+      const checkReqBb = llvmAppendBasicBlock(g.context, current, "obj.check_req");
+      const cleanupBb = llvmAppendBasicBlock(g.context, current, "obj.cleanup");
+      const failBb = llvmAppendBasicBlock(g.context, current, "obj.fail");
+      llvmBuildCondBr(g.builder, ok, loopBb, failBb);
+
+      llvmPositionAtEnd(g.builder, loopBb);
+      const first = llvmBuildLoad2(g.builder, byteTy, firstPlace, "first");
+      llvmBuildStore(g.builder, llvmConstNull(byteTy), firstPlace);
+      const nextKeyFn = jsonFn(
+        g,
+        "jolt_json_next_key",
+        llvmFunctionType(f64Ty, [sizeTy, byteTy, ptrTy], false),
+      );
+      const status = g.call(nextKeyFn, [reader, first, keyPlace], "status");
+      const hasKey = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Ogt,
+        status,
+        llvmConstReal(f64Ty, 0.0),
+        "has_key",
+      );
+      llvmBuildCondBr(g.builder, hasKey, dispatchBb, checkEndBb);
+
+      llvmPositionAtEnd(g.builder, checkEndBb);
+      const ended = llvmBuildFCmp(
+        g.builder,
+        RealPredicate.Oeq,
+        status,
+        llvmConstReal(f64Ty, 0.0),
+        "ended",
+      );
+      llvmBuildCondBr(g.builder, ended, checkReqBb, cleanupBb);
+
+      llvmPositionAtEnd(g.builder, dispatchBb);
+      const keyVal = llvmBuildLoad2(g.builder, g.stringType, keyPlace, "key");
+      for (let index: usize = 0; index < (fields.length as usize); index += 1) {
+        const fieldName = prog.tree.text(fields[index].name);
+        const eq = stringEqualsLiteral(g, prog, eng, keyVal, fieldName);
+        const hitBb = llvmAppendBasicBlock(g.context, current, "obj.hit");
+        const nextBb = llvmAppendBasicBlock(g.context, current, "obj.next");
+        llvmBuildCondBr(g.builder, eq, hitBb, nextBb);
+
+        llvmPositionAtEnd(g.builder, hitBb);
+        eng.release(g, prog, keyVal, tyString());
+        const already = llvmBuildLoad2(g.builder, boolTy, seenPlaces[index], "already");
+        const dropOldBb = llvmAppendBasicBlock(g.context, current, "obj.drop_old");
+        const readFBb = llvmAppendBasicBlock(g.context, current, "obj.read_f");
+        const markFBb = llvmAppendBasicBlock(g.context, current, "obj.mark_f");
+        llvmBuildCondBr(g.builder, already, dropOldBb, readFBb);
+
+        llvmPositionAtEnd(g.builder, dropOldBb);
+        const fptrOld = llvmBuildStructGEP2(
+          g.builder,
+          structTy,
+          objPlace,
+          index as u32,
+          "fptr_old",
+        );
+        const fieldLlvm = g.llvmType(prog.types, fields[index].ty.clone());
+        const oldVal = llvmBuildLoad2(g.builder, fieldLlvm, fptrOld, "old_val");
+        eng.endValue(g, prog, oldVal, fields[index].ty.clone());
+        llvmBuildStore(g.builder, llvmConstNull(boolTy), seenPlaces[index]);
+        llvmBuildBr(g.builder, readFBb);
+
+        llvmPositionAtEnd(g.builder, readFBb);
+        const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, index as u32, "fptr");
+        llvmBuildStore(g.builder, llvmConstNull(fieldLlvm), fptr);
+        const fOk = emitJsonRead(g, prog, eng, reader, fields[index].ty.clone(), fptr);
+        llvmBuildCondBr(g.builder, fOk, markFBb, cleanupBb);
+
+        llvmPositionAtEnd(g.builder, markFBb);
+        llvmBuildStore(g.builder, llvmConstAllOnes(boolTy), seenPlaces[index]);
+        llvmBuildBr(g.builder, loopBb);
+
+        llvmPositionAtEnd(g.builder, nextBb);
+      }
+
+      eng.release(g, prog, keyVal, tyString());
+      const skipFn = jsonFn(g, "jolt_json_skip_value", llvmFunctionType(byteTy, [sizeTy], false));
+      const skipped = g.call(skipFn, [reader], "skipped");
+      const skipOk = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Ne,
+        skipped,
+        llvmConstNull(byteTy),
+        "skip_ok",
+      );
+      llvmBuildCondBr(g.builder, skipOk, loopBb, cleanupBb);
+
+      llvmPositionAtEnd(g.builder, checkReqBb);
+      for (let index: usize = 0; index < (fields.length as usize); index += 1) {
+        const seen = llvmBuildLoad2(g.builder, boolTy, seenPlaces[index], "seen");
+        const missBb = llvmAppendBasicBlock(g.context, current, "obj.miss");
+        const okFBb = llvmAppendBasicBlock(g.context, current, "obj.ok_f");
+        llvmBuildCondBr(g.builder, seen, okFBb, missBb);
+
+        llvmPositionAtEnd(g.builder, missBb);
+        if (fields[index].ty.kind === TypeKind.Optional) {
+          const fptr = llvmBuildStructGEP2(
+            g.builder,
+            structTy,
+            objPlace,
+            index as u32,
+            "fptr_null",
+          );
+          llvmBuildStore(g.builder, eng.nullValue(g, prog, fields[index].ty.clone()), fptr);
+          llvmBuildBr(g.builder, okFBb);
+        } else {
+          const name = prog.tree.text(fields[index].name);
+          jsonSetErrorLiteral(g, prog, eng, reader, `missing required field \`${name}\``);
+          llvmBuildBr(g.builder, cleanupBb);
+        }
+        llvmPositionAtEnd(g.builder, okFBb);
+      }
+      const loaded = llvmBuildLoad2(g.builder, structTy, objPlace, "obj");
+      llvmBuildStore(g.builder, loaded, out);
+      llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+      llvmPositionAtEnd(g.builder, cleanupBb);
+      cleanupSeenFields(g, prog, eng, structTy, objPlace, fields, seenPlaces);
+      llvmBuildBr(g.builder, failBb);
+
+      llvmPositionAtEnd(g.builder, failBb);
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+    default: {
+      llvmBuildRet(g.builder, llvmConstNull(boolTy));
+      return;
+    }
+  }
+}
+
+function cleanupSeenFields(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  structTy: LlvmType,
+  objPlace: LlvmValue,
+  fields: Field[],
+  seenPlaces: LlvmValue[],
+): void {
+  const boolTy = llvmInt1Type(g.context);
+  const current = g.currentFunction();
+  for (let index: usize = 0; index < (fields.length as usize); index += 1) {
+    if (!eng.isHeld(g, prog, fields[index].ty.clone())) {
+      continue;
+    }
+    const seen = llvmBuildLoad2(g.builder, boolTy, seenPlaces[index], "seen");
+    const dropBb = llvmAppendBasicBlock(g.context, current, "clean.drop");
+    const nextBb = llvmAppendBasicBlock(g.context, current, "clean.next");
+    llvmBuildCondBr(g.builder, seen, dropBb, nextBb);
+
+    llvmPositionAtEnd(g.builder, dropBb);
+    const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, index as u32, "fptr");
+    const val = llvmBuildLoad2(
+      g.builder,
+      g.llvmType(prog.types, fields[index].ty.clone()),
+      fptr,
+      "val",
+    );
+    eng.endValue(g, prog, val, fields[index].ty.clone());
+    llvmBuildBr(g.builder, nextBb);
+
+    llvmPositionAtEnd(g.builder, nextBb);
+  }
+}
