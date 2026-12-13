@@ -1,0 +1,593 @@
+import { stringToBytes } from "std/sys/libc";
+
+export const OP_CHAR: u8 = 1;
+export const OP_ANY: u8 = 2;
+export const OP_CLASS: u8 = 3;
+export const OP_SPLIT: u8 = 4;
+export const OP_JUMP: u8 = 5;
+export const OP_SAVE: u8 = 6;
+export const OP_START: u8 = 7;
+export const OP_END: u8 = 8;
+export const OP_WORD_BOUND: u8 = 9;
+export const OP_NOT_WORD_BOUND: u8 = 10;
+export const OP_MATCH: u8 = 11;
+
+export const MAX_GROUPS: usize = 16;
+
+export class RegexError {
+  constructor(public message: string) {}
+}
+
+export type CharRange = {
+  lo: u32;
+  hi: u32;
+};
+
+export type CharClass = {
+  negated: boolean;
+  ranges: CharRange[];
+};
+
+export type Inst = {
+  op: u8;
+  ch: u32;
+  target: usize;
+  alt: usize;
+};
+
+export type CompiledProgram = {
+  insts: Inst[];
+  classes: CharClass[];
+  groupCount: usize;
+};
+
+export type DecodedCp = {
+  cp: u32;
+  next: usize;
+};
+
+export function decodeUtf8At(bytes: Bytes, pos: usize): DecodedCp {
+  const len = bytes.length as usize;
+  if (pos >= len) {
+    return { cp: 0, next: pos };
+  }
+  const b0 = bytes[pos] as u32;
+  if (b0 < 0x80) {
+    return { cp: b0, next: pos + 1 };
+  }
+  if ((b0 & 0xe0) === 0xc0 && pos + 1 < len) {
+    const b1 = (bytes[pos + 1] as u32) & 0x3f;
+    return { cp: ((b0 & 0x1f) << 6) | b1, next: pos + 2 };
+  }
+  if ((b0 & 0xf0) === 0xe0 && pos + 2 < len) {
+    const b1 = (bytes[pos + 1] as u32) & 0x3f;
+    const b2 = (bytes[pos + 2] as u32) & 0x3f;
+    return { cp: ((b0 & 0x0f) << 12) | (b1 << 6) | b2, next: pos + 3 };
+  }
+  if ((b0 & 0xf8) === 0xf0 && pos + 3 < len) {
+    const b1 = (bytes[pos + 1] as u32) & 0x3f;
+    const b2 = (bytes[pos + 2] as u32) & 0x3f;
+    const b3 = (bytes[pos + 3] as u32) & 0x3f;
+    return { cp: ((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3, next: pos + 4 };
+  }
+  return { cp: b0, next: pos + 1 };
+}
+
+function addEscapeRanges(mut ranges: CharRange[], ch: u32): boolean {
+  if (ch === 100) {
+    ranges.push({ lo: 48, hi: 57 });
+    return true;
+  }
+  if (ch === 119) {
+    ranges.push({ lo: 48, hi: 57 });
+    ranges.push({ lo: 65, hi: 90 });
+    ranges.push({ lo: 97, hi: 122 });
+    ranges.push({ lo: 95, hi: 95 });
+    return true;
+  }
+  if (ch === 115) {
+    ranges.push({ lo: 32, hi: 32 });
+    ranges.push({ lo: 9, hi: 13 });
+    return true;
+  }
+  return false;
+}
+
+class RegexParser {
+  src: Bytes;
+  pos: usize = 0;
+  insts: Inst[] = [];
+  classes: CharClass[] = [];
+  groupCount: usize = 0;
+  error: string? = null;
+
+  constructor(src: Bytes) {
+    this.src = src;
+  }
+
+  hasError(): boolean {
+    return this.error !== null;
+  }
+
+  fail(msg: string): void {
+    if (this.error === null) {
+      this.error = msg;
+    }
+  }
+
+  peekByte(): i32 {
+    if (this.pos >= (this.src.length as usize)) {
+      return -1;
+    }
+    return this.src[this.pos] as i32;
+  }
+
+  nextCp(): u32 {
+    const dec = decodeUtf8At(this.src, this.pos);
+    this.pos = dec.next;
+    return dec.cp;
+  }
+
+  emit(inst: Inst): usize {
+    const idx = this.insts.length as usize;
+    this.insts.push(inst);
+    return idx;
+  }
+
+  addClass(cls: CharClass): usize {
+    const idx = this.classes.length as usize;
+    this.classes.push(cls);
+    return idx;
+  }
+
+  shiftFrom(startIdx: usize, delta: usize): void {
+    for (let i: usize = 0; i < (this.insts.length as usize); i += 1) {
+      const op = this.insts[i].op;
+      if (op === OP_JUMP || op === OP_SPLIT) {
+        if (this.insts[i].target >= startIdx) {
+          this.insts[i].target += delta;
+        }
+        if (op === OP_SPLIT && this.insts[i].alt >= startIdx) {
+          this.insts[i].alt += delta;
+        }
+      }
+    }
+  }
+
+  insertAt(at: usize, inst: Inst): void {
+    this.shiftFrom(at, 1);
+    const len = this.insts.length as usize;
+    this.insts.push({ op: 0, ch: 0, target: 0, alt: 0 });
+    let i = len;
+    while (i > at) {
+      this.insts[i] = this.insts[i - 1].clone();
+      i -= 1;
+    }
+    this.insts[at] = inst;
+  }
+
+  cloneRange(from: usize, to: usize): void {
+    const base = this.insts.length as usize;
+    const count = to - from;
+    for (let i: usize = 0; i < count; i += 1) {
+      const orig = this.insts[from + i].clone();
+      let target = orig.target;
+      let alt = orig.alt;
+      if (orig.op === OP_JUMP || orig.op === OP_SPLIT) {
+        if (target >= from && target <= to) {
+          target = base + (target - from);
+        }
+        if (orig.op === OP_SPLIT && alt >= from && alt <= to) {
+          alt = base + (alt - from);
+        }
+      }
+      this.insts.push({ op: orig.op, ch: orig.ch, target, alt });
+    }
+  }
+
+  parseEscape(): u32 {
+    if (this.pos >= (this.src.length as usize)) {
+      this.fail("trailing backslash in regex");
+      return 0;
+    }
+    const ch = this.nextCp();
+    if (ch === 110) { return 10; }
+    if (ch === 114) { return 13; }
+    if (ch === 116) { return 9; }
+    if (ch === 102) { return 12; }
+    if (ch === 118) { return 11; }
+    if (ch === 48) { return 0; }
+    return ch;
+  }
+
+  parseCharClass(): void {
+    let negated = false;
+    const ranges: CharRange[] = [];
+    if (this.peekByte() === 94) {
+      negated = true;
+      this.pos += 1;
+    }
+    let first = true;
+    while (this.pos < (this.src.length as usize)) {
+      if (this.src[this.pos] === 93 && !first) {
+        this.pos += 1;
+        const cid = this.addClass({ negated, ranges });
+        const _i = this.emit({ op: OP_CLASS, ch: 0, target: cid, alt: 0 });
+        return;
+      }
+      first = false;
+      let lo: u32 = 0;
+      let isShorthand = false;
+      if (this.src[this.pos] === 92) {
+        this.pos += 1;
+        if (this.pos >= (this.src.length as usize)) {
+          this.fail("unterminated character class");
+          return;
+        }
+        const esc = this.nextCp();
+        if (addEscapeRanges(ranges, esc)) {
+          isShorthand = true;
+        } else if (esc === 68) {
+          ranges.push({ lo: 0, hi: 47 });
+          ranges.push({ lo: 58, hi: 0x10ffff });
+          isShorthand = true;
+        } else if (esc === 87) {
+          ranges.push({ lo: 0, hi: 47 });
+          ranges.push({ lo: 58, hi: 64 });
+          ranges.push({ lo: 91, hi: 94 });
+          ranges.push({ lo: 96, hi: 96 });
+          ranges.push({ lo: 123, hi: 0x10ffff });
+          isShorthand = true;
+        } else if (esc === 83) {
+          ranges.push({ lo: 0, hi: 8 });
+          ranges.push({ lo: 14, hi: 31 });
+          ranges.push({ lo: 33, hi: 0x10ffff });
+          isShorthand = true;
+        } else {
+          if (esc === 110) { lo = 10; }
+          else if (esc === 114) { lo = 13; }
+          else if (esc === 116) { lo = 9; }
+          else if (esc === 102) { lo = 12; }
+          else if (esc === 118) { lo = 11; }
+          else if (esc === 48) { lo = 0; }
+          else { lo = esc; }
+        }
+      } else {
+        lo = this.nextCp();
+      }
+      if (isShorthand) {
+        continue;
+      }
+      if (
+        this.pos + 1 < (this.src.length as usize) &&
+        this.src[this.pos] === 45 &&
+        this.src[this.pos + 1] !== 93
+      ) {
+        this.pos += 1;
+        let hi: u32 = 0;
+        if (this.src[this.pos] === 92) {
+          this.pos += 1;
+          hi = this.parseEscape();
+          if (this.hasError()) {
+            return;
+          }
+        } else {
+          hi = this.nextCp();
+        }
+        if (hi < lo) {
+          this.fail("invalid character range in class");
+          return;
+        }
+        ranges.push({ lo, hi });
+      } else {
+        ranges.push({ lo, hi: lo });
+      }
+    }
+    this.fail("unterminated character class");
+  }
+
+  emitShorthand(lowerCh: u32, negated: boolean): void {
+    const ranges: CharRange[] = [];
+    const _ok = addEscapeRanges(ranges, lowerCh);
+    const cid = this.addClass({ negated, ranges });
+    const _i = this.emit({ op: OP_CLASS, ch: 0, target: cid, alt: 0 });
+  }
+
+  parseAtom(): boolean {
+    if (this.pos >= (this.src.length as usize)) {
+      return false;
+    }
+    const b = this.src[this.pos];
+    if (b === 124 || b === 41) {
+      return false;
+    }
+    if (b === 42 || b === 43 || b === 63) {
+      this.fail("nothing to repeat");
+      return false;
+    }
+    if (b === 46) {
+      this.pos += 1;
+      const _i = this.emit({ op: OP_ANY, ch: 0, target: 0, alt: 0 });
+      return true;
+    }
+    if (b === 94) {
+      this.pos += 1;
+      const _i = this.emit({ op: OP_START, ch: 0, target: 0, alt: 0 });
+      return true;
+    }
+    if (b === 36) {
+      this.pos += 1;
+      const _i = this.emit({ op: OP_END, ch: 0, target: 0, alt: 0 });
+      return true;
+    }
+    if (b === 91) {
+      this.pos += 1;
+      this.parseCharClass();
+      return !this.hasError();
+    }
+    if (b === 40) {
+      this.pos += 1;
+      let nonCapturing = false;
+      if (
+        this.pos + 1 < (this.src.length as usize) &&
+        this.src[this.pos] === 63 &&
+        this.src[this.pos + 1] === 58
+      ) {
+        nonCapturing = true;
+        this.pos += 2;
+      }
+      let groupIdx: usize = 0;
+      if (!nonCapturing) {
+        this.groupCount += 1;
+        groupIdx = this.groupCount;
+        if (groupIdx < MAX_GROUPS) {
+          const _s = this.emit({ op: OP_SAVE, ch: (groupIdx * 2) as u32, target: 0, alt: 0 });
+        }
+      }
+      this.parseAlt();
+      if (this.hasError()) {
+        return false;
+      }
+      if (this.pos >= (this.src.length as usize) || this.src[this.pos] !== 41) {
+        this.fail("unclosed group '('");
+        return false;
+      }
+      this.pos += 1;
+      if (!nonCapturing && groupIdx < MAX_GROUPS) {
+        const _e = this.emit({ op: OP_SAVE, ch: (groupIdx * 2 + 1) as u32, target: 0, alt: 0 });
+      }
+      return true;
+    }
+    if (b === 92) {
+      this.pos += 1;
+      if (this.pos >= (this.src.length as usize)) {
+        this.fail("trailing backslash in regex");
+        return false;
+      }
+      const esc = this.nextCp();
+      if (esc === 100) { this.emitShorthand(100, false); return true; }
+      if (esc === 68) { this.emitShorthand(100, true); return true; }
+      if (esc === 119) { this.emitShorthand(119, false); return true; }
+      if (esc === 87) { this.emitShorthand(119, true); return true; }
+      if (esc === 115) { this.emitShorthand(115, false); return true; }
+      if (esc === 83) { this.emitShorthand(115, true); return true; }
+      if (esc === 98) { const _i = this.emit({ op: OP_WORD_BOUND, ch: 0, target: 0, alt: 0 }); return true; }
+      if (esc === 66) { const _i = this.emit({ op: OP_NOT_WORD_BOUND, ch: 0, target: 0, alt: 0 }); return true; }
+      let ch = esc;
+      if (esc === 110) { ch = 10; }
+      else if (esc === 114) { ch = 13; }
+      else if (esc === 116) { ch = 9; }
+      else if (esc === 102) { ch = 12; }
+      else if (esc === 118) { ch = 11; }
+      else if (esc === 48) { ch = 0; }
+      const _i = this.emit({ op: OP_CHAR, ch, target: 0, alt: 0 });
+      return true;
+    }
+    const ch = this.nextCp();
+    const _i = this.emit({ op: OP_CHAR, ch, target: 0, alt: 0 });
+    return true;
+  }
+
+  parsePiece(): boolean {
+    const start = this.insts.length as usize;
+    if (!this.parseAtom()) {
+      return false;
+    }
+    if (this.hasError()) {
+      return false;
+    }
+    while (this.pos < (this.src.length as usize)) {
+      const b = this.src[this.pos];
+      if (b === 42) {
+        this.pos += 1;
+        let lazy = false;
+        if (this.peekByte() === 63) {
+          lazy = true;
+          this.pos += 1;
+        }
+        const afterJump = (this.insts.length as usize) + 2;
+        const first = lazy ? afterJump : start + 1;
+        const second = lazy ? start + 1 : afterJump;
+        this.insertAt(start, { op: OP_SPLIT, ch: 0, target: first, alt: second });
+        const _j = this.emit({ op: OP_JUMP, ch: 0, target: start, alt: 0 });
+      } else if (b === 43) {
+        this.pos += 1;
+        let lazy = false;
+        if (this.peekByte() === 63) {
+          lazy = true;
+          this.pos += 1;
+        }
+        const afterSplit = (this.insts.length as usize) + 1;
+        const first = lazy ? afterSplit : start;
+        const second = lazy ? start : afterSplit;
+        const _s = this.emit({ op: OP_SPLIT, ch: 0, target: first, alt: second });
+      } else if (b === 63) {
+        this.pos += 1;
+        let lazy = false;
+        if (this.peekByte() === 63) {
+          lazy = true;
+          this.pos += 1;
+        }
+        const afterBody = (this.insts.length as usize) + 1;
+        const first = lazy ? afterBody : start + 1;
+        const second = lazy ? start + 1 : afterBody;
+        this.insertAt(start, { op: OP_SPLIT, ch: 0, target: first, alt: second });
+      } else if (b === 123) {
+        const savedPos = this.pos;
+        this.pos += 1;
+        let minVal: usize = 0;
+        let hasMin = false;
+        while (this.pos < (this.src.length as usize)) {
+          const d = this.src[this.pos];
+          if (d >= 48 && d <= 57) {
+            minVal = minVal * 10 + ((d - 48) as usize);
+            hasMin = true;
+            this.pos += 1;
+          } else {
+            break;
+          }
+        }
+        if (!hasMin || minVal > 1000) {
+          this.pos = savedPos;
+          break;
+        }
+        let hasMax = true;
+        let maxVal = minVal;
+        if (this.peekByte() === 44) {
+          this.pos += 1;
+          maxVal = 0;
+          hasMax = false;
+          while (this.pos < (this.src.length as usize)) {
+            const d = this.src[this.pos];
+            if (d >= 48 && d <= 57) {
+              maxVal = maxVal * 10 + ((d - 48) as usize);
+              hasMax = true;
+              this.pos += 1;
+            } else {
+              break;
+            }
+          }
+        }
+        if (this.peekByte() !== 125) {
+          this.pos = savedPos;
+          break;
+        }
+        this.pos += 1;
+        if (hasMax && (maxVal < minVal || maxVal > 1000)) {
+          this.fail("invalid repetition quantifier");
+          return false;
+        }
+        let lazy = false;
+        if (this.peekByte() === 63) {
+          lazy = true;
+          this.pos += 1;
+        }
+        const bodyEnd = this.insts.length as usize;
+        const bodyInsts: Inst[] = [];
+        for (let k = start; k < bodyEnd; k += 1) {
+          bodyInsts.push(this.insts[k].clone());
+        }
+        const bodyLen = bodyEnd - start;
+        while ((this.insts.length as usize) > start) {
+          const _pop = this.insts.pop();
+        }
+        const appendBody = (): void => {
+          const base = this.insts.length as usize;
+          for (let k: usize = 0; k < bodyLen; k += 1) {
+            const orig = bodyInsts[k].clone();
+            let target = orig.target;
+            let alt = orig.alt;
+            if (orig.op === OP_JUMP || orig.op === OP_SPLIT) {
+              if (target >= start && target <= bodyEnd) {
+                target = base + (target - start);
+              }
+              if (orig.op === OP_SPLIT && alt >= start && alt <= bodyEnd) {
+                alt = base + (alt - start);
+              }
+            }
+            this.insts.push({ op: orig.op, ch: orig.ch, target, alt });
+          }
+        };
+        for (let rep: usize = 0; rep < minVal; rep += 1) {
+          appendBody();
+        }
+        if (!hasMax) {
+          const loopStart = this.insts.length as usize;
+          const splitIdx = this.emit({ op: OP_SPLIT, ch: 0, target: 0, alt: 0 });
+          const bodyBegin = this.insts.length as usize;
+          appendBody();
+          const _j = this.emit({ op: OP_JUMP, ch: 0, target: loopStart, alt: 0 });
+          const loopEnd = this.insts.length as usize;
+          this.insts[splitIdx].target = lazy ? loopEnd : bodyBegin;
+          this.insts[splitIdx].alt = lazy ? bodyBegin : loopEnd;
+        } else {
+          const optCount = maxVal - minVal;
+          for (let rep: usize = 0; rep < optCount; rep += 1) {
+            const splitIdx = this.emit({ op: OP_SPLIT, ch: 0, target: 0, alt: 0 });
+            const bodyBegin = this.insts.length as usize;
+            appendBody();
+            const afterOpt = this.insts.length as usize;
+            this.insts[splitIdx].target = lazy ? afterOpt : bodyBegin;
+            this.insts[splitIdx].alt = lazy ? bodyBegin : afterOpt;
+          }
+        }
+      } else {
+        break;
+      }
+    }
+    return true;
+  }
+
+  parseSeq(): void {
+    while (this.pos < (this.src.length as usize)) {
+      if (!this.parsePiece()) {
+        break;
+      }
+      if (this.hasError()) {
+        return;
+      }
+    }
+  }
+
+  parseAlt(): void {
+    const start = this.insts.length as usize;
+    this.parseSeq();
+    if (this.hasError()) {
+      return;
+    }
+    while (this.peekByte() === 124) {
+      this.pos += 1;
+      const splitTarget1 = start + 1;
+      const jumpIdx = (this.insts.length as usize) + 1;
+      const rightStart = jumpIdx + 1;
+      this.insertAt(start, { op: OP_SPLIT, ch: 0, target: splitTarget1, alt: rightStart });
+      const j = this.emit({ op: OP_JUMP, ch: 0, target: 0, alt: 0 });
+      this.parseSeq();
+      if (this.hasError()) {
+        return;
+      }
+      this.insts[j].target = this.insts.length as usize;
+    }
+  }
+}
+
+export function compileRegex(pattern: string): Result<CompiledProgram, RegexError> {
+  const parser = new RegexParser(stringToBytes(pattern));
+  const _s0 = parser.emit({ op: OP_SAVE, ch: 0, target: 0, alt: 0 });
+  parser.parseAlt();
+  if (parser.error !== null) {
+    return Err(new RegexError(parser.error.clone()));
+  }
+  if (parser.pos < (parser.src.length as usize)) {
+    return Err(new RegexError("unmatched closing ')'"));
+  }
+  const _s1 = parser.emit({ op: OP_SAVE, ch: 1, target: 0, alt: 0 });
+  const _m = parser.emit({ op: OP_MATCH, ch: 0, target: 0, alt: 0 });
+  const groupCount = parser.groupCount;
+  const classes = parser.classes.clone();
+  return Ok({
+    insts: parser.insts,
+    classes,
+    groupCount,
+  });
+}

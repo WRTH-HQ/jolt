@@ -1,0 +1,41 @@
+import { jolt_array_length } from "./array.jt";
+import { jolt_bug, jolt_isolate_run } from "./bug.jt";
+import { jolt_console_begin, jolt_console_stopping, jolt_test_start } from "./console.jt";
+import { jolt_hash_integer } from "./hash.jt";
+import { jolt_math_round } from "./math.jt";
+import { jolt_end } from "./memory.jt";
+import { jolt_number_is_integer } from "./number.jt";
+import { jolt_shared_new } from "./shared.jt";
+import { jolt_shown_new } from "./show.jt";
+import { JoltString, jolt_string_equal } from "./string.jt";
+import { jolt_string_includes } from "./stringMethod.jt";
+import { jolt_task_release } from "./task.jt";
+import { jolt_abort_aborted } from "./taskAbort.jt";
+import { jolt_channel_closed } from "./taskChannel.jt";
+import { jolt_reactor_wait } from "./taskIo.jt";
+
+function keepCoreModules(): usize {
+  const _a = jolt_hash_integer(0);
+  const _b = jolt_math_round(0.0);
+  const _c = jolt_number_is_integer(0.0);
+  const _i = jolt_abort_aborted(0);
+  if (_a === 999999 && _b === 999999.0 && _c === 99 && _i === 99) {
+    jolt_end();
+    jolt_console_begin(0);
+    jolt_console_stopping();
+    unsafe {
+      const s = jolt_shown_new().cast<u8>();
+      const _len = jolt_array_length(s);
+      const _sh = jolt_shared_new(8, s);
+      const _eq = jolt_string_equal(s, 0, s, 0);
+      const _inc = jolt_string_includes(s, 0, s, 0);
+      const _ch = jolt_channel_closed(s);
+      const _rw = jolt_reactor_wait(0, 0, 0);
+      jolt_task_release(s);
+      jolt_test_start(s, 0);
+      jolt_bug(s, 0);
+      const _iso = jolt_isolate_run(s, s, s, s.cast<JoltString>());
+    }
+  }
+  return 0;
+}

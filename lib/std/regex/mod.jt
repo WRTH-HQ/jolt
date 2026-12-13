@@ -1,0 +1,41 @@
+import { CompiledProgram, RegexError, compileRegex } from "std/regex/compiler";
+import { Match, findAllRegex, matchRegex, replaceRegex, runRegexFrom } from "std/regex/vm";
+import { stringToBytes } from "std/sys/libc";
+
+export { RegexError } from "std/regex/compiler";
+export { Match } from "std/regex/vm";
+
+export class RegExp {
+  private program: CompiledProgram;
+
+  constructor(program: CompiledProgram) {
+    this.program = program;
+  }
+
+  static compile(pattern: string): Result<RegExp, RegexError> {
+    const prog = try compileRegex(pattern);
+    return Ok(new RegExp(prog));
+  }
+
+  test(text: string): boolean {
+    return runRegexFrom(this.program, stringToBytes(text), 0).found;
+  }
+
+  match(text: string): Match? {
+    return matchRegex(this.program, text);
+  }
+
+  findAll(text: string): string[] {
+    return findAllRegex(this.program, text);
+  }
+
+  replace(text: string, replacement: string): string {
+    return replaceRegex(this.program, text, replacement, false);
+  }
+
+  replaceAll(text: string, replacement: string): string {
+    return replaceRegex(this.program, text, replacement, true);
+  }
+
+  [Symbol.dispose](): void {}
+}

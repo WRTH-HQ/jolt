@@ -1,0 +1,76 @@
+import { stringFromBytes, stringToBytes } from "std/sys/libc";
+
+export class Utf8Error {
+  constructor(public message: string) {}
+}
+
+export function isValidUtf8Bytes(bytes: Bytes): boolean {
+  const len = bytes.length as usize;
+  let i: usize = 0;
+  while (i < len) {
+    const b0 = bytes[i];
+    if (b0 < 0x80) {
+      i += 1;
+    } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+      if (i + 1 >= len) {
+        return false;
+      }
+      const b1 = bytes[i + 1];
+      if ((b1 & 0xc0) !== 0x80) {
+        return false;
+      }
+      i += 2;
+    } else if (b0 >= 0xe0 && b0 <= 0xef) {
+      if (i + 2 >= len) {
+        return false;
+      }
+      const b1 = bytes[i + 1];
+      const b2 = bytes[i + 2];
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) {
+        return false;
+      }
+      if (b0 === 0xe0 && b1 < 0xa0) {
+        return false;
+      }
+      if (b0 === 0xed && b1 >= 0xa0) {
+        return false;
+      }
+      i += 3;
+    } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+      if (i + 3 >= len) {
+        return false;
+      }
+      const b1 = bytes[i + 1];
+      const b2 = bytes[i + 2];
+      const b3 = bytes[i + 3];
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) {
+        return false;
+      }
+      if (b0 === 0xf0 && b1 < 0x90) {
+        return false;
+      }
+      if (b0 === 0xf4 && b1 > 0x8f) {
+        return false;
+      }
+      i += 4;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+export class TextEncoder {
+  static encode(text: string): Bytes {
+    return stringToBytes(text);
+  }
+}
+
+export class TextDecoder {
+  static decode(bytes: Bytes): Result<string, Utf8Error> {
+    if (!isValidUtf8Bytes(bytes)) {
+      return Err(new Utf8Error("invalid UTF-8 sequence"));
+    }
+    return Ok(stringFromBytes(bytes));
+  }
+}

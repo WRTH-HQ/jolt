@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(ROOT, "tests")
 JOLT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "jolt"))
 RUNTIME = os.path.abspath(
-    sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "build", "libjolt_runtime.a")
+    sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "build", "libjolt_core.a")
 )
 
 ENV = os.environ.copy()
@@ -541,7 +541,7 @@ def test_lsp():
 
 def main():
     suites = [
-        ("Conformance (611 programs + JOLT_CHECK_MEMORY)", test_conformance),
+        ("Conformance (tests/programs + JOLT_CHECK_MEMORY)", test_conformance),
         ("Documentation Code Samples (README + docs/)", test_doc_samples),
         ("Freestanding runtime:none", test_freestanding),
         ("Showcase (api_server, jgrep, job_scheduler)", test_showcase),

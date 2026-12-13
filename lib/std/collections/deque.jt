@@ -1,0 +1,69 @@
+export class Deque<T> {
+  private front: T[] = [];
+  private back: T[] = [];
+
+  get length(): number {
+    return this.front.length + this.back.length;
+  }
+
+  isEmpty(): boolean {
+    return this.front.length === 0 && this.back.length === 0;
+  }
+
+  pushBack(value: T): void {
+    this.back.push(value);
+  }
+
+  pushFront(value: T): void {
+    this.front.push(value);
+  }
+
+  popFront(): T? {
+    if (this.front.length === 0) {
+      while (this.back.length > 0) {
+        const item = this.back.pop();
+        if (item !== null) {
+          this.front.push(item);
+        }
+      }
+    }
+    return this.front.pop();
+  }
+
+  popBack(): T? {
+    if (this.back.length === 0) {
+      while (this.front.length > 0) {
+        const item = this.front.pop();
+        if (item !== null) {
+          this.back.push(item);
+        }
+      }
+    }
+    return this.back.pop();
+  }
+
+  peekFront(): T? {
+    if (this.front.length > 0) {
+      return this.front.at(this.front.length - 1);
+    }
+    if (this.back.length > 0) {
+      return this.back.at(0);
+    }
+    return null;
+  }
+
+  peekBack(): T? {
+    if (this.back.length > 0) {
+      return this.back.at(this.back.length - 1);
+    }
+    if (this.front.length > 0) {
+      return this.front.at(0);
+    }
+    return null;
+  }
+
+  clear(): void {
+    const _a = this.front.drain();
+    const _b = this.back.drain();
+  }
+}

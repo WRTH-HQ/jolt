@@ -1,0 +1,358 @@
+import {
+  CompiledProgram,
+  MAX_GROUPS,
+  OP_ANY,
+  OP_CHAR,
+  OP_CLASS,
+  OP_END,
+  OP_JUMP,
+  OP_MATCH,
+  OP_NOT_WORD_BOUND,
+  OP_SAVE,
+  OP_SPLIT,
+  OP_START,
+  OP_WORD_BOUND,
+  decodeUtf8At,
+} from "std/regex/compiler";
+import { stringFromBytes, stringToBytes } from "std/sys/libc";
+
+const MAX_SLOTS: usize = 32;
+const NO_POS: usize = 0xffff_ffff_ffff_ffff;
+
+export class Match {
+  constructor(
+    public text: string,
+    public start: number,
+    public end: number,
+    public groups: string[],
+  ) {}
+}
+
+type VmThread = {
+  pc: usize;
+  slots: Array<usize, 32>;
+};
+
+export type RawMatch = {
+  found: boolean;
+  slots: Array<usize, 32>;
+};
+
+function isWordCp(cp: u32): boolean {
+  return (cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) || cp === 95;
+}
+
+function classMatches(prog: CompiledProgram, classId: usize, cp: u32): boolean {
+  const cls = prog.classes[classId];
+  let matched = false;
+  for (let i: usize = 0; i < (cls.ranges.length as usize); i += 1) {
+    if (cp >= cls.ranges[i].lo && cp <= cls.ranges[i].hi) {
+      matched = true;
+      break;
+    }
+  }
+  return cls.negated ? !matched : matched;
+}
+
+function addThread(
+  prog: CompiledProgram,
+  mut list: VmThread[],
+  mut visited: u32[],
+  gen: u32,
+  pc: usize,
+  slots: Array<usize, 32>,
+  pos: usize,
+  inputLen: usize,
+  prevWord: boolean,
+  nextWord: boolean,
+): void {
+  if (pc >= (prog.insts.length as usize)) {
+    return;
+  }
+  if (visited[pc] === gen) {
+    return;
+  }
+  visited[pc] = gen;
+  const inst = prog.insts[pc];
+  if (inst.op === OP_JUMP) {
+    addThread(prog, list, visited, gen, inst.target, slots, pos, inputLen, prevWord, nextWord);
+    return;
+  }
+  if (inst.op === OP_SPLIT) {
+    const slotsCopy = slots.clone();
+    addThread(prog, list, visited, gen, inst.target, slotsCopy, pos, inputLen, prevWord, nextWord);
+    addThread(prog, list, visited, gen, inst.alt, slots, pos, inputLen, prevWord, nextWord);
+    return;
+  }
+  if (inst.op === OP_SAVE) {
+    let nextSlots = slots;
+    const slotIdx = inst.ch as usize;
+    if (slotIdx < MAX_SLOTS) {
+      nextSlots[slotIdx] = pos;
+    }
+    addThread(prog, list, visited, gen, pc + 1, nextSlots, pos, inputLen, prevWord, nextWord);
+    return;
+  }
+  if (inst.op === OP_START) {
+    if (pos === 0) {
+      addThread(prog, list, visited, gen, pc + 1, slots, pos, inputLen, prevWord, nextWord);
+    }
+    return;
+  }
+  if (inst.op === OP_END) {
+    if (pos === inputLen) {
+      addThread(prog, list, visited, gen, pc + 1, slots, pos, inputLen, prevWord, nextWord);
+    }
+    return;
+  }
+  if (inst.op === OP_WORD_BOUND) {
+    if (prevWord !== nextWord) {
+      addThread(prog, list, visited, gen, pc + 1, slots, pos, inputLen, prevWord, nextWord);
+    }
+    return;
+  }
+  if (inst.op === OP_NOT_WORD_BOUND) {
+    if (prevWord === nextWord) {
+      addThread(prog, list, visited, gen, pc + 1, slots, pos, inputLen, prevWord, nextWord);
+    }
+    return;
+  }
+  list.push({ pc, slots });
+}
+
+export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usize): RawMatch {
+  const inputLen = input.length as usize;
+  const instCount = prog.insts.length as usize;
+  const visited: u32[] = [];
+  for (let i: usize = 0; i < instCount; i += 1) {
+    visited.push(0);
+  }
+  let gen: u32 = 1;
+  let current: VmThread[] = [];
+  let nextList: VmThread[] = [];
+  let bestSlots: Array<usize, 32> = Array.fill(NO_POS);
+  let matched = false;
+
+  let prevWord = false;
+  if (startPos > 0) {
+    let p: usize = 0;
+    let lastCp: u32 = 0;
+    while (p < startPos) {
+      const dec = decodeUtf8At(input, p);
+      lastCp = dec.cp;
+      p = dec.next;
+    }
+    prevWord = isWordCp(lastCp);
+  }
+
+  let pos = startPos;
+  while (true) {
+    let nextCp: u32 = 0;
+    let nextPos = pos;
+    let atEnd = true;
+    if (pos < inputLen) {
+      const dec = decodeUtf8At(input, pos);
+      nextCp = dec.cp;
+      nextPos = dec.next;
+      atEnd = false;
+    }
+    const nextWord = !atEnd && isWordCp(nextCp);
+
+    if (!matched) {
+      const initSlots: Array<usize, 32> = Array.fill(NO_POS);
+      addThread(prog, current, visited, gen, 0, initSlots, pos, inputLen, prevWord, nextWord);
+    }
+
+    gen += 1;
+    let afterNextWord = false;
+    if (!atEnd && nextPos < inputLen) {
+      const peekDec = decodeUtf8At(input, nextPos);
+      afterNextWord = isWordCp(peekDec.cp);
+    }
+
+    let i: usize = 0;
+    while (i < (current.length as usize)) {
+      const thPc = current[i].pc;
+      const thSlots = current[i].slots.clone();
+      const inst = prog.insts[thPc];
+      if (inst.op === OP_MATCH) {
+        bestSlots = thSlots;
+        matched = true;
+        break;
+      }
+      if (!atEnd) {
+        let ok = false;
+        if (inst.op === OP_CHAR) {
+          ok = nextCp === inst.ch;
+        } else if (inst.op === OP_ANY) {
+          ok = nextCp !== 10;
+        } else if (inst.op === OP_CLASS) {
+          ok = classMatches(prog, inst.target, nextCp);
+        }
+        if (ok) {
+          addThread(
+            prog,
+            nextList,
+            visited,
+            gen,
+            thPc + 1,
+            thSlots,
+            nextPos,
+            inputLen,
+            nextWord,
+            afterNextWord,
+          );
+        }
+      }
+      i += 1;
+    }
+
+    current = nextList;
+    nextList = [];
+    if (atEnd || (matched && current.length === 0)) {
+      break;
+    }
+    prevWord = nextWord;
+    pos = nextPos;
+  }
+
+  return { found: matched, slots: bestSlots };
+}
+
+function sliceBytes(bytes: Bytes, start: usize, end: usize): Bytes {
+  const out: Bytes = [];
+  for (let i = start; i < end; i += 1) {
+    out.push(bytes[i]);
+  }
+  return out;
+}
+
+export function matchRegex(prog: CompiledProgram, text: string): Match? {
+  const input = stringToBytes(text);
+  const res = runRegexFrom(prog, input, 0);
+  if (!res.found) {
+    return null;
+  }
+  const s = res.slots[0] === NO_POS ? (0 as usize) : res.slots[0];
+  const e = res.slots[1] === NO_POS ? s : res.slots[1];
+  const matchedText = stringFromBytes(sliceBytes(input, s, e));
+  const groups: string[] = [];
+  const capCount = prog.groupCount < MAX_GROUPS ? prog.groupCount : MAX_GROUPS - 1;
+  for (let g: usize = 1; g <= capCount; g += 1) {
+    const gs = res.slots[g * 2];
+    const ge = res.slots[g * 2 + 1];
+    if (gs !== NO_POS && ge !== NO_POS && ge >= gs) {
+      groups.push(stringFromBytes(sliceBytes(input, gs, ge)));
+    } else {
+      groups.push("");
+    }
+  }
+  return new Match(matchedText, s as number, e as number, groups);
+}
+
+export function findAllRegex(prog: CompiledProgram, text: string): string[] {
+  const input = stringToBytes(text);
+  const len = input.length as usize;
+  const out: string[] = [];
+  let pos: usize = 0;
+  while (pos <= len) {
+    const res = runRegexFrom(prog, input, pos);
+    if (!res.found) {
+      break;
+    }
+    const s = res.slots[0] === NO_POS ? pos : res.slots[0];
+    const e = res.slots[1] === NO_POS ? s : res.slots[1];
+    out.push(stringFromBytes(sliceBytes(input, s, e)));
+    if (e > pos) {
+      pos = e;
+    } else if (pos < len) {
+      pos = decodeUtf8At(input, pos).next;
+    } else {
+      break;
+    }
+  }
+  return out;
+}
+
+function pushReplacement(
+  mut out: Bytes,
+  repBytes: Bytes,
+  input: Bytes,
+  slots: Array<usize, 32>,
+  groupCount: usize,
+): void {
+  const rlen = repBytes.length as usize;
+  let i: usize = 0;
+  while (i < rlen) {
+    if (repBytes[i] === 36 && i + 1 < rlen) {
+      const next = repBytes[i + 1];
+      if (next === 36) {
+        out.push(36);
+        i += 2;
+        continue;
+      }
+      if (next >= 48 && next <= 57) {
+        const idx = (next - 48) as usize;
+        if (idx <= groupCount && idx < MAX_GROUPS) {
+          const gs = slots[idx * 2];
+          const ge = slots[idx * 2 + 1];
+          if (gs !== NO_POS && ge !== NO_POS && ge >= gs) {
+            for (let k = gs; k < ge; k += 1) {
+              out.push(input[k]);
+            }
+          }
+        }
+        i += 2;
+        continue;
+      }
+    }
+    out.push(repBytes[i]);
+    i += 1;
+  }
+}
+
+export function replaceRegex(
+  prog: CompiledProgram,
+  text: string,
+  replacement: string,
+  all: boolean,
+): string {
+  const input = stringToBytes(text);
+  const repBytes = stringToBytes(replacement);
+  const len = input.length as usize;
+  const out: Bytes = [];
+  let pos: usize = 0;
+  while (pos <= len) {
+    const res = runRegexFrom(prog, input, pos);
+    if (!res.found) {
+      for (let i = pos; i < len; i += 1) {
+        out.push(input[i]);
+      }
+      break;
+    }
+    const s = res.slots[0] === NO_POS ? pos : res.slots[0];
+    const e = res.slots[1] === NO_POS ? s : res.slots[1];
+    for (let i = pos; i < s; i += 1) {
+      out.push(input[i]);
+    }
+    pushReplacement(out, repBytes, input, res.slots, prog.groupCount);
+    if (!all) {
+      for (let i = e; i < len; i += 1) {
+        out.push(input[i]);
+      }
+      break;
+    }
+    if (e > pos) {
+      pos = e;
+    } else if (e < len) {
+      const next = decodeUtf8At(input, e).next;
+      for (let i = e; i < next; i += 1) {
+        out.push(input[i]);
+      }
+      pos = next;
+    } else {
+      break;
+    }
+  }
+  return stringFromBytes(out);
+}

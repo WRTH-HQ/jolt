@@ -1,0 +1,193 @@
+@extern("C")
+declare function fabs(x: f64): f64;
+@extern("C")
+declare function floor(x: f64): f64;
+@extern("C")
+declare function ceil(x: f64): f64;
+@extern("C")
+declare function trunc(x: f64): f64;
+@extern("C")
+declare function sqrt(x: f64): f64;
+@extern("C")
+declare function cbrt(x: f64): f64;
+@extern("C")
+declare function pow(x: f64, y: f64): f64;
+@extern("C")
+declare function exp(x: f64): f64;
+@extern("C")
+declare function exp2(x: f64): f64;
+@extern("C")
+declare function expm1(x: f64): f64;
+@extern("C")
+declare function log(x: f64): f64;
+@extern("C")
+declare function log2(x: f64): f64;
+@extern("C")
+declare function log10(x: f64): f64;
+@extern("C")
+declare function log1p(x: f64): f64;
+@extern("C")
+declare function copysign(x: f64, y: f64): f64;
+@extern("C")
+declare function fma(x: f64, y: f64, z: f64): f64;
+
+export function isNaN(x: number): boolean {
+  return x !== x;
+}
+
+export function isFinite(x: number): boolean {
+  return x - x === 0.0;
+}
+
+export function isInfinite(x: number): boolean {
+  return x === x && x - x !== 0.0;
+}
+
+export function abs(x: number): number {
+  return unsafe fabs(x);
+}
+
+export function floorValue(x: number): number {
+  return unsafe floor(x);
+}
+
+export function ceilValue(x: number): number {
+  return unsafe ceil(x);
+}
+
+export function truncValue(x: number): number {
+  return unsafe trunc(x);
+}
+
+export function round(x: number): number {
+  if (!isFinite(x)) {
+    return x;
+  }
+  const below = unsafe floor(x);
+  const rounded = x - below >= 0.5 ? below + 1.0 : below;
+  if (rounded === 0.0) {
+    return unsafe copysign(0.0, x);
+  }
+  return rounded;
+}
+
+export function fract(x: number): number {
+  return x - (unsafe floor(x));
+}
+
+export function sign(x: number): number {
+  if (x === 0.0 || isNaN(x)) {
+    return x;
+  }
+  return x < 0.0 ? -1.0 : 1.0;
+}
+
+export function copySign(magnitude: number, signSource: number): number {
+  return unsafe copysign(magnitude, signSource);
+}
+
+export function sqrtValue(x: number): number {
+  return unsafe sqrt(x);
+}
+
+export function cbrtValue(x: number): number {
+  const y = unsafe cbrt(x);
+  if (!isFinite(x) || x === 0.0 || y === 0.0) {
+    return y;
+  }
+  const absV = x < 0.0 ? 0.0 - x : x;
+  if (absV > 1e-100 && absV < 1e100) {
+    const next = y - (y * y * y - x) / (3.0 * y * y);
+    if (isFinite(next)) {
+      return next;
+    }
+  }
+  return y;
+}
+
+export function powValue(base: number, exponent: number): number {
+  if (isNaN(exponent) || ((unsafe fabs(base)) === 1.0 && isInfinite(exponent))) {
+    return 0.0 / 0.0;
+  }
+  return unsafe pow(base, exponent);
+}
+
+export function expValue(x: number): number {
+  return unsafe exp(x);
+}
+
+export function exp2Value(x: number): number {
+  return unsafe exp2(x);
+}
+
+export function expm1Value(x: number): number {
+  return unsafe expm1(x);
+}
+
+export function logValue(x: number): number {
+  return unsafe log(x);
+}
+
+export function log2Value(x: number): number {
+  return unsafe log2(x);
+}
+
+export function log10Value(x: number): number {
+  return unsafe log10(x);
+}
+
+export function log1pValue(x: number): number {
+  return unsafe log1p(x);
+}
+
+export function mulAdd(x: number, y: number, z: number): number {
+  return unsafe fma(x, y, z);
+}
+
+export function min(a: number, b: number): number {
+  if (isNaN(a) || isNaN(b)) {
+    return 0.0 / 0.0;
+  }
+  if (a === 0.0 && b === 0.0) {
+    return 1.0 / a < 0.0 ? a : b;
+  }
+  return a < b ? a : b;
+}
+
+export function max(a: number, b: number): number {
+  if (isNaN(a) || isNaN(b)) {
+    return 0.0 / 0.0;
+  }
+  if (a === 0.0 && b === 0.0) {
+    return 1.0 / a > 0.0 ? a : b;
+  }
+  return a > b ? a : b;
+}
+
+export function clampValue(x: number, low: number, high: number): number {
+  if (x < low) {
+    return low;
+  }
+  if (x > high) {
+    return high;
+  }
+  return x;
+}
+
+export function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function inverseLerp(a: number, b: number, value: number): number {
+  return (value - a) / (b - a);
+}
+
+export function smoothstep(edge0: number, edge1: number, x: number): number {
+  let t = (x - edge0) / (edge1 - edge0);
+  if (t < 0.0) {
+    t = 0.0;
+  } else if (t > 1.0) {
+    t = 1.0;
+  }
+  return t * t * (3.0 - 2.0 * t);
+}

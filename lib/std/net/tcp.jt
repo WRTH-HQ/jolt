@@ -1,0 +1,559 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { isValidUtf8Bytes } from "std/io/utf8";
+import {
+  AF_INET,
+  AF_INET6,
+  AF_UNSPEC,
+  ERR_EADDRINUSE,
+  ERR_EAGAIN,
+  ERR_ECONNABORTED,
+  ERR_ECONNREFUSED,
+  ERR_ECONNRESET,
+  ERR_EINPROGRESS,
+  ERR_EINTR,
+  ERR_EPIPE,
+  ERR_ETIMEDOUT,
+  F_GETFL,
+  F_SETFL,
+  MSG_NOSIGNAL,
+  O_NONBLOCK,
+  POLLIN,
+  POLLOUT,
+  SOCK_STREAM,
+  SOL_SOCKET,
+  SO_ERROR,
+  SO_REUSEADDR,
+  accept,
+  bind,
+  bytesFromPtr,
+  close,
+  connect,
+  cstrBytes,
+  errnoMessage,
+  errnoValue,
+  fcntl,
+  free,
+  freeaddrinfo,
+  gai_strerror,
+  getaddrinfo,
+  getpeername,
+  getsockname,
+  getsockopt,
+  inet_ntop,
+  listen,
+  malloc,
+  recv,
+  send,
+  setsockopt,
+  socket,
+  stringFromBytes,
+  stringFromPtr,
+  stringToBytes,
+  strlen,
+} from "std/sys/libc";
+
+declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
+
+@extern("C")
+declare function signal(signum: i32, handler: Pointer<u8>): Pointer<u8>;
+
+const SIGPIPE: i32 = 13;
+const MAX_READ_CAP: usize = 16 * 1024 * 1024;
+const SIGPIPE_INIT: Atomic<u32> = new Atomic<u32>(0);
+
+function ignoreSigpipeOnce(): void {
+  if (SIGPIPE_INIT.load() === 0 && SIGPIPE_INIT.compareExchange(0, 1)) {
+    const _prev = unsafe signal(SIGPIPE, Pointer.fromAddress<u8>(1));
+  }
+}
+
+@layout("C")
+type AddrInfo = {
+  flags: i32;
+  family: i32;
+  socktype: i32;
+  protocol: i32;
+  addrlen: u32;
+  pad0: u32;
+  addr: Pointer<u8>;
+  canonname: Pointer<u8>;
+  next: Pointer<u8>;
+};
+
+export class NetError {
+  constructor(
+    public kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other",
+    public message: string,
+  ) {}
+}
+
+function netErrorFromErrno(errnum: i32): NetError {
+  let kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other" = "other";
+  if (errnum === ERR_ECONNREFUSED) {
+    kind = "refused";
+  } else if (errnum === ERR_EADDRINUSE) {
+    kind = "addr-in-use";
+  } else if (errnum === ERR_ECONNRESET || errnum === ERR_ECONNABORTED || errnum === ERR_EPIPE) {
+    kind = "reset";
+  } else if (errnum === ERR_ETIMEDOUT || errnum === ERR_EAGAIN) {
+    kind = "timed-out";
+  }
+  return new NetError(kind, errnoMessage(errnum));
+}
+
+function setNonblocking(fd: i32): i32 {
+  const flags = unsafe fcntl(fd, F_GETFL, 0);
+  if (flags < 0) {
+    return errnoValue();
+  }
+  if ((unsafe fcntl(fd, F_SETFL, flags | O_NONBLOCK)) < 0) {
+    return errnoValue();
+  }
+  return 0;
+}
+
+function validatePort(port: number): i32 {
+  if (port - port !== 0.0 || port < 0.0 || port > 65535.0) {
+    return -1;
+  }
+  return Math.floor(port) as i32;
+}
+
+function formatSockaddr(addr: Pointer<u8>): string {
+  const family = (unsafe addr.cast<u16>().read()) as i32;
+  const portHi = (unsafe addr[2]) as u32;
+  const portLo = (unsafe addr[3]) as u32;
+  const port = (portHi << 8) | portLo;
+  let ipBuf: Array<u8, 64> = Array.fill(0);
+  if (family === AF_INET) {
+    const res = unsafe inet_ntop(AF_INET, addr.add(4), Pointer.of(ipBuf[0]), 64);
+    if (res !== null) {
+      const ipLen = unsafe strlen(res);
+      return `${stringFromPtr(res, ipLen)}:${port}`;
+    }
+  } else if (family === AF_INET6) {
+    const res = unsafe inet_ntop(AF_INET6, addr.add(8), Pointer.of(ipBuf[0]), 64);
+    if (res !== null) {
+      const ipLen = unsafe strlen(res);
+      return `[${stringFromPtr(res, ipLen)}]:${port}`;
+    }
+  }
+  return "";
+}
+
+export function tcpConnectBlockingFd(host: string, port: i32): Result<i32, NetError> {
+  ignoreSigpipeOnce();
+  const cHost = cstrBytes(host);
+  const cPort = cstrBytes(`${port}`);
+  let hints: AddrInfo = {
+    flags: 0,
+    family: AF_UNSPEC,
+    socktype: SOCK_STREAM,
+    protocol: 0,
+    addrlen: 0,
+    pad0: 0,
+    addr: Pointer.null<u8>(),
+    canonname: Pointer.null<u8>(),
+    next: Pointer.null<u8>(),
+  };
+  let listPtr = Pointer.null<u8>();
+  const gai = unsafe getaddrinfo(
+    cHost.pointer(),
+    cPort.pointer(),
+    Pointer.of(hints).cast<u8>(),
+    Pointer.of(listPtr),
+  );
+  if (gai !== 0) {
+    const msgPtr = unsafe gai_strerror(gai);
+    return Err(new NetError("other", stringFromPtr(msgPtr, unsafe strlen(msgPtr))));
+  }
+  let cur = listPtr;
+  let lastErr: i32 = ERR_ECONNREFUSED;
+  let connectedFd: i32 = -1;
+  while (!cur.isNull()) {
+    const info = unsafe cur.cast<AddrInfo>().read();
+    const fd = unsafe socket(info.family, info.socktype, info.protocol);
+    if (fd >= 0) {
+      if ((unsafe connect(fd, info.addr, info.addrlen)) === 0) {
+        connectedFd = fd;
+        break;
+      }
+      lastErr = errnoValue();
+      const _c = unsafe close(fd);
+    } else {
+      lastErr = errnoValue();
+    }
+    cur = info.next;
+  }
+  if (!listPtr.isNull()) {
+    unsafe freeaddrinfo(listPtr);
+  }
+  if (connectedFd < 0) {
+    return Err(netErrorFromErrno(lastErr));
+  }
+  return Ok(connectedFd);
+}
+
+async function readChunkFd(
+  fd: i32,
+  maxBytes: number,
+  timeoutMs: i64,
+): Promise<Result<Bytes, NetError>> {
+  if (fd < 0) {
+    return Err(new NetError("other", "stream is closed"));
+  }
+  if (maxBytes - maxBytes !== 0.0 || maxBytes <= 0.0) {
+    return Ok([]);
+  }
+  let cap = Math.floor(maxBytes) as usize;
+  if (cap > MAX_READ_CAP) {
+    cap = MAX_READ_CAP;
+  }
+  const buf = unsafe malloc(cap);
+  if (buf === null) {
+    return Err(new NetError("other", "out of memory"));
+  }
+  while (true) {
+    const n = unsafe recv(fd, buf, cap, 0);
+    if (n >= 0) {
+      const out = bytesFromPtr(buf, n as usize);
+      unsafe free(buf);
+      return Ok(out);
+    }
+    const err = errnoValue();
+    if (err === ERR_EINTR) {
+      continue;
+    }
+    if (err === ERR_EAGAIN) {
+      const ready = await jolt_reactor_wait(fd, POLLIN, timeoutMs);
+      if (ready === 0) {
+        unsafe free(buf);
+        return Err(new NetError("timed-out", "read timed out"));
+      }
+      continue;
+    }
+    unsafe free(buf);
+    return Err(netErrorFromErrno(err));
+  }
+}
+
+async function writeChunkFd(
+  fd: i32,
+  data: Bytes,
+  timeoutMs: i64,
+): Promise<Result<number, NetError>> {
+  if (fd < 0) {
+    return Err(new NetError("other", "stream is closed"));
+  }
+  const len = data.length as usize;
+  if (len === 0) {
+    return Ok(0);
+  }
+  let written: usize = 0;
+  while (written < len) {
+    const n = unsafe send(fd, data.pointer().add(written), len - written, MSG_NOSIGNAL);
+    if (n > 0) {
+      written += n as usize;
+      continue;
+    }
+    if (n === 0) {
+      break;
+    }
+    const err = errnoValue();
+    if (err === ERR_EINTR) {
+      continue;
+    }
+    if (err === ERR_EAGAIN) {
+      const ready = await jolt_reactor_wait(fd, POLLOUT, timeoutMs);
+      if (ready === 0) {
+        return Err(new NetError("timed-out", "write timed out"));
+      }
+      continue;
+    }
+    return Err(netErrorFromErrno(err));
+  }
+  return Ok(written as number);
+}
+
+async function acceptFd(fd: i32): Promise<Result<TcpStream, NetError>> {
+  if (fd < 0) {
+    return Err(new NetError("other", "listener is closed"));
+  }
+  while (true) {
+    let addr: Array<u8, 128> = Array.fill(0);
+    let addrLen: u32 = 128;
+    const clientFd = unsafe accept(fd, Pointer.of(addr[0]), Pointer.of(addrLen));
+    if (clientFd >= 0) {
+      const nbErr = setNonblocking(clientFd);
+      if (nbErr !== 0) {
+        const _c = unsafe close(clientFd);
+        return Err(netErrorFromErrno(nbErr));
+      }
+      return Ok(new TcpStream(clientFd));
+    }
+    const err = errnoValue();
+    if (err === ERR_EINTR) {
+      continue;
+    }
+    if (err === ERR_EAGAIN) {
+      const _ready = await jolt_reactor_wait(fd, POLLIN, -1);
+      continue;
+    }
+    return Err(netErrorFromErrno(err));
+  }
+}
+
+export class TcpStream {
+  private fd: i32;
+  private readTimeoutMs: i64 = -1;
+  private writeTimeoutMs: i64 = -1;
+
+  constructor(fd: i32) {
+    this.fd = fd;
+  }
+
+  static async connect(host: string, port: number): Promise<Result<TcpStream, NetError>> {
+    ignoreSigpipeOnce();
+    const portNum = validatePort(port);
+    if (portNum < 0) {
+      return Err(new NetError("other", "port must be between 0 and 65535"));
+    }
+    const cHost = cstrBytes(host);
+    const cPort = cstrBytes(`${portNum}`);
+    let hints: AddrInfo = {
+      flags: 0,
+      family: AF_UNSPEC,
+      socktype: SOCK_STREAM,
+      protocol: 0,
+      addrlen: 0,
+      pad0: 0,
+      addr: Pointer.null<u8>(),
+      canonname: Pointer.null<u8>(),
+      next: Pointer.null<u8>(),
+    };
+    let listPtr = Pointer.null<u8>();
+    const gai = unsafe getaddrinfo(
+      cHost.pointer(),
+      cPort.pointer(),
+      Pointer.of(hints).cast<u8>(),
+      Pointer.of(listPtr),
+    );
+    if (gai !== 0) {
+      const msgPtr = unsafe gai_strerror(gai);
+      return Err(new NetError("other", stringFromPtr(msgPtr, unsafe strlen(msgPtr))));
+    }
+    let cur = listPtr;
+    let lastErr: i32 = ERR_ECONNREFUSED;
+    let connectedFd: i32 = -1;
+    while (!cur.isNull()) {
+      const info = unsafe cur.cast<AddrInfo>().read();
+      const fd = unsafe socket(info.family, info.socktype, info.protocol);
+      if (fd >= 0) {
+        const nbErr = setNonblocking(fd);
+        if (nbErr !== 0) {
+          lastErr = nbErr;
+          const _c = unsafe close(fd);
+        } else {
+          const rc = unsafe connect(fd, info.addr, info.addrlen);
+          if (rc === 0) {
+            connectedFd = fd;
+            break;
+          }
+          const err = errnoValue();
+          if (err === ERR_EINPROGRESS) {
+            const _ready = await jolt_reactor_wait(fd, POLLOUT, -1);
+            let soErr: i32 = 0;
+            let soLen: u32 = 4;
+            const grc = unsafe getsockopt(
+              fd,
+              SOL_SOCKET,
+              SO_ERROR,
+              Pointer.of(soErr).cast<u8>(),
+              Pointer.of(soLen),
+            );
+            if (grc === 0 && soErr === 0) {
+              connectedFd = fd;
+              break;
+            }
+            lastErr = grc === 0 ? soErr : errnoValue();
+          } else {
+            lastErr = err;
+          }
+          const _c = unsafe close(fd);
+        }
+      } else {
+        lastErr = errnoValue();
+      }
+      cur = info.next;
+    }
+    if (!listPtr.isNull()) {
+      unsafe freeaddrinfo(listPtr);
+    }
+    if (connectedFd < 0) {
+      return Err(netErrorFromErrno(lastErr));
+    }
+    return Ok(new TcpStream(connectedFd));
+  }
+
+  async read(maxBytes: number): Promise<Result<string, NetError>> {
+    const bytes = try await readChunkFd(this.fd, maxBytes, this.readTimeoutMs);
+    if (!isValidUtf8Bytes(bytes)) {
+      return Err(new NetError("other", "stream bytes are not valid UTF-8"));
+    }
+    return Ok(stringFromBytes(bytes));
+  }
+
+  write(data: string): Promise<Result<number, NetError>> {
+    return writeChunkFd(this.fd, stringToBytes(data), this.writeTimeoutMs);
+  }
+
+  readBytes(maxBytes: number): Promise<Result<Bytes, NetError>> {
+    return readChunkFd(this.fd, maxBytes, this.readTimeoutMs);
+  }
+
+  writeBytes(data: Bytes): Promise<Result<number, NetError>> {
+    return writeChunkFd(this.fd, data.clone(), this.writeTimeoutMs);
+  }
+
+  setReadTimeout(ms: number): Result<void, NetError> {
+    if (ms - ms !== 0.0 || ms < 0.0) {
+      return Err(new NetError("other", "timeout must be a non-negative finite number"));
+    }
+    this.readTimeoutMs = ms === 0.0 ? -1 : (Math.floor(ms) as i64);
+    return Ok();
+  }
+
+  setWriteTimeout(ms: number): Result<void, NetError> {
+    if (ms - ms !== 0.0 || ms < 0.0) {
+      return Err(new NetError("other", "timeout must be a non-negative finite number"));
+    }
+    this.writeTimeoutMs = ms === 0.0 ? -1 : (Math.floor(ms) as i64);
+    return Ok();
+  }
+
+  peerAddr(): string {
+    if (this.fd < 0) {
+      return "";
+    }
+    let addr: Array<u8, 128> = Array.fill(0);
+    let len: u32 = 128;
+    if ((unsafe getpeername(this.fd, Pointer.of(addr[0]), Pointer.of(len))) !== 0) {
+      return "";
+    }
+    return formatSockaddr(Pointer.of(addr[0]));
+  }
+
+  close(): void {
+    if (this.fd >= 0) {
+      const f = this.fd;
+      this.fd = -1;
+      const _c = unsafe close(f);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}
+
+export class TcpListener {
+  private fd: i32;
+
+  constructor(fd: i32) {
+    this.fd = fd;
+  }
+
+  static async bind(host: string, port: number): Promise<Result<TcpListener, NetError>> {
+    ignoreSigpipeOnce();
+    const portNum = validatePort(port);
+    if (portNum < 0) {
+      return Err(new NetError("other", "port must be between 0 and 65535"));
+    }
+    const cHost = cstrBytes(host);
+    const cPort = cstrBytes(`${portNum}`);
+    let hints: AddrInfo = {
+      flags: 0,
+      family: AF_UNSPEC,
+      socktype: SOCK_STREAM,
+      protocol: 0,
+      addrlen: 0,
+      pad0: 0,
+      addr: Pointer.null<u8>(),
+      canonname: Pointer.null<u8>(),
+      next: Pointer.null<u8>(),
+    };
+    let listPtr = Pointer.null<u8>();
+    const gai = unsafe getaddrinfo(
+      cHost.pointer(),
+      cPort.pointer(),
+      Pointer.of(hints).cast<u8>(),
+      Pointer.of(listPtr),
+    );
+    if (gai !== 0) {
+      const msgPtr = unsafe gai_strerror(gai);
+      return Err(new NetError("other", stringFromPtr(msgPtr, unsafe strlen(msgPtr))));
+    }
+    let cur = listPtr;
+    let lastErr: i32 = ERR_EADDRINUSE;
+    let boundFd: i32 = -1;
+    while (!cur.isNull()) {
+      const info = unsafe cur.cast<AddrInfo>().read();
+      const fd = unsafe socket(info.family, info.socktype, info.protocol);
+      if (fd >= 0) {
+        let reuse: i32 = 1;
+        const _so = unsafe setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, Pointer.of(reuse).cast<u8>(), 4);
+        if ((unsafe bind(fd, info.addr, info.addrlen)) === 0 && (unsafe listen(fd, 128)) === 0) {
+          const nbErr = setNonblocking(fd);
+          if (nbErr === 0) {
+            boundFd = fd;
+            break;
+          }
+          lastErr = nbErr;
+        } else {
+          lastErr = errnoValue();
+        }
+        const _c = unsafe close(fd);
+      } else {
+        lastErr = errnoValue();
+      }
+      cur = info.next;
+    }
+    if (!listPtr.isNull()) {
+      unsafe freeaddrinfo(listPtr);
+    }
+    if (boundFd < 0) {
+      return Err(netErrorFromErrno(lastErr));
+    }
+    return Ok(new TcpListener(boundFd));
+  }
+
+  localPort(): number {
+    if (this.fd < 0) {
+      return 0;
+    }
+    let addr: Array<u8, 128> = Array.fill(0);
+    let len: u32 = 128;
+    if ((unsafe getsockname(this.fd, Pointer.of(addr[0]), Pointer.of(len))) !== 0) {
+      return 0;
+    }
+    const portHi = addr[2] as u32;
+    const portLo = addr[3] as u32;
+    return ((portHi << 8) | portLo) as number;
+  }
+
+  accept(): Promise<Result<TcpStream, NetError>> {
+    return acceptFd(this.fd);
+  }
+
+  close(): void {
+    if (this.fd >= 0) {
+      const f = this.fd;
+      this.fd = -1;
+      const _c = unsafe close(f);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}

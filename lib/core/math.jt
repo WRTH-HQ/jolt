@@ -1,0 +1,163 @@
+import { safe } from "std/math";
+import { Pointer } from "std/mem";
+import {
+  acos,
+  asin,
+  atan,
+  atan2,
+  bitsToF64,
+  cbrt,
+  copysign,
+  fabs,
+  floor,
+  hypot,
+  isFiniteF64,
+  isInfF64,
+  isNanF64,
+  pow,
+  tan,
+} from "./libc.jt";
+
+@extern("C")
+export function jolt_math_round(value: f64): f64 {
+  if (!isFiniteF64(value)) {
+    return value;
+  }
+  const below = unsafe floor(value);
+  const rounded = value - below >= 0.5 ? below + 1.0 : below;
+  if (rounded === 0.0) {
+    return unsafe copysign(0.0, value);
+  }
+  return rounded;
+}
+
+@extern("C")
+export function jolt_math_sign(value: f64): f64 {
+  if (value === 0.0 || isNanF64(value)) {
+    return value;
+  }
+  return value < 0.0 ? -1.0 : 1.0;
+}
+
+@extern("C")
+export function jolt_math_cbrt(value: f64): f64 {
+  const y = unsafe cbrt(value);
+  if (!isFiniteF64(value) || value === 0.0 || y === 0.0) {
+    return y;
+  }
+  const absV = value < 0.0 ? 0.0 - value : value;
+  if (absV > 1e-100 && absV < 1e100) {
+    const next = y - (y * y * y - value) / (3.0 * y * y);
+    if (isFiniteF64(next)) {
+      return next;
+    }
+  }
+  return y;
+}
+
+@extern("C")
+export function jolt_math_tan(value: f64): f64 {
+  return unsafe tan(value);
+}
+
+@extern("C")
+export function jolt_math_asin(value: f64): f64 {
+  return unsafe asin(value);
+}
+
+@extern("C")
+export function jolt_math_acos(value: f64): f64 {
+  return unsafe acos(value);
+}
+
+@extern("C")
+export function jolt_math_atan(value: f64): f64 {
+  return unsafe atan(value);
+}
+
+@extern("C")
+export function jolt_math_atan2(y: f64, x: f64): f64 {
+  return unsafe atan2(y, x);
+}
+
+@extern("C")
+export function jolt_math_hypot(x: f64, y: f64): f64 {
+  return unsafe hypot(x, y);
+}
+
+@extern("C")
+export function jolt_number_power(base: f64, exponent: f64): f64 {
+  if (isNanF64(exponent) || (unsafe fabs(base) === 1.0 && isInfF64(exponent))) {
+    return bitsToF64(0x7ff8_0000_0000_0000);
+  }
+  return unsafe pow(base, exponent);
+}
+
+@extern("C")
+export function jolt_integer_power(
+  base: i64,
+  exponent: i64,
+  bits: u32,
+  signed: u8,
+  result: Pointer<i64>,
+): u8 {
+  if (signed === 1) {
+    if (exponent < 0) {
+      return 0;
+    }
+    let minVal: i64 = -9223372036854775807 - 1;
+    let maxVal: i64 = 9223372036854775807;
+    if (bits < 64) {
+      const half: i64 = (1 as i64) << ((bits - 1) as i64);
+      minVal = 0 - half;
+      maxVal = half - 1;
+    }
+    let power: i64 = 1;
+    let step: i64 = 0;
+    while (step < exponent) {
+      if (power === 0 || base === 1) {
+        break;
+      }
+      if (base === -1) {
+        power = exponent % 2 === 0 ? 1 : -1;
+        break;
+      }
+      const next = safe.mul(power, base);
+      if (next === null) {
+        return 0;
+      }
+      power = next;
+      if (power < minVal || power > maxVal) {
+        return 0;
+      }
+      step += 1;
+    }
+    unsafe result.write(power);
+    return 1;
+  }
+
+  const uBase: u64 = base as u64;
+  const uExp: u64 = exponent as u64;
+  let maxU: u64 = 0xffff_ffff_ffff_ffff;
+  if (bits < 64) {
+    maxU = ((1 as u64) << (bits as u64)) - 1;
+  }
+  let uPower: u64 = 1;
+  let uStep: u64 = 0;
+  while (uStep < uExp) {
+    if (uPower === 0 || uBase === 1) {
+      break;
+    }
+    const next = safe.mul(uPower, uBase);
+    if (next === null) {
+      return 0;
+    }
+    uPower = next;
+    if (uPower > maxU) {
+      return 0;
+    }
+    uStep += 1;
+  }
+  unsafe result.cast<u64>().write(uPower);
+  return 1;
+}

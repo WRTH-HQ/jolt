@@ -1,0 +1,283 @@
+import {
+  jsonBeginArray,
+  jsonBeginObject,
+  jsonNextElement,
+  jsonNextKeyOpt,
+  jsonPeekKind,
+  jsonReadBoolVal,
+  jsonReadNull,
+  jsonReadNumberVal,
+  jsonReadStringOpt,
+  jsonReaderEof,
+  jsonReaderError,
+  jsonReaderErrorOffset,
+  jsonReaderFree,
+  jsonReaderHasError,
+  jsonReaderNew,
+} from "std/json/reader";
+import {
+  jsonWriteBool,
+  jsonWriteNull,
+  jsonWriteNumber,
+  jsonWriteRaw,
+  jsonWriteString,
+  jsonWriterFinish,
+  jsonWriterNew,
+} from "std/json/writer";
+
+export class JsonError {
+  constructor(
+    public message: string,
+    public offset: number,
+  ) {}
+}
+
+export class JsonValue {
+  kind: "null" | "bool" | "number" | "string" | "array" | "object";
+  boolValue: boolean;
+  numberValue: number;
+  stringValue: string;
+  items: JsonValue[];
+  objectKeys: string[];
+  objectValues: JsonValue[];
+
+  constructor(
+    kind: "null" | "bool" | "number" | "string" | "array" | "object",
+    boolValue: boolean,
+    numberValue: number,
+    stringValue: string,
+    items: JsonValue[],
+    objectKeys: string[],
+    objectValues: JsonValue[],
+  ) {
+    this.kind = kind;
+    this.boolValue = boolValue;
+    this.numberValue = numberValue;
+    this.stringValue = stringValue;
+    this.items = items;
+    this.objectKeys = objectKeys;
+    this.objectValues = objectValues;
+  }
+
+  asBool(): boolean? {
+    if (this.kind === "bool") {
+      return this.boolValue;
+    }
+    return null;
+  }
+
+  asNumber(): number? {
+    if (this.kind === "number") {
+      return this.numberValue;
+    }
+    return null;
+  }
+
+  asString(): string? {
+    if (this.kind === "string") {
+      return this.stringValue;
+    }
+    return null;
+  }
+
+  length(): number {
+    if (this.kind === "array") {
+      return this.items.length;
+    }
+    if (this.kind === "object") {
+      return this.objectKeys.length;
+    }
+    return 0;
+  }
+
+  at(index: number): JsonValue? {
+    if (this.kind !== "array" || index < 0 || index >= this.items.length) {
+      return null;
+    }
+    return this.items[index].clone();
+  }
+
+  has(key: string): boolean {
+    if (this.kind !== "object") {
+      return false;
+    }
+    for (let i = 0; i < this.objectKeys.length; i += 1) {
+      if (this.objectKeys[i] === key) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  get(key: string): JsonValue? {
+    if (this.kind !== "object") {
+      return null;
+    }
+    for (let i = 0; i < this.objectKeys.length; i += 1) {
+      if (this.objectKeys[i] === key) {
+        return this.objectValues[i].clone();
+      }
+    }
+    return null;
+  }
+
+  keys(): string[] {
+    if (this.kind !== "object") {
+      return [];
+    }
+    return this.objectKeys.clone();
+  }
+
+  toJson(): string {
+    const writer = jsonWriterNew();
+    writeJsonValue(writer, this);
+    return jsonWriterFinish(writer);
+  }
+}
+
+function writeJsonValue(writer: usize, value: JsonValue): void {
+  if (value.kind === "null") {
+    jsonWriteNull(writer);
+    return;
+  }
+  if (value.kind === "bool") {
+    jsonWriteBool(writer, value.boolValue);
+    return;
+  }
+  if (value.kind === "number") {
+    jsonWriteNumber(writer, value.numberValue);
+    return;
+  }
+  if (value.kind === "string") {
+    jsonWriteString(writer, value.stringValue);
+    return;
+  }
+  if (value.kind === "array") {
+    jsonWriteRaw(writer, "[");
+    for (let i = 0; i < value.items.length; i += 1) {
+      if (i > 0) {
+        jsonWriteRaw(writer, ",");
+      }
+      writeJsonValue(writer, value.items[i]);
+    }
+    jsonWriteRaw(writer, "]");
+    return;
+  }
+  jsonWriteRaw(writer, "{");
+  for (let i = 0; i < value.objectKeys.length; i += 1) {
+    if (i > 0) {
+      jsonWriteRaw(writer, ",");
+    }
+    jsonWriteString(writer, value.objectKeys[i]);
+    jsonWriteRaw(writer, ":");
+    writeJsonValue(writer, value.objectValues[i]);
+  }
+  jsonWriteRaw(writer, "}");
+}
+
+function readJsonValue(reader: usize): JsonValue? {
+  const kind = jsonPeekKind(reader);
+  if (kind === 0) {
+    if (!jsonReadNull(reader)) {
+      return null;
+    }
+    return new JsonValue("null", false, 0, "", [], [], []);
+  }
+  if (kind === 1) {
+    const b = jsonReadBoolVal(reader);
+    if (b < 0) {
+      return null;
+    }
+    return new JsonValue("bool", b !== 0, 0, "", [], [], []);
+  }
+  if (kind === 2) {
+    const n = jsonReadNumberVal(reader);
+    if (jsonReaderHasError(reader)) {
+      return null;
+    }
+    return new JsonValue("number", false, n, "", [], [], []);
+  }
+  if (kind === 3) {
+    const s = jsonReadStringOpt(reader);
+    if (s === null) {
+      return null;
+    }
+    return new JsonValue("string", false, 0, s, [], [], []);
+  }
+  if (kind === 4) {
+    if (!jsonBeginArray(reader)) {
+      return null;
+    }
+    const items: JsonValue[] = [];
+    let first = true;
+    while (true) {
+      const next = jsonNextElement(reader, first);
+      first = false;
+      if (next < 0) {
+        return null;
+      }
+      if (next === 0) {
+        break;
+      }
+      const item = readJsonValue(reader);
+      if (item === null) {
+        return null;
+      }
+      items.push(item);
+    }
+    return new JsonValue("array", false, 0, "", items, [], []);
+  }
+  if (kind === 5) {
+    if (!jsonBeginObject(reader)) {
+      return null;
+    }
+    const keys: string[] = [];
+    const values: JsonValue[] = [];
+    let first = true;
+    while (true) {
+      const key = jsonNextKeyOpt(reader, first);
+      first = false;
+      if (key === null) {
+        if (jsonReaderHasError(reader)) {
+          return null;
+        }
+        break;
+      }
+      const val = readJsonValue(reader);
+      if (val === null) {
+        return null;
+      }
+      let found = -1;
+      for (let i = 0; i < keys.length; i += 1) {
+        if (keys[i] === key) {
+          found = i;
+          break;
+        }
+      }
+      if (found >= 0) {
+        values[found] = val;
+      } else {
+        keys.push(key);
+        values.push(val);
+      }
+    }
+    return new JsonValue("object", false, 0, "", [], keys, values);
+  }
+  return null;
+}
+
+export function parseValue(raw: string): Result<JsonValue, JsonError> {
+  const reader = jsonReaderNew(raw);
+  const value = readJsonValue(reader);
+  if (value === null || !jsonReaderEof(reader)) {
+    const message = jsonReaderError(reader);
+    const offset = jsonReaderErrorOffset(reader);
+    jsonReaderFree(reader);
+    return Err(new JsonError(message, offset));
+  }
+  jsonReaderFree(reader);
+  return Ok(value);
+}
+
+export declare function parse<T>(raw: string): Result<T, JsonError>;
+export declare function stringify<T>(value: T): string;

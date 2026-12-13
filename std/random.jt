@@ -1,9 +1,0 @@
-// `std/random`: numbers a program cannot work out ahead.
-
-declare function jolt_random_next(): number;
-
-// A number from 0 up to 1, and never 1: another at each call, and others
-// each time the program runs.
-export function random(): number {
-  return jolt_random_next();
-}

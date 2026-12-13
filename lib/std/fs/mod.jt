@@ -1,0 +1,12 @@
+export { createDir, readDir, removeDir } from "std/fs/dir";
+export {
+  IoError,
+  exists,
+  isDir,
+  isFile,
+  readBytes,
+  readText,
+  removeFile,
+  writeBytes,
+  writeText,
+} from "std/fs/file";

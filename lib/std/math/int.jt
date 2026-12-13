@@ -1,0 +1,35 @@
+export function gcd(a: u64, b: u64): u64 {
+  let x = a;
+  let y = b;
+  while (y !== 0) {
+    const r = x % y;
+    x = y;
+    y = r;
+  }
+  return x;
+}
+
+export function lcm(a: u64, b: u64): u64 {
+  if (a === 0 || b === 0) {
+    return 0;
+  }
+  return a.div(gcd(a, b)) * b;
+}
+
+export function isPowerOfTwo(n: u64): boolean {
+  return n !== 0 && (n & (n - 1)) === 0;
+}
+
+export function nextPowerOfTwo(n: u64): u64 {
+  if (n <= 1) {
+    return 1;
+  }
+  let v: u64 = n - 1;
+  v = v | (v >> 1);
+  v = v | (v >> 2);
+  v = v | (v >> 4);
+  v = v | (v >> 8);
+  v = v | (v >> 16);
+  v = v | (v >> 32);
+  return v + 1;
+}

@@ -1,0 +1,262 @@
+import { Pointer, sizeOf } from "std/mem";
+import {
+  ERR_EACCES,
+  ERR_EINTR,
+  ERR_ENOENT,
+  ERR_EPERM,
+  _exit,
+  chdir,
+  close,
+  cstrBytes,
+  dup2,
+  errnoMessage,
+  errnoValue,
+  execvp,
+  fcntl,
+  fork,
+  free,
+  getcwd,
+  getpid,
+  malloc,
+  pipe,
+  read,
+  setenv,
+  stringFromBytes,
+  stringFromPtr,
+  strlen,
+  waitpid,
+  writeAllFd,
+} from "std/sys/libc";
+
+export class ProcessError {
+  constructor(
+    public kind: "not-found" | "denied" | "other",
+    public message: string,
+  ) {}
+}
+
+function procErrorFromErrno(errnum: i32): ProcessError {
+  let kind: "not-found" | "denied" | "other" = "other";
+  if (errnum === ERR_ENOENT) {
+    kind = "not-found";
+  } else if (errnum === ERR_EACCES || errnum === ERR_EPERM) {
+    kind = "denied";
+  }
+  return new ProcessError(kind, errnoMessage(errnum));
+}
+
+export class Output {
+  constructor(
+    public status: number,
+    public stdout: string,
+    public stderr: string,
+  ) {}
+
+  ok(): boolean {
+    return this.status === 0;
+  }
+}
+
+function readAllFdBytes(fd: i32): Bytes {
+  const out: Bytes = [];
+  let chunk: Array<u8, 4096> = Array.fill(0);
+  while (true) {
+    const n = unsafe read(fd, Pointer.of(chunk[0]), 4096);
+    if (n < 0) {
+      if (errnoValue() === ERR_EINTR) {
+        continue;
+      }
+      break;
+    }
+    if (n === 0) {
+      break;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      out.push(chunk[i]);
+    }
+  }
+  return out;
+}
+
+export class Command {
+  private programName: string;
+  private argList: string[] = [];
+  private envKeys: string[] = [];
+  private envVals: string[] = [];
+  private workDir: string? = null;
+
+  constructor(program: string) {
+    this.programName = program;
+  }
+
+  arg(value: string): void {
+    this.argList.push(value);
+  }
+
+  args(values: string[]): void {
+    for (const value of values) {
+      this.argList.push(value.clone());
+    }
+  }
+
+  env(key: string, value: string): void {
+    this.envKeys.push(key);
+    this.envVals.push(value);
+  }
+
+  cwd(dir: string): void {
+    this.workDir = dir;
+  }
+
+  output(): Result<Output, ProcessError> {
+    let outPipe: Array<i32, 2> = [0, 0];
+    let errPipe: Array<i32, 2> = [0, 0];
+    let execPipe: Array<i32, 2> = [0, 0];
+    if (unsafe pipe(Pointer.of(outPipe[0])) !== 0) {
+      return Err(procErrorFromErrno(errnoValue()));
+    }
+    if (unsafe pipe(Pointer.of(errPipe[0])) !== 0) {
+      const err = errnoValue();
+      const _c0 = unsafe close(outPipe[0]);
+      const _c1 = unsafe close(outPipe[1]);
+      return Err(procErrorFromErrno(err));
+    }
+    if (unsafe pipe(Pointer.of(execPipe[0])) !== 0) {
+      const err = errnoValue();
+      const _c0 = unsafe close(outPipe[0]);
+      const _c1 = unsafe close(outPipe[1]);
+      const _c2 = unsafe close(errPipe[0]);
+      const _c3 = unsafe close(errPipe[1]);
+      return Err(procErrorFromErrno(err));
+    }
+
+    const cprog = cstrBytes(this.programName);
+    const cargs: Bytes[] = [cprog];
+    for (let i: usize = 0; i < (this.argList.length as usize); i += 1) {
+      cargs.push(cstrBytes(this.argList[i]));
+    }
+    const cEnvKeys: Bytes[] = [];
+    const cEnvVals: Bytes[] = [];
+    for (let i: usize = 0; i < (this.envKeys.length as usize); i += 1) {
+      cEnvKeys.push(cstrBytes(this.envKeys[i]));
+      cEnvVals.push(cstrBytes(this.envVals[i]));
+    }
+    const hasCwd = this.workDir !== null;
+    const cCwd = this.workDir !== null ? cstrBytes(this.workDir) : cstrBytes("");
+
+    const argvCount = cargs.length as usize;
+    const argvMem = unsafe malloc((argvCount + 1) * sizeOf<usize>());
+    if (argvMem === null) {
+      const _c0 = unsafe close(outPipe[0]);
+      const _c1 = unsafe close(outPipe[1]);
+      const _c2 = unsafe close(errPipe[0]);
+      const _c3 = unsafe close(errPipe[1]);
+      const _c4 = unsafe close(execPipe[0]);
+      const _c5 = unsafe close(execPipe[1]);
+      return Err(new ProcessError("other", "out of memory"));
+    }
+    const argvPtr = unsafe argvMem.cast<Pointer<u8>>();
+    for (let i: usize = 0; i < argvCount; i += 1) {
+      unsafe argvPtr.add(i).write(cargs[i].pointer());
+    }
+    unsafe argvPtr.add(argvCount).write(Pointer.null<u8>());
+
+    const _cloexec = unsafe fcntl(execPipe[1], 2, 1);
+
+    const childPid = unsafe fork();
+    if (childPid < 0) {
+      const err = errnoValue();
+      unsafe free(argvMem);
+      const _c0 = unsafe close(outPipe[0]);
+      const _c1 = unsafe close(outPipe[1]);
+      const _c2 = unsafe close(errPipe[0]);
+      const _c3 = unsafe close(errPipe[1]);
+      const _c4 = unsafe close(execPipe[0]);
+      const _c5 = unsafe close(execPipe[1]);
+      return Err(procErrorFromErrno(err));
+    }
+
+    if (childPid === 0) {
+      const _c0 = unsafe close(outPipe[0]);
+      const _c1 = unsafe close(errPipe[0]);
+      const _c2 = unsafe close(execPipe[0]);
+      const _d1 = unsafe dup2(outPipe[1], 1);
+      const _d2 = unsafe dup2(errPipe[1], 2);
+      const _c3 = unsafe close(outPipe[1]);
+      const _c4 = unsafe close(errPipe[1]);
+      if (hasCwd) {
+        if (unsafe chdir(cCwd.pointer()) !== 0) {
+          let errCode = errnoValue();
+          const _ok = writeAllFd(execPipe[1], unsafe Pointer.of(errCode).cast<u8>(), 4);
+          const _ce = unsafe close(execPipe[1]);
+          unsafe _exit(127);
+        }
+      }
+      for (let i: usize = 0; i < (cEnvKeys.length as usize); i += 1) {
+        const _s = unsafe setenv(cEnvKeys[i].pointer(), cEnvVals[i].pointer(), 1);
+      }
+      const _rc = unsafe execvp(cargs[0].pointer(), argvPtr);
+      let errCode = errnoValue();
+      const _ok = writeAllFd(execPipe[1], unsafe Pointer.of(errCode).cast<u8>(), 4);
+      const _ce = unsafe close(execPipe[1]);
+      unsafe _exit(127);
+    }
+
+    unsafe free(argvMem);
+    const _c0 = unsafe close(outPipe[1]);
+    const _c1 = unsafe close(errPipe[1]);
+    const _c2 = unsafe close(execPipe[1]);
+
+    const stdoutBytes = readAllFdBytes(outPipe[0]);
+    const stderrBytes = readAllFdBytes(errPipe[0]);
+    const _c3 = unsafe close(outPipe[0]);
+    const _c4 = unsafe close(errPipe[0]);
+
+    let execErr: i32 = 0;
+    const errRead = unsafe read(execPipe[0], unsafe Pointer.of(execErr).cast<u8>(), 4);
+    const _c5 = unsafe close(execPipe[0]);
+
+    let wstatus: i32 = 0;
+    while (true) {
+      const w = unsafe waitpid(childPid, Pointer.of(wstatus), 0);
+      if (w < 0 && errnoValue() === ERR_EINTR) {
+        continue;
+      }
+      break;
+    }
+
+    if (errRead === 4 && execErr !== 0) {
+      return Err(procErrorFromErrno(execErr));
+    }
+
+    let exitStatus: i32 = -1;
+    if ((wstatus & 0x7f) === 0) {
+      exitStatus = (wstatus >> 8) & 0xff;
+    } else {
+      exitStatus = 128 + (wstatus & 0x7f);
+    }
+    return Ok(new Output(exitStatus as number, stringFromBytes(stdoutBytes), stringFromBytes(stderrBytes)));
+  }
+
+  [Symbol.dispose](): void {}
+}
+
+export function run(program: string, args: string[]): Result<Output, ProcessError> {
+  const cmd = new Command(program);
+  cmd.args(args);
+  return cmd.output();
+}
+
+export function cwd(): Result<string, ProcessError> {
+  let buf: Array<u8, 4096> = Array.fill(0);
+  const res = unsafe getcwd(Pointer.of(buf[0]), 4096);
+  if (res === null) {
+    return Err(procErrorFromErrno(errnoValue()));
+  }
+  const len = unsafe strlen(res);
+  return Ok(stringFromPtr(res, len));
+}
+
+export function pid(): number {
+  return (unsafe getpid()) as number;
+}

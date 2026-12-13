@@ -1,0 +1,370 @@
+import { Analysis } from "../sema/pipeline.jt";
+import {
+  Json,
+  JsonKind,
+  cloneJson,
+  jsonArray,
+  jsonBool,
+  jsonNull,
+  jsonNumber,
+  jsonObject,
+  jsonSet,
+  jsonString,
+} from "./json.jt";
+import {
+  positionToOffset,
+  readLspMessage,
+  uriToPath,
+  writeLspMessage,
+} from "./protocol.jt";
+import {
+  analyzeDocument,
+  codeActions,
+  completions,
+  definition,
+  diagnosticsJson,
+  documentSymbols,
+  formatting,
+  hover,
+  references,
+  renameSymbol,
+} from "./analysis.jt";
+
+const SERVER_VERSION: string = "0.7.1";
+
+class Document {
+  path: string;
+  text: string;
+  analysis: Analysis?;
+
+  constructor(path: string, text: string, analysis: Analysis?) {
+    this.path = path;
+    this.text = text;
+    this.analysis = analysis;
+  }
+}
+
+type DocPos = {
+  uri: string;
+  offset: u32;
+};
+
+function writeResponse(id: Json, result: Json): void {
+  const resp = jsonObject();
+  jsonSet(resp, "jsonrpc", jsonString("2.0"));
+  jsonSet(resp, "id", id);
+  jsonSet(resp, "result", result);
+  writeLspMessage(resp);
+}
+
+function writePublishDiagnostics(uri: string, diagnostics: Json[]): void {
+  const params = jsonObject();
+  jsonSet(params, "uri", jsonString(uri));
+  jsonSet(params, "diagnostics", jsonArray(diagnostics));
+  const notif = jsonObject();
+  jsonSet(notif, "jsonrpc", jsonString("2.0"));
+  jsonSet(notif, "method", jsonString("textDocument/publishDiagnostics"));
+  jsonSet(notif, "params", params);
+  writeLspMessage(notif);
+}
+
+class Server {
+  documents: Map<string, Document>;
+  shutdown: boolean;
+
+  constructor() {
+    this.documents = new Map<string, Document>();
+    this.shutdown = false;
+  }
+
+  updateDocument(uri: string, text: string): void {
+    const path = uriToPath(uri);
+    const analyzed = analyzeDocument(path.clone(), text.clone());
+    const diags = diagnosticsJson(text, analyzed);
+    this.documents.set(uri.clone(), new Document(path, text, analyzed));
+    writePublishDiagnostics(uri, diags);
+  }
+
+  docPosition(params: Json): DocPos? {
+    const td = params.get("textDocument");
+    if (td === null) { return null; }
+    const uriJson = td.get("uri");
+    if (uriJson === null) { return null; }
+    const uri = uriJson.asStr();
+    if (uri === null) { return null; }
+    const pos = params.get("position");
+    if (pos === null) { return null; }
+    const lineJson = pos.get("line");
+    const charJson = pos.get("character");
+    if (lineJson === null || charJson === null) { return null; }
+    const line = lineJson.asU64();
+    const character = charJson.asU64();
+    if (line === null || character === null) { return null; }
+    const doc = this.documents.get(uri);
+    if (doc === null) { return null; }
+    const offset = positionToOffset(doc.text, line as u32, character as u32);
+    return { uri, offset };
+  }
+
+  handleMessage(msg: Json): boolean {
+    const methodJson = msg.get("method");
+    const method = methodJson !== null ? (methodJson.asStr() ?? "") : "";
+    const id = msg.get("id");
+    const params = msg.get("params");
+
+    if (method === "initialize") {
+      const comp = jsonObject();
+      jsonSet(comp, "triggerCharacters", jsonArray([jsonString("."), jsonString("/")]));
+      const caps = jsonObject();
+      jsonSet(caps, "textDocumentSync", jsonNumber(1.0));
+      jsonSet(caps, "hoverProvider", jsonBool(true));
+      jsonSet(caps, "definitionProvider", jsonBool(true));
+      jsonSet(caps, "referencesProvider", jsonBool(true));
+      jsonSet(caps, "renameProvider", jsonBool(true));
+      jsonSet(caps, "codeActionProvider", jsonBool(true));
+      jsonSet(caps, "documentSymbolProvider", jsonBool(true));
+      jsonSet(caps, "documentFormattingProvider", jsonBool(true));
+      jsonSet(caps, "completionProvider", comp);
+      const info = jsonObject();
+      jsonSet(info, "name", jsonString("jolt-lsp"));
+      jsonSet(info, "version", jsonString(SERVER_VERSION));
+      const result = jsonObject();
+      jsonSet(result, "capabilities", caps);
+      jsonSet(result, "serverInfo", info);
+      if (id !== null) { writeResponse(id, result); }
+      return true;
+    }
+    if (method === "initialized") {
+      return true;
+    }
+    if (method === "shutdown") {
+      this.shutdown = true;
+      if (id !== null) { writeResponse(id, jsonNull()); }
+      return true;
+    }
+    if (method === "exit") {
+      return false;
+    }
+    if (method === "textDocument/didOpen") {
+      if (params !== null) {
+        const td = params.get("textDocument");
+        if (td !== null) {
+          const uriJ = td.get("uri");
+          const textJ = td.get("text");
+          const uri = uriJ !== null ? uriJ.asStr() : null;
+          const text = textJ !== null ? textJ.asStr() : null;
+          if (uri !== null && text !== null) {
+            this.updateDocument(uri, text);
+          }
+        }
+      }
+      return true;
+    }
+    if (method === "textDocument/didChange") {
+      if (params !== null) {
+        const td = params.get("textDocument");
+        const uriJ = td !== null ? td.get("uri") : null;
+        const uri = uriJ !== null ? uriJ.asStr() : null;
+        const changes = params.get("contentChanges");
+        if (uri !== null && changes !== null && changes.kind === JsonKind.Array && changes.items.length > 0) {
+          const last = changes.items[(changes.items.length as usize) - 1];
+          const textJ = last.get("text");
+          const text = textJ !== null ? textJ.asStr() : null;
+          if (text !== null) {
+            this.updateDocument(uri, text);
+          }
+        }
+      }
+      return true;
+    }
+    if (method === "textDocument/didSave") {
+      if (params !== null) {
+        const td = params.get("textDocument");
+        const uriJ = td !== null ? td.get("uri") : null;
+        const uri = uriJ !== null ? uriJ.asStr() : null;
+        if (uri !== null) {
+          const textJ = params.get("text");
+          let text = textJ !== null ? textJ.asStr() : null;
+          if (text === null) {
+            const existing = this.documents.get(uri);
+            if (existing !== null) { text = existing.text.clone(); }
+          }
+          if (text !== null) {
+            this.updateDocument(uri, text);
+          }
+        }
+      }
+      return true;
+    }
+    if (method === "textDocument/didClose") {
+      if (params !== null) {
+        const td = params.get("textDocument");
+        const uriJ = td !== null ? td.get("uri") : null;
+        const uri = uriJ !== null ? uriJ.asStr() : null;
+        if (uri !== null) {
+          this.documents.delete(uri);
+          writePublishDiagnostics(uri, []);
+        }
+      }
+      return true;
+    }
+    if (method === "textDocument/hover") {
+      let result = jsonNull();
+      if (params !== null) {
+        const dp = this.docPosition(params);
+        if (dp !== null) {
+          const doc = this.documents.get(dp.uri);
+          if (doc !== null && doc.analysis !== null) {
+            const h = hover(doc.text, doc.analysis, dp.offset);
+            if (h !== null) { result = h; }
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, result); }
+      return true;
+    }
+    if (method === "textDocument/definition") {
+      let result = jsonNull();
+      if (params !== null) {
+        const dp = this.docPosition(params);
+        if (dp !== null) {
+          const doc = this.documents.get(dp.uri);
+          if (doc !== null && doc.analysis !== null) {
+            const defn = definition(doc.path, doc.text, doc.analysis, dp.offset);
+            if (defn !== null) { result = defn; }
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, result); }
+      return true;
+    }
+    if (method === "textDocument/formatting") {
+      let result = jsonNull();
+      if (params !== null) {
+        const td = params.get("textDocument");
+        const uriJ = td !== null ? td.get("uri") : null;
+        const uri = uriJ !== null ? uriJ.asStr() : null;
+        if (uri !== null) {
+          const doc = this.documents.get(uri);
+          if (doc !== null) {
+            const edits = formatting(doc.path, doc.text);
+            if (edits !== null) { result = jsonArray(edits); }
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, result); }
+      return true;
+    }
+    if (method === "textDocument/references") {
+      let includeDecl = true;
+      let locations: Json[] = [];
+      if (params !== null) {
+        const ctx = params.get("context");
+        const inc = ctx !== null ? ctx.get("includeDeclaration") : null;
+        if (inc !== null && inc.kind === JsonKind.Bool) {
+          includeDecl = inc.boolVal;
+        }
+        const dp = this.docPosition(params);
+        if (dp !== null) {
+          const doc = this.documents.get(dp.uri);
+          if (doc !== null && doc.analysis !== null) {
+            locations = references(doc.path, doc.text, doc.analysis, dp.offset, includeDecl);
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, jsonArray(locations)); }
+      return true;
+    }
+    if (method === "textDocument/rename") {
+      let result = jsonNull();
+      if (params !== null) {
+        const nnJ = params.get("newName");
+        const newName = nnJ !== null ? (nnJ.asStr() ?? "") : "";
+        const dp = this.docPosition(params);
+        if (dp !== null) {
+          const doc = this.documents.get(dp.uri);
+          if (doc !== null && doc.analysis !== null) {
+            const ren = renameSymbol(doc.path, doc.text, doc.analysis, dp.offset, newName);
+            if (ren !== null) { result = ren; }
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, result); }
+      return true;
+    }
+    if (method === "textDocument/codeAction") {
+      let actions: Json[] = [];
+      if (params !== null) {
+        const td = params.get("textDocument");
+        const uriJ = td !== null ? td.get("uri") : null;
+        const uri = uriJ !== null ? uriJ.asStr() : null;
+        const range = params.get("range");
+        if (uri !== null && range !== null) {
+          const doc = this.documents.get(uri);
+          const start = range.get("start");
+          const end = range.get("end");
+          if (doc !== null && doc.analysis !== null && start !== null && end !== null) {
+            const slJ = start.get("line");
+            const scJ = start.get("character");
+            const elJ = end.get("line");
+            const ecJ = end.get("character");
+            const sl = slJ !== null ? slJ.asU64() : null;
+            const sc = scJ !== null ? scJ.asU64() : null;
+            const el = elJ !== null ? elJ.asU64() : null;
+            const ec = ecJ !== null ? ecJ.asU64() : null;
+            if (sl !== null && sc !== null && el !== null && ec !== null) {
+              const startOff = positionToOffset(doc.text, sl as u32, sc as u32);
+              const endOff = positionToOffset(doc.text, el as u32, ec as u32);
+              actions = codeActions(uri, doc.text, doc.analysis, startOff, endOff);
+            }
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, jsonArray(actions)); }
+      return true;
+    }
+    if (method === "textDocument/documentSymbol") {
+      let symbols: Json[] = [];
+      if (params !== null) {
+        const td = params.get("textDocument");
+        const uriJ = td !== null ? td.get("uri") : null;
+        const uri = uriJ !== null ? uriJ.asStr() : null;
+        if (uri !== null) {
+          const doc = this.documents.get(uri);
+          if (doc !== null && doc.analysis !== null) {
+            symbols = documentSymbols(doc.text, doc.analysis);
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, jsonArray(symbols)); }
+      return true;
+    }
+    if (method === "textDocument/completion") {
+      let items: Json[] = [];
+      if (params !== null) {
+        const dp = this.docPosition(params);
+        if (dp !== null) {
+          const doc = this.documents.get(dp.uri);
+          if (doc !== null) {
+            items = completions(doc.text, doc.analysis, dp.offset);
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, jsonArray(items)); }
+      return true;
+    }
+    if (id !== null) {
+      writeResponse(id, jsonNull());
+    }
+    return true;
+  }
+}
+
+export function runLsp(): void {
+  const server = new Server();
+  while (true) {
+    const msg = readLspMessage();
+    if (msg === null) { break; }
+    if (!server.handleMessage(msg)) { break; }
+  }
+}

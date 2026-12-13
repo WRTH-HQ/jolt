@@ -1,0 +1,264 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { isValidUtf8Bytes } from "std/io/utf8";
+import { tcpConnectBlockingFd } from "std/net/tcp";
+import {
+  RTLD_LAZY,
+  calloc,
+  close,
+  cstrBytes,
+  dlopen,
+  dlsym,
+  free,
+  malloc,
+  stringFromBytes,
+  stringToBytes,
+} from "std/sys/libc";
+
+const SSL_VERIFY_NONE: i32 = 0;
+const SSL_VERIFY_PEER: i32 = 1;
+const SSL_CTRL_SET_TLSEXT_HOSTNAME: i32 = 55;
+const TLSEXT_NAMETYPE_HOST_NAME: i64 = 0;
+
+@layout("C")
+type OpenSsl = {
+  ok: u8;
+  pad0: u8;
+  pad1: u16;
+  pad2: u32;
+  tlsClientMethod: Pointer<u8>;
+  ctxNew: Pointer<u8>;
+  ctxFree: Pointer<u8>;
+  ctxSetDefaultVerifyPaths: Pointer<u8>;
+  ctxSetVerify: Pointer<u8>;
+  sslNew: Pointer<u8>;
+  sslFree: Pointer<u8>;
+  sslSetFd: Pointer<u8>;
+  sslCtrl: Pointer<u8>;
+  sslSet1Host: Pointer<u8>;
+  sslConnect: Pointer<u8>;
+  sslRead: Pointer<u8>;
+  sslWrite: Pointer<u8>;
+  sslShutdown: Pointer<u8>;
+};
+
+const OPENSSL_STATE: Atomic<u32> = new Atomic<u32>(0);
+const OPENSSL_PTR: Atomic<usize> = new Atomic<usize>(0);
+
+function symOrNull(lib: Pointer<u8>, name: string): Pointer<u8> {
+  const cname = cstrBytes(name);
+  const p = unsafe dlsym(lib, cname.pointer());
+  if (p === null) {
+    return Pointer.null<u8>();
+  }
+  return p;
+}
+
+function tryOpenLib(name: string): Pointer<u8>? {
+  const cname = cstrBytes(name);
+  return unsafe dlopen(cname.pointer(), RTLD_LAZY);
+}
+
+function getOpenSsl(): Pointer<OpenSsl> {
+  if (OPENSSL_STATE.load() === 2) {
+    return unsafe Pointer.fromAddress<OpenSsl>(OPENSSL_PTR.load());
+  }
+  if (OPENSSL_STATE.compareExchange(0, 1)) {
+    const raw = unsafe calloc(1, sizeOf<OpenSsl>());
+    const ssl = unsafe (raw ?? Pointer.null<u8>()).cast<OpenSsl>();
+    let handle: Pointer<u8>? = tryOpenLib("libssl.so.3");
+    if (handle === null) {
+      handle = tryOpenLib("libssl.so.1.1");
+    }
+    if (handle === null) {
+      handle = tryOpenLib("libssl.so");
+    }
+    if (handle === null) {
+      handle = tryOpenLib("libssl.dylib");
+    }
+    if (handle !== null && !ssl.isNull()) {
+      const m = symOrNull(handle, "TLS_client_method");
+      const cn = symOrNull(handle, "SSL_CTX_new");
+      const cf = symOrNull(handle, "SSL_CTX_free");
+      const dv = symOrNull(handle, "SSL_CTX_set_default_verify_paths");
+      const sv = symOrNull(handle, "SSL_CTX_set_verify");
+      const sn = symOrNull(handle, "SSL_new");
+      const sf = symOrNull(handle, "SSL_free");
+      const sfd = symOrNull(handle, "SSL_set_fd");
+      const ctrl = symOrNull(handle, "SSL_ctrl");
+      const s1h = symOrNull(handle, "SSL_set1_host");
+      const conn = symOrNull(handle, "SSL_connect");
+      const rd = symOrNull(handle, "SSL_read");
+      const wr = symOrNull(handle, "SSL_write");
+      const sd = symOrNull(handle, "SSL_shutdown");
+      if (
+        !m.isNull() &&
+        !cn.isNull() &&
+        !cf.isNull() &&
+        !dv.isNull() &&
+        !sv.isNull() &&
+        !sn.isNull() &&
+        !sf.isNull() &&
+        !sfd.isNull() &&
+        !ctrl.isNull() &&
+        !conn.isNull() &&
+        !rd.isNull() &&
+        !wr.isNull() &&
+        !sd.isNull()
+      ) {
+        unsafe ssl.write({
+          ok: 1,
+          pad0: 0,
+          pad1: 0,
+          pad2: 0,
+          tlsClientMethod: m,
+          ctxNew: cn,
+          ctxFree: cf,
+          ctxSetDefaultVerifyPaths: dv,
+          ctxSetVerify: sv,
+          sslNew: sn,
+          sslFree: sf,
+          sslSetFd: sfd,
+          sslCtrl: ctrl,
+          sslSet1Host: s1h,
+          sslConnect: conn,
+          sslRead: rd,
+          sslWrite: wr,
+          sslShutdown: sd,
+        });
+      }
+    }
+    OPENSSL_PTR.store(ssl.address());
+    OPENSSL_STATE.store(2);
+    return ssl;
+  }
+  while (OPENSSL_STATE.load() !== 2) {}
+  return unsafe Pointer.fromAddress<OpenSsl>(OPENSSL_PTR.load());
+}
+
+function tlsExchangeBlocking(
+  host: string,
+  port: number,
+  request: string,
+  verifyCert: boolean,
+): Result<string, string> {
+  const libPtr = getOpenSsl();
+  if (libPtr.isNull()) {
+    return Err("TLS library (libssl) not found on this system");
+  }
+  const lib = unsafe libPtr.read();
+  if (lib.ok === 0) {
+    return Err("TLS library (libssl) not found on this system");
+  }
+  const hostBytes = stringToBytes(host);
+  for (let i: usize = 0; i < (hostBytes.length as usize); i += 1) {
+    if (hostBytes[i] === 0) {
+      return Err("hostname contains NUL byte");
+    }
+  }
+  hostBytes.push(0);
+  const portNum = Math.floor(port) as i32;
+  const fdRes = tcpConnectBlockingFd(host, portNum);
+  if (!fdRes.ok) {
+    return Err(fdRes.error.message);
+  }
+  const fd = fdRes.value;
+
+  const method = unsafe lib.tlsClientMethod.call<Pointer<u8>>();
+  if (method.isNull()) {
+    const _c = unsafe close(fd);
+    return Err("failed to initialize TLS client method");
+  }
+  const ctx = unsafe lib.ctxNew.call<Pointer<u8>>(method);
+  if (ctx.isNull()) {
+    const _c = unsafe close(fd);
+    return Err("failed to create TLS context");
+  }
+  if (verifyCert) {
+    const _dv = unsafe lib.ctxSetDefaultVerifyPaths.call<i32>(ctx);
+    unsafe lib.ctxSetVerify.call<void>(ctx, SSL_VERIFY_PEER, Pointer.null<u8>());
+  } else {
+    unsafe lib.ctxSetVerify.call<void>(ctx, SSL_VERIFY_NONE, Pointer.null<u8>());
+  }
+  const ssl = unsafe lib.sslNew.call<Pointer<u8>>(ctx);
+  if (ssl.isNull()) {
+    unsafe lib.ctxFree.call<void>(ctx);
+    const _c = unsafe close(fd);
+    return Err("failed to create TLS session");
+  }
+  if ((unsafe lib.sslSetFd.call<i32>(ssl, fd)) !== 1) {
+    const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
+    unsafe lib.sslFree.call<void>(ssl);
+    unsafe lib.ctxFree.call<void>(ctx);
+    const _c = unsafe close(fd);
+    return Err("failed to attach socket to TLS session");
+  }
+  const _ctrl = unsafe lib.sslCtrl.call<i64>(
+    ssl,
+    SSL_CTRL_SET_TLSEXT_HOSTNAME,
+    TLSEXT_NAMETYPE_HOST_NAME,
+    hostBytes.pointer(),
+  );
+  if (verifyCert && !lib.sslSet1Host.isNull()) {
+    const _sh = unsafe lib.sslSet1Host.call<i32>(ssl, hostBytes.pointer());
+  }
+  if ((unsafe lib.sslConnect.call<i32>(ssl)) !== 1) {
+    const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
+    unsafe lib.sslFree.call<void>(ssl);
+    unsafe lib.ctxFree.call<void>(ctx);
+    const _c = unsafe close(fd);
+    return Err(`TLS handshake failed with ${host}:${portNum}`);
+  }
+
+  const reqBytes = stringToBytes(request);
+  const reqLen = reqBytes.length as usize;
+  let sent: usize = 0;
+  while (sent < reqLen) {
+    const rem = reqLen - sent;
+    const chunk: i32 = rem > 2147483647 ? 2147483647 : rem as i32;
+    const n = unsafe lib.sslWrite.call<i32>(ssl, reqBytes.pointer().add(sent), chunk);
+    if (n <= 0) {
+      const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
+      unsafe lib.sslFree.call<void>(ssl);
+      unsafe lib.ctxFree.call<void>(ctx);
+      const _c = unsafe close(fd);
+      return Err("TLS write failed");
+    }
+    sent += n as usize;
+  }
+
+  const resp: Bytes = [];
+  const readBuf = unsafe malloc(8192);
+  if (readBuf !== null) {
+    while (true) {
+      const n = unsafe lib.sslRead.call<i32>(ssl, readBuf, 8192 as i32);
+      if (n > 0) {
+        for (let i: usize = 0; i < (n as usize); i += 1) {
+          resp.push(unsafe readBuf[i]);
+        }
+      } else {
+        break;
+      }
+    }
+    unsafe free(readBuf);
+  }
+  const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
+  unsafe lib.sslFree.call<void>(ssl);
+  unsafe lib.ctxFree.call<void>(ctx);
+  const _c = unsafe close(fd);
+
+  if (!isValidUtf8Bytes(resp)) {
+    return Err("HTTPS response bytes are not valid UTF-8");
+  }
+  return Ok(stringFromBytes(resp));
+}
+
+export async function tlsExchange(
+  host: string,
+  port: number,
+  request: string,
+  verifyCert: boolean,
+): Promise<Result<string, string>> {
+  const h = host.clone();
+  const r = request.clone();
+  return await spawn(() => tlsExchangeBlocking(h, port, r, verifyCert));
+}

@@ -1,0 +1,155 @@
+import { wrap } from "std/math";
+import { toHex } from "std/crypto/encoding";
+import { stringToBytes } from "std/sys/libc";
+
+const SHA256_K: Array<u32, 64> = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+function rotr32(x: u32, n: u32): u32 {
+  return (x >> n) | (x << (32 - n));
+}
+
+function compressBlock(mut state: u32[], block: Bytes, offset: usize): void {
+  let w: Array<u32, 64> = Array.fill(0);
+  for (let i: usize = 0; i < 16; i += 1) {
+    const p = offset + i * 4;
+    const b0: u32 = block[p] as u32;
+    const b1: u32 = block[p + 1] as u32;
+    const b2: u32 = block[p + 2] as u32;
+    const b3: u32 = block[p + 3] as u32;
+    w[i] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+  }
+  for (let i: usize = 16; i < 64; i += 1) {
+    const w15 = w[i - 15];
+    const w2 = w[i - 2];
+    const s0 = rotr32(w15, 7) ^ rotr32(w15, 18) ^ (w15 >> 3);
+    const s1 = rotr32(w2, 17) ^ rotr32(w2, 19) ^ (w2 >> 10);
+    w[i] = wrap.add(wrap.add(w[i - 16], s0), wrap.add(w[i - 7], s1));
+  }
+  let a = state[0];
+  let b = state[1];
+  let c = state[2];
+  let d = state[3];
+  let e = state[4];
+  let f = state[5];
+  let g = state[6];
+  let h = state[7];
+  for (let i: usize = 0; i < 64; i += 1) {
+    const s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+    const ch = (e & f) ^ (~e & g);
+    const t1 = wrap.add(wrap.add(wrap.add(h, s1), wrap.add(ch, SHA256_K[i])), w[i]);
+    const s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+    const maj = (a & b) ^ (a & c) ^ (b & c);
+    const t2 = wrap.add(s0, maj);
+    h = g;
+    g = f;
+    f = e;
+    e = wrap.add(d, t1);
+    d = c;
+    c = b;
+    b = a;
+    a = wrap.add(t1, t2);
+  }
+  state[0] = wrap.add(state[0], a);
+  state[1] = wrap.add(state[1], b);
+  state[2] = wrap.add(state[2], c);
+  state[3] = wrap.add(state[3], d);
+  state[4] = wrap.add(state[4], e);
+  state[5] = wrap.add(state[5], f);
+  state[6] = wrap.add(state[6], g);
+  state[7] = wrap.add(state[7], h);
+}
+
+export function sha256Bytes(bytes: Bytes): Bytes {
+  const state: u32[] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ];
+  const len = bytes.length as usize;
+  let pos: usize = 0;
+  while (pos + 64 <= len) {
+    compressBlock(state, bytes, pos);
+    pos += 64;
+  }
+  const rem = len - pos;
+  const tail: Bytes = [];
+  for (let i: usize = 0; i < rem; i += 1) {
+    tail.push(bytes[pos + i]);
+  }
+  tail.push(0x80);
+  while ((tail.length as usize) % 64 !== 56) {
+    tail.push(0);
+  }
+  const bitLen: u64 = (len as u64) * 8;
+  tail.push(((bitLen >> 56) & 0xff) as u8);
+  tail.push(((bitLen >> 48) & 0xff) as u8);
+  tail.push(((bitLen >> 40) & 0xff) as u8);
+  tail.push(((bitLen >> 32) & 0xff) as u8);
+  tail.push(((bitLen >> 24) & 0xff) as u8);
+  tail.push(((bitLen >> 16) & 0xff) as u8);
+  tail.push(((bitLen >> 8) & 0xff) as u8);
+  tail.push((bitLen & 0xff) as u8);
+  let tpos: usize = 0;
+  while (tpos < (tail.length as usize)) {
+    compressBlock(state, tail, tpos);
+    tpos += 64;
+  }
+  const digest: Bytes = [];
+  for (let i: usize = 0; i < 8; i += 1) {
+    const word = state[i];
+    digest.push(((word >> 24) & 0xff) as u8);
+    digest.push(((word >> 16) & 0xff) as u8);
+    digest.push(((word >> 8) & 0xff) as u8);
+    digest.push((word & 0xff) as u8);
+  }
+  return digest;
+}
+
+export function sha256(text: string): string {
+  return toHex(sha256Bytes(stringToBytes(text)));
+}
+
+export function hmacSha256Bytes(key: Bytes, data: Bytes): Bytes {
+  const keyBlock: Bytes = [];
+  if ((key.length as usize) > 64) {
+    const hashed = sha256Bytes(key);
+    for (let i: usize = 0; i < (hashed.length as usize); i += 1) {
+      keyBlock.push(hashed[i]);
+    }
+  } else {
+    for (let i: usize = 0; i < (key.length as usize); i += 1) {
+      keyBlock.push(key[i]);
+    }
+  }
+  while ((keyBlock.length as usize) < 64) {
+    keyBlock.push(0);
+  }
+  const inner: Bytes = [];
+  for (let i: usize = 0; i < 64; i += 1) {
+    inner.push((keyBlock[i] ^ 0x36) as u8);
+  }
+  for (let i: usize = 0; i < (data.length as usize); i += 1) {
+    inner.push(data[i]);
+  }
+  const innerHash = sha256Bytes(inner);
+  const outer: Bytes = [];
+  for (let i: usize = 0; i < 64; i += 1) {
+    outer.push((keyBlock[i] ^ 0x5c) as u8);
+  }
+  for (let i: usize = 0; i < (innerHash.length as usize); i += 1) {
+    outer.push(innerHash[i]);
+  }
+  return sha256Bytes(outer);
+}
+
+export function hmacSha256(key: string, data: string): string {
+  return toHex(hmacSha256Bytes(stringToBytes(key), stringToBytes(data)));
+}

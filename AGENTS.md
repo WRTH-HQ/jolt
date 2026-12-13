@@ -44,9 +44,9 @@ and follow its message rules. In this repository:
     (for example, before starting a large change).
   - The project owner explicitly asks for a release.
 - When cutting a release, follow four steps:
-  1. Raise the version in `src/jolt.json` and `runtime/jolt.json` (and
-     `VERSION` in `src/cli/main.jt` / `SERVER_VERSION` in `src/lsp/server.jt`)
-     to the next `0.M.R` (see `docs/roadmap.md`).
+  1. Raise the version in `compiler/jolt.json` and `lib/core/jolt.json`
+     (and `VERSION` in `compiler/cli/main.jt` / `SERVER_VERSION` in
+     `compiler/lsp/server.jt`) to the next `0.M.R` (see `docs/roadmap.md`).
   2. Add the release notes at the top of `CHANGELOG.md`, in two parts:
      - A description: two or three plain sentences on what the release
        adds and what can be done with it that could not be done before.

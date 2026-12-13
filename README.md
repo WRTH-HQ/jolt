@@ -1,9 +1,10 @@
 # Jolt
 
-Status: Steps 0–7 are built (`v0.7.0`). Jolt is fully self-hosted: the
-compiler, runtime, standard library, formatter, LSP, and package manager are
-written entirely in Jolt (`.jt`) and compile themselves to native code via
-LLVM 18 with zero garbage collector and zero Rust dependency. Programs of one
+Status: Steps 0–7 are built (`v0.7.1`). Jolt is fully self-hosted: the
+compiler (`compiler/`), minimal language core (`lib/core/`), standard library
+(`lib/std/`), formatter, LSP, and package manager are written entirely in Jolt
+(`.jt`) and compile themselves to native code via LLVM 18 with zero garbage
+collector and zero Rust dependency. Programs of one
 file or many — with inferred ownership and borrowing, classes, generics,
 interfaces, `Result`, arrays, strings, `Map`, `Set`, multi-core
 `async`/`await`, `spawn`, `Channel`, `Shared`, `isolate` crash containment,
@@ -150,15 +151,16 @@ as in Rust and Go.
 ## Repository layout
 
 ```text
-src/               Self-hosted Jolt compiler (pure `.jt`)
+compiler/          Self-hosted Jolt compiler (pure `.jt`)
   syntax/          Lexer, parser, AST, spans, diagnostics, modules, jolt.json
   fmt/             Code formatter (`jolt fmt`)
   sema/            Names, control flow, types, ownership, const eval, permissions
   lsp/             Language Server (`jolt lsp`)
   codegen/         LLVM 18 C-API backend, DWARF debug info, and linking
   cli/             The `jolt` CLI and package manager (`init`, `add`, `install`)
-runtime/           Native C-ABI runtime library written in pure Jolt (`libjolt_runtime.a`)
-std/               Standard library written in Jolt (`std/core/`, `std/*.jt`)
+lib/
+  core/            Minimal language core (`libjolt_core.a`: memory, string, array, task scheduler, panic)
+  std/             Self-hosted multi-file standard library (`math/`, `crypto/`, `regex/`, `json/`, `fs/`, `io/`, `net/`, `http/`, `process/`, `collections/`, `time/`, …)
 scripts/           Self-hosted test runner (`test.py`) and stdlib sync (`sync_std.py`)
 tests/             Compiler-agnostic `.jt` conformance and syntax test suite
 examples/          Runnable showcase programs
@@ -192,7 +194,7 @@ sudo apt-get install llvm-18-dev libpolly-18-dev libzstd-dev
 With an existing `jolt` binary (in `build/jolt` or passed via `JOLT=/path/to/jolt`):
 
 ```bash
-make build                          # rebuild build/libjolt_runtime.a and build/jolt
+make build                          # rebuild build/libjolt_core.a and build/jolt
 make bootstrap                      # verify Stage 2 == Stage 3 byte-for-byte fixed point
 make test                           # run conformance, doc samples, freestanding, showcase, LSP, etc.
 ./build/jolt run examples/hello.jt Jolt

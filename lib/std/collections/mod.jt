@@ -1,0 +1,3 @@
+export { Deque } from "std/collections/deque";
+export { Handle, Pool } from "std/collections/pool";
+export { PriorityQueue } from "std/collections/priorityQueue";

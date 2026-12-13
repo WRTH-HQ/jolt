@@ -1,0 +1,104 @@
+import { Pointer } from "std/mem";
+import { IoError, fsErrorFromErrno, isDir, removeFile, statModePath } from "std/fs/file";
+import {
+  ERR_ENOENT,
+  closedir,
+  cstrBytes,
+  errnoValue,
+  mkdir,
+  opendir,
+  readdir,
+  rmdir,
+  stat,
+  stringFromPtr,
+  strlen,
+} from "std/sys/libc";
+
+const ERR_EEXIST: i32 = 17;
+
+function isDirPtr(cpath: Pointer<u8>): boolean {
+  let stBuf: Array<u8, 160> = Array.fill(0);
+  const rc = unsafe stat(cpath, Pointer.of(stBuf[0]));
+  if (rc !== 0) {
+    return false;
+  }
+  const mode = (unsafe Pointer.of(stBuf[24]).cast<u32>().read()) as i32;
+  return (mode & 0xf000) === 0x4000;
+}
+
+export function readDir(path: string): Result<string[], IoError> {
+  const cpath = cstrBytes(path);
+  const dir = unsafe opendir(cpath.pointer());
+  if (dir === null) {
+    return Err(fsErrorFromErrno(path, errnoValue()));
+  }
+  const entries: string[] = [];
+  while (true) {
+    const entry = unsafe readdir(dir);
+    if (entry === null) {
+      break;
+    }
+    const namePtr = unsafe entry.add(19);
+    const nameLen = unsafe strlen(namePtr);
+    if (nameLen === 1 && (unsafe namePtr[0]) === 46) {
+      continue;
+    }
+    if (nameLen === 2 && (unsafe namePtr[0]) === 46 && (unsafe namePtr[1]) === 46) {
+      continue;
+    }
+    entries.push(stringFromPtr(namePtr, nameLen));
+  }
+  const _c = unsafe closedir(dir);
+  entries.sort();
+  return Ok(entries);
+}
+
+export function createDir(path: string): Result<void, IoError> {
+  if (path.byteLength === 0) {
+    return Err(fsErrorFromErrno(path, ERR_ENOENT));
+  }
+  const full = cstrBytes(path);
+  const len = (full.length as usize) - 1;
+  for (let i: usize = 1; i < len; i += 1) {
+    if (full[i] === 47) {
+      full[i] = 0;
+      const rc = unsafe mkdir(full.pointer(), 493);
+      if (rc !== 0) {
+        const err = errnoValue();
+        if (err !== ERR_EEXIST && !isDirPtr(full.pointer())) {
+          return Err(fsErrorFromErrno(path, err));
+        }
+      }
+      full[i] = 47;
+    }
+  }
+  const rc = unsafe mkdir(full.pointer(), 493);
+  if (rc !== 0) {
+    const err = errnoValue();
+    if (err !== ERR_EEXIST || !isDir(path)) {
+      return Err(fsErrorFromErrno(path, err));
+    }
+  }
+  return Ok();
+}
+
+export function removeDir(path: string): Result<void, IoError> {
+  const entries = readDir(path);
+  if (entries.ok) {
+    const items = entries.value;
+    for (let i: usize = 0; i < (items.length as usize); i += 1) {
+      const child = path.endsWith("/") ? `${path}${items[i]}` : `${path}/${items[i]}`;
+      if (isDir(child)) {
+        try removeDir(child);
+      } else {
+        try removeFile(child);
+      }
+    }
+  }
+  const cpath = cstrBytes(path);
+  const rc = unsafe rmdir(cpath.pointer());
+  if (rc !== 0) {
+    return Err(fsErrorFromErrno(path, errnoValue()));
+  }
+  return Ok();
+}

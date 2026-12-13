@@ -1,0 +1,47 @@
+// projects #the-standard-library: std/math hosts constants, trig, float, and integer helpers
+import {
+  E,
+  PI,
+  TAU,
+  abs,
+  cbrt,
+  ceil,
+  clampValue,
+  cos,
+  degToRad,
+  floor,
+  fract,
+  gcd,
+  hypot,
+  inverseLerp,
+  isFinite,
+  isInfinite,
+  isNaN,
+  isPowerOfTwo,
+  lcm,
+  lerp,
+  nextPowerOfTwo,
+  pow,
+  radToDeg,
+  round,
+  sin,
+  sinh,
+  smoothstep,
+  sqrt,
+  trunc,
+} from "std/math";
+
+function main() {
+  // prints: true true true
+  console.log(abs(TAU - 2 * PI) < 1e-12, abs(E - 2.718281828459045) < 1e-12, abs(sin(PI / 2) - 1) < 1e-12);
+  // prints: 1 4 3 1024 5
+  console.log(cos(0), sqrt(16), cbrt(27), pow(2, 10), hypot(3, 4));
+  // prints: 3 4 4 -3 0.25
+  console.log(floor(3.7), ceil(3.2), round(3.5), trunc(-3.9), fract(2.25));
+  // prints: 15 0.5 0.5 10 0
+  console.log(lerp(10, 20, 0.5), inverseLerp(10, 20, 15), smoothstep(0, 1, 0.5), clampValue(42, 0, 10), sinh(0));
+  // prints: true true 6 36 true 64
+  console.log(abs(degToRad(180) - PI) < 1e-12, abs(radToDeg(PI) - 180) < 1e-12, gcd(48, 18), lcm(12, 18), isPowerOfTwo(64), nextPowerOfTwo(50));
+  // prints: true false false
+  console.log(isFinite(1.5), isNaN(1.5), isInfinite(1.5));
+}

@@ -1,0 +1,20 @@
+import { Pointer } from "std/mem";
+import { CLOCK_MONOTONIC, CLOCK_REALTIME, clock_gettime } from "std/sys/libc";
+
+@layout("C")
+type Timespec = {
+  sec: i64;
+  nsec: i64;
+};
+
+export function nowMs(): number {
+  let ts: Timespec = { sec: 0, nsec: 0 };
+  const _rc = unsafe clock_gettime(CLOCK_REALTIME, Pointer.of(ts).cast<u8>());
+  return (ts.sec as number) * 1000.0 + (ts.nsec as number) / 1000000.0;
+}
+
+export function monotonicMs(): number {
+  let ts: Timespec = { sec: 0, nsec: 0 };
+  const _rc = unsafe clock_gettime(CLOCK_MONOTONIC, Pointer.of(ts).cast<u8>());
+  return (ts.sec as number) * 1000.0 + (ts.nsec as number) / 1000000.0;
+}

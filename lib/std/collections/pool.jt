@@ -1,0 +1,89 @@
+export class Handle {
+  constructor(
+    public index: number,
+    public generation: number,
+  ) {}
+}
+
+class PoolSlot<T> {
+  constructor(
+    public value: T?,
+    public generation: number,
+  ) {}
+}
+
+export class Pool<T> {
+  private slots: PoolSlot<T>[] = [];
+  private freeList: number[] = [];
+  private count: number = 0;
+
+  get length(): number {
+    return this.count;
+  }
+
+  isEmpty(): boolean {
+    return this.count === 0;
+  }
+
+  insert(value: T): Handle {
+    const reused = this.freeList.pop();
+    if (reused !== null) {
+      const gen = this.slots[reused].generation;
+      this.slots[reused].value = value;
+      this.count += 1;
+      return new Handle(reused, gen);
+    }
+    const idx = this.slots.length;
+    this.slots.push(new PoolSlot(value, 1));
+    this.count += 1;
+    return new Handle(idx, 1);
+  }
+
+  has(handle: Handle): boolean {
+    if (handle.index < 0 || handle.index >= this.slots.length) {
+      return false;
+    }
+    const slot = this.slots[handle.index];
+    return slot.generation === handle.generation && slot.value !== null;
+  }
+
+  get(handle: Handle): T? {
+    if (handle.index < 0 || handle.index >= this.slots.length) {
+      return null;
+    }
+    const slot = this.slots[handle.index];
+    if (slot.generation !== handle.generation) {
+      return null;
+    }
+    return slot.value;
+  }
+
+  set(handle: Handle, value: T): boolean {
+    if (handle.index < 0 || handle.index >= this.slots.length) {
+      return false;
+    }
+    const slot = this.slots[handle.index];
+    if (slot.generation !== handle.generation || slot.value === null) {
+      return false;
+    }
+    this.slots[handle.index].value = value;
+    return true;
+  }
+
+  remove(handle: Handle): T? {
+    if (handle.index < 0 || handle.index >= this.slots.length) {
+      return null;
+    }
+    if (
+      this.slots[handle.index].generation !== handle.generation ||
+      this.slots[handle.index].value === null
+    ) {
+      return null;
+    }
+    const removed = this.slots[handle.index].value.take();
+    this.slots[handle.index].generation += 1;
+    this.freeList.push(handle.index);
+    this.count -= 1;
+    return removed;
+  }
+}

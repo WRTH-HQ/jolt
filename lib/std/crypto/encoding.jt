@@ -1,0 +1,157 @@
+import { stringFromBytes, stringToBytes } from "std/sys/libc";
+
+export class CryptoError {
+  constructor(public message: string) {}
+}
+
+function hexChar(nibble: u8): u8 {
+  return nibble < 10 ? (48 + nibble) as u8 : (87 + nibble) as u8;
+}
+
+function hexVal(ch: u8): i32 {
+  if (ch >= 48 && ch <= 57) {
+    return (ch - 48) as i32;
+  }
+  if (ch >= 97 && ch <= 102) {
+    return (ch - 87) as i32;
+  }
+  if (ch >= 65 && ch <= 70) {
+    return (ch - 55) as i32;
+  }
+  return -1;
+}
+
+export function toHex(bytes: Bytes): string {
+  const len = bytes.length as usize;
+  const out: Bytes = [];
+  for (let i: usize = 0; i < len; i += 1) {
+    const b = bytes[i];
+    out.push(hexChar((b >> 4) & 0x0f));
+    out.push(hexChar(b & 0x0f));
+  }
+  return stringFromBytes(out);
+}
+
+export function fromHex(text: string): Result<Bytes, CryptoError> {
+  const raw = stringToBytes(text);
+  const len = raw.length as usize;
+  if ((len & 1) !== 0) {
+    return Err(new CryptoError("hex string must have an even length"));
+  }
+  const out: Bytes = [];
+  let i: usize = 0;
+  while (i < len) {
+    const hi = hexVal(raw[i]);
+    const lo = hexVal(raw[i + 1]);
+    if (hi < 0 || lo < 0) {
+      return Err(new CryptoError("invalid hex digit"));
+    }
+    out.push((((hi as u32) << 4) | (lo as u32)) as u8);
+    i += 2;
+  }
+  return Ok(out);
+}
+
+function b64EncodeChar(idx: u32): u8 {
+  if (idx < 26) {
+    return (65 + idx) as u8;
+  }
+  if (idx < 52) {
+    return (97 + (idx - 26)) as u8;
+  }
+  if (idx < 62) {
+    return (48 + (idx - 52)) as u8;
+  }
+  return idx === 62 ? 43 : 47;
+}
+
+function b64DecodeVal(ch: u8): i32 {
+  if (ch >= 65 && ch <= 90) {
+    return (ch - 65) as i32;
+  }
+  if (ch >= 97 && ch <= 122) {
+    return (ch - 97 + 26) as i32;
+  }
+  if (ch >= 48 && ch <= 57) {
+    return (ch - 48 + 52) as i32;
+  }
+  if (ch === 43) {
+    return 62;
+  }
+  if (ch === 47) {
+    return 63;
+  }
+  return -1;
+}
+
+export function toBase64(bytes: Bytes): string {
+  const len = bytes.length as usize;
+  const out: Bytes = [];
+  let i: usize = 0;
+  while (i < len) {
+    const b0 = bytes[i] as u32;
+    const has1 = i + 1 < len;
+    const has2 = i + 2 < len;
+    const b1: u32 = has1 ? (bytes[i + 1] as u32) : 0;
+    const b2: u32 = has2 ? (bytes[i + 2] as u32) : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out.push(b64EncodeChar((triple >> 18) & 0x3f));
+    out.push(b64EncodeChar((triple >> 12) & 0x3f));
+    out.push(has1 ? b64EncodeChar((triple >> 6) & 0x3f) : 61);
+    out.push(has2 ? b64EncodeChar(triple & 0x3f) : 61);
+    i += 3;
+  }
+  return stringFromBytes(out);
+}
+
+export function fromBase64(text: string): Result<Bytes, CryptoError> {
+  const raw = stringToBytes(text);
+  const clean: Bytes = [];
+  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+    const b = raw[i];
+    if (b === 32 || b === 9 || b === 10 || b === 13) {
+      continue;
+    }
+    clean.push(b);
+  }
+  const len = clean.length as usize;
+  if ((len % 4) !== 0) {
+    return Err(new CryptoError("base64 length must be a multiple of 4"));
+  }
+  const out: Bytes = [];
+  let i: usize = 0;
+  while (i < len) {
+    const c0 = clean[i];
+    const c1 = clean[i + 1];
+    const c2 = clean[i + 2];
+    const c3 = clean[i + 3];
+    const v0 = b64DecodeVal(c0);
+    const v1 = b64DecodeVal(c1);
+    if (v0 < 0 || v1 < 0) {
+      return Err(new CryptoError("invalid base64 character"));
+    }
+    const pad2 = c2 === 61;
+    const pad3 = c3 === 61;
+    if (pad2 && !pad3) {
+      return Err(new CryptoError("invalid base64 padding"));
+    }
+    if ((pad2 || pad3) && i + 4 !== len) {
+      return Err(new CryptoError("base64 padding allowed only at end"));
+    }
+    const v2 = pad2 ? 0 : b64DecodeVal(c2);
+    const v3 = pad3 ? 0 : b64DecodeVal(c3);
+    if (v2 < 0 || v3 < 0) {
+      return Err(new CryptoError("invalid base64 character"));
+    }
+    const triple = ((v0 as u32) << 18) | ((v1 as u32) << 12) | ((v2 as u32) << 6) | (v3 as u32);
+    out.push(((triple >> 16) & 0xff) as u8);
+    if (!pad2) {
+      out.push(((triple >> 8) & 0xff) as u8);
+    }
+    if (!pad3) {
+      out.push((triple & 0xff) as u8);
+    }
+    i += 4;
+  }
+  return Ok(out);
+}

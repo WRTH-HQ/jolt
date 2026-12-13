@@ -16,7 +16,12 @@ git log --reverse --format='%H %s' | while read -r commit subject; do
 
   # Each filter reads its input to the end: one that stops early ends
   # `git show` with a broken pipe once the file outgrows the pipe.
-  if git cat-file -e "$commit:src/jolt.json" 2>/dev/null; then
+  if git cat-file -e "$commit:compiler/jolt.json" 2>/dev/null; then
+    version_source="compiler/jolt.json"
+    built_version=$(git show "$commit:compiler/jolt.json" | awk -F'"' '
+      /"version"[[:space:]]*:/ && !found { print $4; found = 1 }
+    ')
+  elif git cat-file -e "$commit:src/jolt.json" 2>/dev/null; then
     version_source="src/jolt.json"
     built_version=$(git show "$commit:src/jolt.json" | awk -F'"' '
       /"version"[[:space:]]*:/ && !found { print $4; found = 1 }

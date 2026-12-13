@@ -1,0 +1,211 @@
+import { Pointer, sizeOf } from "std/mem";
+import { free, malloc, memcpy, realloc, stringToBytes } from "std/sys/libc";
+
+@extern("C")
+declare function jolt_string_from_ptr(src: Pointer<u8>, length: usize, out: Pointer<u8>): void;
+
+@layout("C")
+export type RawBuf = {
+  data: Pointer<u8>;
+  len: usize;
+  cap: usize;
+};
+
+export function rawBufNew(initialCap: usize): RawBuf {
+  const cap: usize = initialCap < 16 ? 16 : initialCap;
+  const mem = unsafe malloc(cap);
+  const data = mem === null ? Pointer.null<u8>() : mem;
+  return { data, len: 0, cap };
+}
+
+export function rawBufFree(buf: Pointer<RawBuf>): void {
+  const b = unsafe buf.read();
+  if (!b.data.isNull()) {
+    unsafe free(b.data);
+  }
+  unsafe buf.write({ data: Pointer.null<u8>(), len: 0, cap: 0 });
+}
+
+export function rawBufReserve(buf: Pointer<RawBuf>, extra: usize): void {
+  let b = unsafe buf.read();
+  const need = b.len + extra;
+  if (need <= b.cap) {
+    return;
+  }
+  let nextCap: usize = b.cap === 0 ? 64 : b.cap * 2;
+  while (nextCap < need) {
+    nextCap *= 2;
+  }
+  const nextPtr = b.data.isNull() ? unsafe malloc(nextCap) : unsafe realloc(b.data, nextCap);
+  if (nextPtr !== null) {
+    b.data = nextPtr;
+    b.cap = nextCap;
+    unsafe buf.write(b);
+  }
+}
+
+export function rawBufPushByte(buf: Pointer<RawBuf>, byte: u8): void {
+  rawBufReserve(buf, 1);
+  let b = unsafe buf.read();
+  unsafe {
+    b.data[b.len] = byte;
+  }
+  b.len += 1;
+  unsafe buf.write(b);
+}
+
+export function rawBufPushBytes(buf: Pointer<RawBuf>, src: Pointer<u8>, len: usize): void {
+  if (len === 0) {
+    return;
+  }
+  rawBufReserve(buf, len);
+  let b = unsafe buf.read();
+  const _m = unsafe memcpy(b.data.add(b.len), src, len);
+  b.len += len;
+  unsafe buf.write(b);
+}
+
+export function rawBufPushString(buf: Pointer<RawBuf>, text: string): void {
+  const bytes = stringToBytes(text);
+  if (bytes.length > 0) {
+    rawBufPushBytes(buf, bytes.pointer(), bytes.length as usize);
+  }
+}
+
+function hexLower(n: u8): u8 {
+  return n < 10 ? (48 + n) as u8 : (87 + n) as u8;
+}
+
+function pushEscaped(buf: Pointer<RawBuf>, start: Pointer<u8>, length: usize): void {
+  rawBufPushByte(buf, 34);
+  for (let i: usize = 0; i < length; i += 1) {
+    const b = unsafe start[i];
+    if (b === 34) { rawBufPushString(buf, "\\\""); }
+    else if (b === 92) { rawBufPushString(buf, "\\\\"); }
+    else if (b === 8) { rawBufPushString(buf, "\\b"); }
+    else if (b === 12) { rawBufPushString(buf, "\\f"); }
+    else if (b === 10) { rawBufPushString(buf, "\\n"); }
+    else if (b === 13) { rawBufPushString(buf, "\\r"); }
+    else if (b === 9) { rawBufPushString(buf, "\\t"); }
+    else if (b < 32) {
+      rawBufPushString(buf, "\\u00");
+      rawBufPushByte(buf, hexLower((b >> 4) & 15));
+      rawBufPushByte(buf, hexLower(b & 15));
+    } else {
+      rawBufPushByte(buf, b);
+    }
+  }
+  rawBufPushByte(buf, 34);
+}
+
+@extern("C")
+export function jolt_json_writer_new(): usize {
+  const mem = unsafe malloc(sizeOf<RawBuf>());
+  if (mem === null) {
+    return 0;
+  }
+  const ptr = unsafe mem.cast<RawBuf>();
+  unsafe ptr.write(rawBufNew(64));
+  return ptr.address();
+}
+
+@extern("C")
+export function jolt_json_write_null(writer: usize): void {
+  rawBufPushString(unsafe Pointer.fromAddress<RawBuf>(writer), "null");
+}
+
+@extern("C")
+export function jolt_json_write_bool(writer: usize, value: u8): void {
+  rawBufPushString(unsafe Pointer.fromAddress<RawBuf>(writer), value !== 0 ? "true" : "false");
+}
+
+@extern("C")
+export function jolt_json_write_number(writer: usize, value: f64): void {
+  const buf = unsafe Pointer.fromAddress<RawBuf>(writer);
+  if (value - value === 0.0) {
+    rawBufPushString(buf, value.toString());
+  } else {
+    rawBufPushString(buf, "null");
+  }
+}
+
+@extern("C")
+export function jolt_json_write_i64(writer: usize, value: i64): void {
+  rawBufPushString(unsafe Pointer.fromAddress<RawBuf>(writer), value.toString());
+}
+
+@extern("C")
+export function jolt_json_write_u64(writer: usize, value: u64): void {
+  rawBufPushString(unsafe Pointer.fromAddress<RawBuf>(writer), value.toString());
+}
+
+@extern("C")
+export function jolt_json_write_raw(writer: usize, start: Pointer<u8>, length: usize): void {
+  rawBufPushBytes(unsafe Pointer.fromAddress<RawBuf>(writer), start, length);
+}
+
+@extern("C")
+export function jolt_json_write_string(writer: usize, start: Pointer<u8>, length: usize): void {
+  pushEscaped(unsafe Pointer.fromAddress<RawBuf>(writer), start, length);
+}
+
+@extern("C")
+export function jolt_json_writer_finish(writer: usize, out: Pointer<u8>): void {
+  const bufPtr = unsafe Pointer.fromAddress<RawBuf>(writer);
+  const b = unsafe bufPtr.read();
+  unsafe jolt_string_from_ptr(b.data, b.len, out);
+  rawBufFree(bufPtr);
+  unsafe free(bufPtr.cast<u8>());
+}
+
+export function jsonWriterNew(): usize {
+  return unsafe jolt_json_writer_new();
+}
+
+export function jsonWriteNull(writer: usize): void {
+  unsafe jolt_json_write_null(writer);
+}
+
+export function jsonWriteBool(writer: usize, value: boolean): void {
+  unsafe jolt_json_write_bool(writer, value ? 1 : 0);
+}
+
+export function jsonWriteNumber(writer: usize, value: number): void {
+  unsafe jolt_json_write_number(writer, value);
+}
+
+export function jsonWriteRaw(writer: usize, text: string): void {
+  const bytes = stringToBytes(text);
+  if (bytes.length > 0) {
+    unsafe jolt_json_write_raw(writer, bytes.pointer(), bytes.length as usize);
+  }
+}
+
+export function jsonWriteString(writer: usize, text: string): void {
+  const bytes = stringToBytes(text);
+  const ptr = bytes.length > 0 ? bytes.pointer() : Pointer.null<u8>();
+  unsafe jolt_json_write_string(writer, ptr, bytes.length as usize);
+}
+
+export function jsonWriterFinish(writer: usize): string {
+  const bufPtr = unsafe Pointer.fromAddress<RawBuf>(writer);
+  const b = unsafe bufPtr.read();
+  const s = b.len > 0 ? stringFromRawPtr(b.data, b.len) : "";
+  rawBufFree(bufPtr);
+  unsafe free(bufPtr.cast<u8>());
+  return s;
+}
+
+function stringFromRawPtr(ptr: Pointer<u8>, len: usize): string {
+  const bytes: Bytes = [];
+  for (let i: usize = 0; i < len; i += 1) {
+    bytes.push(unsafe ptr[i]);
+  }
+  return unsafe stringFromBytesLocal(bytes);
+}
+
+declare function jolt_string_from_bytes(bytes: Bytes): string;
+
+function stringFromBytesLocal(bytes: Bytes): string {
+  return jolt_string_from_bytes(bytes);
+}

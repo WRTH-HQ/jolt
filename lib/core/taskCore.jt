@@ -1,0 +1,652 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { consoleStopping } from "./console.jt";
+import {
+  CLOCK_MONOTONIC,
+  CLOCK_REALTIME,
+  clock_gettime,
+  exit,
+  free,
+  isFiniteF64,
+  memcpy,
+  memmove,
+  pthread_cond_broadcast,
+  pthread_cond_init,
+  pthread_cond_timedwait,
+  pthread_cond_wait,
+  pthread_condattr_destroy,
+  pthread_condattr_init,
+  pthread_condattr_setclock,
+  pthread_mutex_init,
+  pthread_mutex_lock,
+  pthread_mutex_unlock,
+  rawAlloc,
+  rawAllocAligned,
+  rawAllocZeroed,
+  rawRealloc,
+  writeLit,
+} from "./libc.jt";
+import { memoryFreed, memoryMade } from "./memory.jt";
+
+export const TASK_CODE: usize = 16;
+export const TASK_BEFORE: usize = 16;
+export const TASK_ALIGN: usize = 16;
+export const TASK_BUG_EXIT: i32 = 70;
+
+export const STATE_GOING: u8 = 0;
+export const STATE_DONE: u8 = 1;
+export const STATE_TAKEN: u8 = 2;
+
+export const RUN_RUNNING: u8 = 0;
+export const RUN_WAITING: u8 = 1;
+export const RUN_QUEUED: u8 = 2;
+export const RUN_ENDED: u8 = 3;
+
+export const KIND_COROUTINE: u8 = 0;
+export const KIND_TIMER: u8 = 1;
+export const KIND_GROUP: u8 = 2;
+export const KIND_SEND: u8 = 3;
+export const KIND_RECEIVE: u8 = 4;
+export const KIND_SET: u8 = 5;
+export const KIND_JOIN: u8 = 6;
+export const KIND_CRASHED: u8 = 7;
+export const KIND_IO: u8 = 8;
+export const KIND_ABORT: u8 = 9;
+
+@layout("C")
+export type TaskHeader = {
+  state: u8;
+  run: u8;
+  kind: u8;
+  pad0: u8;
+  pad1: u32;
+  waiter: Pointer<u8>;
+  due: u64;
+  rest: u64;
+};
+
+@layout("C")
+type Timespec = {
+  sec: i64;
+  nsec: i64;
+};
+
+@layout("C")
+type IsolatedEntry = {
+  addr: usize;
+  onCrash: Pointer<u8>;
+};
+
+@layout("C")
+type Scheduler = {
+  mutex: Array<u8, 40>;
+  cond: Array<u8, 48>;
+  startNs: u64;
+  resumeFn: Pointer<u8>;
+  destroyFn: Pointer<u8>;
+  readyItems: Pointer<Pointer<u8>>;
+  readyHead: usize;
+  readyLen: usize;
+  readyCap: usize;
+  timersItems: Pointer<Pointer<u8>>;
+  timersLen: usize;
+  timersCap: usize;
+  isolatedItems: Pointer<IsolatedEntry>;
+  isolatedLen: usize;
+  isolatedCap: usize;
+  busy: usize;
+  ioPending: usize;
+};
+
+const SCHED_STATE: Atomic<u32> = new Atomic<u32>(0);
+const SCHED_PTR: Atomic<usize> = new Atomic<usize>(0);
+
+export function alignUp16(n: usize): usize {
+  return ((n + 15) >> 4) << 4;
+}
+
+export function monotonicNs(): u64 {
+  let ts: Timespec = { sec: 0, nsec: 0 };
+  const _rc = unsafe clock_gettime(CLOCK_MONOTONIC, Pointer.of(ts).cast<u8>());
+  return (ts.sec as u64) * 1_000_000_000 + (ts.nsec as u64);
+}
+
+export function realtimeNs(): u64 {
+  let ts: Timespec = { sec: 0, nsec: 0 };
+  const _rc = unsafe clock_gettime(CLOCK_REALTIME, Pointer.of(ts).cast<u8>());
+  return (ts.sec as u64) * 1_000_000_000 + (ts.nsec as u64);
+}
+
+function getSched(): Pointer<Scheduler> {
+  if (SCHED_STATE.load() === 2) {
+    return unsafe Pointer.fromAddress<Scheduler>(SCHED_PTR.load());
+  }
+  if (SCHED_STATE.compareExchange(0, 1)) {
+    const raw = rawAllocZeroed(sizeOf<Scheduler>());
+    const s = unsafe raw.cast<Scheduler>();
+    unsafe {
+      const _m = pthread_mutex_init(raw, Pointer.null<u8>());
+      let cattr: Array<u8, 8> = Array.fill(0);
+      const _ca1 = pthread_condattr_init(Pointer.of(cattr[0]));
+      const _ca2 = pthread_condattr_setclock(Pointer.of(cattr[0]), CLOCK_MONOTONIC);
+      const _c = pthread_cond_init(raw.add(40), Pointer.of(cattr[0]));
+      const _ca3 = pthread_condattr_destroy(Pointer.of(cattr[0]));
+      let val = s.read();
+      val.startNs = monotonicNs();
+      s.write(val);
+    }
+    SCHED_PTR.store(raw.address());
+    SCHED_STATE.store(2);
+    return s;
+  }
+  while (SCHED_STATE.load() !== 2) {}
+  return unsafe Pointer.fromAddress<Scheduler>(SCHED_PTR.load());
+}
+
+export function elapsedNs(): u64 {
+  const s = getSched();
+  const start = (unsafe s.read()).startNs;
+  const now = monotonicNs();
+  if (now >= start) {
+    return now - start;
+  }
+  return 0;
+}
+
+export function schedulerLock(): void {
+  const s = getSched();
+  const _rc = unsafe pthread_mutex_lock(s.cast<u8>());
+}
+
+export function schedulerUnlock(): void {
+  const s = getSched();
+  const _rc = unsafe pthread_mutex_unlock(s.cast<u8>());
+}
+
+export function schedulerNotifyAll(): void {
+  const s = getSched();
+  const _rc = unsafe pthread_cond_broadcast(s.cast<u8>().add(40));
+}
+
+export function schedulerWaitLocked(): void {
+  const s = getSched();
+  const _rc = unsafe pthread_cond_wait(s.cast<u8>().add(40), s.cast<u8>());
+}
+
+export function schedulerWaitRelNsLocked(waitNs: u64): void {
+  const s = getSched();
+  const absNs = monotonicNs() + waitNs;
+  let ts: Timespec = {
+    sec: absNs.div(1_000_000_000) as i64,
+    nsec: (absNs % 1_000_000_000) as i64,
+  };
+  const _rc = unsafe pthread_cond_timedwait(
+    s.cast<u8>().add(40),
+    s.cast<u8>(),
+    Pointer.of(ts).cast<u8>(),
+  );
+}
+
+export function taskHeaderPtr(task: Pointer<u8>): Pointer<TaskHeader> {
+  return unsafe task.add(TASK_CODE).cast<TaskHeader>();
+}
+
+export function taskValuePtr(task: Pointer<u8>): Pointer<u8> {
+  return unsafe task.add(TASK_CODE + sizeOf<TaskHeader>());
+}
+
+export function runtimeTask(task: Pointer<u8>, kind: u8, due: u64): void {
+  unsafe {
+    task.cast<usize>().write(0);
+    task.add(8).cast<usize>().write(0);
+    taskHeaderPtr(task).write({
+      state: STATE_GOING,
+      run: RUN_WAITING,
+      kind,
+      pad0: 0,
+      pad1: 0,
+      waiter: Pointer.null<u8>(),
+      due,
+      rest: 0,
+    });
+  }
+}
+
+export function readyPushLocked(task: Pointer<u8>): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    if (st.readyLen >= st.readyCap) {
+      const nextCap: usize = st.readyCap === 0 ? 64 : st.readyCap * 2;
+      const nextBuf = rawAlloc(nextCap * sizeOf<Pointer<u8>>()).cast<Pointer<u8>>();
+      for (let i: usize = 0; i < st.readyLen; i += 1) {
+        const srcIdx = (st.readyHead + i) % st.readyCap;
+        nextBuf.add(i).write(st.readyItems.add(srcIdx).read());
+      }
+      if (!st.readyItems.isNull()) {
+        free(st.readyItems.cast<u8>());
+      }
+      st.readyItems = nextBuf;
+      st.readyHead = 0;
+      st.readyCap = nextCap;
+    }
+    const idx = (st.readyHead + st.readyLen) % st.readyCap;
+    st.readyItems.add(idx).write(task);
+    st.readyLen += 1;
+    s.write(st);
+  }
+}
+
+export function readyPopLocked(): Pointer<u8> {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    if (st.readyLen === 0) {
+      return Pointer.null<u8>();
+    }
+    const item = st.readyItems.add(st.readyHead).read();
+    st.readyHead = (st.readyHead + 1) % st.readyCap;
+    st.readyLen -= 1;
+    s.write(st);
+    return item;
+  }
+}
+
+export function readyRemoveLocked(task: Pointer<u8>): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    if (st.readyLen === 0) {
+      return;
+    }
+    let writeIdx: usize = 0;
+    for (let i: usize = 0; i < st.readyLen; i += 1) {
+      const item = st.readyItems.add((st.readyHead + i) % st.readyCap).read();
+      if (item.address() !== task.address()) {
+        st.readyItems.add((st.readyHead + writeIdx) % st.readyCap).write(item);
+        writeIdx += 1;
+      }
+    }
+    st.readyLen = writeIdx;
+    s.write(st);
+  }
+}
+
+export function timersInsertLocked(task: Pointer<u8>, due: u64): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    if (st.timersLen >= st.timersCap) {
+      const nextCap: usize = st.timersCap === 0 ? 16 : st.timersCap * 2;
+      const bytes = nextCap * sizeOf<Pointer<u8>>();
+      st.timersItems = st.timersItems.isNull()
+        ? rawAlloc(bytes).cast<Pointer<u8>>()
+        : rawRealloc(st.timersItems.cast<u8>(), bytes).cast<Pointer<u8>>();
+      st.timersCap = nextCap;
+    }
+    let at: usize = st.timersLen;
+    for (let i: usize = 0; i < st.timersLen; i += 1) {
+      const cur = st.timersItems.add(i).read();
+      if ((taskHeaderPtr(cur).read()).due > due) {
+        at = i;
+        break;
+      }
+    }
+    if (at < st.timersLen) {
+      memmove(
+        st.timersItems.add(at + 1).cast<u8>(),
+        st.timersItems.add(at).cast<u8>(),
+        (st.timersLen - at) * sizeOf<Pointer<u8>>(),
+      );
+    }
+    st.timersItems.add(at).write(task);
+    st.timersLen += 1;
+    s.write(st);
+  }
+}
+
+export function timersRemoveLocked(task: Pointer<u8>): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    let w: usize = 0;
+    for (let i: usize = 0; i < st.timersLen; i += 1) {
+      const cur = st.timersItems.add(i).read();
+      if (cur.address() !== task.address()) {
+        st.timersItems.add(w).write(cur);
+        w += 1;
+      }
+    }
+    st.timersLen = w;
+    s.write(st);
+  }
+}
+
+export function timersCountLocked(): usize {
+  return (unsafe getSched().read()).timersLen;
+}
+
+export function timersFirstDueLocked(): u64 {
+  const st = unsafe getSched().read();
+  const first = unsafe st.timersItems.read();
+  return (unsafe taskHeaderPtr(first).read()).due;
+}
+
+export function timersPopFirstLocked(): Pointer<u8> {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    const first = st.timersItems.read();
+    st.timersLen -= 1;
+    if (st.timersLen > 0) {
+      memmove(
+        st.timersItems.cast<u8>(),
+        st.timersItems.add(1).cast<u8>(),
+        st.timersLen * sizeOf<Pointer<u8>>(),
+      );
+    }
+    s.write(st);
+    return first;
+  }
+}
+
+export function isolatedRemoveLocked(task: Pointer<u8>): void {
+  const s = getSched();
+  const target = task.address();
+  unsafe {
+    let st = s.read();
+    let w: usize = 0;
+    for (let i: usize = 0; i < st.isolatedLen; i += 1) {
+      const e = st.isolatedItems.add(i).read();
+      if (e.addr !== target) {
+        st.isolatedItems.add(w).write(e);
+        w += 1;
+      }
+    }
+    st.isolatedLen = w;
+    s.write(st);
+  }
+}
+
+export function findIsolatedLocked(
+  start: Pointer<u8>,
+  outOwner: Pointer<Pointer<u8>>,
+  outOnCrash: Pointer<Pointer<u8>>,
+): boolean {
+  const st = unsafe getSched().read();
+  if (st.isolatedLen === 0) {
+    return false;
+  }
+  let cur = start;
+  for (let hop: usize = 0; hop < 1024; hop += 1) {
+    if (cur.isNull()) {
+      return false;
+    }
+    const addr = cur.address();
+    for (let i: usize = 0; i < st.isolatedLen; i += 1) {
+      const e = unsafe st.isolatedItems.add(i).read();
+      if (e.addr === addr) {
+        unsafe {
+          outOwner.write(cur);
+          outOnCrash.write(e.onCrash);
+        }
+        return true;
+      }
+    }
+    cur = (unsafe taskHeaderPtr(cur).read()).waiter;
+  }
+  return false;
+}
+
+export function schedResumeFnLocked(): Pointer<u8> {
+  return (unsafe getSched().read()).resumeFn;
+}
+
+export function schedDestroyFnLocked(): Pointer<u8> {
+  return (unsafe getSched().read()).destroyFn;
+}
+
+export function schedBusyLocked(): usize {
+  return (unsafe getSched().read()).busy;
+}
+
+export function schedBusyIncLocked(): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    st.busy += 1;
+    s.write(st);
+  }
+}
+
+export function schedBusyDecLocked(): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    st.busy -= 1;
+    s.write(st);
+  }
+}
+
+export function schedIoPendingLocked(): usize {
+  return (unsafe getSched().read()).ioPending;
+}
+
+export function schedIoPendingIncLocked(): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    st.ioPending += 1;
+    s.write(st);
+  }
+}
+
+export function schedIoPendingDecLocked(): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    st.ioPending -= 1;
+    s.write(st);
+  }
+}
+
+export function queueTaskLocked(task: Pointer<u8>): void {
+  unsafe {
+    const h = taskHeaderPtr(task);
+    let hv = h.read();
+    hv.run = RUN_QUEUED;
+    h.write(hv);
+  }
+  readyPushLocked(task);
+  schedulerNotifyAll();
+}
+
+export function finishedInLocked(task: Pointer<u8>): void {
+  unsafe {
+    const h = taskHeaderPtr(task);
+    let hv = h.read();
+    hv.state = STATE_DONE;
+    hv.run = RUN_WAITING;
+    h.write(hv);
+    schedulerNotifyAll();
+    const waiter = hv.waiter;
+    if (waiter.isNull()) {
+      return;
+    }
+    const wh = taskHeaderPtr(waiter).read();
+    if (wh.run !== RUN_WAITING) {
+      return;
+    }
+    if (wh.kind === KIND_GROUP) {
+      if (wh.state === STATE_GOING) {
+        queueTaskLocked(waiter);
+      }
+    } else if (wh.kind === KIND_SET) {
+      queueTaskLocked(waiter);
+    } else {
+      queueTaskLocked(waiter);
+    }
+  }
+}
+
+export function whenStoppedLock(task: Pointer<u8>): void {
+  schedulerLock();
+  while ((unsafe taskHeaderPtr(task).read()).run === RUN_RUNNING) {
+    schedulerWaitLocked();
+  }
+}
+
+export function taskStuck(): void {
+  consoleStopping();
+  writeLit(2, "bug[stuck]: every task is waiting, and nothing is left to wake one\n");
+  unsafe exit(TASK_BUG_EXIT);
+}
+
+@extern("C")
+export function jolt_task_room(size: usize): Pointer<u8> {
+  const room = rawAllocAligned(size + TASK_BEFORE, TASK_ALIGN);
+  memoryMade();
+  unsafe {
+    room.cast<usize>().write(size);
+    return room.add(TASK_BEFORE);
+  }
+}
+
+@extern("C")
+export function jolt_task_free(block: Pointer<u8>): void {
+  if (block.isNull()) {
+    return;
+  }
+  unsafe {
+    const room = block.sub(TASK_BEFORE);
+    memoryFreed();
+    free(room);
+  }
+}
+
+@extern("C")
+export function jolt_tasks_code(resume: Pointer<u8>, destroy: Pointer<u8>): void {
+  const s = getSched();
+  schedulerLock();
+  unsafe {
+    let st = s.read();
+    st.resumeFn = resume;
+    st.destroyFn = destroy;
+    s.write(st);
+  }
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_task_isolate(task: Pointer<u8>, onCrash: Pointer<u8>): void {
+  const s = getSched();
+  schedulerLock();
+  unsafe {
+    let st = s.read();
+    if (st.isolatedLen >= st.isolatedCap) {
+      const nextCap: usize = st.isolatedCap === 0 ? 8 : st.isolatedCap * 2;
+      const bytes = nextCap * sizeOf<IsolatedEntry>();
+      st.isolatedItems = st.isolatedItems.isNull()
+        ? rawAlloc(bytes).cast<IsolatedEntry>()
+        : rawRealloc(st.isolatedItems.cast<u8>(), bytes).cast<IsolatedEntry>();
+      st.isolatedCap = nextCap;
+    }
+    st.isolatedItems.add(st.isolatedLen).write({ addr: task.address(), onCrash });
+    st.isolatedLen += 1;
+    s.write(st);
+  }
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_task_begin(task: Pointer<u8>): void {
+  unsafe {
+    taskHeaderPtr(task).write({
+      state: STATE_GOING,
+      run: RUN_RUNNING,
+      kind: KIND_COROUTINE,
+      pad0: 0,
+      pad1: 0,
+      waiter: Pointer.null<u8>(),
+      due: 0,
+      rest: 0,
+    });
+  }
+}
+
+@extern("C")
+export function jolt_task_done(task: Pointer<u8>): u8 {
+  schedulerLock();
+  const done = (unsafe taskHeaderPtr(task).read()).state !== STATE_GOING;
+  schedulerUnlock();
+  return done ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_task_await(waiter: Pointer<u8>, task: Pointer<u8>): void {
+  schedulerLock();
+  unsafe {
+    const th = taskHeaderPtr(task);
+    let thv = th.read();
+    thv.waiter = waiter;
+    th.write(thv);
+    if (thv.state === STATE_GOING) {
+      const wh = taskHeaderPtr(waiter);
+      let whv = wh.read();
+      whv.run = RUN_WAITING;
+      wh.write(whv);
+      schedulerNotifyAll();
+    } else {
+      queueTaskLocked(waiter);
+    }
+  }
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_task_finished(task: Pointer<u8>): void {
+  schedulerLock();
+  finishedInLocked(task);
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_task_take(task: Pointer<u8>): void {
+  schedulerLock();
+  unsafe {
+    const h = taskHeaderPtr(task);
+    let hv = h.read();
+    hv.state = STATE_TAKEN;
+    h.write(hv);
+  }
+  schedulerUnlock();
+}
+
+@extern("C")
+export function jolt_task_holds_value(task: Pointer<u8>): u8 {
+  schedulerLock();
+  const holds = (unsafe taskHeaderPtr(task).read()).state === STATE_DONE;
+  schedulerUnlock();
+  return holds ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_time_sleep(milliseconds: f64): Pointer<u8> {
+  let waitNs: u64 = 0;
+  if (isFiniteF64(milliseconds) && milliseconds > 0.0) {
+    const scaled = milliseconds * 1_000_000.0;
+    if (scaled >= 1.844674407370955e19) {
+      waitNs = 0xffff_ffff_ffff_ffff;
+    } else {
+      waitNs = scaled as u64;
+    }
+  }
+  const task = jolt_task_room(TASK_CODE + sizeOf<TaskHeader>());
+  const now = elapsedNs();
+  const due: u64 = now > 0xffff_ffff_ffff_ffff - waitNs ? 0xffff_ffff_ffff_ffff : now + waitNs;
+  runtimeTask(task, KIND_TIMER, due);
+  schedulerLock();
+  timersInsertLocked(task, due);
+  schedulerNotifyAll();
+  schedulerUnlock();
+  return task;
+}

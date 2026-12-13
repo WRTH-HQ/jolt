@@ -1,0 +1,111 @@
+import { Pointer } from "std/mem";
+import { isValidUtf8Bytes } from "std/io/utf8";
+import {
+  ERR_EINTR,
+  ERR_EPIPE,
+  errnoMessage,
+  errnoValue,
+  read,
+  stringFromBytes,
+  stringToBytes,
+  writeAllFd,
+} from "std/sys/libc";
+
+export class IoError {
+  constructor(
+    public kind: "eof" | "broken-pipe" | "not-text" | "other",
+    public message: string,
+  ) {}
+}
+
+function errnoToIoError(errnum: i32): IoError {
+  const kind: "eof" | "broken-pipe" | "not-text" | "other" =
+    errnum === ERR_EPIPE ? "broken-pipe" : "other";
+  return new IoError(kind, errnoMessage(errnum));
+}
+
+export function readLine(): Result<string?, IoError> {
+  const out: Bytes = [];
+  let byte: u8 = 0;
+  let sawAny = false;
+  while (true) {
+    const n = unsafe read(0, Pointer.of(byte), 1);
+    if (n < 0) {
+      const err = errnoValue();
+      if (err === ERR_EINTR) {
+        continue;
+      }
+      return Err(errnoToIoError(err));
+    }
+    if (n === 0) {
+      break;
+    }
+    sawAny = true;
+    if (byte === 10) {
+      break;
+    }
+    out.push(byte);
+  }
+  if (!sawAny) {
+    return Ok(null);
+  }
+  if (out.length > 0 && out[out.length - 1] === 13) {
+    const _dropped = out.pop();
+  }
+  if (!isValidUtf8Bytes(out)) {
+    return Err(new IoError("not-text", "stdin contains invalid UTF-8"));
+  }
+  return Ok(stringFromBytes(out));
+}
+
+export function readAllBytes(): Result<Bytes, IoError> {
+  const out: Bytes = [];
+  let chunk: Array<u8, 4096> = Array.fill(0);
+  while (true) {
+    const n = unsafe read(0, Pointer.of(chunk[0]), 4096);
+    if (n < 0) {
+      const err = errnoValue();
+      if (err === ERR_EINTR) {
+        continue;
+      }
+      return Err(errnoToIoError(err));
+    }
+    if (n === 0) {
+      break;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      out.push(chunk[i]);
+    }
+  }
+  return Ok(out);
+}
+
+export function readAll(): Result<string, IoError> {
+  const bytes = try readAllBytes();
+  if (!isValidUtf8Bytes(bytes)) {
+    return Err(new IoError("not-text", "stdin contains invalid UTF-8"));
+  }
+  return Ok(stringFromBytes(bytes));
+}
+
+export function writeStdout(text: string): Result<void, IoError> {
+  const bytes = stringToBytes(text);
+  if (bytes.length === 0) {
+    return Ok();
+  }
+  if (!writeAllFd(1, bytes.pointer(), bytes.length as usize)) {
+    return Err(errnoToIoError(errnoValue()));
+  }
+  return Ok();
+}
+
+export function writeStderr(text: string): Result<void, IoError> {
+  const bytes = stringToBytes(text);
+  if (bytes.length === 0) {
+    return Ok();
+  }
+  if (!writeAllFd(2, bytes.pointer(), bytes.length as usize)) {
+    return Err(errnoToIoError(errnoValue()));
+  }
+  return Ok();
+}

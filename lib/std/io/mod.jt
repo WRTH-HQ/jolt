@@ -1,0 +1,2 @@
+export { IoError, readAll, readAllBytes, readLine, writeStderr, writeStdout } from "std/io/streams";
+export { TextDecoder, TextEncoder, Utf8Error } from "std/io/utf8";

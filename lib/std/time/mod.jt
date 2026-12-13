@@ -1,0 +1,15 @@
+export { AbortController, AbortSignal } from "std/time/abort";
+export { monotonicMs, nowMs } from "std/time/clock";
+
+declare function jolt_time_sleep(milliseconds: number): Promise<void>;
+
+export function sleep(milliseconds: number): Promise<void> {
+  return jolt_time_sleep(milliseconds);
+}
+
+export class TimeoutError {}
+
+export declare function timeout<T>(
+  milliseconds: number,
+  task: Promise<T>,
+): Promise<Result<T, TimeoutError>>;

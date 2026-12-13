@@ -1,0 +1,92 @@
+import { Pointer } from "std/mem";
+import {
+  O_RDONLY,
+  close,
+  cstrBytes,
+  exit as libcExit,
+  getenv,
+  open,
+  read,
+  stringFromBytes,
+  stringFromPtr,
+  stringToBytes,
+  strlen,
+} from "std/sys/libc";
+
+declare function jolt_console_stopping(): void;
+
+function readCmdline(): string[] {
+  const cpath = cstrBytes("/proc/self/cmdline");
+  const fd = unsafe open(cpath.pointer(), O_RDONLY, 0);
+  if (fd < 0) {
+    return [];
+  }
+  const raw: Bytes = [];
+  let chunk: Array<u8, 1024> = Array.fill(0);
+  while (true) {
+    const n = unsafe read(fd, Pointer.of(chunk[0]), 1024);
+    if (n <= 0) {
+      break;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      raw.push(chunk[i]);
+    }
+  }
+  const _c = unsafe close(fd);
+  const out: string[] = [];
+  let cur: Bytes = [];
+  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+    if (raw[i] === 0) {
+      out.push(stringFromBytes(cur));
+      cur = [];
+    } else {
+      cur.push(raw[i]);
+    }
+  }
+  if (cur.length > 0) {
+    out.push(stringFromBytes(cur));
+  }
+  return out;
+}
+
+export function args(): string[] {
+  const all = readCmdline();
+  const given: string[] = [];
+  for (let i: usize = 1; i < (all.length as usize); i += 1) {
+    given.push(all[i].clone());
+  }
+  return given;
+}
+
+export function program(): string {
+  const all = readCmdline();
+  if (all.length === 0) {
+    return "";
+  }
+  return all[0].clone();
+}
+
+export function env(name: string): string? {
+  if (name.byteLength === 0) {
+    return null;
+  }
+  const raw = stringToBytes(name);
+  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+    if (raw[i] === 61 || raw[i] === 0) {
+      return null;
+    }
+  }
+  raw.push(0);
+  const val = unsafe getenv(raw.pointer());
+  if (val === null) {
+    return null;
+  }
+  const len = unsafe strlen(val);
+  return stringFromPtr(val, len);
+}
+
+export function exit(code: number): void {
+  jolt_console_stopping();
+  const exitCode: i32 = code !== code ? 0 : (code as i32);
+  unsafe libcExit(exitCode);
+}

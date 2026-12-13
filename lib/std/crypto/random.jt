@@ -1,0 +1,33 @@
+import { Pointer } from "std/mem";
+import { ERR_EINTR, bytesFromPtr, errnoValue, free, getrandom, malloc } from "std/sys/libc";
+
+export function randomBytes(count: number): Bytes {
+  if (count !== count || count <= 0) {
+    return [];
+  }
+  const n = Math.floor(count) as usize;
+  if (n === 0) {
+    return [];
+  }
+  const buf = unsafe malloc(n);
+  if (buf === null) {
+    return [];
+  }
+  let filled: usize = 0;
+  while (filled < n) {
+    const got = unsafe getrandom(buf.add(filled), n - filled, 0);
+    if (got < 0) {
+      if (errnoValue() === ERR_EINTR) {
+        continue;
+      }
+      break;
+    }
+    if (got === 0) {
+      break;
+    }
+    filled += got as usize;
+  }
+  const out = bytesFromPtr(buf, filled);
+  unsafe free(buf);
+  return out;
+}

@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: Steps 0–7 are built and Jolt is fully self-hosted (`v0.7.0`). See
+Status: Steps 0–7 are built and Jolt is fully self-hosted (`v0.7.1`). See
 [where the work stands](#where-the-work-stands).
 
 The design is complete enough to start building steps 0 to 2. It has been
@@ -250,13 +250,16 @@ in containers, `isolate` crash containment with `CrashError`, `std/time` clocks
 (`nowMs`, `monotonicMs`), `std/json` (`parse<T>`, `stringify`, `parseValue`,
 `JsonValue`, `JsonError`), and `std/net` (`TcpListener`, `TcpStream`, `NetError`) are all implemented.
 
-Step 7, self-hosting, is built (`v0.7.0`). The entire compiler (`src/syntax/`,
-`src/fmt/`, `src/sema/`, `src/lsp/`, `src/codegen/`, `src/cli/`), the C-ABI
-runtime (`runtime/`, 280 exported symbols), and the standard library (`std/`)
-are written in pure Jolt (`.jt`) with `camelCase` functions/variables and
-`PascalCase` types. The Rust bootstrap workspace has been retired after
-verifying a byte-for-byte identical Stage 2 == Stage 3 fixed-point bootstrap
-for both `libjolt_runtime.a` and the `jolt` compiler binary, with all
+Step 7, self-hosting, is built (`v0.7.1`). The compiler (`compiler/`), the
+minimal language core (`lib/core/`, `libjolt_core.a`), and the full multi-file
+standard library (`lib/std/`: `math/`, `crypto/`, `regex/`, `json/`, `fs/`,
+`io/`, `net/`, `http/`, `process/`, `collections/`, `time/`, `os.jt`, `path.jt`,
+`random.jt`, `mem.jt`, `test.jt`) are written in pure Jolt (`.jt`) with
+`camelCase` functions/variables and `PascalCase` types. Standard library
+modules are loaded lazily on demand and own their own implementations directly
+(zero duplicate runtime shims). The Rust bootstrap workspace has been retired
+after verifying a byte-for-byte identical Stage 2 == Stage 3 fixed-point
+bootstrap for both `libjolt_core.a` and the `jolt` compiler binary, with all
 conformance, documentation, freestanding, showcase, HTTPS/TLS, C ABI, DWARF,
 package manager, formatter, and LSP tests passing under `JOLT_CHECK_MEMORY=1`.
 
