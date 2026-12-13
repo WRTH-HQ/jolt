@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.7.1
+
+The repository now separates the compiler (`compiler/`), the minimal language
+core (`lib/core/`, shrinking `libjolt_core.a` from 563 KB to 287 KB), and a
+self-contained multi-file standard library (`lib/std/`). All standard library
+implementations (`math/`, `crypto/`, `regex/`, `json/`, `fs/`, `io/`, `net/`
+including TLS, `process/`, `os`, `random`, `time/`, and `collections/`) now
+live directly in `lib/std/` with zero duplicate runtime shims, and `std/math`
+exports a full set of mathematical constants, trigonometry, floating-point,
+and integer helpers. Lazy on-demand `std/` loading in the compiler cuts full
+conformance suite run time more than in half (36s vs 76s) while maintaining a
+byte-for-byte identical self-hosted fixed point.
+
+refactor:
+- host full stdlib in lib/std/, shrink lib/core/, add lazy loading (c3bc705)
+
 ## v0.7.0
 
 Jolt is now fully self-hosted: the entire compiler (`src/`), native C-ABI
