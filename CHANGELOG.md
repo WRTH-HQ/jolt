@@ -3,6 +3,28 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.7.2
+
+Release builds now link `libjolt_core.bc` through LLVM bitcode LTO so unused
+core runtime code is stripped and hot helpers inline directly into user loops,
+shrinking full-runtime release binaries from ~118 KB down to 16 KB (matching C
+peak RSS across workloads). Typed JSON serialization and parsing now run
+zero-copy with schema-order key matching and zero-allocation formatting,
+template strings build in stack-allocated inline buffers, and the task
+scheduler adds per-worker work-stealing deques with a bounded task-frame
+freelist and zero idle CPU. Together these changes cut `json(10k)` by 2.9x,
+cut `strings(200k)` by 1.7x, and dispatch 4,000 spawned tasks in under 4 ms
+while passing all 612 conformance tests under `JOLT_CHECK_MEMORY=1`.
+
+perf:
+- zero-copy JSON reader, direct formatting, and schema-order key matching (591df8a)
+- pool inline text buffers, use memmem, and div-100 itoa (d320a4f)
+- link core bitcode for release LTO and stack-allocate text builders (a1a9c03)
+- add work-stealing task deques and bounded task-frame freelist (f742673)
+
+fix:
+- isolate pthread locks from copied task scheduler and I/O structs (960ff8a)
+
 ## v0.7.1
 
 The repository now separates the compiler (`compiler/`), the minimal language
