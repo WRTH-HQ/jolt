@@ -3,6 +3,24 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.7.5
+
+The work-stealing task scheduler in `lib/core/taskCore.jt` now uses lock-free
+Chase-Lev deques (two cache lines per worker to avoid false sharing between
+thief `top` and owner `bottom`, zero-CAS owner push/pop, single-CAS FIFO
+stealing, 4,096-slot local rings with global overflow spill, and atomic
+`RUN_QUEUED -> RUN_ENDED` cancellation that avoids O(N) ready-queue scans on
+completed tasks). The async I/O reactor in `lib/core/taskIo.jt` is upgraded
+from O(N) `poll()` to O(1) `epoll` on Linux (handling both packed 12-byte
+x86_64 and aligned 16-byte aarch64 `epoll_event` layouts) and `kqueue` on
+macOS, with automatic `poll()` fallback on other targets. Verified at ~918k
+tasks/sec on 8,000-task fanout, 48 concurrent TCP clients in 10 ms, 0.00 ms
+idle user CPU, and 12/12 passing test suites under `JOLT_CHECK_MEMORY=1`.
+
+perf:
+- replace spinlock deques with lock-free Chase-Lev work stealing (bb6c7e9)
+- upgrade async I/O reactor from poll to epoll and kqueue (8c4b72a)
+
 ## v0.7.4
 
 The compiler now loads `lib/std/` lazily from the sysroot on disk
