@@ -24,8 +24,7 @@ comment in a diff you review.
   this.
 - **A pointer** to the doc rule or issue the code implements:
   `// ownership #5`.
-- **`// SAFETY:`** above every `unsafe` block, and doc comments on public
-  items, as the [rust-guide](../rust-guide/SKILL.md) requires.
+- **`// SAFETY:`** above every `unsafe` block whose safety invariant is not obvious from the call itself.
 
 ## Where everything else goes
 

@@ -63,7 +63,7 @@ function stripPrefix(text: string, prefix: string): string {
   return text.replace(prefix, "");
 }
 
-function stripQuotes(raw: string): string {
+export function stripQuotes(raw: string): string {
   let s = raw;
   if (s.startsWith("\"")) {
     s = stripPrefix(s, "\"");

@@ -63,19 +63,13 @@ import {
   llvmSetLinkage,
   llvmStructType,
   llvmVoidType,
+  llvmIsInstruction,
 } from "./llvm.jt";
 import { CodegenEngine, CodegenState, Program } from "./state.jt";
 import { expectBool, stringConstant } from "./values.jt";
 import { outcomeObject } from "./objects.jt";
 
-@extern("C")
-declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
-
 const ARRAY_ELEMENTS_OFFSET: u64 = 48;
-
-function isInstructionValue(val: LlvmValue): boolean {
-  return !(unsafe LLVMIsAInstruction(val)).isNull();
-}
 
 function signedMinBits(intTy: Integer): u64 {
   switch (intTy) {
@@ -199,7 +193,7 @@ function pushToArray(
   llvmPositionAtEnd(g.builder, check);
   const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
   const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
-  if (isInstructionValue(count)) {
+  if (llvmIsInstruction(count)) {
     g.tagArrayHeader(count);
   }
   const unique = llvmBuildICmp(
@@ -211,12 +205,12 @@ function pushToArray(
   );
   const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
   const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
-  if (isInstructionValue(len)) {
+  if (llvmIsInstruction(len)) {
     g.tagArrayHeader(len);
   }
   const capPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 2, "cap_ptr");
   const cap = llvmBuildLoad2(g.builder, g.sizeType, capPtr, "cap");
-  if (isInstructionValue(cap)) {
+  if (llvmIsInstruction(cap)) {
     g.tagArrayHeader(cap);
   }
   const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");

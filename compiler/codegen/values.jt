@@ -123,6 +123,7 @@ import {
   llvmStructType,
   llvmTypeOf,
   llvmVoidType,
+  llvmIsInstruction,
 } from "./llvm.jt";
 import {
   Bug,
@@ -139,15 +140,8 @@ import {
 @extern("C")
 declare function LLVMIsConstant(val: LlvmValue): i32;
 
-@extern("C")
-declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
-
 function isConstValue(val: LlvmValue): boolean {
   return (unsafe LLVMIsConstant(val)) !== 0;
-}
-
-function isInstructionValue(val: LlvmValue): boolean {
-  return !(unsafe LLVMIsAInstruction(val)).isNull();
 }
 
 const ARRAY_ELEMENTS_OFFSET: u64 = 48;
@@ -1826,7 +1820,7 @@ function pushElement(
   llvmPositionAtEnd(g.builder, check);
   const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
   const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
-  if (isInstructionValue(count)) {
+  if (llvmIsInstruction(count)) {
     g.tagArrayHeader(count);
   }
   const unique = llvmBuildICmp(
@@ -1838,12 +1832,12 @@ function pushElement(
   );
   const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
   const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
-  if (isInstructionValue(len)) {
+  if (llvmIsInstruction(len)) {
     g.tagArrayHeader(len);
   }
   const capPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 2, "cap_ptr");
   const cap = llvmBuildLoad2(g.builder, g.sizeType, capPtr, "cap");
-  if (isInstructionValue(cap)) {
+  if (llvmIsInstruction(cap)) {
     g.tagArrayHeader(cap);
   }
   const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");
@@ -2947,7 +2941,7 @@ export function ownOnceMade(
   const flag = g.roomOf(flagTy);
   const entry = llvmGetFirstBasicBlock(g.currentFunction());
   const atStart = llvmCreateBuilder(g.context);
-  const afterRoom = isInstructionValue(flag)
+  const afterRoom = llvmIsInstruction(flag)
     ? llvmGetNextInstruction(flag)
     : Pointer.null<u8>();
   if (!afterRoom.isNull()) {
@@ -3022,7 +3016,7 @@ export function replacePacked(
     return;
   }
   const old = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "old");
-  if (isInstructionValue(old)) {
+  if (llvmIsInstruction(old)) {
     llvmSetAlignment(old, 1);
   }
   const store = llvmBuildStore(g.builder, val, place);

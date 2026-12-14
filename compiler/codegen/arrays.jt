@@ -82,6 +82,7 @@ import {
   llvmStructType,
   llvmTypeOf,
   llvmVoidType,
+  llvmIsInstruction,
 } from "./llvm.jt";
 import {
   Bug,
@@ -101,9 +102,6 @@ import {
   stringConstant,
 } from "./values.jt";
 import { objectPlace } from "./objects.jt";
-
-@extern("C")
-declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
 
 @extern("C")
 declare function LLVMIsNull(val: LlvmValue): i32;
@@ -126,10 +124,6 @@ type PickedClosure = {
   held: LlvmValue;
   callable: u32;
 };
-
-function isInstructionValue(val: LlvmValue): boolean {
-  return !(unsafe LLVMIsAInstruction(val)).isNull();
-}
 
 function isConstZero(val: LlvmValue): boolean {
   const kind = llvmGetTypeKind(llvmTypeOf(val));
@@ -217,7 +211,7 @@ export function arrayLengthVal(
   const headerTy = arrayHeaderType(g);
   const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
   const lenVal = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
-  if (isInstructionValue(lenVal)) {
+  if (llvmIsInstruction(lenVal)) {
     g.tagArrayHeader(lenVal);
   }
   llvmBuildBr(g.builder, done);
@@ -445,7 +439,7 @@ export function push(
   llvmPositionAtEnd(g.builder, check);
   const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
   const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
-  if (isInstructionValue(count)) {
+  if (llvmIsInstruction(count)) {
     g.tagArrayHeader(count);
   }
   const unique = llvmBuildICmp(
@@ -457,12 +451,12 @@ export function push(
   );
   const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
   const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
-  if (isInstructionValue(len)) {
+  if (llvmIsInstruction(len)) {
     g.tagArrayHeader(len);
   }
   const capPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 2, "cap_ptr");
   const cap = llvmBuildLoad2(g.builder, g.sizeType, capPtr, "cap");
-  if (isInstructionValue(cap)) {
+  if (llvmIsInstruction(cap)) {
     g.tagArrayHeader(cap);
   }
   const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");

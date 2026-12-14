@@ -84,6 +84,7 @@ import {
   llvmStructType,
   llvmTypeOf,
   llvmVoidType,
+  llvmIsInstruction,
 } from "./llvm.jt";
 import {
   Bug,
@@ -99,9 +100,6 @@ import {
   lentBorrowed,
   lentTemporary,
 } from "./state.jt";
-
-@extern("C")
-declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
 
 const CLONE_SLOT: u64 = 0;
 const SHOW_SLOT: u64 = 1;
@@ -161,10 +159,6 @@ function tempNone(): Temporary {
 
 function tempSome(place: LlvmValue, ty: Ty): Temporary {
   return { present: true, place, ty };
-}
-
-function isInstructionValue(val: LlvmValue): boolean {
-  return !(unsafe LLVMIsAInstruction(val)).isNull();
 }
 
 function vtableKey(concrete: u32, iface: u32): u64 {
@@ -339,7 +333,7 @@ function pushToArray(
   llvmPositionAtEnd(g.builder, check);
   const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
   const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
-  if (isInstructionValue(count)) {
+  if (llvmIsInstruction(count)) {
     g.tagArrayHeader(count);
   }
   const unique = llvmBuildICmp(
@@ -351,12 +345,12 @@ function pushToArray(
   );
   const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
   const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
-  if (isInstructionValue(len)) {
+  if (llvmIsInstruction(len)) {
     g.tagArrayHeader(len);
   }
   const capPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 2, "cap_ptr");
   const cap = llvmBuildLoad2(g.builder, g.sizeType, capPtr, "cap");
-  if (isInstructionValue(cap)) {
+  if (llvmIsInstruction(cap)) {
     g.tagArrayHeader(cap);
   }
   const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");
@@ -1257,7 +1251,7 @@ export function member(
   if (
     objTy.kind === TypeKind.Object &&
     prog.types.objects.layout(objTy.id).packed &&
-    isInstructionValue(held)
+    llvmIsInstruction(held)
   ) {
     llvmSetAlignment(held, 1);
   }

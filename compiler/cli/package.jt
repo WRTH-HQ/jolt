@@ -201,7 +201,7 @@ function parseLockfile(lockPath: string): Result<Map<string, LockedPackage>, str
   return Ok(out);
 }
 
-function removeDirTree(path: string): void {
+export function removeDirTree(path: string): void {
   const entries = readDir(path);
   if (entries.ok) {
     for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {

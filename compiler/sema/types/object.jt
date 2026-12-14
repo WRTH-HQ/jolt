@@ -1926,8 +1926,6 @@ export function tupleIndex(
   return whole;
 }
 
-// ---- class.rs ----
-
 function firstValues(mut c: TypeState, tree: Tree, item: ItemNode, object: u32): void {
   const givenFields = c.classes.given(object);
   const given: SymbolId[] = [];
@@ -3027,8 +3025,6 @@ export function hasPrivateOutside(
   }
   return false;
 }
-
-// ---- interface.rs ----
 
 export function interfaceType(
   mut c: TypeState,

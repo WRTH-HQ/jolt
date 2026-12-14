@@ -1,10 +1,10 @@
 import { sha256, sha256Bytes, toHex } from "std/crypto";
 import { createDir, exists, readBytes, readText, removeFile, writeBytes, writeText } from "std/fs";
-import { TextEncoder } from "std/io";
-import { Atomic, Pointer, alloc, free } from "std/mem";
+import { Atomic, Pointer, free } from "std/mem";
 import { env } from "std/os";
 import { join } from "std/path";
 import { pid } from "std/process";
+import { toCString } from "./llvm.jt";
 
 @extern("C")
 declare function rename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
@@ -16,21 +16,6 @@ export type CachedBuild = {
   objectPaths: string[];
   inlinedCore: boolean;
 };
-
-function toCString(s: string): Pointer<u8> {
-  const bytes = TextEncoder.encode(s);
-  const len = bytes.length as usize;
-  const buf = unsafe alloc<u8>(len + 1);
-  for (let i: usize = 0; i < len; i += 1) {
-    unsafe {
-      buf[i] = bytes[i];
-    }
-  }
-  unsafe {
-    buf[len] = 0;
-  }
-  return buf;
-}
 
 function atomicRename(from: string, to: string): boolean {
   const fromC = toCString(from);

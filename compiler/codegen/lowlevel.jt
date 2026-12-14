@@ -89,6 +89,7 @@ import {
   llvmStructType,
   llvmTypeOf,
   llvmVoidType,
+  llvmIsInstruction,
 } from "./llvm.jt";
 import {
   Bug,
@@ -102,14 +103,7 @@ import { isCount } from "./values.jt";
 import { objectPlace } from "./objects.jt";
 
 @extern("C")
-declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
-
-@extern("C")
 declare function LLVMVectorType(elementType: LlvmType, elementCount: u32): LlvmType;
-
-function isInstructionValue(val: LlvmValue): boolean {
-  return !(unsafe LLVMIsAInstruction(val)).isNull();
-}
 
 function llvmVectorType(elementType: LlvmType, elementCount: u32): LlvmType {
   return unsafe LLVMVectorType(elementType, elementCount);
@@ -176,7 +170,7 @@ export function atomicMethod(
   let result = callNone();
   if (method === "load") {
     const loaded = llvmBuildLoad2(g.builder, storage, obj.place, "atomic_load");
-    if (isInstructionValue(loaded)) {
+    if (llvmIsInstruction(loaded)) {
       llvmSetAlignment(loaded, align);
       llvmSetOrdering(loaded, order);
     }
@@ -742,7 +736,7 @@ export function volatileCall(
       base,
       "volatile_read",
     );
-    if (isInstructionValue(val)) {
+    if (llvmIsInstruction(val)) {
       llvmSetVolatile(val, true);
     }
     eng.retain(g, prog, val, inner);

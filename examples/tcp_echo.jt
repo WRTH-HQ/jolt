@@ -5,7 +5,9 @@
 
 import { NetError, TcpListener, TcpStream } from "std/net";
 
-async function serveOne(listener: TcpListener): Promise<Result<string, NetError>> {
+async function serveOne(listener: TcpListener): Promise<
+  Result<string, NetError>,
+> {
   const conn = try await listener.accept();
   const message = try await conn.read(1024);
   try await conn.write("echo: " + message);

@@ -83,8 +83,6 @@ import {
   takerPlace,
 } from "./state.jt";
 
-// ---- narrowing.rs ----
-
 type Through = {
   written: Path;
   source: Path;
@@ -1654,8 +1652,6 @@ function changesInFunction(
   }
 }
 
-// ---- pattern.rs ----
-
 export function destructuredDeclaration(
   mut c: TypeState,
   tree: Tree,
@@ -2177,8 +2173,6 @@ function bindPatternError(mut c: TypeState, tree: Tree, names: Names, pattern: P
   }
 }
 
-// ---- failure.rs ----
-
 export function resultType(
   mut c: TypeState,
   tree: Tree,
@@ -2624,8 +2618,6 @@ export function unusedResult(mut c: TypeState, tree: Tree, id: ExprId, ty: Ty): 
   );
   c.diagnostics.push(d);
 }
-
-// ---- result.rs ----
 
 // ownership #3
 export function noteReturned(

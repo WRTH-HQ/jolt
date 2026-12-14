@@ -181,8 +181,6 @@ function stringSetIn(c: TypeState, ty: Ty): u32? {
   return null;
 }
 
-// ---- enums.rs ----
-
 const UNBUILT_ENUM_VALUE = "a member of an `enum` with a value that is not a number or a string";
 const INTEGER_TYPES = "the integer types are `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u64` and `usize`";
 
@@ -665,8 +663,6 @@ export function enumAsValue(mut c: TypeState, side: Side): Side {
   c.conversions.set(side.expr, usedAs.clone());
   return { expr: side.expr, ty: usedAs };
 }
-
-// ---- optional.rs ----
 
 export function optionalType(
   mut c: TypeState,
@@ -1424,8 +1420,6 @@ export function optionalMethodCall(
   return declared;
 }
 
-// ---- string.rs ----
-
 type FormatHit = {
   span: Span;
   label: string;
@@ -1918,8 +1912,6 @@ export function joinedIntoOtherType(mut c: TypeState, tree: Tree, target: Side):
   ));
 }
 
-// ---- string_set.rs ----
-
 export function stringLiteralType(mut c: TypeState, tree: Tree, span: Span, literal: SymbolId): Ty {
   const dec = decodeStringLiteral(tree.text(literal));
   if (dec.ok) {
@@ -2217,8 +2209,6 @@ export function withStringsThatFit(
   }
   diagnostic.setHelp(`${among}only the literal ${listed} fits, or a value that already has this type`);
 }
-
-// ---- union.rs ----
 
 enum ToldKind {
   String,

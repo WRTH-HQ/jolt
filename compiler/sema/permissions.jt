@@ -1,5 +1,5 @@
 import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
-import { PackageInfo } from "../syntax/modules.jt";
+import { PackageInfo, stripQuotes } from "../syntax/modules.jt";
 import { Permission, grantsPermission, permissionDescription, permissionName } from "../syntax/project.jt";
 import { Span } from "../syntax/source.jt";
 import { ExprId, ExprKind, ItemKind, NO_ID, StmtId, StmtKind, Tree, UnaryOp } from "../syntax/tree.jt";
@@ -49,19 +49,6 @@ function deny(
   );
   d.setHelp(`add \`"allow": ["${perm}"]\` to \`${pkg.name}\` in \`jolt.json\` if you trust it with ${desc}`);
   return d;
-}
-
-function stripQuotes(s: string): string {
-  let out = s;
-  if (out.startsWith("\"") || out.startsWith("'")) {
-    const a = out.next(out.start);
-    out = out.slice(a, out.end);
-  }
-  if (out.endsWith("\"") || out.endsWith("'")) {
-    const b = out.prev(out.end);
-    out = out.slice(out.start, b);
-  }
-  return out;
 }
 
 function checkPackageSpan(

@@ -43,8 +43,6 @@ import {
   takerPlace,
 } from "./state.jt";
 
-// ---- promise.rs ----
-
 export function promiseOf(mut c: TypeState, awaited: Ty): Ty {
   const r = c.resolve(awaited);
   if (r.kind === TypeKind.Error) { return tyError(); }
@@ -932,8 +930,6 @@ export function isolated(
   return ty;
 }
 
-// ---- channel.rs ----
-
 export function isChannel(c: TypeState, id: ExprId): boolean {
   const t = c.exprs.get(id);
   return t !== null && c.resolve(t).kind === TypeKind.Channel;
@@ -1154,8 +1150,6 @@ export function forAwait(
   }
   return true;
 }
-
-// ---- shared.rs ----
 
 export function isShared(c: TypeState, id: ExprId): boolean {
   const t = c.exprs.get(id);
@@ -1394,8 +1388,6 @@ export function sharedResultsOwned(mut c: TypeState, tree: Tree): void {
     c.diagnostics.push(d);
   }
 }
-
-// ---- task_group.rs ----
 
 export function isTaskGroup(c: TypeState, id: ExprId): boolean {
   const t = c.exprs.get(id);

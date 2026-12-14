@@ -60,8 +60,6 @@ import {
   takerPlace,
 } from "./state.jt";
 
-// ---- number.rs ----
-
 export function numberLiteral(mut c: TypeState, id: ExprId, text: string): Ty {
   const whole = parseWholeLiteral(text);
   if (whole === null) {
@@ -444,8 +442,6 @@ export function divCall(
   return tyError();
 }
 
-// ---- bits.rs ----
-
 function notSized(mut c: TypeState, tree: Tree, op: string, id: ExprId, ty: Ty): void {
   const desc = c.described(tree, ty);
   const d = new Diagnostic(
@@ -562,8 +558,6 @@ export function checkBitOperands(mut c: TypeState, tree: Tree, first: usize): vo
     }
   }
 }
-
-// ---- conversion.rs ----
 
 export function conversionCalled(
   mut c: TypeState,
@@ -717,8 +711,6 @@ export function textMethodCall(
   return tyError();
 }
 
-// ---- math.rs ----
-
 export function mathCalled(
   mut c: TypeState,
   tree: Tree,
@@ -827,8 +819,6 @@ export function integerMathCalled(
   if (builtin === Builtin.Safe) { return c.optional(ty); }
   return ty;
 }
-
-// ---- cleanup.rs ----
 
 export function cleanupWritten(
   mut c: TypeState,
@@ -992,8 +982,6 @@ export function cleanupLimits(mut c: TypeState, tree: Tree, names: Names, eng: T
     }
   }
 }
-
-// ---- constant.rs ----
 
 export function moduleConstants(
   mut c: TypeState,

@@ -3,8 +3,6 @@ import {
   isDir,
   readDir,
   readText,
-  removeDir,
-  removeFile,
   writeText,
 } from "std/fs";
 import { TextEncoder } from "std/io";
@@ -26,7 +24,7 @@ import { runLsp } from "../lsp/server.jt";
 import { isTestFile } from "../sema/pipeline.jt";
 import { RuntimeMode, findProject } from "../syntax/project.jt";
 import { SourceFile, createSourceFile } from "../syntax/source.jt";
-import { addCommand, initCommand, installCommand, removeCommand } from "./package.jt";
+import { addCommand, initCommand, installCommand, removeCommand, removeDirTree } from "./package.jt";
 
 @extern("C") declare function fork(): i32;
 @extern("C") declare function execv(path: Pointer<u8>, argv: Pointer<Pointer<u8>>): i32;
@@ -122,21 +120,6 @@ function tempDir(): string {
     return fromEnv;
   }
   return "/tmp";
-}
-
-function removeDirRecursive(path: string): void {
-  const entries = readDir(path);
-  if (entries.ok) {
-    for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
-      const child = join(path, entries.value[i]);
-      if (isDir(child)) {
-        removeDirRecursive(child);
-      } else {
-        removeFile(child) catch {};
-      }
-    }
-  }
-  removeDir(path) catch {};
 }
 
 function cloneStrings(list: string[]): string[] {
@@ -308,7 +291,7 @@ function runProgram(path: string, arguments: string[], options: BuildOptions): i
   if (builtCode === 0) {
     exitCode = execInherited(programPath, arguments);
   }
-  removeDirRecursive(dir);
+  removeDirTree(dir);
   return exitCode;
 }
 

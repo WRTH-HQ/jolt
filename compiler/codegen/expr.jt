@@ -101,6 +101,7 @@ import {
   llvmSetUnnamedAddress,
   llvmStructGetTypeAtIndex,
   llvmTypeOf,
+  llvmIsInstruction,
 } from "./llvm.jt";
 import {
   CallValueResult,
@@ -266,9 +267,6 @@ import {
   waitedTogether,
 } from "./tasks.jt";
 
-@extern("C")
-declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
-
 const LLVM_VOID_TYPE_KIND: u32 = 0;
 
 export type CalledWith = {
@@ -350,10 +348,6 @@ function catchKindFromU8(v: u8): CatchKind {
     return CatchKind.Block;
   }
   return CatchKind.Arrow;
-}
-
-function isInstruction(val: LlvmValue): boolean {
-  return !(unsafe LLVMIsAInstruction(val)).isNull();
 }
 
 export function expr(
@@ -1262,7 +1256,7 @@ export function assign(
     newVal = eng.value(g, prog, valueId);
   } else {
     const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, declared.clone()), tp.place, "old");
-    if (packedTarget && isInstruction(held)) {
+    if (packedTarget && llvmIsInstruction(held)) {
       llvmSetAlignment(held, 1);
     }
     const oldVal = narrowed(g, prog, eng, held, declared.clone(), ty.clone());

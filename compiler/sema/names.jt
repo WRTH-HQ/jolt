@@ -1,5 +1,5 @@
 import { Diagnostic, Edit, ErrorName } from "../syntax/diagnostic.jt";
-import { ENTRY_MODULE, resolveModuleName } from "../syntax/modules.jt";
+import { ENTRY_MODULE, resolveModuleName, stripQuotes } from "../syntax/modules.jt";
 import { Span, makeSpan } from "../syntax/source.jt";
 import {
   Argument,
@@ -384,19 +384,6 @@ function pairKey(a: u32, b: u32): u64 {
 
 function exportKey(module: string, sym: SymbolId): string {
   return `${module}\0${sym}`;
-}
-
-function stripQuotes(s: string): string {
-  let out = s;
-  if (out.startsWith("\"") || out.startsWith("'")) {
-    const a = out.next(out.start);
-    out = out.slice(a, out.end);
-  }
-  if (out.endsWith("\"") || out.endsWith("'")) {
-    const b = out.prev(out.end);
-    out = out.slice(out.start, b);
-  }
-  return out;
 }
 
 export class Names {
