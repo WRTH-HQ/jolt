@@ -632,11 +632,10 @@ export function jsonParse(
 
   const readerNew = jsonFn(
     g,
-    "jolt_json_reader_new",
+    "jolt_json_reader_new_borrowed",
     llvmFunctionType(sizeTy, [ptrTy, sizeTy], false),
   );
   const reader = g.call(readerNew, [parts.bytes, parts.length], "reader");
-  eng.release(g, prog, raw, tyString());
 
   const targetLlvm = g.llvmType(prog.types, target.clone());
   const outPlace = g.room(prog.types, target.clone());
@@ -715,6 +714,7 @@ export function jsonParse(
   llvmPositionAtEnd(g.builder, doneBb);
   const phi = llvmBuildPhi(g.builder, g.llvmType(prog.types, resultTy), "parsed_result");
   llvmAddIncoming(phi, [okRes, errRes], [okEnd, errEnd]);
+  eng.release(g, prog, raw, tyString());
   return phi;
 }
 
@@ -1398,7 +1398,71 @@ function readJsonBody(
       const checkReqBb = llvmAppendBasicBlock(g.context, current, "obj.check_req");
       const cleanupBb = llvmAppendBasicBlock(g.context, current, "obj.cleanup");
       const failBb = llvmAppendBasicBlock(g.context, current, "obj.fail");
-      llvmBuildCondBr(g.builder, ok, loopBb, failBb);
+      if (fields.length > 0) {
+        const fastBb = llvmAppendBasicBlock(g.context, current, "obj.fast");
+        llvmBuildCondBr(g.builder, ok, fastBb, failBb);
+
+        llvmPositionAtEnd(g.builder, fastBb);
+        const matchKeyFn = jsonFn(
+          g,
+          "jolt_json_match_key",
+          llvmFunctionType(byteTy, [sizeTy, byteTy, ptrTy, sizeTy], false),
+        );
+        const endObjFn = jsonFn(
+          g,
+          "jolt_json_end_object",
+          llvmFunctionType(byteTy, [sizeTy], false),
+        );
+        for (let index: usize = 0; index < (fields.length as usize); index += 1) {
+          const fieldName = prog.tree.text(fields[index].name);
+          const keyConst = stringConstant(g, fieldName);
+          const keyParts = eng.stringParts(g, prog, keyConst);
+          const firstArg = llvmConstInt(byteTy, index === 0 ? 1 : 0, false);
+          const matched = g.call(
+            matchKeyFn,
+            [reader, firstArg, keyParts.bytes, keyParts.length],
+            "kmatch",
+          );
+          const isMatch = llvmBuildICmp(
+            g.builder,
+            IntPredicate.Ne,
+            matched,
+            llvmConstNull(byteTy),
+            "is_kmatch",
+          );
+          const fastReadBb = llvmAppendBasicBlock(g.context, current, "obj.fast_read");
+          const fastNextBb = llvmAppendBasicBlock(g.context, current, "obj.fast_next");
+          llvmBuildCondBr(g.builder, isMatch, fastReadBb, loopBb);
+
+          llvmPositionAtEnd(g.builder, fastReadBb);
+          const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, index as u32, "fptr");
+          const fOk = emitJsonRead(g, prog, eng, reader, fields[index].ty.clone(), fptr);
+          llvmBuildCondBr(g.builder, fOk, fastNextBb, cleanupBb);
+
+          llvmPositionAtEnd(g.builder, fastNextBb);
+          llvmBuildStore(g.builder, llvmConstAllOnes(boolTy), seenPlaces[index]);
+          if (index === 0) {
+            llvmBuildStore(g.builder, llvmConstNull(byteTy), firstPlace);
+          }
+        }
+        const closed = g.call(endObjFn, [reader], "fast_end");
+        const isClosed = llvmBuildICmp(
+          g.builder,
+          IntPredicate.Ne,
+          closed,
+          llvmConstNull(byteTy),
+          "is_fast_end",
+        );
+        const fastDoneBb = llvmAppendBasicBlock(g.context, current, "obj.fast_done");
+        llvmBuildCondBr(g.builder, isClosed, fastDoneBb, loopBb);
+
+        llvmPositionAtEnd(g.builder, fastDoneBb);
+        const loadedFast = llvmBuildLoad2(g.builder, structTy, objPlace, "obj_fast");
+        llvmBuildStore(g.builder, loadedFast, out);
+        llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+      } else {
+        llvmBuildCondBr(g.builder, ok, loopBb, failBb);
+      }
 
       llvmPositionAtEnd(g.builder, loopBb);
       const first = llvmBuildLoad2(g.builder, byteTy, firstPlace, "first");
