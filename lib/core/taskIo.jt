@@ -57,9 +57,11 @@ type PollFd = {
   revents: i16;
 };
 
+const BLOCKING_SYNC_SIZE: usize = 40;
+const REACTOR_SYNC_SIZE: usize = 88;
+
 @layout("C")
 type BlockingSlot = {
-  mutex: Array<u8, 40>;
   task: Pointer<u8>;
   ioCounted: u8;
   refs: u8;
@@ -96,8 +98,6 @@ type PendingIo = {
 
 @layout("C")
 type ReactorState = {
-  mutex: Array<u8, 40>;
-  cond: Array<u8, 48>;
   pending: Pointer<PendingIo>;
   pendingLen: usize;
   pendingCap: usize;
@@ -211,13 +211,21 @@ export function newDoneTaskString(value: JoltString): Pointer<u8> {
   return task;
 }
 
+function reactorMutex(r: Pointer<ReactorState>): Pointer<u8> {
+  return unsafe r.cast<u8>().sub(REACTOR_SYNC_SIZE);
+}
+
+function reactorCond(r: Pointer<ReactorState>): Pointer<u8> {
+  return unsafe r.cast<u8>().sub(REACTOR_SYNC_SIZE - 40);
+}
+
 function getReactor(): Pointer<ReactorState> {
   if (REACTOR_STATE.load() === 2) {
     return unsafe Pointer.fromAddress<ReactorState>(REACTOR_PTR.load());
   }
   if (REACTOR_STATE.compareExchange(0, 1)) {
-    const raw = rawAllocZeroed(sizeOf<ReactorState>());
-    const r = unsafe raw.cast<ReactorState>();
+    const raw = rawAllocZeroed(REACTOR_SYNC_SIZE + sizeOf<ReactorState>());
+    const r = unsafe raw.add(REACTOR_SYNC_SIZE).cast<ReactorState>();
     let fds: Array<i32, 2> = [-1, -1];
     const rc = unsafe pipe(Pointer.of(fds[0]));
     if (rc !== 0) {
@@ -232,14 +240,14 @@ function getReactor(): Pointer<ReactorState> {
       rv.wakeWrite = fds[1];
       r.write(rv);
     }
-    REACTOR_PTR.store(raw.address());
+    REACTOR_PTR.store(r.address());
     REACTOR_STATE.store(2);
     let tid: usize = 0;
     const _trc = unsafe pthread_create(
       Pointer.of(tid),
       Pointer.null<u8>(),
       Pointer.fnOf(reactorThreadMain),
-      raw,
+      r.cast<u8>(),
     );
     const _d = unsafe pthread_detach(tid);
     return r;
@@ -249,19 +257,19 @@ function getReactor(): Pointer<ReactorState> {
 }
 
 function reactorLock(r: Pointer<ReactorState>): void {
-  const _rc = unsafe pthread_mutex_lock(r.cast<u8>());
+  const _rc = unsafe pthread_mutex_lock(reactorMutex(r));
 }
 
 function reactorUnlock(r: Pointer<ReactorState>): void {
-  const _rc = unsafe pthread_mutex_unlock(r.cast<u8>());
+  const _rc = unsafe pthread_mutex_unlock(reactorMutex(r));
 }
 
 function reactorWait(r: Pointer<ReactorState>): void {
-  const _rc = unsafe pthread_cond_wait(r.cast<u8>().add(40), r.cast<u8>());
+  const _rc = unsafe pthread_cond_wait(reactorCond(r), reactorMutex(r));
 }
 
 function reactorBroadcast(r: Pointer<ReactorState>): void {
-  const _rc = unsafe pthread_cond_broadcast(r.cast<u8>().add(40));
+  const _rc = unsafe pthread_cond_broadcast(reactorCond(r));
 }
 
 function wakeReactor(r: Pointer<ReactorState>): void {
@@ -525,8 +533,13 @@ export function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Pointer
   );
 }
 
+function slotMutex(slot: Pointer<BlockingSlot>): Pointer<u8> {
+  return unsafe slot.cast<u8>().sub(BLOCKING_SYNC_SIZE);
+}
+
 function blockingSlotDropRef(slot: Pointer<BlockingSlot>): void {
-  const _l = unsafe pthread_mutex_lock(slot.cast<u8>());
+  const mtx = slotMutex(slot);
+  const _l = unsafe pthread_mutex_lock(mtx);
   let destroy = false;
   unsafe {
     let sv = slot.read();
@@ -534,16 +547,17 @@ function blockingSlotDropRef(slot: Pointer<BlockingSlot>): void {
     destroy = sv.refs === 0;
     slot.write(sv);
   }
-  const _u = unsafe pthread_mutex_unlock(slot.cast<u8>());
+  const _u = unsafe pthread_mutex_unlock(mtx);
   if (destroy) {
-    const _d = unsafe pthread_mutex_destroy(slot.cast<u8>());
-    unsafe free(slot.cast<u8>());
+    const _d = unsafe pthread_mutex_destroy(mtx);
+    unsafe free(mtx);
   }
 }
 
 @extern("C")
 export function blockingWorkerMain(arg: Pointer<u8>): Pointer<u8> {
   const slot = unsafe arg.cast<BlockingSlot>();
+  const mtx = slotMutex(slot);
   const sv0 = unsafe slot.read();
   const valSize = sv0.valueSize;
   const runFn = sv0.runFn;
@@ -552,7 +566,7 @@ export function blockingWorkerMain(arg: Pointer<u8>): Pointer<u8> {
   const tmpBuf = rawAllocZeroed(valSize === 0 ? 1 : valSize);
   unsafe runFn.call<void>(ctx, tmpBuf);
 
-  const _l = unsafe pthread_mutex_lock(slot.cast<u8>());
+  const _l = unsafe pthread_mutex_lock(mtx);
   let task = Pointer.null<u8>();
   let decPending = false;
   unsafe {
@@ -575,9 +589,9 @@ export function blockingWorkerMain(arg: Pointer<u8>): Pointer<u8> {
     }
     finishedInLocked(task);
     schedulerUnlock();
-    const _u = unsafe pthread_mutex_unlock(slot.cast<u8>());
+    const _u = unsafe pthread_mutex_unlock(mtx);
   } else {
-    const _u = unsafe pthread_mutex_unlock(slot.cast<u8>());
+    const _u = unsafe pthread_mutex_unlock(mtx);
     if (decPending) {
       schedulerLock();
       schedIoPendingDecLocked();
@@ -596,8 +610,8 @@ export function submitBlocking(
   runFn: Pointer<u8>,
   ctx: Pointer<u8>,
 ): Pointer<u8> {
-  const raw = rawAllocZeroed(sizeOf<BlockingSlot>());
-  const slot = unsafe raw.cast<BlockingSlot>();
+  const raw = rawAllocZeroed(BLOCKING_SYNC_SIZE + sizeOf<BlockingSlot>());
+  const slot = unsafe raw.add(BLOCKING_SYNC_SIZE).cast<BlockingSlot>();
   const _m = unsafe pthread_mutex_init(raw, Pointer.null<u8>());
   const task = allocIoTask(valueSize, dropValueFn, IO_KIND_BLOCKING, slot);
   unsafe {
@@ -619,7 +633,7 @@ export function submitBlocking(
     Pointer.of(tid),
     Pointer.null<u8>(),
     Pointer.fnOf(blockingWorkerMain),
-    raw,
+    slot.cast<u8>(),
   );
   const _d = unsafe pthread_detach(tid);
   return task;
@@ -680,7 +694,8 @@ export function ioReleaseTask(task: Pointer<u8>): void {
     }
   } else {
     const slot = meta.slot;
-    const _l = unsafe pthread_mutex_lock(slot.cast<u8>());
+    const mtx = slotMutex(slot);
+    const _l = unsafe pthread_mutex_lock(mtx);
     let cancelled = false;
     let decPending = false;
     unsafe {
@@ -695,7 +710,7 @@ export function ioReleaseTask(task: Pointer<u8>): void {
         slot.write(sv);
       }
     }
-    const _u = unsafe pthread_mutex_unlock(slot.cast<u8>());
+    const _u = unsafe pthread_mutex_unlock(mtx);
     schedulerLock();
     if (decPending) {
       schedIoPendingDecLocked();

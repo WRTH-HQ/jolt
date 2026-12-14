@@ -11,6 +11,7 @@ import {
   memmove,
   pthread_cond_broadcast,
   pthread_cond_init,
+  pthread_cond_signal,
   pthread_cond_timedwait,
   pthread_cond_wait,
   pthread_condattr_destroy,
@@ -52,6 +53,11 @@ export const KIND_CRASHED: u8 = 7;
 export const KIND_IO: u8 = 8;
 export const KIND_ABORT: u8 = 9;
 
+const SCHED_MUTEX_OFF: usize = 0;
+const SCHED_WORK_COND_OFF: usize = 40;
+const SCHED_STOP_COND_OFF: usize = 88;
+const SCHED_SYNC_SIZE: usize = 136;
+
 @layout("C")
 export type TaskHeader = {
   state: u8;
@@ -78,8 +84,6 @@ type IsolatedEntry = {
 
 @layout("C")
 type Scheduler = {
-  mutex: Array<u8, 40>;
-  cond: Array<u8, 48>;
   startNs: u64;
   resumeFn: Pointer<u8>;
   destroyFn: Pointer<u8>;
@@ -95,6 +99,8 @@ type Scheduler = {
   isolatedCap: usize;
   busy: usize;
   ioPending: usize;
+  workWaiters: usize;
+  stopWaiters: usize;
 };
 
 const SCHED_STATE: Atomic<u32> = new Atomic<u32>(0);
@@ -116,19 +122,21 @@ export function realtimeNs(): u64 {
   return (ts.sec as u64) * 1_000_000_000 + (ts.nsec as u64);
 }
 
-function getSched(): Pointer<Scheduler> {
+// Keep pthread mutex and condvars in a prefix before Scheduler so struct read/write updates never copy live lock state.
+function getSchedBase(): Pointer<u8> {
   if (SCHED_STATE.load() === 2) {
-    return unsafe Pointer.fromAddress<Scheduler>(SCHED_PTR.load());
+    return unsafe Pointer.fromAddress<u8>(SCHED_PTR.load());
   }
   if (SCHED_STATE.compareExchange(0, 1)) {
-    const raw = rawAllocZeroed(sizeOf<Scheduler>());
-    const s = unsafe raw.cast<Scheduler>();
+    const raw = rawAllocZeroed(SCHED_SYNC_SIZE + sizeOf<Scheduler>());
+    const s = unsafe raw.add(SCHED_SYNC_SIZE).cast<Scheduler>();
     unsafe {
-      const _m = pthread_mutex_init(raw, Pointer.null<u8>());
+      const _m = pthread_mutex_init(raw.add(SCHED_MUTEX_OFF), Pointer.null<u8>());
       let cattr: Array<u8, 8> = Array.fill(0);
       const _ca1 = pthread_condattr_init(Pointer.of(cattr[0]));
       const _ca2 = pthread_condattr_setclock(Pointer.of(cattr[0]), CLOCK_MONOTONIC);
-      const _c = pthread_cond_init(raw.add(40), Pointer.of(cattr[0]));
+      const _c1 = pthread_cond_init(raw.add(SCHED_WORK_COND_OFF), Pointer.of(cattr[0]));
+      const _c2 = pthread_cond_init(raw.add(SCHED_STOP_COND_OFF), Pointer.of(cattr[0]));
       const _ca3 = pthread_condattr_destroy(Pointer.of(cattr[0]));
       let val = s.read();
       val.startNs = monotonicNs();
@@ -136,10 +144,14 @@ function getSched(): Pointer<Scheduler> {
     }
     SCHED_PTR.store(raw.address());
     SCHED_STATE.store(2);
-    return s;
+    return raw;
   }
   while (SCHED_STATE.load() !== 2) {}
-  return unsafe Pointer.fromAddress<Scheduler>(SCHED_PTR.load());
+  return unsafe Pointer.fromAddress<u8>(SCHED_PTR.load());
+}
+
+function getSched(): Pointer<Scheduler> {
+  return unsafe getSchedBase().add(SCHED_SYNC_SIZE).cast<Scheduler>();
 }
 
 export function elapsedNs(): u64 {
@@ -153,37 +165,78 @@ export function elapsedNs(): u64 {
 }
 
 export function schedulerLock(): void {
-  const s = getSched();
-  const _rc = unsafe pthread_mutex_lock(s.cast<u8>());
+  const base = getSchedBase();
+  const _rc = unsafe pthread_mutex_lock(base.add(SCHED_MUTEX_OFF));
 }
 
 export function schedulerUnlock(): void {
-  const s = getSched();
-  const _rc = unsafe pthread_mutex_unlock(s.cast<u8>());
+  const base = getSchedBase();
+  const _rc = unsafe pthread_mutex_unlock(base.add(SCHED_MUTEX_OFF));
+}
+
+export function schedulerNotifyOne(): void {
+  const base = getSchedBase();
+  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
+  if ((unsafe s.read()).workWaiters > 0) {
+    const _rc = unsafe pthread_cond_signal(base.add(SCHED_WORK_COND_OFF));
+  }
 }
 
 export function schedulerNotifyAll(): void {
-  const s = getSched();
-  const _rc = unsafe pthread_cond_broadcast(s.cast<u8>().add(40));
+  const base = getSchedBase();
+  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
+  if ((unsafe s.read()).workWaiters > 0) {
+    const _rc = unsafe pthread_cond_broadcast(base.add(SCHED_WORK_COND_OFF));
+  }
+}
+
+export function schedulerNotifyStop(): void {
+  const base = getSchedBase();
+  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
+  if ((unsafe s.read()).stopWaiters > 0) {
+    const _rc = unsafe pthread_cond_broadcast(base.add(SCHED_STOP_COND_OFF));
+  }
 }
 
 export function schedulerWaitLocked(): void {
-  const s = getSched();
-  const _rc = unsafe pthread_cond_wait(s.cast<u8>().add(40), s.cast<u8>());
+  const base = getSchedBase();
+  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
+  unsafe {
+    let st = s.read();
+    st.workWaiters += 1;
+    s.write(st);
+  }
+  const _rc = unsafe pthread_cond_wait(base.add(SCHED_WORK_COND_OFF), base.add(SCHED_MUTEX_OFF));
+  unsafe {
+    let st = s.read();
+    st.workWaiters -= 1;
+    s.write(st);
+  }
 }
 
 export function schedulerWaitRelNsLocked(waitNs: u64): void {
-  const s = getSched();
+  const base = getSchedBase();
+  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
   const absNs = monotonicNs() + waitNs;
   let ts: Timespec = {
     sec: absNs.div(1_000_000_000) as i64,
     nsec: (absNs % 1_000_000_000) as i64,
   };
+  unsafe {
+    let st = s.read();
+    st.workWaiters += 1;
+    s.write(st);
+  }
   const _rc = unsafe pthread_cond_timedwait(
-    s.cast<u8>().add(40),
-    s.cast<u8>(),
+    base.add(SCHED_WORK_COND_OFF),
+    base.add(SCHED_MUTEX_OFF),
     Pointer.of(ts).cast<u8>(),
   );
+  unsafe {
+    let st = s.read();
+    st.workWaiters -= 1;
+    s.write(st);
+  }
 }
 
 export function taskHeaderPtr(task: Pointer<u8>): Pointer<TaskHeader> {
@@ -457,7 +510,7 @@ export function queueTaskLocked(task: Pointer<u8>): void {
     h.write(hv);
   }
   readyPushLocked(task);
-  schedulerNotifyAll();
+  schedulerNotifyOne();
 }
 
 export function finishedInLocked(task: Pointer<u8>): void {
@@ -468,6 +521,7 @@ export function finishedInLocked(task: Pointer<u8>): void {
     hv.run = RUN_WAITING;
     h.write(hv);
     schedulerNotifyAll();
+    schedulerNotifyStop();
     const waiter = hv.waiter;
     if (waiter.isNull()) {
       return;
@@ -490,8 +544,20 @@ export function finishedInLocked(task: Pointer<u8>): void {
 
 export function whenStoppedLock(task: Pointer<u8>): void {
   schedulerLock();
+  const base = getSchedBase();
+  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
   while ((unsafe taskHeaderPtr(task).read()).run === RUN_RUNNING) {
-    schedulerWaitLocked();
+    unsafe {
+      let st = s.read();
+      st.stopWaiters += 1;
+      s.write(st);
+    }
+    const _rc = unsafe pthread_cond_wait(base.add(SCHED_STOP_COND_OFF), base.add(SCHED_MUTEX_OFF));
+    unsafe {
+      let st = s.read();
+      st.stopWaiters -= 1;
+      s.write(st);
+    }
   }
 }
 
@@ -594,7 +660,7 @@ export function jolt_task_await(waiter: Pointer<u8>, task: Pointer<u8>): void {
       let whv = wh.read();
       whv.run = RUN_WAITING;
       wh.write(whv);
-      schedulerNotifyAll();
+      schedulerNotifyStop();
     } else {
       queueTaskLocked(waiter);
     }

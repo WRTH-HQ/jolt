@@ -53,6 +53,7 @@ import {
   schedResumeFnLocked,
   schedulerLock,
   schedulerNotifyAll,
+  schedulerNotifyStop,
   schedulerUnlock,
   schedulerWaitLocked,
   schedulerWaitRelNsLocked,
@@ -580,13 +581,19 @@ function workLoop(until: Pointer<u8>): void {
           finishedInLocked(isoOwner);
         }
         schedBusyDecLocked();
-        schedulerNotifyAll();
+        schedulerNotifyStop();
+        if (schedBusyLocked() === 0) {
+          schedulerNotifyAll();
+        }
         continue;
       }
 
       schedulerLock();
       schedBusyDecLocked();
-      schedulerNotifyAll();
+      schedulerNotifyStop();
+      if (schedBusyLocked() === 0) {
+        schedulerNotifyAll();
+      }
       continue;
     }
 
@@ -644,7 +651,6 @@ function startWorkerThreads(): void {
 
 @extern("C")
 export function jolt_task_later(task: Pointer<u8>): void {
-  startWorkerThreads();
   schedulerLock();
   queueTaskLocked(task);
   schedulerUnlock();
