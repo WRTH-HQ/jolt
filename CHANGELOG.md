@@ -3,6 +3,23 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.7.3
+
+Jolt now supports cross-compilation via `jolt build --target <triple>` (with
+short aliases `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`,
+`windows-x64`, and `windows-arm64`), emitting valid ELF ARM64, Mach-O
+ARM64/x86_64, and COFF x86_64 object and bitcode files from a single compiler
+binary. All OS- and architecture-specific constants, struct layouts (`stat`,
+`dirent`, `sockaddr`, `addrinfo`, pthread sync buffers, `jmp_buf`), errno
+lookup, CSPRNG backends, and `argc`/`argv` handling are isolated in
+`lib/core/sys/` and `lib/std/sys/` with compile-time dead-branch folding so
+foreign OS symbols are never emitted even in debug builds. Programs can now
+query the compiled platform with `os()`, `arch()`, and `target()` from `std/os`.
+
+feat:
+- add --target cross-compilation and target branch folding (0a2311b)
+- isolate OS/arch layers and add std/os platform queries (246f52f)
+
 ## v0.7.2
 
 Release builds now link `libjolt_core.bc` through LLVM bitcode LTO so unused
