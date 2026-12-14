@@ -136,7 +136,7 @@ function addTargetLinkerArgs(
 }
 
 export function linkProgram(
-  objectPath: string,
+  objectPaths: string[],
   outputPath: string,
   optimize: boolean,
   extraArgs: string[],
@@ -149,7 +149,9 @@ export function linkProgram(
   }
   const cc = linkerProgram();
   const cmd = new Command(cc);
-  cmd.arg(objectPath);
+  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    cmd.arg(objectPaths[i]);
+  }
   cmd.arg(rtRes.value);
   addTargetLinkerArgs(cmd, targetSpec, optimize, true);
   for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
@@ -167,7 +169,7 @@ export function linkProgram(
 }
 
 export function linkProgramInlinedCore(
-  objectPath: string,
+  objectPaths: string[],
   outputPath: string,
   optimize: boolean,
   extraArgs: string[],
@@ -175,7 +177,9 @@ export function linkProgramInlinedCore(
 ): Result<void, string> {
   const cc = linkerProgram();
   const cmd = new Command(cc);
-  cmd.arg(objectPath);
+  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    cmd.arg(objectPaths[i]);
+  }
   addTargetLinkerArgs(cmd, targetSpec, optimize, true);
   for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
     cmd.arg(extraArgs[i]);
@@ -192,7 +196,7 @@ export function linkProgramInlinedCore(
 }
 
 export function linkFreestanding(
-  objectPath: string,
+  objectPaths: string[],
   outputPath: string,
   optimize: boolean,
   extraArgs: string[],
@@ -200,7 +204,9 @@ export function linkFreestanding(
 ): Result<void, string> {
   const cc = linkerProgram();
   const cmd = new Command(cc);
-  cmd.arg(objectPath);
+  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    cmd.arg(objectPaths[i]);
+  }
   addTargetLinkerArgs(cmd, targetSpec, optimize, false);
   for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
     cmd.arg(extraArgs[i]);

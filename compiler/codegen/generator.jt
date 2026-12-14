@@ -114,6 +114,8 @@ import {
   llvmVerifyModule,
   llvmVoidType,
 } from "./llvm.jt";
+import { join } from "std/path";
+import { countDefinedFunctions, emitParallelCgus } from "./parallel.jt";
 import { TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
 import {
   arenaRelease,
@@ -1286,6 +1288,11 @@ function emitProgram(mut g: CodegenState, prog: Program, eng: CodegenEngine): vo
   }
 }
 
+export type EmittedObjects = {
+  objectPaths: string[];
+  inlinedCore: boolean;
+};
+
 export function writeObject(
   prog: Program,
   objectPath: string,
@@ -1312,6 +1319,157 @@ export function writeBitcode(
   targetSpec: TargetSpec,
 ): Result<void, string> {
   return writeModule(prog, bitcodePath, optimize, true, null, targetSpec);
+}
+
+export function writeProgramObjects(
+  prog: Program,
+  dir: string,
+  optimize: boolean,
+  coreBitcode: string?,
+  targetSpec: TargetSpec,
+  requestedJobs: u32,
+  autoJobs: u32,
+): Result<EmittedObjects, string> {
+  if (nativeInitialized.exchange(1) === 0) {
+    llvmInitNativeTarget();
+  }
+  const triple = targetSpec.triple.clone();
+  const targetRes = llvmGetTargetFromTriple(triple);
+  if (!targetRes.ok) {
+    return Err(targetRes.error);
+  }
+  const level = optimize ? CodeGenOptLevel.Aggressive : CodeGenOptLevel.None;
+  const reloc = targetSpec.osId === TARGET_OS_WINDOWS ? RelocMode.Default : RelocMode.Pic;
+  const machine = llvmCreateTargetMachine(
+    targetRes.value,
+    triple,
+    targetSpec.cpu,
+    "",
+    level,
+    reloc,
+    CodeModel.Default,
+  );
+  if (machine.isNull()) {
+    return Err(`LLVM cannot make code for target \`${triple}\``);
+  }
+  const ctx = llvmContextCreate();
+  const mod = llvmModuleCreate(prog.source.path, ctx);
+  llvmSetTarget(mod, triple);
+  const targetData = llvmCreateTargetDataLayout(machine);
+  llvmSetModuleDataLayout(mod, targetData);
+
+  const g = new CodegenState(
+    ctx,
+    mod,
+    targetData,
+    {
+      triple: targetSpec.triple.clone(),
+      os: targetSpec.os.clone(),
+      arch: targetSpec.arch.clone(),
+      osId: targetSpec.osId,
+      archId: targetSpec.archId,
+      cpu: targetSpec.cpu.clone(),
+      isNative: targetSpec.isNative,
+    },
+    prog.source,
+    prog.parts,
+    prog.hasMain,
+    prog.mainFn,
+    prog.noRuntime,
+    optimize,
+  );
+  const eng = new Engine();
+  emitProgram(g, prog, eng);
+  g.debug.finalize();
+  g.debug.dispose();
+  const programHasTasks = hasTasks(g, prog);
+  llvmDisposeBuilder(g.builder);
+
+  const uwtableKind = llvmGetEnumAttributeKind("uwtable");
+  const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
+  let curFn = llvmGetFirstFunction(mod);
+  while (!curFn.isNull()) {
+    if (!llvmGetFirstBasicBlock(curFn).isNull()) {
+      llvmAddFunctionAttribute(curFn, uwtable);
+    }
+    curFn = llvmGetNextFunction(curFn);
+  }
+
+  const verifyErr = llvmVerifyModule(mod, VerifierFailureAction.ReturnStatus);
+  if (verifyErr !== null) {
+    llvmModuleDispose(mod);
+    llvmDisposeTargetData(targetData);
+    llvmDisposeTargetMachine(machine);
+    llvmContextDispose(ctx);
+    return Err(`the code generator made wrong code:\n${verifyErr}`);
+  }
+
+  const definedFns = countDefinedFunctions(mod);
+  let cguCount: usize = 1;
+  if (requestedJobs > 1 && definedFns >= (requestedJobs as usize)) {
+    cguCount = requestedJobs as usize;
+  } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= 128) {
+    cguCount = autoJobs as usize;
+  }
+  if (cguCount > 8) {
+    cguCount = 8;
+  }
+
+  if (cguCount > 1) {
+    llvmDisposeTargetData(targetData);
+    llvmDisposeTargetMachine(machine);
+    const splitRes = emitParallelCgus(mod, dir, optimize, programHasTasks, targetSpec, cguCount);
+    llvmModuleDispose(mod);
+    llvmContextDispose(ctx);
+    if (!splitRes.ok) {
+      return Err(splitRes.error);
+    }
+    return Ok({ objectPaths: splitRes.value, inlinedCore: false });
+  }
+
+  let linkedCore = false;
+  if (optimize && !prog.noRuntime && coreBitcode !== null) {
+    const linkErr = llvmLinkCoreBitcode(ctx, mod, coreBitcode);
+    if (linkErr !== null) {
+      llvmModuleDispose(mod);
+      llvmDisposeTargetData(targetData);
+      llvmDisposeTargetMachine(machine);
+      llvmContextDispose(ctx);
+      return Err(linkErr);
+    }
+    linkedCore = true;
+  }
+
+  const passes = optimize
+    ? linkedCore
+      ? "globaldce,default<O3>"
+      : "default<O3>"
+    : programHasTasks
+    ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
+    : "";
+  if (passes.byteLength > 0) {
+    const passOpts = llvmCreatePassBuilderOptions();
+    const passErr = llvmRunPasses(mod, passes, machine, passOpts);
+    llvmDisposePassBuilderOptions(passOpts);
+    if (passErr !== null) {
+      llvmModuleDispose(mod);
+      llvmDisposeTargetData(targetData);
+      llvmDisposeTargetMachine(machine);
+      llvmContextDispose(ctx);
+      return Err(passErr);
+    }
+  }
+
+  const objPath = join(dir, "program.o");
+  const emitErr = llvmEmitObjectFile(machine, mod, objPath);
+  llvmModuleDispose(mod);
+  llvmDisposeTargetData(targetData);
+  llvmDisposeTargetMachine(machine);
+  llvmContextDispose(ctx);
+  if (emitErr !== null) {
+    return Err(emitErr);
+  }
+  return Ok({ objectPaths: [objPath], inlinedCore: linkedCore });
 }
 
 function writeModule(

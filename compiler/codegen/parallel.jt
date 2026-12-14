@@ -1,0 +1,388 @@
+import { TextDecoder, TextEncoder } from "std/io";
+import { Pointer, alloc, free } from "std/mem";
+import { os } from "std/os";
+import { join } from "std/path";
+import {
+  CodeGenOptLevel,
+  CodeModel,
+  Linkage,
+  LlvmModule,
+  RelocMode,
+  Visibility,
+  llvmContextCreate,
+  llvmContextDispose,
+  llvmCreatePassBuilderOptions,
+  llvmCreateTargetMachine,
+  llvmDisposeMemoryBuffer,
+  llvmDisposePassBuilderOptions,
+  llvmDisposeTargetMachine,
+  llvmEmitObjectFile,
+  llvmGetBufferSize,
+  llvmGetBufferStart,
+  llvmGetFirstBasicBlock,
+  llvmGetFirstFunction,
+  llvmGetFirstGlobal,
+  llvmGetInitializer,
+  llvmGetLinkage,
+  llvmGetNextFunction,
+  llvmGetNextGlobal,
+  llvmGetTargetFromTriple,
+  llvmGetValueName,
+  llvmIsGlobalConstant,
+  llvmModuleDispose,
+  llvmParseBitcodeCopy,
+  llvmRunPasses,
+  llvmSetInitializer,
+  llvmSetLinkage,
+  llvmSetSubprogram,
+  llvmSetValueName,
+  llvmSetVisibility,
+  llvmWriteBitcodeToMemoryBuffer,
+} from "./llvm.jt";
+import { TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+
+@extern("C")
+declare function sysconf(name: i32): i64;
+
+@extern("C")
+declare function pthread_create(
+  thread: Pointer<usize>,
+  attr: Pointer<u8>,
+  startRoutine: Pointer<u8>,
+  arg: Pointer<u8>,
+): i32;
+
+@extern("C")
+declare function pthread_join(thread: usize, retval: Pointer<u8>): i32;
+
+@extern("C")
+declare function pthread_attr_init(attr: Pointer<u8>): i32;
+
+@extern("C")
+declare function pthread_attr_setstacksize(attr: Pointer<u8>, stacksize: usize): i32;
+
+@extern("C")
+declare function pthread_attr_destroy(attr: Pointer<u8>): i32;
+
+@extern("C")
+declare function memcpy(dst: Pointer<u8>, src: Pointer<u8>, n: usize): Pointer<u8>;
+
+const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+const MAX_AUTO_CGUS: u32 = 4;
+
+@layout("C")
+type CguJob = {
+  bitcodePtr: Pointer<u8>;
+  bitcodeLen: usize;
+  cguIndex: usize;
+  cguCount: usize;
+  optimize: u8;
+  programHasTasks: u8;
+  osId: i32;
+  triplePtr: Pointer<u8>;
+  tripleLen: usize;
+  cpuPtr: Pointer<u8>;
+  cpuLen: usize;
+  outPathPtr: Pointer<u8>;
+  outPathLen: usize;
+  ok: u8;
+  errPtr: Pointer<u8>;
+  errLen: usize;
+};
+
+export function defaultJobCount(): u32 {
+  const scName: i32 = os() === "macos" ? 58 : 84;
+  let cores = unsafe sysconf(scName);
+  if (cores < 1) {
+    cores = 1;
+  }
+  if (cores > (MAX_AUTO_CGUS as i64)) {
+    cores = MAX_AUTO_CGUS as i64;
+  }
+  return cores as u32;
+}
+
+export function countDefinedFunctions(mod: LlvmModule): usize {
+  let count: usize = 0;
+  let fn = llvmGetFirstFunction(mod);
+  while (!fn.isNull()) {
+    if (!llvmGetFirstBasicBlock(fn).isNull()) {
+      count += 1;
+    }
+    fn = llvmGetNextFunction(fn);
+  }
+  return count;
+}
+
+function allocRawBytes(text: string): { ptr: Pointer<u8>; len: usize } {
+  const b = TextEncoder.encode(text);
+  const len = b.length as usize;
+  const ptr = unsafe alloc<u8>(len + 1);
+  if (len > 0) {
+    const _m = unsafe memcpy(ptr, b.pointer(), len);
+  }
+  unsafe {
+    ptr[len] = 0;
+  }
+  return { ptr, len };
+}
+
+function stringFromRawBytes(ptr: Pointer<u8>, len: usize): string {
+  const bytes: Bytes = [];
+  for (let i: usize = 0; i < len; i += 1) {
+    bytes.push(unsafe ptr[i]);
+  }
+  const decoded = TextDecoder.decode(bytes);
+  return decoded.ok ? decoded.value : "";
+}
+
+function recordJobError(jobPtr: Pointer<CguJob>, message: string): void {
+  const raw = allocRawBytes(message);
+  unsafe {
+    let job = jobPtr.read();
+    job.ok = 0;
+    job.errPtr = raw.ptr;
+    job.errLen = raw.len;
+    jobPtr.write(job);
+  }
+}
+
+@extern("C")
+function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
+  const jobPtr = unsafe arg.cast<CguJob>();
+  const job = unsafe jobPtr.read();
+  const triple = stringFromRawBytes(job.triplePtr, job.tripleLen);
+  const cpu = stringFromRawBytes(job.cpuPtr, job.cpuLen);
+  const outPath = stringFromRawBytes(job.outPathPtr, job.outPathLen);
+
+  const targetRes = llvmGetTargetFromTriple(triple);
+  if (!targetRes.ok) {
+    recordJobError(jobPtr, targetRes.error);
+    return Pointer.null<u8>();
+  }
+  const level = job.optimize !== 0 ? CodeGenOptLevel.Aggressive : CodeGenOptLevel.None;
+  const reloc = job.osId === TARGET_OS_WINDOWS ? RelocMode.Default : RelocMode.Pic;
+  const machine = llvmCreateTargetMachine(
+    targetRes.value,
+    triple,
+    cpu,
+    "",
+    level,
+    reloc,
+    CodeModel.Default,
+  );
+  if (machine.isNull()) {
+    recordJobError(jobPtr, `LLVM cannot make code for target \`${triple}\``);
+    return Pointer.null<u8>();
+  }
+
+  const ctx = llvmContextCreate();
+  const modRes = llvmParseBitcodeCopy(ctx, job.bitcodePtr, job.bitcodeLen);
+  if (!modRes.ok) {
+    llvmDisposeTargetMachine(machine);
+    llvmContextDispose(ctx);
+    recordJobError(jobPtr, modRes.error);
+    return Pointer.null<u8>();
+  }
+  const mod = modRes.value;
+
+  if (job.cguIndex !== 0) {
+    let gv = llvmGetFirstGlobal(mod);
+    while (!gv.isNull()) {
+      if (!llvmGetInitializer(gv).isNull() && !llvmIsGlobalConstant(gv)) {
+        llvmSetInitializer(gv, Pointer.null<u8>());
+        llvmSetLinkage(gv, Linkage.External);
+      }
+      gv = llvmGetNextGlobal(gv);
+    }
+  }
+
+  let fnIdx: usize = 0;
+  let fn = llvmGetFirstFunction(mod);
+  while (!fn.isNull()) {
+    if (!llvmGetFirstBasicBlock(fn).isNull()) {
+      if ((fnIdx % job.cguCount) !== job.cguIndex) {
+        llvmSetSubprogram(fn, Pointer.null<u8>());
+        llvmSetLinkage(fn, Linkage.AvailableExternally);
+      }
+      fnIdx += 1;
+    }
+    fn = llvmGetNextFunction(fn);
+  }
+
+  const passes = job.optimize !== 0
+    ? "elim-avail-extern,globaldce,default<O3>"
+    : job.programHasTasks !== 0
+    ? "elim-avail-extern,coro-early,globaldce,cgscc(coro-split),coro-cleanup"
+    : "elim-avail-extern,globaldce";
+
+  const passOpts = llvmCreatePassBuilderOptions();
+  const passErr = llvmRunPasses(mod, passes, machine, passOpts);
+  llvmDisposePassBuilderOptions(passOpts);
+  if (passErr !== null) {
+    llvmModuleDispose(mod);
+    llvmDisposeTargetMachine(machine);
+    llvmContextDispose(ctx);
+    recordJobError(jobPtr, passErr);
+    return Pointer.null<u8>();
+  }
+
+  const emitErr = llvmEmitObjectFile(machine, mod, outPath);
+  llvmModuleDispose(mod);
+  llvmDisposeTargetMachine(machine);
+  llvmContextDispose(ctx);
+  if (emitErr !== null) {
+    recordJobError(jobPtr, emitErr);
+    return Pointer.null<u8>();
+  }
+
+  unsafe {
+    let done = jobPtr.read();
+    done.ok = 1;
+    jobPtr.write(done);
+  }
+  return Pointer.null<u8>();
+}
+
+function promoteForCguSplit(mod: LlvmModule): void {
+  let gSeq: usize = 0;
+  let gv = llvmGetFirstGlobal(mod);
+  while (!gv.isNull()) {
+    if (!llvmGetInitializer(gv).isNull() && !llvmIsGlobalConstant(gv)) {
+      const link = llvmGetLinkage(gv);
+      if (link === (Linkage.Internal as u32) || link === (Linkage.Private as u32)) {
+        if (llvmGetValueName(gv).byteLength === 0) {
+          llvmSetValueName(gv, `__jolt_cgu_g_${gSeq}`);
+          gSeq += 1;
+        }
+        llvmSetLinkage(gv, Linkage.External);
+        llvmSetVisibility(gv, Visibility.Hidden);
+      }
+    }
+    gv = llvmGetNextGlobal(gv);
+  }
+
+  let fSeq: usize = 0;
+  let fn = llvmGetFirstFunction(mod);
+  while (!fn.isNull()) {
+    if (!llvmGetFirstBasicBlock(fn).isNull()) {
+      const link = llvmGetLinkage(fn);
+      if (link === (Linkage.Internal as u32) || link === (Linkage.Private as u32)) {
+        if (llvmGetValueName(fn).byteLength === 0) {
+          llvmSetValueName(fn, `__jolt_cgu_f_${fSeq}`);
+          fSeq += 1;
+        }
+        llvmSetLinkage(fn, Linkage.External);
+        llvmSetVisibility(fn, Visibility.Hidden);
+      }
+    }
+    fn = llvmGetNextFunction(fn);
+  }
+}
+
+export function emitParallelCgus(
+  mod: LlvmModule,
+  dir: string,
+  optimize: boolean,
+  programHasTasks: boolean,
+  targetSpec: TargetSpec,
+  cguCount: usize,
+): Result<string[], string> {
+  promoteForCguSplit(mod);
+  const memBuf = llvmWriteBitcodeToMemoryBuffer(mod);
+  const bcPtr = llvmGetBufferStart(memBuf);
+  const bcLen = llvmGetBufferSize(memBuf);
+
+  const tripleRaw = allocRawBytes(targetSpec.triple);
+  const cpuRaw = allocRawBytes(targetSpec.cpu);
+  const outPaths: string[] = [];
+  const outRawPtrs: Pointer<u8>[] = [];
+  const jobs = unsafe alloc<CguJob>(cguCount);
+
+  for (let i: usize = 0; i < cguCount; i += 1) {
+    const outPath = join(dir, `cgu_${i}.o`);
+    const outRaw = allocRawBytes(outPath);
+    outPaths.push(outPath);
+    outRawPtrs.push(outRaw.ptr);
+    unsafe {
+      jobs.add(i).write({
+        bitcodePtr: bcPtr,
+        bitcodeLen: bcLen,
+        cguIndex: i,
+        cguCount,
+        optimize: optimize ? 1 : 0,
+        programHasTasks: programHasTasks ? 1 : 0,
+        osId: targetSpec.osId,
+        triplePtr: tripleRaw.ptr,
+        tripleLen: tripleRaw.len,
+        cpuPtr: cpuRaw.ptr,
+        cpuLen: cpuRaw.len,
+        outPathPtr: outRaw.ptr,
+        outPathLen: outRaw.len,
+        ok: 0,
+        errPtr: Pointer.null<u8>(),
+        errLen: 0,
+      });
+    }
+  }
+
+  let attr: Array<u8, 64> = Array.fill(0);
+  const _a1 = unsafe pthread_attr_init(Pointer.of(attr[0]));
+  const _a2 = unsafe pthread_attr_setstacksize(Pointer.of(attr[0]), WORKER_STACK_BYTES);
+
+  const tids: usize[] = [];
+  const spawned: boolean[] = [];
+  tids.push(0);
+  spawned.push(false);
+  for (let i: usize = 1; i < cguCount; i += 1) {
+    let tid: usize = 0;
+    const rc = unsafe pthread_create(
+      Pointer.of(tid),
+      Pointer.of(attr[0]),
+      Pointer.fnOf(jolt_cgu_worker_main),
+      jobs.add(i).cast<u8>(),
+    );
+    tids.push(tid);
+    spawned.push(rc === 0);
+    if (rc !== 0) {
+      const _sync = jolt_cgu_worker_main(unsafe jobs.add(i).cast<u8>());
+    }
+  }
+  const _a3 = unsafe pthread_attr_destroy(Pointer.of(attr[0]));
+
+  const _main = jolt_cgu_worker_main(unsafe jobs.cast<u8>());
+
+  for (let i: usize = 1; i < cguCount; i += 1) {
+    if (spawned[i]) {
+      const _j = unsafe pthread_join(tids[i], Pointer.null<u8>());
+    }
+  }
+
+  llvmDisposeMemoryBuffer(memBuf);
+
+  let firstErr: string? = null;
+  for (let i: usize = 0; i < cguCount; i += 1) {
+    const done = unsafe jobs.add(i).read();
+    if (done.ok === 0) {
+      if (firstErr === null) {
+        firstErr = done.errPtr.isNull()
+          ? `CGU ${i} failed`
+          : stringFromRawBytes(done.errPtr, done.errLen);
+      }
+      if (!done.errPtr.isNull()) {
+        unsafe free(done.errPtr);
+      }
+    }
+  }
+  for (let i: usize = 0; i < cguCount; i += 1) {
+    unsafe free(outRawPtrs[i]);
+  }
+  unsafe free(tripleRaw.ptr);
+  unsafe free(cpuRaw.ptr);
+  unsafe free(jobs);
+
+  if (firstErr !== null) {
+    return Err(firstErr);
+  }
+  return Ok(outPaths);
+}

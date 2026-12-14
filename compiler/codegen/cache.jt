@@ -1,0 +1,160 @@
+import { sha256, sha256Bytes, toHex } from "std/crypto";
+import { createDir, exists, readBytes, readText, removeFile, writeBytes, writeText } from "std/fs";
+import { TextEncoder } from "std/io";
+import { Atomic, Pointer, alloc, free } from "std/mem";
+import { env } from "std/os";
+import { join } from "std/path";
+import { pid } from "std/process";
+
+@extern("C")
+declare function rename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
+
+const CACHE_SCHEMA: string = "jolt-cache-v1";
+const TEMP_SEQ = new Atomic<u32>(0);
+
+export type CachedBuild = {
+  objectPaths: string[];
+  inlinedCore: boolean;
+};
+
+function toCString(s: string): Pointer<u8> {
+  const bytes = TextEncoder.encode(s);
+  const len = bytes.length as usize;
+  const buf = unsafe alloc<u8>(len + 1);
+  for (let i: usize = 0; i < len; i += 1) {
+    unsafe {
+      buf[i] = bytes[i];
+    }
+  }
+  unsafe {
+    buf[len] = 0;
+  }
+  return buf;
+}
+
+function atomicRename(from: string, to: string): boolean {
+  const fromC = toCString(from);
+  const toC = toCString(to);
+  const rc = unsafe rename(fromC, toC);
+  unsafe free(fromC);
+  unsafe free(toC);
+  return rc === 0;
+}
+
+export function cacheDirectory(disabled: boolean): string? {
+  if (disabled) {
+    return null;
+  }
+  const noCache = env("JOLT_NO_CACHE");
+  if (noCache !== null && (noCache === "1" || noCache === "true")) {
+    return null;
+  }
+  const fromEnv = env("JOLT_CACHE_DIR");
+  if (fromEnv !== null && fromEnv.byteLength > 0) {
+    return fromEnv;
+  }
+  return join(".jolt", "cache");
+}
+
+export function computeBuildCacheKey(
+  wholeText: string,
+  optimize: boolean,
+  noRuntime: boolean,
+  targetTriple: string,
+  jobs: u32,
+  coreBcPath: string?,
+): string {
+  let coreSig = "none";
+  if (coreBcPath !== null) {
+    const rd = readBytes(coreBcPath);
+    if (rd.ok) {
+      coreSig = toHex(sha256Bytes(rd.value));
+    }
+  }
+  const srcHash = sha256(wholeText);
+  const header =
+    `${CACHE_SCHEMA}\n` +
+    `${optimize ? "1" : "0"}\n` +
+    `${noRuntime ? "1" : "0"}\n` +
+    `${targetTriple}\n` +
+    `${jobs}\n` +
+    `${coreSig}\n` +
+    `${srcHash}`;
+  return sha256(header);
+}
+
+export function lookupCachedBuild(cacheDir: string, key: string): CachedBuild? {
+  const entryDir = join(cacheDir, key);
+  const manifestPath = join(entryDir, "manifest.txt");
+  if (!exists(manifestPath)) {
+    return null;
+  }
+  const rd = readText(manifestPath);
+  if (!rd.ok) {
+    return null;
+  }
+  const lines = rd.value.trim().split("\n");
+  if (lines.length < 2) {
+    return null;
+  }
+  const countParsed = usize.parse(lines[0]);
+  if (countParsed === null || countParsed < 1 || countParsed > 16) {
+    return null;
+  }
+  const count = countParsed;
+  const inlinedCore = lines[1] === "1";
+  const objectPaths: string[] = [];
+  for (let i: usize = 0; i < count; i += 1) {
+    const objPath = join(entryDir, `obj_${i}.o`);
+    if (!exists(objPath)) {
+      return null;
+    }
+    objectPaths.push(objPath);
+  }
+  return { objectPaths, inlinedCore };
+}
+
+export function storeCachedBuild(
+  cacheDir: string,
+  key: string,
+  objectPaths: string[],
+  inlinedCore: boolean,
+): void {
+  if (objectPaths.length === 0) {
+    return;
+  }
+  const entryDir = join(cacheDir, key);
+  const made = createDir(entryDir);
+  if (!made.ok) {
+    return;
+  }
+  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
+  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    const rd = readBytes(objectPaths[i]);
+    if (!rd.ok) {
+      return;
+    }
+    const finalPath = join(entryDir, `obj_${i}.o`);
+    const tmpPath = join(entryDir, `obj_${i}.${tag}.tmp`);
+    const wr = writeBytes(tmpPath, rd.value);
+    if (!wr.ok) {
+      removeFile(tmpPath) catch {};
+      return;
+    }
+    if (!atomicRename(tmpPath, finalPath)) {
+      removeFile(tmpPath) catch {};
+      return;
+    }
+  }
+  const manifestFinal = join(entryDir, "manifest.txt");
+  const manifestTmp = join(entryDir, `manifest.${tag}.tmp`);
+  const content = `${objectPaths.length}\n${inlinedCore ? "1" : "0"}\n`;
+  const wr = writeText(manifestTmp, content);
+  if (!wr.ok) {
+    removeFile(manifestTmp) catch {};
+    return;
+  }
+  if (!atomicRename(manifestTmp, manifestFinal)) {
+    removeFile(manifestTmp) catch {};
+  }
+}

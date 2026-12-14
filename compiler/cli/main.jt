@@ -41,9 +41,9 @@ const USAGE =
   "       jolt add <name> (--path <dir> | --git <url> [--tag <ref>]) [--allow <perms>]\n" +
   "                                              add a dependency to `jolt.json`\n" +
   "       jolt install                           install dependencies and update `jolt.lock`\n" +
-  "       jolt run [--runtime none] [<file>] [argument]...\n" +
+  "       jolt run [--runtime none] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--runtime none] [--target <triple>] [<file>] [-o <program>]\n" +
+  "       jolt build [--release] [--runtime none] [--target <triple>] [--jobs <n>] [--no-cache] [<file>] [-o <program>]\n" +
   "                                              build the program\n" +
   "       jolt test [path]...                    run the tests of each `*.test.jt` file\n" +
   "       jolt check [--runtime none] [<file>...]\n" +
@@ -313,6 +313,7 @@ function runProgram(path: string, arguments: string[], options: BuildOptions): i
 
 function runCommand(rest: string[]): i32 {
   let runtime: RuntimeMode? = null;
+  let noCache = false;
   const linkArgs: string[] = [];
   let runtimeLib: string? = null;
   let idx: usize = 0;
@@ -325,6 +326,9 @@ function runCommand(rest: string[]): i32 {
       if (parsed === null) { return 2; }
       runtime = parsed;
       idx += 2;
+    } else if (first === "--no-cache") {
+      noCache = true;
+      idx += 1;
     } else if (first === "--runtime-lib") {
       if (idx + 1 >= len) { return usage(); }
       runtimeLib = rest[idx + 1].clone();
@@ -371,6 +375,8 @@ function runCommand(rest: string[]): i32 {
     linkArgs: allLink,
     runtimeLib,
     target: null,
+    noCache,
+    jobs: 0,
   };
   return runProgram(path, progArgs, options);
 }
@@ -421,6 +427,8 @@ function buildCommand(rest: string[]): i32 {
   let optimize = false;
   let emitObj = false;
   let emitBc = false;
+  let noCache = false;
+  let jobs: u32 = 0;
   let runtime: RuntimeMode? = null;
   let output: string? = null;
   let pathOpt: string? = null;
@@ -434,6 +442,18 @@ function buildCommand(rest: string[]): i32 {
     if (arg === "--release") {
       optimize = true;
       idx += 1;
+    } else if (arg === "--no-cache") {
+      noCache = true;
+      idx += 1;
+    } else if (arg === "--jobs" || arg === "-j") {
+      if (idx + 1 >= len) { return usage(); }
+      const parsed = u32.parse(rest[idx + 1]);
+      if (parsed === null || parsed < 1 || parsed > 16) {
+        console.error(`error: \`${arg}\` must be an integer between 1 and 16`);
+        return 2;
+      }
+      jobs = parsed;
+      idx += 2;
     } else if (arg === "--emit") {
       if (idx + 1 >= len) { return usage(); }
       const kind = rest[idx + 1];
@@ -510,6 +530,8 @@ function buildCommand(rest: string[]): i32 {
     linkArgs: allLink,
     runtimeLib,
     target,
+    noCache,
+    jobs,
   };
   if (emitObj) {
     return buildObjectCommand(path, output, options);

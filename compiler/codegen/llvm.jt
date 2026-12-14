@@ -696,6 +696,25 @@ export declare function LLVMIsDeclaration(val: LlvmValue): i32;
 export declare function LLVMWriteBitcodeToFile(m: LlvmModule, path: Pointer<u8>): i32;
 
 @extern("C")
+export declare function LLVMWriteBitcodeToMemoryBuffer(m: LlvmModule): LlvmMemoryBuffer;
+
+@extern("C")
+export declare function LLVMGetBufferStart(memBuf: LlvmMemoryBuffer): Pointer<u8>;
+
+@extern("C")
+export declare function LLVMGetBufferSize(memBuf: LlvmMemoryBuffer): usize;
+
+@extern("C")
+export declare function LLVMCreateMemoryBufferWithMemoryRangeCopy(
+  inputData: Pointer<u8>,
+  inputDataLength: usize,
+  bufferName: Pointer<u8>,
+): LlvmMemoryBuffer;
+
+@extern("C")
+export declare function LLVMIsGlobalConstant(globalVar: LlvmValue): i32;
+
+@extern("C")
 export declare function LLVMCreateMemoryBufferWithContentsOfFile(
   path: Pointer<u8>,
   outMemBuf: Pointer<Pointer<u8>>,
@@ -4095,6 +4114,50 @@ export function llvmLinkCoreBitcode(
     return `failed to link core bitcode \`${bitcodePath}\``;
   }
   return null;
+}
+
+export function llvmWriteBitcodeToMemoryBuffer(mod: LlvmModule): LlvmMemoryBuffer {
+  return unsafe LLVMWriteBitcodeToMemoryBuffer(mod);
+}
+
+export function llvmGetBufferStart(memBuf: LlvmMemoryBuffer): Pointer<u8> {
+  return unsafe LLVMGetBufferStart(memBuf);
+}
+
+export function llvmGetBufferSize(memBuf: LlvmMemoryBuffer): usize {
+  return unsafe LLVMGetBufferSize(memBuf);
+}
+
+export function llvmDisposeMemoryBuffer(memBuf: LlvmMemoryBuffer): void {
+  unsafe LLVMDisposeMemoryBuffer(memBuf);
+}
+
+export function llvmGetFirstGlobal(mod: LlvmModule): LlvmValue {
+  return unsafe LLVMGetFirstGlobal(mod);
+}
+
+export function llvmGetNextGlobal(globalVar: LlvmValue): LlvmValue {
+  return unsafe LLVMGetNextGlobal(globalVar);
+}
+
+export function llvmIsGlobalConstant(globalVar: LlvmValue): boolean {
+  return (unsafe LLVMIsGlobalConstant(globalVar)) !== 0;
+}
+
+export function llvmParseBitcodeCopy(
+  ctx: LlvmContext,
+  data: Pointer<u8>,
+  length: usize,
+): Result<LlvmModule, string> {
+  const name = cstrBytes("cgu");
+  const memBuf = unsafe LLVMCreateMemoryBufferWithMemoryRangeCopy(data, length, name.pointer());
+  let outMod = Pointer.null<u8>();
+  const failed = unsafe LLVMParseBitcodeInContext2(ctx, memBuf, Pointer.of(outMod));
+  unsafe LLVMDisposeMemoryBuffer(memBuf);
+  if (failed !== 0 || outMod.isNull()) {
+    return Err("failed to parse LLVM bitcode buffer");
+  }
+  return Ok(outMod);
 }
 
 export function llvmCreatePassBuilderOptions(): LlvmPassBuilderOptions {

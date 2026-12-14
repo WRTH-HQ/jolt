@@ -18,6 +18,7 @@ RUNTIME = os.path.abspath(
 
 ENV = os.environ.copy()
 ENV["JOLT_RUNTIME_LIB"] = RUNTIME
+ENV["JOLT_NO_CACHE"] = "1"
 
 
 def run(cmd, cwd=ROOT, env=None, input_bytes=None, timeout=60):
@@ -90,6 +91,7 @@ def test_conformance():
             p = subprocess.run(
                 [JOLT, "build", "--runtime-lib", RUNTIME, rel, "-o", out_bin],
                 cwd=TESTS_DIR,
+                env=ENV,
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -584,6 +586,83 @@ function main() {
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_sysroot_cache_and_cgus():
+    tmp = tempfile.mkdtemp(prefix="jolt-v074-")
+    try:
+        # 1. Sysroot lib/std loading via JOLT_STD_DIR
+        custom_std = os.path.join(tmp, "std")
+        shutil.copytree(os.path.join(ROOT, "lib", "std"), custom_std)
+        with open(os.path.join(custom_std, "os.jt"), "a", encoding="utf-8") as fh:
+            fh.write('\nexport function sysrootProbe(): string { return "from-sysroot"; }\n')
+        probe_src = os.path.join(tmp, "probe.jt")
+        open(probe_src, "w").write(
+            'import { sysrootProbe } from "std/os";\nfunction main() { console.log(sysrootProbe()); }\n'
+        )
+        p = run([JOLT, "run", "--no-cache", probe_src], env={"JOLT_STD_DIR": custom_std})
+        assert p.returncode == 0 and p.stdout.decode().strip() == "from-sysroot", p.stderr.decode()
+
+        # 2. Content-hashed incremental build cache + invalidation + --no-cache
+        cache_dir = os.path.join(tmp, "cache")
+        cache_env = {"JOLT_CACHE_DIR": cache_dir, "JOLT_NO_CACHE": ""}
+        app_src = os.path.join(tmp, "cached.jt")
+        app_bin = os.path.join(tmp, "cached_bin")
+        open(app_src, "w").write('function main() { console.log("v1"); }\n')
+        p1 = run([JOLT, "build", app_src, "-o", app_bin], env=cache_env)
+        assert p1.returncode == 0, p1.stderr.decode()
+        entries = os.listdir(cache_dir)
+        assert len(entries) == 1, f"expected 1 cache entry, got {entries}"
+        assert os.path.exists(os.path.join(cache_dir, entries[0], "manifest.txt"))
+        r1 = subprocess.run([app_bin], capture_output=True, text=True)
+        assert r1.returncode == 0 and r1.stdout.strip() == "v1"
+
+        # Cache hit rebuild
+        p2 = run([JOLT, "build", app_src, "-o", app_bin], env=cache_env)
+        assert p2.returncode == 0, p2.stderr.decode()
+        r2 = subprocess.run([app_bin], capture_output=True, text=True)
+        assert r2.returncode == 0 and r2.stdout.strip() == "v1"
+
+        # Source edit invalidates cache key
+        open(app_src, "w").write('function main() { console.log("v2"); }\n')
+        p3 = run([JOLT, "build", app_src, "-o", app_bin], env=cache_env)
+        assert p3.returncode == 0, p3.stderr.decode()
+        r3 = subprocess.run([app_bin], capture_output=True, text=True)
+        assert r3.returncode == 0 and r3.stdout.strip() == "v2"
+        assert len(os.listdir(cache_dir)) == 2
+
+        # --no-cache writes nothing
+        empty_cache = os.path.join(tmp, "nocache")
+        p_nc = run([JOLT, "build", "--no-cache", app_src, "-o", app_bin], env={"JOLT_CACHE_DIR": empty_cache, "JOLT_NO_CACHE": ""})
+        assert p_nc.returncode == 0 and not os.path.exists(empty_cache)
+
+        # 3. Parallel LLVM CGUs (--jobs 2) with mutable Atomic global, closures, and async tasks
+        cgu_src = os.path.join(tmp, "cgu.jt")
+        cgu_rel = os.path.join(tmp, "cgu_rel")
+        cgu_dbg = os.path.join(tmp, "cgu_dbg")
+        open(cgu_src, "w").write("""import { Atomic } from "std/mem";
+const TOTAL: Atomic<u64> = new Atomic<u64>(0);
+function f1(x: u64): u64 { return x + 1; }
+function f2(x: u64): u64 { return f1(x) + 2; }
+function f3(x: u64): u64 { return f2(x) + 3; }
+function f4(x: u64): u64 { return f3(x) + 4; }
+function f5(x: u64): u64 { TOTAL.add(f4(x)); return TOTAL.load(); }
+async function worker(v: u64): Promise<u64> { return f5(v); }
+async function main() {
+  const a = spawn(() => worker(10));
+  const b = spawn(() => worker(20));
+  const _ra = await a;
+  const _rb = await b;
+  console.log(TOTAL.load());
+}
+""")
+        for flag, out_bin in [(["--release", "--jobs", "2", "--no-cache"], cgu_rel), (["--jobs", "2", "--no-cache"], cgu_dbg)]:
+            pc = run([JOLT, "build"] + flag + [cgu_src, "-o", out_bin])
+            assert pc.returncode == 0, f"cgu build {flag} failed: {pc.stderr.decode()}"
+            rc = subprocess.run([out_bin], env={**os.environ, "JOLT_CHECK_MEMORY": "1"}, capture_output=True, text=True)
+            assert rc.returncode == 0 and rc.stdout.strip() == "50", f"cgu run {flag}: rc={rc.returncode} out={rc.stdout!r} err={rc.stderr!r}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     suites = [
         ("Conformance (tests/programs + JOLT_CHECK_MEMORY)", test_conformance),
@@ -597,6 +676,7 @@ def main():
         ("jolt fmt + --check", test_fmt),
         ("jolt lsp (JSON-RPC stdio)", test_lsp),
         ("Cross-Compilation Targets (ELF/Mach-O/COFF)", test_cross_targets),
+        ("Sysroot Stdlib + Build Cache + Parallel CGUs", test_sysroot_cache_and_cgus),
     ]
     ok_all = True
     for name, fn in suites:

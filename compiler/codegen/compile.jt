@@ -15,10 +15,17 @@ import { checkFreestanding } from "../sema/freestanding.jt";
 import { resolveNames } from "../sema/names.jt";
 import { checkOwnership } from "../sema/ownership.jt";
 import { checkPermissions } from "../sema/permissions.jt";
-import { checked, isTestFile, ofFiles, wholeProgram } from "../sema/pipeline.jt";
+import { WholeProgram, checked, isTestFile, ofFiles, wholeProgram } from "../sema/pipeline.jt";
 import { checkTypes } from "../sema/types/checker.jt";
-import { writeBitcode, writeObject, writeObjectWithCore } from "./generator.jt";
+import {
+  cacheDirectory,
+  computeBuildCacheKey,
+  lookupCachedBuild,
+  storeCachedBuild,
+} from "./cache.jt";
+import { writeBitcode, writeObject, writeProgramObjects } from "./generator.jt";
 import { linkFreestanding, linkProgram, linkProgramInlinedCore, resolveRuntimeBitcode } from "./link.jt";
+import { defaultJobCount } from "./parallel.jt";
 import { Program } from "./state.jt";
 import { cloneTargetSpec, resolveTarget } from "./target.jt";
 
@@ -28,6 +35,8 @@ export type BuildOptions = {
   linkArgs: string[];
   runtimeLib: string?;
   target: string?;
+  noCache: boolean;
+  jobs: u32;
 };
 
 export function defaultBuildOptions(): BuildOptions {
@@ -37,6 +46,8 @@ export function defaultBuildOptions(): BuildOptions {
     linkArgs: [],
     runtimeLib: null,
     target: null,
+    noCache: false,
+    jobs: 0,
   };
 }
 
@@ -145,17 +156,14 @@ function sameEffects(a: Map<ExprId, Effect>, b: Map<ExprId, Effect>): boolean {
   return true;
 }
 
-function prepareProgram(
+function prepareFromWhole(
+  wp: WholeProgram,
   source: SourceFile,
   runtime: RuntimeMode,
   requireMain: boolean,
 ): Result<Program, BuildError> {
-  const wp = wholeProgram(source);
-  if (!wp.ok) {
-    return Err(rejectedError(wp.error));
-  }
-  const whole = wp.value.whole.clone();
-  const parts = wp.value.parts.clone();
+  const whole = wp.whole.clone();
+  const parts = wp.parts.clone();
   const parsed = parse(whole);
   if (parsed.diagnostics.length > 0) {
     return Err(rejectedError(ofFiles(parsed.diagnostics, parts)));
@@ -250,6 +258,18 @@ function prepareProgram(
   });
 }
 
+function prepareProgram(
+  source: SourceFile,
+  runtime: RuntimeMode,
+  requireMain: boolean,
+): Result<Program, BuildError> {
+  const wp = wholeProgram(source);
+  if (!wp.ok) {
+    return Err(rejectedError(wp.error));
+  }
+  return prepareFromWhole(wp.value, source, runtime, requireMain);
+}
+
 export function checkSource(source: SourceFile): Diagnostic[] {
   return checkSourceWith(source, RuntimeMode.Default);
 }
@@ -276,7 +296,60 @@ export function buildProgram(
     return Err(failedError(targetRes.error));
   }
   const targetSpec = targetRes.value;
-  const prep = prepareProgram(source, options.runtime, true);
+  const wp = wholeProgram(source);
+  if (!wp.ok) {
+    return Err(rejectedError(wp.error));
+  }
+  const coreBc = options.optimize && options.runtime !== RuntimeMode.None
+    ? resolveRuntimeBitcode(options.runtimeLib, targetSpec)
+    : null;
+  const autoJobs = defaultJobCount();
+  const effectiveJobs = options.jobs > 0 ? options.jobs : autoJobs;
+  const cacheDir = cacheDirectory(options.noCache);
+  const cacheKey = cacheDir !== null
+    ? computeBuildCacheKey(
+        wp.value.whole.text,
+        options.optimize,
+        options.runtime === RuntimeMode.None,
+        targetSpec.triple,
+        effectiveJobs,
+        coreBc,
+      )
+    : "";
+  if (cacheDir !== null) {
+    const cached = lookupCachedBuild(cacheDir, cacheKey);
+    if (cached !== null) {
+      const linkedCached = options.runtime === RuntimeMode.None
+        ? linkFreestanding(
+            cached.objectPaths,
+            output,
+            options.optimize,
+            options.linkArgs,
+            targetSpec,
+          )
+        : cached.inlinedCore
+        ? linkProgramInlinedCore(
+            cached.objectPaths,
+            output,
+            options.optimize,
+            options.linkArgs,
+            targetSpec,
+          )
+        : linkProgram(
+            cached.objectPaths,
+            output,
+            options.optimize,
+            options.linkArgs,
+            options.runtimeLib,
+            targetSpec,
+          );
+      if (!linkedCached.ok) {
+        return Err(failedError(linkedCached.error));
+      }
+      return Ok();
+    }
+  }
+  const prep = prepareFromWhole(wp.value, source, options.runtime, true);
   if (!prep.ok) {
     return Err(prep.error);
   }
@@ -285,26 +358,46 @@ export function buildProgram(
     return Err(failedError(dirRes.error));
   }
   const dir = dirRes.value;
-  const objPath = join(dir, "program.o");
-  const coreBc = options.optimize && options.runtime !== RuntimeMode.None
-    ? resolveRuntimeBitcode(options.runtimeLib, targetSpec)
-    : null;
-  const written = writeObjectWithCore(
+  const written = writeProgramObjects(
     prep.value,
-    objPath,
+    dir,
     options.optimize,
     coreBc,
     cloneTargetSpec(targetSpec),
+    options.jobs,
+    autoJobs,
   );
   if (!written.ok) {
     removeDirAll(dir);
     return Err(failedError(written.error));
   }
+  if (cacheDir !== null) {
+    storeCachedBuild(cacheDir, cacheKey, written.value.objectPaths, written.value.inlinedCore);
+  }
   const linked = options.runtime === RuntimeMode.None
-    ? linkFreestanding(objPath, output, options.optimize, options.linkArgs, targetSpec)
-    : coreBc !== null
-    ? linkProgramInlinedCore(objPath, output, options.optimize, options.linkArgs, targetSpec)
-    : linkProgram(objPath, output, options.optimize, options.linkArgs, options.runtimeLib, targetSpec);
+    ? linkFreestanding(
+        written.value.objectPaths,
+        output,
+        options.optimize,
+        options.linkArgs,
+        targetSpec,
+      )
+    : written.value.inlinedCore
+    ? linkProgramInlinedCore(
+        written.value.objectPaths,
+        output,
+        options.optimize,
+        options.linkArgs,
+        targetSpec,
+      )
+    : linkProgram(
+        written.value.objectPaths,
+        output,
+        options.optimize,
+        options.linkArgs,
+        options.runtimeLib,
+        targetSpec,
+      );
   removeDirAll(dir);
   if (!linked.ok) {
     return Err(failedError(linked.error));
