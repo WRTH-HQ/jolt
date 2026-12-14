@@ -1,0 +1,117 @@
+import { llvmGetDefaultTargetTriple, llvmNormalizeTargetTriple } from "./llvm.jt";
+
+export const TARGET_OS_LINUX: i32 = 0;
+export const TARGET_OS_MACOS: i32 = 1;
+export const TARGET_OS_WINDOWS: i32 = 2;
+
+export const TARGET_ARCH_X86_64: i32 = 0;
+export const TARGET_ARCH_AARCH64: i32 = 1;
+
+export type TargetSpec = {
+  triple: string;
+  os: string;
+  arch: string;
+  osId: i32;
+  archId: i32;
+  cpu: string;
+  isNative: boolean;
+};
+
+function expandAlias(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower === "linux-x64" || lower === "linux-x86_64" || lower === "linux-amd64") {
+    return "x86_64-unknown-linux-gnu";
+  }
+  if (lower === "linux-arm64" || lower === "linux-aarch64") {
+    return "aarch64-unknown-linux-gnu";
+  }
+  if (lower === "macos-arm64" || lower === "macos-aarch64" || lower === "darwin-arm64") {
+    return "aarch64-apple-darwin";
+  }
+  if (lower === "macos-x64" || lower === "macos-x86_64" || lower === "darwin-x64") {
+    return "x86_64-apple-darwin";
+  }
+  if (lower === "windows-x64" || lower === "windows-x86_64" || lower === "win-x64") {
+    return "x86_64-pc-windows-gnu";
+  }
+  if (lower === "windows-arm64" || lower === "windows-aarch64" || lower === "win-arm64") {
+    return "aarch64-pc-windows-msvc";
+  }
+  return raw.clone();
+}
+
+function parseArch(triple: string): { arch: string; archId: i32; cpu: string }? {
+  const lower = triple.toLowerCase();
+  if (lower.startsWith("x86_64-") || lower.startsWith("amd64-")) {
+    return { arch: "x86_64", archId: TARGET_ARCH_X86_64, cpu: "generic" };
+  }
+  if (lower.startsWith("aarch64-") || lower.startsWith("arm64-")) {
+    return { arch: "aarch64", archId: TARGET_ARCH_AARCH64, cpu: "generic" };
+  }
+  return null;
+}
+
+function parseOs(triple: string): { os: string; osId: i32 }? {
+  const lower = triple.toLowerCase();
+  if (lower.includes("-linux")) {
+    return { os: "linux", osId: TARGET_OS_LINUX };
+  }
+  if (lower.includes("-darwin") || lower.includes("-macos") || lower.includes("-apple-")) {
+    return { os: "macos", osId: TARGET_OS_MACOS };
+  }
+  if (lower.includes("-windows") || lower.includes("-win32") || lower.includes("-mingw")) {
+    return { os: "windows", osId: TARGET_OS_WINDOWS };
+  }
+  return null;
+}
+
+export function resolveTarget(requested: string?): Result<TargetSpec, string> {
+  const hostRaw = llvmGetDefaultTargetTriple();
+  const hostTriple = llvmNormalizeTargetTriple(hostRaw);
+  const useHost = requested === null || requested.byteLength === 0;
+  const raw = requested === null || requested.byteLength === 0
+    ? hostTriple.clone()
+    : expandAlias(requested);
+  const triple = llvmNormalizeTargetTriple(raw);
+  const archInfo = parseArch(triple);
+  if (archInfo === null) {
+    return Err(
+      `unsupported target architecture in \`${raw}\` (supported: x86_64, aarch64)`,
+    );
+  }
+  const osInfo = parseOs(triple);
+  if (osInfo === null) {
+    return Err(
+      `unsupported target OS in \`${raw}\` (supported: linux, macos, windows)`,
+    );
+  }
+  const hostArch = parseArch(hostTriple);
+  const hostOs = parseOs(hostTriple);
+  const isNative =
+    useHost ||
+    (hostArch !== null &&
+      hostOs !== null &&
+      hostArch.archId === archInfo.archId &&
+      hostOs.osId === osInfo.osId);
+  return Ok({
+    triple,
+    os: osInfo.os,
+    arch: archInfo.arch,
+    osId: osInfo.osId,
+    archId: archInfo.archId,
+    cpu: archInfo.cpu,
+    isNative,
+  });
+}
+
+export function cloneTargetSpec(spec: TargetSpec): TargetSpec {
+  return {
+    triple: spec.triple.clone(),
+    os: spec.os.clone(),
+    arch: spec.arch.clone(),
+    osId: spec.osId,
+    archId: spec.archId,
+    cpu: spec.cpu.clone(),
+    isNative: spec.isNative,
+  };
+}

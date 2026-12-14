@@ -105,6 +105,7 @@ import {
   llvmInt32Type,
   llvmModuleCreate,
   llvmModuleDispose,
+  llvmPointerType,
   llvmPositionAtEnd,
   llvmRunPasses,
   llvmSetLinkage,
@@ -113,6 +114,7 @@ import {
   llvmVerifyModule,
   llvmVoidType,
 } from "./llvm.jt";
+import { TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
 import {
   arenaRelease,
   declareExportedExtern,
@@ -1165,9 +1167,13 @@ function hasTasks(g: CodegenState, prog: Program): boolean {
 
 function emitEntry(mut g: CodegenState, prog: Program, eng: CodegenEngine, mainId: FunctionId): void {
   const i32Ty = llvmInt32Type(g.context);
-  const entryFn = llvmAddFunction(g.module, "main", llvmFunctionType(i32Ty, [], false));
+  const ptrTy = llvmPointerType(g.context, 0);
+  const entryFn = llvmAddFunction(g.module, "main", llvmFunctionType(i32Ty, [i32Ty, ptrTy], false));
   const entryBlock = llvmAppendBasicBlock(g.context, entryFn, "entry");
   llvmPositionAtEnd(g.builder, entryBlock);
+  if (!g.noRuntime) {
+    g.call(g.runtime.argsInit, [llvmGetParam(entryFn, 0), llvmGetParam(entryFn, 1)], "");
+  }
   if (hasTasks(g, prog)) {
     tasksCode(g);
   }
@@ -1284,8 +1290,9 @@ export function writeObject(
   prog: Program,
   objectPath: string,
   optimize: boolean,
+  targetSpec: TargetSpec,
 ): Result<void, string> {
-  return writeModule(prog, objectPath, optimize, false, null);
+  return writeModule(prog, objectPath, optimize, false, null, targetSpec);
 }
 
 export function writeObjectWithCore(
@@ -1293,16 +1300,18 @@ export function writeObjectWithCore(
   objectPath: string,
   optimize: boolean,
   coreBitcode: string?,
+  targetSpec: TargetSpec,
 ): Result<void, string> {
-  return writeModule(prog, objectPath, optimize, false, coreBitcode);
+  return writeModule(prog, objectPath, optimize, false, coreBitcode, targetSpec);
 }
 
 export function writeBitcode(
   prog: Program,
   bitcodePath: string,
   optimize: boolean,
+  targetSpec: TargetSpec,
 ): Result<void, string> {
-  return writeModule(prog, bitcodePath, optimize, true, null);
+  return writeModule(prog, bitcodePath, optimize, true, null, targetSpec);
 }
 
 function writeModule(
@@ -1311,27 +1320,29 @@ function writeModule(
   optimize: boolean,
   emitBitcode: boolean,
   coreBitcode: string?,
+  targetSpec: TargetSpec,
 ): Result<void, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
   }
-  const triple = llvmGetDefaultTargetTriple();
+  const triple = targetSpec.triple.clone();
   const targetRes = llvmGetTargetFromTriple(triple);
   if (!targetRes.ok) {
     return Err(targetRes.error);
   }
   const level = optimize ? CodeGenOptLevel.Aggressive : CodeGenOptLevel.None;
+  const reloc = targetSpec.osId === TARGET_OS_WINDOWS ? RelocMode.Default : RelocMode.Pic;
   const machine = llvmCreateTargetMachine(
     targetRes.value,
     triple,
-    "generic",
+    targetSpec.cpu,
     "",
     level,
-    RelocMode.Pic,
+    reloc,
     CodeModel.Default,
   );
   if (machine.isNull()) {
-    return Err("LLVM cannot make code for this computer");
+    return Err(`LLVM cannot make code for target \`${triple}\``);
   }
   const ctx = llvmContextCreate();
   const mod = llvmModuleCreate(prog.source.path, ctx);
@@ -1343,6 +1354,7 @@ function writeModule(
     ctx,
     mod,
     targetData,
+    targetSpec,
     prog.source,
     prog.parts,
     prog.hasMain,

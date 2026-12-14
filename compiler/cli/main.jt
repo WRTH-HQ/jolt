@@ -43,7 +43,7 @@ const USAGE =
   "       jolt install                           install dependencies and update `jolt.lock`\n" +
   "       jolt run [--runtime none] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--runtime none] [<file>] [-o <program>]\n" +
+  "       jolt build [--release] [--runtime none] [--target <triple>] [<file>] [-o <program>]\n" +
   "                                              build the program\n" +
   "       jolt test [path]...                    run the tests of each `*.test.jt` file\n" +
   "       jolt check [--runtime none] [<file>...]\n" +
@@ -370,6 +370,7 @@ function runCommand(rest: string[]): i32 {
     runtime: runtime !== null ? runtime : cfgRuntime,
     linkArgs: allLink,
     runtimeLib,
+    target: null,
   };
   return runProgram(path, progArgs, options);
 }
@@ -425,6 +426,7 @@ function buildCommand(rest: string[]): i32 {
   let pathOpt: string? = null;
   const linkArgs: string[] = [];
   let runtimeLib: string? = null;
+  let target: string? = null;
   let idx: usize = 0;
   const len = rest.length as usize;
   while (idx < len) {
@@ -455,6 +457,10 @@ function buildCommand(rest: string[]): i32 {
     } else if (arg === "--runtime-lib") {
       if (idx + 1 >= len) { return usage(); }
       runtimeLib = rest[idx + 1].clone();
+      idx += 2;
+    } else if (arg === "--target") {
+      if (idx + 1 >= len) { return usage(); }
+      target = rest[idx + 1].clone();
       idx += 2;
     } else if (arg === "-L" || arg === "-l") {
       if (idx + 1 >= len) { return usage(); }
@@ -503,6 +509,7 @@ function buildCommand(rest: string[]): i32 {
     runtime: resolvedRuntime,
     linkArgs: allLink,
     runtimeLib,
+    target,
   };
   if (emitObj) {
     return buildObjectCommand(path, output, options);

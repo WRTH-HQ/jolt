@@ -955,6 +955,12 @@ export function externCalled(
   args: Argument[],
 ): CallValueResult {
   const name = fnNameText(prog, fnId);
+  if (name === "jolt_target_os_id") {
+    return callSome(llvmConstInt(llvmInt32Type(g.context), g.targetSpec.osId as u64, false));
+  }
+  if (name === "jolt_target_arch_id") {
+    return callSome(llvmConstInt(llvmInt32Type(g.context), g.targetSpec.archId as u64, false));
+  }
   return callCAbi(g, prog, eng, cCallNamed(name), prog.types.of(id), args);
 }
 

@@ -20,12 +20,14 @@ import { checkTypes } from "../sema/types/checker.jt";
 import { writeBitcode, writeObject, writeObjectWithCore } from "./generator.jt";
 import { linkFreestanding, linkProgram, linkProgramInlinedCore, resolveRuntimeBitcode } from "./link.jt";
 import { Program } from "./state.jt";
+import { cloneTargetSpec, resolveTarget } from "./target.jt";
 
 export type BuildOptions = {
   optimize: boolean;
   runtime: RuntimeMode;
   linkArgs: string[];
   runtimeLib: string?;
+  target: string?;
 };
 
 export function defaultBuildOptions(): BuildOptions {
@@ -34,6 +36,7 @@ export function defaultBuildOptions(): BuildOptions {
     runtime: RuntimeMode.Default,
     linkArgs: [],
     runtimeLib: null,
+    target: null,
   };
 }
 
@@ -268,6 +271,11 @@ export function buildProgram(
   output: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
+  const targetRes = resolveTarget(options.target);
+  if (!targetRes.ok) {
+    return Err(failedError(targetRes.error));
+  }
+  const targetSpec = targetRes.value;
   const prep = prepareProgram(source, options.runtime, true);
   if (!prep.ok) {
     return Err(prep.error);
@@ -279,18 +287,24 @@ export function buildProgram(
   const dir = dirRes.value;
   const objPath = join(dir, "program.o");
   const coreBc = options.optimize && options.runtime !== RuntimeMode.None
-    ? resolveRuntimeBitcode(options.runtimeLib)
+    ? resolveRuntimeBitcode(options.runtimeLib, targetSpec)
     : null;
-  const written = writeObjectWithCore(prep.value, objPath, options.optimize, coreBc);
+  const written = writeObjectWithCore(
+    prep.value,
+    objPath,
+    options.optimize,
+    coreBc,
+    cloneTargetSpec(targetSpec),
+  );
   if (!written.ok) {
     removeDirAll(dir);
     return Err(failedError(written.error));
   }
   const linked = options.runtime === RuntimeMode.None
-    ? linkFreestanding(objPath, output, options.optimize, options.linkArgs)
+    ? linkFreestanding(objPath, output, options.optimize, options.linkArgs, targetSpec)
     : coreBc !== null
-    ? linkProgramInlinedCore(objPath, output, options.optimize, options.linkArgs)
-    : linkProgram(objPath, output, options.optimize, options.linkArgs, options.runtimeLib);
+    ? linkProgramInlinedCore(objPath, output, options.optimize, options.linkArgs, targetSpec)
+    : linkProgram(objPath, output, options.optimize, options.linkArgs, options.runtimeLib, targetSpec);
   removeDirAll(dir);
   if (!linked.ok) {
     return Err(failedError(linked.error));
@@ -303,11 +317,15 @@ export function buildObject(
   objectPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
+  const targetRes = resolveTarget(options.target);
+  if (!targetRes.ok) {
+    return Err(failedError(targetRes.error));
+  }
   const prep = prepareProgram(source, options.runtime, false);
   if (!prep.ok) {
     return Err(prep.error);
   }
-  const written = writeObject(prep.value, objectPath, options.optimize);
+  const written = writeObject(prep.value, objectPath, options.optimize, targetRes.value);
   if (!written.ok) {
     return Err(failedError(written.error));
   }
@@ -319,11 +337,15 @@ export function buildBitcode(
   bitcodePath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
+  const targetRes = resolveTarget(options.target);
+  if (!targetRes.ok) {
+    return Err(failedError(targetRes.error));
+  }
   const prep = prepareProgram(source, options.runtime, false);
   if (!prep.ok) {
     return Err(prep.error);
   }
-  const written = writeBitcode(prep.value, bitcodePath, options.optimize);
+  const written = writeBitcode(prep.value, bitcodePath, options.optimize, targetRes.value);
   if (!written.ok) {
     return Err(failedError(written.error));
   }

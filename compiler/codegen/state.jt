@@ -80,6 +80,7 @@ import {
   llvmVoidType,
 } from "./llvm.jt";
 import { ActiveScope, DebugInfo } from "./debug.jt";
+import { TargetSpec } from "./target.jt";
 
 export enum Bug {
   IntegerOverflow,
@@ -258,6 +259,7 @@ export type Runtime = {
   panic: LlvmValue;
   isolateRun: LlvmValue;
   taskIsolate: LlvmValue;
+  argsInit: LlvmValue;
   failed: LlvmValue;
   end: LlvmValue;
 };
@@ -641,6 +643,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     panic: declareFn(mod, "jolt_panic", nothing, [ptr, sizeTy, ptr, sizeTy]),
     isolateRun: declareFn(mod, "jolt_isolate_run", byte, [ptr, ptr, ptr, ptr]),
     taskIsolate: declareFn(mod, "jolt_task_isolate", nothing, [ptr, ptr]),
+    argsInit: declareFn(mod, "jolt_args_init", nothing, [i32Ty, ptr]),
     failed: declareFn(mod, "jolt_failed", nothing, []),
     end: declareFn(mod, "jolt_end", nothing, []),
   };
@@ -716,6 +719,7 @@ export class CodegenState {
   tbaaData: LlvmValue;
   runtime: Runtime;
   target: LlvmTargetData;
+  targetSpec: TargetSpec;
   sizeType: LlvmType;
   stringType: LlvmType;
   viewType: LlvmType;
@@ -770,6 +774,7 @@ export class CodegenState {
     ctx: LlvmContext,
     mod: LlvmModule,
     target: LlvmTargetData,
+    targetSpec: TargetSpec,
     source: SourceFile,
     parts: Parts,
     hasMain: boolean,
@@ -821,6 +826,7 @@ export class CodegenState {
     this.tbaaData = tbaaData;
     this.runtime = rt;
     this.target = target;
+    this.targetSpec = targetSpec;
     this.sizeType = sizeTy;
     this.stringType = llvmStructType(ctx, [ptr, sizeTy, ptr], false);
     this.viewType = llvmStructType(ctx, [ptr, sizeTy], false);

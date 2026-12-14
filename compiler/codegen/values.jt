@@ -994,6 +994,10 @@ export function runtimeCalled(
   fnId: FunctionId,
   args: Argument[],
 ): CallValueResult {
+  const intrinsicName = prog.tree.text(prog.tree.fnNode(fnId).name.symbol);
+  if (intrinsicName === "jolt_target_triple") {
+    return { hasValue: true, value: stringConstant(g, g.targetSpec.triple) };
+  }
   const ptrTy = g.ptrType();
   const byteTy = llvmInt8Type(g.context);
   const held: HeldValue[] = [];

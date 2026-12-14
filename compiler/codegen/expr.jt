@@ -76,6 +76,7 @@ import {
   llvmConstAllOnes,
   llvmConstArray,
   llvmConstInt,
+  llvmConstIntGetZExtValue,
   llvmConstNull,
   llvmConstPointerNull,
   llvmConstReal,
@@ -91,6 +92,7 @@ import {
   llvmInt1Type,
   llvmInt8Type,
   llvmInt32Type,
+  llvmIsConstantInt,
   llvmPositionAtEnd,
   llvmSetAlignment,
   llvmSetGlobalConstant,
@@ -1029,6 +1031,13 @@ function logical(
   left: LlvmValue,
   right: ExprId,
 ): LlvmValue {
+  if (llvmIsConstantInt(left)) {
+    const leftTrue = llvmConstIntGetZExtValue(left) !== 0;
+    if (op === BinaryOp.And) {
+      return leftTrue ? eng.boolean(g, prog, right) : left;
+    }
+    return leftTrue ? left : eng.boolean(g, prog, right);
+  }
   const fn = g.currentFunction();
   const leftBlock = llvmGetInsertBlock(g.builder);
   const rightBlock = llvmAppendBasicBlock(g.context, fn, "right");
@@ -1295,11 +1304,16 @@ function conditional(
   thenExpr: ExprId,
   otherwiseExpr: ExprId,
 ): LlvmValue {
+  const condVal = eng.boolean(g, prog, condition);
+  if (llvmIsConstantInt(condVal)) {
+    return llvmConstIntGetZExtValue(condVal) !== 0
+      ? eng.value(g, prog, thenExpr)
+      : eng.value(g, prog, otherwiseExpr);
+  }
   const fn = g.currentFunction();
   const thenBlock = llvmAppendBasicBlock(g.context, fn, "then");
   const elseBlock = llvmAppendBasicBlock(g.context, fn, "else");
   const after = llvmAppendBasicBlock(g.context, fn, "after");
-  const condVal = eng.boolean(g, prog, condition);
   llvmBuildCondBr(g.builder, condVal, thenBlock, elseBlock);
 
   llvmPositionAtEnd(g.builder, thenBlock);
@@ -2494,13 +2508,21 @@ function ifStatement(
   thenStmt: StmtId,
   otherwiseStmt: StmtId,
 ): void {
+  const condVal = eng.boolean(g, prog, condition);
+  if (llvmIsConstantInt(condVal)) {
+    if (llvmConstIntGetZExtValue(condVal) !== 0) {
+      scoped(g, prog, eng, thenStmt);
+    } else if (otherwiseStmt !== NO_ID) {
+      scoped(g, prog, eng, otherwiseStmt);
+    }
+    return;
+  }
   const fn = g.currentFunction();
   const thenBlock = llvmAppendBasicBlock(g.context, fn, "then");
   const hasElse = otherwiseStmt !== NO_ID;
   const elseBlock = hasElse ? llvmAppendBasicBlock(g.context, fn, "else") : Pointer.null<u8>();
   const after = llvmAppendBasicBlock(g.context, fn, "after");
 
-  const condVal = eng.boolean(g, prog, condition);
   llvmBuildCondBr(g.builder, condVal, thenBlock, hasElse ? elseBlock : after);
 
   llvmPositionAtEnd(g.builder, thenBlock);
