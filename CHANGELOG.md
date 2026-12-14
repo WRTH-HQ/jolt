@@ -3,6 +3,25 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.7.4
+
+The compiler now loads `lib/std/` lazily from the sysroot on disk
+(`JOLT_STD_DIR`, `<exe>/../lib/std`, or `lib/std`) instead of embedding all 44
+standard library modules as string literals inside `compiler/syntax/stdSources.jt`
+(shrinking it from 220 KB to 15 KB so edits to `lib/std/` take effect immediately).
+Builds now use a SHA-256 content-hashed incremental object cache (`.jolt/cache` or
+`JOLT_CACHE_DIR`, disabled with `--no-cache` or `JOLT_NO_CACHE=1`), turning
+unchanged rebuilds of the full self-hosted compiler from minutes into ~1.5 seconds.
+Large programs also split LLVM optimization and machine code generation across
+parallel Codegen Units (`--jobs <n>` / `-j <n>`, automatic on multi-core hosts)
+while preserving deterministic linking and passing all 12/12 test suites.
+
+feat:
+- load lib/std/ lazily from sysroot on disk (b28321b)
+
+perf:
+- add content-hashed object cache and parallel LLVM CGUs (faca125)
+
 ## v0.7.3
 
 Jolt now supports cross-compilation via `jolt build --target <triple>` (with

@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: Steps 0–7 are built and Jolt is fully self-hosted (`v0.7.3`). See
+Status: Steps 0–7 are built and Jolt is fully self-hosted (`v0.7.4`). See
 [where the work stands](#where-the-work-stands).
 
 The design is complete enough to start building steps 0 to 2. It has been
@@ -250,7 +250,7 @@ in containers, `isolate` crash containment with `CrashError`, `std/time` clocks
 (`nowMs`, `monotonicMs`), `std/json` (`parse<T>`, `stringify`, `parseValue`,
 `JsonValue`, `JsonError`), and `std/net` (`TcpListener`, `TcpStream`, `NetError`) are all implemented.
 
-Step 7, self-hosting, is built (`v0.7.3`). The compiler (`compiler/`), the
+Step 7, self-hosting, is built (`v0.7.4`). The compiler (`compiler/`), the
 minimal language core (`lib/core/`, `libjolt_core.a`), and the full multi-file
 standard library (`lib/std/`: `math/`, `crypto/`, `regex/`, `json/`, `fs/`,
 `io/`, `net/`, `http/`, `process/`, `collections/`, `time/`, `os.jt`, `path.jt`,

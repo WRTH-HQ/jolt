@@ -34,7 +34,7 @@ import { addCommand, initCommand, installCommand } from "./package.jt";
 @extern("C") declare function _exit(code: i32): void;
 @extern("C") declare function fflush(stream: Pointer<u8>): i32;
 
-const VERSION = "0.7.3";
+const VERSION = "0.7.4";
 
 const USAGE =
   "usage: jolt init [<name>]                     create a new `jolt.json` project\n" +
