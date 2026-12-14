@@ -26,7 +26,7 @@ import { runLsp } from "../lsp/server.jt";
 import { isTestFile } from "../sema/pipeline.jt";
 import { RuntimeMode, findProject } from "../syntax/project.jt";
 import { SourceFile, createSourceFile } from "../syntax/source.jt";
-import { addCommand, initCommand, installCommand } from "./package.jt";
+import { addCommand, initCommand, installCommand, removeCommand } from "./package.jt";
 
 @extern("C") declare function fork(): i32;
 @extern("C") declare function execv(path: Pointer<u8>, argv: Pointer<Pointer<u8>>): i32;
@@ -40,7 +40,8 @@ const USAGE =
   "usage: jolt init [<name>]                     create a new `jolt.json` project\n" +
   "       jolt add <name> (--path <dir> | --git <url> [--tag <ref>]) [--allow <perms>]\n" +
   "                                              add a dependency to `jolt.json`\n" +
-  "       jolt install                           install dependencies and update `jolt.lock`\n" +
+  "       jolt remove <name>                     remove a dependency from `jolt.json`\n" +
+  "       jolt install [--frozen]                install dependencies and update `jolt.lock`\n" +
   "       jolt run [--runtime none] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
   "       jolt build [--release] [--runtime none] [--target <triple>] [--jobs <n>] [--no-cache] [<file>] [-o <program>]\n" +
@@ -712,6 +713,9 @@ function dispatch(argv: string[]): i32 {
   }
   if (cmd === "add") {
     return addCommand(sliceStrings(argv, 1));
+  }
+  if (cmd === "remove") {
+    return removeCommand(sliceStrings(argv, 1));
   }
   if (cmd === "install") {
     return installCommand(sliceStrings(argv, 1));

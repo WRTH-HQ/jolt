@@ -1,5 +1,15 @@
-import { createDir, exists, isDir, writeText } from "std/fs";
+import {
+  createDir,
+  exists,
+  isDir,
+  readDir,
+  readText,
+  removeDir,
+  removeFile,
+  writeText,
+} from "std/fs";
 import { TextEncoder } from "std/io";
+import { JsonValue, parseValue } from "std/json";
 import { basename, dirname, join } from "std/path";
 import { Command, cwd } from "std/process";
 import { decodeUtf8Lossy } from "../syntax/source.jt";
@@ -116,18 +126,94 @@ type LockedPackage = {
   resolved: string;
 };
 
+function sortLockedPackages(packages: LockedPackage[]): LockedPackage[] {
+  const out: LockedPackage[] = [];
+  for (let i: usize = 0; i < (packages.length as usize); i += 1) {
+    out.push(packages[i].clone());
+  }
+  for (let i: usize = 1; i < (out.length as usize); i += 1) {
+    const key = out[i].clone();
+    let j = i;
+    while (j > 0 && out[j - 1].name > key.name) {
+      out[j] = out[j - 1].clone();
+      j -= 1;
+    }
+    out[j] = key;
+  }
+  return out;
+}
+
 function formatLockfile(packages: LockedPackage[]): string {
   if (packages.length === 0) {
     return "{\n  \"version\": 1,\n  \"packages\": {}\n}\n";
   }
+  const sorted = sortLockedPackages(packages);
   const entries: string[] = [];
-  for (let i: usize = 0; i < (packages.length as usize); i += 1) {
-    const pkg = packages[i];
+  for (let i: usize = 0; i < (sorted.length as usize); i += 1) {
+    const pkg = sorted[i];
     entries.push(
       `    "${escapeJson(pkg.name)}": {\n      "kind": "${escapeJson(pkg.kind)}",\n      "source": "${escapeJson(pkg.source)}",\n      "resolved": "${escapeJson(pkg.resolved)}"\n    }`,
     );
   }
   return `{\n  "version": 1,\n  "packages": {\n${entries.join(",\n")}\n  }\n}\n`;
+}
+
+function jsonStringField(obj: JsonValue, key: string): string? {
+  const v = obj.get(key);
+  if (v === null || v.kind !== "string") {
+    return null;
+  }
+  return v.stringValue.clone();
+}
+
+function parseLockfile(lockPath: string): Result<Map<string, LockedPackage>, string> {
+  const rd = readText(lockPath);
+  if (!rd.ok) {
+    return Err(`cannot read \`${lockPath}\`: ${rd.error.message}`);
+  }
+  const parsed = parseValue(rd.value);
+  if (!parsed.ok) {
+    return Err(`invalid \`jolt.lock\`: ${parsed.error.message}`);
+  }
+  const root = parsed.value;
+  if (root.kind !== "object") {
+    return Err("invalid `jolt.lock`: expected top-level object");
+  }
+  const pkgsVal = root.get("packages");
+  if (pkgsVal === null || pkgsVal.kind !== "object") {
+    return Err("invalid `jolt.lock`: missing `packages` object");
+  }
+  const out = new Map<string, LockedPackage>();
+  for (let i: usize = 0; i < (pkgsVal.objectKeys.length as usize); i += 1) {
+    const name = pkgsVal.objectKeys[i];
+    const entry = pkgsVal.objectValues[i];
+    if (entry.kind !== "object") {
+      return Err(`invalid \`jolt.lock\`: entry \`${name}\` must be an object`);
+    }
+    const kind = jsonStringField(entry, "kind");
+    const source = jsonStringField(entry, "source");
+    const resolved = jsonStringField(entry, "resolved");
+    if (kind === null || source === null || resolved === null) {
+      return Err(`invalid \`jolt.lock\`: entry \`${name}\` is missing \`kind\`, \`source\`, or \`resolved\``);
+    }
+    out.set(name.clone(), { name: name.clone(), kind, source, resolved });
+  }
+  return Ok(out);
+}
+
+function removeDirTree(path: string): void {
+  const entries = readDir(path);
+  if (entries.ok) {
+    for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
+      const child = join(path, entries.value[i]);
+      if (isDir(child)) {
+        removeDirTree(child);
+      } else {
+        removeFile(child) catch {};
+      }
+    }
+  }
+  removeDir(path) catch {};
 }
 
 function ensureDirAll(dir: string): Result<void, string> {
@@ -200,16 +286,44 @@ function gitHeadSha(dir: string): string? {
   return out.value.stdout.trim();
 }
 
-function installConfig(root: string, config: ProjectConfig): i32 {
+function installConfig(root: string, config: ProjectConfig, frozen: boolean): i32 {
+  const lockPath = join(root, "jolt.lock");
+  let existingLock: Map<string, LockedPackage>? = null;
+  if (frozen) {
+    if (!exists(lockPath)) {
+      console.error("error: `jolt install --frozen` requires an existing `jolt.lock`");
+      return 1;
+    }
+    const parsedLock = parseLockfile(lockPath);
+    if (!parsedLock.ok) {
+      console.error(`error: ${parsedLock.error}`);
+      return 1;
+    }
+    if ((parsedLock.value.keys().length as usize) !== (config.dependencies.length as usize)) {
+      console.error("error: `jolt.lock` is out of sync with `jolt.json` (run `jolt install` to update)");
+      return 1;
+    }
+    existingLock = parsedLock.value;
+  }
+
   const locked: LockedPackage[] = [];
   for (let i: usize = 0; i < (config.dependencies.length as usize); i += 1) {
     const dep = config.dependencies[i];
+    const pinned = existingLock !== null ? existingLock.get(dep.name)?.clone() : null;
+    if (frozen && pinned === null) {
+      console.error(`error: dependency \`${dep.name}\` is missing from \`jolt.lock\``);
+      return 1;
+    }
     if (dep.sourceKind === DepSourceKind.Path) {
       if (!isDir(dep.path)) {
         console.error(`error: path dependency \`${dep.name}\` does not exist at \`${dep.path}\``);
         return 1;
       }
       const rel = relativeDisplay(root, dep.path);
+      if (frozen && pinned !== null && (pinned.kind !== "path" || pinned.source !== rel)) {
+        console.error(`error: path dependency \`${dep.name}\` does not match \`jolt.lock\``);
+        return 1;
+      }
       locked.push({
         name: dep.name.clone(),
         kind: "path",
@@ -217,13 +331,24 @@ function installConfig(root: string, config: ProjectConfig): i32 {
         resolved: rel,
       });
     } else if (dep.sourceKind === DepSourceKind.Git) {
+      if (frozen && pinned !== null && (pinned.kind !== "git" || pinned.source !== dep.gitUrl)) {
+        console.error(`error: git dependency \`${dep.name}\` does not match \`jolt.lock\``);
+        return 1;
+      }
       const target = dependencyPackageDir(dep, root);
-      const sync = syncGitDep(dep.name, dep.gitUrl, dep.gitRev, target);
+      const wantRev = frozen && pinned !== null ? pinned.resolved.clone() : dep.gitRev;
+      const sync = syncGitDep(dep.name, dep.gitUrl, wantRev, target);
       if (!sync.ok) {
         console.error(`error: ${sync.error}`);
         return 1;
       }
       const sha = gitHeadSha(target) ?? "unknown";
+      if (frozen && pinned !== null && sha !== pinned.resolved) {
+        console.error(
+          `error: git dependency \`${dep.name}\` resolved to \`${sha}\`, expected \`${pinned.resolved}\` from \`jolt.lock\``,
+        );
+        return 1;
+      }
       locked.push({
         name: dep.name.clone(),
         kind: "git",
@@ -232,7 +357,10 @@ function installConfig(root: string, config: ProjectConfig): i32 {
       });
     }
   }
-  const lockPath = join(root, "jolt.lock");
+  if (frozen) {
+    console.log(`verified and installed ${locked.length} locked package(s)`);
+    return 0;
+  }
   const w = writeText(lockPath, formatLockfile(locked));
   if (!w.ok) {
     console.error(`error: cannot write \`${lockPath}\`: ${w.error.message}`);
@@ -419,13 +547,74 @@ export function addCommand(args: string[]): i32 {
     console.error(`error: cannot write \`${manifestPath}\`: ${wm.error.message}`);
     return 1;
   }
-  return installConfig(rootDir, config);
+  return installConfig(rootDir, config, false);
+}
+
+export function removeCommand(args: string[]): i32 {
+  if (args.length !== 1) {
+    console.error("usage: jolt remove <name>");
+    return 2;
+  }
+  const depName = args[0];
+  const foundRes = findProject(".");
+  if (!foundRes.ok) {
+    console.error(`error: ${foundRes.error}`);
+    return 1;
+  }
+  const found = foundRes.value;
+  if (found === null) {
+    console.error("error: no `jolt.json` found");
+    return 1;
+  }
+  const manifestPath = found.manifestPath.clone();
+  const config = found.config;
+  const root = dirname(manifestPath);
+  const rootDir = root.byteLength > 0 ? root : ".";
+
+  const remaining: Dependency[] = [];
+  let removedGitDir: string? = null;
+  let foundDep = false;
+  for (let i: usize = 0; i < (config.dependencies.length as usize); i += 1) {
+    const dep = config.dependencies[i];
+    if (dep.name === depName) {
+      foundDep = true;
+      if (dep.sourceKind === DepSourceKind.Git) {
+        removedGitDir = dependencyPackageDir(dep, rootDir);
+      }
+    } else {
+      remaining.push(dep.clone());
+    }
+  }
+  if (!foundDep) {
+    console.error(`error: dependency \`${depName}\` is not in \`jolt.json\``);
+    return 1;
+  }
+  config.dependencies = remaining;
+  const wm = writeText(manifestPath, formatManifest(config, rootDir));
+  if (!wm.ok) {
+    console.error(`error: cannot write \`${manifestPath}\`: ${wm.error.message}`);
+    return 1;
+  }
+  if (removedGitDir !== null && isDir(removedGitDir)) {
+    removeDirTree(removedGitDir);
+  }
+  const code = installConfig(rootDir, config, false);
+  if (code !== 0) {
+    return code;
+  }
+  console.log(`removed dependency \`${depName}\``);
+  return 0;
 }
 
 export function installCommand(args: string[]): i32 {
-  if (args.length > 0) {
-    console.error("usage: jolt install");
-    return 2;
+  let frozen = false;
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (args[i] === "--frozen") {
+      frozen = true;
+    } else {
+      console.error("usage: jolt install [--frozen]");
+      return 2;
+    }
   }
   const foundRes = findProject(".");
   if (!foundRes.ok) {
@@ -439,5 +628,5 @@ export function installCommand(args: string[]): i32 {
   }
   const root = dirname(found.manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
-  return installConfig(rootDir, found.config);
+  return installConfig(rootDir, found.config, frozen);
 }
