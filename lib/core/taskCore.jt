@@ -57,13 +57,15 @@ const SCHED_STOP_COND_OFF: usize = 128;
 const SCHED_SYNC_SIZE: usize = 192;
 
 export const MAX_WORKERS: usize = 64;
-const WORKER_STRIDE: usize = 64;
-const WORKER_LOCK_OFF: usize = 0;
-const WORKER_LEN_OFF: usize = 8;
-const WORKER_ITEMS_OFF: usize = 16;
-const WORKER_HEAD_OFF: usize = 24;
-const WORKER_TAIL_OFF: usize = 32;
-const WORKER_CAP_OFF: usize = 40;
+// Two cache lines per worker so thief `top` (line 0) never false-shares with owner `bottom` (line 1).
+const WORKER_STRIDE: usize = 128;
+const WORKER_TOP_OFF: usize = 0;
+const WORKER_STEALERS_OFF: usize = 8;
+const WORKER_BOTTOM_OFF: usize = 64;
+const WORKER_BUF_OFF: usize = 72;
+const WORKER_OWNER_POP_OFF: usize = 80;
+const DEQUE_CAP: usize = 4096;
+const DEQUE_MASK: usize = 4095;
 
 const FREELIST_BUCKETS: usize = 4;
 const FREELIST_STRIDE: usize = 24;
@@ -218,61 +220,39 @@ function workerSlot(wid: usize): Pointer<u8> {
   return unsafe Pointer.fromAddress<u8>(WORKERS_TABLE_PTR.load()).add(wid * WORKER_STRIDE);
 }
 
-function spinLock(slot: Pointer<u8>): void {
-  const lk = unsafe slot.add(WORKER_LOCK_OFF).cast<Atomic<u32>>();
-  while (!(unsafe lk[0].compareExchange(0, 1))) {}
-}
-
-function spinTryLock(slot: Pointer<u8>): boolean {
-  const lk = unsafe slot.add(WORKER_LOCK_OFF).cast<Atomic<u32>>();
-  return unsafe lk[0].compareExchange(0, 1);
-}
-
-function spinUnlock(slot: Pointer<u8>): void {
-  const lk = unsafe slot.add(WORKER_LOCK_OFF).cast<Atomic<u32>>();
-  unsafe lk[0].store(0);
+function ensureWorkerBuf(slot: Pointer<u8>): Pointer<Atomic<usize>> {
+  const bufField = unsafe slot.add(WORKER_BUF_OFF).cast<Atomic<usize>>();
+  const existing = unsafe bufField[0].load();
+  if (existing !== 0) {
+    return unsafe Pointer.fromAddress<Atomic<usize>>(existing);
+  }
+  const raw = rawAllocZeroed(DEQUE_CAP * sizeOf<usize>());
+  if (unsafe bufField[0].compareExchange(0, raw.address())) {
+    return unsafe raw.cast<Atomic<usize>>();
+  }
+  unsafe free(raw);
+  return unsafe Pointer.fromAddress<Atomic<usize>>(bufField[0].load());
 }
 
 export function workerPushLocal(wid: usize, task: Pointer<u8>): void {
-  unsafe {
-    taskHeaderPtr(task).cast<u8>().add(1).write(RUN_QUEUED);
-  }
   const slot = workerSlot(wid);
-  spinLock(slot);
-  unsafe {
-    const lenPtr = slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
-    const itemsPtr = slot.add(WORKER_ITEMS_OFF).cast<Pointer<Pointer<u8>>>();
-    const headPtr = slot.add(WORKER_HEAD_OFF).cast<usize>();
-    const tailPtr = slot.add(WORKER_TAIL_OFF).cast<usize>();
-    const capPtr = slot.add(WORKER_CAP_OFF).cast<usize>();
-    const len = lenPtr[0].load();
-    let cap = capPtr.read();
-    let head = headPtr.read();
-    let tail = tailPtr.read();
-    let items = itemsPtr.read();
-    if (len >= cap) {
-      const nextCap: usize = cap === 0 ? 64 : cap * 2;
-      const nextBuf = rawAlloc(nextCap * sizeOf<Pointer<u8>>()).cast<Pointer<u8>>();
-      const mask = cap - 1;
-      for (let i: usize = 0; i < len; i += 1) {
-        nextBuf.add(i).write(items.add((head + i) & mask).read());
-      }
-      if (!items.isNull()) {
-        free(items.cast<u8>());
-      }
-      items = nextBuf;
-      head = 0;
-      tail = len;
-      cap = nextCap;
-      itemsPtr.write(items);
-      headPtr.write(head);
-      capPtr.write(cap);
-    }
-    items.add(tail).write(task);
-    tailPtr.write((tail + 1) & (cap - 1));
-    lenPtr[0].store(len + 1);
+  const topPtr = unsafe slot.add(WORKER_TOP_OFF).cast<Atomic<isize>>();
+  const botPtr = unsafe slot.add(WORKER_BOTTOM_OFF).cast<Atomic<isize>>();
+  const b = unsafe botPtr[0].load();
+  const t = unsafe topPtr[0].load();
+  if (b - t >= (DEQUE_CAP as isize)) {
+    schedulerLock();
+    queueTaskLocked(task);
+    schedulerUnlock();
+    return;
   }
-  spinUnlock(slot);
+  const buf = ensureWorkerBuf(slot);
+  const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
+  unsafe {
+    runAtom[0].store(RUN_QUEUED);
+    buf.add((b as usize) & DEQUE_MASK)[0].store(task.address());
+    botPtr[0].store(b + 1);
+  }
   if (SCHED_WORK_WAITERS.load() > 0) {
     schedulerLock();
     schedulerNotifyOne();
@@ -285,28 +265,48 @@ export function workerPopLocal(wid: usize): Pointer<u8> {
     return Pointer.null<u8>();
   }
   const slot = workerSlot(wid);
-  const lenPtr = unsafe slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
-  if ((unsafe lenPtr[0].load()) === 0) {
+  const bufAddr = unsafe slot.add(WORKER_BUF_OFF).cast<Atomic<usize>>()[0].load();
+  if (bufAddr === 0) {
     return Pointer.null<u8>();
   }
-  spinLock(slot);
-  let out = Pointer.null<u8>();
-  unsafe {
-    const len = lenPtr[0].load();
-    if (len > 0) {
-      const items = slot.add(WORKER_ITEMS_OFF).cast<Pointer<Pointer<u8>>>().read();
-      const tailPtr = slot.add(WORKER_TAIL_OFF).cast<usize>();
-      const cap = slot.add(WORKER_CAP_OFF).cast<usize>().read();
-      const newTail = (tailPtr.read() + cap - 1) & (cap - 1);
-      tailPtr.write(newTail);
-      lenPtr[0].store(len - 1);
-      const item = items.add(newTail).read();
-      taskHeaderPtr(item).cast<u8>().add(1).write(RUN_RUNNING);
-      out = item;
+  const topPtr = unsafe slot.add(WORKER_TOP_OFF).cast<Atomic<isize>>();
+  const botPtr = unsafe slot.add(WORKER_BOTTOM_OFF).cast<Atomic<isize>>();
+  const ownerPop = unsafe slot.add(WORKER_OWNER_POP_OFF).cast<Atomic<u32>>();
+  const buf = unsafe Pointer.fromAddress<Atomic<usize>>(bufAddr);
+
+  while (true) {
+    unsafe ownerPop[0].store(1);
+    const b = (unsafe botPtr[0].load()) - 1;
+    unsafe botPtr[0].store(b);
+    const t = unsafe topPtr[0].load();
+    if (t <= b) {
+      const addr = unsafe buf.add((b as usize) & DEQUE_MASK)[0].load();
+      let won = true;
+      if (t === b) {
+        won = unsafe topPtr[0].compareExchange(t, t + 1);
+        unsafe botPtr[0].store(b + 1);
+      }
+      if (!won) {
+        unsafe ownerPop[0].store(0);
+        return Pointer.null<u8>();
+      }
+      if (addr === 0) {
+        unsafe ownerPop[0].store(0);
+        continue;
+      }
+      const task = unsafe Pointer.fromAddress<u8>(addr);
+      const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
+      const claimed = unsafe runAtom[0].compareExchange(RUN_QUEUED, RUN_RUNNING);
+      unsafe ownerPop[0].store(0);
+      if (claimed) {
+        return task;
+      }
+      continue;
     }
+    unsafe botPtr[0].store(b + 1);
+    unsafe ownerPop[0].store(0);
+    return Pointer.null<u8>();
   }
-  spinUnlock(slot);
-  return out;
 }
 
 export function workerStealAny(selfWid: usize): Pointer<u8> {
@@ -317,31 +317,38 @@ export function workerStealAny(selfWid: usize): Pointer<u8> {
   for (let off: usize = 1; off < count; off += 1) {
     const victim = (selfWid + off) % count;
     const slot = workerSlot(victim);
-    const lenPtr = unsafe slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
-    if ((unsafe lenPtr[0].load()) === 0) {
+    const bufAddr = unsafe slot.add(WORKER_BUF_OFF).cast<Atomic<usize>>()[0].load();
+    if (bufAddr === 0) {
       continue;
     }
-    if (!spinTryLock(slot)) {
-      continue;
-    }
-    let out = Pointer.null<u8>();
-    unsafe {
-      const len = lenPtr[0].load();
-      if (len > 0) {
-        const items = slot.add(WORKER_ITEMS_OFF).cast<Pointer<Pointer<u8>>>().read();
-        const headPtr = slot.add(WORKER_HEAD_OFF).cast<usize>();
-        const cap = slot.add(WORKER_CAP_OFF).cast<usize>().read();
-        const head = headPtr.read();
-        const item = items.add(head).read();
-        headPtr.write((head + 1) & (cap - 1));
-        lenPtr[0].store(len - 1);
-        taskHeaderPtr(item).cast<u8>().add(1).write(RUN_RUNNING);
-        out = item;
+    const topPtr = unsafe slot.add(WORKER_TOP_OFF).cast<Atomic<isize>>();
+    const botPtr = unsafe slot.add(WORKER_BOTTOM_OFF).cast<Atomic<isize>>();
+    const stealers = unsafe slot.add(WORKER_STEALERS_OFF).cast<Atomic<u32>>();
+    const buf = unsafe Pointer.fromAddress<Atomic<usize>>(bufAddr);
+
+    while (true) {
+      const t = unsafe topPtr[0].load();
+      const b = unsafe botPtr[0].load();
+      if (t >= b) {
+        break;
       }
-    }
-    spinUnlock(slot);
-    if (!out.isNull()) {
-      return out;
+      const _inc = unsafe stealers[0].add(1);
+      const addr = unsafe buf.add((t as usize) & DEQUE_MASK)[0].load();
+      if (!(unsafe topPtr[0].compareExchange(t, t + 1))) {
+        const _dec = unsafe stealers[0].sub(1);
+        break;
+      }
+      if (addr === 0) {
+        const _dec = unsafe stealers[0].sub(1);
+        continue;
+      }
+      const task = unsafe Pointer.fromAddress<u8>(addr);
+      const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
+      const claimed = unsafe runAtom[0].compareExchange(RUN_QUEUED, RUN_RUNNING);
+      const _dec = unsafe stealers[0].sub(1);
+      if (claimed) {
+        return task;
+      }
     }
   }
   return Pointer.null<u8>();
@@ -354,8 +361,9 @@ export function allLocalDequesEmpty(): boolean {
   }
   for (let w: usize = 0; w < count; w += 1) {
     const slot = workerSlot(w);
-    const lenPtr = unsafe slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
-    if ((unsafe lenPtr[0].load()) > 0) {
+    const topPtr = unsafe slot.add(WORKER_TOP_OFF).cast<Atomic<isize>>();
+    const botPtr = unsafe slot.add(WORKER_BOTTOM_OFF).cast<Atomic<isize>>();
+    if ((unsafe botPtr[0].load()) > (unsafe topPtr[0].load())) {
       return false;
     }
   }
@@ -370,33 +378,25 @@ function localRemoveAll(task: Pointer<u8>): void {
   const target = task.address();
   for (let w: usize = 0; w < count; w += 1) {
     const slot = workerSlot(w);
-    const lenPtr = unsafe slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
-    if ((unsafe lenPtr[0].load()) === 0) {
+    const bufAddr = unsafe slot.add(WORKER_BUF_OFF).cast<Atomic<usize>>()[0].load();
+    if (bufAddr === 0) {
       continue;
     }
-    spinLock(slot);
-    unsafe {
-      const len = lenPtr[0].load();
-      if (len > 0) {
-        const items = slot.add(WORKER_ITEMS_OFF).cast<Pointer<Pointer<u8>>>().read();
-        const head = slot.add(WORKER_HEAD_OFF).cast<usize>().read();
-        const cap = slot.add(WORKER_CAP_OFF).cast<usize>().read();
-        const mask = cap - 1;
-        let writeIdx: usize = 0;
-        for (let i: usize = 0; i < len; i += 1) {
-          const item = items.add((head + i) & mask).read();
-          if (item.address() !== target) {
-            items.add((head + writeIdx) & mask).write(item);
-            writeIdx += 1;
-          }
-        }
-        if (writeIdx !== len) {
-          slot.add(WORKER_TAIL_OFF).cast<usize>().write((head + writeIdx) & mask);
-          lenPtr[0].store(writeIdx);
-        }
-      }
+    const topPtr = unsafe slot.add(WORKER_TOP_OFF).cast<Atomic<isize>>();
+    const botPtr = unsafe slot.add(WORKER_BOTTOM_OFF).cast<Atomic<isize>>();
+    const buf = unsafe Pointer.fromAddress<Atomic<usize>>(bufAddr);
+    const t = unsafe topPtr[0].load();
+    const b = unsafe botPtr[0].load();
+    for (let idx = t; idx < b; idx += 1) {
+      const cell = unsafe buf.add((idx as usize) & DEQUE_MASK);
+      const _cleared = unsafe cell[0].compareExchange(target, 0);
     }
-    spinUnlock(slot);
+    const stealers = unsafe slot.add(WORKER_STEALERS_OFF).cast<Atomic<u32>>();
+    const ownerPop = unsafe slot.add(WORKER_OWNER_POP_OFF).cast<Atomic<u32>>();
+    while ((unsafe stealers[0].load()) !== 0) {}
+    if (currentWorkerId() !== (w as isize)) {
+      while ((unsafe ownerPop[0].load()) !== 0) {}
+    }
   }
 }
 
@@ -783,16 +783,22 @@ export function finishedInLocked(task: Pointer<u8>): void {
   }
 }
 
-// Remove from local and global queues before checking RUN_RUNNING so a worker cannot pop the task mid-release.
+// Atomically claim RUN_QUEUED -> RUN_ENDED and tombstone deques before checking RUN_RUNNING.
 export function whenStoppedLock(task: Pointer<u8>): void {
   schedulerLock();
   const base = getSchedBase();
-  readyRemoveLocked(task);
-  while ((unsafe taskHeaderPtr(task).read()).run === RUN_RUNNING) {
+  const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
+  while (true) {
+    const claimed = unsafe runAtom[0].compareExchange(RUN_QUEUED, RUN_ENDED);
+    if (claimed) {
+      readyRemoveLocked(task);
+    }
+    if ((unsafe runAtom[0].load()) !== RUN_RUNNING) {
+      break;
+    }
     const _prev = SCHED_STOP_WAITERS.add(1);
     const _rc = unsafe pthread_cond_wait(base.add(SCHED_STOP_COND_OFF), base.add(SCHED_MUTEX_OFF));
     const _after = SCHED_STOP_WAITERS.sub(1);
-    readyRemoveLocked(task);
   }
 }
 

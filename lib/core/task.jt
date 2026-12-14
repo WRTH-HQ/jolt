@@ -505,7 +505,6 @@ export function jolt_task_release(task: Pointer<u8>): void {
   }
   if (kind === KIND_CRASHED) {
     whenStoppedLock(task);
-    readyRemoveLocked(task);
     isolatedRemoveLocked(task);
     schedulerUnlock();
     jolt_task_free(task);
@@ -520,7 +519,6 @@ export function jolt_task_release(task: Pointer<u8>): void {
     hv.run = RUN_ENDED;
     h.write(hv);
   }
-  readyRemoveLocked(task);
   isolatedRemoveLocked(task);
   if (kind === KIND_TIMER) {
     timersRemoveLocked(task);
