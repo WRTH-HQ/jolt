@@ -15,6 +15,7 @@ import { pid } from "std/process";
 import {
   BuildErrorKind,
   BuildOptions,
+  buildBitcode,
   buildObject,
   buildProgram,
   checkSourceWith,
@@ -394,9 +395,31 @@ function buildObjectCommand(path: string, objectOpt: string?, options: BuildOpti
   return 1;
 }
 
+function buildBitcodeCommand(path: string, bitcodeOpt: string?, options: BuildOptions): i32 {
+  const bcPath = bitcodeOpt !== null ? bitcodeOpt : `${fileStem(path)}.bc`;
+  const source = readSource(path);
+  if (source === null) {
+    return finish(1);
+  }
+  const res = buildBitcode(source, bcPath, options);
+  if (res.ok) {
+    return 0;
+  }
+  if (res.error.kind === BuildErrorKind.Rejected) {
+    const diags = res.error.diagnostics;
+    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
+      console.error(diags[i].render(source));
+    }
+    return finish(diags.length as usize);
+  }
+  console.error(`error: \`${path}\` could not be built: ${res.error.message}`);
+  return 1;
+}
+
 function buildCommand(rest: string[]): i32 {
   let optimize = false;
   let emitObj = false;
+  let emitBc = false;
   let runtime: RuntimeMode? = null;
   let output: string? = null;
   let pathOpt: string? = null;
@@ -414,8 +437,12 @@ function buildCommand(rest: string[]): i32 {
       const kind = rest[idx + 1];
       if (kind === "obj") {
         emitObj = true;
+        emitBc = false;
+      } else if (kind === "bc") {
+        emitBc = true;
+        emitObj = false;
       } else {
-        console.error(`error: \`--emit\` must be \`obj\`, not \`${kind}\``);
+        console.error(`error: \`--emit\` must be \`obj\` or \`bc\`, not \`${kind}\``);
         return 2;
       }
       idx += 2;
@@ -479,6 +506,9 @@ function buildCommand(rest: string[]): i32 {
   };
   if (emitObj) {
     return buildObjectCommand(path, output, options);
+  }
+  if (emitBc) {
+    return buildBitcodeCommand(path, output, options);
   }
   const progPath = output !== null ? output : fileStem(path);
   return buildTo(path, progPath, options);

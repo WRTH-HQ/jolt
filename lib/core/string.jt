@@ -356,6 +356,29 @@ export function jolt_text_add_boolean(text: Pointer<ByteBuf>, value: u8): void {
 }
 
 @extern("C")
+export function jolt_text_init(slot: Pointer<u8>): void {
+  const ptr = unsafe slot.cast<ByteBuf>();
+  unsafe ptr.write({
+    data: slot.add(TEXT_BUF_SIZE),
+    len: 0,
+    cap: INLINE_CAP_BIT | TEXT_INLINE_CAP,
+  });
+}
+
+@extern("C")
+export function jolt_text_finish_inline(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
+  const b = unsafe text.read();
+  const made = joltStringNew(b.data, b.len);
+  bufFree(text);
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_text_drop_inline(text: Pointer<ByteBuf>): void {
+  bufFree(text);
+}
+
+@extern("C")
 export function jolt_text_finish(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
   const b = unsafe text.read();
   const made = joltStringNew(b.data, b.len);

@@ -567,7 +567,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     math,
     integerPower: declareFn(mod, "jolt_integer_power", byte, [widest, widest, i32Ty, byte, ptr]),
     stringEqual: declareFn(mod, "jolt_string_equal", byte, [ptr, sizeTy, ptr, sizeTy]),
-    textDrop: declareFn(mod, "jolt_text_drop", nothing, [ptr]),
+    textDrop: declareFn(mod, "jolt_text_drop_inline", nothing, [ptr]),
     taskRoom: declareFn(mod, "jolt_task_room", ptr, [sizeTy]),
     taskFree: declareFn(mod, "jolt_task_free", nothing, [ptr]),
     taskBegin: declareFn(mod, "jolt_task_begin", nothing, [ptr]),
@@ -634,9 +634,9 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     memAlloc: declareFn(mod, "jolt_mem_alloc", ptr, [sizeTy, sizeTy]),
     memRealloc: declareFn(mod, "jolt_mem_realloc", ptr, [ptr, sizeTy, sizeTy]),
     memFree: declareFn(mod, "jolt_mem_free", nothing, [ptr]),
-    textNew: declareFn(mod, "jolt_text_new", ptr, []),
+    textNew: declareFn(mod, "jolt_text_init", nothing, [ptr]),
     textAdd: makeWriters(ctx, mod, "jolt_text_add", [ptr], sizeTy),
-    textFinish: declareFn(mod, "jolt_text_finish", nothing, [ptr, ptr]),
+    textFinish: declareFn(mod, "jolt_text_finish_inline", nothing, [ptr, ptr]),
     bug: declareFn(mod, "jolt_bug", nothing, [ptr, sizeTy]),
     panic: declareFn(mod, "jolt_panic", nothing, [ptr, sizeTy, ptr, sizeTy]),
     isolateRun: declareFn(mod, "jolt_isolate_run", byte, [ptr, ptr, ptr, ptr]),
@@ -680,6 +680,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.stringMethods.includes,
     rt.stringMethods.startsWith,
     rt.stringMethods.endsWith,
+    rt.textFinish,
+    rt.textDrop,
   ];
   for (let i: usize = 0; i < (nocapture0.length as usize); i += 1) {
     llvmAddParamAttribute(nocapture0[i], 0, nocapture);

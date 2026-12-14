@@ -33,6 +33,45 @@ function resolveRuntimeLib(runtimeLib: string?): Result<string, string> {
   );
 }
 
+function bitcodeSibling(libPath: string): string? {
+  if (libPath.endsWith(".a") && libPath.byteLength > 2) {
+    const stem = libPath.slice(libPath.start, libPath.prev(libPath.prev(libPath.end)));
+    const bc = `${stem}.bc`;
+    if (exists(bc)) {
+      return bc;
+    }
+  }
+  return null;
+}
+
+export function resolveRuntimeBitcode(runtimeLib: string?): string? {
+  if (runtimeLib !== null && runtimeLib.byteLength > 0) {
+    return bitcodeSibling(runtimeLib);
+  }
+  const bcEnv = env("JOLT_RUNTIME_BC");
+  if (bcEnv !== null && bcEnv.byteLength > 0 && exists(bcEnv)) {
+    return bcEnv;
+  }
+  const fromEnv = env("JOLT_RUNTIME_LIB");
+  if (fromEnv !== null && fromEnv.byteLength > 0) {
+    return bitcodeSibling(fromEnv);
+  }
+  const exe = program();
+  const exeDir = dirname(exe);
+  const candidates: string[] = [
+    join(exeDir, "libjolt_core.bc"),
+    join(join(exeDir, ".."), join("lib", "libjolt_core.bc")),
+    join(join(exeDir, ".."), join("build", "libjolt_core.bc")),
+    "build/libjolt_core.bc",
+  ];
+  for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+    if (exists(candidates[i])) {
+      return candidates[i].clone();
+    }
+  }
+  return null;
+}
+
 export function linkProgram(
   objectPath: string,
   outputPath: string,
@@ -47,6 +86,34 @@ export function linkProgram(
   const cmd = new Command("cc");
   cmd.arg(objectPath);
   cmd.arg(rtRes.value);
+  cmd.args(["-lm", "-lpthread", "-ldl"]);
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    cmd.arg(extraArgs[i]);
+  }
+  if (optimize) {
+    cmd.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]);
+  } else {
+    cmd.arg("-Wl,--gc-sections");
+  }
+  cmd.args(["-o", outputPath]);
+  const out = cmd.output();
+  if (!out.ok) {
+    return Err(`cannot run the linker \`cc\`: ${out.error.message}`);
+  }
+  if (out.value.ok()) {
+    return Ok();
+  }
+  return Err(`the linker \`cc\` failed:\n${out.value.stderr}`);
+}
+
+export function linkProgramInlinedCore(
+  objectPath: string,
+  outputPath: string,
+  optimize: boolean,
+  extraArgs: string[],
+): Result<void, string> {
+  const cmd = new Command("cc");
+  cmd.arg(objectPath);
   cmd.args(["-lm", "-lpthread", "-ldl"]);
   for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
     cmd.arg(extraArgs[i]);

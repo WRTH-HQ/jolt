@@ -79,8 +79,31 @@ function findBytes(
   if (from > hayLen || needleLen > hayLen - from) {
     return NOT_FOUND;
   }
-  const base = unsafe hay.add(from);
   const rem = hayLen - from;
+  if (rem < 32) {
+    const limit = hayLen - needleLen;
+    const first = unsafe needle[0];
+    let i = from;
+    while (i <= limit) {
+      if ((unsafe hay[i]) === first) {
+        let matched = true;
+        let k: usize = 1;
+        while (k < needleLen) {
+          if ((unsafe hay[i + k]) !== (unsafe needle[k])) {
+            matched = false;
+            break;
+          }
+          k += 1;
+        }
+        if (matched) {
+          return i;
+        }
+      }
+      i += 1;
+    }
+    return NOT_FOUND;
+  }
+  const base = unsafe hay.add(from);
   const hit = needleLen === 1
     ? unsafe memchr(base, (unsafe needle[0]) as i32, rem)
     : unsafe memmem(base, rem, needle, needleLen);

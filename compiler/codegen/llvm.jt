@@ -684,6 +684,38 @@ export declare function LLVMGetFirstFunction(m: LlvmModule): LlvmValue;
 export declare function LLVMGetNextFunction(fn: LlvmValue): LlvmValue;
 
 @extern("C")
+export declare function LLVMGetFirstGlobal(m: LlvmModule): LlvmValue;
+
+@extern("C")
+export declare function LLVMGetNextGlobal(global: LlvmValue): LlvmValue;
+
+@extern("C")
+export declare function LLVMIsDeclaration(val: LlvmValue): i32;
+
+@extern("C")
+export declare function LLVMWriteBitcodeToFile(m: LlvmModule, path: Pointer<u8>): i32;
+
+@extern("C")
+export declare function LLVMCreateMemoryBufferWithContentsOfFile(
+  path: Pointer<u8>,
+  outMemBuf: Pointer<Pointer<u8>>,
+  outMessage: Pointer<Pointer<u8>>,
+): i32;
+
+@extern("C")
+export declare function LLVMParseBitcodeInContext2(
+  ctx: LlvmContext,
+  memBuf: Pointer<u8>,
+  outModule: Pointer<LlvmModule>,
+): i32;
+
+@extern("C")
+export declare function LLVMDisposeMemoryBuffer(memBuf: Pointer<u8>): void;
+
+@extern("C")
+export declare function LLVMLinkModules2(dest: LlvmModule, src: LlvmModule): i32;
+
+@extern("C")
 export declare function LLVMGetFirstBasicBlock(fn: LlvmValue): LlvmBlock;
 
 @extern("C")
@@ -4009,6 +4041,60 @@ export function llvmEmitAsmFile(
   filename: string,
 ): string? {
   return llvmEmitToFile(machine, mod, filename, CodeGenFileType.Assembly);
+}
+
+export function llvmWriteBitcodeToFile(mod: LlvmModule, filename: string): string? {
+  const cPath = cstrBytes(filename);
+  const rc = unsafe LLVMWriteBitcodeToFile(mod, cPath.pointer());
+  if (rc !== 0) {
+    return `failed to write LLVM bitcode to \`${filename}\``;
+  }
+  return null;
+}
+
+// Mark defined core symbols LinkOnceOdr before linking so LLVM can inline and dead-strip unused runtime code.
+export function llvmLinkCoreBitcode(
+  ctx: LlvmContext,
+  dest: LlvmModule,
+  bitcodePath: string,
+): string? {
+  const cPath = cstrBytes(bitcodePath);
+  let memBuf = Pointer.null<u8>();
+  let errMsg = Pointer.null<u8>();
+  const readFailed = unsafe LLVMCreateMemoryBufferWithContentsOfFile(
+    cPath.pointer(),
+    Pointer.of(memBuf),
+    Pointer.of(errMsg),
+  );
+  if (readFailed !== 0) {
+    const msg = takeLlvmMessage(errMsg);
+    return msg.byteLength > 0 ? msg : `failed to read bitcode \`${bitcodePath}\``;
+  }
+  let coreMod = Pointer.null<u8>();
+  const parseFailed = unsafe LLVMParseBitcodeInContext2(ctx, memBuf, Pointer.of(coreMod));
+  unsafe LLVMDisposeMemoryBuffer(memBuf);
+  if (parseFailed !== 0 || coreMod.isNull()) {
+    return `failed to parse LLVM bitcode \`${bitcodePath}\``;
+  }
+  let fn = unsafe LLVMGetFirstFunction(coreMod);
+  while (!fn.isNull()) {
+    if ((unsafe LLVMIsDeclaration(fn)) === 0 && (unsafe LLVMGetLinkage(fn)) === (Linkage.External as u32)) {
+      unsafe LLVMSetLinkage(fn, Linkage.LinkOnceOdr as u32);
+    }
+    fn = unsafe LLVMGetNextFunction(fn);
+  }
+  let g = unsafe LLVMGetFirstGlobal(coreMod);
+  while (!g.isNull()) {
+    if ((unsafe LLVMIsDeclaration(g)) === 0 && (unsafe LLVMGetLinkage(g)) === (Linkage.External as u32)) {
+      unsafe LLVMSetLinkage(g, Linkage.LinkOnceOdr as u32);
+    }
+    g = unsafe LLVMGetNextGlobal(g);
+  }
+  const linkFailed = unsafe LLVMLinkModules2(dest, coreMod);
+  if (linkFailed !== 0) {
+    return `failed to link core bitcode \`${bitcodePath}\``;
+  }
+  return null;
 }
 
 export function llvmCreatePassBuilderOptions(): LlvmPassBuilderOptions {

@@ -85,6 +85,8 @@ import {
   llvmDisposeTargetData,
   llvmDisposeTargetMachine,
   llvmEmitObjectFile,
+  llvmLinkCoreBitcode,
+  llvmWriteBitcodeToFile,
   llvmFunctionType,
   llvmGetDefaultTargetTriple,
   llvmGetEnumAttributeKind,
@@ -1283,6 +1285,33 @@ export function writeObject(
   objectPath: string,
   optimize: boolean,
 ): Result<void, string> {
+  return writeModule(prog, objectPath, optimize, false, null);
+}
+
+export function writeObjectWithCore(
+  prog: Program,
+  objectPath: string,
+  optimize: boolean,
+  coreBitcode: string?,
+): Result<void, string> {
+  return writeModule(prog, objectPath, optimize, false, coreBitcode);
+}
+
+export function writeBitcode(
+  prog: Program,
+  bitcodePath: string,
+  optimize: boolean,
+): Result<void, string> {
+  return writeModule(prog, bitcodePath, optimize, true, null);
+}
+
+function writeModule(
+  prog: Program,
+  outPath: string,
+  optimize: boolean,
+  emitBitcode: boolean,
+  coreBitcode: string?,
+): Result<void, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
   }
@@ -1347,8 +1376,23 @@ export function writeObject(
     return Err(`the code generator made wrong code:\n${verifyErr}`);
   }
 
+  let linkedCore = false;
+  if (optimize && !prog.noRuntime && coreBitcode !== null) {
+    const linkErr = llvmLinkCoreBitcode(ctx, mod, coreBitcode);
+    if (linkErr !== null) {
+      llvmModuleDispose(mod);
+      llvmDisposeTargetData(targetData);
+      llvmDisposeTargetMachine(machine);
+      llvmContextDispose(ctx);
+      return Err(linkErr);
+    }
+    linkedCore = true;
+  }
+
   const passes = optimize
-    ? "default<O3>"
+    ? linkedCore
+      ? "globaldce,default<O3>"
+      : "default<O3>"
     : programHasTasks
     ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
     : "";
@@ -1365,7 +1409,9 @@ export function writeObject(
     }
   }
 
-  const emitErr = llvmEmitObjectFile(machine, mod, objectPath);
+  const emitErr = emitBitcode
+    ? llvmWriteBitcodeToFile(mod, outPath)
+    : llvmEmitObjectFile(machine, mod, outPath);
   llvmModuleDispose(mod);
   llvmDisposeTargetData(targetData);
   llvmDisposeTargetMachine(machine);

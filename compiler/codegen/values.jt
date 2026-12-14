@@ -110,6 +110,7 @@ import {
   llvmInt1Type,
   llvmInt8Type,
   llvmInt32Type,
+  llvmArrayType,
   llvmInt64Type,
   llvmLookupIntrinsicId,
   llvmPositionAtEnd,
@@ -1949,7 +1950,10 @@ export function forOfString(
 }
 
 export function newText(mut g: CodegenState, prog: Program): LlvmValue {
-  return g.call(g.runtime.textNew, [], "text");
+  const slotTy = llvmArrayType(llvmInt64Type(g.context), 19);
+  const slot = g.roomOf(slotTy);
+  g.call(g.runtime.textNew, [slot], "");
+  return slot;
 }
 
 function addToText(

@@ -11,6 +11,7 @@ core:
 	$(JOLT) build --release --runtime none --emit obj lib/core/mod.jt -o build/jolt_core.o
 	rm -f build/libjolt_core.a
 	ar rcs build/libjolt_core.a build/jolt_core.o
+	$(JOLT) build --release --runtime none --emit bc lib/core/mod.jt -o build/libjolt_core.bc
 
 compiler: core
 	$(JOLT) build --release --runtime-lib build/libjolt_core.a $(LLVM_LINK_ARGS) compiler/cli/main.jt -o build/jolt.next
@@ -23,12 +24,15 @@ bootstrap:
 	$(JOLT) build --release --runtime none --emit obj lib/core/mod.jt -o build/bootstrap/core_s2.o
 	rm -f build/bootstrap/libjolt_core_s2.a
 	ar rcs build/bootstrap/libjolt_core_s2.a build/bootstrap/core_s2.o
+	$(JOLT) build --release --runtime none --emit bc lib/core/mod.jt -o build/bootstrap/libjolt_core_s2.bc
 	$(JOLT) build --release --runtime-lib build/bootstrap/libjolt_core_s2.a $(LLVM_LINK_ARGS) compiler/cli/main.jt -o build/bootstrap/jolt_s2
 	build/bootstrap/jolt_s2 build --release --runtime none --emit obj lib/core/mod.jt -o build/bootstrap/core_s3.o
 	rm -f build/bootstrap/libjolt_core_s3.a
 	ar rcs build/bootstrap/libjolt_core_s3.a build/bootstrap/core_s3.o
+	build/bootstrap/jolt_s2 build --release --runtime none --emit bc lib/core/mod.jt -o build/bootstrap/libjolt_core_s3.bc
 	build/bootstrap/jolt_s2 build --release --runtime-lib build/bootstrap/libjolt_core_s3.a $(LLVM_LINK_ARGS) compiler/cli/main.jt -o build/bootstrap/jolt_s3
 	cmp build/bootstrap/core_s2.o build/bootstrap/core_s3.o
+	cmp build/bootstrap/libjolt_core_s2.bc build/bootstrap/libjolt_core_s3.bc
 	cmp build/bootstrap/jolt_s2 build/bootstrap/jolt_s3
 	@echo "Bootstrap fixed point verified (Stage 2 == Stage 3 byte-for-byte)."
 

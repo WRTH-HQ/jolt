@@ -17,8 +17,8 @@ import { checkOwnership } from "../sema/ownership.jt";
 import { checkPermissions } from "../sema/permissions.jt";
 import { checked, isTestFile, ofFiles, wholeProgram } from "../sema/pipeline.jt";
 import { checkTypes } from "../sema/types/checker.jt";
-import { writeObject } from "./generator.jt";
-import { linkFreestanding, linkProgram } from "./link.jt";
+import { writeBitcode, writeObject, writeObjectWithCore } from "./generator.jt";
+import { linkFreestanding, linkProgram, linkProgramInlinedCore, resolveRuntimeBitcode } from "./link.jt";
 import { Program } from "./state.jt";
 
 export type BuildOptions = {
@@ -278,13 +278,18 @@ export function buildProgram(
   }
   const dir = dirRes.value;
   const objPath = join(dir, "program.o");
-  const written = writeObject(prep.value, objPath, options.optimize);
+  const coreBc = options.optimize && options.runtime !== RuntimeMode.None
+    ? resolveRuntimeBitcode(options.runtimeLib)
+    : null;
+  const written = writeObjectWithCore(prep.value, objPath, options.optimize, coreBc);
   if (!written.ok) {
     removeDirAll(dir);
     return Err(failedError(written.error));
   }
   const linked = options.runtime === RuntimeMode.None
     ? linkFreestanding(objPath, output, options.optimize, options.linkArgs)
+    : coreBc !== null
+    ? linkProgramInlinedCore(objPath, output, options.optimize, options.linkArgs)
     : linkProgram(objPath, output, options.optimize, options.linkArgs, options.runtimeLib);
   removeDirAll(dir);
   if (!linked.ok) {
@@ -303,6 +308,22 @@ export function buildObject(
     return Err(prep.error);
   }
   const written = writeObject(prep.value, objectPath, options.optimize);
+  if (!written.ok) {
+    return Err(failedError(written.error));
+  }
+  return Ok();
+}
+
+export function buildBitcode(
+  source: SourceFile,
+  bitcodePath: string,
+  options: BuildOptions,
+): Result<void, BuildError> {
+  const prep = prepareProgram(source, options.runtime, false);
+  if (!prep.ok) {
+    return Err(prep.error);
+  }
+  const written = writeBitcode(prep.value, bitcodePath, options.optimize);
   if (!written.ok) {
     return Err(failedError(written.error));
   }
