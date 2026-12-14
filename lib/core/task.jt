@@ -32,12 +32,19 @@ import {
   STATE_DONE,
   STATE_GOING,
   STATE_TAKEN,
+  MAX_WORKERS,
   TASK_CODE,
   TaskHeader,
   alignUp16,
+  allLocalDequesEmpty,
+  currentWorkerId,
   elapsedNs,
   findIsolatedLocked,
   finishedInLocked,
+  hasIsolatedTasks,
+  hasStopWaiters,
+  hasWorkWaiters,
+  initWorkerDeques,
   isolatedRemoveLocked,
   jolt_task_free,
   jolt_task_room,
@@ -45,11 +52,12 @@ import {
   readyPopLocked,
   readyRemoveLocked,
   runtimeTask,
-  schedBusyDecLocked,
-  schedBusyIncLocked,
+  schedBusyDec,
+  schedBusyInc,
   schedBusyLocked,
   schedDestroyFnLocked,
   schedIoPendingLocked,
+  schedResumeFnFast,
   schedResumeFnLocked,
   schedulerLock,
   schedulerNotifyAll,
@@ -57,6 +65,7 @@ import {
   schedulerUnlock,
   schedulerWaitLocked,
   schedulerWaitRelNsLocked,
+  setCurrentWorkerId,
   taskHeaderPtr,
   taskStuck,
   taskValuePtr,
@@ -65,6 +74,9 @@ import {
   timersPopFirstLocked,
   timersRemoveLocked,
   whenStoppedLock,
+  workerPopLocal,
+  workerPushLocal,
+  workerStealAny,
 } from "./taskCore.jt";
 import { ioReleaseTask } from "./taskIo.jt";
 
@@ -521,79 +533,112 @@ export function jolt_task_release(task: Pointer<u8>): void {
   unsafe destroyFn.call<void>(task);
 }
 
-function workLoop(until: Pointer<u8>): void {
-  schedulerLock();
+function runPickedTask(next: Pointer<u8>, resumeFn: Pointer<u8>, hasIso: boolean, isoOwner: Pointer<u8>, isoOnCrash: Pointer<u8>): void {
+  const kind = (unsafe taskHeaderPtr(next).read()).kind;
+  let crashed = false;
+  let crashText = joltStringNull();
+  if (kind === KIND_GROUP) {
+    groupRun(next);
+  } else if (kind === KIND_SET) {
+    setRun(next);
+  } else if (hasIso) {
+    const ok = runGuardedResume(resumeFn, next, Pointer.of(crashText));
+    if (ok === 0) {
+      crashed = true;
+    }
+  } else {
+    unsafe resumeFn.call<void>(next);
+  }
+
+  if (crashed && hasIso) {
+    unsafe isoOnCrash.call<void>(isoOwner, Pointer.of(crashText).cast<u8>());
+    schedulerLock();
+    isolatedRemoveLocked(isoOwner);
+    unsafe {
+      const nh = taskHeaderPtr(next);
+      let nhv = nh.read();
+      nhv.kind = KIND_CRASHED;
+      nhv.run = RUN_WAITING;
+      if (next.address() !== isoOwner.address()) {
+        nhv.state = STATE_TAKEN;
+      }
+      nh.write(nhv);
+
+      const oh = taskHeaderPtr(isoOwner);
+      let ohv = oh.read();
+      ohv.kind = KIND_CRASHED;
+      ohv.run = RUN_WAITING;
+      oh.write(ohv);
+      finishedInLocked(isoOwner);
+    }
+    const prevBusy = schedBusyDec();
+    schedulerNotifyStop();
+    if (prevBusy === 1) {
+      schedulerNotifyAll();
+    }
+    schedulerUnlock();
+    return;
+  }
+
+  const prevBusy = schedBusyDec();
+  if (hasStopWaiters() || (prevBusy === 1 && hasWorkWaiters())) {
+    schedulerLock();
+    schedulerNotifyStop();
+    if (schedBusyLocked() === 0) {
+      schedulerNotifyAll();
+    }
+    schedulerUnlock();
+  }
+}
+
+function workLoop(until: Pointer<u8>, wid: usize): void {
+  setCurrentWorkerId(wid);
   while (true) {
+    if (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) {
+      schedulerLock();
+      const done = (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING;
+      schedulerUnlock();
+      if (done) {
+        return;
+      }
+    }
+
+    let next = workerPopLocal(wid);
+    if (next.isNull()) {
+      next = workerStealAny(wid);
+    }
+    if (!next.isNull()) {
+      schedBusyInc();
+      const resumeFn = schedResumeFnFast();
+      let isoOwner = Pointer.null<u8>();
+      let isoOnCrash = Pointer.null<u8>();
+      let hasIso = false;
+      if (hasIsolatedTasks()) {
+        schedulerLock();
+        hasIso = findIsolatedLocked(next, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
+        schedulerUnlock();
+      }
+      runPickedTask(next, resumeFn, hasIso, isoOwner, isoOnCrash);
+      continue;
+    }
+
+    schedulerLock();
     if (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) {
       schedulerUnlock();
       return;
     }
-    const next = readyPopLocked();
-    if (!next.isNull()) {
-      schedBusyIncLocked();
-      const kind = (unsafe taskHeaderPtr(next).read()).kind;
+    const globalNext = readyPopLocked();
+    if (!globalNext.isNull()) {
+      schedBusyInc();
       unsafe {
-        const h = taskHeaderPtr(next);
-        let hv = h.read();
-        hv.run = RUN_RUNNING;
-        h.write(hv);
+        taskHeaderPtr(globalNext).cast<u8>().add(1).write(RUN_RUNNING);
       }
       const resumeFn = schedResumeFnLocked();
       let isoOwner = Pointer.null<u8>();
       let isoOnCrash = Pointer.null<u8>();
-      const hasIso = findIsolatedLocked(next, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
+      const hasIso = findIsolatedLocked(globalNext, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
       schedulerUnlock();
-
-      let crashed = false;
-      let crashText = joltStringNull();
-      if (kind === KIND_GROUP) {
-        groupRun(next);
-      } else if (kind === KIND_SET) {
-        setRun(next);
-      } else if (hasIso) {
-        const ok = runGuardedResume(resumeFn, next, Pointer.of(crashText));
-        if (ok === 0) {
-          crashed = true;
-        }
-      } else {
-        unsafe resumeFn.call<void>(next);
-      }
-
-      if (crashed && hasIso) {
-        unsafe isoOnCrash.call<void>(isoOwner, Pointer.of(crashText).cast<u8>());
-        schedulerLock();
-        isolatedRemoveLocked(isoOwner);
-        unsafe {
-          const nh = taskHeaderPtr(next);
-          let nhv = nh.read();
-          nhv.kind = KIND_CRASHED;
-          nhv.run = RUN_WAITING;
-          if (next.address() !== isoOwner.address()) {
-            nhv.state = STATE_TAKEN;
-          }
-          nh.write(nhv);
-
-          const oh = taskHeaderPtr(isoOwner);
-          let ohv = oh.read();
-          ohv.kind = KIND_CRASHED;
-          ohv.run = RUN_WAITING;
-          oh.write(ohv);
-          finishedInLocked(isoOwner);
-        }
-        schedBusyDecLocked();
-        schedulerNotifyStop();
-        if (schedBusyLocked() === 0) {
-          schedulerNotifyAll();
-        }
-        continue;
-      }
-
-      schedulerLock();
-      schedBusyDecLocked();
-      schedulerNotifyStop();
-      if (schedBusyLocked() === 0) {
-        schedulerNotifyAll();
-      }
+      runPickedTask(globalNext, resumeFn, hasIso, isoOwner, isoOnCrash);
       continue;
     }
 
@@ -606,19 +651,25 @@ function workLoop(until: Pointer<u8>): void {
       } else {
         schedulerWaitRelNsLocked(due - now);
       }
-    } else if (schedBusyLocked() === 0 && schedIoPendingLocked() === 0 && !until.isNull()) {
+    } else if (
+      schedBusyLocked() === 0 &&
+      schedIoPendingLocked() === 0 &&
+      allLocalDequesEmpty() &&
+      !until.isNull()
+    ) {
       schedulerUnlock();
       taskStuck();
       return;
     } else {
       schedulerWaitLocked();
     }
+    schedulerUnlock();
   }
 }
 
 @extern("C")
-export function workerThreadMain(_arg: Pointer<u8>): Pointer<u8> {
-  workLoop(Pointer.null<u8>());
+export function workerThreadMain(arg: Pointer<u8>): Pointer<u8> {
+  workLoop(Pointer.null<u8>(), arg.address());
   return Pointer.null<u8>();
 }
 
@@ -633,6 +684,10 @@ function startWorkerThreads(): void {
   if (cores < 2) {
     cores = 2;
   }
+  if (cores > (MAX_WORKERS as i64)) {
+    cores = MAX_WORKERS as i64;
+  }
+  initWorkerDeques(cores as usize);
   let attr: Array<u8, 64> = Array.fill(0);
   const _a1 = unsafe pthread_attr_init(Pointer.of(attr[0]));
   const _a2 = unsafe pthread_attr_setstacksize(Pointer.of(attr[0]), WORKER_STACK);
@@ -642,7 +697,7 @@ function startWorkerThreads(): void {
       Pointer.of(tid),
       Pointer.of(attr[0]),
       Pointer.fnOf(workerThreadMain),
-      Pointer.null<u8>(),
+      Pointer.fromAddress<u8>(i as usize),
     );
     const _d = unsafe pthread_detach(tid);
   }
@@ -651,6 +706,11 @@ function startWorkerThreads(): void {
 
 @extern("C")
 export function jolt_task_later(task: Pointer<u8>): void {
+  const wid = currentWorkerId();
+  if (wid >= 0) {
+    workerPushLocal(wid as usize, task);
+    return;
+  }
   schedulerLock();
   queueTaskLocked(task);
   schedulerUnlock();
@@ -659,5 +719,5 @@ export function jolt_task_later(task: Pointer<u8>): void {
 @extern("C")
 export function jolt_tasks_run(task: Pointer<u8>): void {
   startWorkerThreads();
-  workLoop(task);
+  workLoop(task, 0);
 }

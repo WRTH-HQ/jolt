@@ -17,9 +17,12 @@ import {
   pthread_condattr_destroy,
   pthread_condattr_init,
   pthread_condattr_setclock,
+  pthread_getspecific,
+  pthread_key_create,
   pthread_mutex_init,
   pthread_mutex_lock,
   pthread_mutex_unlock,
+  pthread_setspecific,
   rawAlloc,
   rawAllocAligned,
   rawAllocZeroed,
@@ -57,6 +60,19 @@ const SCHED_MUTEX_OFF: usize = 0;
 const SCHED_WORK_COND_OFF: usize = 40;
 const SCHED_STOP_COND_OFF: usize = 88;
 const SCHED_SYNC_SIZE: usize = 136;
+
+export const MAX_WORKERS: usize = 64;
+const WORKER_STRIDE: usize = 64;
+const WORKER_LOCK_OFF: usize = 0;
+const WORKER_LEN_OFF: usize = 8;
+const WORKER_ITEMS_OFF: usize = 16;
+const WORKER_HEAD_OFF: usize = 24;
+const WORKER_TAIL_OFF: usize = 32;
+const WORKER_CAP_OFF: usize = 40;
+
+const FREELIST_BUCKETS: usize = 4;
+const FREELIST_STRIDE: usize = 24;
+const FREELIST_BUCKET_CAP: usize = 64;
 
 @layout("C")
 export type TaskHeader = {
@@ -97,14 +113,23 @@ type Scheduler = {
   isolatedItems: Pointer<IsolatedEntry>;
   isolatedLen: usize;
   isolatedCap: usize;
-  busy: usize;
   ioPending: usize;
-  workWaiters: usize;
-  stopWaiters: usize;
 };
 
 const SCHED_STATE: Atomic<u32> = new Atomic<u32>(0);
 const SCHED_PTR: Atomic<usize> = new Atomic<usize>(0);
+const SCHED_RESUME_PTR: Atomic<usize> = new Atomic<usize>(0);
+const SCHED_BUSY: Atomic<usize> = new Atomic<usize>(0);
+const SCHED_ISOLATED_LEN: Atomic<usize> = new Atomic<usize>(0);
+const SCHED_WORK_WAITERS: Atomic<usize> = new Atomic<usize>(0);
+const SCHED_STOP_WAITERS: Atomic<usize> = new Atomic<usize>(0);
+
+const WORKERS_TABLE_PTR: Atomic<usize> = new Atomic<usize>(0);
+const WORKERS_COUNT: Atomic<usize> = new Atomic<usize>(0);
+const WORKER_TLS_STATE: Atomic<u32> = new Atomic<u32>(0);
+const WORKER_TLS_KEY: Atomic<u32> = new Atomic<u32>(0);
+
+const FREELIST_PTR: Atomic<usize> = new Atomic<usize>(0);
 
 export function alignUp16(n: usize): usize {
   return ((n + 15) >> 4) << 4;
@@ -154,6 +179,236 @@ function getSched(): Pointer<Scheduler> {
   return unsafe getSchedBase().add(SCHED_SYNC_SIZE).cast<Scheduler>();
 }
 
+function ensureWorkerTlsKey(): u32 {
+  if (WORKER_TLS_STATE.load() === 2) {
+    return WORKER_TLS_KEY.load();
+  }
+  if (WORKER_TLS_STATE.compareExchange(0, 1)) {
+    let key: u32 = 0;
+    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    WORKER_TLS_KEY.store(key);
+    WORKER_TLS_STATE.store(2);
+    return key;
+  }
+  while (WORKER_TLS_STATE.load() !== 2) {}
+  return WORKER_TLS_KEY.load();
+}
+
+export function initWorkerDeques(count: usize): void {
+  const n = count > MAX_WORKERS ? MAX_WORKERS : count < 1 ? 1 : count;
+  const _k = ensureWorkerTlsKey();
+  if (WORKERS_TABLE_PTR.load() === 0) {
+    const raw = rawAllocZeroed(MAX_WORKERS * WORKER_STRIDE);
+    if (!WORKERS_TABLE_PTR.compareExchange(0, raw.address())) {
+      unsafe free(raw);
+    }
+  }
+  WORKERS_COUNT.store(n);
+}
+
+export function setCurrentWorkerId(wid: usize): void {
+  const key = ensureWorkerTlsKey();
+  const _rc = unsafe pthread_setspecific(key, Pointer.fromAddress<u8>(wid + 1));
+}
+
+export function currentWorkerId(): isize {
+  if (WORKER_TLS_STATE.load() !== 2) {
+    return -1;
+  }
+  const val = unsafe pthread_getspecific(WORKER_TLS_KEY.load());
+  if (val === null) {
+    return -1;
+  }
+  const addr = val.address();
+  return addr === 0 ? -1 : (addr - 1) as isize;
+}
+
+function workerSlot(wid: usize): Pointer<u8> {
+  return unsafe Pointer.fromAddress<u8>(WORKERS_TABLE_PTR.load()).add(wid * WORKER_STRIDE);
+}
+
+function spinLock(slot: Pointer<u8>): void {
+  const lk = unsafe slot.add(WORKER_LOCK_OFF).cast<Atomic<u32>>();
+  while (!(unsafe lk[0].compareExchange(0, 1))) {}
+}
+
+function spinTryLock(slot: Pointer<u8>): boolean {
+  const lk = unsafe slot.add(WORKER_LOCK_OFF).cast<Atomic<u32>>();
+  return unsafe lk[0].compareExchange(0, 1);
+}
+
+function spinUnlock(slot: Pointer<u8>): void {
+  const lk = unsafe slot.add(WORKER_LOCK_OFF).cast<Atomic<u32>>();
+  unsafe lk[0].store(0);
+}
+
+export function workerPushLocal(wid: usize, task: Pointer<u8>): void {
+  unsafe {
+    taskHeaderPtr(task).cast<u8>().add(1).write(RUN_QUEUED);
+  }
+  const slot = workerSlot(wid);
+  spinLock(slot);
+  unsafe {
+    const lenPtr = slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
+    const itemsPtr = slot.add(WORKER_ITEMS_OFF).cast<Pointer<Pointer<u8>>>();
+    const headPtr = slot.add(WORKER_HEAD_OFF).cast<usize>();
+    const tailPtr = slot.add(WORKER_TAIL_OFF).cast<usize>();
+    const capPtr = slot.add(WORKER_CAP_OFF).cast<usize>();
+    const len = lenPtr[0].load();
+    let cap = capPtr.read();
+    let head = headPtr.read();
+    let tail = tailPtr.read();
+    let items = itemsPtr.read();
+    if (len >= cap) {
+      const nextCap: usize = cap === 0 ? 64 : cap * 2;
+      const nextBuf = rawAlloc(nextCap * sizeOf<Pointer<u8>>()).cast<Pointer<u8>>();
+      const mask = cap - 1;
+      for (let i: usize = 0; i < len; i += 1) {
+        nextBuf.add(i).write(items.add((head + i) & mask).read());
+      }
+      if (!items.isNull()) {
+        free(items.cast<u8>());
+      }
+      items = nextBuf;
+      head = 0;
+      tail = len;
+      cap = nextCap;
+      itemsPtr.write(items);
+      headPtr.write(head);
+      capPtr.write(cap);
+    }
+    items.add(tail).write(task);
+    tailPtr.write((tail + 1) & (cap - 1));
+    lenPtr[0].store(len + 1);
+  }
+  spinUnlock(slot);
+  if (SCHED_WORK_WAITERS.load() > 0) {
+    schedulerLock();
+    schedulerNotifyOne();
+    schedulerUnlock();
+  }
+}
+
+export function workerPopLocal(wid: usize): Pointer<u8> {
+  if (WORKERS_TABLE_PTR.load() === 0) {
+    return Pointer.null<u8>();
+  }
+  const slot = workerSlot(wid);
+  const lenPtr = unsafe slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
+  if ((unsafe lenPtr[0].load()) === 0) {
+    return Pointer.null<u8>();
+  }
+  spinLock(slot);
+  let out = Pointer.null<u8>();
+  unsafe {
+    const len = lenPtr[0].load();
+    if (len > 0) {
+      const items = slot.add(WORKER_ITEMS_OFF).cast<Pointer<Pointer<u8>>>().read();
+      const tailPtr = slot.add(WORKER_TAIL_OFF).cast<usize>();
+      const cap = slot.add(WORKER_CAP_OFF).cast<usize>().read();
+      const newTail = (tailPtr.read() + cap - 1) & (cap - 1);
+      tailPtr.write(newTail);
+      lenPtr[0].store(len - 1);
+      const item = items.add(newTail).read();
+      taskHeaderPtr(item).cast<u8>().add(1).write(RUN_RUNNING);
+      out = item;
+    }
+  }
+  spinUnlock(slot);
+  return out;
+}
+
+export function workerStealAny(selfWid: usize): Pointer<u8> {
+  const count = WORKERS_COUNT.load();
+  if (count <= 1 || WORKERS_TABLE_PTR.load() === 0) {
+    return Pointer.null<u8>();
+  }
+  for (let off: usize = 1; off < count; off += 1) {
+    const victim = (selfWid + off) % count;
+    const slot = workerSlot(victim);
+    const lenPtr = unsafe slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
+    if ((unsafe lenPtr[0].load()) === 0) {
+      continue;
+    }
+    if (!spinTryLock(slot)) {
+      continue;
+    }
+    let out = Pointer.null<u8>();
+    unsafe {
+      const len = lenPtr[0].load();
+      if (len > 0) {
+        const items = slot.add(WORKER_ITEMS_OFF).cast<Pointer<Pointer<u8>>>().read();
+        const headPtr = slot.add(WORKER_HEAD_OFF).cast<usize>();
+        const cap = slot.add(WORKER_CAP_OFF).cast<usize>().read();
+        const head = headPtr.read();
+        const item = items.add(head).read();
+        headPtr.write((head + 1) & (cap - 1));
+        lenPtr[0].store(len - 1);
+        taskHeaderPtr(item).cast<u8>().add(1).write(RUN_RUNNING);
+        out = item;
+      }
+    }
+    spinUnlock(slot);
+    if (!out.isNull()) {
+      return out;
+    }
+  }
+  return Pointer.null<u8>();
+}
+
+export function allLocalDequesEmpty(): boolean {
+  const count = WORKERS_COUNT.load();
+  if (count === 0 || WORKERS_TABLE_PTR.load() === 0) {
+    return true;
+  }
+  for (let w: usize = 0; w < count; w += 1) {
+    const slot = workerSlot(w);
+    const lenPtr = unsafe slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
+    if ((unsafe lenPtr[0].load()) > 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function localRemoveAll(task: Pointer<u8>): void {
+  const count = WORKERS_COUNT.load();
+  if (count === 0 || WORKERS_TABLE_PTR.load() === 0) {
+    return;
+  }
+  const target = task.address();
+  for (let w: usize = 0; w < count; w += 1) {
+    const slot = workerSlot(w);
+    const lenPtr = unsafe slot.add(WORKER_LEN_OFF).cast<Atomic<usize>>();
+    if ((unsafe lenPtr[0].load()) === 0) {
+      continue;
+    }
+    spinLock(slot);
+    unsafe {
+      const len = lenPtr[0].load();
+      if (len > 0) {
+        const items = slot.add(WORKER_ITEMS_OFF).cast<Pointer<Pointer<u8>>>().read();
+        const head = slot.add(WORKER_HEAD_OFF).cast<usize>().read();
+        const cap = slot.add(WORKER_CAP_OFF).cast<usize>().read();
+        const mask = cap - 1;
+        let writeIdx: usize = 0;
+        for (let i: usize = 0; i < len; i += 1) {
+          const item = items.add((head + i) & mask).read();
+          if (item.address() !== target) {
+            items.add((head + writeIdx) & mask).write(item);
+            writeIdx += 1;
+          }
+        }
+        if (writeIdx !== len) {
+          slot.add(WORKER_TAIL_OFF).cast<usize>().write((head + writeIdx) & mask);
+          lenPtr[0].store(writeIdx);
+        }
+      }
+    }
+    spinUnlock(slot);
+  }
+}
+
 export function elapsedNs(): u64 {
   const s = getSched();
   const start = (unsafe s.read()).startNs;
@@ -175,68 +430,60 @@ export function schedulerUnlock(): void {
 }
 
 export function schedulerNotifyOne(): void {
-  const base = getSchedBase();
-  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
-  if ((unsafe s.read()).workWaiters > 0) {
+  if (SCHED_WORK_WAITERS.load() > 0) {
+    const base = getSchedBase();
     const _rc = unsafe pthread_cond_signal(base.add(SCHED_WORK_COND_OFF));
   }
 }
 
 export function schedulerNotifyAll(): void {
-  const base = getSchedBase();
-  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
-  if ((unsafe s.read()).workWaiters > 0) {
+  if (SCHED_WORK_WAITERS.load() > 0) {
+    const base = getSchedBase();
     const _rc = unsafe pthread_cond_broadcast(base.add(SCHED_WORK_COND_OFF));
   }
 }
 
 export function schedulerNotifyStop(): void {
-  const base = getSchedBase();
-  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
-  if ((unsafe s.read()).stopWaiters > 0) {
+  if (SCHED_STOP_WAITERS.load() > 0) {
+    const base = getSchedBase();
     const _rc = unsafe pthread_cond_broadcast(base.add(SCHED_STOP_COND_OFF));
   }
 }
 
+export function hasWorkWaiters(): boolean {
+  return SCHED_WORK_WAITERS.load() > 0;
+}
+
+export function hasStopWaiters(): boolean {
+  return SCHED_STOP_WAITERS.load() > 0;
+}
+
+// Re-check local deques after advertising workWaiters so a concurrent push cannot miss this sleeper.
 export function schedulerWaitLocked(): void {
   const base = getSchedBase();
-  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
-  unsafe {
-    let st = s.read();
-    st.workWaiters += 1;
-    s.write(st);
+  const _prev = SCHED_WORK_WAITERS.add(1);
+  if (allLocalDequesEmpty()) {
+    const _rc = unsafe pthread_cond_wait(base.add(SCHED_WORK_COND_OFF), base.add(SCHED_MUTEX_OFF));
   }
-  const _rc = unsafe pthread_cond_wait(base.add(SCHED_WORK_COND_OFF), base.add(SCHED_MUTEX_OFF));
-  unsafe {
-    let st = s.read();
-    st.workWaiters -= 1;
-    s.write(st);
-  }
+  const _after = SCHED_WORK_WAITERS.sub(1);
 }
 
 export function schedulerWaitRelNsLocked(waitNs: u64): void {
   const base = getSchedBase();
-  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
   const absNs = monotonicNs() + waitNs;
   let ts: Timespec = {
     sec: absNs.div(1_000_000_000) as i64,
     nsec: (absNs % 1_000_000_000) as i64,
   };
-  unsafe {
-    let st = s.read();
-    st.workWaiters += 1;
-    s.write(st);
+  const _prev = SCHED_WORK_WAITERS.add(1);
+  if (allLocalDequesEmpty()) {
+    const _rc = unsafe pthread_cond_timedwait(
+      base.add(SCHED_WORK_COND_OFF),
+      base.add(SCHED_MUTEX_OFF),
+      Pointer.of(ts).cast<u8>(),
+    );
   }
-  const _rc = unsafe pthread_cond_timedwait(
-    base.add(SCHED_WORK_COND_OFF),
-    base.add(SCHED_MUTEX_OFF),
-    Pointer.of(ts).cast<u8>(),
-  );
-  unsafe {
-    let st = s.read();
-    st.workWaiters -= 1;
-    s.write(st);
-  }
+  const _after = SCHED_WORK_WAITERS.sub(1);
 }
 
 export function taskHeaderPtr(task: Pointer<u8>): Pointer<TaskHeader> {
@@ -305,6 +552,7 @@ export function readyPopLocked(): Pointer<u8> {
 }
 
 export function readyRemoveLocked(task: Pointer<u8>): void {
+  localRemoveAll(task);
   const s = getSched();
   unsafe {
     let st = s.read();
@@ -403,6 +651,9 @@ export function timersPopFirstLocked(): Pointer<u8> {
 }
 
 export function isolatedRemoveLocked(task: Pointer<u8>): void {
+  if (SCHED_ISOLATED_LEN.load() === 0) {
+    return;
+  }
   const s = getSched();
   const target = task.address();
   unsafe {
@@ -416,8 +667,13 @@ export function isolatedRemoveLocked(task: Pointer<u8>): void {
       }
     }
     st.isolatedLen = w;
+    SCHED_ISOLATED_LEN.store(w);
     s.write(st);
   }
+}
+
+export function hasIsolatedTasks(): boolean {
+  return SCHED_ISOLATED_LEN.load() !== 0;
 }
 
 export function findIsolatedLocked(
@@ -425,6 +681,9 @@ export function findIsolatedLocked(
   outOwner: Pointer<Pointer<u8>>,
   outOnCrash: Pointer<Pointer<u8>>,
 ): boolean {
+  if (SCHED_ISOLATED_LEN.load() === 0) {
+    return false;
+  }
   const st = unsafe getSched().read();
   if (st.isolatedLen === 0) {
     return false;
@@ -450,6 +709,10 @@ export function findIsolatedLocked(
   return false;
 }
 
+export function schedResumeFnFast(): Pointer<u8> {
+  return unsafe Pointer.fromAddress<u8>(SCHED_RESUME_PTR.load());
+}
+
 export function schedResumeFnLocked(): Pointer<u8> {
   return (unsafe getSched().read()).resumeFn;
 }
@@ -459,25 +722,15 @@ export function schedDestroyFnLocked(): Pointer<u8> {
 }
 
 export function schedBusyLocked(): usize {
-  return (unsafe getSched().read()).busy;
+  return SCHED_BUSY.load();
 }
 
-export function schedBusyIncLocked(): void {
-  const s = getSched();
-  unsafe {
-    let st = s.read();
-    st.busy += 1;
-    s.write(st);
-  }
+export function schedBusyInc(): void {
+  const _p = SCHED_BUSY.add(1);
 }
 
-export function schedBusyDecLocked(): void {
-  const s = getSched();
-  unsafe {
-    let st = s.read();
-    st.busy -= 1;
-    s.write(st);
-  }
+export function schedBusyDec(): usize {
+  return SCHED_BUSY.sub(1);
 }
 
 export function schedIoPendingLocked(): usize {
@@ -542,22 +795,16 @@ export function finishedInLocked(task: Pointer<u8>): void {
   }
 }
 
+// Remove from local and global queues before checking RUN_RUNNING so a worker cannot pop the task mid-release.
 export function whenStoppedLock(task: Pointer<u8>): void {
   schedulerLock();
   const base = getSchedBase();
-  const s = unsafe base.add(SCHED_SYNC_SIZE).cast<Scheduler>();
+  readyRemoveLocked(task);
   while ((unsafe taskHeaderPtr(task).read()).run === RUN_RUNNING) {
-    unsafe {
-      let st = s.read();
-      st.stopWaiters += 1;
-      s.write(st);
-    }
+    const _prev = SCHED_STOP_WAITERS.add(1);
     const _rc = unsafe pthread_cond_wait(base.add(SCHED_STOP_COND_OFF), base.add(SCHED_MUTEX_OFF));
-    unsafe {
-      let st = s.read();
-      st.stopWaiters -= 1;
-      s.write(st);
-    }
+    const _after = SCHED_STOP_WAITERS.sub(1);
+    readyRemoveLocked(task);
   }
 }
 
@@ -567,12 +814,78 @@ export function taskStuck(): void {
   unsafe exit(TASK_BUG_EXIT);
 }
 
+function getTaskFreelist(): Pointer<u8> {
+  const existing = FREELIST_PTR.load();
+  if (existing !== 0) {
+    return unsafe Pointer.fromAddress<u8>(existing);
+  }
+  const block = rawAllocZeroed(FREELIST_BUCKETS * FREELIST_STRIDE);
+  if (FREELIST_PTR.compareExchange(0, block.address())) {
+    return block;
+  }
+  unsafe free(block);
+  return unsafe Pointer.fromAddress<u8>(FREELIST_PTR.load());
+}
+
+function freelistBucketForNeed(need: usize): isize {
+  if (need <= 64) { return 0; }
+  if (need <= 128) { return 1; }
+  if (need <= 256) { return 2; }
+  if (need <= 512) { return 3; }
+  return -1;
+}
+
+function freelistBucketSize(bucket: usize): usize {
+  if (bucket === 0) { return 64; }
+  if (bucket === 1) { return 128; }
+  if (bucket === 2) { return 256; }
+  return 512;
+}
+
+function freelistBucketForAlloc(allocSize: usize): isize {
+  if (allocSize === 64) { return 0; }
+  if (allocSize === 128) { return 1; }
+  if (allocSize === 256) { return 2; }
+  if (allocSize === 512) { return 3; }
+  return -1;
+}
+
 @extern("C")
 export function jolt_task_room(size: usize): Pointer<u8> {
-  const room = rawAllocAligned(size + TASK_BEFORE, TASK_ALIGN);
+  const need = size + TASK_BEFORE;
+  const bucket = freelistBucketForNeed(need);
+  if (bucket >= 0) {
+    const allocSize = freelistBucketSize(bucket as usize);
+    const fl = getTaskFreelist();
+    const slot = unsafe fl.add((bucket as usize) * FREELIST_STRIDE);
+    const lk = unsafe slot.cast<Atomic<u32>>();
+    while (!(unsafe lk[0].compareExchange(0, 1))) {}
+    let room = Pointer.null<u8>();
+    unsafe {
+      const headPtr = slot.add(8).cast<Pointer<u8>>();
+      const countPtr = slot.add(16).cast<usize>();
+      const head = headPtr.read();
+      if (!head.isNull()) {
+        const next = head.add(TASK_BEFORE).cast<Pointer<u8>>().read();
+        headPtr.write(next);
+        countPtr.write(countPtr.read() - 1);
+        room = head;
+      }
+    }
+    unsafe lk[0].store(0);
+    if (room.isNull()) {
+      room = rawAllocAligned(allocSize, TASK_ALIGN);
+    }
+    memoryMade();
+    unsafe {
+      room.cast<usize>().write(allocSize);
+      return room.add(TASK_BEFORE);
+    }
+  }
+  const room = rawAllocAligned(need, TASK_ALIGN);
   memoryMade();
   unsafe {
-    room.cast<usize>().write(size);
+    room.cast<usize>().write(need);
     return room.add(TASK_BEFORE);
   }
 }
@@ -582,11 +895,33 @@ export function jolt_task_free(block: Pointer<u8>): void {
   if (block.isNull()) {
     return;
   }
-  unsafe {
-    const room = block.sub(TASK_BEFORE);
-    memoryFreed();
-    free(room);
+  const room = unsafe block.sub(TASK_BEFORE);
+  const allocSize = unsafe room.cast<usize>().read();
+  memoryFreed();
+  const bucket = freelistBucketForAlloc(allocSize);
+  if (bucket >= 0) {
+    const fl = getTaskFreelist();
+    const slot = unsafe fl.add((bucket as usize) * FREELIST_STRIDE);
+    const lk = unsafe slot.cast<Atomic<u32>>();
+    while (!(unsafe lk[0].compareExchange(0, 1))) {}
+    let cached = false;
+    unsafe {
+      const countPtr = slot.add(16).cast<usize>();
+      const count = countPtr.read();
+      if (count < FREELIST_BUCKET_CAP) {
+        const headPtr = slot.add(8).cast<Pointer<u8>>();
+        room.add(TASK_BEFORE).cast<Pointer<u8>>().write(headPtr.read());
+        headPtr.write(room);
+        countPtr.write(count + 1);
+        cached = true;
+      }
+    }
+    unsafe lk[0].store(0);
+    if (cached) {
+      return;
+    }
   }
+  unsafe free(room);
 }
 
 @extern("C")
@@ -599,6 +934,7 @@ export function jolt_tasks_code(resume: Pointer<u8>, destroy: Pointer<u8>): void
     st.destroyFn = destroy;
     s.write(st);
   }
+  SCHED_RESUME_PTR.store(resume.address());
   schedulerUnlock();
 }
 
@@ -618,6 +954,7 @@ export function jolt_task_isolate(task: Pointer<u8>, onCrash: Pointer<u8>): void
     }
     st.isolatedItems.add(st.isolatedLen).write({ addr: task.address(), onCrash });
     st.isolatedLen += 1;
+    SCHED_ISOLATED_LEN.store(st.isolatedLen);
     s.write(st);
   }
   schedulerUnlock();
