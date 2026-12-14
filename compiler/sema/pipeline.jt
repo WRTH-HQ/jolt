@@ -3,7 +3,7 @@ import { loadProgramModules } from "../syntax/modules.jt";
 import { parse } from "../syntax/parser.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile } from "../syntax/source.jt";
-import { stdLibrary, stdModuleNames as libraryStdModuleNames } from "../syntax/stdSources.jt";
+import { discoverStdModuleNames, loadStdModules } from "../syntax/sysroot.jt";
 import { ExprId, FunctionId, ModuleOffset, Tree } from "../syntax/tree.jt";
 import { Constants, evaluateConstants } from "./evaluate.jt";
 import { Flows, readFlows } from "./flow.jt";
@@ -17,7 +17,7 @@ import { Types } from "./types/tables.jt";
 import { checkTypes } from "./types/checker.jt";
 
 export function stdModuleNames(): string[] {
-  return libraryStdModuleNames();
+  return discoverStdModuleNames();
 }
 
 export function isTestFile(path: string): boolean {
@@ -96,41 +96,11 @@ export function wholeProgram(source: SourceFile): Result<WholeProgram, Diagnosti
     files.push({ offset: start, source: others[i].source.clone() });
   }
   const modules: ModuleOffset[] = [];
-  const lib = stdLibrary();
-  const needed = new Set<string>();
-  needed.add("");
-  const work: string[] = [];
-  for (let i: usize = 0; i < (stdImports.length as usize); i += 1) {
-    if (!needed.has(stdImports[i])) {
-      needed.add(stdImports[i].clone());
-      work.push(stdImports[i].clone());
-    }
-  }
-  while (work.length > 0) {
-    const cur = work.pop();
-    if (cur === null) {
-      break;
-    }
-    for (let i: usize = 0; i < (lib.length as usize); i += 1) {
-      if (lib[i].name === cur) {
-        const deps = lib[i].deps;
-        for (let d: usize = 0; d < (deps.length as usize); d += 1) {
-          if (!needed.has(deps[d])) {
-            needed.add(deps[d].clone());
-            work.push(deps[d].clone());
-          }
-        }
-        break;
-      }
-    }
-  }
-  for (let i: usize = 0; i < (lib.length as usize); i += 1) {
-    if (!needed.has(lib[i].name)) {
-      continue;
-    }
+  const loadedStd = loadStdModules(stdImports);
+  for (let i: usize = 0; i < (loadedStd.length as usize); i += 1) {
     wholeText += "\n";
-    modules.push({ name: lib[i].name.clone(), offset: wholeText.byteLength as u32 });
-    wholeText += lib[i].source;
+    modules.push({ name: loadedStd[i].name.clone(), offset: wholeText.byteLength as u32 });
+    wholeText += loadedStd[i].source;
   }
   const whole = new SourceFile(source.path.clone(), wholeText);
   const parts = new Parts(fileEnd, files, names, modules, packages);

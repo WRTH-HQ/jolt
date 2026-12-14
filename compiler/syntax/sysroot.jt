@@ -1,0 +1,255 @@
+import { exists, isDir, readDir, readText } from "std/fs";
+import { TextDecoder, TextEncoder } from "std/io";
+import { env, program } from "std/os";
+import { dirname, join } from "std/path";
+import { stdModuleNames as fallbackStdModuleNames, stdPrelude } from "./stdSources.jt";
+
+export type StdModule = {
+  name: string;
+  source: string;
+};
+
+function isIdentByte(b: u8): boolean {
+  return (
+    (b >= 65 && b <= 90) ||
+    (b >= 97 && b <= 122) ||
+    (b >= 48 && b <= 57) ||
+    b === 95
+  );
+}
+
+function isSpaceByte(b: u8): boolean {
+  return b === 32 || b === 9 || b === 10 || b === 13;
+}
+
+function resolveExecutablePath(): string {
+  const exe = program();
+  if (exe.byteLength === 0 || exe.includes("/")) {
+    return exe;
+  }
+  const pathEnv = env("PATH");
+  if (pathEnv !== null && pathEnv.byteLength > 0) {
+    const dirs = pathEnv.split(":");
+    for (let i: usize = 0; i < (dirs.length as usize); i += 1) {
+      if (dirs[i].byteLength === 0) {
+        continue;
+      }
+      const candidate = join(dirs[i], exe);
+      if (exists(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return exe;
+}
+
+export function locateStdDir(): string? {
+  const fromEnv = env("JOLT_STD_DIR");
+  if (fromEnv !== null && fromEnv.byteLength > 0 && isDir(fromEnv)) {
+    return fromEnv;
+  }
+  const exe = resolveExecutablePath();
+  if (exe.byteLength > 0) {
+    const exeDir = dirname(exe);
+    const candidates: string[] = [
+      join(join(exeDir, ".."), join("lib", "std")),
+      join(exeDir, join("lib", "std")),
+      join(join(exeDir, ".."), join("..", join("lib", "std"))),
+      join(join(exeDir, ".."), "std"),
+    ];
+    for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+      if (isDir(candidates[i])) {
+        return candidates[i].clone();
+      }
+    }
+  }
+  if (isDir("lib/std")) {
+    return "lib/std";
+  }
+  if (isDir("../lib/std")) {
+    return "../lib/std";
+  }
+  return null;
+}
+
+function extractStdDeps(source: string): string[] {
+  const bytes = TextEncoder.encode(source);
+  const len = bytes.length as usize;
+  const deps: string[] = [];
+  const seen = new Set<string>();
+  let i: usize = 0;
+  while (i < len) {
+    const b = bytes[i];
+    if (b === 47 && i + 1 < len && bytes[i + 1] === 47) {
+      i += 2;
+      while (i < len && bytes[i] !== 10) {
+        i += 1;
+      }
+      continue;
+    }
+    if (b === 47 && i + 1 < len && bytes[i + 1] === 42) {
+      i += 2;
+      while (i + 1 < len && !(bytes[i] === 42 && bytes[i + 1] === 47)) {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (
+      b === 102 &&
+      i + 4 < len &&
+      bytes[i + 1] === 114 &&
+      bytes[i + 2] === 111 &&
+      bytes[i + 3] === 109 &&
+      (i === 0 || !isIdentByte(bytes[i - 1])) &&
+      isSpaceByte(bytes[i + 4])
+    ) {
+      let j = i + 4;
+      while (j < len && isSpaceByte(bytes[j])) {
+        j += 1;
+      }
+      if (j < len && (bytes[j] === 34 || bytes[j] === 39)) {
+        const quote = bytes[j];
+        j += 1;
+        const start = j;
+        while (j < len && bytes[j] !== quote && bytes[j] !== 10) {
+          j += 1;
+        }
+        if (
+          j < len &&
+          bytes[j] === quote &&
+          j - start > 4 &&
+          bytes[start] === 115 &&
+          bytes[start + 1] === 116 &&
+          bytes[start + 2] === 100 &&
+          bytes[start + 3] === 47
+        ) {
+          const slice: Bytes = [];
+          for (let k = start; k < j; k += 1) {
+            slice.push(bytes[k]);
+          }
+          const decoded = TextDecoder.decode(slice);
+          if (decoded.ok && !seen.has(decoded.value)) {
+            seen.add(decoded.value.clone());
+            deps.push(decoded.value);
+          }
+        }
+        i = j + 1;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return deps;
+}
+
+function moduleFilePath(stdDir: string, name: string): string? {
+  if (!name.startsWith("std/") || name.byteLength <= 4) {
+    return null;
+  }
+  let pos = name.start;
+  pos = name.next(pos);
+  pos = name.next(pos);
+  pos = name.next(pos);
+  pos = name.next(pos);
+  const sub = name.slice(pos, name.end);
+  const dirMod = join(join(stdDir, sub), "mod.jt");
+  if (exists(dirMod)) {
+    return dirMod;
+  }
+  const direct = join(stdDir, `${sub}.jt`);
+  if (exists(direct)) {
+    return direct;
+  }
+  return null;
+}
+
+function loadPreludeText(stdDir: string?): string {
+  if (stdDir !== null) {
+    const arrPath = join(join(stdDir, "core"), "array.jt");
+    const colPath = join(join(stdDir, "core"), "collection.jt");
+    const arr = readText(arrPath);
+    const col = readText(colPath);
+    if (arr.ok && col.ok) {
+      return `${arr.value}\n${col.value}\n`;
+    }
+  }
+  return stdPrelude();
+}
+
+function visitStdModule(
+  stdDir: string,
+  name: string,
+  visited: Set<string>,
+  visiting: Set<string>,
+  order: StdModule[],
+): void {
+  if (visited.has(name) || visiting.has(name)) {
+    return;
+  }
+  const filePath = moduleFilePath(stdDir, name);
+  if (filePath === null) {
+    visited.add(name.clone());
+    return;
+  }
+  const rd = readText(filePath);
+  if (!rd.ok) {
+    visited.add(name.clone());
+    return;
+  }
+  visiting.add(name.clone());
+  const deps = extractStdDeps(rd.value);
+  for (let i: usize = 0; i < (deps.length as usize); i += 1) {
+    visitStdModule(stdDir, deps[i], visited, visiting, order);
+  }
+  visiting.delete(name);
+  visited.add(name.clone());
+  order.push({ name: name.clone(), source: rd.value });
+}
+
+export function loadStdModules(stdImports: string[]): StdModule[] {
+  const stdDir = locateStdDir();
+  const order: StdModule[] = [];
+  order.push({ name: "", source: loadPreludeText(stdDir) });
+  if (stdDir === null || stdImports.length === 0) {
+    return order;
+  }
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const sorted: string[] = [];
+  for (let i: usize = 0; i < (stdImports.length as usize); i += 1) {
+    sorted.push(stdImports[i].clone());
+  }
+  sorted.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  for (let i: usize = 0; i < (sorted.length as usize); i += 1) {
+    visitStdModule(stdDir, sorted[i], visited, visiting, order);
+  }
+  return order;
+}
+
+export function discoverStdModuleNames(): string[] {
+  const stdDir = locateStdDir();
+  if (stdDir === null) {
+    return fallbackStdModuleNames();
+  }
+  const entries = readDir(stdDir);
+  if (!entries.ok) {
+    return fallbackStdModuleNames();
+  }
+  const out: string[] = [];
+  for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
+    const entry = entries.value[i];
+    if (entry === "core" || entry === "sys" || entry.startsWith(".")) {
+      continue;
+    }
+    const full = join(stdDir, entry);
+    if (isDir(full) && exists(join(full, "mod.jt"))) {
+      out.push(`std/${entry}`);
+    } else if (entry.endsWith(".jt") && entry.byteLength > 3) {
+      const stem = entry.slice(entry.start, entry.prev(entry.prev(entry.prev(entry.end))));
+      out.push(`std/${stem}`);
+    }
+  }
+  out.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  return out;
+}
