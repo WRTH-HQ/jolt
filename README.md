@@ -209,7 +209,7 @@ make test                           # run conformance, doc samples, freestanding
 ./build/jolt run examples/hello.jt Jolt
 ./build/jolt build --release --jobs 4 examples/words.jt
 ./build/jolt build --target macos-arm64 --emit-obj examples/hello.jt -o hello.o
-./build/jolt init my-app && ./build/jolt add utils --path ../utils && ./build/jolt install --frozen
+./build/jolt init my-app && ./build/jolt add ../utils && ./build/jolt install --frozen
 ./build/jolt remove utils
 ./build/jolt check path/to/file.jt
 ./build/jolt fmt path/to/file.jt

@@ -426,19 +426,144 @@ export function initCommand(args: string[]): i32 {
   return 0;
 }
 
+type ParsedGitSpec = {
+  url: string;
+  rev: string?;
+};
+
+function stripPrefixBytes(s: string, prefixLen: usize): string {
+  let p = s.start;
+  let count: usize = 0;
+  while (count < prefixLen && p !== s.end) {
+    p = s.next(p);
+    count += 1;
+  }
+  return s.slice(p, s.end);
+}
+
+function stripSuffixBytes(s: string, suffixLen: usize): string {
+  const total = s.byteLength as usize;
+  if (suffixLen >= total) {
+    return "";
+  }
+  const keep = total - suffixLen;
+  let p = s.start;
+  let count: usize = 0;
+  while (count < keep && p !== s.end) {
+    p = s.next(p);
+    count += 1;
+  }
+  return s.slice(s.start, p);
+}
+
+function isGitSpec(spec: string): boolean {
+  const base = spec.split("#")[0];
+  return (
+    base.startsWith("http://") ||
+    base.startsWith("https://") ||
+    base.startsWith("ssh://") ||
+    base.startsWith("file://") ||
+    base.startsWith("git@") ||
+    base.startsWith("github:") ||
+    base.endsWith(".git")
+  );
+}
+
+function parseGitSpec(raw: string): ParsedGitSpec {
+  const hashParts = raw.split("#");
+  let base = hashParts[0].clone();
+  let rev: string? = null;
+  if (hashParts.length >= 2 && hashParts[1].byteLength > 0) {
+    rev = hashParts[1].clone();
+  }
+  if (base.startsWith("github:")) {
+    let repo = stripPrefixBytes(base, 7);
+    const atParts = repo.split("@");
+    if (atParts.length >= 2) {
+      repo = atParts[0].clone();
+      if (rev === null && atParts[1].byteLength > 0) {
+        rev = atParts[1].clone();
+      }
+    }
+    if (repo.endsWith(".git")) {
+      return { url: `https://github.com/${repo}`, rev };
+    }
+    return { url: `https://github.com/${repo}.git`, rev };
+  }
+  return { url: base, rev };
+}
+
+function isPathSpec(spec: string, rootDir: string): boolean {
+  if (
+    spec.startsWith("./") ||
+    spec.startsWith("../") ||
+    spec.startsWith("/") ||
+    spec === "." ||
+    spec === ".."
+  ) {
+    return true;
+  }
+  return isDir(join(rootDir, spec));
+}
+
+function inferNameFromUrl(url: string): string {
+  const slashParts = url.split("/");
+  let seg = "";
+  for (let i: usize = 0; i < (slashParts.length as usize); i += 1) {
+    if (slashParts[i].byteLength > 0) {
+      seg = slashParts[i].clone();
+    }
+  }
+  const colonParts = seg.split(":");
+  if (colonParts.length >= 2 && colonParts[(colonParts.length as usize) - 1].byteLength > 0) {
+    seg = colonParts[(colonParts.length as usize) - 1].clone();
+  }
+  if (seg.endsWith(".git")) {
+    seg = stripSuffixBytes(seg, 4);
+  }
+  return seg.byteLength > 0 ? seg : "pkg";
+}
+
+function readManifestName(dir: string): string? {
+  const manifestPath = join(dir, "jolt.json");
+  if (!exists(manifestPath)) {
+    return null;
+  }
+  const rd = readText(manifestPath);
+  if (!rd.ok) {
+    return null;
+  }
+  const parsed = parseValue(rd.value);
+  if (!parsed.ok || parsed.value.kind !== "object") {
+    return null;
+  }
+  const name = jsonStringField(parsed.value, "name");
+  if (name !== null && name.byteLength > 0) {
+    return name;
+  }
+  return null;
+}
+
+function moveDir(src: string, dst: string): boolean {
+  const cmd = new Command("mv");
+  cmd.args([src, dst]);
+  const out = cmd.output();
+  return out.ok && out.value.ok();
+}
+
 export function addCommand(args: string[]): i32 {
   if (args.length === 0) {
     console.error(
-      "usage: jolt add <name> (--path <dir> | --git <url> [--tag <ref> | --rev <ref>]) [--allow <perms>]",
+      "usage: jolt add [<name>] (<url> | <path> | --path <dir> | --git <url>) [--tag <ref> | --rev <ref>] [--allow <perms>]",
     );
     return 2;
   }
-  const depName = args[0].clone();
+  const positional: string[] = [];
   let pathArg: string? = null;
   let gitArg: string? = null;
   let revArg: string? = null;
   const allow: Permission[] = [];
-  let i: usize = 1;
+  let i: usize = 0;
   while (i < (args.length as usize)) {
     const flag = args[i];
     if (flag === "--path") {
@@ -483,10 +608,21 @@ export function addCommand(args: string[]): i32 {
         if (!seen) { allow.push(perm); }
       }
       i += 2;
-    } else {
+    } else if (flag.startsWith("-")) {
       console.error(`error: unknown option \`${flag}\` for \`jolt add\``);
       return 2;
+    } else {
+      positional.push(flag.clone());
+      i += 1;
     }
+  }
+
+  const hasExplicitSource = pathArg !== null || gitArg !== null;
+  if ((positional.length === 0 && !hasExplicitSource) || positional.length > 2) {
+    console.error(
+      "usage: jolt add [<name>] (<url> | <path> | --path <dir> | --git <url>) [--tag <ref> | --rev <ref>] [--allow <perms>]",
+    );
+    return 2;
   }
 
   const foundRes = findProject(".");
@@ -504,6 +640,46 @@ export function addCommand(args: string[]): i32 {
   const root = dirname(manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
 
+  let explicitName: string? = null;
+  let rawSource: string? = null;
+  if (positional.length === 2) {
+    if (hasExplicitSource) {
+      console.error("error: pass a positional source or `--path`/`--git`, not both");
+      return 2;
+    }
+    explicitName = positional[0].clone();
+    rawSource = positional[1].clone();
+  } else if (positional.length === 1) {
+    if (hasExplicitSource) {
+      explicitName = positional[0].clone();
+    } else {
+      rawSource = positional[0].clone();
+    }
+  }
+
+  if (rawSource !== null) {
+    if (isGitSpec(rawSource)) {
+      const parsed = parseGitSpec(rawSource);
+      gitArg = parsed.url;
+      if (revArg === null && parsed.rev !== null) {
+        revArg = parsed.rev;
+      }
+    } else if (isPathSpec(rawSource, rootDir)) {
+      pathArg = rawSource;
+    } else {
+      console.error(
+        `error: cannot resolve \`${rawSource}\` as a git URL or local directory (pass a git URL, local path, or \`--path\`/\`--git\`)`,
+      );
+      return 2;
+    }
+  } else if (gitArg !== null) {
+    const parsed = parseGitSpec(gitArg);
+    gitArg = parsed.url;
+    if (revArg === null && parsed.rev !== null) {
+      revArg = parsed.rev;
+    }
+  }
+
   let sourceKind = DepSourceKind.None;
   let depPath = "";
   let gitUrl = "";
@@ -517,8 +693,41 @@ export function addCommand(args: string[]): i32 {
     sourceKind = DepSourceKind.Git;
     gitUrl = gitArg;
   } else {
-    console.error("error: `jolt add` requires `--path <dir>` or `--git <url>`");
+    console.error("error: `jolt add` requires a git URL, local path, `--path <dir>`, or `--git <url>`");
     return 2;
+  }
+
+  let depName = "";
+  if (explicitName !== null) {
+    depName = explicitName;
+  } else if (sourceKind === DepSourceKind.Path) {
+    if (!isDir(depPath)) {
+      console.error(`error: path dependency does not exist at \`${depPath}\``);
+      return 1;
+    }
+    const fromManifest = readManifestName(depPath);
+    depName = fromManifest !== null ? fromManifest : basename(depPath);
+  } else {
+    const probeDir = join(join(join(rootDir, ".jolt"), "deps"), ".probe");
+    if (isDir(probeDir)) {
+      removeDirTree(probeDir);
+    }
+    const sync = syncGitDep(inferNameFromUrl(gitUrl), gitUrl, revArg, probeDir);
+    if (!sync.ok) {
+      removeDirTree(probeDir);
+      console.error(`error: ${sync.error}`);
+      return 1;
+    }
+    const fromManifest = readManifestName(probeDir);
+    depName = fromManifest !== null ? fromManifest : inferNameFromUrl(gitUrl);
+    const finalTarget = join(join(join(rootDir, ".jolt"), "deps"), depName);
+    if (!isDir(finalTarget)) {
+      if (!moveDir(probeDir, finalTarget)) {
+        removeDirTree(probeDir);
+      }
+    } else {
+      removeDirTree(probeDir);
+    }
   }
 
   const dep: Dependency = {

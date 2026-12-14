@@ -38,7 +38,7 @@ const VERSION = "0.7.6";
 
 const USAGE =
   "usage: jolt init [<name>]                     create a new `jolt.json` project\n" +
-  "       jolt add <name> (--path <dir> | --git <url> [--tag <ref>]) [--allow <perms>]\n" +
+  "       jolt add [<name>] (<url> | <path> | --path <dir> | --git <url>) [--tag <ref>] [--allow <perms>]\n" +
   "                                              add a dependency to `jolt.json`\n" +
   "       jolt remove <name>                     remove a dependency from `jolt.json`\n" +
   "       jolt install [--frozen]                install dependencies and update `jolt.lock`\n" +

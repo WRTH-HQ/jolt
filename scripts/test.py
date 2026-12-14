@@ -494,6 +494,24 @@ test("strings", () => {
         open(os.path.join(app, "jolt.lock"), "w").write('{"version": 1, "packages": {}}\n')
         assert run([JOLT, "install", "--frozen"], cwd=app).returncode != 0
 
+        # Shorthand `jolt add`: URL-only (#tag), path-only, and alias + URL
+        short_app = os.path.join(tmp, "short_app")
+        os.makedirs(short_app)
+        assert run([JOLT, "init", "short_app"], cwd=short_app).returncode == 0
+        p1 = run([JOLT, "add", "../mylib"], cwd=short_app)
+        assert p1.returncode == 0, p1.stderr.decode()
+        p2 = run([JOLT, "add", f"file://{git_pkg}#v1.0.0"], cwd=short_app)
+        assert p2.returncode == 0, p2.stderr.decode()
+        p3 = run([JOLT, "add", "yell", f"file://{git_pkg}"], cwd=short_app)
+        assert p3.returncode == 0, p3.stderr.decode()
+        open(os.path.join(short_app, "src", "main.jt"), "w").write(
+            'import { greet } from "mylib";\nimport { shout } from "greet";\nimport { shout as yellShout } from "yell";\n'
+            'function main() { console.log(greet(shout("ok")), yellShout("go")); }\n'
+        )
+        pr = run([JOLT, "run"], cwd=short_app, env={"JOLT_CHECK_MEMORY": "1"})
+        assert pr.returncode == 0, pr.stderr.decode()
+        assert pr.stdout.decode().strip() == "hi OK GO"
+
         # Capability permission attenuation
         leaf = os.path.join(tmp, "leaf")
         mid = os.path.join(tmp, "mid")
