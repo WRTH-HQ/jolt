@@ -1,3 +1,4 @@
+import { jolt_args_count, jolt_args_get, jolt_args_init } from "./args.jt";
 import { jolt_array_length } from "./array.jt";
 import { jolt_bug, jolt_isolate_run } from "./bug.jt";
 import { jolt_console_begin, jolt_console_stopping, jolt_test_start } from "./console.jt";
@@ -19,12 +20,15 @@ function keepCoreModules(): usize {
   const _b = jolt_math_round(0.0);
   const _c = jolt_number_is_integer(0.0);
   const _i = jolt_abort_aborted(0);
-  if (_a === 999999 && _b === 999999.0 && _c === 99 && _i === 99) {
+  const _ac = jolt_args_count();
+  if (_a === 999999 && _b === 999999.0 && _c === 99 && _i === 99 && _ac === 99) {
     jolt_end();
     jolt_console_begin(0);
     jolt_console_stopping();
     unsafe {
       const s = jolt_shown_new().cast<u8>();
+      jolt_args_init(0, s);
+      jolt_args_get(0, s.cast<JoltString>());
       const _len = jolt_array_length(s);
       const _sh = jolt_shared_new(8, s);
       const _eq = jolt_string_equal(s, 0, s, 0);

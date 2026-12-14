@@ -1,4 +1,5 @@
 import { Pointer, sizeOf } from "std/mem";
+import { sysErrno } from "./sys/mod.jt";
 
 @layout("C")
 export type RawString = {
@@ -170,13 +171,13 @@ export declare function pthread_condattr_setclock(attr: Pointer<u8>, clockId: i3
 export declare function pthread_condattr_destroy(attr: Pointer<u8>): i32;
 
 @extern("C")
-export declare function pthread_key_create(key: Pointer<u32>, destructor: Pointer<u8>): i32;
+export declare function pthread_key_create(key: Pointer<usize>, destructor: Pointer<u8>): i32;
 
 @extern("C")
-export declare function pthread_getspecific(key: u32): Pointer<u8>?;
+export declare function pthread_getspecific(key: usize): Pointer<u8>?;
 
 @extern("C")
-export declare function pthread_setspecific(key: u32, value: Pointer<u8>): i32;
+export declare function pthread_setspecific(key: usize, value: Pointer<u8>): i32;
 
 @extern("C")
 export declare function send(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isize;
@@ -421,7 +422,7 @@ export function writeI64Fd(fd: i32, value: i64): void {
 }
 
 export function getErrno(): i32 {
-  return unsafe __errno_location().read();
+  return sysErrno();
 }
 
 export function rawAllocAligned(size: usize, align: usize): Pointer<u8> {

@@ -5,9 +5,7 @@ import {
   ERR_EINTR,
   ERR_ENOENT,
   ERR_EPERM,
-  O_CREAT,
   O_RDONLY,
-  O_TRUNC,
   O_WRONLY,
   close,
   cstrBytes,
@@ -21,6 +19,7 @@ import {
   unlink,
   writeAllFd,
 } from "std/sys/libc";
+import { platformOCreat, platformOTrunc, platformStatMode } from "std/sys/platform";
 
 export class IoError {
   constructor(
@@ -47,7 +46,7 @@ export function statModePath(path: string): i32 {
   if (rc !== 0) {
     return -1;
   }
-  return (unsafe Pointer.of(stBuf[24]).cast<u32>().read()) as i32;
+  return platformStatMode(Pointer.of(stBuf[0]));
 }
 
 export function readBytes(path: string): Result<Bytes, IoError> {
@@ -89,7 +88,11 @@ export function readText(path: string): Result<string, IoError> {
 
 export function writeBytes(path: string, data: Bytes): Result<void, IoError> {
   const cpath = cstrBytes(path);
-  const fd = unsafe open(cpath.pointer(), O_WRONLY | O_CREAT | O_TRUNC, 438);
+  const fd = unsafe open(
+    cpath.pointer(),
+    O_WRONLY | platformOCreat() | platformOTrunc(),
+    438,
+  );
   if (fd < 0) {
     return Err(fsErrorFromErrno(path, errnoValue()));
   }

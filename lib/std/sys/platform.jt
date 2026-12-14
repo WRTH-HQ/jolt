@@ -1,0 +1,343 @@
+import { Pointer } from "std/mem";
+import {
+  LINUX_AARCH64_STAT_MODE_OFFSET,
+  LINUX_AF_INET6,
+  LINUX_CLOCK_MONOTONIC,
+  LINUX_DIRENT_NAME_OFFSET,
+  LINUX_ERR_EADDRINUSE,
+  LINUX_ERR_EAGAIN,
+  LINUX_ERR_ECONNABORTED,
+  LINUX_ERR_ECONNREFUSED,
+  LINUX_ERR_ECONNRESET,
+  LINUX_ERR_EINPROGRESS,
+  LINUX_ERR_ETIMEDOUT,
+  LINUX_MSG_NOSIGNAL,
+  LINUX_O_CREAT,
+  LINUX_O_NONBLOCK,
+  LINUX_O_TRUNC,
+  LINUX_SOL_SOCKET,
+  LINUX_SO_ERROR,
+  LINUX_SO_REUSEADDR,
+  LINUX_X86_64_STAT_MODE_OFFSET,
+  __errno_location,
+  getrandom,
+} from "std/sys/linux";
+import {
+  MACOS_AF_INET6,
+  MACOS_CLOCK_MONOTONIC,
+  MACOS_DIRENT_NAME_OFFSET,
+  MACOS_ERR_EADDRINUSE,
+  MACOS_ERR_EAGAIN,
+  MACOS_ERR_ECONNABORTED,
+  MACOS_ERR_ECONNREFUSED,
+  MACOS_ERR_ECONNRESET,
+  MACOS_ERR_EINPROGRESS,
+  MACOS_ERR_ETIMEDOUT,
+  MACOS_MSG_NOSIGNAL,
+  MACOS_O_CREAT,
+  MACOS_O_NONBLOCK,
+  MACOS_O_TRUNC,
+  MACOS_SOL_SOCKET,
+  MACOS_SO_ERROR,
+  MACOS_SO_REUSEADDR,
+  MACOS_STAT_MODE_OFFSET,
+  __error,
+  arc4random_buf,
+} from "std/sys/macos";
+import {
+  BCryptGenRandom,
+  WIN_AF_INET6,
+  WIN_BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+  WIN_CLOCK_MONOTONIC,
+  WIN_ERR_EADDRINUSE,
+  WIN_ERR_EAGAIN,
+  WIN_ERR_ECONNABORTED,
+  WIN_ERR_ECONNREFUSED,
+  WIN_ERR_ECONNRESET,
+  WIN_ERR_EINPROGRESS,
+  WIN_ERR_ETIMEDOUT,
+  WIN_MSG_NOSIGNAL,
+  WIN_O_CREAT,
+  WIN_O_NONBLOCK,
+  WIN_O_TRUNC,
+  WIN_SOL_SOCKET,
+  WIN_SO_ERROR,
+  WIN_SO_REUSEADDR,
+  WIN_STAT_MODE_OFFSET,
+  _errno,
+} from "std/sys/windows";
+
+@extern("C")
+export declare function jolt_target_os_id(): i32;
+
+@extern("C")
+export declare function jolt_target_arch_id(): i32;
+
+export declare function jolt_target_triple(): string;
+
+export const TARGET_OS_LINUX: i32 = 0;
+export const TARGET_OS_MACOS: i32 = 1;
+export const TARGET_OS_WINDOWS: i32 = 2;
+
+export const TARGET_ARCH_X86_64: i32 = 0;
+export const TARGET_ARCH_AARCH64: i32 = 1;
+
+export function platformOs(): string {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return "macos";
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return "windows";
+  }
+  return "linux";
+}
+
+export function platformArch(): string {
+  if (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) {
+    return "aarch64";
+  }
+  return "x86_64";
+}
+
+export function platformTarget(): string {
+  return jolt_target_triple();
+}
+
+export function platformErrno(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return unsafe __error().read();
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe _errno().read();
+  }
+  return unsafe __errno_location().read();
+}
+
+export function platformClockMonotonic(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_CLOCK_MONOTONIC;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_CLOCK_MONOTONIC;
+  }
+  return LINUX_CLOCK_MONOTONIC;
+}
+
+export function platformOCreat(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_O_CREAT;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_O_CREAT;
+  }
+  return LINUX_O_CREAT;
+}
+
+export function platformOTrunc(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_O_TRUNC;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_O_TRUNC;
+  }
+  return LINUX_O_TRUNC;
+}
+
+export function platformONonblock(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_O_NONBLOCK;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_O_NONBLOCK;
+  }
+  return LINUX_O_NONBLOCK;
+}
+
+export function platformAfInet6(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_AF_INET6;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_AF_INET6;
+  }
+  return LINUX_AF_INET6;
+}
+
+export function platformSolSocket(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_SOL_SOCKET;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_SOL_SOCKET;
+  }
+  return LINUX_SOL_SOCKET;
+}
+
+export function platformSoReuseaddr(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_SO_REUSEADDR;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_SO_REUSEADDR;
+  }
+  return LINUX_SO_REUSEADDR;
+}
+
+export function platformSoError(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_SO_ERROR;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_SO_ERROR;
+  }
+  return LINUX_SO_ERROR;
+}
+
+export function platformMsgNosignal(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_MSG_NOSIGNAL;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_MSG_NOSIGNAL;
+  }
+  return LINUX_MSG_NOSIGNAL;
+}
+
+export function platformErrEagain(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_EAGAIN;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_EAGAIN;
+  }
+  return LINUX_ERR_EAGAIN;
+}
+
+export function platformErrEaddrinuse(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_EADDRINUSE;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_EADDRINUSE;
+  }
+  return LINUX_ERR_EADDRINUSE;
+}
+
+export function platformErrEconnaborted(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_ECONNABORTED;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_ECONNABORTED;
+  }
+  return LINUX_ERR_ECONNABORTED;
+}
+
+export function platformErrEconnreset(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_ECONNRESET;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_ECONNRESET;
+  }
+  return LINUX_ERR_ECONNRESET;
+}
+
+export function platformErrEtimedout(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_ETIMEDOUT;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_ETIMEDOUT;
+  }
+  return LINUX_ERR_ETIMEDOUT;
+}
+
+export function platformErrEconnrefused(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_ECONNREFUSED;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_ECONNREFUSED;
+  }
+  return LINUX_ERR_ECONNREFUSED;
+}
+
+export function platformErrEinprogress(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_EINPROGRESS;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_EINPROGRESS;
+  }
+  return LINUX_ERR_EINPROGRESS;
+}
+
+export function platformStatMode(stBuf: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return (unsafe stBuf.add(MACOS_STAT_MODE_OFFSET).cast<u16>().read()) as i32;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return (unsafe stBuf.add(WIN_STAT_MODE_OFFSET).cast<u16>().read()) as i32;
+  }
+  if (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) {
+    return (unsafe stBuf.add(LINUX_AARCH64_STAT_MODE_OFFSET).cast<u32>().read()) as i32;
+  }
+  return (unsafe stBuf.add(LINUX_X86_64_STAT_MODE_OFFSET).cast<u32>().read()) as i32;
+}
+
+export function platformDirentNameOffset(): usize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_DIRENT_NAME_OFFSET;
+  }
+  return LINUX_DIRENT_NAME_OFFSET;
+}
+
+export function platformSockaddrFamily(addr: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return (unsafe addr[1]) as i32;
+  }
+  return (unsafe addr.cast<u16>().read()) as i32;
+}
+
+export function platformAddrInfoAddr(info: Pointer<u8>): Pointer<u8> {
+  // Linux puts ai_addr at offset 24 (before ai_canonname); macOS swaps them so ai_addr is at offset 32.
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return unsafe info.add(32).cast<Pointer<u8>>().read();
+  }
+  return unsafe info.add(24).cast<Pointer<u8>>().read();
+}
+
+export function platformFillRandom(buf: Pointer<u8>, len: usize): usize {
+  if (len === 0) {
+    return 0;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    unsafe arc4random_buf(buf, len);
+    return len;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const status = unsafe BCryptGenRandom(
+      Pointer.null<u8>(),
+      buf,
+      len as u32,
+      WIN_BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+    );
+    return status === 0 ? len : 0;
+  }
+  let filled: usize = 0;
+  while (filled < len) {
+    const got = unsafe getrandom(buf.add(filled), len - filled, 0);
+    if (got < 0) {
+      if (platformErrno() === 4) {
+        continue;
+      }
+      break;
+    }
+    if (got === 0) {
+      break;
+    }
+    filled += got as usize;
+  }
+  return filled;
+}

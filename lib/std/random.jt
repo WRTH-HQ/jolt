@@ -1,6 +1,6 @@
 import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
-import { getrandom } from "std/sys/libc";
+import { platformFillRandom } from "std/sys/platform";
 
 const RNG_LOCK: Atomic<u8> = new Atomic<u8>(0);
 const RNG_S0: Atomic<u64> = new Atomic<u64>(0);
@@ -13,7 +13,7 @@ export function random(): number {
   if (s0 === 0 && s1 === 0) {
     let seed: Array<u64, 2> = [0, 0];
     const ptr = unsafe Pointer.of(seed[0]).cast<u8>();
-    const _n = unsafe getrandom(ptr, 16, 0);
+    const _n = platformFillRandom(ptr, 16);
     s0 = seed[0] | 1;
     s1 = seed[1];
     if (s0 === 0 && s1 === 0) {

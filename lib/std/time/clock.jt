@@ -1,5 +1,6 @@
 import { Pointer } from "std/mem";
-import { CLOCK_MONOTONIC, CLOCK_REALTIME, clock_gettime } from "std/sys/libc";
+import { CLOCK_REALTIME, clock_gettime } from "std/sys/libc";
+import { platformClockMonotonic } from "std/sys/platform";
 
 @layout("C")
 type Timespec = {
@@ -15,6 +16,6 @@ export function nowMs(): number {
 
 export function monotonicMs(): number {
   let ts: Timespec = { sec: 0, nsec: 0 };
-  const _rc = unsafe clock_gettime(CLOCK_MONOTONIC, Pointer.of(ts).cast<u8>());
+  const _rc = unsafe clock_gettime(platformClockMonotonic(), Pointer.of(ts).cast<u8>());
   return (ts.sec as number) * 1000.0 + (ts.nsec as number) / 1000000.0;
 }

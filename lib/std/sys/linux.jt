@@ -1,0 +1,27 @@
+import { Pointer } from "std/mem";
+
+@extern("C")
+export declare function __errno_location(): Pointer<i32>;
+
+@extern("C")
+export declare function getrandom(buf: Pointer<u8>, buflen: usize, flags: u32): isize;
+
+export const LINUX_CLOCK_MONOTONIC: i32 = 1;
+export const LINUX_O_CREAT: i32 = 64;
+export const LINUX_O_TRUNC: i32 = 512;
+export const LINUX_O_NONBLOCK: i32 = 2048;
+export const LINUX_AF_INET6: i32 = 10;
+export const LINUX_SOL_SOCKET: i32 = 1;
+export const LINUX_SO_REUSEADDR: i32 = 2;
+export const LINUX_SO_ERROR: i32 = 4;
+export const LINUX_MSG_NOSIGNAL: i32 = 16384;
+export const LINUX_ERR_EAGAIN: i32 = 11;
+export const LINUX_ERR_EADDRINUSE: i32 = 98;
+export const LINUX_ERR_ECONNABORTED: i32 = 103;
+export const LINUX_ERR_ECONNRESET: i32 = 104;
+export const LINUX_ERR_ETIMEDOUT: i32 = 110;
+export const LINUX_ERR_ECONNREFUSED: i32 = 111;
+export const LINUX_ERR_EINPROGRESS: i32 = 115;
+export const LINUX_X86_64_STAT_MODE_OFFSET: usize = 24;
+export const LINUX_AARCH64_STAT_MODE_OFFSET: usize = 16;
+export const LINUX_DIRENT_NAME_OFFSET: usize = 19;

@@ -1,4 +1,5 @@
 import { Pointer } from "std/mem";
+import { platformErrno } from "std/sys/platform";
 
 declare function jolt_string_to_bytes(text: string): Bytes;
 declare function jolt_string_from_bytes(bytes: Bytes): string;
@@ -199,7 +200,7 @@ export function cstrBytes(text: string): Bytes {
 }
 
 export function errnoValue(): i32 {
-  return unsafe __errno_location().read();
+  return platformErrno();
 }
 
 export function errnoMessage(errnum: i32): string {

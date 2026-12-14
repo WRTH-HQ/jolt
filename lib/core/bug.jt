@@ -18,11 +18,11 @@ import { memoryNoteCrash } from "./memory.jt";
 import { JoltString, joltStringNew } from "./string.jt";
 
 const BUG_EXIT_CODE: i32 = 70;
-const JMP_BUF_BYTES: usize = 256;
+const JMP_BUF_BYTES: usize = 512;
 
 @layout("C")
 type IsolateFrame = {
-  jmpBuf: Array<u8, 256>;
+  jmpBuf: Array<u8, 512>;
   prev: Pointer<u8>;
   sharedDepth: usize;
   msgPtr: Pointer<u8>;
@@ -30,7 +30,7 @@ type IsolateFrame = {
 };
 
 const ISO_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
-const ISO_KEY_VAL: Atomic<u32> = new Atomic<u32>(0);
+const ISO_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
 
 // Hook registered by shared.jt so isolate can poison write-locks without a circular import.
 const SHARED_DEPTH_HOOK: Atomic<usize> = new Atomic<usize>(0);
@@ -41,13 +41,13 @@ export function registerSharedIsolateHooks(depthFn: Pointer<u8>, poisonFn: Point
   SHARED_POISON_HOOK.store(poisonFn.address());
 }
 
-function getIsoKey(): u32 {
+function getIsoKey(): usize {
   const st = ISO_KEY_STATE.load();
   if (st === 2) {
     return ISO_KEY_VAL.load();
   }
   if (ISO_KEY_STATE.compareExchange(0, 1)) {
-    let key: u32 = 0;
+    let key: usize = 0;
     const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
     ISO_KEY_VAL.store(key);
     ISO_KEY_STATE.store(2);

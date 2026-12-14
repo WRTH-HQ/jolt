@@ -1,7 +1,6 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import { runGuardedResume } from "./bug.jt";
 import {
-  SC_NPROCESSORS_ONLN,
   free,
   memcpy,
   pthread_attr_destroy,
@@ -13,6 +12,7 @@ import {
   rawRealloc,
   sysconf,
 } from "./libc.jt";
+import { sysScNprocessorsOnln } from "./sys/mod.jt";
 import { JoltString, joltStringNull } from "./string.jt";
 import { abortReleaseTask } from "./taskAbort.jt";
 import { channelReleaseTask } from "./taskChannel.jt";
@@ -680,7 +680,7 @@ function startWorkerThreads(): void {
   if (!WORKERS_STARTED.compareExchange(0, 1)) {
     return;
   }
-  let cores: i64 = unsafe sysconf(SC_NPROCESSORS_ONLN);
+  let cores: i64 = unsafe sysconf(sysScNprocessorsOnln());
   if (cores < 2) {
     cores = 2;
   }

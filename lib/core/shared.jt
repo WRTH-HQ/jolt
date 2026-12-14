@@ -36,16 +36,16 @@ type HeldStack = {
 };
 
 const HELD_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
-const HELD_KEY_VAL: Atomic<u32> = new Atomic<u32>(0);
+const HELD_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
 const HOOKS_INIT: Atomic<u8> = new Atomic<u8>(0);
 
-function getHeldKey(): u32 {
+function getHeldKey(): usize {
   const st = HELD_KEY_STATE.load();
   if (st === 2) {
     return HELD_KEY_VAL.load();
   }
   if (HELD_KEY_STATE.compareExchange(0, 1)) {
-    let key: u32 = 0;
+    let key: usize = 0;
     const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
     HELD_KEY_VAL.store(key);
     HELD_KEY_STATE.store(2);

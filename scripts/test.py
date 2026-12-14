@@ -539,6 +539,51 @@ def test_lsp():
     assert "number" in out
 
 
+def test_cross_targets():
+    tmp = tempfile.mkdtemp(prefix="jolt-cross-")
+    try:
+        prog = os.path.join(tmp, "app.jt")
+        open(prog, "w").write("""import { arch, os, target } from "std/os";
+import { exists } from "std/fs";
+import { randomBytes } from "std/crypto";
+function main() {
+  console.log(os(), arch(), target(), exists("."), randomBytes(4).length);
+}
+""")
+        # Verify object magic bytes + architecture for each supported target (both debug -O0 and --release)
+        targets = [
+            ("linux-arm64", lambda b: b[:4] == b"\x7fELF" and b[18:20] == b"\xb7\x00"),
+            ("macos-arm64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
+            ("macos-x64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x07\x00\x00\x01"),
+            ("windows-x64", lambda b: b[:2] == b"\x64\x86"),
+        ]
+        for triple, check_hdr in targets:
+            obj = os.path.join(tmp, f"app-{triple}.o")
+            bc = os.path.join(tmp, f"app-{triple}.bc")
+            p = run([JOLT, "build", "--target", triple, "--emit", "obj", prog, "-o", obj])
+            assert p.returncode == 0, f"{triple} obj failed: {p.stderr.decode()}"
+            data = open(obj, "rb").read(64)
+            assert check_hdr(data), f"{triple} unexpected object header: {data[:20].hex()}"
+            p_bc = run([JOLT, "build", "--release", "--target", triple, "--emit", "bc", prog, "-o", bc])
+            assert p_bc.returncode == 0, f"{triple} bc failed: {p_bc.stderr.decode()}"
+            bc_hdr = open(bc, "rb").read(24)
+            is_bc = bc_hdr[:4] == b"BC\xc0\xde" or (
+                bc_hdr[:4] == b"\xde\xc0\x17\x0b" and bc_hdr[20:24] == b"BC\xc0\xde"
+            )
+            assert is_bc, f"{triple} invalid bitcode magic: {bc_hdr[:24].hex()}"
+        # Ensure dead OS branches are folded away even in -O0 debug objects
+        nm_mac = subprocess.run(["llvm-nm-18", "-u", os.path.join(tmp, "app-macos-arm64.o")], capture_output=True, text=True)
+        if nm_mac.returncode == 0:
+            for bad in ["__errno_location", "getrandom", "BCryptGenRandom", "jolt_target_os_id"]:
+                assert bad not in nm_mac.stdout, f"macos-arm64 object leaked foreign symbol {bad}"
+        nm_win = subprocess.run(["llvm-nm-18", "-u", os.path.join(tmp, "app-windows-x64.o")], capture_output=True, text=True)
+        if nm_win.returncode == 0:
+            for bad in ["__errno_location", "__error", "getrandom", "arc4random_buf", "jolt_target_os_id"]:
+                assert bad not in nm_win.stdout, f"windows-x64 object leaked foreign symbol {bad}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     suites = [
         ("Conformance (tests/programs + JOLT_CHECK_MEMORY)", test_conformance),
@@ -551,6 +596,7 @@ def main():
         ("jolt test + Package Manager + Permissions", test_jolt_test_and_packages),
         ("jolt fmt + --check", test_fmt),
         ("jolt lsp (JSON-RPC stdio)", test_lsp),
+        ("Cross-Compilation Targets (ELF/Mach-O/COFF)", test_cross_targets),
     ]
     ok_all = True
     for name, fn in suites:

@@ -32,7 +32,7 @@ const LEVEL_USUAL: u32 = 3;
 
 const LOG_LEVEL_CACHED: Atomic<u32> = new Atomic<u32>(0);
 const TLS_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
-const TLS_KEY_VAL: Atomic<u32> = new Atomic<u32>(0);
+const TLS_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
 const STDOUT_LOCK: Atomic<u8> = new Atomic<u8>(0);
 
 @layout("C")
@@ -49,13 +49,13 @@ function acquireOutLock(): void {
   while (!STDOUT_LOCK.compareExchange(0, 1)) {}
 }
 
-function getConsoleTlsKey(): u32 {
+function getConsoleTlsKey(): usize {
   const st = TLS_KEY_STATE.load();
   if (st === 2) {
     return TLS_KEY_VAL.load();
   }
   if (TLS_KEY_STATE.compareExchange(0, 1)) {
-    let key: u32 = 0;
+    let key: usize = 0;
     const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
     TLS_KEY_VAL.store(key);
     TLS_KEY_STATE.store(2);

@@ -1,7 +1,6 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import { consoleStopping } from "./console.jt";
 import {
-  CLOCK_MONOTONIC,
   CLOCK_REALTIME,
   clock_gettime,
   exit,
@@ -10,13 +9,8 @@ import {
   memcpy,
   memmove,
   pthread_cond_broadcast,
-  pthread_cond_init,
   pthread_cond_signal,
-  pthread_cond_timedwait,
   pthread_cond_wait,
-  pthread_condattr_destroy,
-  pthread_condattr_init,
-  pthread_condattr_setclock,
   pthread_getspecific,
   pthread_key_create,
   pthread_mutex_init,
@@ -30,6 +24,7 @@ import {
   writeLit,
 } from "./libc.jt";
 import { memoryFreed, memoryMade } from "./memory.jt";
+import { sysClockMonotonic, sysCondInitMonotonic, sysCondTimedWaitRelNs } from "./sys/mod.jt";
 
 export const TASK_CODE: usize = 16;
 export const TASK_BEFORE: usize = 16;
@@ -57,9 +52,9 @@ export const KIND_IO: u8 = 8;
 export const KIND_ABORT: u8 = 9;
 
 const SCHED_MUTEX_OFF: usize = 0;
-const SCHED_WORK_COND_OFF: usize = 40;
-const SCHED_STOP_COND_OFF: usize = 88;
-const SCHED_SYNC_SIZE: usize = 136;
+const SCHED_WORK_COND_OFF: usize = 64;
+const SCHED_STOP_COND_OFF: usize = 128;
+const SCHED_SYNC_SIZE: usize = 192;
 
 export const MAX_WORKERS: usize = 64;
 const WORKER_STRIDE: usize = 64;
@@ -127,7 +122,7 @@ const SCHED_STOP_WAITERS: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_TABLE_PTR: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const WORKER_TLS_STATE: Atomic<u32> = new Atomic<u32>(0);
-const WORKER_TLS_KEY: Atomic<u32> = new Atomic<u32>(0);
+const WORKER_TLS_KEY: Atomic<usize> = new Atomic<usize>(0);
 
 const FREELIST_PTR: Atomic<usize> = new Atomic<usize>(0);
 
@@ -137,7 +132,7 @@ export function alignUp16(n: usize): usize {
 
 export function monotonicNs(): u64 {
   let ts: Timespec = { sec: 0, nsec: 0 };
-  const _rc = unsafe clock_gettime(CLOCK_MONOTONIC, Pointer.of(ts).cast<u8>());
+  const _rc = unsafe clock_gettime(sysClockMonotonic(), Pointer.of(ts).cast<u8>());
   return (ts.sec as u64) * 1_000_000_000 + (ts.nsec as u64);
 }
 
@@ -157,12 +152,8 @@ function getSchedBase(): Pointer<u8> {
     const s = unsafe raw.add(SCHED_SYNC_SIZE).cast<Scheduler>();
     unsafe {
       const _m = pthread_mutex_init(raw.add(SCHED_MUTEX_OFF), Pointer.null<u8>());
-      let cattr: Array<u8, 8> = Array.fill(0);
-      const _ca1 = pthread_condattr_init(Pointer.of(cattr[0]));
-      const _ca2 = pthread_condattr_setclock(Pointer.of(cattr[0]), CLOCK_MONOTONIC);
-      const _c1 = pthread_cond_init(raw.add(SCHED_WORK_COND_OFF), Pointer.of(cattr[0]));
-      const _c2 = pthread_cond_init(raw.add(SCHED_STOP_COND_OFF), Pointer.of(cattr[0]));
-      const _ca3 = pthread_condattr_destroy(Pointer.of(cattr[0]));
+      sysCondInitMonotonic(raw.add(SCHED_WORK_COND_OFF));
+      sysCondInitMonotonic(raw.add(SCHED_STOP_COND_OFF));
       let val = s.read();
       val.startNs = monotonicNs();
       s.write(val);
@@ -179,12 +170,12 @@ function getSched(): Pointer<Scheduler> {
   return unsafe getSchedBase().add(SCHED_SYNC_SIZE).cast<Scheduler>();
 }
 
-function ensureWorkerTlsKey(): u32 {
+function ensureWorkerTlsKey(): usize {
   if (WORKER_TLS_STATE.load() === 2) {
     return WORKER_TLS_KEY.load();
   }
   if (WORKER_TLS_STATE.compareExchange(0, 1)) {
-    let key: u32 = 0;
+    let key: usize = 0;
     const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
     WORKER_TLS_KEY.store(key);
     WORKER_TLS_STATE.store(2);
@@ -471,16 +462,13 @@ export function schedulerWaitLocked(): void {
 export function schedulerWaitRelNsLocked(waitNs: u64): void {
   const base = getSchedBase();
   const absNs = monotonicNs() + waitNs;
-  let ts: Timespec = {
-    sec: absNs.div(1_000_000_000) as i64,
-    nsec: (absNs % 1_000_000_000) as i64,
-  };
   const _prev = SCHED_WORK_WAITERS.add(1);
   if (allLocalDequesEmpty()) {
-    const _rc = unsafe pthread_cond_timedwait(
-      base.add(SCHED_WORK_COND_OFF),
-      base.add(SCHED_MUTEX_OFF),
-      Pointer.of(ts).cast<u8>(),
+    const _rc = sysCondTimedWaitRelNs(
+      unsafe base.add(SCHED_WORK_COND_OFF),
+      unsafe base.add(SCHED_MUTEX_OFF),
+      absNs,
+      waitNs,
     );
   }
   const _after = SCHED_WORK_WAITERS.sub(1);

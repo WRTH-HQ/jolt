@@ -13,6 +13,7 @@ import {
   stringFromPtr,
   strlen,
 } from "std/sys/libc";
+import { platformDirentNameOffset, platformStatMode } from "std/sys/platform";
 
 const ERR_EEXIST: i32 = 17;
 
@@ -22,7 +23,7 @@ function isDirPtr(cpath: Pointer<u8>): boolean {
   if (rc !== 0) {
     return false;
   }
-  const mode = (unsafe Pointer.of(stBuf[24]).cast<u32>().read()) as i32;
+  const mode = platformStatMode(Pointer.of(stBuf[0]));
   return (mode & 0xf000) === 0x4000;
 }
 
@@ -33,12 +34,13 @@ export function readDir(path: string): Result<string[], IoError> {
     return Err(fsErrorFromErrno(path, errnoValue()));
   }
   const entries: string[] = [];
+  const nameOff = platformDirentNameOffset();
   while (true) {
     const entry = unsafe readdir(dir);
     if (entry === null) {
       break;
     }
-    const namePtr = unsafe entry.add(19);
+    const namePtr = unsafe entry.add(nameOff);
     const nameLen = unsafe strlen(namePtr);
     if (nameLen === 1 && (unsafe namePtr[0]) === 46) {
       continue;

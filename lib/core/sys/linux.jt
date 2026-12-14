@@ -1,0 +1,27 @@
+import { Pointer } from "std/mem";
+
+@extern("C")
+export declare function __errno_location(): Pointer<i32>;
+
+@extern("C")
+export declare function pthread_condattr_init(attr: Pointer<u8>): i32;
+
+@extern("C")
+export declare function pthread_condattr_setclock(attr: Pointer<u8>, clockId: i32): i32;
+
+@extern("C")
+export declare function pthread_condattr_destroy(attr: Pointer<u8>): i32;
+
+export const LINUX_CLOCK_MONOTONIC: i32 = 1;
+export const LINUX_SC_NPROCESSORS_ONLN: i32 = 84;
+export const LINUX_O_NONBLOCK: i32 = 2048;
+export const LINUX_AF_INET6: i32 = 10;
+export const LINUX_SOL_SOCKET: i32 = 1;
+export const LINUX_SO_REUSEADDR: i32 = 2;
+export const LINUX_MSG_NOSIGNAL: i32 = 16384;
+export const LINUX_ERR_EAGAIN: i32 = 11;
+export const LINUX_ERR_EADDRINUSE: i32 = 98;
+export const LINUX_ERR_ECONNABORTED: i32 = 103;
+export const LINUX_ERR_ECONNRESET: i32 = 104;
+export const LINUX_ERR_ETIMEDOUT: i32 = 110;
+export const LINUX_ERR_ECONNREFUSED: i32 = 111;

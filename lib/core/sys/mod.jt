@@ -1,0 +1,256 @@
+import { Pointer } from "std/mem";
+import {
+  LINUX_AF_INET6,
+  LINUX_CLOCK_MONOTONIC,
+  LINUX_ERR_EADDRINUSE,
+  LINUX_ERR_EAGAIN,
+  LINUX_ERR_ECONNABORTED,
+  LINUX_ERR_ECONNREFUSED,
+  LINUX_ERR_ECONNRESET,
+  LINUX_ERR_ETIMEDOUT,
+  LINUX_MSG_NOSIGNAL,
+  LINUX_O_NONBLOCK,
+  LINUX_SC_NPROCESSORS_ONLN,
+  LINUX_SOL_SOCKET,
+  LINUX_SO_REUSEADDR,
+  __errno_location,
+  pthread_condattr_destroy,
+  pthread_condattr_init,
+  pthread_condattr_setclock,
+} from "./linux.jt";
+import {
+  MACOS_AF_INET6,
+  MACOS_CLOCK_MONOTONIC,
+  MACOS_ERR_EADDRINUSE,
+  MACOS_ERR_EAGAIN,
+  MACOS_ERR_ECONNABORTED,
+  MACOS_ERR_ECONNREFUSED,
+  MACOS_ERR_ECONNRESET,
+  MACOS_ERR_ETIMEDOUT,
+  MACOS_MSG_NOSIGNAL,
+  MACOS_O_NONBLOCK,
+  MACOS_SC_NPROCESSORS_ONLN,
+  MACOS_SOL_SOCKET,
+  MACOS_SO_REUSEADDR,
+  __error,
+  pthread_cond_timedwait_relative_np,
+} from "./macos.jt";
+import {
+  TARGET_OS_MACOS,
+  TARGET_OS_WINDOWS,
+  jolt_target_os_id,
+} from "./target.jt";
+import {
+  WIN_AF_INET6,
+  WIN_CLOCK_MONOTONIC,
+  WIN_ERR_EADDRINUSE,
+  WIN_ERR_EAGAIN,
+  WIN_ERR_ECONNABORTED,
+  WIN_ERR_ECONNREFUSED,
+  WIN_ERR_ECONNRESET,
+  WIN_ERR_ETIMEDOUT,
+  WIN_MSG_NOSIGNAL,
+  WIN_O_NONBLOCK,
+  WIN_SC_NPROCESSORS_ONLN,
+  WIN_SOL_SOCKET,
+  WIN_SO_REUSEADDR,
+  _errno,
+} from "./windows.jt";
+
+@extern("C")
+declare function pthread_cond_init(cond: Pointer<u8>, attr: Pointer<u8>): i32;
+
+@extern("C")
+declare function pthread_cond_timedwait(
+  cond: Pointer<u8>,
+  mutex: Pointer<u8>,
+  abstime: Pointer<u8>,
+): i32;
+
+@layout("C")
+type SysTimespec = {
+  sec: i64;
+  nsec: i64;
+};
+
+export function sysErrno(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return unsafe __error().read();
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe _errno().read();
+  }
+  return unsafe __errno_location().read();
+}
+
+export function sysClockMonotonic(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_CLOCK_MONOTONIC;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_CLOCK_MONOTONIC;
+  }
+  return LINUX_CLOCK_MONOTONIC;
+}
+
+export function sysScNprocessorsOnln(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_SC_NPROCESSORS_ONLN;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_SC_NPROCESSORS_ONLN;
+  }
+  return LINUX_SC_NPROCESSORS_ONLN;
+}
+
+export function sysONonblock(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_O_NONBLOCK;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_O_NONBLOCK;
+  }
+  return LINUX_O_NONBLOCK;
+}
+
+export function sysAfInet6(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_AF_INET6;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_AF_INET6;
+  }
+  return LINUX_AF_INET6;
+}
+
+export function sysSolSocket(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_SOL_SOCKET;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_SOL_SOCKET;
+  }
+  return LINUX_SOL_SOCKET;
+}
+
+export function sysSoReuseaddr(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_SO_REUSEADDR;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_SO_REUSEADDR;
+  }
+  return LINUX_SO_REUSEADDR;
+}
+
+export function sysMsgNosignal(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_MSG_NOSIGNAL;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_MSG_NOSIGNAL;
+  }
+  return LINUX_MSG_NOSIGNAL;
+}
+
+export function sysErrEagain(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_EAGAIN;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_EAGAIN;
+  }
+  return LINUX_ERR_EAGAIN;
+}
+
+export function sysErrEaddrinuse(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_EADDRINUSE;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_EADDRINUSE;
+  }
+  return LINUX_ERR_EADDRINUSE;
+}
+
+export function sysErrEconnaborted(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_ECONNABORTED;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_ECONNABORTED;
+  }
+  return LINUX_ERR_ECONNABORTED;
+}
+
+export function sysErrEconnreset(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_ECONNRESET;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_ECONNRESET;
+  }
+  return LINUX_ERR_ECONNRESET;
+}
+
+export function sysErrEtimedout(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_ETIMEDOUT;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_ETIMEDOUT;
+  }
+  return LINUX_ERR_ETIMEDOUT;
+}
+
+export function sysErrEconnrefused(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return MACOS_ERR_ECONNREFUSED;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_ERR_ECONNREFUSED;
+  }
+  return LINUX_ERR_ECONNREFUSED;
+}
+
+export function sysCondInitMonotonic(cond: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    const _rc = unsafe pthread_cond_init(cond, Pointer.null<u8>());
+    return;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const _rc = unsafe pthread_cond_init(cond, Pointer.null<u8>());
+    return;
+  }
+  unsafe {
+    let cattr: Array<u8, 16> = Array.fill(0);
+    const _ca1 = pthread_condattr_init(Pointer.of(cattr[0]));
+    const _ca2 = pthread_condattr_setclock(Pointer.of(cattr[0]), LINUX_CLOCK_MONOTONIC);
+    const _c = pthread_cond_init(cond, Pointer.of(cattr[0]));
+    const _ca3 = pthread_condattr_destroy(Pointer.of(cattr[0]));
+  }
+}
+
+export function sysCondTimedWaitRelNs(
+  cond: Pointer<u8>,
+  mutex: Pointer<u8>,
+  absMonotonicNs: u64,
+  relWaitNs: u64,
+): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    let relTs: SysTimespec = {
+      sec: relWaitNs.div(1_000_000_000) as i64,
+      nsec: (relWaitNs % 1_000_000_000) as i64,
+    };
+    return unsafe pthread_cond_timedwait_relative_np(
+      cond,
+      mutex,
+      Pointer.of(relTs).cast<u8>(),
+    );
+  }
+  let absTs: SysTimespec = {
+    sec: absMonotonicNs.div(1_000_000_000) as i64,
+    nsec: (absMonotonicNs % 1_000_000_000) as i64,
+  };
+  return unsafe pthread_cond_timedwait(cond, mutex, Pointer.of(absTs).cast<u8>());
+}

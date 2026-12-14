@@ -12,10 +12,19 @@ import {
   stringToBytes,
   strlen,
 } from "std/sys/libc";
+import {
+  TARGET_OS_LINUX,
+  jolt_target_os_id,
+  platformArch,
+  platformOs,
+  platformTarget,
+} from "std/sys/platform";
 
 declare function jolt_console_stopping(): void;
+declare function jolt_args_count(): i32;
+declare function jolt_args_get(index: i32): string;
 
-function readCmdline(): string[] {
+function readLinuxProcCmdline(): string[] {
   const cpath = cstrBytes("/proc/self/cmdline");
   const fd = unsafe open(cpath.pointer(), O_RDONLY, 0);
   if (fd < 0) {
@@ -47,6 +56,33 @@ function readCmdline(): string[] {
     out.push(stringFromBytes(cur));
   }
   return out;
+}
+
+function readCmdline(): string[] {
+  const count = jolt_args_count();
+  if (count > 0) {
+    const out: string[] = [];
+    for (let i: i32 = 0; i < count; i += 1) {
+      out.push(jolt_args_get(i));
+    }
+    return out;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    return readLinuxProcCmdline();
+  }
+  return [];
+}
+
+export function os(): string {
+  return platformOs();
+}
+
+export function arch(): string {
+  return platformArch();
+}
+
+export function target(): string {
+  return platformTarget();
 }
 
 export function args(): string[] {

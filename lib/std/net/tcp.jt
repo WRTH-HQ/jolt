@@ -2,27 +2,14 @@ import { Atomic, Pointer, sizeOf } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import {
   AF_INET,
-  AF_INET6,
   AF_UNSPEC,
-  ERR_EADDRINUSE,
-  ERR_EAGAIN,
-  ERR_ECONNABORTED,
-  ERR_ECONNREFUSED,
-  ERR_ECONNRESET,
-  ERR_EINPROGRESS,
   ERR_EINTR,
   ERR_EPIPE,
-  ERR_ETIMEDOUT,
   F_GETFL,
   F_SETFL,
-  MSG_NOSIGNAL,
-  O_NONBLOCK,
   POLLIN,
   POLLOUT,
   SOCK_STREAM,
-  SOL_SOCKET,
-  SO_ERROR,
-  SO_REUSEADDR,
   accept,
   bind,
   bytesFromPtr,
@@ -51,6 +38,23 @@ import {
   stringToBytes,
   strlen,
 } from "std/sys/libc";
+import {
+  platformAddrInfoAddr,
+  platformAfInet6,
+  platformErrEaddrinuse,
+  platformErrEagain,
+  platformErrEconnaborted,
+  platformErrEconnrefused,
+  platformErrEconnreset,
+  platformErrEinprogress,
+  platformErrEtimedout,
+  platformMsgNosignal,
+  platformONonblock,
+  platformSoError,
+  platformSoReuseaddr,
+  platformSockaddrFamily,
+  platformSolSocket,
+} from "std/sys/platform";
 
 declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
 
@@ -89,13 +93,17 @@ export class NetError {
 
 function netErrorFromErrno(errnum: i32): NetError {
   let kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other" = "other";
-  if (errnum === ERR_ECONNREFUSED) {
+  if (errnum === platformErrEconnrefused()) {
     kind = "refused";
-  } else if (errnum === ERR_EADDRINUSE) {
+  } else if (errnum === platformErrEaddrinuse()) {
     kind = "addr-in-use";
-  } else if (errnum === ERR_ECONNRESET || errnum === ERR_ECONNABORTED || errnum === ERR_EPIPE) {
+  } else if (
+    errnum === platformErrEconnreset() ||
+    errnum === platformErrEconnaborted() ||
+    errnum === ERR_EPIPE
+  ) {
     kind = "reset";
-  } else if (errnum === ERR_ETIMEDOUT || errnum === ERR_EAGAIN) {
+  } else if (errnum === platformErrEtimedout() || errnum === platformErrEagain()) {
     kind = "timed-out";
   }
   return new NetError(kind, errnoMessage(errnum));
@@ -106,7 +114,7 @@ function setNonblocking(fd: i32): i32 {
   if (flags < 0) {
     return errnoValue();
   }
-  if ((unsafe fcntl(fd, F_SETFL, flags | O_NONBLOCK)) < 0) {
+  if ((unsafe fcntl(fd, F_SETFL, flags | platformONonblock())) < 0) {
     return errnoValue();
   }
   return 0;
@@ -120,19 +128,20 @@ function validatePort(port: number): i32 {
 }
 
 function formatSockaddr(addr: Pointer<u8>): string {
-  const family = (unsafe addr.cast<u16>().read()) as i32;
+  const family = platformSockaddrFamily(addr);
   const portHi = (unsafe addr[2]) as u32;
   const portLo = (unsafe addr[3]) as u32;
   const port = (portHi << 8) | portLo;
   let ipBuf: Array<u8, 64> = Array.fill(0);
+  const afInet6 = platformAfInet6();
   if (family === AF_INET) {
     const res = unsafe inet_ntop(AF_INET, addr.add(4), Pointer.of(ipBuf[0]), 64);
     if (res !== null) {
       const ipLen = unsafe strlen(res);
       return `${stringFromPtr(res, ipLen)}:${port}`;
     }
-  } else if (family === AF_INET6) {
-    const res = unsafe inet_ntop(AF_INET6, addr.add(8), Pointer.of(ipBuf[0]), 64);
+  } else if (family === afInet6) {
+    const res = unsafe inet_ntop(afInet6, addr.add(8), Pointer.of(ipBuf[0]), 64);
     if (res !== null) {
       const ipLen = unsafe strlen(res);
       return `[${stringFromPtr(res, ipLen)}]:${port}`;
@@ -168,13 +177,14 @@ export function tcpConnectBlockingFd(host: string, port: i32): Result<i32, NetEr
     return Err(new NetError("other", stringFromPtr(msgPtr, unsafe strlen(msgPtr))));
   }
   let cur = listPtr;
-  let lastErr: i32 = ERR_ECONNREFUSED;
+  let lastErr: i32 = platformErrEconnrefused();
   let connectedFd: i32 = -1;
   while (!cur.isNull()) {
     const info = unsafe cur.cast<AddrInfo>().read();
+    const sockAddr = platformAddrInfoAddr(cur);
     const fd = unsafe socket(info.family, info.socktype, info.protocol);
     if (fd >= 0) {
-      if ((unsafe connect(fd, info.addr, info.addrlen)) === 0) {
+      if ((unsafe connect(fd, sockAddr, info.addrlen)) === 0) {
         connectedFd = fd;
         break;
       }
@@ -224,7 +234,7 @@ async function readChunkFd(
     if (err === ERR_EINTR) {
       continue;
     }
-    if (err === ERR_EAGAIN) {
+    if (err === platformErrEagain()) {
       const ready = await jolt_reactor_wait(fd, POLLIN, timeoutMs);
       if (ready === 0) {
         unsafe free(buf);
@@ -251,7 +261,7 @@ async function writeChunkFd(
   }
   let written: usize = 0;
   while (written < len) {
-    const n = unsafe send(fd, data.pointer().add(written), len - written, MSG_NOSIGNAL);
+    const n = unsafe send(fd, data.pointer().add(written), len - written, platformMsgNosignal());
     if (n > 0) {
       written += n as usize;
       continue;
@@ -263,7 +273,7 @@ async function writeChunkFd(
     if (err === ERR_EINTR) {
       continue;
     }
-    if (err === ERR_EAGAIN) {
+    if (err === platformErrEagain()) {
       const ready = await jolt_reactor_wait(fd, POLLOUT, timeoutMs);
       if (ready === 0) {
         return Err(new NetError("timed-out", "write timed out"));
@@ -295,7 +305,7 @@ async function acceptFd(fd: i32): Promise<Result<TcpStream, NetError>> {
     if (err === ERR_EINTR) {
       continue;
     }
-    if (err === ERR_EAGAIN) {
+    if (err === platformErrEagain()) {
       const _ready = await jolt_reactor_wait(fd, POLLIN, -1);
       continue;
     }
@@ -343,10 +353,11 @@ export class TcpStream {
       return Err(new NetError("other", stringFromPtr(msgPtr, unsafe strlen(msgPtr))));
     }
     let cur = listPtr;
-    let lastErr: i32 = ERR_ECONNREFUSED;
+    let lastErr: i32 = platformErrEconnrefused();
     let connectedFd: i32 = -1;
     while (!cur.isNull()) {
       const info = unsafe cur.cast<AddrInfo>().read();
+      const sockAddr = platformAddrInfoAddr(cur);
       const fd = unsafe socket(info.family, info.socktype, info.protocol);
       if (fd >= 0) {
         const nbErr = setNonblocking(fd);
@@ -354,20 +365,20 @@ export class TcpStream {
           lastErr = nbErr;
           const _c = unsafe close(fd);
         } else {
-          const rc = unsafe connect(fd, info.addr, info.addrlen);
+          const rc = unsafe connect(fd, sockAddr, info.addrlen);
           if (rc === 0) {
             connectedFd = fd;
             break;
           }
           const err = errnoValue();
-          if (err === ERR_EINPROGRESS) {
+          if (err === platformErrEinprogress()) {
             const _ready = await jolt_reactor_wait(fd, POLLOUT, -1);
             let soErr: i32 = 0;
             let soLen: u32 = 4;
             const grc = unsafe getsockopt(
               fd,
-              SOL_SOCKET,
-              SO_ERROR,
+              platformSolSocket(),
+              platformSoError(),
               Pointer.of(soErr).cast<u8>(),
               Pointer.of(soLen),
             );
@@ -494,15 +505,22 @@ export class TcpListener {
       return Err(new NetError("other", stringFromPtr(msgPtr, unsafe strlen(msgPtr))));
     }
     let cur = listPtr;
-    let lastErr: i32 = ERR_EADDRINUSE;
+    let lastErr: i32 = platformErrEaddrinuse();
     let boundFd: i32 = -1;
     while (!cur.isNull()) {
       const info = unsafe cur.cast<AddrInfo>().read();
+      const sockAddr = platformAddrInfoAddr(cur);
       const fd = unsafe socket(info.family, info.socktype, info.protocol);
       if (fd >= 0) {
         let reuse: i32 = 1;
-        const _so = unsafe setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, Pointer.of(reuse).cast<u8>(), 4);
-        if ((unsafe bind(fd, info.addr, info.addrlen)) === 0 && (unsafe listen(fd, 128)) === 0) {
+        const _so = unsafe setsockopt(
+          fd,
+          platformSolSocket(),
+          platformSoReuseaddr(),
+          Pointer.of(reuse).cast<u8>(),
+          4,
+        );
+        if ((unsafe bind(fd, sockAddr, info.addrlen)) === 0 && (unsafe listen(fd, 128)) === 0) {
           const nbErr = setNonblocking(fd);
           if (nbErr === 0) {
             boundFd = fd;

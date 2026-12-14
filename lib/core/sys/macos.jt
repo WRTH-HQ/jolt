@@ -1,0 +1,25 @@
+import { Pointer } from "std/mem";
+
+@extern("C")
+export declare function __error(): Pointer<i32>;
+
+@extern("C")
+export declare function pthread_cond_timedwait_relative_np(
+  cond: Pointer<u8>,
+  mutex: Pointer<u8>,
+  reltime: Pointer<u8>,
+): i32;
+
+export const MACOS_CLOCK_MONOTONIC: i32 = 6;
+export const MACOS_SC_NPROCESSORS_ONLN: i32 = 58;
+export const MACOS_O_NONBLOCK: i32 = 4;
+export const MACOS_AF_INET6: i32 = 30;
+export const MACOS_SOL_SOCKET: i32 = 65535;
+export const MACOS_SO_REUSEADDR: i32 = 4;
+export const MACOS_MSG_NOSIGNAL: i32 = 0;
+export const MACOS_ERR_EAGAIN: i32 = 35;
+export const MACOS_ERR_EADDRINUSE: i32 = 48;
+export const MACOS_ERR_ECONNABORTED: i32 = 53;
+export const MACOS_ERR_ECONNRESET: i32 = 54;
+export const MACOS_ERR_ETIMEDOUT: i32 = 60;
+export const MACOS_ERR_ECONNREFUSED: i32 = 61;

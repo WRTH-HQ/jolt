@@ -57,8 +57,8 @@ type PollFd = {
   revents: i16;
 };
 
-const BLOCKING_SYNC_SIZE: usize = 40;
-const REACTOR_SYNC_SIZE: usize = 88;
+const BLOCKING_SYNC_SIZE: usize = 64;
+const REACTOR_SYNC_SIZE: usize = 128;
 
 @layout("C")
 type BlockingSlot = {
@@ -216,7 +216,7 @@ function reactorMutex(r: Pointer<ReactorState>): Pointer<u8> {
 }
 
 function reactorCond(r: Pointer<ReactorState>): Pointer<u8> {
-  return unsafe r.cast<u8>().sub(REACTOR_SYNC_SIZE - 40);
+  return unsafe r.cast<u8>().sub(REACTOR_SYNC_SIZE - 64);
 }
 
 function getReactor(): Pointer<ReactorState> {

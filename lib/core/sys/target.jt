@@ -1,0 +1,12 @@
+@extern("C")
+export declare function jolt_target_os_id(): i32;
+
+@extern("C")
+export declare function jolt_target_arch_id(): i32;
+
+export const TARGET_OS_LINUX: i32 = 0;
+export const TARGET_OS_MACOS: i32 = 1;
+export const TARGET_OS_WINDOWS: i32 = 2;
+
+export const TARGET_ARCH_X86_64: i32 = 0;
+export const TARGET_ARCH_AARCH64: i32 = 1;

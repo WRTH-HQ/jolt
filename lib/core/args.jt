@@ -1,0 +1,35 @@
+import { Atomic, Pointer } from "std/mem";
+import { strlen } from "./libc.jt";
+import { JoltString, jolt_string_from_ptr } from "./string.jt";
+
+const SAVED_ARGC: Atomic<i32> = new Atomic<i32>(0);
+const SAVED_ARGV: Atomic<usize> = new Atomic<usize>(0);
+
+@extern("C")
+export function jolt_args_init(argc: i32, argv: Pointer<u8>): void {
+  SAVED_ARGC.store(argc);
+  SAVED_ARGV.store(argv.address());
+}
+
+@extern("C")
+export function jolt_args_count(): i32 {
+  return SAVED_ARGC.load();
+}
+
+@extern("C")
+export function jolt_args_get(index: i32, out: Pointer<JoltString>): void {
+  const argc = SAVED_ARGC.load();
+  const argvAddr = SAVED_ARGV.load();
+  if (index < 0 || index >= argc || argvAddr === 0) {
+    unsafe out.write({ start: Pointer.null<u8>(), length: 0, buffer: Pointer.null<u8>() });
+    return;
+  }
+  const argv = unsafe Pointer.fromAddress<Pointer<u8>>(argvAddr);
+  const cstr = unsafe argv.add(index as usize).read();
+  if (cstr.isNull()) {
+    unsafe out.write({ start: Pointer.null<u8>(), length: 0, buffer: Pointer.null<u8>() });
+    return;
+  }
+  const len = unsafe strlen(cstr);
+  jolt_string_from_ptr(cstr, len, out);
+}
