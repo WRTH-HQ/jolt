@@ -1,7 +1,8 @@
-import { readText } from "std/fs";
+import { isDir, readDir, readText } from "std/fs";
 import { TextEncoder } from "std/io";
-import { dirname } from "std/path";
+import { dirname, join } from "std/path";
 import { errorNameText } from "../syntax/diagnostic.jt";
+import { parse } from "../syntax/parser.jt";
 import { RuntimeMode, findProject } from "../syntax/project.jt";
 import { SourceFile, Span, makeSpan } from "../syntax/source.jt";
 import {
@@ -27,7 +28,7 @@ import {
   jsonSet,
   jsonString,
 } from "./json.jt";
-import { pathToUri, spanToRange } from "./protocol.jt";
+import { pathToUri, spanToRange, uriToPath } from "./protocol.jt";
 
 export function analyzeDocument(path: string, text: string): Analysis {
   const startDir = dirname(path);
@@ -809,14 +810,19 @@ export function codeActions(
   return actions;
 }
 
-export function documentSymbols(text: string, analysis: Analysis): Json[] {
-  const tree = analysis.tree;
-  if (tree === null) { return []; }
-  const symbols: Json[] = [];
+type SymbolEntry = {
+  name: string;
+  kind: number;
+  fullSpan: Span;
+  selSpan: Span;
+};
+
+function collectTreeSymbols(tree: Tree, fileEnd: u32): SymbolEntry[] {
+  const out: SymbolEntry[] = [];
   for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
     const stmt = tree.root[i];
     const fullSpan = tree.stmtSpan(stmt);
-    if (fullSpan.start >= analysis.parts.fileEnd) { break; }
+    if (fullSpan.start >= fileEnd) { break; }
     const st = tree.stmt(stmt);
     if (st.kind !== StmtKind.Item) { continue; }
     const item = tree.itemNode(st.a);
@@ -825,50 +831,149 @@ export function documentSymbols(text: string, analysis: Analysis): Json[] {
         const decl = tree.extraDeclarators[(item.a as usize) + j];
         const pat = tree.pattern(decl.pattern);
         if (pat.kind === PatternKind.Name) {
-          const sym = jsonObject();
-          jsonSet(sym, "name", jsonString(tree.text(tree.extraNames[pat.a as usize].symbol)));
-          jsonSet(sym, "kind", jsonNumber(14.0));
-          jsonSet(sym, "range", spanToRange(text, fullSpan.clone()));
-          jsonSet(sym, "selectionRange", spanToRange(text, tree.patternSpan(decl.pattern)));
-          symbols.push(sym);
+          out.push({
+            name: tree.text(tree.extraNames[pat.a as usize].symbol),
+            kind: 14.0,
+            fullSpan: fullSpan.clone(),
+            selSpan: tree.patternSpan(decl.pattern),
+          });
         }
       }
       continue;
     }
-    let nameText = "";
-    let selSpan = makeSpan(0, 0);
-    let kind: number = 0.0;
     if (item.kind === ItemKind.Function) {
       const fn = tree.fnNode(item.a);
       if (!fn.hasName) { continue; }
-      nameText = tree.text(fn.name.symbol);
-      selSpan = fn.name.span.clone();
-      kind = 12.0;
+      out.push({
+        name: tree.text(fn.name.symbol),
+        kind: 12.0,
+        fullSpan,
+        selSpan: fn.name.span.clone(),
+      });
     } else if (item.kind === ItemKind.Class) {
-      nameText = tree.text(item.name.symbol);
-      selSpan = item.name.span.clone();
-      kind = 5.0;
+      out.push({
+        name: tree.text(item.name.symbol),
+        kind: 5.0,
+        fullSpan,
+        selSpan: item.name.span.clone(),
+      });
     } else if (item.kind === ItemKind.Interface) {
-      nameText = tree.text(item.name.symbol);
-      selSpan = item.name.span.clone();
-      kind = 11.0;
+      out.push({
+        name: tree.text(item.name.symbol),
+        kind: 11.0,
+        fullSpan,
+        selSpan: item.name.span.clone(),
+      });
     } else if (item.kind === ItemKind.Enum) {
-      nameText = tree.text(item.name.symbol);
-      selSpan = item.name.span.clone();
-      kind = 10.0;
+      out.push({
+        name: tree.text(item.name.symbol),
+        kind: 10.0,
+        fullSpan,
+        selSpan: item.name.span.clone(),
+      });
     } else if (item.kind === ItemKind.TypeAlias) {
-      nameText = tree.text(item.name.symbol);
-      selSpan = item.name.span.clone();
-      kind = 26.0;
-    } else {
-      continue;
+      out.push({
+        name: tree.text(item.name.symbol),
+        kind: 26.0,
+        fullSpan,
+        selSpan: item.name.span.clone(),
+      });
     }
+  }
+  return out;
+}
+
+export function documentSymbols(text: string, analysis: Analysis): Json[] {
+  const tree = analysis.tree;
+  if (tree === null) { return []; }
+  const entries = collectTreeSymbols(tree, analysis.parts.fileEnd);
+  const symbols: Json[] = [];
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    const e = entries[i];
     const sym = jsonObject();
-    jsonSet(sym, "name", jsonString(nameText));
-    jsonSet(sym, "kind", jsonNumber(kind));
-    jsonSet(sym, "range", spanToRange(text, fullSpan));
-    jsonSet(sym, "selectionRange", spanToRange(text, selSpan));
+    jsonSet(sym, "name", jsonString(e.name.clone()));
+    jsonSet(sym, "kind", jsonNumber(e.kind));
+    jsonSet(sym, "range", spanToRange(text, e.fullSpan.clone()));
+    jsonSet(sym, "selectionRange", spanToRange(text, e.selSpan.clone()));
     symbols.push(sym);
   }
   return symbols;
+}
+
+function appendFileWorkspaceSymbols(
+  uri: string,
+  path: string,
+  text: string,
+  queryLower: string,
+  mut out: Json[],
+): void {
+  const parsed = parse(new SourceFile(path, text.clone()));
+  const entries = collectTreeSymbols(parsed.tree, (text.byteLength as u32) + 1);
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    const e = entries[i];
+    if (queryLower.byteLength > 0 && !e.name.toLowerCase().includes(queryLower)) {
+      continue;
+    }
+    const loc = jsonObject();
+    jsonSet(loc, "uri", jsonString(uri.clone()));
+    jsonSet(loc, "range", spanToRange(text, e.selSpan.clone()));
+    const sym = jsonObject();
+    jsonSet(sym, "name", jsonString(e.name.clone()));
+    jsonSet(sym, "kind", jsonNumber(e.kind));
+    jsonSet(sym, "location", loc);
+    out.push(sym);
+  }
+}
+
+function collectWorkspaceFiles(dir: string, mut files: string[], maxFiles: usize): void {
+  if ((files.length as usize) >= maxFiles) { return; }
+  const entries = readDir(dir);
+  if (!entries.ok) { return; }
+  for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
+    if ((files.length as usize) >= maxFiles) { return; }
+    const name = entries.value[i];
+    if (
+      name.startsWith(".") ||
+      name === "node_modules" ||
+      name === "build" ||
+      name === "target"
+    ) {
+      continue;
+    }
+    const full = join(dir, name);
+    if (isDir(full)) {
+      collectWorkspaceFiles(full, files, maxFiles);
+    } else if (name.endsWith(".jt")) {
+      files.push(full);
+    }
+  }
+}
+
+export function workspaceSymbols(
+  query: string,
+  rootDir: string?,
+  openUris: string[],
+  openTexts: string[],
+): Json[] {
+  const queryLower = query.toLowerCase();
+  const out: Json[] = [];
+  const visited = new Set<string>();
+  for (let i: usize = 0; i < (openUris.length as usize); i += 1) {
+    const uri = openUris[i];
+    const path = uriToPath(uri);
+    visited.add(path.clone());
+    appendFileWorkspaceSymbols(uri, path, openTexts[i], queryLower, out);
+  }
+  if (rootDir !== null && rootDir.byteLength > 0 && isDir(rootDir)) {
+    const files: string[] = [];
+    collectWorkspaceFiles(rootDir, files, 512);
+    for (let i: usize = 0; i < (files.length as usize); i += 1) {
+      const path = files[i];
+      if (visited.has(path)) { continue; }
+      const rd = readText(path);
+      if (!rd.ok) { continue; }
+      appendFileWorkspaceSymbols(pathToUri(path), path, rd.value, queryLower, out);
+    }
+  }
+  return out;
 }

@@ -472,12 +472,27 @@ test("strings", () => {
         assert run([JOLT, "add", "mylib", "--path", "../mylib"], cwd=app).returncode == 0
         assert run([JOLT, "add", "greet", "--git", f"file://{git_pkg}", "--tag", "v1.0.0"], cwd=app).returncode == 0
         assert run([JOLT, "install"], cwd=app).returncode == 0
+        # Deterministic lockfile order (`greet` before `mylib`) + `--frozen` verification
+        lock_text = open(os.path.join(app, "jolt.lock")).read()
+        assert lock_text.index('"greet"') < lock_text.index('"mylib"'), lock_text
+        p_frozen = run([JOLT, "install", "--frozen"], cwd=app)
+        assert p_frozen.returncode == 0, p_frozen.stdout.decode() + p_frozen.stderr.decode()
         open(os.path.join(app, "src", "main.jt"), "w").write(
             'import { greet } from "mylib";\nimport { shout } from "greet";\nfunction main() { console.log(greet(shout("selfhost"))); }\n'
         )
         p = run([JOLT, "run"], cwd=app, env={"JOLT_CHECK_MEMORY": "1"})
         assert p.returncode == 0, p.stderr.decode()
         assert p.stdout.decode().strip() == "hi SELFHOST"
+
+        # `jolt remove` updates manifest, lockfile, and cleans cloned git dir
+        assert run([JOLT, "remove", "greet"], cwd=app).returncode == 0
+        assert not os.path.exists(os.path.join(app, ".jolt", "deps", "greet"))
+        assert '"greet"' not in open(os.path.join(app, "jolt.json")).read()
+        assert '"greet"' not in open(os.path.join(app, "jolt.lock")).read()
+        assert run([JOLT, "install", "--frozen"], cwd=app).returncode == 0
+        # Corrupting lockfile must cause `--frozen` to reject
+        open(os.path.join(app, "jolt.lock"), "w").write('{"version": 1, "packages": {}}\n')
+        assert run([JOLT, "install", "--frozen"], cwd=app).returncode != 0
 
         # Capability permission attenuation
         leaf = os.path.join(tmp, "leaf")
@@ -515,30 +530,60 @@ def test_lsp():
         body = json.dumps(obj).encode("utf-8")
         return f"Content-Length: {len(body)}\r\n\r\n".encode("utf-8") + body
 
-    uri = "file:///tmp/lsp_smoke.jt"
-    msgs = b"".join([
-        frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}),
-        frame({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
-        frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
-            "textDocument": {
-                "uri": uri,
-                "languageId": "jolt",
-                "version": 1,
-                "text": "function add(a: number, b: number): number {\n  return a + b;\n}\nfunction main() {\n  const x = add(1, 2);\n  console.log(x);\n}\n",
-            }
-        }}),
-        frame({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
-            "textDocument": {"uri": uri}, "position": {"line": 4, "character": 13}
-        }}),
-        frame({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None}),
-        frame({"jsonrpc": "2.0", "method": "exit", "params": None}),
-    ])
-    p = run([JOLT, "lsp"], input_bytes=msgs, timeout=30)
-    assert p.returncode == 0, f"lsp rc={p.returncode} stderr={p.stderr.decode()}"
-    out = p.stdout.decode("utf-8", errors="replace")
-    assert '"capabilities"' in out
-    assert '"textDocument/publishDiagnostics"' in out
-    assert "number" in out
+    tmp = tempfile.mkdtemp(prefix="jolt-lsp-")
+    try:
+        helper_path = os.path.join(tmp, "helper.jt")
+        main_path = os.path.join(tmp, "main.jt")
+        open(helper_path, "w").write("export function helperSum(a: number, b: number): number {\n  return a + b;\n}\n")
+        main_text = (
+            'import { helperSum } from "./helper.jt";\n'
+            'import { sin } from "std/math";\n'
+            "function main() {\n"
+            "  const x = helperSum(1, 2);\n"
+            "  console.log(x, sin(0));\n"
+            "}\n"
+        )
+        open(main_path, "w").write(main_text)
+        root_uri = f"file://{tmp}"
+        uri = f"file://{main_path}"
+        msgs = b"".join([
+            frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootUri": root_uri, "capabilities": {}}}),
+            frame({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+            frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "jolt",
+                    "version": 1,
+                    "text": main_text,
+                }
+            }}),
+            frame({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": 3, "character": 14}
+            }}),
+            frame({"jsonrpc": "2.0", "id": 3, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": 3, "character": 14}
+            }}),
+            frame({"jsonrpc": "2.0", "id": 4, "method": "workspace/symbol", "params": {"query": "helper"}}),
+            frame({"jsonrpc": "2.0", "id": 5, "method": "textDocument/documentSymbol", "params": {
+                "textDocument": {"uri": uri}
+            }}),
+            frame({"jsonrpc": "2.0", "id": 6, "method": "textDocument/completion", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": 1, "character": 25}
+            }}),
+            frame({"jsonrpc": "2.0", "id": 7, "method": "shutdown", "params": None}),
+            frame({"jsonrpc": "2.0", "method": "exit", "params": None}),
+        ])
+        p = run([JOLT, "lsp"], input_bytes=msgs, timeout=30)
+        assert p.returncode == 0, f"lsp rc={p.returncode} stderr={p.stderr.decode()}"
+        out = p.stdout.decode("utf-8", errors="replace")
+        assert '"workspaceSymbolProvider":true' in out, out
+        assert '"textDocument/publishDiagnostics"' in out
+        assert "number" in out
+        assert "helper.jt" in out, out
+        assert '"helperSum"' in out, out
+        assert '"std/math"' in out, out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_cross_targets():

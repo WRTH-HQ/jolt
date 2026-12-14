@@ -1,8 +1,8 @@
 {
   "name": "jolt",
   "displayName": "Jolt",
-  "description": "Language support (syntax highlighting, live diagnostics, hover, go-to-definition, formatting, completions) for Jolt",
-  "version": "0.1.0",
+  "description": "Language support (syntax highlighting, diagnostics, hover, definition, references, rename, quick-fixes, symbols, formatting, completions) for Jolt",
+  "version": "0.7.6",
   "license": "MIT",
   "engines": {
     "vscode": "^1.75.0"
@@ -41,6 +41,11 @@
           "type": "string",
           "default": "jolt",
           "description": "Path to the `jolt` compiler executable used to run `jolt lsp`."
+        },
+        "jolt.stdDir": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the Jolt `lib/std` directory (sets `JOLT_STD_DIR` for `jolt lsp`)."
         }
       }
     }

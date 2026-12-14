@@ -5,10 +5,11 @@ const vscode = require("vscode");
 const { spawn } = require("child_process");
 
 class JoltLspClient {
-  constructor(command, args, output) {
+  constructor(command, args, output, env) {
     this.command = command;
     this.args = args;
     this.output = output;
+    this.env = env || process.env;
     this.proc = null;
     this.nextId = 1;
     this.pending = new Map();
@@ -17,7 +18,10 @@ class JoltLspClient {
   }
 
   start() {
-    this.proc = spawn(this.command, this.args, { stdio: ["pipe", "pipe", "pipe"] });
+    this.proc = spawn(this.command, this.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: this.env,
+    });
     this.proc.stdout.on("data", (chunk) => this.onData(chunk));
     this.proc.stderr.on("data", (chunk) => {
       this.output.append(chunk.toString("utf8"));
@@ -151,13 +155,42 @@ function toCompletionKind(k) {
   return map[k] ?? vscode.CompletionItemKind.Text;
 }
 
+function toSymbolKind(k) {
+  const map = {
+    5: vscode.SymbolKind.Class,
+    6: vscode.SymbolKind.Method,
+    8: vscode.SymbolKind.Field,
+    10: vscode.SymbolKind.Enum,
+    11: vscode.SymbolKind.Interface,
+    12: vscode.SymbolKind.Function,
+    13: vscode.SymbolKind.Variable,
+    14: vscode.SymbolKind.Constant,
+    26: vscode.SymbolKind.TypeParameter,
+  };
+  return map[k] ?? vscode.SymbolKind.Variable;
+}
+
+function toWorkspaceEdit(res) {
+  if (!res || !res.changes) return null;
+  const edit = new vscode.WorkspaceEdit();
+  for (const [uriStr, edits] of Object.entries(res.changes)) {
+    const uri = vscode.Uri.parse(uriStr);
+    for (const e of edits) {
+      edit.replace(uri, toVscodeRange(e.range), e.newText);
+    }
+  }
+  return edit;
+}
+
 let client = null;
 
 async function activate(context) {
   const output = vscode.window.createOutputChannel("Jolt Language Server");
   const config = vscode.workspace.getConfiguration("jolt");
   const serverPath = config.get("server.path") || "jolt";
-  client = new JoltLspClient(serverPath, ["lsp"], output);
+  const stdDir = (config.get("stdDir") || "").trim();
+  const env = stdDir ? { ...process.env, JOLT_STD_DIR: stdDir } : process.env;
+  client = new JoltLspClient(serverPath, ["lsp"], output, env);
 
   try {
     await client.start();
@@ -223,6 +256,86 @@ async function activate(context) {
         });
         if (!res || !res.uri) return null;
         return new vscode.Location(vscode.Uri.parse(res.uri), toVscodeRange(res.range));
+      },
+    }),
+    vscode.languages.registerReferenceProvider("jolt", {
+      async provideReferences(doc, pos, ctx) {
+        const res = await client.request("textDocument/references", {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+          context: { includeDeclaration: ctx.includeDeclaration },
+        });
+        if (!Array.isArray(res)) return [];
+        return res.map(
+          (loc) => new vscode.Location(vscode.Uri.parse(loc.uri), toVscodeRange(loc.range))
+        );
+      },
+    }),
+    vscode.languages.registerRenameProvider("jolt", {
+      async provideRenameEdits(doc, pos, newName) {
+        const res = await client.request("textDocument/rename", {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+          newName,
+        });
+        return toWorkspaceEdit(res);
+      },
+    }),
+    vscode.languages.registerCodeActionsProvider("jolt", {
+      async provideCodeActions(doc, range) {
+        const res = await client.request("textDocument/codeAction", {
+          textDocument: { uri: doc.uri.toString() },
+          range: {
+            start: { line: range.start.line, character: range.start.character },
+            end: { line: range.end.line, character: range.end.character },
+          },
+          context: { diagnostics: [] },
+        });
+        if (!Array.isArray(res)) return [];
+        return res.map((a) => {
+          const action = new vscode.CodeAction(
+            a.title || "Apply Jolt fix",
+            vscode.CodeActionKind.QuickFix
+          );
+          if (a.edit) action.edit = toWorkspaceEdit(a.edit);
+          return action;
+        });
+      },
+    }),
+    vscode.languages.registerDocumentSymbolProvider("jolt", {
+      async provideDocumentSymbols(doc) {
+        const res = await client.request("textDocument/documentSymbol", {
+          textDocument: { uri: doc.uri.toString() },
+        });
+        if (!Array.isArray(res)) return [];
+        return res.map(
+          (s) =>
+            new vscode.DocumentSymbol(
+              s.name,
+              s.detail || "",
+              toSymbolKind(s.kind),
+              toVscodeRange(s.range),
+              toVscodeRange(s.selectionRange || s.range)
+            )
+        );
+      },
+    }),
+    vscode.languages.registerWorkspaceSymbolProvider({
+      async provideWorkspaceSymbols(query) {
+        const res = await client.request("workspace/symbol", { query: query || "" });
+        if (!Array.isArray(res)) return [];
+        return res.map(
+          (s) =>
+            new vscode.SymbolInformation(
+              s.name,
+              toSymbolKind(s.kind),
+              s.containerName || "",
+              new vscode.Location(
+                vscode.Uri.parse(s.location.uri),
+                toVscodeRange(s.location.range)
+              )
+            )
+        );
       },
     }),
     vscode.languages.registerDocumentFormattingEditProvider("jolt", {

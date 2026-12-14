@@ -28,6 +28,7 @@ import {
   hover,
   references,
   renameSymbol,
+  workspaceSymbols,
 } from "./analysis.jt";
 
 const SERVER_VERSION: string = "0.7.5";
@@ -70,10 +71,12 @@ function writePublishDiagnostics(uri: string, diagnostics: Json[]): void {
 
 class Server {
   documents: Map<string, Document>;
+  rootDir: string?;
   shutdown: boolean;
 
   constructor() {
     this.documents = new Map<string, Document>();
+    this.rootDir = null;
     this.shutdown = false;
   }
 
@@ -113,6 +116,19 @@ class Server {
     const params = msg.get("params");
 
     if (method === "initialize") {
+      if (params !== null) {
+        const rootUriJ = params.get("rootUri");
+        const rootUri = rootUriJ !== null ? rootUriJ.asStr() : null;
+        if (rootUri !== null && rootUri.byteLength > 0) {
+          this.rootDir = uriToPath(rootUri);
+        } else {
+          const rootPathJ = params.get("rootPath");
+          const rootPath = rootPathJ !== null ? rootPathJ.asStr() : null;
+          if (rootPath !== null && rootPath.byteLength > 0) {
+            this.rootDir = rootPath;
+          }
+        }
+      }
       const comp = jsonObject();
       jsonSet(comp, "triggerCharacters", jsonArray([jsonString("."), jsonString("/")]));
       const caps = jsonObject();
@@ -123,6 +139,7 @@ class Server {
       jsonSet(caps, "renameProvider", jsonBool(true));
       jsonSet(caps, "codeActionProvider", jsonBool(true));
       jsonSet(caps, "documentSymbolProvider", jsonBool(true));
+      jsonSet(caps, "workspaceSymbolProvider", jsonBool(true));
       jsonSet(caps, "documentFormattingProvider", jsonBool(true));
       jsonSet(caps, "completionProvider", comp);
       const info = jsonObject();
@@ -336,6 +353,24 @@ class Server {
           }
         }
       }
+      if (id !== null) { writeResponse(id, jsonArray(symbols)); }
+      return true;
+    }
+    if (method === "workspace/symbol") {
+      let query = "";
+      if (params !== null) {
+        const qJ = params.get("query");
+        if (qJ !== null) {
+          query = qJ.asStr() ?? "";
+        }
+      }
+      const openUris = this.documents.keys();
+      const openTexts: string[] = [];
+      for (let i: usize = 0; i < (openUris.length as usize); i += 1) {
+        const doc = this.documents.get(openUris[i]);
+        openTexts.push(doc !== null ? doc.text.clone() : "");
+      }
+      const symbols = workspaceSymbols(query, this.rootDir, openUris.clone(), openTexts);
       if (id !== null) { writeResponse(id, jsonArray(symbols)); }
       return true;
     }
