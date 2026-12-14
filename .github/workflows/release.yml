@@ -1,0 +1,152 @@
+name: Build and publish release artifacts
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_run:
+    workflows: ["Tag releases"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (defaults to latest v* tag)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-artifacts-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-tag:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Determine release tag
+        id: tag
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          fi
+          if [ -z "${TAG}" ]; then
+            echo "No release tag found" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    needs: resolve-tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x86_64
+          - os: macos-14
+            target: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Install LLVM 18 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-18-dev libpolly-18-dev libzstd-dev libssl-dev
+
+      - name: Install LLVM 18 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@18 openssl@3
+          echo "$(brew --prefix llvm@18)/bin" >> "${GITHUB_PATH}"
+
+      - name: Fetch bootstrap compiler from previous release
+        id: bootstrap
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          CUR_TAG: ${{ needs.resolve-tag.outputs.tag }}
+        run: |
+          mkdir -p /tmp/jolt-bootstrap
+          PREV_TAG="$(gh release list --limit 20 --json tagName --jq '[.[].tagName | select(. != env.CUR_TAG)][0] // empty' || true)"
+          if [ -n "${PREV_TAG}" ] && gh release download "${PREV_TAG}" --pattern "jolt-${PREV_TAG}-${TARGET}.tar.gz" --dir /tmp/jolt-bootstrap 2>/dev/null; then
+            tar -xzf "/tmp/jolt-bootstrap/jolt-${PREV_TAG}-${TARGET}.tar.gz" -C /tmp/jolt-bootstrap
+            echo "jolt=/tmp/jolt-bootstrap/bin/jolt" >> "${GITHUB_OUTPUT}"
+            echo "found=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "found=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Build self-hosted Jolt toolchain
+        if: steps.bootstrap.outputs.found == 'true'
+        env:
+          JOLT: ${{ steps.bootstrap.outputs.jolt }}
+        run: |
+          make build JOLT="${JOLT}"
+          make test
+
+      - name: Package release tarball
+        if: steps.bootstrap.outputs.found == 'true'
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          STAGE="dist/jolt-${TAG}-${TARGET}"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          cp build/jolt "${STAGE}/bin/jolt"
+          chmod +x "${STAGE}/bin/jolt"
+          cp build/libjolt_core.a build/libjolt_core.bc "${STAGE}/lib/"
+          cp -R lib/std "${STAGE}/lib/std"
+          cp LICENSE README.md "${STAGE}/"
+          mkdir -p artifacts
+          tar -C "${STAGE}" -czf "artifacts/jolt-${TAG}-${TARGET}.tar.gz" .
+
+      - name: Upload build artifact
+        if: steps.bootstrap.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: jolt-${{ matrix.target }}
+          path: artifacts/jolt-*.tar.gz
+
+  publish:
+    needs: [resolve-tag, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Generate SHA256SUMS and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+        run: |
+          mkdir -p artifacts
+          if ls artifacts/jolt-*.tar.gz >/dev/null 2>&1; then
+            (cd artifacts && sha256sum jolt-*.tar.gz > SHA256SUMS)
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" artifacts/jolt-*.tar.gz artifacts/SHA256SUMS --clobber
+            else
+              gh release create "${TAG}" artifacts/jolt-*.tar.gz artifacts/SHA256SUMS --title "${TAG}" --notes-from-tag
+            fi
+          else
+            echo "No prebuilt tarballs produced for ${TAG}; upload initial bootstrap tarball to enable automated CI builds."
+          fi

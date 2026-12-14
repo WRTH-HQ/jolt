@@ -1,17 +1,18 @@
 # Jolt
 
-Status: Steps 0–7 are built (`v0.7.1`). Jolt is fully self-hosted: the
+Status: Steps 0–7 are built (`v0.7.6`). Jolt is fully self-hosted: the
 compiler (`compiler/`), minimal language core (`lib/core/`), standard library
 (`lib/std/`), formatter, LSP, and package manager are written entirely in Jolt
 (`.jt`) and compile themselves to native code via LLVM 18 with zero garbage
 collector and zero Rust dependency. Programs of one
 file or many — with inferred ownership and borrowing, classes, generics,
-interfaces, `Result`, arrays, strings, `Map`, `Set`, multi-core
-`async`/`await`, `spawn`, `Channel`, `Shared`, `isolate` crash containment,
-`std/fs`, `std/io`, `std/json`, `std/net`, `std/http` (with HTTPS/TLS),
-`std/crypto`, `std/regex`, `std/collections`, `std/time`, raw pointers,
-atomics, C FFI, and freestanding `"runtime": "none"` builds — compile to
-native executables.
+interfaces, `Result`, arrays, strings, `Map`, `Set`, multi-core work-stealing
+`async`/`await` + `epoll`/`kqueue` I/O, `spawn`, `Channel`, `Shared`, `isolate`
+crash containment, cross-compilation (`--target`), incremental build cache,
+parallel LLVM codegen (`--jobs`), `std/fs`, `std/io`, `std/json`, `std/net`,
+`std/http` (with HTTPS/TLS), `std/crypto`, `std/regex`, `std/collections`,
+`std/time`, raw pointers, atomics, C FFI, and freestanding `"runtime": "none"`
+builds — compile to native executables.
 See [the roadmap](docs/roadmap.md#where-the-work-stands).
 
 Jolt is a systems language for JavaScript and TypeScript developers. It keeps
@@ -157,11 +158,11 @@ compiler/          Self-hosted Jolt compiler (pure `.jt`)
   sema/            Names, control flow, types, ownership, const eval, permissions
   lsp/             Language Server (`jolt lsp`)
   codegen/         LLVM 18 C-API backend, DWARF debug info, and linking
-  cli/             The `jolt` CLI and package manager (`init`, `add`, `install`)
+  cli/             The `jolt` CLI and package manager (`init`, `add`, `remove`, `install`)
 lib/
-  core/            Minimal language core (`libjolt_core.a`: memory, string, array, task scheduler, panic)
+  core/            Minimal language core (`libjolt_core.a`: memory, string, array, Chase-Lev work-stealing scheduler, epoll/kqueue reactor, panic)
   std/             Self-hosted multi-file standard library (`math/`, `crypto/`, `regex/`, `json/`, `fs/`, `io/`, `net/`, `http/`, `process/`, `collections/`, `time/`, …)
-scripts/           Self-hosted test runner (`test.py`) and stdlib sync (`sync_std.py`)
+scripts/           Self-hosted test runner (`test.py`), installer (`install.sh`), and stdlib sync (`sync_std.py`)
 tests/             Compiler-agnostic `.jt` conformance and syntax test suite
 examples/          Runnable showcase programs
 editors/           VS Code extension (`editors/vscode`)
@@ -182,7 +183,15 @@ docs/              Language specification and roadmap
 | [`examples/jgrep.jt`](examples/jgrep.jt) | Recursive regex file search CLI using `std/regex` and `std/fs` |
 | [`examples/job_scheduler.jt`](examples/job_scheduler.jt) | Multi-core priority job scheduler using `PriorityQueue`, `Pool`, and `Arena` |
 
-## Building
+## Installing
+
+Install a prebuilt release tarball (compiler, `libjolt_core`, and `lib/std/`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | sh
+```
+
+## Building from source
 
 Jolt compiles itself with LLVM 18 and a system C linker (`cc`). On Debian or
 Ubuntu, install LLVM 18:
@@ -198,7 +207,10 @@ make build                          # rebuild build/libjolt_core.a and build/jol
 make bootstrap                      # verify Stage 2 == Stage 3 byte-for-byte fixed point
 make test                           # run conformance, doc samples, freestanding, showcase, LSP, etc.
 ./build/jolt run examples/hello.jt Jolt
-./build/jolt build --release examples/words.jt
+./build/jolt build --release --jobs 4 examples/words.jt
+./build/jolt build --target macos-arm64 --emit-obj examples/hello.jt -o hello.o
+./build/jolt init my-app && ./build/jolt add utils --path ../utils && ./build/jolt install --frozen
+./build/jolt remove utils
 ./build/jolt check path/to/file.jt
 ./build/jolt fmt path/to/file.jt
 ./build/jolt test
