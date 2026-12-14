@@ -3,6 +3,28 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.7.6
+
+Objects with `[Symbol.dispose]()` can now be captured and moved cleanly across
+`spawn` tasks, `async` functions, and kept closures — running their cleanup
+exactly once on normal completion, early cancellation, or closure drop with zero
+double-dispose and zero leaks. The package manager adds `jolt remove <name>`,
+deterministic sorted `jolt.lock` output, and `jolt install --frozen` lockfile
+verification; `jolt lsp` adds `workspace/symbol` search and the VS Code
+extension wires references, rename, quick-fix code actions, document/workspace
+symbols, and `jolt.stdDir`. A GitHub Actions release workflow
+(`.github/workflows/release.yml`) and POSIX one-line installer
+(`scripts/install.sh`) package and install prebuilt toolchains with checksum
+verification.
+
+feat:
+- support Symbol.dispose across tasks and closures (e411d84)
+- add jolt remove and frozen lockfile install (e5cda0f)
+- add workspace/symbol and wire full VS Code providers (2538f7e)
+
+ci:
+- add release artifact workflow and install.sh (f8b27d5)
+
 ## v0.7.5
 
 The work-stealing task scheduler in `lib/core/taskCore.jt` now uses lock-free
