@@ -2,6 +2,14 @@ import { Pointer } from "std/mem";
 import {
   LINUX_AF_INET6,
   LINUX_CLOCK_MONOTONIC,
+  LINUX_EPOLLERR,
+  LINUX_EPOLLHUP,
+  LINUX_EPOLLIN,
+  LINUX_EPOLLOUT,
+  LINUX_EPOLL_CLOEXEC,
+  LINUX_EPOLL_CTL_ADD,
+  LINUX_EPOLL_CTL_DEL,
+  LINUX_EPOLL_CTL_MOD,
   LINUX_ERR_EADDRINUSE,
   LINUX_ERR_EAGAIN,
   LINUX_ERR_ECONNABORTED,
@@ -14,6 +22,9 @@ import {
   LINUX_SOL_SOCKET,
   LINUX_SO_REUSEADDR,
   __errno_location,
+  epoll_create1,
+  epoll_ctl,
+  epoll_wait,
   pthread_condattr_destroy,
   pthread_condattr_init,
   pthread_condattr_setclock,
@@ -27,17 +38,29 @@ import {
   MACOS_ERR_ECONNREFUSED,
   MACOS_ERR_ECONNRESET,
   MACOS_ERR_ETIMEDOUT,
+  MACOS_EVFILT_READ,
+  MACOS_EVFILT_WRITE,
+  MACOS_EV_ADD,
+  MACOS_EV_DELETE,
+  MACOS_EV_ENABLE,
+  MACOS_EV_EOF,
+  MACOS_EV_ERROR,
   MACOS_MSG_NOSIGNAL,
   MACOS_O_NONBLOCK,
   MACOS_SC_NPROCESSORS_ONLN,
   MACOS_SOL_SOCKET,
   MACOS_SO_REUSEADDR,
   __error,
+  kevent,
+  kqueue,
   pthread_cond_timedwait_relative_np,
 } from "./macos.jt";
 import {
+  TARGET_ARCH_AARCH64,
+  TARGET_OS_LINUX,
   TARGET_OS_MACOS,
   TARGET_OS_WINDOWS,
+  jolt_target_arch_id,
   jolt_target_os_id,
 } from "./target.jt";
 import {
@@ -253,4 +276,233 @@ export function sysCondTimedWaitRelNs(
     nsec: (absMonotonicNs % 1_000_000_000) as i64,
   };
   return unsafe pthread_cond_timedwait(cond, mutex, Pointer.of(absTs).cast<u8>());
+}
+
+@layout("C")
+type Kevent64 = {
+  ident: usize;
+  filter: i16;
+  flags: u16;
+  fflags: u32;
+  data: isize;
+  udata: Pointer<u8>;
+};
+
+export function sysPollerCreate(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    return unsafe epoll_create1(LINUX_EPOLL_CLOEXEC);
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    return unsafe kqueue();
+  }
+  return -1;
+}
+
+function writeEpollEvent(buf: Pointer<u8>, events: u32, fd: i32): void {
+  unsafe {
+    buf.cast<u32>().write(events);
+    if (jolt_target_arch_id() === TARGET_ARCH_AARCH64) {
+      buf.add(4).cast<u32>().write(0);
+      buf.add(8).cast<u64>().write((fd as u32) as u64);
+    } else {
+      buf.add(4).cast<u64>().write((fd as u32) as u64);
+    }
+  }
+}
+
+export function sysPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
+  if (pollerFd < 0) {
+    return false;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    let ev: Array<u8, 16> = Array.fill(0);
+    writeEpollEvent(Pointer.of(ev[0]), LINUX_EPOLLIN, wakeFd);
+    return (unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_ADD, wakeFd, Pointer.of(ev[0]))) === 0;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    let ch: Kevent64 = {
+      ident: wakeFd as usize,
+      filter: MACOS_EVFILT_READ,
+      flags: MACOS_EV_ADD | MACOS_EV_ENABLE,
+      fflags: 0,
+      data: 0,
+      udata: Pointer.null<u8>(),
+    };
+    return (unsafe kevent(
+      pollerFd,
+      Pointer.of(ch).cast<u8>(),
+      1,
+      Pointer.null<u8>(),
+      0,
+      Pointer.null<u8>(),
+    )) >= 0;
+  }
+  return false;
+}
+
+export function sysPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
+  if (pollerFd < 0 || fd < 0) {
+    return;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    let mask: u32 = 0;
+    if ((pollMask & 1) !== 0) {
+      mask = mask | LINUX_EPOLLIN;
+    }
+    if ((pollMask & 4) !== 0) {
+      mask = mask | LINUX_EPOLLOUT;
+    }
+    let ev: Array<u8, 16> = Array.fill(0);
+    writeEpollEvent(Pointer.of(ev[0]), mask, fd);
+    const modRc = unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_MOD, fd, Pointer.of(ev[0]));
+    if (modRc !== 0) {
+      const _addRc = unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_ADD, fd, Pointer.of(ev[0]));
+    }
+    return;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    let changes: Array<Kevent64, 2> = [
+      {
+        ident: fd as usize,
+        filter: MACOS_EVFILT_READ,
+        flags: (pollMask & 1) !== 0 ? (MACOS_EV_ADD | MACOS_EV_ENABLE) : MACOS_EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+      {
+        ident: fd as usize,
+        filter: MACOS_EVFILT_WRITE,
+        flags: (pollMask & 4) !== 0 ? (MACOS_EV_ADD | MACOS_EV_ENABLE) : MACOS_EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+    ];
+    const _rc = unsafe kevent(
+      pollerFd,
+      Pointer.of(changes[0]).cast<u8>(),
+      2,
+      Pointer.null<u8>(),
+      0,
+      Pointer.null<u8>(),
+    );
+  }
+}
+
+export function sysPollerDelFd(pollerFd: i32, fd: i32): void {
+  if (pollerFd < 0 || fd < 0) {
+    return;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    let ev: Array<u8, 16> = Array.fill(0);
+    const _rc = unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_DEL, fd, Pointer.of(ev[0]));
+    return;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    let changes: Array<Kevent64, 2> = [
+      {
+        ident: fd as usize,
+        filter: MACOS_EVFILT_READ,
+        flags: MACOS_EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+      {
+        ident: fd as usize,
+        filter: MACOS_EVFILT_WRITE,
+        flags: MACOS_EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+    ];
+    const _rc = unsafe kevent(
+      pollerFd,
+      Pointer.of(changes[0]).cast<u8>(),
+      2,
+      Pointer.null<u8>(),
+      0,
+      Pointer.null<u8>(),
+    );
+  }
+}
+
+export function sysPollerWait(
+  pollerFd: i32,
+  outFds: Pointer<i32>,
+  outRevents: Pointer<i16>,
+  maxEvents: i32,
+  timeoutMs: i32,
+): i32 {
+  const cap: i32 = maxEvents > 64 ? 64 : maxEvents;
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    // 64 * 16 bytes fits both 12-byte packed x86_64 and 16-byte aligned aarch64 epoll_event structs.
+    let buf: Array<u8, 1024> = Array.fill(0);
+    const base = Pointer.of(buf[0]);
+    const n = unsafe epoll_wait(pollerFd, base, cap, timeoutMs);
+    if (n <= 0) {
+      return n;
+    }
+    const stride: usize = (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) ? 16 : 12;
+    const dataOff: usize = (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) ? 8 : 4;
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      const slot = unsafe base.add(i * stride);
+      const ev = unsafe slot.cast<u32>().read();
+      const fd = (unsafe slot.add(dataOff).cast<u64>().read()) as i32;
+      let rev: i16 = 0;
+      if ((ev & LINUX_EPOLLIN) !== 0) { rev = rev | 1; }
+      if ((ev & LINUX_EPOLLOUT) !== 0) { rev = rev | 4; }
+      if ((ev & LINUX_EPOLLERR) !== 0) { rev = rev | 8; }
+      if ((ev & LINUX_EPOLLHUP) !== 0) { rev = rev | 16; }
+      unsafe {
+        outFds.add(i).write(fd);
+        outRevents.add(i).write(rev);
+      }
+    }
+    return n;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
+    let evs: Array<Kevent64, 64> = Array.fill({
+      ident: 0,
+      filter: 0,
+      flags: 0,
+      fflags: 0,
+      data: 0,
+      udata: Pointer.null<u8>(),
+    });
+    let ts: SysTimespec = { sec: 0, nsec: 0 };
+    let tsPtr = Pointer.null<u8>();
+    if (timeoutMs >= 0) {
+      ts.sec = (timeoutMs as i64).div(1000);
+      ts.nsec = ((timeoutMs as i64) % 1000) * 1_000_000;
+      tsPtr = unsafe Pointer.of(ts).cast<u8>();
+    }
+    const n = unsafe kevent(
+      pollerFd,
+      Pointer.null<u8>(),
+      0,
+      Pointer.of(evs[0]).cast<u8>(),
+      cap,
+      tsPtr,
+    );
+    if (n <= 0) {
+      return n;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      const k = evs[i];
+      let rev: i16 = 0;
+      if (k.filter === MACOS_EVFILT_READ) { rev = rev | 1; }
+      if (k.filter === MACOS_EVFILT_WRITE) { rev = rev | 4; }
+      if ((k.flags & MACOS_EV_EOF) !== 0) { rev = rev | 16; }
+      if ((k.flags & MACOS_EV_ERROR) !== 0) { rev = rev | 8; }
+      unsafe {
+        outFds.add(i).write(k.ident as i32);
+        outRevents.add(i).write(rev);
+      }
+    }
+    return n;
+  }
+  return -1;
 }

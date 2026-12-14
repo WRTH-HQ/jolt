@@ -5,6 +5,7 @@ import {
   POLLHUP,
   POLLIN,
   POLLNVAL,
+  POLLOUT,
   abort,
   free,
   memcpy,
@@ -27,6 +28,13 @@ import {
   writeLit,
 } from "./libc.jt";
 import { JoltString, jolt_string_release } from "./string.jt";
+import {
+  sysPollerAddWake,
+  sysPollerCreate,
+  sysPollerDelFd,
+  sysPollerSetFd,
+  sysPollerWait,
+} from "./sys/mod.jt";
 import {
   KIND_IO,
   RUN_ENDED,
@@ -104,6 +112,8 @@ type ReactorState = {
   inFlight: usize;
   wakeRead: i32;
   wakeWrite: i32;
+  pollerFd: i32;
+  pad0: i32;
 };
 
 const REACTOR_STATE: Atomic<u32> = new Atomic<u32>(0);
@@ -232,12 +242,17 @@ function getReactor(): Pointer<ReactorState> {
       writeLit(2, "pipe failed\n");
       unsafe abort();
     }
+    let pollerFd = sysPollerCreate();
+    if (pollerFd >= 0 && !sysPollerAddWake(pollerFd, fds[0])) {
+      pollerFd = -1;
+    }
     unsafe {
       const _m = pthread_mutex_init(raw, Pointer.null<u8>());
-      const _c = pthread_cond_init(raw.add(40), Pointer.null<u8>());
+      const _c = pthread_cond_init(raw.add(64), Pointer.null<u8>());
       let rv = r.read();
       rv.wakeRead = fds[0];
       rv.wakeWrite = fds[1];
+      rv.pollerFd = pollerFd;
       r.write(rv);
     }
     REACTOR_PTR.store(r.address());
@@ -285,6 +300,25 @@ function wakeReactor(r: Pointer<ReactorState>): void {
   }
 }
 
+function syncFdRegistrationLocked(r: Pointer<ReactorState>, fd: i32): void {
+  const rv = unsafe r.read();
+  if (rv.pollerFd < 0 || fd < 0) {
+    return;
+  }
+  let mask: i16 = 0;
+  for (let i: usize = 0; i < rv.pendingLen; i += 1) {
+    const e = unsafe rv.pending.add(i).read();
+    if (e.fd === fd) {
+      mask = mask | e.events;
+    }
+  }
+  if (mask !== 0) {
+    sysPollerSetFd(rv.pollerFd, fd, mask);
+  } else {
+    sysPollerDelFd(rv.pollerFd, fd);
+  }
+}
+
 function pendingPushLocked(r: Pointer<ReactorState>, entry: PendingIo): void {
   unsafe {
     let rv = r.read();
@@ -315,76 +349,120 @@ function pendingSwapRemoveLocked(r: Pointer<ReactorState>, idx: usize): PendingI
   }
 }
 
+function computeTimeoutMs(hasNearest: boolean, nearestRem: u64): i32 {
+  if (!hasNearest) {
+    return -1;
+  }
+  const ms = nearestRem.div(1_000_000);
+  if (ms === 0) {
+    return 1;
+  }
+  if (ms > 2147483647) {
+    return 2147483647;
+  }
+  return ms as i32;
+}
+
 @extern("C")
 export function reactorThreadMain(arg: Pointer<u8>): Pointer<u8> {
   const r = unsafe arg.cast<ReactorState>();
+  const pollerFd = (unsafe r.read()).pollerFd;
+  const wakeRead = (unsafe r.read()).wakeRead;
   let pollCap: usize = 32;
   let pollFds = unsafe rawAlloc(pollCap * sizeOf<PollFd>()).cast<PollFd>();
-  let readyFdsCap: usize = 32;
+  let readyFdsCap: usize = 64;
   let readyFds = unsafe rawAlloc(readyFdsCap * sizeOf<PollFd>()).cast<PollFd>();
+  let evFds: Array<i32, 64> = Array.fill(0);
+  let evRevents: Array<i16, 64> = Array.fill(0);
+
   while (true) {
-    reactorLock(r);
-    const rv = unsafe r.read();
-    const count = rv.pendingLen;
-    const wakeRead = rv.wakeRead;
-    if (count + 1 > pollCap) {
-      pollCap = (count + 1) * 2;
-      pollFds = unsafe rawRealloc(pollFds.cast<u8>(), pollCap * sizeOf<PollFd>()).cast<PollFd>();
-    }
-    unsafe pollFds.add(0).write({ fd: wakeRead, events: POLLIN, revents: 0 });
-    const nowBefore = monotonicNs();
-    let hasNearest = false;
-    let nearestRem: u64 = 0;
-    for (let i: usize = 0; i < count; i += 1) {
-      const e = unsafe rv.pending.add(i).read();
-      unsafe pollFds.add(i + 1).write({ fd: e.fd, events: e.events, revents: 0 });
-      if (e.hasDeadline !== 0) {
-        const rem: u64 = e.deadlineNs > nowBefore ? e.deadlineNs - nowBefore : 0;
-        if (!hasNearest || rem < nearestRem) {
-          hasNearest = true;
-          nearestRem = rem;
+    let readyLen: usize = 0;
+
+    if (pollerFd >= 0) {
+      reactorLock(r);
+      const rv = unsafe r.read();
+      const nowBefore = monotonicNs();
+      let hasNearest = false;
+      let nearestRem: u64 = 0;
+      for (let i: usize = 0; i < rv.pendingLen; i += 1) {
+        const e = unsafe rv.pending.add(i).read();
+        if (e.hasDeadline !== 0) {
+          const rem: u64 = e.deadlineNs > nowBefore ? e.deadlineNs - nowBefore : 0;
+          if (!hasNearest || rem < nearestRem) {
+            hasNearest = true;
+            nearestRem = rem;
+          }
+        }
+      }
+      reactorUnlock(r);
+
+      const timeoutMs = computeTimeoutMs(hasNearest, nearestRem);
+      const n = sysPollerWait(pollerFd, Pointer.of(evFds[0]), Pointer.of(evRevents[0]), 64, timeoutMs);
+      if (n < 0) {
+        continue;
+      }
+      for (let i: usize = 0; i < (n as usize); i += 1) {
+        const fd = evFds[i];
+        const rev = evRevents[i];
+        if (fd === wakeRead) {
+          let byte: u8 = 0;
+          const _rd = unsafe read(wakeRead, Pointer.of(byte), 1);
+          WAKE_PENDING.store(0);
+        } else if (rev !== 0) {
+          unsafe readyFds.add(readyLen).write({ fd, events: 0, revents: rev });
+          readyLen += 1;
+        }
+      }
+    } else {
+      reactorLock(r);
+      const rv = unsafe r.read();
+      const count = rv.pendingLen;
+      if (count + 1 > pollCap) {
+        pollCap = (count + 1) * 2;
+        pollFds = unsafe rawRealloc(pollFds.cast<u8>(), pollCap * sizeOf<PollFd>()).cast<PollFd>();
+      }
+      unsafe pollFds.add(0).write({ fd: wakeRead, events: POLLIN, revents: 0 });
+      const nowBefore = monotonicNs();
+      let hasNearest = false;
+      let nearestRem: u64 = 0;
+      for (let i: usize = 0; i < count; i += 1) {
+        const e = unsafe rv.pending.add(i).read();
+        unsafe pollFds.add(i + 1).write({ fd: e.fd, events: e.events, revents: 0 });
+        if (e.hasDeadline !== 0) {
+          const rem: u64 = e.deadlineNs > nowBefore ? e.deadlineNs - nowBefore : 0;
+          if (!hasNearest || rem < nearestRem) {
+            hasNearest = true;
+            nearestRem = rem;
+          }
+        }
+      }
+      reactorUnlock(r);
+
+      const timeoutMs = computeTimeoutMs(hasNearest, nearestRem);
+      const rc = unsafe poll(pollFds.cast<u8>(), (count + 1) as u64, timeoutMs);
+      if (rc < 0) {
+        continue;
+      }
+      const wakeRevents = (unsafe pollFds.add(0).read()).revents;
+      if ((wakeRevents & POLLIN) !== 0) {
+        let byte: u8 = 0;
+        const _rd = unsafe read(wakeRead, Pointer.of(byte), 1);
+        WAKE_PENDING.store(0);
+      }
+      if (count > readyFdsCap) {
+        readyFdsCap = count * 2;
+        readyFds = unsafe rawRealloc(readyFds.cast<u8>(), readyFdsCap * sizeOf<PollFd>()).cast<PollFd>();
+      }
+      for (let i: usize = 0; i < count; i += 1) {
+        const pfd = unsafe pollFds.add(i + 1).read();
+        if (pfd.revents !== 0) {
+          unsafe readyFds.add(readyLen).write(pfd);
+          readyLen += 1;
         }
       }
     }
-    reactorUnlock(r);
-
-    let timeoutMs: i32 = -1;
-    if (hasNearest) {
-      const ms = nearestRem.div(1_000_000);
-      if (ms === 0) {
-        timeoutMs = 1;
-      } else if (ms > 2147483647) {
-        timeoutMs = 2147483647;
-      } else {
-        timeoutMs = ms as i32;
-      }
-    }
-
-    const rc = unsafe poll(pollFds.cast<u8>(), (count + 1) as u64, timeoutMs);
-    if (rc < 0) {
-      continue;
-    }
-
-    const wakeRevents = (unsafe pollFds.add(0).read()).revents;
-    if ((wakeRevents & POLLIN) !== 0) {
-      let byte: u8 = 0;
-      const _rd = unsafe read(wakeRead, Pointer.of(byte), 1);
-      WAKE_PENDING.store(0);
-    }
 
     const nowAfter = monotonicNs();
-    if (count > readyFdsCap) {
-      readyFdsCap = count * 2;
-      readyFds = unsafe rawRealloc(readyFds.cast<u8>(), readyFdsCap * sizeOf<PollFd>()).cast<PollFd>();
-    }
-    let readyLen: usize = 0;
-    for (let i: usize = 0; i < count; i += 1) {
-      const pfd = unsafe pollFds.add(i + 1).read();
-      if (pfd.revents !== 0) {
-        unsafe readyFds.add(readyLen).write(pfd);
-        readyLen += 1;
-      }
-    }
 
     while (true) {
       reactorLock(r);
@@ -419,6 +497,7 @@ export function reactorThreadMain(arg: Pointer<u8>): Pointer<u8> {
         break;
       }
       const entry = pendingSwapRemoveLocked(r, foundIdx);
+      syncFdRegistrationLocked(r, entry.fd);
       unsafe {
         let rv2 = r.read();
         rv2.inFlight = entry.task.address();
@@ -455,6 +534,7 @@ export function reactorThreadMain(arg: Pointer<u8>): Pointer<u8> {
         }
         reactorLock(r);
         pendingPushLocked(r, entry);
+        syncFdRegistrationLocked(r, entry.fd);
         unsafe {
           let rv4 = r.read();
           rv4.inFlight = 0;
@@ -496,6 +576,7 @@ export function submitFdOp(
     dropCtxFn,
     ctx,
   });
+  syncFdRegistrationLocked(r, fd);
   reactorUnlock(r);
   wakeReactor(r);
   return task;
@@ -660,6 +741,7 @@ export function ioReleaseTask(task: Pointer<u8>): void {
         }
         if (foundIdx < rv.pendingLen) {
           const e = pendingSwapRemoveLocked(r, foundIdx);
+          syncFdRegistrationLocked(r, e.fd);
           droppedCtx = e.ctx;
           dropCtxFn = e.dropCtxFn;
           removed = true;

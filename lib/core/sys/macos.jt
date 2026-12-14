@@ -10,6 +10,27 @@ export declare function pthread_cond_timedwait_relative_np(
   reltime: Pointer<u8>,
 ): i32;
 
+@extern("C")
+export declare function kqueue(): i32;
+
+@extern("C")
+export declare function kevent(
+  kq: i32,
+  changelist: Pointer<u8>,
+  nchanges: i32,
+  eventlist: Pointer<u8>,
+  nevents: i32,
+  timeout: Pointer<u8>,
+): i32;
+
+export const MACOS_EVFILT_READ: i16 = -1;
+export const MACOS_EVFILT_WRITE: i16 = -2;
+export const MACOS_EV_ADD: u16 = 1;
+export const MACOS_EV_DELETE: u16 = 2;
+export const MACOS_EV_ENABLE: u16 = 4;
+export const MACOS_EV_EOF: u16 = 32768;
+export const MACOS_EV_ERROR: u16 = 16384;
+
 export const MACOS_CLOCK_MONOTONIC: i32 = 6;
 export const MACOS_SC_NPROCESSORS_ONLN: i32 = 58;
 export const MACOS_O_NONBLOCK: i32 = 4;
