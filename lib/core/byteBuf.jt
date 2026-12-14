@@ -8,6 +8,9 @@ export type ByteBuf = {
   cap: usize;
 };
 
+export const INLINE_CAP_BIT: usize = 0x8000_0000_0000_0000;
+const CAP_MASK: usize = 0x7fff_ffff_ffff_ffff;
+
 export function bufNew(): ByteBuf {
   return { data: Pointer.null<u8>(), len: 0, cap: 0 };
 }
@@ -22,7 +25,7 @@ export function bufWithCapacity(cap: usize): ByteBuf {
 export function bufFree(buf: Pointer<ByteBuf>): void {
   unsafe {
     const b = buf.read();
-    if (!b.data.isNull()) {
+    if (!b.data.isNull() && (b.cap & INLINE_CAP_BIT) === 0) {
       free(b.data);
     }
     buf.write({ data: Pointer.null<u8>(), len: 0, cap: 0 });
@@ -32,15 +35,27 @@ export function bufFree(buf: Pointer<ByteBuf>): void {
 export function bufReserve(buf: Pointer<ByteBuf>, extra: usize): void {
   unsafe {
     const b = buf.read();
+    const isInline = (b.cap & INLINE_CAP_BIT) !== 0;
+    const realCap = b.cap & CAP_MASK;
     const need = b.len + extra;
-    if (need <= b.cap) {
+    if (need <= realCap) {
       return;
     }
-    let nextCap: usize = b.cap === 0 ? 64 : b.cap * 2;
+    let nextCap: usize = realCap === 0 ? 64 : realCap * 2;
     while (nextCap < need) {
       nextCap = nextCap * 2;
     }
-    const nextData = b.data.isNull() ? rawAlloc(nextCap) : rawRealloc(b.data, nextCap);
+    let nextData = Pointer.null<u8>();
+    if (isInline) {
+      nextData = rawAlloc(nextCap);
+      if (b.len > 0) {
+        memcpy(nextData, b.data, b.len);
+      }
+    } else if (b.data.isNull()) {
+      nextData = rawAlloc(nextCap);
+    } else {
+      nextData = rawRealloc(b.data, nextCap);
+    }
     buf.write({ data: nextData, len: b.len, cap: nextCap });
   }
 }
@@ -88,13 +103,21 @@ export function bufPushU64(buf: Pointer<ByteBuf>, value: u64): void {
   let digits: Array<u8, 24> = Array.fill(0);
   let pos: usize = 24;
   let v = value;
-  while (true) {
+  while (v >= 100) {
+    const r = (v % 100) as u8;
+    v = v.div(100);
+    pos -= 2;
+    digits[pos + 1] = (48 + (r % 10)) as u8;
+    digits[pos] = (48 + r.div(10)) as u8;
+  }
+  if (v >= 10) {
+    const r = v as u8;
+    pos -= 2;
+    digits[pos + 1] = (48 + (r % 10)) as u8;
+    digits[pos] = (48 + r.div(10)) as u8;
+  } else {
     pos -= 1;
-    digits[pos] = (48 + (v % 10)) as u8;
-    v = v.div(10);
-    if (v === 0) {
-      break;
-    }
+    digits[pos] = (48 + (v as u8)) as u8;
   }
   const base = Pointer.of(digits[0]);
   bufPushBytes(buf, unsafe base.add(pos), 24 - pos);

@@ -45,6 +45,17 @@ export declare function memcmp(a: Pointer<u8>, b: Pointer<u8>, n: usize): i32;
 export declare function strlen(s: Pointer<u8>): usize;
 
 @extern("C")
+export declare function memchr(s: Pointer<u8>, c: i32, n: usize): Pointer<u8>;
+
+@extern("C")
+export declare function memmem(
+  haystack: Pointer<u8>,
+  haystackLen: usize,
+  needle: Pointer<u8>,
+  needleLen: usize,
+): Pointer<u8>;
+
+@extern("C")
 export declare function getenv(name: Pointer<u8>): Pointer<u8>?;
 
 @extern("C")

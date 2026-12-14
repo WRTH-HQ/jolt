@@ -1,6 +1,6 @@
 import { Pointer } from "std/mem";
 import { ByteBuf, bufFree, bufNew, bufPushByte, bufPushBytes, bufWithCapacity } from "./byteBuf.jt";
-import { isNanF64, memcmp } from "./libc.jt";
+import { isNanF64, memchr, memcmp, memmem } from "./libc.jt";
 import { JoltString, joltStringCheckLive, joltStringNew, joltStringPart } from "./string.jt";
 
 const NOT_FOUND: usize = 0xffff_ffff_ffff_ffff;
@@ -79,18 +79,15 @@ function findBytes(
   if (from > hayLen || needleLen > hayLen - from) {
     return NOT_FOUND;
   }
-  const limit = hayLen - needleLen;
-  const first = unsafe needle[0];
-  let i = from;
-  while (i <= limit) {
-    if ((unsafe hay[i]) === first) {
-      if (needleLen === 1 || unsafe memcmp(hay.add(i), needle, needleLen) === 0) {
-        return i;
-      }
-    }
-    i += 1;
+  const base = unsafe hay.add(from);
+  const rem = hayLen - from;
+  const hit = needleLen === 1
+    ? unsafe memchr(base, (unsafe needle[0]) as i32, rem)
+    : unsafe memmem(base, rem, needle, needleLen);
+  if (hit.isNull()) {
+    return NOT_FOUND;
   }
-  return NOT_FOUND;
+  return hit.address() - hay.address();
 }
 
 @extern("C")

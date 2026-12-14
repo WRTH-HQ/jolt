@@ -1,6 +1,7 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import {
   ByteBuf,
+  INLINE_CAP_BIT,
   bufFree,
   bufPushByte,
   bufPushBytes,
@@ -242,10 +243,76 @@ export function jolt_string_compare(
   return 0;
 }
 
+const TEXT_POOL_SLOTS: usize = 8;
+const TEXT_INLINE_CAP: usize = 128;
+const TEXT_BUF_SIZE: usize = sizeOf<ByteBuf>();
+const TEXT_SLOT_SIZE: usize = TEXT_BUF_SIZE + TEXT_INLINE_CAP;
+
+const TEXT_POOL_PTR: Atomic<usize> = new Atomic<usize>(0);
+const TEXT_POOL_BUSY: Atomic<u32> = new Atomic<u32>(0);
+
+function getTextPool(): Pointer<u8> {
+  const existing = TEXT_POOL_PTR.load();
+  if (existing !== 0) {
+    return unsafe Pointer.fromAddress<u8>(existing);
+  }
+  const block = rawAlloc(TEXT_POOL_SLOTS * TEXT_SLOT_SIZE);
+  if (TEXT_POOL_PTR.compareExchange(0, block.address())) {
+    return block;
+  }
+  unsafe free(block);
+  return unsafe Pointer.fromAddress<u8>(TEXT_POOL_PTR.load());
+}
+
+function releaseTextSlot(text: Pointer<ByteBuf>): boolean {
+  const poolAddr = TEXT_POOL_PTR.load();
+  if (poolAddr === 0) {
+    return false;
+  }
+  const addr = text.address();
+  const poolEnd = poolAddr + TEXT_POOL_SLOTS * TEXT_SLOT_SIZE;
+  if (addr < poolAddr || addr >= poolEnd) {
+    return false;
+  }
+  const idx = (addr - poolAddr).div(TEXT_SLOT_SIZE);
+  const mask: u32 = (1 as u32) << (idx as u32);
+  while (true) {
+    const cur = TEXT_POOL_BUSY.load();
+    if (TEXT_POOL_BUSY.compareExchange(cur, cur & (~mask))) {
+      return true;
+    }
+  }
+}
+
 @extern("C")
 export function jolt_text_new(): Pointer<ByteBuf> {
-  const ptr = unsafe rawAlloc(sizeOf<ByteBuf>()).cast<ByteBuf>();
-  unsafe ptr.write(bufWithCapacity(128));
+  const pool = getTextPool();
+  while (true) {
+    const cur = TEXT_POOL_BUSY.load();
+    if ((cur & 0xff) === 0xff) {
+      break;
+    }
+    let idx: usize = 0;
+    while (idx < TEXT_POOL_SLOTS) {
+      const bit: u32 = (1 as u32) << (idx as u32);
+      if ((cur & bit) === 0) {
+        if (TEXT_POOL_BUSY.compareExchange(cur, cur | bit)) {
+          const slot = unsafe pool.add(idx * TEXT_SLOT_SIZE);
+          const ptr = unsafe slot.cast<ByteBuf>();
+          unsafe ptr.write({
+            data: slot.add(TEXT_BUF_SIZE),
+            len: 0,
+            cap: INLINE_CAP_BIT | TEXT_INLINE_CAP,
+          });
+          return ptr;
+        }
+        break;
+      }
+      idx += 1;
+    }
+  }
+  const ptr = unsafe rawAlloc(TEXT_BUF_SIZE).cast<ByteBuf>();
+  unsafe ptr.write(bufWithCapacity(TEXT_INLINE_CAP));
   return ptr;
 }
 
@@ -293,19 +360,28 @@ export function jolt_text_finish(text: Pointer<ByteBuf>, result: Pointer<JoltStr
   const b = unsafe text.read();
   const made = joltStringNew(b.data, b.len);
   bufFree(text);
-  unsafe free(text.cast<u8>());
+  if (!releaseTextSlot(text)) {
+    unsafe free(text.cast<u8>());
+  }
   unsafe result.write(made);
 }
 
 @extern("C")
 export function jolt_text_drop(text: Pointer<ByteBuf>): void {
   bufFree(text);
-  unsafe free(text.cast<u8>());
+  if (!releaseTextSlot(text)) {
+    unsafe free(text.cast<u8>());
+  }
 }
 
 @extern("C")
 export function jolt_number_fixed(value: f64, digits: f64, result: Pointer<JoltString>): void {
-  let buf = bufWithCapacity(64);
+  let storage: Array<u8, 64> = Array.fill(0);
+  let buf: ByteBuf = {
+    data: Pointer.of(storage[0]),
+    len: 0,
+    cap: INLINE_CAP_BIT | 64,
+  };
   pushFixed(Pointer.of(buf), value, digits as usize);
   const made = joltStringNew(buf.data, buf.len);
   bufFree(Pointer.of(buf));
