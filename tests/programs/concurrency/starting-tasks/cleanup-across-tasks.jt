@@ -1,0 +1,120 @@
+// concurrency #starting-tasks: an object with a cleanup moved into a spawned task, async function, or kept closure runs its cleanup once
+import { sleep } from "std/time";
+
+class Conn {
+  name: string;
+  log: Shared<string[]>;
+
+  constructor(name: string, log: Shared<string[]>) {
+    this.name = name;
+    this.log = log;
+  }
+
+  [Symbol.dispose](): void {
+    const label = `dispose:${this.name}`;
+    this.log.update((events) => {
+      events.push(label);
+    });
+  }
+}
+
+function consume(c: Conn): void {
+  const held = c;
+  const label = `consume:${held.name}`;
+  held.log.update((events) => {
+    events.push(label);
+  });
+}
+
+function makeReader(c: Conn): () => string {
+  return () => c.name;
+}
+
+async function passThrough(c: Conn): Promise<Conn> {
+  await sleep(1);
+  return c;
+}
+
+async function main() {
+  const log = new Shared<string[]>([]);
+
+  const c1 = new Conn("normal", log.clone());
+  const t1 = spawn(async () => {
+    await sleep(1);
+    return c1.name;
+  });
+  const r1 = await t1;
+  log.update((events) => {
+    events.push(`got:${r1}`);
+  });
+
+  const c2 = new Conn("cancel-before", log.clone());
+  let t2 = spawn(async () => {
+    await sleep(60000);
+    return c2.name;
+  });
+  t2 = spawn(async () => "replaced");
+  const r2 = await t2;
+  log.update((events) => {
+    events.push(`got:${r2}`);
+  });
+
+  const c3 = new Conn("cancel-wait", log.clone());
+  let t3 = spawn(async () => {
+    await sleep(60000);
+    return c3.name;
+  });
+  await sleep(5);
+  t3 = spawn(async () => "replaced-wait");
+  const r3 = await t3;
+  log.update((events) => {
+    events.push(`got:${r3}`);
+  });
+
+  {
+    const c4 = new Conn("kept", log.clone());
+    const reader = makeReader(c4);
+    const t4 = spawn(reader);
+    const r4 = await t4;
+    log.update((events) => {
+      events.push(`got:${r4}`);
+    });
+  }
+
+  {
+    const c5 = new Conn("pass-through", log.clone());
+    const got5 = await passThrough(c5);
+    const r5 = got5.name;
+    log.update((events) => {
+      events.push(`got:${r5}`);
+    });
+  }
+
+  {
+    const c6 = new Conn("sync-move", log.clone());
+    const t6 = spawn(() => c6);
+    const got6 = await t6;
+    const r6 = got6.name;
+    log.update((events) => {
+      events.push(`got:${r6}`);
+    });
+  }
+
+  {
+    const c7 = new Conn("async-move", log.clone());
+    const got7 = await spawn(async () => c7);
+    const r7 = got7.name;
+    log.update((events) => {
+      events.push(`got:${r7}`);
+    });
+  }
+
+  const c8 = new Conn("consumed", log.clone());
+  await spawn(async () => {
+    consume(c8);
+  });
+
+  const summary = log.read((events) => events.join(","));
+  // prints: dispose:normal,got:normal,dispose:cancel-before,got:replaced,dispose:cancel-wait,got:replaced-wait,got:kept,dispose:kept,got:pass-through,dispose:pass-through,got:sync-move,dispose:sync-move,got:async-move,dispose:async-move,consume:consumed,dispose:consumed
+  console.log(summary);
+}

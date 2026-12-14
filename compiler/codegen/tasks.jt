@@ -261,8 +261,19 @@ export function taskParameter(
   caller: LlvmValue,
   ty: Ty,
   owns: LlvmValue,
+  alwaysOwns: boolean,
 ): LlvmValue {
   const own = g.room(prog.types, ty.clone());
+  if (alwaysOwns) {
+    const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), caller, "passed");
+    eng.retain(g, prog, held, ty.clone());
+    llvmBuildStore(g.builder, held, own);
+    if (eng.isHeld(g, prog, ty.clone())) {
+      eng.armPlace(g, prog, own, ty.clone());
+      eng.ownPlace(g, own, ty);
+    }
+    return own;
+  }
   const isOwn = g.roomOf(llvmInt1Type(g.context));
   llvmBuildStore(g.builder, owns, isOwn);
   const fn = g.currentFunction();
@@ -282,7 +293,12 @@ export function taskParameter(
     g.made.set(own.address(), isOwn);
     eng.ownPlace(g, own, ty);
   }
-  return llvmBuildSelect(g.builder, owns, own, caller, "param");
+  const param = llvmBuildSelect(g.builder, owns, own, caller, "param");
+  const flag = g.armed.get(own.address());
+  if (flag !== null) {
+    g.armed.set(param.address(), flag);
+  }
+  return param;
 }
 
 export function taskOwns(
@@ -643,6 +659,35 @@ export function emptiedAfter(
   emptiedPlace(g, prog, eng, vp.place, vp.ty);
 }
 
+function ownsPlaceInScopes(g: CodegenState, place: LlvmValue): boolean {
+  for (let s: usize = 0; s < (g.scopes.length as usize); s += 1) {
+    const scope = g.scopes[s];
+    for (let i: usize = 0; i < (scope.length as usize); i += 1) {
+      if (scope[i].place.address() === place.address()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function disarmAndEmptyVariable(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  variable: VariableId,
+): void {
+  const place = lookupVariable(g, variable);
+  const declared = prog.types.variable(variable);
+  const flag = g.armed.get(place.address());
+  if (flag !== null) {
+    llvmBuildStore(g.builder, llvmConstNull(llvmInt1Type(g.context)), flag);
+  }
+  if (ownsPlaceInScopes(g, place)) {
+    emptiedPlace(g, prog, eng, place, declared);
+  }
+}
+
 export function givenToTask(
   mut g: CodegenState,
   prog: Program,
@@ -653,13 +698,7 @@ export function givenToTask(
   for (let i: usize = 0; i < (used.length as usize); i += 1) {
     const variable = used[i];
     if (prog.ownership.givesUp(at, variable)) {
-      const place = lookupVariable(g, variable);
-      const declared = prog.types.variable(variable);
-      emptiedPlace(g, prog, eng, place, declared);
-      const flag = g.armed.get(place.address());
-      if (flag !== null) {
-        llvmBuildStore(g.builder, llvmConstNull(llvmInt1Type(g.context)), flag);
-      }
+      disarmAndEmptyVariable(g, prog, eng, variable);
     }
   }
 }
@@ -683,11 +722,15 @@ export function spawned(
   args: Argument[],
 ): LlvmValue {
   // concurrency #A
-  const lends = g.hasAwaitedCall && g.awaitedCall === id;
-  const flagTy = llvmInt1Type(g.context);
-  const goesOn = llvmConstInt(flagTy, lends ? 0 : 1, false);
   const value = args[0].value;
   const passedFn = prog.names.functionPassed(prog.tree, value);
+  const forceGive =
+    passedFn !== null &&
+    prog.types.returnsPlace(passedFn) &&
+    prog.types.hasCleanup(prog.types.resultOf(passedFn));
+  const lends = !forceGive && g.hasAwaitedCall && g.awaitedCall === id;
+  const flagTy = llvmInt1Type(g.context);
+  const goesOn = llvmConstInt(flagTy, lends ? 0 : 1, false);
   if (passedFn === null) {
     const callable = prog.types.of(value).id;
     const code = spawnedCode(g, prog, { kind: SpawnedKind.Held, id: callable });
@@ -721,7 +764,13 @@ export function spawned(
     values.push(llvmConstAllOnes(flagTy));
   }
   const task = g.call(code, values, "task");
-  if (!lends) {
+  if (forceGive) {
+    for (let i: usize = 0; i < (used.length as usize); i += 1) {
+      if (prog.types.canBeObject(prog.types.variable(used[i]))) {
+        disarmAndEmptyVariable(g, prog, eng, used[i]);
+      }
+    }
+  } else {
     givenToTask(g, prog, eng, value, used);
   }
   return task;
@@ -798,21 +847,44 @@ function defineSpawned(
   eng.enterScope(g);
   const goesOn = llvmGetLastParam(code);
   const worked = workedWith(prog, s);
+  const capBase: usize = s.kind === SpawnedKind.Function
+    ? (prog.tree.fnNode(s.id).params.len as usize) +
+      (prog.names.receiverParameter(prog.tree, s.id) !== null ? 1 : 0)
+    : 0;
   const places: LlvmValue[] = [];
   for (let i: usize = 0; i < (worked.length as usize); i += 1) {
     const caller = llvmGetParam(code, i as u32);
-    places.push(taskParameter(g, prog, eng, caller, worked[i].clone(), goesOn));
+    const keptByFn = s.kind === SpawnedKind.Function && prog.ownership.keeps(s.id, capBase + i);
+    const owns = keptByFn ? llvmConstAllOnes(llvmInt1Type(g.context)) : goesOn;
+    places.push(taskParameter(g, prog, eng, caller, worked[i].clone(), owns, keptByFn));
   }
   taskWaitsToStart(g, prog, eng, false, Pointer.null<u8>());
 
   let given = noValue();
   if (s.kind === SpawnedKind.Function) {
     const raw = g.call(lookupFunction(g, s.id), places, "");
+    for (let i: usize = 0; i < (worked.length as usize); i += 1) {
+      if (prog.ownership.keeps(s.id, capBase + i)) {
+        eng.handedOn(g, prog, places[i], worked[i].clone());
+      }
+    }
     if (result.kind !== TypeKind.Void) {
       // ownership #3
       if (prog.types.returnsPlace(s.id)) {
         const own = llvmBuildLoad2(g.builder, g.llvmType(prog.types, result.clone()), raw, "given");
         eng.retain(g, prog, own, result.clone());
+        if (prog.types.hasCleanup(result.clone())) {
+          const flagTy = llvmInt1Type(g.context);
+          for (let i: usize = 0; i < (places.length as usize); i += 1) {
+            const flag = g.armed.get(places[i].address());
+            if (flag !== null) {
+              const matched = llvmBuildICmp(g.builder, IntPredicate.Eq, raw, places[i], "returned_cap");
+              const cur = llvmBuildLoad2(g.builder, flagTy, flag, "armed");
+              const next = llvmBuildSelect(g.builder, matched, llvmConstNull(flagTy), cur, "still_armed");
+              llvmBuildStore(g.builder, next, flag);
+            }
+          }
+        }
         given = someResult(own);
       } else {
         given = someResult(raw);
@@ -1913,10 +1985,16 @@ function defineIsolated(
   eng.enterScope(g);
   const goesOn = llvmGetLastParam(code);
   const worked = isolatedWorkedWith(prog, key.targetKind, key.targetId);
+  const capBase: usize = key.targetKind === IsolatedTargetKind.Function
+    ? (prog.tree.fnNode(key.targetId).params.len as usize) +
+      (prog.names.receiverParameter(prog.tree, key.targetId) !== null ? 1 : 0)
+    : 0;
   const places: LlvmValue[] = [];
   for (let i: usize = 0; i < (worked.length as usize); i += 1) {
     const caller = llvmGetParam(code, i as u32);
-    places.push(taskParameter(g, prog, eng, caller, worked[i].clone(), goesOn));
+    const keptByFn = key.targetKind === IsolatedTargetKind.Function && prog.ownership.keeps(key.targetId, capBase + i);
+    const owns = keptByFn ? llvmConstAllOnes(llvmInt1Type(g.context)) : goesOn;
+    places.push(taskParameter(g, prog, eng, caller, worked[i].clone(), owns, keptByFn));
   }
   taskWaitsToStart(g, prog, eng, false, Pointer.null<u8>());
 
@@ -1929,6 +2007,11 @@ function defineIsolated(
       values.push(zero);
     }
     const promise = g.call(lookupFunction(g, key.targetId), values, "");
+    for (let i: usize = 0; i < (worked.length as usize); i += 1) {
+      if (prog.ownership.keeps(key.targetId, capBase + i)) {
+        eng.handedOn(g, prog, places[i], worked[i].clone());
+      }
+    }
     innerVal = waitedFor(g, prog, eng, promise, outcome.value.clone());
   } else {
     const held = llvmBuildLoad2(
@@ -2024,6 +2107,7 @@ export function keptFunction(
   mut g: CodegenState,
   prog: Program,
   eng: CodegenEngine,
+  at: ExprId,
   fnId: FunctionId,
   callable: u32,
 ): LlvmValue {
@@ -2055,6 +2139,7 @@ export function keptFunction(
     );
     llvmBuildStore(g.builder, held, place);
   }
+  givenToTask(g, prog, eng, at, used);
   return functionValue(g, prog, callable, code, block);
 }
 
@@ -2102,16 +2187,16 @@ function dropped(
   }
   const used = prog.names.captures(kept);
   const varTypes: Ty[] = [];
-  let anyCounted = false;
+  let anyHeld = false;
   for (let i: usize = 0; i < (used.length as usize); i += 1) {
     const ty = prog.types.variable(used[i]);
-    if (eng.holdsCounted(g, prog, ty.clone())) {
-      anyCounted = true;
+    if (eng.isHeld(g, prog, ty.clone())) {
+      anyHeld = true;
     }
     varTypes.push(ty);
   }
   g.hasDroppedEntry.add(kept);
-  if (!anyCounted) {
+  if (!anyHeld) {
     return llvmConstPointerNull(ptrTy);
   }
   const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy], false);
@@ -2126,7 +2211,7 @@ function dropped(
   const block = llvmGetParam(code, 0);
   for (let i: usize = 0; i < (varTypes.length as usize); i += 1) {
     const ty = varTypes[i].clone();
-    if (!eng.holdsCounted(g, prog, ty.clone())) {
+    if (!eng.isHeld(g, prog, ty.clone())) {
       continue;
     }
     const place = llvmBuildStructGEP2(
@@ -2137,7 +2222,7 @@ function dropped(
       "variable",
     );
     const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
-    eng.release(g, prog, held, ty);
+    eng.endValue(g, prog, held, ty);
   }
   llvmBuildRetVoid(g.builder);
   g.leaveInternalFunction(outside);

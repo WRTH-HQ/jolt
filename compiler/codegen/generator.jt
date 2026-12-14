@@ -811,8 +811,8 @@ class Engine implements CodegenEngine {
     taskBegin(g, prog, gives.clone());
   }
 
-  taskParameter(mut g: CodegenState, prog: Program, caller: LlvmValue, ty: Ty, owns: LlvmValue): LlvmValue {
-    return taskParameter(g, prog, this, caller, ty.clone(), owns);
+  taskParameter(mut g: CodegenState, prog: Program, caller: LlvmValue, ty: Ty, owns: LlvmValue, alwaysOwns: boolean): LlvmValue {
+    return taskParameter(g, prog, this, caller, ty.clone(), owns, alwaysOwns);
   }
 
   taskOwns(g: CodegenState, prog: Program, fnId: FunctionId, paramIndex: usize): LlvmValue {
@@ -867,8 +867,8 @@ class Engine implements CodegenEngine {
     return lentFunction(g, prog, this, fnId, callable);
   }
 
-  keptFunction(mut g: CodegenState, prog: Program, fnId: FunctionId, callable: u32): LlvmValue {
-    return keptFunction(g, prog, this, fnId, callable);
+  keptFunction(mut g: CodegenState, prog: Program, at: ExprId, fnId: FunctionId, callable: u32): LlvmValue {
+    return keptFunction(g, prog, this, at, fnId, callable);
   }
 
   callHeld(mut g: CodegenState, prog: Program, heldVal: LlvmValue, callable: u32, args: LlvmValue[]): CallValueResult {
@@ -994,6 +994,7 @@ function parameterOrDefault(
   defaultExpr: ExprId,
   hasOwns: boolean,
   ownsVal: LlvmValue,
+  alwaysOwns: boolean,
 ): void {
   const kept = prog.types.variable(variable);
   const fnVal = g.currentFunction();
@@ -1038,7 +1039,7 @@ function parameterOrDefault(
   llvmAddIncoming(chosen, [argument, placeVal], [startBlock, absentEnd]);
   let keptPlace = narrowedPlace(g, prog, eng, chosen, taken.clone(), kept.clone());
   if (hasOwns) {
-    keptPlace = taskParameter(g, prog, eng, keptPlace, kept.clone(), ownsVal);
+    keptPlace = taskParameter(g, prog, eng, keptPlace, kept.clone(), ownsVal, alwaysOwns);
   }
   g.variables.set(variable, keptPlace);
 }
@@ -1074,10 +1075,11 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
     const param = prog.tree.extraParams[(fnNode.params.start as usize) + idx];
     if (param.defaultExpr !== NO_ID) {
       const ownsVal = isAsync ? taskOwns(g, prog, id, idx) : Pointer.null<u8>();
-      parameterOrDefault(g, prog, eng, variable, argVal, ty, param.defaultExpr, isAsync, ownsVal);
+      const alwaysOwns = isAsync && prog.ownership.keeps(id, idx);
+      parameterOrDefault(g, prog, eng, variable, argVal, ty, param.defaultExpr, isAsync, ownsVal, alwaysOwns);
     } else if (g.isLent(prog.types, ty)) {
       const placeVal = isAsync
-        ? taskParameter(g, prog, eng, argVal, ty.clone(), taskOwns(g, prog, id, idx))
+        ? taskParameter(g, prog, eng, argVal, ty.clone(), taskOwns(g, prog, id, idx), prog.ownership.keeps(id, idx))
         : argVal;
       g.variables.set(variable, placeVal);
     } else {
@@ -1098,7 +1100,15 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   if (recv !== null) {
     const caller = llvmGetParam(fnVal, recv.index as u32);
     const placeVal = isAsync
-      ? taskParameter(g, prog, eng, caller, prog.types.variable(recv.variable), taskOwns(g, prog, id, recv.index))
+      ? taskParameter(
+          g,
+          prog,
+          eng,
+          caller,
+          prog.types.variable(recv.variable),
+          taskOwns(g, prog, id, recv.index),
+          prog.ownership.keeps(id, recv.index),
+        )
       : caller;
     g.variables.set(recv.variable, placeVal);
   }
@@ -1116,8 +1126,17 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   for (let i: usize = 0; i < (caps.length as usize); i += 1) {
     const capVar = caps[i];
     const capArg = llvmGetParam(fnVal, (capBase + i) as u32);
+    const capIndex = capBase + i;
     const placeVal = isAsync
-      ? taskParameter(g, prog, eng, capArg, prog.types.variable(capVar), taskGoesOn(g))
+      ? taskParameter(
+          g,
+          prog,
+          eng,
+          capArg,
+          prog.types.variable(capVar),
+          taskOwns(g, prog, id, capIndex),
+          prog.ownership.keeps(id, capIndex),
+        )
       : capArg;
     g.variables.set(capVar, placeVal);
   }

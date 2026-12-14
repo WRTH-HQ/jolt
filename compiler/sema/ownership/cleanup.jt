@@ -77,15 +77,11 @@ function heldPlace(
   if (path.fields.length > 0 || borrowing.has(path.root)) {
     return Held.Other;
   }
-  const written = flows.writtenParameter(path.root);
   const pIn = flows.parameterIn(fnId, path.root);
   if (pIn === null) {
     return Held.Variable;
   }
-  if (written !== null && written.fnId === fnId) {
-    return Held.Parameter;
-  }
-  return Held.Other;
+  return Held.Parameter;
 }
 
 function definesVariable(names: Names, at: ExprId, variable: VariableId): boolean {
@@ -105,7 +101,6 @@ export function movedWithCleanup(
 ): Moved {
   const moved = new Moved();
   const outOfField = "moving an object with a cleanup out of a field";
-  const intoClosure = "an object with a cleanup that a kept function or a task takes";
 
   for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
     const steps = flow.blocks[bi].steps;
@@ -121,9 +116,14 @@ export function movedWithCleanup(
           s.taker.kind === TakerKind.Closure &&
           !namesVar &&
           s.path.fields.length === 0 &&
-          types.hasCleanup(types.variable(s.path.root))
+          types.canBeObject(types.variable(s.path.root))
         ) {
-          moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), intoClosure));
+          const h = heldPlace(flows, borrowing, fnId, s.path);
+          if (h === Held.Variable || h === Held.Parameter) {
+            moved.givenUp.push({ expr: s.at, variable: s.path.root });
+          } else if (types.hasCleanup(types.variable(s.path.root))) {
+            moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), outOfField));
+          }
           continue;
         }
         if (
@@ -132,8 +132,11 @@ export function movedWithCleanup(
           s.path.fields.length === 0 &&
           types.canBeObject(types.variable(s.path.root))
         ) {
-          if (heldPlace(flows, borrowing, fnId, s.path) === Held.Variable) {
+          const h = heldPlace(flows, borrowing, fnId, s.path);
+          if (h === Held.Variable || h === Held.Parameter) {
             moved.givenUp.push({ expr: s.at, variable: s.path.root });
+          } else if (types.hasCleanup(types.variable(s.path.root))) {
+            moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), outOfField));
           }
           continue;
         }
@@ -158,18 +161,14 @@ export function movedWithCleanup(
         }
         if (exprHasCleanup) {
           const span = tree.exprSpan(s.at);
-          if (s.taker.kind === TakerKind.Closure) {
-            moved.diagnostics.push(notBuiltDiagnostic(span, intoClosure));
-            continue;
-          }
           const h = heldPlace(flows, borrowing, fnId, s.path);
-          if (h === Held.Variable) {
+          if (h === Held.Variable || h === Held.Parameter) {
             if (s.taker.kind === TakerKind.Return || s.taker.kind === TakerKind.Result) {
               continue;
             }
             if (s.taker.kind === TakerKind.Task || s.taker.kind === TakerKind.Await) {
               moved.handedOn.push(s.at);
-              if (namesVar) {
+              if (namesVar && h === Held.Variable) {
                 moved.emptied.push(s.at);
               }
             } else {
@@ -186,7 +185,7 @@ export function movedWithCleanup(
         !borrowing.has(s.variable)
       ) {
         const h = heldPlace(flows, borrowing, fnId, s.path);
-        if (h === Held.Variable) {
+        if (h === Held.Variable || h === Held.Parameter) {
           moved.handedOn.push(s.at);
         } else if (h === Held.Other) {
           moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), outOfField));
@@ -195,19 +194,28 @@ export function movedWithCleanup(
         const exprTy = types.of(s.at);
         const exprHasCleanup = types.hasCleanup(exprTy);
         const isKept = modes.keptAt(flows, s.to.owner, s.to.index) !== null;
+        const namesIt = definesVariable(names, s.at, s.path.root);
+        if (!namesIt && s.path.fields.length === 0 && isKept && types.canBeObject(types.variable(s.path.root))) {
+          const h = heldPlace(flows, borrowing, fnId, s.path);
+          if (h === Held.Variable || h === Held.Parameter) {
+            moved.givenUp.push({ expr: s.at, variable: s.path.root });
+          } else if (types.hasCleanup(types.variable(s.path.root))) {
+            moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), outOfField));
+          }
+          continue;
+        }
         if (!exprHasCleanup) {
           if (
             types.canBeObject(exprTy) &&
             isKept &&
-            definesVariable(names, s.at, s.path.root) &&
+            namesIt &&
             heldPlace(flows, borrowing, fnId, s.path) === Held.Variable
           ) {
             moved.emptied.push(s.at);
           }
         } else if (isKept) {
-          const namesIt = definesVariable(names, s.at, s.path.root);
           const h = heldPlace(flows, borrowing, fnId, s.path);
-          if (h === Held.Variable && namesIt) {
+          if ((h === Held.Variable || h === Held.Parameter) && namesIt) {
             moved.handedOn.push(s.at);
           } else if (h !== Held.Parameter) {
             moved.diagnostics.push(notBuiltDiagnostic(tree.exprSpan(s.at), outOfField));

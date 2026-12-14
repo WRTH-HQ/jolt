@@ -1307,7 +1307,7 @@ export interface CodegenEngine {
   // Tasks, coroutines, callbacks, low-level
   returnedBy(g: CodegenState, prog: Program, fnId: FunctionId): Ty;
   taskBegin(mut g: CodegenState, prog: Program, gives: Ty): void;
-  taskParameter(mut g: CodegenState, prog: Program, caller: LlvmValue, ty: Ty, owns: LlvmValue): LlvmValue;
+  taskParameter(mut g: CodegenState, prog: Program, caller: LlvmValue, ty: Ty, owns: LlvmValue, alwaysOwns: boolean): LlvmValue;
   taskOwns(g: CodegenState, prog: Program, fnId: FunctionId, paramIndex: usize): LlvmValue;
   taskGoesOn(g: CodegenState): LlvmValue;
   taskWaitsToStart(mut g: CodegenState, prog: Program, hasLater: boolean, later: LlvmValue): void;
@@ -1321,7 +1321,7 @@ export interface CodegenEngine {
   usedButLent(mut g: CodegenState, mark: usize): void;
   letGoOfHeld(mut g: CodegenState, prog: Program): void;
   lentFunction(mut g: CodegenState, prog: Program, fnId: FunctionId, callable: u32): LlvmValue;
-  keptFunction(mut g: CodegenState, prog: Program, fnId: FunctionId, callable: u32): LlvmValue;
+  keptFunction(mut g: CodegenState, prog: Program, at: ExprId, fnId: FunctionId, callable: u32): LlvmValue;
   callHeld(mut g: CodegenState, prog: Program, heldVal: LlvmValue, callable: u32, args: LlvmValue[]): CallValueResult;
   arenaRelease(mut g: CodegenState, prog: Program, place: LlvmValue): void;
   pointerElementPlace(mut g: CodegenState, prog: Program, id: ExprId, ptrExpr: ExprId, indexExpr: ExprId): PlaceTy;

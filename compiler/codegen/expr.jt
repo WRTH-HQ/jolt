@@ -961,7 +961,7 @@ export function value(
   const passed = prog.names.functionPassed(prog.tree, id);
   const ofTy = prog.types.of(id);
   if (passed !== null && ofTy.kind === TypeKind.Function) {
-    const kept = keptFunction(g, prog, eng, passed, ofTy.id);
+    const kept = keptFunction(g, prog, eng, id, passed, ofTy.id);
     return widen(g, prog, eng, kept, ofTy, prog.types.usedAs(id));
   }
   return eng.expr(g, prog, id).value;
@@ -1589,7 +1589,7 @@ function valueCalled(
   g.lendsToTask = lends;
   const result = calledOn(g, prog, eng, id, fnId, receiver, args);
   const idNode = prog.tree.expr(id);
-  if (!lends && idNode.kind === ExprKind.Call && prog.tree.fnNode(fnId).isAsync) {
+  if (idNode.kind === ExprKind.Call && prog.names.captures(fnId).length > 0) {
     givenToTask(g, prog, eng, idNode.a, prog.names.captures(fnId));
   }
   if (prog.types.lendsOrNull(fnId)) {
@@ -2076,7 +2076,7 @@ function pushDirectArgument(
   const keeps = taskKeeps || (hasCallee && prog.ownership.keeps(callee, index));
   if (ty.kind === TypeKind.Function && passed !== null) {
     const fnVal = keeps
-      ? keptFunction(g, prog, eng, passed, ty.id)
+      ? keptFunction(g, prog, eng, valueId, passed, ty.id)
       : lentFunction(g, prog, eng, passed, ty.id);
     const p = g.room(prog.types, ty.clone());
     llvmBuildStore(g.builder, fnVal, p);
@@ -2092,7 +2092,7 @@ function pushDirectArgument(
     const innerTy = prog.types.optionals.inner(ty.id);
     if (innerTy.kind === TypeKind.Function) {
       const fnVal = keeps
-        ? keptFunction(g, prog, eng, passed, innerTy.id)
+        ? keptFunction(g, prog, eng, valueId, passed, innerTy.id)
         : lentFunction(g, prog, eng, passed, innerTy.id);
       const wrapped = someValue(g, prog, eng, fnVal, ty.clone());
       const p = g.room(prog.types, ty.clone());
@@ -2318,7 +2318,7 @@ export function returned(
       const passedFn = prog.names.functionPassed(prog.tree, valueId);
       if (passedFn !== null) {
         const ty = prog.types.of(valueId);
-        const kept = keptFunction(g, prog, eng, passedFn, ty.id);
+        const kept = keptFunction(g, prog, eng, valueId, passedFn, ty.id);
         val = widen(g, prog, eng, kept, ty, prog.types.usedAs(valueId));
         hasVal = true;
       } else if (returnsAVariable(g, prog, valueId)) {
