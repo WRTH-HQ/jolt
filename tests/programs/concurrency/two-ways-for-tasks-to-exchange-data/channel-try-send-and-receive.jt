@@ -1,0 +1,29 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: `trySend` and `tryReceive` operate without suspending
+async function sendOne(ch: Channel<string>, value: string): Promise<void> {
+  await ch.send(value);
+}
+
+async function main() {
+  const ch = new Channel<string>(2);
+  // prints: null
+  console.log(ch.tryReceive());
+
+  const s1 = ch.trySend("first");
+  const s2 = ch.trySend("second");
+  const s3 = ch.trySend("dropped");
+  // prints: true true false
+  console.log(s1, s2, s3);
+
+  const blocked = sendOne(ch, "third");
+  const r1 = ch.tryReceive();
+  const r2 = ch.tryReceive();
+  await blocked;
+  const r3 = ch.tryReceive();
+  const r4 = ch.tryReceive();
+  // prints: first second third null
+  console.log(r1, r2, r3, r4);
+
+  ch.close();
+  // prints: false null
+  console.log(ch.trySend("after-close"), ch.tryReceive());
+}

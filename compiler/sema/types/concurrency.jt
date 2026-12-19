@@ -20,6 +20,7 @@ import { Flows } from "../flow.jt";
 import {
   Ty,
   TypeKind,
+  tyBoolean,
   tyChannel,
   tyError,
   tyNumber,
@@ -1060,12 +1061,32 @@ export function channelMethodCall(
     eff.keeps = true;
     c.effects.set(callee, eff);
     result = promiseOf(c, tyVoid());
+  } else if (text === "trySend") {
+    if (args.length !== 1) {
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 1, 1);
+    }
+    if (args.length >= 1) {
+      const fits = eng.expect(c, tree, names, flows, body, args[0].value, sent, becauseWith(name.span, "the channel sends ", ""));
+      if (fits) {
+        eng.takes(c, tree, names, flows, args[0].value, sent, takerPlace());
+      }
+    }
+    const eff = defaultEffect();
+    eff.keeps = true;
+    c.effects.set(callee, eff);
+    result = tyBoolean();
   } else if (text === "receive") {
     if (args.length !== 0) {
       c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
     }
     c.effects.set(callee, defaultEffect());
     result = promiseOf(c, c.channels.received(channel));
+  } else if (text === "tryReceive") {
+    if (args.length !== 0) {
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
+    }
+    c.effects.set(callee, defaultEffect());
+    result = c.channels.received(channel);
   } else if (text === "close") {
     if (args.length !== 0) {
       c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
@@ -1078,7 +1099,7 @@ export function channelMethodCall(
       ErrorName.UnknownMember,
       `${desc} has no method \`${text}\``,
       name.span,
-      "a channel has `send`, `receive` and `close`",
+      "a channel has `send`, `trySend`, `receive`, `tryReceive` and `close`",
     ));
   }
   for (let i: usize = 1; i < (args.length as usize); i += 1) {

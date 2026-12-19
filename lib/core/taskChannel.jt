@@ -363,6 +363,75 @@ export function jolt_channel_receive(channel: Pointer<u8>, valueSize: usize): Po
 }
 
 @extern("C")
+export function jolt_channel_try_send(channel: Pointer<u8>, sent: Pointer<u8>): u8 {
+  const ch = unsafe channel.cast<ChannelState>();
+  schedulerLock();
+  let ok: u8 = 0;
+  let dropFn = Pointer.null<u8>();
+  unsafe {
+    let cv = ch.read();
+    if (cv.isClosed !== 0) {
+      dropFn = cv.letGo;
+    } else {
+      const receiver = pqPopFront(Pointer.of(cv.receivers));
+      if (!receiver.isNull()) {
+        const receivedFn = cv.received;
+        ch.write(cv);
+        receivedFn.call<void>(sent, taskValuePtr(receiver));
+        finishedInLocked(receiver);
+        ok = 1;
+      } else if (cv.queue.len < cv.capacity) {
+        const bytes = copyElementBytes(sent, cv.element);
+        pqPushBack(Pointer.of(cv.queue), bytes);
+        ch.write(cv);
+        ok = 1;
+      } else {
+        dropFn = cv.letGo;
+      }
+    }
+  }
+  schedulerUnlock();
+  if (ok === 0 && !dropFn.isNull()) {
+    unsafe dropFn.call<void>(sent);
+  }
+  return ok;
+}
+
+@extern("C")
+export function jolt_channel_try_receive(channel: Pointer<u8>, out: Pointer<u8>): u8 {
+  const ch = unsafe channel.cast<ChannelState>();
+  schedulerLock();
+  let ok: u8 = 0;
+  unsafe {
+    let cv = ch.read();
+    const sent = pqPopFront(Pointer.of(cv.queue));
+    if (!sent.isNull()) {
+      const receivedFn = cv.received;
+      ch.write(cv);
+      receivedFn.call<void>(sent, out);
+      free(sent);
+      roomMadeLocked(ch);
+      ok = 1;
+    } else {
+      const sender = pqPopFront(Pointer.of(cv.senders));
+      if (!sender.isNull()) {
+        const receivedFn = cv.received;
+        ch.write(cv);
+        receivedFn.call<void>(taskValuePtr(sender), out);
+        finishedInLocked(sender);
+        ok = 1;
+      } else {
+        const endedFn = cv.ended;
+        ch.write(cv);
+        endedFn.call<void>(out);
+      }
+    }
+  }
+  schedulerUnlock();
+  return ok;
+}
+
+@extern("C")
 export function jolt_channel_close(channel: Pointer<u8>): void {
   const ch = unsafe channel.cast<ChannelState>();
   schedulerLock();

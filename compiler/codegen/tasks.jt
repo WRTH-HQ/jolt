@@ -1357,11 +1357,28 @@ export function channelMethod(
     const place = g.room(prog.types, prog.types.channels.sent(channelId));
     llvmBuildStore(g.builder, sent, place);
     given = someResult(g.call(g.runtime.channelSend, [handle, place], "sending"));
+  } else if (method === "trySend") {
+    const sent = eng.value(g, prog, args[0].value);
+    const place = g.room(prog.types, prog.types.channels.sent(channelId));
+    llvmBuildStore(g.builder, sent, place);
+    const okByte = g.call(g.runtime.channelTrySend, [handle, place], "try_sent");
+    given = someResult(llvmBuildICmp(
+      g.builder,
+      IntPredicate.Ne,
+      okByte,
+      llvmConstNull(llvmInt8Type(g.context)),
+      "try_sent_ok",
+    ));
   } else if (method === "receive") {
     const recvTy = prog.types.channels.received(channelId);
     const size = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, recvTy));
     const sizeVal = llvmConstInt(g.sizeType, size, false);
     given = someResult(g.call(g.runtime.channelReceive, [handle, sizeVal], "receiving"));
+  } else if (method === "tryReceive") {
+    const recvTy = prog.types.channels.received(channelId);
+    const out = g.room(prog.types, recvTy);
+    const _ok = g.call(g.runtime.channelTryReceive, [handle, out], "try_recv");
+    given = someResult(llvmBuildLoad2(g.builder, g.llvmType(prog.types, recvTy), out, "try_recv_val"));
   } else if (method === "close") {
     g.call(g.runtime.channelClose, [handle], "");
   }
