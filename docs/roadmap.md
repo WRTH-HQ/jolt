@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: Steps 0–7 are built and Jolt is fully self-hosted (`v0.7.6`). See
+Status: Steps 0–7 are built and Jolt is fully self-hosted (`v0.8.0`). See
 [where the work stands](#where-the-work-stands).
 
 The design is complete enough to start building steps 0 to 2. It has been

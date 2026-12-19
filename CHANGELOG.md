@@ -3,6 +3,34 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.0
+
+Jolt now ships full native multi-platform support across Linux (`x86_64`, `aarch64`), Windows (`x86_64`, `aarch64`, pure Win32 with zero POSIX or `winpthreads` dependency), macOS (`arm64`, `x86_64`), iOS (`arm64` and Simulator), and Android (`arm64`, `x64`), with OS-family backends in `lib/core/sys/` and `lib/std/sys/` and a multi-OS GitHub Actions CI matrix verified on real Linux, macOS, and Windows runners plus Android NDK, QEMU ARM64, and Xcode iOS Simulator. Programs and C-ABI libraries can now be emitted as executables, shared libraries (`--emit shared`), or static archives (`--emit static`) with automatic cross-linker detection, Darwin-aligned archives, and Apple Silicon ARM64 C variadic ABI support. This release also adds shorthand URL and local-path syntax to `jolt add` and prunes dead compiler bindings.
+
+feat:
+- support shorthand URL and path specs in jolt add (2b9d38f)
+- add android, ios, shared/static emit, and cross-linker (89a205f)
+- reorganize sys backends with native win32, android, and darwin (abd953f)
+- add native win32, android, and darwin sys backends (0b265aa)
+
+fix:
+- strip -unknown- vendor when finding android ndk clang (70404ee)
+- use ucrt-compatible setjmp on windows and macos-latest runner (3098f41)
+- emit darwin-aligned static archives for macos and ios (11c0b70)
+- emit c variadic calls for darwin arm64 and macos version triple (d26715a)
+- pass isVarArg=false in declareExportedExtern (5d0618b)
+- submit darwin kevent read and write filters separately (86b3467)
+
+refactor:
+- prune dead LLVM bindings and deduplicate helpers (8d7ea9e)
+
+test:
+- add multi-os smoke tests and github actions ci (d1c9611)
+
+ci:
+- use actions/checkout@v7 for sha256 repo and share seed cache (fd8f532)
+- link rust seed with its own runtime for stage-1 bootstrap (d39eacd)
+
 ## v0.7.6
 
 Objects with `[Symbol.dispose]()` can now be captured and moved cleanly across
