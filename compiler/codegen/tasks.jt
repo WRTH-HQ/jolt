@@ -105,7 +105,7 @@ import {
   spawnedKey,
 } from "./state.jt";
 import { isCount } from "./values.jt";
-import { outcomeObject } from "./objects.jt";
+import { outcomeObject, pushToArray } from "./objects.jt";
 
 const KEPT_AT: u64 = 16;
 const EVERY: u64 = 0;
@@ -909,24 +909,6 @@ function defineSpawned(
   eng.leaveScope(g, prog);
   giveBack(g, prog, val.hasValue, val.value);
   taskEnd(g, prog, eng);
-}
-
-function pushToArray(
-  mut g: CodegenState,
-  prog: Program,
-  eng: CodegenEngine,
-  arrayPlace: LlvmValue,
-  arrayTy: Ty,
-  val: LlvmValue,
-): void {
-  const arrayId = arrayTy.id;
-  const elemTy = prog.types.arrays.element(arrayId);
-  const elemSize = eng.elementSize(g, prog, elemTy);
-  const dropped = eng.runOf(g, prog, arrayId, false);
-  const held = eng.runOf(g, prog, arrayId, true);
-  const slot = g.call(g.runtime.arrayGrow, [arrayPlace, elemSize, dropped, held], "array");
-  const store = llvmBuildStore(g.builder, val, slot);
-  g.tagData(store);
 }
 
 export function waitedTogether(

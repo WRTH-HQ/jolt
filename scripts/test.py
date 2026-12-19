@@ -171,12 +171,45 @@ def test_conformance():
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def test_syntax():
+    syntax_dir = os.path.join(ROOT, "tests", "syntax")
+    files = []
+    for dp, _, fns in os.walk(syntax_dir):
+        for fn in sorted(fns):
+            if fn.endswith(".jt"):
+                files.append(os.path.join(dp, fn))
+    files.sort()
+    assert files, "no syntax tests found"
+    tmpdir = tempfile.mkdtemp(prefix="jolt-syntax-")
+    try:
+        failures = []
+        for idx, path in enumerate(files):
+            rel = os.path.relpath(path, ROOT)
+            text = open(path, "r", encoding="utf-8").read()
+            expect_error = any(line.strip().startswith("// error:") for line in text.splitlines())
+            copy_path = os.path.join(tmpdir, f"{idx}_{os.path.basename(path)}")
+            shutil.copyfile(path, copy_path)
+            p = run([JOLT, "fmt", copy_path])
+            if expect_error and p.returncode == 0:
+                failures.append(f"{rel}: expected syntax error, but formatted cleanly")
+            elif not expect_error and p.returncode != 0:
+                err = p.stderr.decode(errors="replace").strip().splitlines()
+                failures.append(f"{rel}: {err[0] if err else 'failed'}")
+        if failures:
+            raise AssertionError(f"{len(failures)}/{len(files)} syntax tests failed:\n" + "\n".join(failures[:10]))
+        print(f"  {len(files)}/{len(files)} syntax tests passed")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def test_doc_samples():
     docs = [os.path.join(ROOT, "README.md")]
     docs_dir = os.path.join(ROOT, "docs")
-    for name in sorted(os.listdir(docs_dir)):
-        if name.endswith(".md"):
-            docs.append(os.path.join(docs_dir, name))
+    for dp, _, fns in os.walk(docs_dir):
+        for name in sorted(fns):
+            if name.endswith(".md"):
+                docs.append(os.path.join(dp, name))
+    docs.sort()
     tmpdir = tempfile.mkdtemp(prefix="jolt-docs-")
     try:
         sample_files = []
@@ -792,6 +825,7 @@ async function main() {
 
 def main():
     suites = [
+        ("Syntax (tests/syntax)", test_syntax),
         ("Conformance (tests/programs + JOLT_CHECK_MEMORY)", test_conformance),
         ("Documentation Code Samples (README + docs/)", test_doc_samples),
         ("Freestanding runtime:none", test_freestanding),

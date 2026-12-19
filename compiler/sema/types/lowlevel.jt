@@ -150,12 +150,6 @@ export function requireUnsafe(mut c: TypeState, body: Body, span: Span, what: st
   c.diagnostics.push(d);
 }
 
-export function checkExternCall(mut c: TypeState, body: Body, span: Span, fnId: FunctionId): void {
-  if (c.externFunctions.has(fnId)) {
-    requireUnsafe(c, body, span, "calling an `@extern(\"C\")` function");
-  }
-}
-
 function isCAbiTypeSeen(c: TypeState, ty: Ty, allowVoid: boolean, mut seen: Set<u32>): boolean {
   const resolved = c.resolve(ty.clone());
   switch (resolved.kind) {

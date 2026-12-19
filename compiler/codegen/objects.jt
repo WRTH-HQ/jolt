@@ -309,7 +309,7 @@ function runOfArrayOrView(
   return { elements, length };
 }
 
-function pushToArray(
+export function pushToArray(
   mut g: CodegenState,
   prog: Program,
   eng: CodegenEngine,

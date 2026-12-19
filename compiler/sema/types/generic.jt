@@ -1810,18 +1810,6 @@ export function functionToKeep(
   return ty;
 }
 
-export function functionExpr(
-  mut c: TypeState,
-  tree: Tree,
-  names: Names,
-  flows: Flows,
-  eng: TypeEngine,
-  mut body: Body,
-  id: ExprId,
-): Ty {
-  return functionToKeep(c, tree, names, flows, eng, body, id, false, tyError()) ?? tyError();
-}
-
 export function notForFunction(mut c: TypeState, tree: Tree, what: string, side: Side): boolean {
   const r = c.resolve(side.ty.clone());
   if (r.kind === TypeKind.Channel) {

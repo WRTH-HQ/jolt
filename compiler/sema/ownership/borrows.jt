@@ -49,7 +49,7 @@ function makeAccess(kind: AccessKind): Access {
   return { kind, to: toParameter(0, 0), by: ByKind.Code };
 }
 
-function flowSourcesEquals(a: FlowSource[], b: FlowSource[]): boolean {
+export function flowSourcesEquals(a: FlowSource[], b: FlowSource[]): boolean {
   if (a.length !== b.length) {
     return false;
   }

@@ -177,48 +177,6 @@ function effectsEqual(a: Map<ExprId, Effect>, b: Map<ExprId, Effect>): boolean {
   return true;
 }
 
-type ResolvedCheck = {
-  names: Names;
-  flows: Flows;
-  types: Types;
-};
-
-export function resolveAndTypecheck(mut tree: Tree): ResolvedCheck {
-  let methods = new Map<ExprId, FunctionId>();
-  let effects = new Map<ExprId, Effect>();
-  while (true) {
-    const names = resolveNames(tree);
-    let flows = readFlows(tree, names, methods, effects);
-    let types = checkTypes(tree, names, flows);
-    while (!methodsEqual(types.methodsCalled, methods) || !effectsEqual(types.effects, effects)) {
-      methods = types.methodsCalled.clone();
-      effects = types.effects.clone();
-      flows = readFlows(tree, names, methods, effects);
-      types = checkTypes(tree, names, flows);
-    }
-    let copied = false;
-    for (let i: usize = 0; i < (types.instancesWanted.length as usize); i += 1) {
-      const want = types.instancesWanted[i];
-      const before = tree.fnInstances.length;
-      tree.instantiateFunction(want.fnId, want.madeFor);
-      if (tree.fnInstances.length > before) {
-        copied = true;
-      }
-    }
-    for (let i: usize = 0; i < (types.classInstancesWanted.length as usize); i += 1) {
-      const want = types.classInstancesWanted[i];
-      const before = tree.classInstances.length;
-      tree.instantiateClass(want.stmtId, want.madeFor);
-      if (tree.classInstances.length > before) {
-        copied = true;
-      }
-    }
-    if (!copied) {
-      return { names, flows, types };
-    }
-  }
-}
-
 export function checked(
   source: SourceFile,
   parts: Parts,

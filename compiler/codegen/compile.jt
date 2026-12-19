@@ -286,10 +286,6 @@ function prepareProgram(
   return prepareFromWhole(wp.value, source, runtime, requireMain);
 }
 
-export function checkSource(source: SourceFile): Diagnostic[] {
-  return checkSourceWith(source, RuntimeMode.Default);
-}
-
 export function checkSourceWith(source: SourceFile, runtime: RuntimeMode): Diagnostic[] {
   const wp = wholeProgram(source);
   if (!wp.ok) {

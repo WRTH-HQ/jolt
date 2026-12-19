@@ -322,17 +322,6 @@ export function lentTemporary(place: LlvmValue, ty: Ty): Lent {
   };
 }
 
-export function lentMoved(place: LlvmValue, ty: Ty): Lent {
-  return {
-    hasTemporary: false,
-    tempPlace: Pointer.null<u8>(),
-    tempTy: tyVoid(),
-    hasMoved: true,
-    movedPlace: place,
-    movedTy: { kind: ty.kind, id: ty.id, extra: ty.extra },
-  };
-}
-
 export type TaskState = {
   id: LlvmValue;
   handle: LlvmValue;
@@ -421,12 +410,6 @@ export type FieldSlot = {
 export type LentPlace = {
   place: LlvmValue;
   lent: Lent;
-};
-
-export type KeptPlace = {
-  place: LlvmValue;
-  ty: Ty;
-  temporary: boolean;
 };
 
 export type ElementInfo = {
