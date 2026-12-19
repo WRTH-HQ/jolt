@@ -5,11 +5,11 @@ import {
   ERR_EPIPE,
   errnoMessage,
   errnoValue,
-  read,
   stringFromBytes,
   stringToBytes,
   writeAllFd,
 } from "std/sys/libc";
+import { platformReadFd } from "std/sys/platform";
 
 export class IoError {
   constructor(
@@ -29,7 +29,7 @@ export function readLine(): Result<string?, IoError> {
   let byte: u8 = 0;
   let sawAny = false;
   while (true) {
-    const n = unsafe read(0, Pointer.of(byte), 1);
+    const n = platformReadFd(0, Pointer.of(byte), 1);
     if (n < 0) {
       const err = errnoValue();
       if (err === ERR_EINTR) {
@@ -62,7 +62,7 @@ export function readAllBytes(): Result<Bytes, IoError> {
   const out: Bytes = [];
   let chunk: Array<u8, 4096> = Array.fill(0);
   while (true) {
-    const n = unsafe read(0, Pointer.of(chunk[0]), 4096);
+    const n = platformReadFd(0, Pointer.of(chunk[0]), 4096);
     if (n < 0) {
       const err = errnoValue();
       if (err === ERR_EINTR) {

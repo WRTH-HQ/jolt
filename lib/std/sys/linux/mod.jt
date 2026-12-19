@@ -1,4 +1,5 @@
 import { Pointer } from "std/mem";
+import { TARGET_OS_LINUX, jolt_target_os_id } from "std/sys/target";
 
 @extern("C")
 export declare function __errno_location(): Pointer<i32>;
@@ -25,3 +26,10 @@ export const LINUX_ERR_EINPROGRESS: i32 = 115;
 export const LINUX_X86_64_STAT_MODE_OFFSET: usize = 24;
 export const LINUX_AARCH64_STAT_MODE_OFFSET: usize = 16;
 export const LINUX_DIRENT_NAME_OFFSET: usize = 19;
+
+export function linuxErrno(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    return unsafe __errno_location().read();
+  }
+  return 0;
+}

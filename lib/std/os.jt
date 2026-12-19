@@ -1,12 +1,9 @@
 import { Pointer } from "std/mem";
 import {
   O_RDONLY,
-  close,
   cstrBytes,
   exit as libcExit,
   getenv,
-  open,
-  read,
   stringFromBytes,
   stringFromPtr,
   stringToBytes,
@@ -16,7 +13,10 @@ import {
   TARGET_OS_LINUX,
   jolt_target_os_id,
   platformArch,
+  platformCloseFd,
+  platformOpen,
   platformOs,
+  platformReadFd,
   platformTarget,
 } from "std/sys/platform";
 
@@ -25,37 +25,40 @@ declare function jolt_args_count(): i32;
 declare function jolt_args_get(index: i32): string;
 
 function readLinuxProcCmdline(): string[] {
-  const cpath = cstrBytes("/proc/self/cmdline");
-  const fd = unsafe open(cpath.pointer(), O_RDONLY, 0);
-  if (fd < 0) {
-    return [];
-  }
-  const raw: Bytes = [];
-  let chunk: Array<u8, 1024> = Array.fill(0);
-  while (true) {
-    const n = unsafe read(fd, Pointer.of(chunk[0]), 1024);
-    if (n <= 0) {
-      break;
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    const cpath = cstrBytes("/proc/self/cmdline");
+    const fd = platformOpen(cpath.pointer(), O_RDONLY, 0);
+    if (fd < 0) {
+      return [];
     }
-    for (let i: usize = 0; i < (n as usize); i += 1) {
-      raw.push(chunk[i]);
+    const raw: Bytes = [];
+    let chunk: Array<u8, 1024> = Array.fill(0);
+    while (true) {
+      const n = platformReadFd(fd, Pointer.of(chunk[0]), 1024);
+      if (n <= 0) {
+        break;
+      }
+      for (let i: usize = 0; i < (n as usize); i += 1) {
+        raw.push(chunk[i]);
+      }
     }
-  }
-  const _c = unsafe close(fd);
-  const out: string[] = [];
-  let cur: Bytes = [];
-  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
-    if (raw[i] === 0) {
+    const _c = platformCloseFd(fd);
+    const out: string[] = [];
+    let cur: Bytes = [];
+    for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+      if (raw[i] === 0) {
+        out.push(stringFromBytes(cur));
+        cur = [];
+      } else {
+        cur.push(raw[i]);
+      }
+    }
+    if (cur.length > 0) {
       out.push(stringFromBytes(cur));
-      cur = [];
-    } else {
-      cur.push(raw[i]);
     }
+    return out;
   }
-  if (cur.length > 0) {
-    out.push(stringFromBytes(cur));
-  }
-  return out;
+  return [];
 }
 
 function readCmdline(): string[] {

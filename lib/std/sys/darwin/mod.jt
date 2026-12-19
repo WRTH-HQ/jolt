@@ -1,0 +1,49 @@
+import { Pointer } from "std/mem";
+import { TARGET_OS_IOS, TARGET_OS_MACOS, jolt_target_os_id } from "std/sys/target";
+
+@extern("C")
+export declare function __error(): Pointer<i32>;
+
+@extern("C")
+export declare function arc4random_buf(buf: Pointer<u8>, nbytes: usize): void;
+
+export const DARWIN_CLOCK_MONOTONIC: i32 = 6;
+export const DARWIN_O_CREAT: i32 = 512;
+export const DARWIN_O_TRUNC: i32 = 1024;
+export const DARWIN_O_NONBLOCK: i32 = 4;
+export const DARWIN_AF_INET6: i32 = 30;
+export const DARWIN_SOL_SOCKET: i32 = 65535;
+export const DARWIN_SO_REUSEADDR: i32 = 4;
+export const DARWIN_SO_ERROR: i32 = 4103;
+export const DARWIN_MSG_NOSIGNAL: i32 = 0;
+export const DARWIN_ERR_EAGAIN: i32 = 35;
+export const DARWIN_ERR_EADDRINUSE: i32 = 48;
+export const DARWIN_ERR_ECONNABORTED: i32 = 53;
+export const DARWIN_ERR_ECONNRESET: i32 = 54;
+export const DARWIN_ERR_ETIMEDOUT: i32 = 60;
+export const DARWIN_ERR_ECONNREFUSED: i32 = 61;
+export const DARWIN_ERR_EINPROGRESS: i32 = 36;
+export const DARWIN_STAT_MODE_OFFSET: usize = 4;
+export const DARWIN_ARM64_DIRENT_NAME_OFFSET: usize = 21;
+export const DARWIN_X86_64_DIRENT_NAME_OFFSET: usize = 8;
+
+export function darwinErrno(): i32 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return unsafe __error().read();
+  }
+  return 0;
+}
+
+export function darwinFillRandom(buf: Pointer<u8>, len: usize): usize {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    unsafe arc4random_buf(buf, len);
+    return len;
+  }
+  return 0;
+}

@@ -2,17 +2,19 @@ import { Atomic, Pointer, sizeOf } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { tcpConnectBlockingFd } from "std/net/tcp";
 import {
-  RTLD_LAZY,
   calloc,
-  close,
   cstrBytes,
-  dlopen,
-  dlsym,
   free,
   malloc,
   stringFromBytes,
   stringToBytes,
 } from "std/sys/libc";
+import {
+  platformCloseSocket,
+  platformDynOpen,
+  platformDynSym,
+  platformTlsLibNames,
+} from "std/sys/platform";
 
 const SSL_VERIFY_NONE: i32 = 0;
 const SSL_VERIFY_PEER: i32 = 1;
@@ -46,7 +48,7 @@ const OPENSSL_PTR: Atomic<usize> = new Atomic<usize>(0);
 
 function symOrNull(lib: Pointer<u8>, name: string): Pointer<u8> {
   const cname = cstrBytes(name);
-  const p = unsafe dlsym(lib, cname.pointer());
+  const p = platformDynSym(lib, cname.pointer());
   if (p === null) {
     return Pointer.null<u8>();
   }
@@ -55,7 +57,7 @@ function symOrNull(lib: Pointer<u8>, name: string): Pointer<u8> {
 
 function tryOpenLib(name: string): Pointer<u8>? {
   const cname = cstrBytes(name);
-  return unsafe dlopen(cname.pointer(), RTLD_LAZY);
+  return platformDynOpen(cname.pointer());
 }
 
 function getOpenSsl(): Pointer<OpenSsl> {
@@ -65,15 +67,13 @@ function getOpenSsl(): Pointer<OpenSsl> {
   if (OPENSSL_STATE.compareExchange(0, 1)) {
     const raw = unsafe calloc(1, sizeOf<OpenSsl>());
     const ssl = unsafe (raw ?? Pointer.null<u8>()).cast<OpenSsl>();
-    let handle: Pointer<u8>? = tryOpenLib("libssl.so.3");
-    if (handle === null) {
-      handle = tryOpenLib("libssl.so.1.1");
-    }
-    if (handle === null) {
-      handle = tryOpenLib("libssl.so");
-    }
-    if (handle === null) {
-      handle = tryOpenLib("libssl.dylib");
+    let handle: Pointer<u8>? = null;
+    const names = platformTlsLibNames();
+    for (let i: usize = 0; i < (names.length as usize); i += 1) {
+      handle = tryOpenLib(names[i]);
+      if (handle !== null) {
+        break;
+      }
     }
     if (handle !== null && !ssl.isNull()) {
       const m = symOrNull(handle, "TLS_client_method");
@@ -165,12 +165,12 @@ function tlsExchangeBlocking(
 
   const method = unsafe lib.tlsClientMethod.call<Pointer<u8>>();
   if (method.isNull()) {
-    const _c = unsafe close(fd);
+    const _c = platformCloseSocket(fd);
     return Err("failed to initialize TLS client method");
   }
   const ctx = unsafe lib.ctxNew.call<Pointer<u8>>(method);
   if (ctx.isNull()) {
-    const _c = unsafe close(fd);
+    const _c = platformCloseSocket(fd);
     return Err("failed to create TLS context");
   }
   if (verifyCert) {
@@ -182,14 +182,14 @@ function tlsExchangeBlocking(
   const ssl = unsafe lib.sslNew.call<Pointer<u8>>(ctx);
   if (ssl.isNull()) {
     unsafe lib.ctxFree.call<void>(ctx);
-    const _c = unsafe close(fd);
+    const _c = platformCloseSocket(fd);
     return Err("failed to create TLS session");
   }
   if ((unsafe lib.sslSetFd.call<i32>(ssl, fd)) !== 1) {
     const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
     unsafe lib.sslFree.call<void>(ssl);
     unsafe lib.ctxFree.call<void>(ctx);
-    const _c = unsafe close(fd);
+    const _c = platformCloseSocket(fd);
     return Err("failed to attach socket to TLS session");
   }
   const _ctrl = unsafe lib.sslCtrl.call<i64>(
@@ -205,7 +205,7 @@ function tlsExchangeBlocking(
     const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
     unsafe lib.sslFree.call<void>(ssl);
     unsafe lib.ctxFree.call<void>(ctx);
-    const _c = unsafe close(fd);
+    const _c = platformCloseSocket(fd);
     return Err(`TLS handshake failed with ${host}:${portNum}`);
   }
 
@@ -220,7 +220,7 @@ function tlsExchangeBlocking(
       const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
       unsafe lib.sslFree.call<void>(ssl);
       unsafe lib.ctxFree.call<void>(ctx);
-      const _c = unsafe close(fd);
+      const _c = platformCloseSocket(fd);
       return Err("TLS write failed");
     }
     sent += n as usize;
@@ -244,7 +244,7 @@ function tlsExchangeBlocking(
   const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
   unsafe lib.sslFree.call<void>(ssl);
   unsafe lib.ctxFree.call<void>(ctx);
-  const _c = unsafe close(fd);
+  const _c = platformCloseSocket(fd);
 
   if (!isValidUtf8Bytes(resp)) {
     return Err("HTTPS response bytes are not valid UTF-8");
