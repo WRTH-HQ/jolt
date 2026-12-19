@@ -134,28 +134,36 @@ export function darwinPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
     unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
     unsafe jolt_target_os_id() === TARGET_OS_IOS
   ) {
-    let changes: Array<Kevent64, 2> = [
-      {
-        ident: fd as usize,
-        filter: DARWIN_EVFILT_READ,
-        flags: (pollMask & 1) !== 0 ? (DARWIN_EV_ADD | DARWIN_EV_ENABLE) : DARWIN_EV_DELETE,
-        fflags: 0,
-        data: 0,
-        udata: Pointer.null<u8>(),
-      },
-      {
-        ident: fd as usize,
-        filter: DARWIN_EVFILT_WRITE,
-        flags: (pollMask & 4) !== 0 ? (DARWIN_EV_ADD | DARWIN_EV_ENABLE) : DARWIN_EV_DELETE,
-        fflags: 0,
-        data: 0,
-        udata: Pointer.null<u8>(),
-      },
-    ];
-    const _rc = unsafe kevent(
+    // Submit read and write filters separately: kevent aborts a batch on ENOENT
+    // when deleting an unregistered filter with nevents=0.
+    let readCh: Kevent64 = {
+      ident: fd as usize,
+      filter: DARWIN_EVFILT_READ,
+      flags: (pollMask & 1) !== 0 ? (DARWIN_EV_ADD | DARWIN_EV_ENABLE) : DARWIN_EV_DELETE,
+      fflags: 0,
+      data: 0,
+      udata: Pointer.null<u8>(),
+    };
+    const _r = unsafe kevent(
       pollerFd,
-      Pointer.of(changes[0]).cast<u8>(),
-      2,
+      Pointer.of(readCh).cast<u8>(),
+      1,
+      Pointer.null<u8>(),
+      0,
+      Pointer.null<u8>(),
+    );
+    let writeCh: Kevent64 = {
+      ident: fd as usize,
+      filter: DARWIN_EVFILT_WRITE,
+      flags: (pollMask & 4) !== 0 ? (DARWIN_EV_ADD | DARWIN_EV_ENABLE) : DARWIN_EV_DELETE,
+      fflags: 0,
+      data: 0,
+      udata: Pointer.null<u8>(),
+    };
+    const _w = unsafe kevent(
+      pollerFd,
+      Pointer.of(writeCh).cast<u8>(),
+      1,
       Pointer.null<u8>(),
       0,
       Pointer.null<u8>(),
@@ -168,28 +176,34 @@ export function darwinPollerDelFd(pollerFd: i32, fd: i32): void {
     unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
     unsafe jolt_target_os_id() === TARGET_OS_IOS
   ) {
-    let changes: Array<Kevent64, 2> = [
-      {
-        ident: fd as usize,
-        filter: DARWIN_EVFILT_READ,
-        flags: DARWIN_EV_DELETE,
-        fflags: 0,
-        data: 0,
-        udata: Pointer.null<u8>(),
-      },
-      {
-        ident: fd as usize,
-        filter: DARWIN_EVFILT_WRITE,
-        flags: DARWIN_EV_DELETE,
-        fflags: 0,
-        data: 0,
-        udata: Pointer.null<u8>(),
-      },
-    ];
-    const _rc = unsafe kevent(
+    let readCh: Kevent64 = {
+      ident: fd as usize,
+      filter: DARWIN_EVFILT_READ,
+      flags: DARWIN_EV_DELETE,
+      fflags: 0,
+      data: 0,
+      udata: Pointer.null<u8>(),
+    };
+    const _r = unsafe kevent(
       pollerFd,
-      Pointer.of(changes[0]).cast<u8>(),
-      2,
+      Pointer.of(readCh).cast<u8>(),
+      1,
+      Pointer.null<u8>(),
+      0,
+      Pointer.null<u8>(),
+    );
+    let writeCh: Kevent64 = {
+      ident: fd as usize,
+      filter: DARWIN_EVFILT_WRITE,
+      flags: DARWIN_EV_DELETE,
+      fflags: 0,
+      data: 0,
+      udata: Pointer.null<u8>(),
+    };
+    const _w = unsafe kevent(
+      pollerFd,
+      Pointer.of(writeCh).cast<u8>(),
+      1,
       Pointer.null<u8>(),
       0,
       Pointer.null<u8>(),
