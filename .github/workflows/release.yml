@@ -392,9 +392,21 @@ jobs:
         run: |
           STAGE="dist/jolt-${TAG}-windows-x86_64"
           mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          cat <<'EOF' > /tmp/llvm_compat.c
+          #include <llvm-c/DebugInfo.h>
+          #include <llvm/Config/llvm-config.h>
+          #if LLVM_VERSION_MAJOR >= 19
+          LLVMValueRef LLVMDIBuilderInsertDeclareAtEnd(
+              LLVMDIBuilderRef B, LLVMValueRef S, LLVMMetadataRef V,
+              LLVMMetadataRef E, LLVMMetadataRef DL, LLVMBasicBlockRef BB) {
+            return (LLVMValueRef)LLVMDIBuilderInsertDeclareRecordAtEnd(B, S, V, E, DL, BB);
+          }
+          #endif
+          EOF
+          gcc -c /tmp/llvm_compat.c $(llvm-config --cflags) -o /tmp/llvm_compat.o
           LLVM_LIBS="$(llvm-config --link-shared --libs 2>/dev/null || llvm-config --libs)"
           echo "Using LLVM_LIBS=${LLVM_LIBS}"
-          gcc cross-compilers/windows-x86_64/jolt.o cross-compilers/windows-x86_64/libjolt_core.a \
+          gcc cross-compilers/windows-x86_64/jolt.o /tmp/llvm_compat.o cross-compilers/windows-x86_64/libjolt_core.a \
             $(llvm-config --ldflags) ${LLVM_LIBS} -lws2_32 -lbcrypt -lkernel32 -lm \
             -o "${STAGE}/bin/jolt.exe"
 
@@ -435,10 +447,19 @@ jobs:
           Push-Location $smokeDir
           $env:PATH = "$env:MSYS_UCRT_BIN;$savedPath"
           $out = & $joltExe run hello.jt
-          Pop-Location
           Write-Host "Windows run output: $out"
           if ($LASTEXITCODE -ne 0 -or $out.Trim() -ne "standalone-windows-x64-ok") {
             throw "Windows jolt.exe run failed: $out"
+          }
+          & $joltExe build --release hello.jt -o hello_rel.exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows jolt.exe build --release failed"
+          }
+          $relOut = & .\hello_rel.exe
+          Pop-Location
+          Write-Host "Windows release output: $relOut"
+          if ($LASTEXITCODE -ne 0 -or $relOut.Trim() -ne "standalone-windows-x64-ok") {
+            throw "Windows release binary failed: $relOut"
           }
 
           New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
