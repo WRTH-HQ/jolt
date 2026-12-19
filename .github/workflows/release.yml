@@ -13,9 +13,14 @@ on:
         description: "Release tag to build (defaults to latest v* tag)"
         required: false
         default: ""
+      reuse_run_id:
+        description: "Optional previous run ID to reuse cross-compilers and Linux/macOS artifacts from"
+        required: false
+        default: ""
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-artifacts-${{ github.ref }}
@@ -49,6 +54,7 @@ jobs:
 
   build-linux:
     needs: resolve-tag
+    if: github.event.inputs.reuse_run_id == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -177,6 +183,7 @@ jobs:
 
   package-linux-arm64:
     needs: [resolve-tag, build-linux]
+    if: github.event.inputs.reuse_run_id == ''
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
@@ -246,6 +253,7 @@ jobs:
 
   package-macos-arm64:
     needs: [resolve-tag, build-linux]
+    if: github.event.inputs.reuse_run_id == ''
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -364,6 +372,7 @@ jobs:
 
   package-windows-x86_64:
     needs: [resolve-tag, build-linux]
+    if: always() && needs.resolve-tag.result == 'success' && (needs.build-linux.result == 'success' || github.event.inputs.reuse_run_id != '')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -371,12 +380,22 @@ jobs:
           ref: ${{ needs.resolve-tag.outputs.tag }}
           fetch-depth: 1
 
-      - uses: actions/download-artifact@v4
+      - name: Download cross-compilers from current run
+        if: github.event.inputs.reuse_run_id == ''
+        uses: actions/download-artifact@v4
         with:
           name: cross-compilers
           path: cross-compilers
 
-      - name: Setup MSYS2 UCRT64 with GCC and LLVM
+      - name: Download cross-compilers from previous run
+        if: github.event.inputs.reuse_run_id != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REUSE_ID: ${{ github.event.inputs.reuse_run_id }}
+        run: gh run download "$env:REUSE_ID" -n cross-compilers -D cross-compilers
+
+      - name: Setup MSYS2 UCRT64 with GCC, LLVM, and GDB
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -384,6 +403,7 @@ jobs:
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-llvm
+            mingw-w64-ucrt-x86_64-gdb
 
       - name: Link, bundle LLVM DLLs, and stage windows-x86_64
         shell: msys2 {0}
@@ -462,6 +482,9 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host "Windows run (exit $code / 0x$($code.ToString('X8'))): $($out.Trim())"
           if ($code -ne 0 -or $out.Trim() -ne "standalone-windows-x64-ok") {
+            Write-Host "=== GDB BACKTRACE ==="
+            $gdbExe = Join-Path $env:MSYS_UCRT_BIN "gdb.exe"
+            & $gdbExe -batch -ex "run" -ex "bt 30" -ex "info registers" --args $joltExe run hello.jt 2>&1 | Out-Host
             throw "Windows jolt.exe run failed (exit $code): $out"
           }
 
@@ -489,12 +512,28 @@ jobs:
 
   publish:
     needs: [resolve-tag, build-linux, package-linux-arm64, package-macos-arm64, package-windows-x86_64]
+    if: >-
+      always() &&
+      needs.resolve-tag.result == 'success' &&
+      needs.package-windows-x86_64.result == 'success' &&
+      (github.event.inputs.reuse_run_id != '' || (needs.build-linux.result == 'success' && needs.package-linux-arm64.result == 'success' && needs.package-macos-arm64.result == 'success'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Download reused Linux and macOS artifacts when reuse_run_id is set
+        if: github.event.inputs.reuse_run_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REUSE_ID: ${{ github.event.inputs.reuse_run_id }}
+        run: |
+          mkdir -p artifacts
+          for name in release-linux-x86_64 release-linux-arm64 release-macos-arm64; do
+            gh run download "${REUSE_ID}" -n "${name}" -D artifacts
+          done
 
       - name: Generate SHA256SUMS and publish GitHub Release
         env:
