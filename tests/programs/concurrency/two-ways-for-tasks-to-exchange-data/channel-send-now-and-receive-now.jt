@@ -1,0 +1,42 @@
+// concurrency #two-ways-for-tasks-to-exchange-data: `sendNow` and `receiveNow` return `Result` without suspending
+async function sendOne(ch: Channel<string>, value: string): Promise<void> {
+  await ch.send(value);
+}
+
+function pushTwo(ch: Channel<string>): Result<void, "full" | "closed"> {
+  try ch.sendNow("first");
+  try ch.sendNow("second");
+  return Ok();
+}
+
+async function main() {
+  const ch = new Channel<string>(2);
+  const empty = ch.receiveNow();
+  // prints: false empty
+  console.log(empty.ok, !empty.ok ? empty.error : "");
+
+  const pushed = pushTwo(ch);
+  const full = ch.sendNow("dropped");
+  // prints: true false full
+  console.log(pushed.ok, full.ok, !full.ok ? full.error : "");
+
+  const blocked = sendOne(ch, "third");
+  const r1 = ch.receiveNow() catch "none";
+  const r2 = ch.receiveNow() catch "none";
+  await blocked;
+  const r3 = ch.receiveNow() catch "none";
+  const r4 = ch.receiveNow() catch "none";
+  // prints: first second third none
+  console.log(r1, r2, r3, r4);
+
+  ch.close();
+  const closedSend = ch.sendNow("after-close");
+  const closedRecv = ch.receiveNow();
+  // prints: false closed false closed
+  console.log(
+    closedSend.ok,
+    !closedSend.ok ? closedSend.error : "",
+    closedRecv.ok,
+    !closedRecv.ok ? closedRecv.error : "",
+  );
+}

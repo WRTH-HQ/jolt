@@ -20,7 +20,6 @@ import { Flows } from "../flow.jt";
 import {
   Ty,
   TypeKind,
-  tyBoolean,
   tyChannel,
   tyError,
   tyNumber,
@@ -28,6 +27,7 @@ import {
   tyPromise,
   tyShared,
   tyString,
+  tyStringSet,
   tyTaskGroup,
   tyVoid,
   tyWeak,
@@ -1061,9 +1061,9 @@ export function channelMethodCall(
     eff.keeps = true;
     c.effects.set(callee, eff);
     result = promiseOf(c, tyVoid());
-  } else if (text === "trySend") {
+  } else if (text === "sendNow") {
     if (args.length !== 1) {
-      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 1, 1);
+      c.wrongArgumentCount(span.clone(), text, false, makeSpan(0, 0), args, 1, 1);
     }
     if (args.length >= 1) {
       const fits = eng.expect(c, tree, names, flows, body, args[0].value, sent, becauseWith(name.span, "the channel sends ", ""));
@@ -1074,19 +1074,21 @@ export function channelMethodCall(
     const eff = defaultEffect();
     eff.keeps = true;
     c.effects.set(callee, eff);
-    result = tyBoolean();
+    const errTy = tyStringSet(c.stringSets.setOf(["full", "closed"]));
+    result = eng.resultMadeOf(c, tree, tyVoid(), errTy, span.start);
   } else if (text === "receive") {
     if (args.length !== 0) {
       c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
     }
     c.effects.set(callee, defaultEffect());
     result = promiseOf(c, c.channels.received(channel));
-  } else if (text === "tryReceive") {
+  } else if (text === "receiveNow") {
     if (args.length !== 0) {
-      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
+      c.wrongArgumentCount(span.clone(), text, false, makeSpan(0, 0), args, 0, 0);
     }
     c.effects.set(callee, defaultEffect());
-    result = c.channels.received(channel);
+    const errTy = tyStringSet(c.stringSets.setOf(["empty", "closed"]));
+    result = eng.resultMadeOf(c, tree, sent, errTy, span.start);
   } else if (text === "close") {
     if (args.length !== 0) {
       c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
@@ -1099,7 +1101,7 @@ export function channelMethodCall(
       ErrorName.UnknownMember,
       `${desc} has no method \`${text}\``,
       name.span,
-      "a channel has `send`, `trySend`, `receive`, `tryReceive` and `close`",
+      "a channel has `send`, `sendNow`, `receive`, `receiveNow` and `close`",
     ));
   }
   for (let i: usize = 1; i < (args.length as usize); i += 1) {

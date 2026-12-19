@@ -1149,7 +1149,7 @@ export function fieldUsed(
       ? "`read` reaches the object, as in `shared.read((value) => value.count)`"
       : (r.kind === TypeKind.Weak
         ? "`deref` gives the `Shared`, or `null` once the object is gone"
-        : "a channel has `send`, `trySend`, `receive`, `tryReceive` and `close`");
+        : "a channel has `send`, `sendNow`, `receive`, `receiveNow` and `close`");
     const text = tree.text(name.symbol);
     const d = new Diagnostic(
       ErrorName.UnknownMember,

@@ -205,8 +205,8 @@ export type Runtime = {
   channelClosed: LlvmValue;
   channelSend: LlvmValue;
   channelReceive: LlvmValue;
-  channelTrySend: LlvmValue;
-  channelTryReceive: LlvmValue;
+  channelSendNow: LlvmValue;
+  channelReceiveNow: LlvmValue;
   channelClose: LlvmValue;
   sharedNew: LlvmValue;
   sharedInside: LlvmValue;
@@ -573,8 +573,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     channelClosed: declareFn(mod, "jolt_channel_closed", byte, [ptr]),
     channelSend: declareFn(mod, "jolt_channel_send", ptr, [ptr, ptr]),
     channelReceive: declareFn(mod, "jolt_channel_receive", ptr, [ptr, sizeTy]),
-    channelTrySend: declareFn(mod, "jolt_channel_try_send", byte, [ptr, ptr]),
-    channelTryReceive: declareFn(mod, "jolt_channel_try_receive", byte, [ptr, ptr]),
+    channelSendNow: declareFn(mod, "jolt_channel_send_now", byte, [ptr, ptr]),
+    channelReceiveNow: declareFn(mod, "jolt_channel_receive_now", byte, [ptr, ptr]),
     channelClose: declareFn(mod, "jolt_channel_close", nothing, [ptr]),
     sharedNew: declareFn(mod, "jolt_shared_new", ptr, [sizeTy, ptr]),
     sharedInside: declareFn(mod, "jolt_shared_inside", ptr, [ptr]),

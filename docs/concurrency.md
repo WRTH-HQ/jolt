@@ -240,11 +240,11 @@ jobs.close();
   with `await`, raced and given a `timeout` like any task. `receive`
   gives a `T?`, so a `Channel<T?>` is a compile error: its `null` could
   not be told from the end.
-- **`trySend` and `tryReceive` never suspend.** `ch.trySend(value)` returns
-  `true` if a waiting receiver or buffer slot accepted the value, or `false`
-  if the channel is full or closed (dropping the unsent value cleanly).
-  `ch.tryReceive()` returns the next queued or waiting value immediately, or
-  `null` if none is ready.
+- **`sendNow` and `receiveNow` never suspend.** `ch.sendNow(value)` returns
+  `Result<void, "full" | "closed">`, dropping the unsent value if the channel
+  is full or closed. `ch.receiveNow()` returns `Result<T, "empty" | "closed">`,
+  distinguishing an empty open channel from a closed one so both work directly
+  with `try` and `catch`.
 - **A `receive` that is let go of takes no value.** One that waited is
   out of the line. One that already had its value, as the loser of a
   `Promise.race` can, gives it back: the value is the next one received.
