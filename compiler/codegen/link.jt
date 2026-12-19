@@ -25,7 +25,7 @@ function findInPath(name: string): string? {
   if (pathEnv === null || pathEnv.byteLength === 0) {
     return null;
   }
-  const sep = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) ? ";" : ":";
+  const sep = unsafe jolt_target_os_id() === TARGET_OS_WINDOWS ? ";" : ":";
   const parts = pathEnv.split(sep);
   for (let i: usize = 0; i < (parts.length as usize); i += 1) {
     if (parts[i].byteLength === 0) {
@@ -48,8 +48,17 @@ function findInPath(name: string): string? {
 }
 
 function findAndroidNdkClang(targetSpec: TargetSpec): string? {
-  const ndkVars = ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK_LATEST_HOME"];
-  const hosts = ["linux-x86_64", "darwin-x86_64", "darwin-arm64", "windows-x86_64"];
+  const ndkVars = [
+    "ANDROID_NDK_HOME",
+    "ANDROID_NDK_ROOT",
+    "ANDROID_NDK_LATEST_HOME",
+  ];
+  const hosts = [
+    "linux-x86_64",
+    "darwin-x86_64",
+    "darwin-arm64",
+    "windows-x86_64",
+  ];
   const stripped = targetSpec.triple.replace("-unknown-", "-");
   const tools: string[] = [`${stripped}-clang`, `${targetSpec.triple}-clang`];
   if (stripped.endsWith("-android")) {
@@ -64,7 +73,10 @@ function findAndroidNdkClang(targetSpec: TargetSpec): string? {
     for (let j: usize = 0; j < (hosts.length as usize); j += 1) {
       const binDir = join(
         ndk,
-        join("toolchains", join("llvm", join("prebuilt", join(hosts[j], "bin")))),
+        join(
+          "toolchains",
+          join("llvm", join("prebuilt", join(hosts[j], "bin"))),
+        ),
       );
       for (let k: usize = 0; k < (tools.length as usize); k += 1) {
         const candidate = join(binDir, tools[k]);
@@ -100,7 +112,10 @@ function selectLinker(targetSpec: TargetSpec): LinkerChoice {
     }
     return { program: "cc", needsTargetFlag: false };
   }
-  if (targetSpec.osId === TARGET_OS_LINUX && targetSpec.archId === TARGET_ARCH_AARCH64) {
+  if (
+    targetSpec.osId === TARGET_OS_LINUX &&
+    targetSpec.archId === TARGET_ARCH_AARCH64
+  ) {
     const cross = findInPath("aarch64-linux-gnu-gcc");
     if (cross !== null) {
       return { program: cross, needsTargetFlag: false };
@@ -125,7 +140,10 @@ function selectLinker(targetSpec: TargetSpec): LinkerChoice {
   return { program: "cc", needsTargetFlag: true };
 }
 
-function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<string, string> {
+function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<
+  string,
+  string,
+> {
   if (runtimeLib !== null && runtimeLib.byteLength > 0) {
     return Ok(runtimeLib.clone());
   }
@@ -138,10 +156,19 @@ function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<
   const candidates: string[] = [];
   if (!targetSpec.isNative) {
     const tagged = `libjolt_core.${targetSpec.triple}.a`;
-    candidates.push(join(exeDir, join("targets", join(targetSpec.triple, "libjolt_core.a"))));
-    candidates.push(join("build", join("targets", join(targetSpec.triple, "libjolt_core.a"))));
+    candidates.push(
+      join(exeDir, join("targets", join(targetSpec.triple, "libjolt_core.a"))),
+    );
+    candidates.push(
+      join("build", join("targets", join(targetSpec.triple, "libjolt_core.a"))),
+    );
     candidates.push(join(exeDir, tagged));
-    candidates.push(join(join(exeDir, ".."), join("lib", join(targetSpec.triple, "libjolt_core.a"))));
+    candidates.push(
+      join(
+        join(exeDir, ".."),
+        join("lib", join(targetSpec.triple, "libjolt_core.a")),
+      ),
+    );
     candidates.push(join(join(exeDir, ".."), join("lib", tagged)));
     candidates.push(join("build", tagged));
     for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
@@ -173,7 +200,10 @@ function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<
 
 function bitcodeSibling(libPath: string): string? {
   if (libPath.endsWith(".a") && libPath.byteLength > 2) {
-    const stem = libPath.slice(libPath.start, libPath.prev(libPath.prev(libPath.end)));
+    const stem = libPath.slice(
+      libPath.start,
+      libPath.prev(libPath.prev(libPath.end)),
+    );
     const bc = `${stem}.bc`;
     if (exists(bc)) {
       return bc;
@@ -182,7 +212,10 @@ function bitcodeSibling(libPath: string): string? {
   return null;
 }
 
-export function resolveRuntimeBitcode(runtimeLib: string?, targetSpec: TargetSpec): string? {
+export function resolveRuntimeBitcode(
+  runtimeLib: string?,
+  targetSpec: TargetSpec,
+): string? {
   if (runtimeLib !== null && runtimeLib.byteLength > 0) {
     return bitcodeSibling(runtimeLib);
   }
@@ -199,10 +232,22 @@ export function resolveRuntimeBitcode(runtimeLib: string?, targetSpec: TargetSpe
   const candidates: string[] = [];
   if (!targetSpec.isNative) {
     const tagged = `libjolt_core.${targetSpec.triple}.bc`;
-    candidates.push(join(exeDir, join("targets", join(targetSpec.triple, "libjolt_core.bc"))));
-    candidates.push(join("build", join("targets", join(targetSpec.triple, "libjolt_core.bc"))));
+    candidates.push(
+      join(exeDir, join("targets", join(targetSpec.triple, "libjolt_core.bc"))),
+    );
+    candidates.push(
+      join(
+        "build",
+        join("targets", join(targetSpec.triple, "libjolt_core.bc")),
+      ),
+    );
     candidates.push(join(exeDir, tagged));
-    candidates.push(join(join(exeDir, ".."), join("lib", join(targetSpec.triple, "libjolt_core.bc"))));
+    candidates.push(
+      join(
+        join(exeDir, ".."),
+        join("lib", join(targetSpec.triple, "libjolt_core.bc")),
+      ),
+    );
     candidates.push(join(join(exeDir, ".."), join("lib", tagged)));
     candidates.push(join("build", tagged));
     for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
@@ -238,7 +283,9 @@ function addTargetLinkerArgs(
   if (shared) {
     cmd.arg("-shared");
   }
-  if (targetSpec.osId === TARGET_OS_MACOS || targetSpec.osId === TARGET_OS_IOS) {
+  if (
+    targetSpec.osId === TARGET_OS_MACOS || targetSpec.osId === TARGET_OS_IOS
+  ) {
     if (withRuntime) {
       cmd.args(["-lm", "-lpthread"]);
     } else {
@@ -285,6 +332,325 @@ function addTargetLinkerArgs(
   }
 }
 
+function pushRawLinkerArg(cmd: Command, arg: string): void {
+  if (arg.startsWith("-Wl,") && arg.byteLength > 4) {
+    let pos = arg.start;
+    for (let k: usize = 0; k < 4; k += 1) {
+      pos = arg.next(pos);
+    }
+    const rest = arg.slice(pos, arg.end);
+    const parts = rest.split(",");
+    for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+      if (parts[i].byteLength > 0) {
+        cmd.arg(parts[i]);
+      }
+    }
+    return;
+  }
+  cmd.arg(arg);
+}
+
+function findFirstExisting(dirs: string[], fileName: string): string? {
+  for (let i: usize = 0; i < (dirs.length as usize); i += 1) {
+    const cand = join(dirs[i], fileName);
+    if (exists(cand)) {
+      return cand;
+    }
+  }
+  return null;
+}
+
+function resolveBundledLld(exeDir: string): string? {
+  const isWin = unsafe jolt_target_os_id() === TARGET_OS_WINDOWS;
+  const name = isWin ? "ld.lld.exe" : "ld.lld";
+  const cand = join(exeDir, name);
+  if (exists(cand)) {
+    return cand;
+  }
+  return null;
+}
+
+function resolveBundledSysroot(exeDir: string): string? {
+  const candidates: string[] = [
+    join(join(exeDir, ".."), join("lib", "sysroot")),
+    join(exeDir, join("lib", "sysroot")),
+  ];
+  for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+    if (exists(candidates[i])) {
+      return candidates[i].clone();
+    }
+  }
+  return null;
+}
+
+type BundledLldSetup = {
+  lldPath: string;
+  sysroot: string;
+};
+
+function linuxHostLibDirs(isArm64: boolean): string[] {
+  if (isArm64) {
+    return [
+      "/lib/aarch64-linux-gnu",
+      "/usr/lib/aarch64-linux-gnu",
+      "/lib64",
+      "/usr/lib64",
+      "/usr/lib",
+      "/lib",
+    ];
+  }
+  return [
+    "/lib/x86_64-linux-gnu",
+    "/usr/lib/x86_64-linux-gnu",
+    "/lib64",
+    "/usr/lib64",
+    "/usr/lib",
+    "/lib",
+  ];
+}
+
+function linuxDynamicLinker(isArm64: boolean): string {
+  if (isArm64) {
+    return exists("/lib/ld-linux-aarch64.so.1")
+      ? "/lib/ld-linux-aarch64.so.1"
+      : "/lib64/ld-linux-aarch64.so.1";
+  }
+  return exists("/lib64/ld-linux-x86-64.so.2")
+    ? "/lib64/ld-linux-x86-64.so.2"
+    : "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
+}
+
+function findBundledLldSetup(
+  targetSpec: TargetSpec,
+  shared: boolean,
+): BundledLldSetup? {
+  if (!targetSpec.isNative) {
+    return null;
+  }
+  const ccEnv = env("JOLT_CC");
+  if (ccEnv !== null && ccEnv.byteLength > 0) {
+    return null;
+  }
+  const exe = resolveExecutablePath();
+  if (exe.byteLength === 0) {
+    return null;
+  }
+  const exeDir = dirname(exe);
+  const lldPath = resolveBundledLld(exeDir);
+  if (lldPath === null) {
+    return null;
+  }
+  const sysroot = resolveBundledSysroot(exeDir);
+  if (sysroot === null) {
+    return null;
+  }
+  if (targetSpec.osId === TARGET_OS_WINDOWS) {
+    const crtStart = join(sysroot, shared ? "dllcrt2.o" : "crt2.o");
+    if (!exists(crtStart)) {
+      return null;
+    }
+    return { lldPath, sysroot };
+  }
+  if (targetSpec.osId === TARGET_OS_LINUX) {
+    if (
+      !exists(join(sysroot, "Scrt1.o")) ||
+      !exists(join(sysroot, "crti.o")) ||
+      !exists(join(sysroot, "crtn.o"))
+    ) {
+      return null;
+    }
+    const isArm64 = targetSpec.archId === TARGET_ARCH_AARCH64;
+    const hostDirs = linuxHostLibDirs(isArm64);
+    const dynLinker = linuxDynamicLinker(isArm64);
+    if (
+      findFirstExisting(hostDirs, "libc.so.6") === null || !exists(dynLinker)
+    ) {
+      return null;
+    }
+    return { lldPath, sysroot };
+  }
+  return null;
+}
+
+function linkWithBundledLld(
+  setup: BundledLldSetup,
+  objectPaths: string[],
+  runtimePath: string?,
+  outputPath: string,
+  optimize: boolean,
+  withRuntime: boolean,
+  shared: boolean,
+  extraArgs: string[],
+  targetSpec: TargetSpec,
+): Result<void, string> {
+  const lldPath = setup.lldPath;
+  const sysroot = setup.sysroot;
+
+  if (targetSpec.osId === TARGET_OS_WINDOWS) {
+    const crtStart = join(sysroot, shared ? "dllcrt2.o" : "crt2.o");
+    const cmd = new Command(lldPath);
+    cmd.args(["-m", "i386pep"]);
+    if (shared) {
+      cmd.arg("-shared");
+    } else {
+      cmd.args(["--stack", "8388608"]);
+    }
+    cmd.arg(crtStart);
+    const crtBegin = join(sysroot, "crtbegin.o");
+    if (exists(crtBegin)) {
+      cmd.arg(crtBegin);
+    }
+    for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+      cmd.arg(objectPaths[i]);
+    }
+    if (runtimePath !== null) {
+      cmd.arg(runtimePath);
+    }
+    cmd.arg(`-L${sysroot}`);
+    for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+      pushRawLinkerArg(cmd, extraArgs[i]);
+    }
+    if (withRuntime) {
+      cmd.args(["-lws2_32", "-lbcrypt", "-lkernel32", "-lm"]);
+    } else {
+      cmd.arg("-lm");
+    }
+    const crtLib = exists(join(sysroot, "libucrt.a")) ? "-lucrt" : "-lmsvcrt";
+    cmd.args([
+      "--start-group",
+      "-lmingw32",
+      "-lgcc",
+      "-lgcc_eh",
+      "-lmoldname",
+      "-lmingwex",
+      crtLib,
+      "-ladvapi32",
+      "-lshell32",
+      "-luser32",
+      "-lkernel32",
+      "--end-group",
+    ]);
+    const crtEnd = join(sysroot, "crtend.o");
+    if (exists(crtEnd)) {
+      cmd.arg(crtEnd);
+    }
+    cmd.args(["-o", outputPath]);
+    const out = cmd.output();
+    if (!out.ok) {
+      return Err(
+        `cannot run the bundled linker \`${lldPath}\`: ${out.error.message}`,
+      );
+    }
+    if (out.value.ok()) {
+      return Ok();
+    }
+    return Err(
+      `the bundled linker \`${lldPath}\` failed:\n${out.value.stderr}`,
+    );
+  }
+
+  const isArm64 = targetSpec.archId === TARGET_ARCH_AARCH64;
+  const hostDirs = linuxHostLibDirs(isArm64);
+  const dynLinker = linuxDynamicLinker(isArm64);
+  const libcPath =
+    findFirstExisting(hostDirs, "libc.so.6") ??
+    "/lib/x86_64-linux-gnu/libc.so.6";
+
+  const cmd = new Command(lldPath);
+  cmd.args([
+    "--eh-frame-hdr",
+    "-m",
+    isArm64 ? "aarch64linux" : "elf_x86_64",
+    "--hash-style=gnu",
+    "--as-needed",
+    "-z",
+    "relro",
+  ]);
+  if (shared) {
+    cmd.arg("-shared");
+  } else {
+    cmd.args([
+      "-dynamic-linker",
+      dynLinker,
+      "-pie",
+      "-z",
+      "now",
+      "--gc-sections",
+    ]);
+    if (optimize) {
+      cmd.arg("--strip-debug");
+    }
+  }
+  if (!shared) {
+    cmd.arg(join(sysroot, "Scrt1.o"));
+  }
+  cmd.arg(join(sysroot, "crti.o"));
+  const crtBegin = join(sysroot, "crtbeginS.o");
+  if (exists(crtBegin)) {
+    cmd.arg(crtBegin);
+  }
+  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    cmd.arg(objectPaths[i]);
+  }
+  if (runtimePath !== null) {
+    cmd.arg(runtimePath);
+  }
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    pushRawLinkerArg(cmd, extraArgs[i]);
+  }
+  for (let i: usize = 0; i < (hostDirs.length as usize); i += 1) {
+    if (exists(hostDirs[i])) {
+      cmd.arg(`-L${hostDirs[i]}`);
+    }
+  }
+  const libmPath = findFirstExisting(hostDirs, "libm.so.6");
+  if (libmPath !== null) {
+    cmd.arg(libmPath);
+  }
+  if (withRuntime) {
+    const pthreadPath = findFirstExisting(hostDirs, "libpthread.so.0");
+    if (pthreadPath !== null) {
+      cmd.arg(pthreadPath);
+    }
+    const dlPath = findFirstExisting(hostDirs, "libdl.so.2");
+    if (dlPath !== null) {
+      cmd.arg(dlPath);
+    }
+  }
+  cmd.arg(libcPath);
+  const nonshared = join(sysroot, "libc_nonshared.a");
+  if (exists(nonshared)) {
+    cmd.arg(nonshared);
+  }
+  const libgcc = join(sysroot, "libgcc.a");
+  if (exists(libgcc)) {
+    cmd.arg(libgcc);
+  }
+  const hostGccS = findFirstExisting(hostDirs, "libgcc_s.so.1");
+  const bundledGccS = join(sysroot, "libgcc_s.so.1");
+  if (hostGccS !== null) {
+    cmd.args(["--as-needed", hostGccS, "--no-as-needed"]);
+  } else if (exists(bundledGccS)) {
+    cmd.args(["--as-needed", bundledGccS, "--no-as-needed"]);
+  }
+  const crtEnd = join(sysroot, "crtendS.o");
+  if (exists(crtEnd)) {
+    cmd.arg(crtEnd);
+  }
+  cmd.arg(join(sysroot, "crtn.o"));
+  cmd.args(["-o", outputPath]);
+  const out = cmd.output();
+  if (!out.ok) {
+    return Err(
+      `cannot run the bundled linker \`${lldPath}\`: ${out.error.message}`,
+    );
+  }
+  if (out.value.ok()) {
+    return Ok();
+  }
+  return Err(`the bundled linker \`${lldPath}\` failed:\n${out.value.stderr}`);
+}
+
 function runLinker(
   objectPaths: string[],
   runtimePath: string?,
@@ -295,6 +661,20 @@ function runLinker(
   extraArgs: string[],
   targetSpec: TargetSpec,
 ): Result<void, string> {
+  const setup = findBundledLldSetup(targetSpec, shared);
+  if (setup !== null) {
+    return linkWithBundledLld(
+      setup,
+      objectPaths,
+      runtimePath,
+      outputPath,
+      optimize,
+      withRuntime,
+      shared,
+      extraArgs,
+      targetSpec,
+    );
+  }
   const chosen = selectLinker(targetSpec);
   const cmd = new Command(chosen.program);
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
@@ -303,14 +683,23 @@ function runLinker(
   if (runtimePath !== null) {
     cmd.arg(runtimePath);
   }
-  addTargetLinkerArgs(cmd, targetSpec, optimize, withRuntime, shared, chosen.needsTargetFlag);
+  addTargetLinkerArgs(
+    cmd,
+    targetSpec,
+    optimize,
+    withRuntime,
+    shared,
+    chosen.needsTargetFlag,
+  );
   for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
     cmd.arg(extraArgs[i]);
   }
   cmd.args(["-o", outputPath]);
   const out = cmd.output();
   if (!out.ok) {
-    return Err(`cannot run the linker \`${chosen.program}\`: ${out.error.message}`);
+    return Err(
+      `cannot run the linker \`${chosen.program}\`: ${out.error.message}`,
+    );
   }
   if (out.value.ok()) {
     return Ok();
@@ -330,7 +719,16 @@ export function linkProgram(
   if (!rtRes.ok) {
     return Err(rtRes.error);
   }
-  return runLinker(objectPaths, rtRes.value, outputPath, optimize, true, false, extraArgs, targetSpec);
+  return runLinker(
+    objectPaths,
+    rtRes.value,
+    outputPath,
+    optimize,
+    true,
+    false,
+    extraArgs,
+    targetSpec,
+  );
 }
 
 export function linkProgramInlinedCore(
@@ -340,7 +738,16 @@ export function linkProgramInlinedCore(
   extraArgs: string[],
   targetSpec: TargetSpec,
 ): Result<void, string> {
-  return runLinker(objectPaths, null, outputPath, optimize, true, false, extraArgs, targetSpec);
+  return runLinker(
+    objectPaths,
+    null,
+    outputPath,
+    optimize,
+    true,
+    false,
+    extraArgs,
+    targetSpec,
+  );
 }
 
 export function linkFreestanding(
@@ -350,7 +757,16 @@ export function linkFreestanding(
   extraArgs: string[],
   targetSpec: TargetSpec,
 ): Result<void, string> {
-  return runLinker(objectPaths, null, outputPath, optimize, false, false, extraArgs, targetSpec);
+  return runLinker(
+    objectPaths,
+    null,
+    outputPath,
+    optimize,
+    false,
+    false,
+    extraArgs,
+    targetSpec,
+  );
 }
 
 export function linkSharedLibrary(
@@ -371,7 +787,16 @@ export function linkSharedLibrary(
     }
     rtPath = rtRes.value;
   }
-  return runLinker(objectPaths, rtPath, outputPath, optimize, withRuntime, true, extraArgs, targetSpec);
+  return runLinker(
+    objectPaths,
+    rtPath,
+    outputPath,
+    optimize,
+    withRuntime,
+    true,
+    extraArgs,
+    targetSpec,
+  );
 }
 
 export function archiveStaticLibrary(
@@ -381,7 +806,8 @@ export function archiveStaticLibrary(
 ): Result<void, string> {
   removeFile(outputPath) catch {};
   const arEnv = env("JOLT_AR");
-  const isDarwin = targetSpec.osId === TARGET_OS_MACOS || targetSpec.osId === TARGET_OS_IOS;
+  const isDarwin =
+    targetSpec.osId === TARGET_OS_MACOS || targetSpec.osId === TARGET_OS_IOS;
   let ar = "ar";
   let darwinFormat = false;
   if (arEnv !== null && arEnv.byteLength > 0) {

@@ -18,7 +18,7 @@ On Windows (PowerShell):
 powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.ps1 | iex"
 ```
 
-After installation, check that the toolchain is on your `PATH` with `jolt --version`. Linking native binaries on your machine uses the system C linker (`cc` or `gcc` on Linux, Xcode Command Line Tools on macOS, or MinGW-w64 on Windows).
+After installation, check that the toolchain is on your `PATH` with `jolt --version`. Linux and Windows releases bundle LLVM, LLD, and minimal CRT libraries so `jolt run` and `jolt build` work out of the box with no C compiler installed; macOS uses Xcode Command Line Tools (`xcode-select --install`).
 
 ## A quick example
 

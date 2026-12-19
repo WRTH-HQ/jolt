@@ -26,7 +26,7 @@ The installer verifies the archive's SHA-256 checksum, unpacks it into `~/.jolt`
 jolt --version
 ```
 
-Jolt generates native object files internally using its bundled LLVM, then invokes the host system's C linker to produce the final executable. Make sure you have `cc` or `gcc` on Linux, Xcode Command Line Tools on macOS (`xcode-select --install`), or MinGW-w64 `gcc` (such as MSYS2 UCRT64) on Windows.
+Jolt generates native object files internally using its bundled LLVM 21. On Linux and Windows, standalone releases also bundle LLD and minimal CRT libraries so `jolt run` and `jolt build` work out of the box with no GCC, Visual Studio, or MSYS2 installed (set `JOLT_CC` if you prefer to link with a system compiler). On macOS, linking uses Xcode Command Line Tools (`xcode-select --install`).
 
 ## Hello, World
 
