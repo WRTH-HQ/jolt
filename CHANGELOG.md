@@ -3,6 +3,13 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.1
+
+Prebuilt standalone Jolt toolchains are now published on GitHub Releases for Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`) with LLVM bundled directly inside each archive, so users can install and run `jolt` with zero separate LLVM installation. The self-hosted compiler now builds cleanly across Linux, macOS, and native Win32 (using `GetModuleFileNameA`, `CreateThread`, `_read`/`_write`, and Windows path/linker resolution) and locates its bundled `libjolt_core` and `lib/std/` automatically when invoked via `PATH`. One-line installers (`scripts/install.sh` for Linux/macOS and `scripts/install.ps1` for Windows PowerShell) download, verify SHA-256 checksums, extract into `~/.jolt`, and configure `PATH` automatically.
+
+feat:
+- bundle llvm for multi-os releases and add installers (2f09524)
+
 ## v0.8.0
 
 Jolt now ships full native multi-platform support across Linux (`x86_64`, `aarch64`), Windows (`x86_64`, `aarch64`, pure Win32 with zero POSIX or `winpthreads` dependency), macOS (`arm64`, `x86_64`), iOS (`arm64` and Simulator), and Android (`arm64`, `x64`), with OS-family backends in `lib/core/sys/` and `lib/std/sys/` and a multi-OS GitHub Actions CI matrix verified on real Linux, macOS, and Windows runners plus Android NDK, QEMU ARM64, and Xcode iOS Simulator. Programs and C-ABI libraries can now be emitted as executables, shared libraries (`--emit shared`), or static archives (`--emit static`) with automatic cross-linker detection, Darwin-aligned archives, and Apple Silicon ARM64 C variadic ABI support. This release also adds shorthand URL and local-path syntax to `jolt add` and prunes dead compiler bindings.

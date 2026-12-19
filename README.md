@@ -1,6 +1,6 @@
 # Jolt
 
-Status: Steps 0–7 are built (`v0.8.0`). Jolt is fully self-hosted: the
+Status: Steps 0–7 are built (`v0.8.1`). Jolt is fully self-hosted: the
 compiler (`compiler/`), minimal language core (`lib/core/`), standard library
 (`lib/std/`), formatter, LSP, and package manager are written entirely in Jolt
 (`.jt`) and compile themselves to native code via LLVM 18 with zero garbage
