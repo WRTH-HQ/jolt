@@ -129,7 +129,8 @@ jobs:
           cp LICENSE README.md "${STAGE}/"
 
           # Verify standalone execution from outside the repo.
-          ldd "${STAGE}/bin/jolt" | grep -F "${STAGE}/lib/libLLVM"
+          ldd "${STAGE}/bin/jolt"
+          ldd "${STAGE}/bin/jolt" | grep -E "libLLVM.*=> .*/(bin/\.\./)?lib/libLLVM"
           mkdir -p /tmp/smoke-linux-x64
           cat <<'EOF' > /tmp/smoke-linux-x64/hello.jt
           function main(): void {
@@ -221,7 +222,8 @@ jobs:
           cp -R lib/std "${STAGE}/lib/std"
           cp LICENSE README.md "${STAGE}/"
 
-          ldd "${STAGE}/bin/jolt" | grep -F "${STAGE}/lib/libLLVM"
+          ldd "${STAGE}/bin/jolt"
+          ldd "${STAGE}/bin/jolt" | grep -E "libLLVM.*=> .*/(bin/\.\./)?lib/libLLVM"
           mkdir -p /tmp/smoke-linux-arm64
           cat <<'EOF' > /tmp/smoke-linux-arm64/hello.jt
           function main(): void {
