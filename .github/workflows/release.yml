@@ -484,7 +484,7 @@ jobs:
           if ($code -ne 0 -or $out.Trim() -ne "standalone-windows-x64-ok") {
             Write-Host "=== GDB BACKTRACE ==="
             $gdbExe = Join-Path $env:MSYS_UCRT_BIN "gdb.exe"
-            & $gdbExe -batch -ex "run" -ex "bt 30" -ex "info registers" --args $joltExe run hello.jt 2>&1 | Out-Host
+            & $gdbExe -batch -ex "run" -ex "bt 15" -ex "x/5i `$rip" -ex "frame 6" -ex "call (void)LLVMDumpModule((void*)mod)" --args $joltExe run hello.jt 2>&1 | Out-Host
             throw "Windows jolt.exe run failed (exit $code): $out"
           }
 
