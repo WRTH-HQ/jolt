@@ -68,9 +68,7 @@ jobs:
           (
             cd /tmp/seed-s1
             mkdir -p build
-            "${R0}" build --release --runtime none --emit obj lib/core/mod.jt -o build/jolt_core.o
-            ar rcs build/libjolt_core.a build/jolt_core.o
-            "${R0}" build --release --runtime-lib build/libjolt_core.a ${LLVM_LINK} compiler/cli/main.jt -o build/jolt
+            "${R0}" build --release ${LLVM_LINK} compiler/cli/main.jt -o build/jolt
           )
           S1=/tmp/seed-s1/build/jolt
 
